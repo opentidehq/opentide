@@ -807,6 +807,7 @@ pub(crate) async fn run(
     measured.grouped = !input.extracted.model.group_by.is_empty();
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
+    measured.non_monotone = !input.extracted.model.cut_is_a_bound();
     measured.notes = tally.notes.iter().copied().collect();
     measured.queries_sent = sent.load(Ordering::SeqCst);
     measured.fidelity = Some(
@@ -860,7 +861,7 @@ fn settled(measured: &Measurement) -> bool {
 
 /// The version of what a cached measurement means: raise it when the executor
 /// or the simulator changes what a key stands for.
-const CACHE_SCHEMA: u32 = 2;
+const CACHE_SCHEMA: u32 = 3;
 
 /// The key of the measurement of `plan`: everything that changes the answer,
 /// not only the text sent: every request (spans, columns, bins, language, the

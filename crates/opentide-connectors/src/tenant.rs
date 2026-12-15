@@ -578,7 +578,7 @@ pub fn unset_variables(setup: &Object, env: &Environment) -> Vec<String> {
         .values()
         .filter_map(Json::as_str)
         .filter_map(opentide_workspace::info::env_reference)
-        .filter(|variable| env.raw(variable).is_none())
+        .filter(|variable| env.get(variable).is_none())
         .map(str::to_owned)
         .collect();
     unset.sort();
@@ -668,7 +668,7 @@ fn ssl(value: &Json, env: &Environment, mode: Mode) -> Result<bool, SslError> {
         Json::Bool(flag) => Ok(*flag),
         Json::Str(text) => {
             if let Some(variable) = opentide_workspace::info::env_reference(text) {
-                return match env.raw(variable) {
+                return match env.get(variable) {
                     Some(found) => word(found).ok_or_else(|| SslError::Variable {
                         found: found.to_owned(),
                         variable: variable.to_owned(),

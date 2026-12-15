@@ -24,7 +24,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 | Option | Purpose |
 |--------|---------|
 | `--platform` | Only this platform. Repeatable: several platforms are compared together, and one given twice counts once. Omitted: every enabled platform |
-| `--tenant` | Only this tenant. Repeatable |
+| `--tenant` | Only this tenant. Repeatable. A name no platform in scope configures is a usage error (`usage_invalid_value`, exit `2`) that names the configured tenants and the closest one, not a run that compares nothing |
 | `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE` unless `setup ci --drift-strategy` says otherwise, so a staging tenant holding a pull request's preview is not read as drift by default |
 | `--kind` | Only this object kind. Repeatable. `rule`, and Sysdig's `sysdig_falco_definition`, `sysdig_policy_membership` and `sysdig_policy_name`, are registered; any other value is a usage error (exit `2`) that lists the registered ones |
 | `--format` | `text` (the default), `markdown` or `json`. `markdown` and `json` print the report as the whole of stdout, or write it to `--output` |
@@ -106,7 +106,7 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 | `0` | `skipped` | | Nothing could be compared: every expectation is `unsupported` |
 | `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` (and `failure` `null`, as for every exit `0`), when every object was compared |
 | `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
-| `2` | `failed` | `usage_*` | A usage error, such as `--format html` or `--kind macro` |
+| `2` | `failed` | `usage_*` | A usage error, such as `--format html`, `--kind macro` or `--tenant` naming no configured tenant |
 | `2` | `failed` | `drift_policy_invalid` | `.opentide/configurations/drift.toml` does not read, or two of its rules overlap |
 | `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails, `output_not_written` |
 
@@ -169,7 +169,7 @@ A finding's direction is `--to` when given, else the drift policy (`.opentide/co
 
 ### Toward the repository
 
-A fix toward the repository edits the workspace so that the next deploy would send what the tenant holds. Only fields with a reverse mapping are written: a rule's query or condition and severity (into the platform block of the rule, or the rule's shared field where the platform compiles from it), a Sysdig Falco macro's condition or list's items (into the entry of `platforms/sysdig.toml` for the tenant), a membership's policy ids (into the block's `policies`) and a policy's name (its `name` label). Comments, key order, quoting and indentation are kept, and a rule file's `metadata.modified` becomes the day of the fix and `metadata.version` rises by one step.
+A fix toward the repository edits the workspace so that the next deploy would send what the tenant holds. Only fields with a reverse mapping are written: a rule's query or condition and severity (into the platform block of the rule, or the rule's shared field where the platform compiles from it; an Elastic rule's `risk_score` too, into the block's `risk`), a Sysdig Falco macro's condition or list's items (into the entry of `platforms/sysdig.toml` for the tenant), a membership's policy ids (into the block's `policies`) and a policy's name (its `name` label). An Elastic rule's severity and risk score are separate fields when its block sets `risk`: the severity goes to the block's `severity` (its `default` when that is a table) or to `response.alert_severity`, and the score to `risk` (or `risk.score`); a held `low` is written as `Low`, which compiles back to it. When the block sets no `risk`, Kibana's score is derived from the alert level, so a changed severity is written only when the tenant's score is the one the level derives (`Informational` 1, `Low` 21, `Medium` 47, `High` 73, `Critical` 99), and one write reproduces both; any other pair, or a score changed alone, is `derived_field`, since write-back never adds a `risk` key. Comments, key order, quoting and indentation are kept, and a rule file's `metadata.modified` becomes the day of the fix and `metadata.version` rises by one step.
 
 The whole write-back is planned once, applied to a copy of the workspace, and `opentide validate` must pass on it: if it does not, nothing is written, and the run exits `1` with `drift_fix_invalid` and names the findings that broke it: each fix it would have written is `not_attempted` with `write_back_invalid` (a partly expressible finding too, whose `reason` still names its refused fields and whose `files` list what would have been written), the blamed findings' `reason` carries the diagnostics' codes, and no deploy of the run starts. A value the repository cannot hold is `not_expressible` and never written; its `reason_code` says why (`compiled_from_parts`, `derived_field`, `shared_block`, `version_dependent`, `enabled_state`, ...) and its `reason` names every refused field, except that a field at a path that holds a secret is counted, not named. A finding with some fields written and some refused is `not_expressible` too, and lists in `files` what it writes. Findings that write one field with different values are all `not_expressible` with `two_findings_one_field` (`shared_block` when they are different tenants' values of one block), whatever their order, and none writes that field. `--delete` removes the block of a `missing` rule only when deployment state records that opentide deployed it.
 
@@ -221,7 +221,7 @@ When more than one applies, the first of `drift_fix_failed`, `drift_fix_invalid`
 | `delete_not_given` | removing an object's block from the repository needs `--delete` |
 | `deploy_failed` | the deploy refused or failed to send the object |
 | `deploy_sent_nothing` | the deploy sent nothing for the object |
-| `derived_field` | writing the field also changes another compiled field the tenant is not reported to differ in |
+| `derived_field` | writing the field also changes another compiled field the tenant is not reported to differ in; or an Elastic block with no `risk` whose tenant holds a severity and risk score that no alert level derives together, or a score alone |
 | `duplicate_entry` | the entry is in the file more than once |
 | `edit_failed` | the file cannot be edited in place (an anchor, a mixed line ending, a text it cannot hold) |
 | `enabled_state` | whether a rule is enabled follows its status, which choosing is a person's decision |

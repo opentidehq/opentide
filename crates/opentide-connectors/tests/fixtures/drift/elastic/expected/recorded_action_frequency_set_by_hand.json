@@ -1,0 +1,15 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "actions[0].frequency",
+      "kind": "added",
+      "expected": null,
+      "observed": {
+        "summary": false,
+        "notifyWhen": "onActiveAlert",
+        "throttle": null
+      }
+    }
+  ]
+}

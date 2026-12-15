@@ -212,6 +212,13 @@ pub struct Measurement {
     pub source_events: Option<u64>,
     /// Why the count may be too low; empty when it is exact.
     pub lower_bound: Vec<LowerBound>,
+    /// Whether a cut read is no bound for this rule: its trigger is `<`, `<=`,
+    /// `==` or `!=`, so fewer rows can add an alert as well as drop one. With
+    /// a [`Measurement::lower_bound`] reason the count is then no bound at all
+    /// ([`Measurement::is_lower_bound`] is `false`, [`Measurement::is_cut`] is
+    /// `true`).
+    #[serde(default)]
+    pub non_monotone: bool,
     /// What else a reader should know.
     pub notes: Vec<Note>,
     /// The 90% intervals of a sampled result.
@@ -265,6 +272,7 @@ impl Measurement {
             daily: Daily::default(),
             source_events: None,
             lower_bound: Vec::new(),
+            non_monotone: false,
             notes: Vec::new(),
             interval: None,
             queries_sent: 0,
@@ -323,9 +331,24 @@ impl Measurement {
         })
     }
 
-    /// Whether the count may be too low: any lower-bound reason.
+    /// Whether the count is a lower bound: a read was cut short and the rule's
+    /// trigger can only be met by more rows, so more data can only add alerts.
     pub fn is_lower_bound(&self) -> bool {
+        self.is_cut() && !self.non_monotone
+    }
+
+    /// Whether a read was cut short (any lower-bound reason). Under a `<`,
+    /// `<=`, `==` or `!=` trigger the count is then no bound at all
+    /// ([`Measurement::non_monotone`]).
+    pub fn is_cut(&self) -> bool {
         !self.lower_bound.is_empty()
+    }
+
+    /// Whether the count is a cut read of a rule whose trigger a cut can
+    /// also satisfy: neither a figure nor a bound, so nothing is checked
+    /// against it.
+    pub fn is_no_bound(&self) -> bool {
+        self.is_cut() && self.non_monotone
     }
 }
 
@@ -888,6 +911,28 @@ mod tests {
         assert!(!measurement.is_lower_bound());
         measurement.lower_bound.push(LowerBound::Partial);
         assert!(measurement.is_lower_bound());
+        assert!(measurement.is_cut());
+        assert!(!measurement.is_no_bound());
+    }
+
+    #[test]
+    fn a_cut_read_of_a_non_monotone_rule_is_cut_but_neither_a_bound_nor_exact() {
+        let mut measurement = Measurement::empty(window());
+        measurement.non_monotone = true;
+        assert!(!measurement.is_cut() && !measurement.is_lower_bound());
+        assert!(!measurement.is_no_bound(), "nothing was cut");
+        measurement.lower_bound.push(LowerBound::TimedOut);
+        assert!(measurement.is_cut());
+        assert!(!measurement.is_lower_bound());
+        assert!(measurement.is_no_bound());
+    }
+
+    #[test]
+    fn a_cached_measurement_from_before_the_flag_reads_as_monotone() {
+        let mut stored = serde_json::to_value(Measurement::empty(window())).unwrap();
+        stored.as_object_mut().unwrap().remove("non_monotone");
+        let read: Measurement = serde_json::from_value(stored).unwrap();
+        assert!(!read.non_monotone);
     }
 
     #[test]

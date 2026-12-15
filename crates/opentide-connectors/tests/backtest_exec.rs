@@ -14,7 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
-use opentide_compile::backtest::alert_model::Suppression;
+use opentide_compile::backtest::alert_model::{Comparator, Suppression, Trigger};
 use opentide_compile::backtest::gate::{GateContext, grade};
 use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::{
@@ -215,10 +215,21 @@ fn run_with(
     cache: &dyn Cache,
     simulator: &Simulator<'_>,
 ) -> Result<Measurement, ExecError> {
-    let extracted = extracted();
+    run_extracted(fake, rig, plan, budget, cache, simulator, &extracted())
+}
+
+fn run_extracted(
+    fake: &Fake,
+    rig: &Rig,
+    plan: &Plan,
+    budget: Option<Duration>,
+    cache: &dyn Cache,
+    simulator: &Simulator<'_>,
+    extracted: &Extracted,
+) -> Result<Measurement, ExecError> {
     let window = window();
     let input = ExecInput {
-        extracted: &extracted,
+        extracted,
         window: &window,
         budget,
         cache,
@@ -622,6 +633,55 @@ fn an_answer_with_exactly_the_cap_is_truncated_and_one_fewer_is_not() {
             },
             "{rows} rows under a cap of 3"
         );
+    }
+}
+
+/// A cut read (`truncated`, or none) of a rule whose trigger is `comparator`.
+fn measured_under(comparator: Option<Comparator>, cut: bool, name: &str) -> Measurement {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(move |_, _| {
+        Ok(Rows {
+            truncated: cut,
+            ..ok_rows(&["2026-11-21T10:00:00Z"])
+        })
+    });
+    let mut under = extracted();
+    under.model.trigger = comparator.map(|comparator| Trigger {
+        comparator,
+        threshold: 3,
+    });
+    let rig = Rig::new(name);
+    run_extracted(
+        &fake,
+        &rig,
+        &folded_one(14),
+        None,
+        &NoCache,
+        &per_row,
+        &under,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_cut_read_is_no_bound_under_lt_le_eq_and_ne_and_one_under_gt_ge_or_none() {
+    for (comparator, bound) in [
+        (Some(Comparator::Lt), false),
+        (Some(Comparator::Le), false),
+        (Some(Comparator::Eq), false),
+        (Some(Comparator::Ne), false),
+        (Some(Comparator::Gt), true),
+        (Some(Comparator::Ge), true),
+        (None, true),
+    ] {
+        let name = format!("cut-{comparator:?}");
+        let cut = measured_under(comparator, true, &name);
+        assert_eq!(cut.lower_bound, vec![LowerBound::Truncated], "{name}");
+        assert_eq!(cut.is_lower_bound(), bound, "{name}");
+        assert_eq!(cut.is_no_bound(), !bound, "{name}");
+        let exact = measured_under(comparator, false, &format!("exact-{comparator:?}"));
+        assert!(!exact.is_cut(), "{name}: a read that was not cut");
+        assert!(!exact.is_no_bound() && !exact.is_lower_bound(), "{name}");
     }
 }
 

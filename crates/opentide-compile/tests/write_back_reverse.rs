@@ -97,7 +97,18 @@ fn template(platform: &str, variant: Option<&str>) -> Template {
         ),
         "elastic" => make(
             "rule-0009.yaml",
-            corpus_rule("rule-0009-elastic-kql.yaml"),
+            {
+                let mut text = corpus_rule("rule-0009-elastic-kql.yaml");
+                // A block that sets `risk` holds `risk_score` as a field of
+                // its own; without it the score derives from the alert level.
+                if variant == Some("own_risk") {
+                    text = text.replace(
+                        "    status: STAGING\n",
+                        "    status: STAGING\n    risk: 50\n",
+                    );
+                }
+                text
+            },
             "prod",
             None,
         ),

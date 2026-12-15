@@ -44,6 +44,7 @@ fn measurement(daily: &[u32]) -> Measurement {
         daily,
         source_events: Some(1_840_233),
         lower_bound: Vec::new(),
+        non_monotone: false,
         notes: Vec::new(),
         interval: None,
         queries_sent: 2,
@@ -71,6 +72,7 @@ fn unmeasured() -> Measurement {
         daily: Daily::default(),
         source_events: None,
         lower_bound: Vec::new(),
+        non_monotone: false,
         notes: Vec::new(),
         interval: None,
         queries_sent: 0,
@@ -569,6 +571,42 @@ fn table_marks_a_lower_bound_with_at_least() {
     let text = table_of(vec![result]);
     assert!(text.contains("≥41.2*"), "{text}");
     assert!(text.contains("≥97"), "{text}");
+}
+
+/// A cut read of a rule whose trigger a cut can also meet: no bound at all.
+fn cut_no_bound() -> BacktestResult {
+    let mut result = plain(Status::Incomplete, Level::Error, &SPEC_DAILY);
+    result.measurement.lower_bound = vec![LowerBound::Truncated];
+    result.measurement.non_monotone = true;
+    result
+}
+
+#[test]
+fn table_does_not_mark_a_cut_read_of_a_non_monotone_rule_as_at_least() {
+    let text = table_of(vec![cut_no_bound()]);
+    assert!(!text.contains('≥'), "{text}");
+    assert!(!text.contains("41.2*"), "{text}");
+    assert!(text.contains("41.2"), "{text}");
+    assert!(text.contains("incomplete"), "{text}");
+}
+
+#[test]
+fn markdown_says_a_cut_read_of_a_non_monotone_rule_is_no_bound() {
+    let text = markdown_of(vec![cut_no_bound()]);
+    assert!(!text.contains("at least"), "{text}");
+    assert!(!text.contains("Lower bound:"), "{text}");
+    assert!(
+        text.contains("- Cut read: the count may be too low or too high (truncated); it is no bound under this trigger\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn sarif_does_not_say_at_least_of_a_cut_read_of_a_non_monotone_rule() {
+    let document = sarif_of(vec![cut_no_bound()]);
+    let text = document.to_string();
+    assert!(!text.contains("at least"), "{text}");
+    assert!(text.contains("incomplete"), "{text}");
 }
 
 #[test]

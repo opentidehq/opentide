@@ -1,0 +1,127 @@
+{
+  "_scope": "DEFAULT",
+  "id": "6b21131f212f31852a2e9077",
+  "title": "GL Aggregation",
+  "description": "GL Aggregation test rule.",
+  "updated_at": "2026-12-15T10:14:55.611Z",
+  "matched_at": null,
+  "priority": 4,
+  "alert": true,
+  "config": {
+    "type": "aggregation-v1",
+    "query": "event_id:4625",
+    "query_parameters": [],
+    "filters": [],
+    "streams": [
+      "6b2110b2212f31852a2e8f4b",
+      "6b2110b2212f31852a2e8f54"
+    ],
+    "stream_categories": [],
+    "group_by": [
+      "user",
+      "src_ip"
+    ],
+    "series": [
+      {
+        "type": "count",
+        "id": "count-",
+        "field": null
+      },
+      {
+        "type": "card",
+        "id": "card-user",
+        "field": "user"
+      }
+    ],
+    "conditions": {
+      "expression": {
+        "expr": "&&",
+        "left": {
+          "expr": ">",
+          "left": {
+            "expr": "number-ref",
+            "ref": "count-"
+          },
+          "right": {
+            "expr": "number",
+            "value": 5.0
+          }
+        },
+        "right": {
+          "expr": ">=",
+          "left": {
+            "expr": "number-ref",
+            "ref": "card-user"
+          },
+          "right": {
+            "expr": "number",
+            "value": 3.0
+          }
+        }
+      }
+    },
+    "search_within_ms": 1800000,
+    "execute_every_ms": 600000,
+    "use_cron_scheduling": false,
+    "cron_expression": null,
+    "cron_timezone": null,
+    "event_limit": 0.0
+  },
+  "field_spec": {
+    "src": {
+      "data_type": "string",
+      "providers": [
+        {
+          "type": "template-v1",
+          "template": "${source.src_ip}",
+          "require_values": false,
+          "exclude_empty_fields": true
+        }
+      ]
+    },
+    "who": {
+      "data_type": "string",
+      "providers": [
+        {
+          "type": "template-v1",
+          "template": "${source.user}",
+          "require_values": false,
+          "exclude_empty_fields": true
+        }
+      ]
+    }
+  },
+  "key_spec": [
+    "src"
+  ],
+  "notification_settings": {
+    "grace_period_ms": 900000,
+    "backlog_size": 5
+  },
+  "notifications": [
+    {
+      "notification_id": "6b2110af212f31852a2e8f41",
+      "notification_parameters": null
+    }
+  ],
+  "storage": [
+    {
+      "type": "persist-to-streams-v1",
+      "streams": [
+        "000000000000000000000002"
+      ]
+    }
+  ],
+  "tags": [
+    "opentide",
+    "opentide.cc34bb9e-7c27-4162-baeb-c5a1e7779151",
+    "auth",
+    "bruteforce"
+  ],
+  "scheduler": null,
+  "state": "ENABLED",
+  "tactics_techniques": [
+    "T1110",
+    "TA0006"
+  ]
+}

@@ -116,6 +116,20 @@ const CHANGES: &[(&str, &str, &str, &str, &str)] = &[
     ),
     ("elastic", "as_kibana_answers", "query", "\"x:1\"", "query"),
     (
+        "elastic",
+        "as_kibana_answers",
+        "severity",
+        "\"low\"",
+        "severity",
+    ),
+    (
+        "elastic",
+        "as_kibana_answers",
+        "risk_score",
+        "21",
+        "risk_score",
+    ),
+    (
         "microsoft_defender",
         "as_graph_answers",
         "queryCondition.queryText",
@@ -348,10 +362,9 @@ fn a_path_the_fixtures_name_is_mapped_exactly_when_the_table_says() {
 }
 
 /// Changes whose differences the table refuses with a reason of its own.
-const REFUSED_CHANGES: &[(&str, &str, &str, &str)] = &[
-    ("elastic", "as_kibana_answers", "severity", "\"low\""),
-    ("elastic", "as_kibana_answers", "risk_score", "21"),
-];
+/// None today: Elastic's `severity` and `risk_score`, the last fields refused
+/// for a reason of their own, have a reverse mapping ([`CHANGES`]).
+const REFUSED_CHANGES: &[(&str, &str, &str, &str)] = &[];
 
 #[test]
 fn every_refused_path_is_one_a_connector_emits() {
@@ -399,7 +412,9 @@ fn every_refused_path_is_one_a_connector_emits() {
             "{platform}: no connector emits a path under `{prefix}`"
         );
     }
-    assert!(entries >= 5);
+    // Three entries remain once Elastic's severity and risk score have a
+    // reverse mapping (google_secops `text`, Exabeam's sequences).
+    assert!(entries >= 3);
 }
 
 #[test]

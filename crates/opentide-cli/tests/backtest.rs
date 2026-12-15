@@ -519,6 +519,49 @@ fn the_plan_holds_the_schedule_the_block_extracts_to() {
     assert_eq!(text(first.get("alert_model").unwrap(), "unit"), "per_run");
 }
 
+/// The plan's text says once, under the entry, why a cut read of a rule with
+/// a `<`, `<=`, `==` or `!=` trigger is no bound; a `>` rule gets no note.
+#[test]
+fn the_plan_says_a_cut_read_is_no_bound_under_a_non_monotone_trigger() {
+    let trigger =
+        |operator: &str| format!("    trigger:\n      operator: {operator}\n      threshold: 3\n");
+    let text_of = |operator: &str| {
+        let ws = workspace(&[(
+            "a",
+            rule(1, &sentinel_block("PRODUCTION", &trigger(operator))),
+        )]);
+        let report = plan(ws.path(), &all());
+        report
+            .body
+            .iter()
+            .filter_map(|block| match block {
+                opentide_cli::commands::Block::Lines(lines) => Some(lines),
+                _ => None,
+            })
+            .flatten()
+            .map(opentide_cli::render::text::Text::as_plain)
+            .collect::<Vec<_>>()
+    };
+    // Two tenants reach the rule: each entry has its note under it.
+    for operator in ["LessThan", "Equal", "NotEqual"] {
+        let lines = text_of(operator);
+        assert_eq!(lines.len(), 4, "{operator}: {lines:?}");
+        for note in [&lines[1], &lines[3]] {
+            assert!(
+                note.contains("a cut read is no bound under this"),
+                "{operator}: {lines:?}"
+            );
+            assert!(note.contains("incomplete, never over"), "{lines:?}");
+        }
+    }
+    let lines = text_of("GreaterThan");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines.iter().all(|line| !line.contains("a cut read")),
+        "{lines:?}"
+    );
+}
+
 /// A rule type with no backtest is `unsupported` with the reason, never a
 /// fake schedule: a Splunk finding-based (risk) detection.
 #[test]

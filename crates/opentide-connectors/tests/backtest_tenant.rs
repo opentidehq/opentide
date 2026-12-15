@@ -514,7 +514,15 @@ fn unset_variables_are_sorted_once_and_leave_out_the_set_ones() {
             &setup,
             &Environment::from_pairs([("SET", ""), ("ZED", ""), ("ALPHA", "")])
         ),
-        Vec::<String>::new()
+        // A variable set to nothing is as unset as one not set at all.
+        ["ALPHA", "SET", "ZED"]
+    );
+    assert!(
+        unset_variables(
+            &setup,
+            &Environment::from_pairs([("SET", "1"), ("ZED", "z"), ("ALPHA", "a")])
+        )
+        .is_empty()
     );
 }
 

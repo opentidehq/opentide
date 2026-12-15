@@ -65,7 +65,7 @@ exit: 1
       "tenant": "soc"
     }
   ],
-  "message": "Deployment failed · 1 deleted, 2 unchanged, 1 failed, 0 not attempted · <SECONDS>",
+  "message": "Deployment failed · 3 unchanged, 1 failed, 0 not attempted · <SECONDS>",
   "next_actions": [],
   "ok": false,
   "plan": {
@@ -111,7 +111,7 @@ exit: 1
       "tenant": "soc"
     },
     {
-      "action": "delete",
+      "action": "unchanged",
       "error": null,
       "id": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0005",
       "name": "Elastic retire rule",
@@ -130,7 +130,7 @@ exit: 1
   ],
   "summary": {
     "create": 0,
-    "delete": 1,
+    "delete": 0,
     "disable": 0,
     "failed": 1,
     "not_attempted": 0,
@@ -138,7 +138,7 @@ exit: 1
     "seconds": 0.0,
     "skipped": 0,
     "tenants": 1,
-    "unchanged": 2,
+    "unchanged": 3,
     "update": 0,
     "upsert": 0
   }

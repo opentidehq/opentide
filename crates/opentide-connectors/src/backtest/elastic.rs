@@ -851,7 +851,10 @@ fn count(answer: &Value, per_run_cap: u64, tenant: &str) -> Result<Read, Connect
         .ok_or_else(unreadable)?;
     Ok(Read {
         days,
-        truncated: busiest >= per_run_cap,
+        // A run at the cap is complete unless Kibana says it stopped there (its
+        // "maximum alert limit" warning, which `native` reads): exactly the cap's
+        // worth of matches raise exactly that many alerts and warn of nothing.
+        truncated: busiest > per_run_cap,
     })
 }
 
