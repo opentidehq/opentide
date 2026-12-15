@@ -100,14 +100,16 @@
 //! ([`SplunkBacktest::retention_by_index`], and
 //! [`SplunkBacktest::retention_for`]: exactly the indexes a rule names, an
 //! internal one included, else every enabled non-internal one).
-//! [`Backtester::retention`] takes the sources the rule reads (the executor
-//! feeds it the indexes of the plan's source count) and answers
-//! [`SplunkBacktest::retention_for`] of them: the **shortest** over exactly
-//! those indexes, so a rule that reads only a long-retention index is not
-//! `clipped` by a short one; with no index the backtest can name (`index=*`) it
-//! answers the shortest of every enabled one, the conservative minimum, which
-//! never counts days that hold no data as quiet. An index the tenant does not
-//! list is "cannot say" (`None`: not clipped), not the shortest of the others.
+//! [`Backtester::retention`] takes the indexes the rule reads (the executor
+//! feeds it the plan's `SourceFilter.retention`: `index=` values only, never a
+//! `sourcetype` or `source`) and narrows only when it knows every one: the
+//! **shortest** over exactly those indexes, so a rule that reads only a
+//! long-retention index is not `clipped` by a short one. An exact name matches a
+//! listed, enabled index whatever its case; a pattern matches the enabled
+//! non-internal indexes it fits. Anything else (no index named, a pattern that
+//! matches nothing, a disabled, unlisted or period-less index, alone or among
+//! listed ones) answers the shortest of every enabled non-internal index, the
+//! conservative minimum, which never counts days that hold no data as quiet.
 //! The size limit of an index (`maxTotalDataSizeMB`) can freeze data sooner
 //! than the period: a lower bound the other way, **unverified**.
 //!
@@ -883,11 +885,16 @@ impl SplunkBacktest {
         Ok((!kept.is_empty()).then_some(kept))
     }
 
-    /// How long the data of a rule is kept: the shortest period over exactly
-    /// the `indexes` it names (an internal index included, a disabled one
-    /// not), or, when it names none, over every enabled non-internal index. An
-    /// index with no stated period is left out. `None` when it cannot say,
-    /// an index it names that the tenant does not list included.
+    /// How long the data of a rule is kept. Narrower than the whole tenant
+    /// only when every index the rule reads is known: the shortest period over
+    /// those indexes. An exact name matches a listed, enabled index whatever
+    /// its case (an internal one too); a pattern (`win*`) matches the enabled
+    /// non-internal indexes it fits, an internal one only if the pattern starts
+    /// with `_`. A rule that names no index, a name or pattern that matches no
+    /// enabled index with a stated period, or any one such among several, gets
+    /// the shortest over every enabled non-internal index: the conservative
+    /// answer, never "cannot say". `None` only when the tenant's answer is
+    /// partial, cut or holds no index with a period.
     ///
     /// # Errors
     ///
@@ -897,29 +904,59 @@ impl SplunkBacktest {
         cx: TenantContext<'_>,
         indexes: &[String],
     ) -> Result<Option<Duration>, ConnectorError> {
-        if indexes.is_empty() {
-            return Ok(self
-                .retention_by_index(cx)
-                .await?
-                .and_then(|held| held.into_values().min()));
-        }
         let Some(rows) = self.index_rows(cx).await? else {
             return Ok(None);
         };
-        // An index the tenant does not list: cannot say, not the shortest of
-        // those it does.
-        if indexes
+        let everywhere = rows
             .iter()
-            .any(|name| !rows.iter().any(|row| &row.title == name))
-        {
-            return Ok(None);
-        }
-        Ok(rows
-            .iter()
-            .filter(|row| !row.disabled && indexes.contains(&row.title))
+            .filter(|row| !row.disabled && !row.internal)
             .filter_map(|row| row.age)
-            .min())
+            .min();
+        if indexes.is_empty() {
+            return Ok(everywhere);
+        }
+        let mut narrowed: Option<Duration> = None;
+        for name in indexes {
+            let held = rows
+                .iter()
+                .filter(|row| !row.disabled && index_matches(name, row))
+                .filter_map(|row| row.age)
+                .min();
+            let Some(held) = held else {
+                return Ok(everywhere);
+            };
+            narrowed = Some(narrowed.map_or(held, |so_far| so_far.min(held)));
+        }
+        Ok(narrowed)
     }
+}
+
+/// Whether the index `row` is one that `name`, as a rule's `index=` value, reads.
+fn index_matches(name: &str, row: &IndexRow) -> bool {
+    let name = name.to_lowercase();
+    let title = row.title.to_lowercase();
+    if !name.contains('*') {
+        return name == title;
+    }
+    (!row.internal || name.starts_with('_')) && glob(&name, &title)
+}
+
+/// `pattern` (with `*` for any run of characters) against `text`, both lowercase.
+fn glob(pattern: &str, text: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let last = parts.pop().unwrap_or("");
+    for part in parts {
+        match rest.split_once(part) {
+            Some((_, after)) => rest = after,
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
 }
 
 /// One index on one server, as `| rest /services/data/indexes` lists it.

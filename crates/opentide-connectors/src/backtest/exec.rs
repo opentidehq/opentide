@@ -362,23 +362,34 @@ pub fn cached(
     Some(kept)
 }
 
-/// The sources the rule's own queries read (each distinct name once, in the
-/// order the plan has them): what the tenant's retention is asked for
-/// ([`Backtester::retention`]). Empty when the plan names none, which asks for
-/// the whole tenant's.
+/// The names the rule's own queries read that the tenant's retention is
+/// asked under (each distinct name once, in the order the plan has them:
+/// [`Backtester::retention`]). Empty, which asks for the whole tenant's, when
+/// any query of the plan does not name them all: one with no source, or whose
+/// filter holds no retention name (an SPL search by `sourcetype` only).
 #[must_use]
 pub fn retention_sources(plan: &Plan) -> Vec<String> {
-    let mut sources: Vec<String> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut covered: Vec<Option<&str>> = Vec::new();
     for query in &plan.queries {
         if let PlannedRequest::Source(request) = &query.request {
-            for name in &request.filter.sources {
-                if !sources.contains(name) {
-                    sources.push(name.clone());
+            let Some(held) = &request.filter.retention else {
+                return Vec::new();
+            };
+            covered.push(query.label.as_deref());
+            for name in held {
+                if !names.contains(name) {
+                    names.push(name.clone());
                 }
             }
         }
     }
-    sources
+    // A sub-query with no source request reads something unknown.
+    let unknown = plan.queries.iter().any(|query| {
+        !matches!(query.request, PlannedRequest::Source(_))
+            && !covered.contains(&query.label.as_deref())
+    });
+    if unknown { Vec::new() } else { names }
 }
 
 /// How long the tenant keeps its data, asked through the same places as a

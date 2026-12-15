@@ -2469,3 +2469,61 @@ fn retention_is_asked_once_for_each_set_of_sources_when_the_platform_keeps_it_pe
         "{asked:?}"
     );
 }
+
+/// A platform that does not keep its data per source is asked once for the
+/// tenant, whatever tables the rules read.
+#[test]
+fn retention_is_asked_once_across_different_tables_when_the_platform_does_not_keep_it_per_source() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block_of("SecurityEvent", 4688))),
+            ("b", rule(2, &sentinel_block_of("Syslog", 4689))),
+        ],
+        "",
+    );
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(
+        *scripted.retention_asked.lock().unwrap(),
+        vec![Vec::<String>::new()]
+    );
+}
+
+/// The same sources in another order are one question.
+#[test]
+fn the_same_sources_in_another_order_share_one_retention_request() {
+    let ws = workspace(
+        &[
+            (
+                "a",
+                rule(1, &sentinel_block_of("union SecurityEvent, Syslog", 4688)),
+            ),
+            (
+                "b",
+                rule(2, &sentinel_block_of("union Syslog, SecurityEvent", 4689)),
+            ),
+        ],
+        "",
+    );
+    let mut scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    scripted.reads_sources = true;
+    run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(
+        *scripted.retention_asked.lock().unwrap(),
+        vec![vec!["SecurityEvent".to_owned(), "Syslog".to_owned()]]
+    );
+}

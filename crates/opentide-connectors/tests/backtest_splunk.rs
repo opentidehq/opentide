@@ -1747,12 +1747,11 @@ async fn a_rule_naming_its_indexes_is_read_on_exactly_those_internal_ones_includ
         // an internal index named by the rule is read
         (named(&["_internal"]), Some(30 * DAY)),
         (named(&["main", "win", "_internal"]), Some(30 * DAY)),
-        // a disabled index holds no data, an unknown one is not listed
-        (named(&["old"]), None),
-        (named(&["nowhere"]), None),
-        // one named index the tenant does not list: cannot say, not the
-        // shortest of the ones it does
-        (named(&["main", "nowhere"]), None),
+        // a disabled index, an unlisted one, and one unlisted among listed
+        // ones: every enabled non-internal index, the conservative answer
+        (named(&["old"]), Some(30 * DAY)),
+        (named(&["nowhere"]), Some(30 * DAY)),
+        (named(&["main", "nowhere"]), Some(30 * DAY)),
     ];
     for (indexes, expected) in cases {
         let stand = Stand::new().await;
@@ -1791,23 +1790,39 @@ async fn the_backtesters_retention_is_the_shortest_over_the_rules_own_indexes() 
     use opentide_connectors::backtest::Backtester;
     let named = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
     // (what the rule reads, the retention asked of the tenant)
-    let cases: [(Vec<String>, Option<u64>); 6] = [
+    // The fixture: `main` 90 days (and 180 on another server), `web` 30, `win` 365,
+    // `old` 730 but disabled, `_internal` 30. Every enabled non-internal index: 30.
+    let cases: [(Vec<String>, u64); 16] = [
         // `win` keeps a year, the longest of them: the rule is not held to `web`'s 30 days
-        (named(&["win"]), Some(365 * DAY)),
-        (named(&["main"]), Some(90 * DAY)),
-        (named(&["main", "web"]), Some(30 * DAY)),
-        // no source the backtest can name: every enabled index, the shortest, as before
-        (named(&[]), Some(30 * DAY)),
-        // an index the tenant does not list: cannot say
-        (named(&["nowhere"]), None),
-        (named(&["win", "nowhere"]), None),
+        (named(&["win"]), 365 * DAY),
+        // the shortest over the servers that hold it
+        (named(&["main"]), 90 * DAY),
+        (named(&["main", "win"]), 90 * DAY),
+        (named(&["main", "web"]), 30 * DAY),
+        // a pattern that matches: the shortest over the indexes it fits
+        (named(&["wi*"]), 365 * DAY),
+        (named(&["ma*"]), 90 * DAY),
+        (named(&["w*"]), 30 * DAY),
+        (named(&["*in"]), 90 * DAY),
+        (named(&["m*n"]), 90 * DAY),
+        // a pattern that matches none: every enabled index
+        (named(&["zz*"]), 30 * DAY),
+        // a name in another case is the same index (Splunk's are lowercase)
+        (named(&["WIN"]), 365 * DAY),
+        (named(&["Wi*"]), 365 * DAY),
+        // no index named: every enabled index
+        (named(&[]), 30 * DAY),
+        // a disabled index, an unlisted one, and one unlisted among listed: every enabled index
+        (named(&["old"]), 30 * DAY),
+        (named(&["nowhere"]), 30 * DAY),
+        (named(&["win", "nowhere"]), 30 * DAY),
     ];
     for (sources, expected) in cases {
         let stand = Stand::new().await;
         stand.job(&job_of(6), &fixture("indexes")).await;
         let backtester = stand.backtester();
         let held = backtester.retention(stand.cx(), &sources).await.unwrap();
-        assert_eq!(held, expected.map(Duration::from_secs), "{sources:?}");
+        assert_eq!(held, Some(Duration::from_secs(expected)), "{sources:?}");
     }
 }
 
@@ -1839,7 +1854,8 @@ async fn a_period_of_zero_or_less_is_unknown_for_that_index_not_a_retention_of_n
         .retention_for(stand.cx(), &["zero".to_owned()])
         .await
         .unwrap();
-    assert_eq!(one, None);
+    // `zero` has no period: every enabled index, here `kept`'s ten days
+    assert_eq!(one, Some(Duration::from_secs(10 * DAY)));
     // all of them unknown: cannot say
     let stand = Stand::new().await;
     stand

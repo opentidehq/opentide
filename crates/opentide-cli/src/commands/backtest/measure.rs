@@ -794,7 +794,11 @@ async fn retention_of(
     sources: &[String],
 ) -> Option<Duration> {
     let key = if backtester.retention_reads_sources() {
-        sources.to_vec()
+        // Sorted: `[a, b]` and `[b, a]` are one question.
+        let mut sorted = sources.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        sorted
     } else {
         Vec::new()
     };

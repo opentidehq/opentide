@@ -3596,6 +3596,21 @@ fn the_retention_sources_are_the_plans_own_each_once_in_order() {
     assert_eq!(retention_sources(&plan), ["main", "web", "win"]);
 }
 
+#[test]
+fn a_query_with_no_retention_name_leaves_the_whole_tenants_retention() {
+    use opentide_connectors::backtest::exec::retention_sources;
+    let mut plan = folded_one(14);
+    plan.queries.push(source_over(&["main"]));
+    let mut by_sourcetype = source_over(&["syslog"]);
+    let PlannedRequest::Source(request) = &mut by_sourcetype.request else {
+        unreachable!("a source query");
+    };
+    request.filter = request.filter.clone().with_retention(None);
+    plan.queries.push(by_sourcetype);
+    // one query of two names no index: no index narrows the answer
+    assert!(retention_sources(&plan).is_empty());
+}
+
 /// The executor asks the tenant's retention for the sources of the plan, not
 /// for the whole tenant.
 #[test]
