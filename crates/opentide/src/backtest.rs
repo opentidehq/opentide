@@ -450,9 +450,9 @@ pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<Ba
     Ok(BacktestPlan::of(&planned))
 }
 
-/// Cancels one backtest ([`Connection::backtest_until`]
-/// (crate::connectors::Connection::backtest_until)): the run stops its
-/// searches, runs the platform's cleanup (a Datadog job's cancel and delete)
+/// Cancels one backtest
+/// ([`Connection::backtest_until`](crate::connectors::Connection::backtest_until)):
+/// the run stops its searches, runs the platform's cleanup (a Datadog job's cancel and delete)
 /// and settles with `interrupted`, naming a job it could not delete. Cloning
 /// it is cheap; cancelling before the call starts stops it at once.
 #[derive(Debug, Clone, Default)]
