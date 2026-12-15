@@ -41,9 +41,21 @@ const NAME: &str = "Sweep Rule - Rule";
 
 /// The real answer for the saved search holding the throttle.
 fn held() -> String {
+    fixture_text("throttled_saved_search")
+}
+
+/// The real answer for the saved search holding every setting the compile
+/// can emit (a schedule, a trigger condition, three actions and their
+/// parameters, the correlation search's settings).
+fn held_everything() -> String {
+    fixture_text("emitted_settings_saved_search")
+}
+
+fn fixture_text(name: &str) -> String {
     std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/splunk/throttled_saved_search.atom.xml"),
+            .join("tests/fixtures/splunk")
+            .join(format!("{name}.atom.xml")),
     )
     .unwrap()
 }
@@ -53,6 +65,10 @@ fn authorized() -> Vec<(String, String)> {
 }
 
 fn lookup() -> Interaction {
+    lookup_answering(held())
+}
+
+fn lookup_answering(answer: String) -> Interaction {
     Interaction {
         request: Request {
             method: "GET".into(),
@@ -63,7 +79,7 @@ fn lookup() -> Interaction {
         response: Response {
             status: 200,
             headers: vec![("content-type".into(), "text/xml".into())],
-            body: Body::Text(held()),
+            body: Body::Text(answer),
         },
     }
 }
@@ -124,7 +140,9 @@ fn a_block_that_stops_throttling_turns_suppression_off_in_the_first_update() {
         lookup(),
         update(
             "search=index%3Dmain+sourcetype%3Dauth+action%3Dsuccess+%7C+stats+count+by+user&cron_schedule=7+*+*+*+*&alert.severity=2\
-             &alert.managedBy=&description=Sweep.&alert.suppress=0\
+             &alert.managedBy=&description=Sweep.\
+             &action.correlationsearch.enabled=true&action.correlationsearch.label=Sweep+Rule+-+Rule\
+             &alert.suppress=0\
              &alert.suppress.period=&alert.suppress.fields=",
         ),
         update(
@@ -137,6 +155,8 @@ fn a_block_that_stops_throttling_turns_suppression_off_in_the_first_update() {
         ("alert.severity", Json::Int(2)),
         ("alert.managedBy", text("")),
         ("description", text("Sweep.")),
+        ("action.correlationsearch.enabled", text("true")),
+        ("action.correlationsearch.label", text(NAME)),
         ("is_scheduled", Json::Int(1)),
     ]);
     let done = block_on(async {
@@ -157,6 +177,7 @@ fn a_block_that_still_throttles_turns_suppression_on_in_the_second_update() {
         lookup(),
         update(
             "search=index%3Dmain+sourcetype%3Dauth+action%3Dsuccess+%7C+stats+count+by+user&cron_schedule=9+*+*+*+*&alert.severity=2\
+             &action.correlationsearch.enabled=true&action.correlationsearch.label=Sweep+Rule+-+Rule\
              &alert.suppress.period=1h&alert.suppress.fields=host",
         ),
         update(
@@ -167,10 +188,46 @@ fn a_block_that_still_throttles_turns_suppression_on_in_the_second_update() {
         ("search", text(SEARCH)),
         ("cron_schedule", text("9 * * * *")),
         ("alert.severity", Json::Int(2)),
+        ("action.correlationsearch.enabled", text("true")),
+        ("action.correlationsearch.label", text(NAME)),
         ("alert.suppress.period", text("1h")),
         ("alert.suppress.fields", text("host")),
         ("alert.suppress", text("1")),
         ("is_scheduled", Json::Int(1)),
+    ]);
+    let done = block_on(async {
+        Splunk::new()
+            .apply_saved_search(tenant.cx(), NAME, &body, false)
+            .await
+    })
+    .unwrap();
+    assert_eq!(done.unwrap(), Some(true));
+    assert_eq!(tenant.verify(), Vec::new());
+}
+
+/// The block stops setting everything the compile emits besides the search:
+/// the schedule, the trigger condition, the actions and the correlation
+/// search. One update carries every clearing, `actions` and the switches
+/// among them (`is_scheduled` goes off with the cron), and only the search
+/// waits. The actions' parameters (`action.email.subject`, ...) are not
+/// written: they are inherited from `alert_actions.conf`, and do nothing
+/// while the action is off.
+#[test]
+fn a_block_that_stops_emitting_everything_clears_it_in_the_first_update() {
+    let tenant = tenant(vec![
+        lookup_answering(held_everything()),
+        update(concat!(
+            "search=index%3Dmain+%7C+head+1&alert.managedBy=&description=Sweep.",
+            "&cron_schedule=&is_scheduled=0&alert_type=always&alert_comparator=&alert_threshold=",
+            "&actions=&action.notable=0&action.risk=0&action.email=0",
+            "&action.correlationsearch.enabled=0",
+        )),
+        update("search=index%3Dmain+sourcetype%3Dauth+action%3Dsuccess+%7C+stats+count+by+user"),
+    ]);
+    let body = settings(&[
+        ("search", text(SEARCH)),
+        ("alert.managedBy", text("")),
+        ("description", text("Sweep.")),
     ]);
     let done = block_on(async {
         Splunk::new()

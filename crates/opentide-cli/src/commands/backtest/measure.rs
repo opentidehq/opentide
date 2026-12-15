@@ -179,6 +179,9 @@ impl From<ExecError> for Failed {
         match error.cause() {
             ExecError::Cancelled => Self::Interrupted,
             ExecError::Unsupported(why) => Self::Unsupported(why.text().to_owned()),
+            // The backtester's own words: no replay of the rule, and no native plan
+            // the credential may run. Nothing was refused by the tenant for the rule.
+            ExecError::NoReplay(refusal) => Self::Unsupported(refusal.to_string()),
             _ if error.job_may_remain() => Self::JobMayRemain(error.reason().to_owned()),
             _ => Self::Unreachable(
                 denied_streams_cause(&error).unwrap_or_else(|| error.reason().to_owned()),

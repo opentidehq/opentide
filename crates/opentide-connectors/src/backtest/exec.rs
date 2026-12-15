@@ -103,6 +103,12 @@ pub enum ExecError {
     /// read-only credential.
     #[error("{0}")]
     Unsupported(UnsupportedScope),
+    /// The backtester has no way to measure the rule here: no replay of its
+    /// language, and no native plan the credential may run. The result is
+    /// `unsupported`, with the backtester's own words, and nothing wrong was
+    /// done by the tenant.
+    #[error("{0}")]
+    NoReplay(ConnectorError),
     /// The simulator could not answer.
     #[error(transparent)]
     Simulator(#[from] SimError),
@@ -158,6 +164,7 @@ impl ExecError {
         match self {
             Self::NotModelled(_) => "not_modelled",
             Self::Rejected(_) => "query_rejected",
+            Self::NoReplay(_) => "no_replay",
             Self::Unsupported(why) => why.as_str(),
             Self::Simulator(_) => "simulator",
             Self::Cancelled => "interrupted",
@@ -165,6 +172,7 @@ impl ExecError {
             Self::Connector(error) => match error {
                 ConnectorError::MissingCredential { .. }
                 | ConnectorError::Authentication { .. }
+                | ConnectorError::Forbidden { .. }
                 | ConnectorError::Setup { .. } => "credentials",
                 ConnectorError::Unreachable { .. } | ConnectorError::NetworkUnavailable { .. } => {
                     "network"
@@ -579,6 +587,46 @@ pub(crate) async fn run(
         .collect();
     let mut answers = crate::runtime::all(futures).await.into_iter();
     if let Some(error) = gate.error() {
+        // The tenant knows the credential and refuses the platform's own replay
+        // for what it may do (Elastic's preview, `403`): the rule is replayed
+        // instead where it has a replay, and `unsupported` where it has none
+        // (spec 1.9). A credential it does not accept (`401`) is not this.
+        if plan.kind == PlanKind::Native
+            && matches!(
+                &error,
+                ExecError::Connector(ConnectorError::Forbidden { .. })
+            )
+        {
+            let no_replay = |why: &str| {
+                ExecError::NoReplay(ConnectorError::unsupported(
+                    &cx.tenant.label.platform,
+                    &cx.tenant.label.tenant,
+                    format!(
+                        "the tenant refused the platform's own replay for this credential, \
+                         and the rule has no replay: {why}"
+                    ),
+                ))
+            };
+            // A rule the planner could not model without the platform's engine has
+            // no fallback: `unsupported` with fixed words, never `unreachable`.
+            let Some(replay) = &plan.fallback else {
+                return Err(no_replay("its schedule or query cannot be replayed"));
+            };
+            let rest = ExecInput {
+                budget: input
+                    .budget
+                    .map(|left| left.saturating_sub(started.elapsed())),
+                ..input
+            };
+            return match Box::pin(run(
+                backtester, cx, replay, rest, simulator, now, sent, known, None,
+            ))
+            .await
+            {
+                Err(ExecError::NoReplay(refusal)) => Err(no_replay(&refusal.to_string())),
+                other => other,
+            };
+        }
         return Err(error);
     }
     let retention = match answers.next() {
@@ -1432,6 +1480,8 @@ enum Halt {
     Down(ConnectorError),
     /// The tenant refused a query.
     Rejected(ConnectorError),
+    /// The backtester has no replay of the rule.
+    NoReplay(ConnectorError),
     /// The run was cancelled.
     Cancelled,
     /// The quota is spent.
@@ -1493,13 +1543,17 @@ impl<'a> Gate<'a> {
             .iter()
             .enumerate()
             .filter(|(_, (_, halt))| {
-                matches!(halt, Halt::Down(_) | Halt::Rejected(_) | Halt::Cancelled)
+                matches!(
+                    halt,
+                    Halt::Down(_) | Halt::Rejected(_) | Halt::NoReplay(_) | Halt::Cancelled
+                )
             })
             .min_by_key(|(_, (index, _))| *index)
             .map(|(at, _)| at)?;
         Some(match halts.swap_remove(at).1 {
             Halt::Down(error) => ExecError::Connector(error),
             Halt::Rejected(error) => ExecError::Rejected(error),
+            Halt::NoReplay(error) => ExecError::NoReplay(error),
             _ => ExecError::Cancelled,
         })
     }
@@ -1609,7 +1663,16 @@ impl<'a> Ctx<'a> {
     fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool, scope: bool) -> Lost {
         match error {
             ConnectorError::Cancelled => self.gate.halt(index, Halt::Cancelled),
-            ConnectorError::Refused { .. } if auxiliary => return Lost::Dropped,
+            ConnectorError::Refused { .. } | ConnectorError::Unsupported { .. } if auxiliary => {
+                return Lost::Dropped;
+            }
+            // A privilege the credential lacks for the retention or a source
+            // count is nothing the rule's plan depends on: the retention is
+            // unknown (`retention_unknown`) and the rule is still measured. Only
+            // the platform's own replay, which is no auxiliary request, falls
+            // back on it (`run`, spec 1.9).
+            ConnectorError::Forbidden { .. } if auxiliary => return Lost::Dropped,
+            ConnectorError::Unsupported { .. } => self.gate.halt(index, Halt::NoReplay(error)),
             ConnectorError::Refused { .. } => self.gate.halt(index, Halt::Rejected(error)),
             ConnectorError::Inconclusive { status: 429, .. } => {
                 self.gate.halt(index, Halt::Quota);

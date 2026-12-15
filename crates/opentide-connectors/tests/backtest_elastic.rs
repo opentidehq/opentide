@@ -775,12 +775,12 @@ fn assert_no_vendor_words(error: &ConnectorError) {
 }
 
 #[tokio::test]
-async fn a_refused_credential_is_authentication_and_says_only_the_status() {
+async fn a_credential_the_preview_forbids_is_forbidden_and_says_only_the_status() {
     let stand = Stand::new().await;
     stand.post(PREVIEW, "preview_forbidden").await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
+        matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
     assert_eq!(
@@ -836,14 +836,14 @@ async fn a_rule_the_preview_refuses_is_a_refusal_in_fixed_words() {
 }
 
 #[tokio::test]
-async fn a_credential_that_cannot_write_the_preview_index_is_authentication() {
+async fn a_credential_that_cannot_write_the_preview_index_is_forbidden() {
     // The preview answered 200 and its log carries the security exception:
-    // the read-only credential's case, which falls back to the replay.
+    // the case a backtest falls back to the replay from (spec 1.9).
     let stand = Stand::new().await;
     preview_with(&stand, "preview_privilege_error", "alerts_three").await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
+        matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
     assert_eq!(
@@ -1859,7 +1859,7 @@ async fn a_privilege_error_in_a_later_log_wins_over_a_rule_error_in_an_earlier_o
         .await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
+        matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
 }
@@ -2340,7 +2340,7 @@ fn default_request(language: LanguageId) -> SourceRequest {
 }
 
 fn refused(error: &ConnectorError) -> bool {
-    matches!(error, ConnectorError::Refused { .. })
+    matches!(error, ConnectorError::Unsupported { .. })
 }
 
 #[tokio::test]
@@ -2448,7 +2448,10 @@ async fn a_request_that_still_carries_the_data_view_marker_is_refused_unsent_as_
     let mut request = rows_request(LanguageId::Lucene, "a:b", &[]);
     request.scope = marker.clone();
     let error = rows(&stand, &request).await.unwrap_err();
-    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert!(
+        matches!(error, ConnectorError::Unsupported { .. }),
+        "{error:?}"
+    );
     assert_eq!(error.to_string(), words);
     let mut request = bins_request(
         LanguageId::Lucene,

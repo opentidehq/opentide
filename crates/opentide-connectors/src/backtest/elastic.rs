@@ -56,8 +56,10 @@
 //! The preview is the one `POST` that writes, into the preview index; the
 //! credential needs the `.preview.alerts-security.alerts-<space>` index
 //! privilege, which a read-only credential lacks: its `403`, or the log error
-//! Kibana returns for the privilege, is [`ConnectorError::Authentication`], so
-//! the executor falls back to the replay below with fidelity `replayed`.
+//! Kibana returns for the privilege, is [`ConnectorError::Forbidden`], so the
+//! executor falls back to the replay below with fidelity `replayed` (or, for a
+//! rule that has none, [`ConnectorError::Unsupported`] is the result's reason).
+//! A `401` is [`ConnectorError::Authentication`]: nothing falls back from it.
 //! Kibana's log has no error code, so the log error is told by its text: it
 //! must say `security_exception` or `unauthorized` and name the preview index.
 //!
@@ -534,7 +536,15 @@ fn max_signals(compiled: &Json) -> u64 {
 /// never the tenant's text.
 fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
     match status {
-        401 | 403 => ConnectorError::authentication(
+        // A credential the tenant does not accept: nothing falls back from it.
+        401 => ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            format!("Elastic refused the credential for the {what} on {tenant} (HTTP {status})"),
+        ),
+        // A credential it knows but that may not do this: a plan that needs less
+        // can still measure the rule (spec 1.9).
+        403 => ConnectorError::forbidden(
             PLATFORM,
             tenant,
             format!("Elastic refused the credential for the {what} on {tenant} (HTTP {status})"),
@@ -557,12 +567,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
 
 /// A refusal of the backtester's own, in fixed words.
 fn unsupported(tenant: &str, message: &str) -> ConnectorError {
-    ConnectorError::refused(
-        PLATFORM,
-        tenant,
-        format!("{message} (elastic '{tenant}')"),
-        None,
-    )
+    ConnectorError::unsupported(PLATFORM, tenant, format!("{message} (elastic '{tenant}')"))
 }
 
 /// An answer that is not the shape its API has.
@@ -741,7 +746,7 @@ impl Logs {
     /// that makes the count a lower bound this type cannot say.
     fn error(&self, tenant: &str) -> Option<ConnectorError> {
         if self.privilege {
-            return Some(ConnectorError::authentication(
+            return Some(ConnectorError::forbidden(
                 PLATFORM,
                 tenant,
                 format!(

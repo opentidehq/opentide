@@ -791,6 +791,8 @@ fn deploy_code(error: &ConnectorError) -> (&'static str, DeployScope) {
         ConnectorError::Crashed { .. } => ("connector_crashed", Tenant),
         ConnectorError::Refused { .. } => ("tenant_refused", Rule),
         ConnectorError::Authentication { .. } => ("authentication_failed", Tenant),
+        ConnectorError::Forbidden { .. } => ("authentication_failed", Rule),
+        ConnectorError::Unsupported { .. } => ("operation_unsupported", Rule),
         ConnectorError::QueryTimedOut { .. } => ("query_timed_out", Rule),
         ConnectorError::Gateway { .. } => ("tenant_gateway", Tenant),
         ConnectorError::Inconclusive { .. } => ("query_inconclusive", Rule),
@@ -839,6 +841,12 @@ fn located(error: &ConnectorError) -> Vec<(String, String)> {
             detail,
             ..
         }
+        | ConnectorError::Forbidden {
+            platform,
+            tenant,
+            detail,
+            ..
+        }
         | ConnectorError::QueryTimedOut {
             platform,
             tenant,
@@ -862,6 +870,9 @@ fn located(error: &ConnectorError) -> Vec<(String, String)> {
             platform, tenant, ..
         }
         | ConnectorError::Gateway {
+            platform, tenant, ..
+        }
+        | ConnectorError::Unsupported {
             platform, tenant, ..
         }
         | ConnectorError::NetworkUnavailable { platform, tenant } => (platform, tenant, None),
@@ -1689,7 +1700,10 @@ impl AuditError {
             ConnectorError::Answer { .. } => Self::new(AuditFailure::Unreadable),
             ConnectorError::MissingCredential { .. } => Self::new(AuditFailure::Credentials),
             ConnectorError::Setup { .. } => Self::new(AuditFailure::Setup),
-            ConnectorError::Authentication { .. } => Self::new(AuditFailure::Authentication),
+            ConnectorError::Authentication { .. } | ConnectorError::Forbidden { .. } => {
+                Self::new(AuditFailure::Authentication)
+            }
+            ConnectorError::Unsupported { .. } => Self::new(AuditFailure::Refused),
             ConnectorError::Gateway { status, .. }
             | ConnectorError::Inconclusive { status, .. } => {
                 Self::with_status(AuditFailure::Unavailable, *status)

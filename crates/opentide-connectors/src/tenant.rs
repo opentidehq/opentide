@@ -262,7 +262,7 @@ pub enum Native {
     /// plan is the ordinary one, not a fallback.
     NotRequested,
     /// The native plan needs more than read and the credential is read-only:
-    /// replay or estimate instead, and the result carries `native_fallback`.
+    /// replay or estimate instead, and the result's fidelity says so.
     FallBack,
 }
 
@@ -285,13 +285,15 @@ impl Backtest {
     };
 
     /// Whether *write*'s native plan may run with this connection, as the
-    /// executor and the planner ask (specification `backtest` 1.0, "Safety and
-    /// cost"). A read-only credential never writes; a Datadog job also needs
-    /// `native_jobs`.
+    /// executor and the planner ask (specification `backtest` 1.9, "Safety and
+    /// cost"). A `[tenants.backtest]` credential is not assumed to be
+    /// read-only: Elastic's preview is tried with whichever credential the
+    /// backtest holds, and a tenant that refuses it for privilege (`403`) is
+    /// replayed instead (`ConnectorError::Forbidden`). A Datadog job creates an
+    /// object, so it needs `native_jobs`, and a credential that may write.
     pub fn native(&self, write: NativeWrite) -> Native {
         match (write, self.source) {
-            (NativeWrite::Preview, CredentialSource::Setup) => Native::Allowed,
-            (NativeWrite::Preview, CredentialSource::ReadOnly) => Native::FallBack,
+            (NativeWrite::Preview, _) => Native::Allowed,
             (NativeWrite::Job, _) if !self.native_jobs => Native::NotRequested,
             (NativeWrite::Job, CredentialSource::Setup) => Native::Allowed,
             (NativeWrite::Job, CredentialSource::ReadOnly) => Native::FallBack,

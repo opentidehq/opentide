@@ -177,11 +177,36 @@ const ELASTIC_RULE: &str = "name: Example\nmetadata:\n  uuid: 11111111-1111-4111
     type: query\n    language: kuery\n    query: process.name:cmd.exe\n    severity: low\n    \
     risk_score: 21\n    interval: 5m\n    from: now-6m\n    index: [\"logs-*\"]\n";
 
-/// Elastic's own engine replays a rule through a preview, which writes: a
-/// read-only credential must never be planned onto it, whether or not the
-/// caller passes the compiled rule.
+fn elastic_tenant(url: &str, table: bool) -> TenantConfig {
+    let tenant = TenantConfig::new(
+        "elastic",
+        "siem",
+        [
+            ("url", url),
+            ("elasticsearch_url", url),
+            ("api_key", "$ELASTIC_WRITE"),
+            ("ssl", "true"),
+        ],
+    );
+    if table {
+        tenant.with_backtest([("api_key", "$ELASTIC_READ")])
+    } else {
+        tenant
+    }
+}
+
+fn previews(requests: Vec<wiremock::Request>) -> usize {
+    requests
+        .iter()
+        .filter(|request| request.url.path().contains("rules/preview"))
+        .count()
+}
+
+/// A `[tenants.backtest]` credential is not assumed read-only (spec 1.9):
+/// Elastic's preview is tried with it, as with the setup's, and it is the
+/// table's key that signs the request.
 #[tokio::test]
-async fn a_read_only_credential_is_never_sent_to_elastics_preview() {
+async fn a_backtest_table_credential_is_tried_on_elastics_preview() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -194,46 +219,78 @@ async fn a_read_only_credential_is_never_sent_to_elastics_preview() {
         .mount(&server)
         .await;
     let url = server.uri();
-    let elastic = |table: bool| {
-        let tenant = TenantConfig::new(
-            "elastic",
-            "siem",
-            [
-                ("url", url.as_str()),
-                ("elasticsearch_url", url.as_str()),
-                ("api_key", "$ELASTIC_WRITE"),
-                ("ssl", "true"),
-            ],
-        );
-        if table {
-            tenant.with_backtest([("api_key", "$ELASTIC_READ")])
-        } else {
-            tenant
-        }
-    };
     let rule = Rule::from_yaml(ELASTIC_RULE).unwrap();
     let compiled = options().compiled("{\"name\": \"Example\", \"type\": \"query\"}");
     let env = connect(&[("ELASTIC_WRITE", "w"), ("ELASTIC_READ", "r")]);
 
-    let read_only = Connection::open(&elastic(true), &env).unwrap();
-    let _ = read_only.backtest(&rule, &compiled).await;
-    let previews = |requests: Vec<wiremock::Request>| {
-        requests
-            .iter()
-            .filter(|request| request.url.path().contains("rules/preview"))
-            .count()
-    };
-    assert_eq!(previews(server.received_requests().await.unwrap()), 0);
+    let table = Connection::open(&elastic_tenant(&url, true), &env).unwrap();
+    let _ = table.backtest(&rule, &compiled).await;
+    let received = server.received_requests().await.unwrap();
+    let previewed: Vec<_> = received
+        .iter()
+        .filter(|request| request.url.path().contains("rules/preview"))
+        .collect();
+    assert!(!previewed.is_empty(), "the preview was not tried");
+    assert!(
+        previewed.iter().all(|request| {
+            request
+                .headers
+                .get("authorization")
+                .is_some_and(|value| value.to_str().unwrap_or_default() == "ApiKey r")
+        }),
+        "the preview was not signed with the table's key"
+    );
 
-    // The setup's credential may: the same rule is previewed.
+    // Without a table the setup's credential previews the same rule.
     server.reset().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
         .mount(&server)
         .await;
-    let writable = Connection::open(&elastic(false), &env).unwrap();
-    let _ = writable.backtest(&rule, &compiled).await;
+    let setup = Connection::open(&elastic_tenant(&url, false), &env).unwrap();
+    let _ = setup.backtest(&rule, &compiled).await;
     assert!(previews(server.received_requests().await.unwrap()) >= 1);
+}
+
+/// A preview the tenant refuses for privilege (`403`) of a rule that has no
+/// replay (Kibana KQL) is `operation_unsupported` with the reason, never a
+/// tenant that refused a query; a `401` is a credential the tenant does not
+/// accept (spec 1.9).
+#[tokio::test]
+async fn a_forbidden_preview_of_a_kql_rule_is_unsupported_and_a_401_is_authentication() {
+    let rule = Rule::from_yaml(ELASTIC_RULE).unwrap();
+    let compiled = options().compiled("{\"name\": \"Example\", \"type\": \"query\"}");
+    let env = connect(&[("ELASTIC_WRITE", "w"), ("ELASTIC_READ", "r")]);
+    for (status, code) in [
+        (403, "operation_unsupported"),
+        (401, "authentication_failed"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path_regex("rules/preview$"))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"statusCode": status, "message": "no"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "hits": {"hits": [], "total": {"value": 0}}, "aggregations": {}
+            })))
+            .mount(&server)
+            .await;
+        let connection = Connection::open(&elastic_tenant(&server.uri(), true), &env).unwrap();
+        let error = connection.backtest(&rule, &compiled).await.unwrap_err();
+        assert_eq!(error.code(), code, "{status}: {error}");
+        if status == 403 {
+            assert!(
+                error.to_string().contains("has no replay"),
+                "the reason is not said: {error}"
+            );
+        }
+        assert!(previews(server.received_requests().await.unwrap()) >= 1);
+    }
 }
 
 /// A connection opened for a backtest alone holds the read-only credential

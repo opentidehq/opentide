@@ -56,6 +56,23 @@ pub const SECOND_STAGE: [&str; 4] = ["alert.suppress", "is_scheduled", "actions"
 /// on Splunk Enterprise 10.6.1.1.
 pub const SECOND_STAGE_SWITCHES: [&str; 2] = ["alert.suppress", "is_scheduled"];
 
+/// The names of an `actions` value (`email, notable`): Splunk answers it
+/// sorted, the compile writes it in the tenant's order.
+fn action_names(actions: &str) -> Vec<String> {
+    actions
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The actions the saved search holds (`actions`, as answered).
+fn held_actions(held: Option<&(String, String)>) -> Vec<String> {
+    held.map(|(_, value)| action_names(value))
+        .unwrap_or_default()
+}
+
 /// Whether *key*, to be written as *value*, waits for the second update: a
 /// [`SECOND_STAGE`] key does, except a switch being turned off
 /// ([`SECOND_STAGE_SWITCHES`]).
@@ -373,7 +390,7 @@ impl SavedSearch {
         if !settings.contains_key("disabled") && self.disabled() {
             wanted.insert("disabled".into(), Json::Str("false".into()));
         }
-        for (key, default) in TYPED_DEFAULTS {
+        for (key, default) in TYPED_DEFAULTS.iter().copied() {
             if settings.contains_key(key) {
                 continue;
             }
@@ -387,6 +404,51 @@ impl SavedSearch {
             }
         }
         wanted
+    }
+
+    /// The two updates a deploy of *settings* writes, [`SavedSearch::wanted`]
+    /// split: what Splunk takes only once the others are set
+    /// ([`SECOND_STAGE`]) waits for the second, except a switch turned off,
+    /// which goes in the first with the settings it clears
+    /// ([`SECOND_STAGE_SWITCHES`]), and an action dropped from `actions`,
+    /// which leaves it before its parameters are cleared.
+    #[must_use]
+    pub fn stages(&self, settings: &Object) -> (Object, Object) {
+        let mut first = self.wanted(settings);
+        let mut second = Object::new();
+        // An action dropped from `actions` goes in the first update, before
+        // its parameters are cleared: Splunk refuses `action.email.to` set to
+        // the empty string while `actions` still lists `email` ("action.email.to
+        // is required if email action is enabled"). Names added to it wait for
+        // the second update, after their parameters.
+        let actions = first.get("actions").map(Json::to_text).map(|wanted| {
+            let held = held_actions(self.content.iter().find(|(name, _)| name == "actions"));
+            let wanted = action_names(&wanted);
+            let kept: Vec<String> = wanted
+                .iter()
+                .filter(|name| held.contains(name))
+                .cloned()
+                .collect();
+            let dropped = held.iter().any(|name| !wanted.contains(name));
+            (dropped.then_some(kept), wanted)
+        });
+        for key in SECOND_STAGE {
+            if key == "actions"
+                && let Some((Some(kept), wanted)) = &actions
+            {
+                first.insert("actions".into(), Json::Str(kept.join(", ")));
+                if kept != wanted {
+                    second.insert("actions".into(), Json::Str(wanted.join(", ")));
+                }
+                continue;
+            }
+            if first.get(key).is_some_and(|value| second_stage(key, value))
+                && let Some(value) = first.shift_remove(key)
+            {
+                second.insert(key.into(), value);
+            }
+        }
+        (first, second)
     }
 
     /// Whether a deploy of *settings* changes nothing: the tenant holds
@@ -427,34 +489,42 @@ impl SavedSearch {
                 return matches_send_time(&sent, held);
             }
             sent == held
+                || normal(key, &sent) == normal(key, held)
                 || matches!((flag(&sent), flag(held)), (Some(sent), Some(held)) if sent == held)
         })
     }
 }
 
 /// The typed settings the compile emits only when the block sets them, each
-/// with the default Splunk documents for it (#3610): what a saved search
-/// holds when nothing sets the setting, so what a request that omits it
-/// restores. A boolean is written as Splunk answers it, `1` or `0`.
+/// with what a saved search holds when nothing sets the setting, so what a
+/// request that omits it restores (#3610). A boolean is written as Splunk
+/// answers it, `1` or `0`.
 ///
-/// Source: Splunk's `savedsearches.conf.spec`, the setting's `Default:` line.
-/// The copy read is headed `Version 10.6.1.1`; the connector targets no
-/// single Splunk Enterprise version, and docs.splunk.com
-/// (`https://docs.splunk.com/Documentation/Splunk/latest/Admin/Savedsearchesconf`)
-/// refused the read from where this was written, so the copy is the spec
-/// file as mirrored at
-/// `https://raw.githubusercontent.com/jewnix/splunk-spec-files/master/savedsearches.conf.spec`.
+/// Two sources, both checked on Splunk Enterprise 10.6.1.1:
+///
+/// - the ten settings Splunk's `savedsearches.conf.spec` gives a `Default:`
+///   (the copy read is headed `Version 10.6.1.1`; docs.splunk.com refused the
+///   read from where this was written, so it is the spec file as mirrored at
+///   `https://raw.githubusercontent.com/jewnix/splunk-spec-files/master/savedsearches.conf.spec`):
+///   `alert.expires` through `dispatch.latest_time`;
+/// - the rest, which the spec does not default (a schedule, the alert's
+///   condition, `actions` and each action's switch, the correlation search's
+///   switch), as one saved search answered after the setting was cleared with
+///   the empty string (recorded: `tests/fixtures/splunk/`).
+///
+/// An action's *parameters* (`action.email.subject`,
+/// `action.notable.param.*`) are not here: they are inherited from
+/// `alert_actions.conf`, which an organisation customises and Enterprise
+/// Security ships its own values for, so an omitted one is the tenant's,
+/// whether the action is on or off.
+///
 /// Check each line against the version of the tenant before relying on it.
-///
-/// Only the settings the spec gives a default for, under the name the REST
-/// API uses, are here. Left out, so the tenant's when omitted and not
-/// written: `cron_schedule` ("No default", and clearing it leaves
-/// `is_scheduled` on), `is_scheduled` (the spec names `enableSched`),
-/// `alert_type`, `alert_comparator` and `alert_threshold` (the spec names
-/// `counttype`, `relation` and `quantity`), `actions`, and the `action.*`
-/// settings of Enterprise Security (`action.correlationsearch.*`,
-/// `action.notable.*`, `action.risk.*`), which the core spec does not list.
-pub const TYPED_DEFAULTS: [(&str, &str); 10] = [
+/// Left out, so the tenant's when omitted and not written: an action's
+/// parameters, `disabled` (the
+/// status decides it, [`SavedSearch::wanted`]), `alert.managedBy` (always
+/// sent), `search` and `description` (always sent), and every key the compile
+/// never emits (`advanced`).
+pub const TYPED_DEFAULTS: &[(&str, &str)] = &[
     // `alert.expires`: "Default: 24h".
     ("alert.expires", "24h"),
     // `alert.suppress`: "Default: false".
@@ -472,6 +542,20 @@ pub const TYPED_DEFAULTS: [(&str, &str); 10] = [
     ("alert_condition", ""),
     ("dispatch.earliest_time", ""),
     ("dispatch.latest_time", ""),
+    // The schedule: an unscheduled saved search holds no cron.
+    ("cron_schedule", ""),
+    ("is_scheduled", "0"),
+    // The trigger condition: `always` with no comparator or threshold.
+    ("alert_type", "always"),
+    ("alert_comparator", ""),
+    ("alert_threshold", ""),
+    // The actions the saved search runs, and each one's switch.
+    ("actions", ""),
+    ("action.notable", "0"),
+    ("action.risk", "0"),
+    ("action.email", "0"),
+    // The correlation search's switch.
+    ("action.correlationsearch.enabled", "0"),
 ];
 
 /// The prefix of a placeholder for a value only the send knows
@@ -495,6 +579,19 @@ fn matches_send_time(sent: &str, held: &str) -> bool {
             .iter()
             .zip(&held)
             .all(|(sent, held)| sent == held || is_send_time(sent))
+}
+
+/// *text* as Splunk answers the setting *key*: `actions` is a set, answered
+/// sorted (`email, notable, risk`), whatever order it was sent in (the compile
+/// writes the tenant's `actions_enabled` order). Recorded on Splunk Enterprise
+/// 10.6.1.1.
+fn normal(key: &str, text: &str) -> String {
+    if key != "actions" {
+        return text.to_owned();
+    }
+    let mut names = action_names(text);
+    names.sort_unstable();
+    names.join(", ")
 }
 
 /// Whether a cron field is exactly one `<send-time:NAME>` placeholder.
@@ -1200,15 +1297,7 @@ impl Splunk {
         if saved.unchanged(template.unwrap_or(settings)) {
             return Ok(Some(false));
         }
-        let mut first = saved.wanted(settings);
-        let mut second = Object::new();
-        for key in SECOND_STAGE {
-            if first.get(key).is_some_and(|value| second_stage(key, value))
-                && let Some(value) = first.shift_remove(key)
-            {
-                second.insert(key.into(), value);
-            }
-        }
+        let (first, second) = saved.stages(settings);
         self.update_saved_search(cx, &saved, &first).await?;
         if !second.is_empty() {
             self.update_saved_search(cx, &saved, &second).await?;
@@ -1765,7 +1854,7 @@ pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Diff
                     {
                         shown.clone_from(there);
                     }
-                    (key.clone(), Json::Str(shown))
+                    (key.clone(), Json::Str(normal(key, &shown)))
                 })
                 .collect(),
         )
@@ -1777,7 +1866,7 @@ pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Diff
         &Json::Object(
             held_settings
                 .iter()
-                .map(|(key, value)| (key.clone(), Json::Str(text(value))))
+                .map(|(key, value)| (key.clone(), Json::Str(normal(key, &text(value)))))
                 .collect(),
         ),
         &DRIFT,
@@ -2002,14 +2091,11 @@ mod tests {
         sets.insert("alert.expires".into(), Json::Str("48h".into()));
         assert!(stale.unchanged(&sets));
         assert_eq!(stale.wanted(&sets), sets);
-        // The tenant's: an `advanced` key, and a setting the compile emits
-        // that has no documented default here.
+        // The tenant's: an `advanced` key and a setting the compile never emits.
         let theirs = with(&[
             ("request.ui_dispatch_view", "search"),
             ("alert.track", "1"),
-            ("alert_type", "custom"),
-            ("cron_schedule", "5 * * * *"),
-            ("action.notable.param.rule_title", "by hand"),
+            ("display.general.type", "statistics"),
         ]);
         assert!(theirs.unchanged(&sent));
         assert_eq!(theirs.wanted(&sent), sent);
@@ -2018,6 +2104,273 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), TYPED_DEFAULTS.len());
+    }
+
+    /// A saved search holding *pairs*, with the search a request names.
+    fn holding(pairs: &[(&str, &str)]) -> SavedSearch {
+        SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: std::iter::once(("search", "index=main"))
+                .chain(pairs.iter().copied())
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect(),
+        }
+    }
+
+    /// The request of a block that sends *pairs* besides the search.
+    fn sending(pairs: &[(&str, &str)]) -> Object {
+        std::iter::once(("search", "index=main"))
+            .chain(pairs.iter().copied())
+            .map(|(key, value)| (key.to_owned(), Json::Str(value.into())))
+            .collect()
+    }
+
+    /// A setting the compile emits, that the block stopped setting and the
+    /// tenant still holds, is restored to what Splunk holds when nothing sets
+    /// it, so the next deploy writes it back and drift reports it (#3610):
+    /// the schedule, the trigger condition, the actions and their switches,
+    /// and the correlation search's switch. The held values and the defaults
+    /// are the ones a Splunk Enterprise 10.6.1.1 answered
+    /// (`tests/fixtures/splunk/`).
+    #[test]
+    fn a_removed_emitted_setting_is_restored_to_what_splunk_holds_unset() {
+        let sent = sending(&[]);
+        for (key, held, restored) in [
+            ("cron_schedule", "7 * * * *", ""),
+            ("is_scheduled", "1", "0"),
+            ("alert_type", "number of events", "always"),
+            ("alert_comparator", "greater than", ""),
+            ("alert_threshold", "3", ""),
+            ("actions", "email, notable, risk", ""),
+            ("action.notable", "1", "0"),
+            ("action.risk", "1", "0"),
+            ("action.email", "1", "0"),
+            ("action.correlationsearch.enabled", "1", "0"),
+        ] {
+            let saved = holding(&[(key, held)]);
+            assert!(!saved.unchanged(&sent), "{key} held as {held:?}");
+            assert_eq!(
+                saved.wanted(&sent).get(key),
+                Some(&Json::Str(restored.into())),
+                "{key}"
+            );
+            // What Splunk holds when nothing sets it, empty, or not at all.
+            assert!(holding(&[(key, restored)]).unchanged(&sent), "{key}");
+            assert!(holding(&[(key, "")]).unchanged(&sent), "{key} empty");
+            assert!(holding(&[]).unchanged(&sent), "{key} absent");
+            // A block that sets it is its own.
+            let mut sets = sent.clone();
+            sets.insert(key.into(), Json::Str(held.into()));
+            assert!(saved.unchanged(&sets), "{key} set by the block");
+        }
+    }
+
+    /// An action's parameter the block omits is the tenant's, whether the
+    /// action is on or off: it is inherited from `alert_actions.conf`, which an
+    /// organisation customises and Enterprise Security ships its own values
+    /// for, so it is never compared, explained or written.
+    #[test]
+    fn an_omitted_action_parameter_is_the_tenants_whether_the_action_is_on_or_off() {
+        for (action, key, held) in [
+            ("action.notable", "action.notable.param.rule_title", "x"),
+            ("action.notable", "action.notable.param.severity", "high"),
+            ("action.risk", "action.risk.param._risk_message", "m"),
+            ("action.email", "action.email.to", "a@example.com"),
+            ("action.email", "action.email.priority", "1"),
+            ("action.email", "action.email.subject", "ACME alert: $name$"),
+            ("action.email", "action.email.content_type", "plain"),
+            ("action.email", "action.email.sendcsv", "1"),
+            ("action.email", "action.email.include.results_link", "0"),
+            (
+                "action.correlationsearch.enabled",
+                "action.correlationsearch.label",
+                "L",
+            ),
+            (
+                "action.correlationsearch.enabled",
+                "action.correlationsearch.annotations.mitre_attack",
+                "T1059",
+            ),
+        ] {
+            let on = if action == "action.correlationsearch.enabled" {
+                "true"
+            } else {
+                "1"
+            };
+            // On in the request, the tenant holds it on and the parameter.
+            let sent = sending(&[(action, on)]);
+            let saved = holding(&[(action, "1"), (key, held)]);
+            assert!(saved.unchanged(&sent), "{key}, {action} on");
+            assert!(explain(&saved, &sent).is_empty(), "{key}, {action} on");
+            assert!(!saved.wanted(&sent).contains_key(key), "{key}");
+            // The action listed in `actions` is on too.
+            if let Some(name) = action.strip_prefix("action.")
+                && name != "correlationsearch.enabled"
+            {
+                let listed = holding(&[("actions", name), (key, held)]);
+                assert!(listed.unchanged(&sending(&[("actions", name)])), "{key}");
+            }
+            // Off in the request.
+            let off = holding(&[(key, held)]);
+            assert!(off.unchanged(&sending(&[])), "{key}, {action} off");
+            assert!(
+                explain(&off, &sending(&[])).is_empty(),
+                "{key}, {action} off"
+            );
+            // A block that sets it is its own.
+            let mut sets = sent.clone();
+            sets.insert(key.into(), Json::Str("other".into()));
+            assert!(!saved.unchanged(&sets), "{key} set by the block");
+        }
+    }
+
+    /// A tenant whose `alert_actions.conf` is customised (the email subject)
+    /// holds that value in its saved searches, with email off or on: it is
+    /// unchanged, and drift lists no difference.
+    #[test]
+    fn a_customised_email_subject_is_the_tenants_while_email_is_off() {
+        let saved = holding(&[
+            ("actions", ""),
+            ("action.email", "0"),
+            ("action.email.subject", "ACME alert: $name$"),
+        ]);
+        assert!(saved.unchanged(&sending(&[])));
+        assert!(explain(&saved, &sending(&[])).is_empty());
+        assert!(saved.unchanged(&sending(&[("action.email", "0"), ("actions", "")])));
+        // Email on in the request, the block silent about the subject: the
+        // tenant's subject is still the tenant's.
+        let enabled = holding(&[
+            ("actions", "email"),
+            ("action.email", "1"),
+            ("action.email.subject", "ACME alert: $name$"),
+        ]);
+        let on = sending(&[("action.email", "1"), ("actions", "email")]);
+        assert!(enabled.unchanged(&on));
+        assert!(explain(&enabled, &on).is_empty());
+        // The block sets another subject: its own.
+        let mut sets = on.clone();
+        sets.insert("action.email.subject".into(), Json::Str("Hit".into()));
+        assert!(!enabled.unchanged(&sets));
+        assert_eq!(explain(&enabled, &sets)[0].path, "action\\.email\\.subject");
+    }
+
+    /// The Enterprise Security case: `action.notable.param.security_domain`
+    /// held `threat` (a value ES, or a person, set) while notable is off is
+    /// unchanged.
+    #[test]
+    fn a_notable_parameter_is_the_tenants_while_notable_is_off() {
+        let saved = holding(&[
+            ("actions", ""),
+            ("action.notable.param.security_domain", "threat"),
+        ]);
+        assert!(saved.unchanged(&sending(&[])));
+        assert!(explain(&saved, &sending(&[])).is_empty());
+    }
+
+    /// Removing an action from a block still works: `actions` loses the name
+    /// and `action.<name>` goes to `0`, in the first update, and drift
+    /// reports both; its parameters stay as the tenant holds them.
+    #[test]
+    fn removing_an_action_clears_actions_and_its_switch_only() {
+        let saved = holding(&[
+            ("actions", "email, notable"),
+            ("action.email", "1"),
+            ("action.email.to", "a@example.com"),
+            ("action.email.subject", "ACME alert: $name$"),
+            ("action.notable", "1"),
+            ("action.notable.param.rule_title", "x"),
+        ]);
+        let sent = sending(&[
+            ("actions", "notable"),
+            ("action.notable", "1"),
+            ("action.notable.param.rule_title", "x"),
+        ]);
+        assert!(!saved.unchanged(&sent));
+        let paths: Vec<String> = explain(&saved, &sent).into_iter().map(|d| d.path).collect();
+        assert_eq!(paths, ["actions", "action\\.email"]);
+        let (first, second) = saved.stages(&sent);
+        assert_eq!(first.get("actions"), Some(&Json::Str("notable".into())));
+        assert_eq!(first.get("action.email"), Some(&Json::Str("0".into())));
+        assert!(!first.contains_key("action.email.to"));
+        assert!(!first.contains_key("action.email.subject"));
+        assert!(!second.contains_key("actions"));
+    }
+
+    /// An action dropped from `actions` leaves it in the first update (before
+    /// anything else is written); one added waits for the second, after its
+    /// parameters. A tenant holding `email, notable` and a block now sending
+    /// `notable, risk` drops `email` first and lists `risk` after.
+    #[test]
+    fn an_action_leaves_actions_before_its_parameters_and_joins_after_them() {
+        let held = |actions: &str| holding(&[("actions", actions)]);
+        let text = |stage: &Object, key: &str| stage.get(key).map(Json::to_text);
+        // Dropped: `email` leaves in the first update.
+        let (first, second) = held("email, notable").stages(&sending(&[("actions", "notable")]));
+        assert_eq!(text(&first, "actions").as_deref(), Some("notable"));
+        assert!(!second.contains_key("actions"));
+        // Every action dropped: `actions` is emptied in the first update.
+        let (first, second) = held("email, notable").stages(&sending(&[("actions", "")]));
+        assert_eq!(text(&first, "actions").as_deref(), Some(""));
+        assert!(!second.contains_key("actions"));
+        // Dropped and added: the kept ones first, the whole list after.
+        let (first, second) =
+            held("email, notable").stages(&sending(&[("actions", "notable, risk")]));
+        assert_eq!(text(&first, "actions").as_deref(), Some("notable"));
+        assert_eq!(text(&second, "actions").as_deref(), Some("notable, risk"));
+        // Only added: after the parameters, as before.
+        let (first, second) = held("notable").stages(&sending(&[("actions", "notable, risk")]));
+        assert!(!first.contains_key("actions"));
+        assert_eq!(text(&second, "actions").as_deref(), Some("notable, risk"));
+        // Unchanged: after the parameters, as before.
+        let (first, second) = held("notable").stages(&sending(&[("actions", "notable")]));
+        assert!(!first.contains_key("actions"));
+        assert_eq!(text(&second, "actions").as_deref(), Some("notable"));
+    }
+
+    /// Splunk's booleans are `1`/`0` or `true`/`false`, a switch included.
+    #[test]
+    fn a_switch_held_as_a_word_is_held_as_its_number() {
+        let saved = SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: vec![
+                ("search".into(), "index=main".into()),
+                ("action.email".into(), "false".into()),
+                ("is_scheduled".into(), "false".into()),
+            ],
+        };
+        let sent: Object = [("search".to_owned(), Json::Str("index=main".into()))]
+            .into_iter()
+            .collect();
+        assert!(saved.unchanged(&sent));
+    }
+
+    /// Splunk answers `actions` sorted, so a request listing the same actions
+    /// in another order (the compile writes the tenant's `actions_enabled`
+    /// order) is held, and drift lists no difference for it.
+    #[test]
+    fn actions_are_a_set_whatever_order_they_are_sent_in() {
+        let saved = SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: vec![
+                ("search".into(), "index=main".into()),
+                ("actions".into(), "email, notable, risk".into()),
+            ],
+        };
+        let sends = |actions: &str| -> Object {
+            [
+                ("search".to_owned(), Json::Str("index=main".into())),
+                ("actions".to_owned(), Json::Str(actions.into())),
+            ]
+            .into_iter()
+            .collect()
+        };
+        assert!(saved.unchanged(&sends("notable, risk, email")));
+        assert!(explain(&saved, &sends("notable, risk, email")).is_empty());
+        assert!(!saved.unchanged(&sends("notable, risk")));
+        assert_eq!(explain(&saved, &sends("notable, risk")).len(), 1);
     }
 
     /// A body that is not the dry run's writes is never in sync, whatever
