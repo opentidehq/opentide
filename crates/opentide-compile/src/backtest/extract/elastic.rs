@@ -62,7 +62,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     } else {
         Clock::Event
     };
-    let schedule = Schedule::interval(interval, window, Duration::ZERO, clock);
+    // Kibana's range filter is `lte`: a run reads its end instant too (spec 1.11).
+    let schedule = Schedule::interval(interval, window, Duration::ZERO, clock).with_end_inclusive();
 
     // A tenant whose `setup.suppression` is `false` deploys no
     // `alert_suppression` (`elastic::Setup::from_tenant`).
@@ -441,7 +442,50 @@ mod tests {
         assert_eq!(
             run(&query("query")).unwrap().schedule,
             Schedule::interval(5 * MINUTE, 6 * MINUTE, Duration::ZERO, Clock::Event)
+                .with_end_inclusive()
         );
+    }
+
+    /// Kibana's range filter is `lte` (spec 1.11): a run reads its end instant,
+    /// so an event at exactly a run's time is that run's, and the replay
+    /// agrees with the native preview on the one that matters, the last run of a
+    /// UTC day.
+    #[test]
+    fn a_run_reads_its_end_instant_and_the_replay_assigns_an_event_on_it_to_that_run() {
+        use crate::backtest::{Observation, Window, simulate::simulate};
+        let got = run(&query("query")).unwrap();
+        let window = Window::new(
+            "2026-12-09T00:00:00Z".parse().unwrap(),
+            "2026-12-11T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let runs: Vec<_> = got
+            .schedule
+            .runs(&window, Duration::ZERO)
+            .unwrap()
+            .collect();
+        let last_of_day = runs
+            .iter()
+            .find(|run| run.t == "2026-12-09T23:55:00Z".parse::<jiff::Timestamp>().unwrap())
+            .unwrap();
+        // `[23:49:00, 23:55:00]` at a millisecond resolution.
+        assert_eq!(
+            last_of_day.read_from,
+            "2026-12-09T23:49:00Z".parse().unwrap()
+        );
+        assert_eq!(
+            last_of_day.read_to,
+            "2026-12-09T23:55:00.001Z".parse().unwrap()
+        );
+        // One event exactly on that run's time, one a millisecond after.
+        let mut on = Observation::new("2026-12-09T23:55:00Z".parse().unwrap());
+        on.id = Some("on".into());
+        let mut after = Observation::new("2026-12-09T23:55:00.001Z".parse().unwrap());
+        after.id = Some("after".into());
+        let simulated = simulate(&got.model, &runs, &[on, after], &window).unwrap();
+        // The first is raised by run 23:55 on the 9th, as Kibana raises it; the
+        // second by the 10th's first run, the 00:00 one.
+        assert_eq!(simulated.daily.as_slice(), [1, 1]);
     }
 
     #[test]
@@ -454,6 +498,7 @@ mod tests {
         assert_eq!(
             got.schedule,
             Schedule::interval(HOUR, 70 * MINUTE, Duration::ZERO, Clock::Event)
+                .with_end_inclusive()
         );
     }
 
