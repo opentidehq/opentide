@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "actions[0].frequency.summary",
+      "kind": "changed",
+      "expected": false,
+      "observed": true
+    }
+  ]
+}
