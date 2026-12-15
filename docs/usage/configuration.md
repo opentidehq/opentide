@@ -18,6 +18,8 @@ flowchart LR
   client --> parent["4 · Parent instance<br/>(nested workspaces)"]
 ```
 
+The parent instance is the `.opentide/configurations/` folder directly above your workspace's folder (`../.opentide/configurations/`). When there is one, its files are layered last, so on a key both set, the parent wins; a workspace whose parent folder has no `.opentide/configurations/` reads layers 1 to 3 alone. An invalid file in the parent stops a command as one of your own does, and names the parent's path. Every command reads it, `--repo` included. A folder `GIT_CEILING_DIRECTORIES` lists is never read as a parent.
+
 You only ever edit **layer 3** — your workspace. You override just the keys you care about; everything else falls through to the package defaults.
 
 ```
