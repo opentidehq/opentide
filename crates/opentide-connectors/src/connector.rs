@@ -1703,13 +1703,14 @@ impl AuditError {
     }
 
     /// A tenant's answer of `status` to the read: a `2xx` that could not be
-    /// read, `401` and `403` are refused credentials, a 5xx an unavailable tenant, anything else a
-    /// refusal.
+    /// read, `401` and `403` are refused credentials, a 5xx, a `408` or a `429`
+    /// (the answers [`crate::error::is_inconclusive`] names) an unavailable
+    /// tenant, anything else a refusal.
     pub const fn answered(status: u16) -> Self {
         match status {
             200..=299 => Self::with_status(AuditFailure::Unreadable, status),
             401 | 403 => Self::with_status(AuditFailure::Authentication, status),
-            500..=599 => Self::with_status(AuditFailure::Unavailable, status),
+            500..=599 | 408 | 429 => Self::with_status(AuditFailure::Unavailable, status),
             _ => Self::with_status(AuditFailure::Refused, status),
         }
     }
@@ -2544,7 +2545,8 @@ mod tests {
             (403, AuditFailure::Authentication),
             (400, AuditFailure::Refused),
             (404, AuditFailure::Refused),
-            (429, AuditFailure::Refused),
+            (408, AuditFailure::Unavailable),
+            (429, AuditFailure::Unavailable),
             (499, AuditFailure::Refused),
             (500, AuditFailure::Unavailable),
             (503, AuditFailure::Unavailable),
