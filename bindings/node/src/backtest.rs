@@ -706,6 +706,109 @@ mod tests {
         given.options()
     }
 
+    /// Every option `plan` takes reaches the facade's options, and nothing it
+    /// does not take is set (`From<PlanOptions>`).
+    #[test]
+    fn every_option_plan_takes_reaches_the_given_options() {
+        let given = Given::from(PlanOptions {
+            window: Some(Either::A(14.0)),
+            from_date: Some("2026-12-01".to_owned()),
+            to_date: Some("2026-12-04".to_owned()),
+            max_queries_per_rule: Some(7.0),
+            phases: Some(2.0),
+            now: Some(Either::B("2026-12-14T05:00:00Z".to_owned())),
+            path: Some("rules/a.yaml".to_owned()),
+        });
+        let Some(Either::A(days)) = given.window else {
+            panic!("the window: {:?}", given.window)
+        };
+        assert_eq!(days, 14.0);
+        assert_eq!(given.from_date.as_deref(), Some("2026-12-01"));
+        assert_eq!(given.to_date.as_deref(), Some("2026-12-04"));
+        assert_eq!(given.max_queries_per_rule, Some(7.0));
+        assert_eq!(given.phases, Some(2.0));
+        assert_eq!(
+            given.now,
+            Some(When::Text("2026-12-14T05:00:00Z".to_owned()))
+        );
+        assert_eq!(given.path.as_deref(), Some("rules/a.yaml"));
+        // What a plan does not take stays unset.
+        assert_eq!(
+            (
+                given.timeout,
+                given.budget_daily_mean,
+                given.budget_daily_peak
+            ),
+            (None, None, None)
+        );
+        assert_eq!(given.compiled, None);
+        // Nothing given is nothing set.
+        let none = Given::from(PlanOptions {
+            window: None,
+            from_date: None,
+            to_date: None,
+            max_queries_per_rule: None,
+            phases: None,
+            now: None,
+            path: None,
+        });
+        assert!(none.window.is_none() && none.now.is_none());
+        assert_eq!(
+            (none.from_date, none.to_date, none.path),
+            (None, None, None)
+        );
+        assert_eq!((none.max_queries_per_rule, none.phases), (None, None));
+    }
+
+    /// The same for `connection.backtest`'s options, and its signal.
+    #[test]
+    fn every_option_backtest_takes_reaches_the_given_options() {
+        let (given, signal) = given(Some(BacktestOptions {
+            window: Some(Either::B("30d".to_owned())),
+            from_date: Some("2026-12-01".to_owned()),
+            to_date: Some("2026-12-04".to_owned()),
+            max_queries_per_rule: Some(7.0),
+            phases: Some(2.0),
+            timeout: Some(1.5),
+            budget_daily_mean: Some(2.5),
+            budget_daily_peak: Some(11.0),
+            compiled: Some("{}".to_owned()),
+            now: Some(Either::B("2026-12-14T05:00:00Z".to_owned())),
+            path: Some("rules/a.yaml".to_owned()),
+            signal: None,
+        }));
+        assert!(signal.is_none());
+        let Some(Either::B(window)) = given.window else {
+            panic!("the window: {:?}", given.window)
+        };
+        assert_eq!(window, "30d");
+        assert_eq!(given.from_date.as_deref(), Some("2026-12-01"));
+        assert_eq!(given.to_date.as_deref(), Some("2026-12-04"));
+        assert_eq!(given.max_queries_per_rule, Some(7.0));
+        assert_eq!(given.phases, Some(2.0));
+        assert_eq!(given.timeout, Some(1.5));
+        assert_eq!(given.budget_daily_mean, Some(2.5));
+        assert_eq!(given.budget_daily_peak, Some(11.0));
+        assert_eq!(given.compiled.as_deref(), Some("{}"));
+        assert_eq!(
+            given.now,
+            Some(When::Text("2026-12-14T05:00:00Z".to_owned()))
+        );
+        assert_eq!(given.path.as_deref(), Some("rules/a.yaml"));
+        // No options at all is nothing set and no signal.
+        let (none, signal) = super::given(None);
+        assert!(signal.is_none());
+        assert_eq!(
+            (
+                none.window.is_none(),
+                none.from_date,
+                none.timeout,
+                none.compiled
+            ),
+            (true, None, None, None)
+        );
+    }
+
     #[test]
     fn a_count_is_a_whole_number_from_one_to_u32_max() {
         assert_eq!(count("phases", 1.0).unwrap(), 1);

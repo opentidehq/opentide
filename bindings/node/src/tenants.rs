@@ -1626,6 +1626,145 @@ mod tests {
         assert_eq!(failure.code, "interrupted");
     }
 
+    const RULE: &str = "name: Example
+metadata:
+  uuid: 11111111-1111-4111-8111-111111111111
+  schema: rule::1.1
+configurations:
+  sentinel_one:
+    status: RELEASE
+    name: Example
+    severity: HIGH
+    condition:
+      type: Single Event
+      single_event:
+        query: event.type = \"Process Creation\"
+";
+
+    /// A SentinelOne console on loopback that answers every request with the
+    /// three alerts' rows: it reads each request whole, answers it and closes.
+    fn console() -> String {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        // 2026-12-11T10:00Z, 2026-12-12T10:00Z and 2026-12-12T11:00Z, in milliseconds.
+        let (first, second, third) = (
+            1_796_983_200_000_i64,
+            1_797_069_600_000_i64,
+            1_797_073_200_000_i64,
+        );
+        let body = serde_json::json!({ "data": {
+            "status": "FINISHED",
+            "progress": 100,
+            "queryId": "q-1",
+            "columns": [{ "name": "event.time" }, { "name": "endpoint.name" }],
+            "data": [
+                [serde_json::json!(first), serde_json::json!("ws-1")],
+                [serde_json::json!(second), serde_json::json!("ws-2")],
+                [serde_json::json!(third), serde_json::json!("ws-3")],
+            ],
+        }})
+        .to_string();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut seen = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                // The head, then as many body bytes as it announces.
+                let wanted = loop {
+                    let Ok(read) = stream.read(&mut chunk) else {
+                        break None;
+                    };
+                    if read == 0 {
+                        break None;
+                    }
+                    seen.extend_from_slice(&chunk[..read]);
+                    let text = String::from_utf8_lossy(&seen).to_lowercase();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break Some(end + 4 + length);
+                    }
+                };
+                while wanted.is_some_and(|total| seen.len() < total) {
+                    let Ok(read) = stream.read(&mut chunk) else {
+                        break;
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    seen.extend_from_slice(&chunk[..read]);
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    /// `run_backtest` resolves to the result's document as the facade writes
+    /// it: the counts the tenant's rows give, in a text that parses, never an
+    /// empty or a made-up one.
+    #[test]
+    fn a_backtest_resolves_to_the_results_document() {
+        let open_console = soc(&console());
+        let connection = open(&open_console, environment(&[("S1_API_TOKEN", "s3cret")])).unwrap();
+        let rule = opentide::backtest::Rule::from_yaml(RULE).unwrap();
+        let options = crate::backtest::Given {
+            window: Some(Either::B("3d".to_owned())),
+            now: Some(crate::backtest::When::Text(
+                "2026-12-14T05:00:00Z".to_owned(),
+            )),
+            ..crate::backtest::Given::default()
+        }
+        .options()
+        .unwrap();
+        let cancel = opentide::backtest::BacktestCancel::new();
+        let text = run(run_backtest(
+            Arc::clone(&connection.inner),
+            rule,
+            options,
+            cancel,
+        ))
+        .unwrap();
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(document["platform"], "sentinel_one");
+        assert_eq!(document["tenant"], "soc");
+        assert_eq!(document["rule"]["name"], "Example");
+        assert_eq!(document["status"], "within");
+        assert_eq!(document["alerts"], 3);
+        assert_eq!(document["daily"], serde_json::json!([1, 2, 0]));
+        assert_eq!(document["window"]["days"], 3);
+        // Counts only: no row of the tenant is in the text.
+        assert!(!text.contains("ws-1") && !text.contains("s3cret"), "{text}");
+    }
+
+    /// A tenant nothing listens at fails the backtest with its code: the
+    /// failure is carried, not turned into a document.
+    #[test]
+    fn a_backtest_on_a_tenant_that_cannot_be_reached_fails_with_its_code() {
+        let closed = soc("http://127.0.0.1:9");
+        let connection = open(&closed, environment(&[("S1_API_TOKEN", "s3cret")])).unwrap();
+        let rule = opentide::backtest::Rule::from_yaml(RULE).unwrap();
+        let options = opentide::backtest::BacktestOptions::default();
+        let cancel = opentide::backtest::BacktestCancel::new();
+        let failure = run(run_backtest(
+            Arc::clone(&connection.inner),
+            rule,
+            options,
+            cancel,
+        ))
+        .unwrap_err();
+        assert_eq!(failure.code, "tenant_unreachable");
+        assert!(!failure.message.contains("s3cret"), "{failure:?}");
+    }
+
     #[test]
     fn a_platform_that_cannot_check_live_says_so() {
         let lab = TenantConfig::new(
