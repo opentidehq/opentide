@@ -2384,3 +2384,111 @@ async fn a_chunk_never_asks_for_more_buckets_than_a_grouping_holds() {
         json!([{"field": "timestamp", "timeunit": "1s"}])
     );
 }
+
+/// A rule has data from the day every stream it reads has some: the start is
+/// the youngest of the streams' oldest messages, so an old stream does not hide
+/// a young one. One search a stream.
+#[tokio::test]
+async fn the_start_of_a_rule_with_two_streams_is_the_younger_ones() {
+    let stand = Stand::new().await;
+    // `sysmon` holds ten days, `winlogs` two.
+    for (id, age) in [(STREAM_ID, 10 * 24), (OTHER_STREAM_ID, 2 * 24)] {
+        Mock::given(method("POST"))
+            .and(path(MESSAGES))
+            .and(body_partial_json(json!({"streams": [id]})))
+            .respond_with(oldest_answered(Duration::from_hours(age)))
+            .mount(&stand.server)
+            .await;
+    }
+    for aliases in [["sysmon", "winlogs"], ["winlogs", "sysmon"]] {
+        let aliases: Vec<String> = aliases.iter().map(|alias| (*alias).to_owned()).collect();
+        let kept = backtester(Caps::default())
+            .retention(stand.cx(), &aliases)
+            .await
+            .unwrap()
+            .unwrap();
+        let two_days = Duration::from_hours(2 * 24);
+        assert!(
+            kept >= two_days && kept <= two_days + Duration::from_hours(1),
+            "{kept:?}"
+        );
+    }
+    // Two searches a call, each over one stream.
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 4);
+    assert!(
+        bodies
+            .iter()
+            .all(|body| body["streams"].as_array().unwrap().len() == 1)
+    );
+}
+
+/// A stream with no message has no start to wait for; every stream empty has
+/// none at all; an error of any stream leaves the whole unknown.
+#[tokio::test]
+async fn an_empty_stream_is_left_out_and_a_failing_one_leaves_the_retention_unknown() {
+    let empty = ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "timestamp"}],
+        "datarows": [],
+    }));
+    let both = ["sysmon".to_owned(), "winlogs".to_owned()];
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .and(body_partial_json(json!({"streams": [STREAM_ID]})))
+        .respond_with(empty)
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .and(body_partial_json(json!({"streams": [OTHER_STREAM_ID]})))
+        .respond_with(oldest_answered(Duration::from_hours(3 * 24)))
+        .mount(&stand.server)
+        .await;
+    let kept = backtester(Caps::default())
+        .retention(stand.cx(), &both)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        kept >= Duration::from_hours(3 * 24) && kept <= Duration::from_hours(3 * 24 + 1),
+        "{kept:?}"
+    );
+    // Every stream empty: no start.
+    let stand = Stand::new().await;
+    mount_oldest(
+        &stand,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "schema": [{"column_type": "field", "field": "timestamp"}],
+            "datarows": [],
+        })),
+    )
+    .await;
+    assert_eq!(
+        backtester(Caps::default())
+            .retention(stand.cx(), &both)
+            .await
+            .unwrap(),
+        None
+    );
+    // One stream's answer is cut: unknown, however old the other is.
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .and(body_partial_json(json!({"streams": [STREAM_ID]})))
+        .respond_with(oldest_answered(Duration::from_hours(48)))
+        .mount(&stand.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .and(body_partial_json(json!({"streams": [OTHER_STREAM_ID]})))
+        .respond_with(ResponseTemplate::new(504))
+        .mount(&stand.server)
+        .await;
+    assert!(
+        backtester(Caps::default())
+            .retention(stand.cx(), &both)
+            .await
+            .is_err()
+    );
+}
