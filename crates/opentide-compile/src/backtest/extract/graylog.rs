@@ -134,6 +134,17 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     if let Schedule::Cron { zone, .. } = &schedule {
         unverified.extend(zone_note(zone));
     }
+    // `alert` defaults to true; only a written `false` turns it off.
+    let not_counted = (block.get("alert").and_then(Json::as_bool) == Some(false)).then(|| {
+        "alert is false: the definition's events are not alerts, so they are reported beside \
+         the budget"
+            .to_owned()
+    });
+
+    // A definition whose events are not alerts is `skipped`, whatever its
+    // condition or limit says: a condition the replay cannot judge, or a limit
+    // deploy refuses, is no reason to call it `unsupported`.
+    let uncounted = not_counted.is_some();
     let model = match block.get("aggregation").filter(|a| a.as_object().is_some()) {
         Some(aggregation) => {
             let group_by = list(aggregation.get("group_by"));
@@ -144,25 +155,26 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             };
             AlertModel {
                 group_by,
-                trigger: Some(trigger(text(aggregation, "condition"), unit)?),
+                trigger: match trigger(text(aggregation, "condition"), unit) {
+                    Ok(trigger) => Some(trigger),
+                    Err(_) if uncounted => None,
+                    Err(error) => return Err(error),
+                },
                 ..AlertModel::new(unit)
             }
         }
         None => AlertModel {
             cap: Some(Cap {
-                n: event_limit(block)?,
+                n: match event_limit(block) {
+                    Ok(limit) => limit,
+                    Err(_) if uncounted => DEFAULT_EVENT_LIMIT,
+                    Err(error) => return Err(error),
+                },
                 past: Past::Drop,
             }),
             ..AlertModel::new(Unit::PerResult)
         },
     };
-
-    // `alert` defaults to true; only a written `false` turns it off.
-    let not_counted = (block.get("alert").and_then(Json::as_bool) == Some(false)).then(|| {
-        "alert is false: the definition's events are not alerts, so they are reported beside \
-         the budget"
-            .to_owned()
-    });
 
     let source_note = source_note(block, tenant_setup, &schedule);
     let scope = list(block.get("streams"));
@@ -608,6 +620,27 @@ mod tests {
         assert_eq!(ok(r#"{"query":"x"}"#).not_counted, None);
         assert_eq!(ok(r#"{"query":"x","alert":true}"#).not_counted, None);
         assert_eq!(ok(r#"{"query":"x","alert":null}"#).not_counted, None);
+    }
+
+    /// `alert: false` is checked before the condition and the limit: such a
+    /// definition is not counted, so it is not `unsupported` for a condition
+    /// the replay cannot judge or a limit deploy refuses.
+    #[test]
+    fn an_alert_false_definition_is_not_counted_whatever_its_condition_or_limit() {
+        for aggregation in [
+            r#""aggregation":{"group_by":"u","condition":"avg(b) > 3"}"#,
+            r#""aggregation":{"group_by":"u","condition":"count() > 3 AND count() < 9"}"#,
+            r#""aggregation":{"condition":"count() < 5"}"#,
+            r#""aggregation":{"group_by":"u","condition":"("}"#,
+            r#""event_limit":0"#,
+            r#""event_limit":5000"#,
+        ] {
+            let extracted = ok(&format!(r#"{{"query":"x","alert":false,{aggregation}}}"#));
+            assert!(extracted.not_counted.is_some(), "{aggregation}");
+            // The same definition with `alert` true is unsupported.
+            let counted = run(&format!(r#"{{"query":"x","alert":true,{aggregation}}}"#));
+            assert!(counted.is_err(), "{aggregation}");
+        }
     }
 
     #[test]
