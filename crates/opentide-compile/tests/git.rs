@@ -2664,3 +2664,291 @@ fn a_checkout_without_a_commit_has_no_history() {
         None
     );
 }
+
+// ---- the files a change touched, and the base's folder ------------------------------
+
+/// `.opentide/configurations` and rules, committed (`one`), then edited (`two`):
+/// a.yaml modified, b.yaml untouched, c.yaml deleted, d.yaml added, a
+/// configuration file edited, a file outside both changed.
+fn rules_and_configurations() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "objects/rules/a.yaml", "a1\n");
+    write(&root, "objects/rules/b.yaml", "b1\n");
+    write(&root, "objects/rules/c.yaml", "c1\n");
+    write(&root, ".opentide/configurations/backtest.toml", "x1\n");
+    write(
+        &root,
+        ".opentide/configurations/platforms/sentinel.toml",
+        "s1\n",
+    );
+    write(&root, ".opentide/other/o.toml", "o1\n");
+    write(&root, "outside.txt", "t1\n");
+    commit(&root, "one");
+    write(&root, "objects/rules/a.yaml", "a2\n");
+    std::fs::remove_file(root.join("objects/rules/c.yaml")).unwrap();
+    write(&root, "objects/rules/d.yaml", "d1\n");
+    write(&root, ".opentide/configurations/backtest.toml", "x2\n");
+    write(&root, "outside.txt", "t2\n");
+    commit(&root, "two");
+    (dir, root)
+}
+
+fn rules_changed(
+    root: &Path,
+    keep: &dyn Fn(&str) -> bool,
+) -> (Vec<git::ChangedRule>, Option<String>) {
+    let env = |_: &str| None;
+    let source = git::diff_source(&env);
+    git::changed_rules(root, root, &env, source, keep).unwrap()
+}
+
+fn summary(
+    rules: &[git::ChangedRule],
+) -> Vec<(String, git::ChangeState, Option<String>, Option<String>)> {
+    rules
+        .iter()
+        .map(|rule| {
+            (
+                rule.path.clone(),
+                rule.state,
+                rule.base.clone(),
+                rule.head.clone(),
+            )
+        })
+        .collect()
+}
+
+/// The last commit's changes the filter keeps, sorted by path, each with its
+/// state and the text its base and its head held: a modification has both, a
+/// deletion only the base, an addition only the head. An untouched file is not
+/// there.
+#[test]
+fn the_changed_rules_have_their_state_and_both_texts() {
+    let (_dir, root) = rules_and_configurations();
+    let (rules, note) = rules_changed(&root, &|path| path.starts_with("objects/rules/"));
+    assert_eq!(note, None);
+    assert_eq!(
+        summary(&rules),
+        [
+            (
+                "objects/rules/a.yaml".to_owned(),
+                git::ChangeState::Modified,
+                Some("a1\n".to_owned()),
+                Some("a2\n".to_owned())
+            ),
+            (
+                "objects/rules/c.yaml".to_owned(),
+                git::ChangeState::Deleted,
+                Some("c1\n".to_owned()),
+                None
+            ),
+            (
+                "objects/rules/d.yaml".to_owned(),
+                git::ChangeState::Added,
+                None,
+                Some("d1\n".to_owned())
+            ),
+        ]
+    );
+}
+
+/// The filter decides which paths come back, whatever the folder: the
+/// configuration's file and the one outside are there when it keeps them, and
+/// nothing is when it keeps nothing.
+#[test]
+fn the_filter_decides_which_changed_files_come_back() {
+    let (_dir, root) = rules_and_configurations();
+    let (all, _) = rules_changed(&root, &|_| true);
+    let paths: Vec<&str> = all.iter().map(|rule| rule.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            ".opentide/configurations/backtest.toml",
+            "objects/rules/a.yaml",
+            "objects/rules/c.yaml",
+            "objects/rules/d.yaml",
+            "outside.txt"
+        ]
+    );
+    let (none, note) = rules_changed(&root, &|_| false);
+    assert_eq!((none, note), (Vec::new(), None));
+    let (one, _) = rules_changed(&root, &|path| path == "outside.txt");
+    assert_eq!(
+        summary(&one),
+        [(
+            "outside.txt".to_owned(),
+            git::ChangeState::Modified,
+            Some("t1\n".to_owned()),
+            Some("t2\n".to_owned())
+        )]
+    );
+}
+
+/// A repository's first commit has no base: every file is an addition with no
+/// base text.
+#[test]
+fn a_first_commit_adds_every_file_with_no_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "objects/rules/a.yaml", "a1\n");
+    commit(&root, "one");
+    let (rules, _) = rules_changed(&root, &|_| true);
+    assert_eq!(
+        summary(&rules),
+        [(
+            "objects/rules/a.yaml".to_owned(),
+            git::ChangeState::Added,
+            None,
+            Some("a1\n".to_owned())
+        )]
+    );
+}
+
+/// An Azure push names no commit before it: the files are the last commit's,
+/// and the note says so.
+#[test]
+fn the_note_of_the_diff_comes_back_with_the_rules() {
+    let (_dir, root) = rules_and_configurations();
+    let sha = git_cmd(&root, &["rev-parse", "HEAD"]);
+    let map: HashMap<String, String> =
+        [("TF_BUILD", "True"), ("BUILD_SOURCEVERSION", sha.as_str())]
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+    let env = move |name: &str| map.get(name).cloned();
+    let source = git::diff_source(&env);
+    let (rules, note) =
+        git::changed_rules(&root, &root, &env, source, &|path| path == "outside.txt").unwrap();
+    assert_eq!(rules.len(), 1);
+    let note = note.expect("a push with no commit before it is warned");
+    assert!(note.starts_with(git::LAST_COMMIT_ONLY_PREFIX), "{note}");
+}
+
+fn base_files(root: &Path, under: &str) -> Result<Option<git::BaseFiles>, GitError> {
+    let env = |_: &str| None;
+    let source = git::diff_source(&env);
+    git::base_files(root, root, &env, source, under)
+}
+
+/// The files the **base** holds under the folder, as they were before the last
+/// commit: their path relative to the workspace and their bytes, sorted, and
+/// nothing outside the folder (the rules, a sibling folder, the file at the root)
+/// or of the head's edits.
+#[test]
+fn the_base_files_are_the_folders_as_the_base_held_it() {
+    let (_dir, root) = rules_and_configurations();
+    let found = base_files(&root, ".opentide/configurations")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        found,
+        [
+            (
+                ".opentide/configurations/backtest.toml".to_owned(),
+                b"x1\n".to_vec()
+            ),
+            (
+                ".opentide/configurations/platforms/sentinel.toml".to_owned(),
+                b"s1\n".to_vec()
+            ),
+        ]
+    );
+    // The folder is spelled with or without slashes.
+    assert_eq!(
+        base_files(&root, "/.opentide/configurations/")
+            .unwrap()
+            .unwrap(),
+        found
+    );
+    // A folder the base lacks holds nothing; one whose name only starts the same
+    // does not leak in.
+    assert_eq!(base_files(&root, "nothing").unwrap().unwrap(), Vec::new());
+    assert_eq!(
+        base_files(&root, ".opentide/config").unwrap().unwrap(),
+        Vec::new()
+    );
+}
+
+/// With no base (a first commit) nothing is trusted: `None`, not an empty folder.
+#[test]
+fn the_base_files_of_a_first_commit_are_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, ".opentide/configurations/backtest.toml", "x1\n");
+    commit(&root, "one");
+    assert_eq!(base_files(&root, ".opentide/configurations").unwrap(), None);
+}
+
+/// A workspace inside a larger repository: the paths are relative to the
+/// workspace, and only its own folder is read (a sibling workspace's is not).
+#[test]
+fn the_base_files_of_a_workspace_below_the_top_are_relative_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&top, &["init", "-q", "-b", "main"]);
+    write(&top, "ws/.opentide/configurations/backtest.toml", "x1\n");
+    write(&top, "other/.opentide/configurations/backtest.toml", "y1\n");
+    write(&top, "ws/note.txt", "n1\n");
+    commit(&top, "one");
+    write(&top, "ws/note.txt", "n2\n");
+    commit(&top, "two");
+    let found = base_files(&top.join("ws"), ".opentide/configurations")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        found,
+        [(
+            ".opentide/configurations/backtest.toml".to_owned(),
+            b"x1\n".to_vec()
+        )]
+    );
+}
+
+/// A link or a submodule the base holds in the folder is refused, naming its
+/// path: its target text is not a file to trust.
+#[cfg(unix)]
+#[test]
+fn a_link_or_a_submodule_in_the_base_folder_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "elsewhere/backtest.toml", "x1\n");
+    std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+    std::os::unix::fs::symlink(
+        "../../elsewhere/backtest.toml",
+        root.join(".opentide/configurations/backtest.toml"),
+    )
+    .unwrap();
+    write(&root, "note.txt", "n1\n");
+    commit(&root, "one");
+    write(&root, "note.txt", "n2\n");
+    commit(&root, "two");
+    let Err(GitError::Refused(message)) = base_files(&root, ".opentide/configurations") else {
+        panic!("a link in the base is refused");
+    };
+    assert!(
+        message.starts_with(".opentide/configurations/backtest.toml is a link or a submodule"),
+        "{message}"
+    );
+    // A link outside the folder is no concern of it.
+    let outside = tempfile::tempdir().unwrap();
+    let other = dunce::canonicalize(outside.path()).unwrap();
+    git_cmd(&other, &["init", "-q", "-b", "main"]);
+    write(&other, "elsewhere/x.toml", "x\n");
+    std::os::unix::fs::symlink("elsewhere/x.toml", other.join("link.toml")).unwrap();
+    write(&other, ".opentide/configurations/backtest.toml", "x1\n");
+    commit(&other, "one");
+    write(&other, "note.txt", "n");
+    commit(&other, "two");
+    assert_eq!(
+        base_files(&other, ".opentide/configurations")
+            .unwrap()
+            .unwrap()
+            .len(),
+        1
+    );
+}

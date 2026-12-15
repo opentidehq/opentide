@@ -2661,3 +2661,67 @@ fn the_same_sources_in_another_order_share_one_retention_request() {
         vec![vec!["SecurityEvent".to_owned(), "Syslog".to_owned()]]
     );
 }
+
+// ---- the secrets a report masks are those of the tenants measured -------------------
+
+/// The values of the variables the **measured** tenants' setups name are masked
+/// in every free text, and the values of tenants that are not measured are not
+/// (a tenant never reached holds no secret the report needs to hide): a rule
+/// named after `prod`'s secret is masked, one named after `both`'s is not, on a
+/// run of `prod` alone.
+#[test]
+fn a_report_masks_the_measured_tenants_secrets_only() {
+    const OTHER: &str = "other-tenant-secret";
+    let ws = workspace(
+        &[
+            (
+                "a",
+                rule(1, &sentinel_block("PRODUCTION", 4688))
+                    .replace("name: Rule 1", &format!("name: Rule {SECRET}")),
+            ),
+            (
+                "b",
+                rule(2, &sentinel_block("PRODUCTION", 4689))
+                    .replace("name: Rule 2", &format!("name: Rule {OTHER}")),
+            ),
+        ],
+        "",
+    );
+    // `both` reads its credential from another variable.
+    let platform = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let file = std::fs::read_to_string(&platform).unwrap();
+    let (prod, both) = file.split_once("[[tenants]]\nname = \"both\"").unwrap();
+    std::fs::write(
+        &platform,
+        format!(
+            "{prod}[[tenants]]\nname = \"both\"{}",
+            both.replace("$AZURE_CLIENT_SECRET", "$OTHER_SECRET")
+        ),
+    )
+    .unwrap();
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+        &[("AZURE_CLIENT_SECRET", SECRET), ("OTHER_SECRET", OTHER)],
+        false,
+    );
+    let names: Vec<&str> = results(&report)
+        .iter()
+        .map(|result| text(result.get("rule").unwrap(), "name"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            // Sorted by uuid: rule 1, then rule 2.
+            "Rule ***".to_owned(),
+            format!("Rule {OTHER}"),
+        ]
+    );
+}
