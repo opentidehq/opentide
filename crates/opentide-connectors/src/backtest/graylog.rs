@@ -178,6 +178,16 @@ pub const PER_MINUTE: u32 = 120;
 /// The queries in flight at once.
 pub const CONCURRENCY: u32 = 2;
 
+/// The age of the oldest message is an offset from this read's clock, which the
+/// planner subtracts from its own, later one, so an age taken to the second
+/// starts the window after the data (a run, or several, lost, and the first
+/// alert with it). It is rounded up to the hour instead: a window that starts
+/// early costs no alert, since nothing is there, and one that starts late does.
+const AGE_STEP_SECS: u64 = 3_600;
+
+/// How far back the start of the data is looked for: the longest window.
+const OLDEST_HORIZON: SignedDuration = SignedDuration::from_hours(91 * 24);
+
 /// The query that matches every message of a stream.
 const MATCH_ALL: &str = "*";
 
@@ -267,13 +277,20 @@ impl Backtester for GraylogBacktest {
         }
     }
 
-    /// An index set's rotation and retention are not read: not known.
+    /// An index set's rotation and retention are not read. What the rule's
+    /// streams hold is: the age of their oldest message (`oldest_age`), which
+    /// is where the data starts, and so where the effective window does.
     fn retention<'a>(
         &'a self,
-        _cx: TenantContext<'a>,
-        _sources: &'a [String],
+        cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async { Ok(None) })
+        Box::pin(self.oldest_age(cx, sources))
+    }
+
+    /// The streams are the rule's, asked once for each set of them.
+    fn retention_reads_sources(&self) -> bool {
+        true
     }
 
     fn rows<'a>(
@@ -740,6 +757,79 @@ impl GraylogBacktest {
                 "Graylog's backtest replays Lucene queries only",
             ))
         }
+    }
+
+    /// How old the oldest message of the rule's streams (the tenant's default
+    /// when it names none) is, within [`OLDEST_HORIZON`]: one search over them
+    /// with no query filter, the data-presence count's scope, sorted by time
+    /// with a page of one. `None` when they hold nothing in that time, or no
+    /// stream is named to ask.
+    ///
+    /// # Errors
+    ///
+    /// The tenant's: a refused search, a cut or partial answer (the retention
+    /// is then unknown, the rule measured all the same).
+    async fn oldest_age(
+        &self,
+        cx: TenantContext<'_>,
+        aliases: &[String],
+    ) -> Result<Option<Duration>, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let streams = stream_ids(cx, aliases)?;
+        if streams.is_empty() {
+            return Ok(None);
+        }
+        let now = Timestamp::now();
+        let window = TimeWindow {
+            start: now - OLDEST_HORIZON,
+            end: now,
+        };
+        let Some(last) = last_instant(window) else {
+            return Ok(None);
+        };
+        let body = json!({
+            "query": MATCH_ALL,
+            "streams": streams,
+            "timerange": timerange(window, last),
+            "fields": ["timestamp"],
+            "sort": "timestamp",
+            "sort_order": "asc",
+            "from": 0,
+            "size": 1,
+        });
+        let (body, partial) = match self
+            .post(cx, MESSAGES_PATH, &body, "message search")
+            .await?
+        {
+            Reply::Cut => return Err(timed_out(&tenant, "message search")),
+            Reply::Body { body, partial } => (body, partial),
+        };
+        if partial {
+            return Err(ConnectorError::inconclusive(
+                PLATFORM,
+                &tenant,
+                200,
+                format!("Graylog answered the message search on {tenant} in part"),
+                None,
+            ));
+        }
+        let raw = datarows(&body).ok_or_else(|| unreadable(&tenant, "message search"))?;
+        let Some(first) = raw.first() else {
+            return Ok(None);
+        };
+        let index = schema(&body)
+            .iter()
+            .position(|(field, _)| field.as_deref() == Some("timestamp"))
+            .ok_or_else(|| unreadable(&tenant, "message search"))?;
+        let oldest: Timestamp = first
+            .get(index)
+            .and_then(Value::as_str)
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| unreadable(&tenant, "message search"))?;
+        let age = u64::try_from(now.duration_since(oldest).as_secs()).unwrap_or(0);
+        Ok(Some(Duration::from_secs(
+            age.div_ceil(AGE_STEP_SECS).saturating_mul(AGE_STEP_SECS),
+        )))
     }
 
     async fn read_rows(

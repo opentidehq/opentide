@@ -373,7 +373,18 @@ pub fn retention_sources(plan: &Plan) -> Vec<String> {
     let mut covered: Vec<Option<&str>> = Vec::new();
     for query in &plan.queries {
         if let PlannedRequest::Source(request) = &query.request {
-            let Some(held) = &request.filter.retention else {
+            // A platform that keeps data per stream or index named in the
+            // block (Graylog's `streams`) is asked for those, as a query's own
+            // names are; a rule that names none reads the tenant's default.
+            let block_scope = request.filter.retention.is_none()
+                && request.origin == SourceOrigin::Scope
+                && !request.scope.is_empty();
+            let Some(held) = request
+                .filter
+                .retention
+                .as_ref()
+                .or_else(|| block_scope.then_some(&request.scope))
+            else {
                 return Vec::new();
             };
             covered.push(query.label.as_deref());
