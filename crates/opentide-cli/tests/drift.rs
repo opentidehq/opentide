@@ -493,6 +493,16 @@ fn a_failure_of_the_tenant_ends_its_reads_and_one_of_the_rule_does_not() {
             reasons.iter().all(|reason| *reason == reasons[0]),
             "{reasons:?}"
         );
+        // Each is addressed by the id deployment state records, the one that
+        // failed and the ones left unread alike.
+        let ids: Vec<&str> = report.outcome.data["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| *at(row, "state") == Json::str("not_reached"))
+            .map(|row| at(row, "remote_id").as_str().unwrap_or("<null>"))
+            .collect();
+        assert_eq!(ids, ["abc-123-eu", "abc-456-eu", "abc-456-us"], "{class:?}");
     }
     // A refusal of the read does not stop the tenant: every rule is read.
     for error in [
@@ -947,4 +957,38 @@ fn the_dry_run_plans_only_the_platforms_asked_for() {
     // fails the plan: the filter is the dry run's, not the report's.
     assert_eq!(compare(&[]).outcome.exit_code, ExitCode::Usage);
     assert_eq!(named(&compare(&["elastic"])), ["elastic"]);
+}
+
+/// A `--tenant` that no platform in scope configures is a usage error, as it
+/// is for `opentide query` and `backtest`, not a run that compares nothing
+/// and passes.
+#[test]
+fn a_tenant_no_platform_in_scope_configures_is_a_usage_error() {
+    let ws = workspace();
+    let cases: [(&[&str], &str, Option<&str>); 2] = [
+        (&[], "usa", Some("us")),
+        // Configured, but not for the platform in scope.
+        (&["sentinel"], "eu", None),
+    ];
+    for (platforms, tenant, suggestion) in cases {
+        let args = Args {
+            platforms: platforms.iter().map(|name| (*name).to_owned()).collect(),
+            tenants: vec![tenant.to_owned()],
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{tenant}");
+        let failure = report.outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "usage_invalid_value", "{tenant}");
+        assert_eq!(failure.argument.as_deref(), Some("--tenant"), "{tenant}");
+        assert_eq!(failure.suggestion.as_deref(), suggestion, "{tenant}");
+        assert!(failure.message.contains(tenant), "{}", failure.message);
+    }
+    // A configured tenant is compared, whatever its platform's name.
+    let args = Args {
+        tenants: vec!["eu".to_owned()],
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_ne!(report.outcome.exit_code, ExitCode::Usage);
 }

@@ -86,9 +86,10 @@ const KIBANA_WRITES: [&str; 10] = [
     "execution_summary",
 ];
 
-/// [`KIBANA_WRITES`] and the `ecs` Kibana adds to each `required_fields` entry,
-/// as the paths `opentide drift` ignores ([`DRIFT`]).
-const SERVER_PATHS: [&str; 11] = [
+/// [`KIBANA_WRITES`], the `ecs` Kibana adds to each `required_fields` entry
+/// and the `uuid` it gives each action on every write, as the paths
+/// `opentide drift` ignores ([`DRIFT`]).
+const SERVER_PATHS: [&str; 12] = [
     "id",
     "created_at",
     "created_by",
@@ -100,7 +101,19 @@ const SERVER_PATHS: [&str; 11] = [
     "rule_source",
     "execution_summary",
     "required_fields[].ecs",
+    "actions[].uuid",
 ];
+
+/// The `frequency` Kibana gives an action the rule sends without one
+/// (recorded from Kibana 9.3.0): a summary of the alerts, on every active
+/// alert, with no throttle.
+fn default_action_frequency() -> Json {
+    let mut frequency = Object::new();
+    frequency.insert("summary".into(), Json::Bool(true));
+    frequency.insert("notifyWhen".into(), Json::Str("onActiveAlert".into()));
+    frequency.insert("throttle".into(), Json::Null);
+    Json::Object(frequency)
+}
 
 /// The body a replace sends for a rule the tenant holds (`remote`, as its
 /// lookup answered), from the body the block compiles to (`compiled`) and
@@ -249,7 +262,9 @@ pub fn holds(remote: &Json, compiled: &Json) -> bool {
         return false;
     };
     let sent = compiled.iter().all(|(key, value)| match remote.get(key) {
-        Some(held) => same(value, &as_sent(key, held)),
+        // Both sides lose what Kibana writes: a member copied back from the
+        // tenant (`update_body`) carries it as well.
+        Some(held) => same(&as_sent(key, value, value), &as_sent(key, value, held)),
         None => is_empty(value),
     });
     sent && remote.iter().all(|(key, held)| {
@@ -260,9 +275,10 @@ pub fn holds(remote: &Json, compiled: &Json) -> bool {
     })
 }
 
-/// The tenant's value for `key` without what Kibana adds to the form the
-/// deploy sends: each `required_fields` entry's `ecs`.
-fn as_sent(key: &str, held: &Json) -> Json {
+/// The tenant's value for `key` (`held`) without what Kibana adds to the
+/// form the deploy sends (`sent`): each `required_fields` entry's `ecs`, each
+/// action's `uuid`, and the default `frequency` of an action sent without one.
+fn as_sent(key: &str, sent: &Json, held: &Json) -> Json {
     match (key, held) {
         ("required_fields", Json::Array(entries)) => Json::Array(
             entries
@@ -277,6 +293,33 @@ fn as_sent(key: &str, held: &Json) -> Json {
                 })
                 .collect(),
         ),
+        ("actions", Json::Array(entries)) => {
+            let sent = sent.as_array();
+            Json::Array(
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| match entry {
+                        Json::Object(members) => {
+                            let mut members = members.clone();
+                            members.shift_remove("uuid");
+                            let omitted = sent
+                                .and_then(|sent| sent.get(index))
+                                .is_some_and(|sent| sent.get("frequency").is_none());
+                            if omitted
+                                && members
+                                    .get("frequency")
+                                    .is_some_and(|held| same(&default_action_frequency(), held))
+                            {
+                                members.shift_remove("frequency");
+                            }
+                            Json::Object(members)
+                        }
+                        other => other.clone(),
+                    })
+                    .collect(),
+            )
+        }
         _ => held.clone(),
     }
 }
@@ -2047,6 +2090,15 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
 /// [`DRIFT`]'s defaults: Kibana's, at the top of the rule.
 fn drift_default(pattern: &str, value: &Json) -> bool {
     kibana_default(pattern).is_some_and(|default| same(&default, value))
+        || is_action_frequency(pattern) && same(&default_action_frequency(), value)
+}
+
+/// Whether *pattern* is an action's `frequency` (`actions[0].frequency`).
+fn is_action_frequency(pattern: &str) -> bool {
+    pattern
+        .strip_prefix("actions[")
+        .and_then(|rest| rest.strip_suffix("].frequency"))
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Whether the tenant's rule (`remote`) is already what a deploy of `payload`

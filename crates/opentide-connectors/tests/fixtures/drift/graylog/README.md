@@ -1,6 +1,16 @@
 # Graylog drift fixtures
 
-**Every fixture here is synthetic.** None is a recorded answer of a Graylog
+**Fixtures named `recorded_*`, their compiled variants (`compiled/recorded_*.json`) and the cases built from them
+(`event_limit_7_on_the_tenant_none_sent`, `exclude_empty_fields_false_on_the_tenant`,
+`event_limit_answered_as_float_zero`) are recorded from a live Graylog 7.2.2** (OpenSearch 2.19.1, MongoDB 7): the
+body `opentide deploy --dry-run` compiled, and the answer of `GET /api/events/definitions/{id}` right after the
+deploy, with nothing edited but the cases' own change. The ids are throwaway ids of that stack; no credential is in
+them. What the recording showed that the synthetic ones do not: `scheduler` is `null` and `_entity_source` is absent
+for a definition made through the API; `config.type` is `aggregation-v1` for a filter too; an aggregation answers
+`config.event_limit: 0` and every template provider answers `exclude_empty_fields: true`, neither of which a deploy
+sends (a filter keeps its `event_limit`).
+
+**Every other fixture here is synthetic.** None is a recorded answer of a Graylog
 tenant. They were written by hand to the shape `opentide deploy --dry-run`
 shows for a Graylog 7.2 rule (`compiled.json`: a create body, `entity` and
 `share_request`) and to the shape `GET /api/events/definitions/{id}` answers

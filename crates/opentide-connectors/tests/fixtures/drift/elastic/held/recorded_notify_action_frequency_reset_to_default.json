@@ -1,0 +1,163 @@
+{
+  "id": "b0000000-0000-0000-0000-000000000006",
+  "rule_id": "00000000-0000-4000-9000-000000000006",
+  "name": "Drift Full",
+  "immutable": false,
+  "rule_source": {
+    "type": "internal"
+  },
+  "version": 1,
+  "revision": 5,
+  "updated_at": "2026-01-01T00:00:00.000Z",
+  "updated_by": "elastic",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "created_by": "elastic",
+  "enabled": true,
+  "interval": "10m",
+  "from": "now-12m",
+  "to": "now",
+  "execution_summary": {
+    "last_execution": {
+      "date": "2026-01-01T00:00:00.000Z",
+      "status": "partial failure",
+      "status_order": 20,
+      "message": "This rule is attempting to query data from Elasticsearch indices listed in the \"Index patterns\" section of the rule definition, however no index matching: [\"logs-endpoint.*\"] was found. This warning will continue to appear until a matching index is created or this rule is disabled.",
+      "metrics": {}
+    }
+  },
+  "description": "Drift Full rule for the live drift pass.",
+  "tags": [
+    "opentide",
+    "full-tag"
+  ],
+  "author": [],
+  "threat": [
+    {
+      "framework": "MITRE ATT&CK",
+      "tactic": {
+        "id": "TA0002",
+        "name": "Execution",
+        "reference": "https://attack.mitre.org/tactics/TA0002/"
+      },
+      "technique": [
+        {
+          "id": "T1059",
+          "name": "Command and Scripting Interpreter",
+          "reference": "https://attack.mitre.org/techniques/T1059",
+          "subtechnique": [
+            {
+              "id": "T1059.001",
+              "name": "PowerShell",
+              "reference": "https://attack.mitre.org/techniques/T1059/001"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "framework": "MITRE ATT&CK",
+      "tactic": {
+        "id": "TA0006",
+        "name": "Credential Access",
+        "reference": "https://attack.mitre.org/tactics/TA0006/"
+      },
+      "technique": [
+        {
+          "id": "T1003",
+          "name": "OS Credential Dumping",
+          "reference": "https://attack.mitre.org/techniques/T1003"
+        }
+      ]
+    }
+  ],
+  "timeline_id": "timeline-1",
+  "timeline_title": "Investigation",
+  "investigation_fields": {
+    "field_names": [
+      "process.name"
+    ]
+  },
+  "related_integrations": [],
+  "required_fields": [
+    {
+      "name": "process.name",
+      "type": "keyword",
+      "ecs": true
+    }
+  ],
+  "setup": "Install the endpoint integration.",
+  "note": "Investigate the host.",
+  "false_positives": [
+    "Admin tooling"
+  ],
+  "references": [],
+  "risk_score": 21,
+  "risk_score_mapping": [],
+  "severity": "low",
+  "severity_mapping": [],
+  "rule_name_override": "rule.name",
+  "timestamp_override": "event.ingested",
+  "timestamp_override_fallback_disabled": true,
+  "building_block_type": "default",
+  "output_index": "",
+  "max_signals": 50,
+  "exceptions_list": [
+    {
+      "id": "9132a0b4-3b8a-4425-9d6b-04ee6177e4f0",
+      "list_id": "shared-list",
+      "type": "detection",
+      "namespace_type": "single"
+    }
+  ],
+  "actions": [
+    {
+      "id": "f5c1e02f-8c77-4b00-ba36-78c8632164d5",
+      "params": {
+        "level": "info",
+        "message": "Alert"
+      },
+      "action_type_id": ".server-log",
+      "uuid": "b0000000-0000-0000-0000-000000000007",
+      "frequency": {
+        "summary": true,
+        "notifyWhen": "onActiveAlert",
+        "throttle": null
+      },
+      "group": "default"
+    }
+  ],
+  "type": "query",
+  "language": "kuery",
+  "index": [
+    "logs-endpoint.*"
+  ],
+  "query": "process.name: \"cmd.exe\"",
+  "filters": [
+    {
+      "meta": {
+        "key": "host.os.type",
+        "negate": true,
+        "disabled": false,
+        "type": "phrase",
+        "params": {
+          "query": "windows"
+        }
+      },
+      "query": {
+        "match_phrase": {
+          "host.os.type": "windows"
+        }
+      }
+    }
+  ],
+  "alert_suppression": {
+    "group_by": [
+      "host.name"
+    ],
+    "duration": {
+      "value": 1,
+      "unit": "h"
+    },
+    "missing_fields_strategy": "doNotSuppress"
+  }
+}
