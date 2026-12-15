@@ -519,6 +519,9 @@ pub enum Applied {
     Disabled,
     /// The rule is deleted from the tenant.
     Deleted,
+    /// A deletion found the rule gone already, by the tenant's own "no such
+    /// rule" ([`DeployOutcome::gone`]): nothing was deleted.
+    Gone,
 }
 
 impl Applied {
@@ -531,6 +534,9 @@ impl Applied {
     pub fn of(done: &DeployOutcome) -> Self {
         if done.unchanged() {
             return Self::Unchanged;
+        }
+        if done.operation == Operation::Delete && done.gone() {
+            return Self::Gone;
         }
         match done.operation {
             Operation::Create => Self::Created,
@@ -986,6 +992,21 @@ mod tests {
             crate::connector::DeployEvent::new(crate::connector::RULE_UNCHANGED),
         ]);
         assert_eq!(Applied::of(&unchanged), Applied::Unchanged);
+        // A delete the tenant answered with its own "no such rule": gone
+        // already, which is neither a delete nor unchanged. Only a delete is.
+        let gone = || {
+            vec![crate::connector::DeployEvent::new(
+                crate::connector::RULE_GONE,
+            )]
+        };
+        assert_eq!(
+            Applied::of(&done(None, Operation::Delete).with_events(gone())),
+            Applied::Gone
+        );
+        assert_eq!(
+            Applied::of(&done(Some("1"), Operation::Update).with_events(gone())),
+            Applied::Updated
+        );
         // A Datadog update that created its lost rule again (#3415).
         let recreated = done(Some("2"), Operation::Update).with_events(vec![
             crate::connector::DeployEvent::new(crate::datadog::RULE_CREATED),

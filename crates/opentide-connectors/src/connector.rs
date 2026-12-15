@@ -430,7 +430,19 @@ impl DeployOutcome {
     pub fn unchanged(&self) -> bool {
         self.events.iter().any(|event| event.name == RULE_UNCHANGED)
     }
+
+    /// Whether a deletion found the rule gone from the tenant already (its
+    /// [`RULE_GONE`] event): nothing was deleted.
+    pub fn gone(&self) -> bool {
+        self.events.iter().any(|event| event.name == RULE_GONE)
+    }
 }
+
+/// The event of a deletion the tenant answered with its own "no such rule":
+/// the rule is gone from the tenant already, so nothing was deleted
+/// ([`DeployOutcome::gone`]). The sender reports the row `skipped`, as it does
+/// a retirement the tenant answers `404`, and forgets the rule's binding.
+pub const RULE_GONE: &str = "rule_gone";
 
 /// The event of a deploy that wrote nothing: the tenant already held the
 /// rule as the request has it, in every field the request sends

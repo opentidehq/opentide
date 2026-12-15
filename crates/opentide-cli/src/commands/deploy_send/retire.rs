@@ -183,7 +183,7 @@ impl Sender<'_, '_> {
                         opentide_compile::microsoft_defender::rule_id_of(&request.rule_id)
                     ));
                 } else {
-                    result.skip("already gone from the tenant");
+                    result.skip(super::ALREADY_GONE);
                 }
             }
             Err(failed) => return Err(coded_failure(failed)),
