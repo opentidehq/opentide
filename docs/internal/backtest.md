@@ -788,7 +788,7 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
 
 | Field | Holds | Used by |
 |---|---|---|
-| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps, cron zone and unset `trigger.type`; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
+| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps and cron zone; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
 | `not_counted: Option<String>` | Why the rule's alerts are reported beside the budget, not counted | Elastic `building_block` |
 | `append_search: Option<String>` | SPL the planner appends to the replayed search | Splunk `trigger.condition = custom` |
 
@@ -808,6 +808,7 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
   UTC. A time modifier with no fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
   `rises by` are `Unsupported::Kind`.
   A `Real Time` search (or an `rt` earliest time) has no runs, so its unit is per event whatever `trigger.type` says: the simulator walks a streaming rule only per event, and a per-run or per-result unit counted no alert at all. `trigger.throttling` is applied to it; a trigger condition is not (it counts results in a rolling window), and `unverified` says so.
+  An unset `trigger.type` is one notable per run that returns a result, like `once` (specs/backtest.md 1.10): a deploy sets no `alert.digest_mode`, so Splunk's default of 1 applies; the plan no longer lists it as unverified. Any other type is one per result.
 - **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
   `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
   without `METADATA _id`. `machine_learning` is `Unsupported` (04c's `extract/unsupported.rs` says so before this

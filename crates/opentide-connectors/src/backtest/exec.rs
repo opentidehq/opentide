@@ -742,7 +742,9 @@ pub(crate) async fn run(
     }
 
     measured.samples_asked = input.samples;
-    measured.grouped = !input.extracted.model.columns().is_empty();
+    // Grouped is what names an alert: the unit's own columns. A suppression's or
+    // a deduplication's columns decide which alerts are raised, and name none.
+    measured.grouped = !input.extracted.model.group_by.is_empty();
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
     measured.notes = tally.notes.iter().copied().collect();

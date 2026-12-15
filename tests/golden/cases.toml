@@ -333,6 +333,11 @@ kind = "copy"
 source = "tests/golden/fixtures/backtest-plan"
 about = "two platforms (`sentinel`: `prod` takes RELEASE and `lab` takes PREVIEW; `splunk`: `soc` takes RELEASE) and five rules: a Sentinel rule in DEVELOPMENT (measured on `prod`, as released), a Splunk rule in PRODUCTION, a Sentinel rule that lists a tenant that does not exist (unrouted), a Splunk rule in DISABLED (retired) and one in DESIGN (inert); no backtest.toml, so the bundled defaults (#3647)"
 
+[fixtures.backtest-plan-datadog]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan-datadog"
+about = "one Datadog rule on a recurrence (`FREQ=DAILY` in `Europe/Brussels`), whose plan names the rrule and its zone beside a cron's (#3632)"
+
 [fixtures.backtest-plan-push]
 kind = "copy"
 source = "tests/golden/fixtures/backtest-plan"
@@ -1648,6 +1653,14 @@ command = "backtest"
 variant = "plan-all"
 args = ["backtest", "--all", "--plan"]
 fixtures = ["backtest-plan"]
+
+# A recurrence rule is in the plan as an `rrule` with its zone (`cron` is null),
+# as a cron schedule is a `cron` (`plan-all`, the Splunk rule).
+[[case]]
+command = "backtest"
+variant = "plan-recurrence"
+args = ["backtest", "--all", "--plan"]
+fixtures = ["backtest-plan-datadog"]
 
 # `--as-deployed` asks where each rule's own status deploys it: the DEVELOPMENT
 # rule is now on `lab`, the tenant that takes PREVIEW.

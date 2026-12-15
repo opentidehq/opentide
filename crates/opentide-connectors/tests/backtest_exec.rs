@@ -14,6 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
+use opentide_compile::backtest::alert_model::Suppression;
 use opentide_compile::backtest::gate::{GateContext, grade};
 use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::{
@@ -3815,6 +3816,43 @@ fn a_measurement_knows_whether_the_alert_model_groups() {
         ))
         .unwrap();
     assert!(measured.grouped);
+}
+
+#[test]
+fn a_suppression_column_does_not_make_a_measurement_grouped() {
+    // The alerts of a model whose only column is its suppression's (Splunk's
+    // `trigger.throttling.fields`) carry no key, so `--samples` has none to give and
+    // the command warns "not grouped by a column":
+    // it must say so rather than read as grouped with an empty list.
+    let fake = fake_of(GROUPED);
+    let rig = Rig::new("samples-suppressed");
+    let mut throttled = extracted();
+    throttled.model.suppression = Some(Suppression {
+        duration: Duration::from_hours(1),
+        group_by: vec!["Account".into()],
+    });
+    assert_eq!(throttled.model.columns(), ["Account"]);
+    let window = window();
+    let measured = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(
+            &fake,
+            rig.cx(),
+            &folded_one(14),
+            ExecInput {
+                extracted: &throttled,
+                window: &window,
+                budget: None,
+                cache: &NoCache,
+                samples: 1,
+            },
+            &keyed,
+        ))
+        .unwrap();
+    assert!(!measured.grouped);
 }
 
 // ---- retention is asked for the rule's own sources ----------------------------

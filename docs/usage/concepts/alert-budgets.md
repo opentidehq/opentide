@@ -287,7 +287,7 @@ How the alert model reaches each platform's count, in one line each:
 
 - **Sentinel** applies the trigger per run, `AlertPerResult` capped at 150 (30 for near-real-time rules; both caps unverified), suppression for the whole rule, and no deduplication across runs: overlapping lookbacks raise duplicates, as Microsoft documents.
 - **Microsoft Defender** counts one alert per result, or one per run for `single_alert`. A cap of 150 per run and entity deduplication are unverified and left off.
-- **Splunk** applies the trigger, one notable per run (`trigger.type = once`) or per result, and throttling per group, statefully. A relative time modifier is reproduced exactly because each run sets `now`.
+- **Splunk** applies the trigger, one notable per run that returns a result (`trigger.type` `once`, or unset: a deploy leaves Splunk's `alert.digest_mode` at its default of 1) or per result (any other type), and throttling per group, statefully. A relative time modifier is reproduced exactly because each run sets `now`.
 - **Elastic** is Elastic's own: the per-run cap, thresholds, new terms, sequences, suppression and document deduplication.
 - **Google SecOps** counts detections only when the block's `alerting` is on in the measured strategy.
 - **Datadog** counts matches per window and group, then keeps an open signal for `keep_alive` (1 hour by default), up to `max_duration` (1 day). `new_value` and `sequence` rules are estimated. `signal.downgrade_non_production` changes a signal's severity, not its count.
