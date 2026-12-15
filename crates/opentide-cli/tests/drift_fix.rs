@@ -397,6 +397,11 @@ fn a_dry_run_toward_the_tenant_plans_each_drifted_object_and_sends_nothing() {
             row("us", REMOVED, "tenant", "delete", "planned"),
         ]
     );
+    // The plural of `fix` is `fixes`.
+    assert_eq!(
+        report.outcome.message,
+        "2 fixes planned; nothing was written (pass --yes to apply)"
+    );
     assert!(sent.lock().unwrap().is_empty(), "a dry run sends nothing");
     // The comparison's own document is there, with the direction of each
     // difference.
@@ -438,6 +443,10 @@ fn yes_sends_exactly_the_drifted_objects_of_each_tenant_through_the_deploy() {
             row("eu", DISABLED, "tenant", "deploy", "applied"),
             row("us", REMOVED, "tenant", "delete", "applied"),
         ]
+    );
+    assert_eq!(
+        report.outcome.message,
+        "2 fixes applied, 0 findings left out"
     );
     // A tenant fix carries the deploy's own rows.
     let deploy = at(&report.outcome.data["fixes"], "0/deploy/0");
@@ -662,6 +671,7 @@ fn a_dry_run_plans_the_write_back_and_writes_nothing_and_yes_writes_it_first() {
         fixes(&report),
         vec![row("eu", DISABLED, "repository", "write_back", "applied")]
     );
+    assert_eq!(report.outcome.message, "1 fix applied, 0 findings left out");
     let after = std::fs::read_to_string(&file).unwrap();
     assert!(
         after.contains("query: source:cloudtrail @evt.name:Other"),
