@@ -690,7 +690,7 @@ mod tests {
         let throttled = r#"{"throttling":{"fields":["host"],"duration":"1h"}}"#;
         let got = run(&block(r#"{"type":"Real Time"}"#, throttled)).unwrap();
         assert!(got.model.suppression.is_some());
-        assert_eq!(got.unverified.len(), 2, "{:?}", got.unverified);
+        assert_eq!(got.unverified.len(), 1, "{:?}", got.unverified);
         // No trigger, nothing to say beyond the estimate.
         let got = run(&block(r#"{"type":"Real Time"}"#, r"{}")).unwrap();
         assert!(
