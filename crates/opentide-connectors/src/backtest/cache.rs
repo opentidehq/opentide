@@ -52,14 +52,11 @@ pub trait Cache: Send + Sync {
 pub struct NoCache;
 
 impl Cache for NoCache {
-    fn get(&self, key: &CacheKey) -> Option<Measurement> {
-        let _ = key;
+    fn get(&self, _key: &CacheKey) -> Option<Measurement> {
         None
     }
 
-    fn put(&self, key: CacheKey, measurement: &Measurement) {
-        let _ = (key, measurement);
-    }
+    fn put(&self, _key: CacheKey, _measurement: &Measurement) {}
 }
 
 /// A cache in memory, for one process: what a run shares between its rules

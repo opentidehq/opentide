@@ -165,6 +165,9 @@ pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
 /// answer is waited for; no request sets a timeout of its own, which could not
 /// lengthen the transport's per-read limit.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(630);
+/// A year in hours: the deadline of a job timeout too long to add to the clock.
+const YEAR_HOURS: u64 = 8_760;
+
 /// The wait before the first poll, doubled up to [`MAX_POLL_DELAY`].
 pub const FIRST_POLL_DELAY: Duration = Duration::from_millis(500);
 /// The longest wait between two polls.
@@ -540,7 +543,7 @@ impl CrowdstrikeBacktest {
         let tenant = cx.tenant.label.tenant.clone();
         let deadline = tokio::time::Instant::now()
             .checked_add(self.job)
-            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_hours(24 * 365));
+            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_hours(YEAR_HOURS));
         let mut delay = self.polling.0;
         let mut seen = Vec::new();
         loop {
@@ -1134,6 +1137,20 @@ impl Backtester for CrowdstrikeBacktest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tenant's pacer key is its own: two tenants never share a pacer's
+    /// window, the same tenant always finds its own, and the key is a digest
+    /// (the pacer holds no name).
+    #[test]
+    fn a_tenants_pacer_key_is_its_own_and_stable() {
+        assert_eq!(key_of("prod"), key_of("prod"));
+        assert_ne!(key_of("prod"), key_of("lab"));
+        assert_ne!(key_of("lab"), key_of(""));
+        // Neither of the constants a stubbed key would be.
+        for tenant in ["prod", "lab", "", "eu-1"] {
+            assert!(![0, 1].contains(&key_of(tenant)), "{tenant}");
+        }
+    }
 
     fn rows(text: &str, columns: &[&str]) -> RowsRequest {
         RowsRequest {

@@ -875,6 +875,21 @@ mod tests {
     }
 
     #[test]
+    fn a_field_or_a_value_named_like_a_generator_is_no_generator() {
+        for query in [
+            "index=main | where makeresults=1",
+            "index=main makeresults=1",
+            "index=main | where gentimes=1 and reltime=2",
+            "index=main | eval a=reltime",
+            "index=main | table makeresults gentimes reltime",
+            "index=main | stats count by makeresults",
+        ] {
+            assert!(!time_relative(query), "{query}");
+            assert_eq!(rebased(query), Ok(Rebase::JobParameter), "{query}");
+        }
+    }
+
+    #[test]
     fn text_that_does_not_parse_might_read_the_clock() {
         assert!(time_relative("index=main | where (a=1"));
     }

@@ -478,6 +478,48 @@ pub fn file_vocabularies(
 mod tests {
     use super::*;
     use opentide_schema::node;
+    use opentide_schema::platforms::{BacktestSupport, Fidelity};
+
+    /// The capability a platform's registry row says, state and fidelity: a
+    /// pending or an available backtest keeps the fidelity it targets or ships,
+    /// whichever it is; an unsupported one has none.
+    #[test]
+    fn a_backtest_capability_reads_the_registry_rows_state_and_fidelity() {
+        let cases = [
+            (
+                BacktestSupport::Unsupported,
+                BacktestState::Unsupported,
+                None,
+            ),
+            (
+                BacktestSupport::Pending(Fidelity::Native),
+                BacktestState::Pending,
+                Some(BacktestFidelity::Native),
+            ),
+            (
+                BacktestSupport::Pending(Fidelity::Replayed),
+                BacktestState::Pending,
+                Some(BacktestFidelity::Replayed),
+            ),
+            (
+                BacktestSupport::Available(Fidelity::Estimated),
+                BacktestState::Available,
+                Some(BacktestFidelity::Estimated),
+            ),
+            (
+                BacktestSupport::Available(Fidelity::Native),
+                BacktestState::Available,
+                Some(BacktestFidelity::Native),
+            ),
+        ];
+        for (support, state, fidelity) in cases {
+            assert_eq!(
+                BacktestInfo::of(support),
+                BacktestInfo { state, fidelity },
+                "{support:?}"
+            );
+        }
+    }
 
     fn root(text: &str) -> node::Document {
         node::load(text).unwrap()
