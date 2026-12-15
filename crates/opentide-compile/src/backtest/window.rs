@@ -5,7 +5,10 @@
 use jiff::Timestamp;
 use std::time::Duration;
 #[cfg(verus_keep_ghost)]
-use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_multiples_basic};
+use vstd::arithmetic::div_mod::{
+    lemma_div_is_ordered, lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse,
+    lemma_mod_multiples_basic,
+};
 use vstd::prelude::*;
 
 use crate::json::{Json, Object};
@@ -26,10 +29,6 @@ pub(crate) const MAX_SECONDS: i64 = 253_402_207_200;
 /// `Timestamp::MIN` in nanoseconds since the epoch.
 pub(crate) const MIN_NANOS: i128 = -377_705_023_201_000_000_000;
 /// `Timestamp::MAX` in nanoseconds since the epoch.
-#[cfg_attr(
-    not(any(verus_keep_ghost, test)),
-    expect(dead_code, reason = "read by `back_nanos`' `requires`, which a normal build erases")
-)]
 pub(crate) const MAX_NANOS: i128 = 253_402_207_200_999_999_999;
 
 /// A multiple of a day above the earliest instant, added so the division
@@ -185,67 +184,130 @@ pub(crate) fn clamp_pick(first: i128, from: i128, to: i128) -> (r: Pick)
     }
 }
 
-/// `to - from` in whole days, rounded up, 0 when `to` is not after `from`
-/// (`Window::days`), from the ends in seconds. Proved: the least `n` with
-/// `n * 86400 >= to - from`, and it fits `u32` for every pair of instants
-/// `jiff` holds, so the saturation the caller once had never fires.
+/// Nanoseconds in a UTC day.
+pub(crate) const DAY_NANOS: i128 = 86_400_000_000_000;
+/// A whole number of days (5 000 000 of them) above the earliest instant, in
+/// nanoseconds, added so the division below runs on a non-negative number,
+/// where Rust's `/` is the floor.
+const DAY_NANOS_SHIFT: i128 = 432_000_000_000_000_000_000;
+
+/// The UTC calendar day, counted from the epoch, an instant falls on: the
+/// floor of its nanoseconds over a day's. (Spec `/` on `int` rounds down for
+/// a positive divisor.)
+pub(crate) open spec fn day_of(key: int) -> int {
+    key / 86_400_000_000_000
+}
+
+/// The day of an instant, as the exec code reads it: `day_of`, for every
+/// instant `jiff` holds and the one before the earliest.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Verus reasons about `as`; the day is proved to be within 4.4 million of the epoch"
+)]
+pub(crate) fn day_nanos(key: i128) -> (day: i64)
+    requires
+        MIN_NANOS - 1 <= key <= MAX_NANOS,
+    ensures
+        day as int == day_of(key as int),
+        -4_400_000 <= day <= 3_000_000,
+{
+    let shifted = key + DAY_NANOS_SHIFT;
+    let whole = shifted / DAY_NANOS;
+    proof {
+        lemma_fundamental_div_mod(shifted as int, 86_400_000_000_000);
+        lemma_fundamental_div_mod(key as int, 86_400_000_000_000);
+        lemma_fundamental_div_mod_converse(
+            shifted as int,
+            86_400_000_000_000,
+            key as int / 86_400_000_000_000 + 5_000_000,
+            key as int % 86_400_000_000_000,
+        );
+        assert(-4_400_000 <= whole - 5_000_000 <= 3_000_000) by (nonlinear_arith)
+            requires
+                whole == shifted / 86_400_000_000_000,
+                shifted == key + DAY_NANOS_SHIFT,
+                MIN_NANOS - 1 <= key <= MAX_NANOS,
+                DAY_NANOS_SHIFT == 432_000_000_000_000_000_000,
+        ;
+    }
+    (whole - 5_000_000) as i64
+}
+
+/// The UTC calendar days a window `[from, to)` touches: from the day of
+/// `from` to the day of its last instant (`to - 1` ns); 0 when `to` is not
+/// after `from`.
+pub(crate) open spec fn spec_calendar_days(from: int, to: int) -> int {
+    if to <= from {
+        0
+    } else {
+        day_of(to - 1) - day_of(from) + 1
+    }
+}
+
+/// `spec_calendar_days` of `[from, to)`, each in nanoseconds since the epoch.
+/// Proved: exactly `day(to - 1) - day(from) + 1`, and at least 1 for a window
+/// that is not empty, so a clipped window, and one whose end is not a
+/// midnight, keep every day they touch.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
+    reason = "Verus reasons about `as`; the day count is proved non-negative and below 2^23"
 )]
-pub(crate) fn days_between(from: i64, to: i64) -> (n: u32)
+pub(crate) fn calendar_days_of(from: i128, to: i128) -> (days: u32)
     requires
-        MIN_SECONDS <= from <= MAX_SECONDS,
-        MIN_SECONDS <= to <= MAX_SECONDS,
+        MIN_NANOS <= from <= MAX_NANOS,
+        MIN_NANOS <= to <= MAX_NANOS,
     ensures
-        to <= from ==> n == 0,
-        to > from ==> (n as int - 1) * 86_400 < to - from <= n as int * 86_400,
+        days as int == spec_calendar_days(from as int, to as int),
+        to > from ==> days >= 1,
 {
-    let seconds = to - from;
-    if seconds <= 0 {
+    if to <= from {
         0
     } else {
-        let n = (seconds + (DAY_SECONDS - 1)) / DAY_SECONDS;
+        let first = day_nanos(from);
+        let last = day_nanos(to - 1);
         proof {
-            lemma_fundamental_div_mod((seconds + 86_399) as int, 86_400);
-            assert(n <= u32::MAX) by (nonlinear_arith)
+            lemma_div_is_ordered(from as int, (to - 1) as int, 86_400_000_000_000);
+            assert(last <= 3_000_000 && first >= -4_400_000) by (nonlinear_arith)
                 requires
-                    n == (seconds + 86_399) / 86_400,
-                    seconds <= MAX_SECONDS - MIN_SECONDS,
+                    last as int == (to - 1) as int / 86_400_000_000_000,
+                    first as int == from as int / 86_400_000_000_000,
+                    MIN_NANOS <= from,
+                    to <= MAX_NANOS,
             ;
         }
-        n as u32
+        (last - first + 1) as u32
     }
 }
 
 /// `to - from` in whole days, rounded down, 0 when `to` is not after `from`
-/// (`Window::whole_days`). Proved: the greatest `n` with `n * 86400 <= to -
-/// from`.
+/// (`Window::whole_days`), from the ends in nanoseconds. Proved: the greatest
+/// `n` with `n * DAY_NANOS <= to - from`.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "Verus reasons about `as`, not `From`; each cast is proved to keep its value"
 )]
-pub(crate) fn whole_days_between(from: i64, to: i64) -> (n: u32)
+pub(crate) fn whole_days_between(from: i128, to: i128) -> (n: u32)
     requires
-        MIN_SECONDS <= from <= MAX_SECONDS,
-        MIN_SECONDS <= to <= MAX_SECONDS,
+        MIN_NANOS <= from <= MAX_NANOS,
+        MIN_NANOS <= to <= MAX_NANOS,
     ensures
         to <= from ==> n == 0,
-        to > from ==> n as int * 86_400 <= to - from < (n as int + 1) * 86_400,
+        to > from ==> n as int * 86_400_000_000_000 <= to - from < (n as int + 1)
+            * 86_400_000_000_000,
 {
-    let seconds = to - from;
-    if seconds <= 0 {
+    let span = to - from;
+    if span <= 0 {
         0
     } else {
-        let n = seconds / DAY_SECONDS;
+        let n = span / DAY_NANOS;
         proof {
-            lemma_fundamental_div_mod(seconds as int, 86_400);
+            lemma_fundamental_div_mod(span as int, 86_400_000_000_000);
             assert(n <= u32::MAX) by (nonlinear_arith)
                 requires
-                    n == seconds / 86_400,
-                    seconds <= MAX_SECONDS - MIN_SECONDS,
+                    n == span / 86_400_000_000_000,
+                    span <= MAX_NANOS - MIN_NANOS,
             ;
         }
         n as u32
@@ -333,24 +395,23 @@ impl Window {
         }
     }
 
-    /// The length of the window in days, rounded up: 0 when `to` is not after
-    /// `from`. For a window of whole days it is their number, and for one
-    /// clipped at the start (`to` a midnight) it is the UTC days it touches,
-    /// which is the length of the `daily` series and what the report prints as
-    /// `days`. A window whose `to` is not a midnight, and falls no later in
-    /// the day than its `from` does, touches one calendar day more than this
-    /// (06:00 to 06:00 two days on touches three): the simulator's `daily`
-    /// then has one more entry than `days()`. No window here is like that (the effective
-    /// window keeps `to` at a midnight), so it is stated, not handled.
+    /// The UTC calendar days the window touches, from the day of `from` to the
+    /// day of its last instant: 0 when `to` is not after `from`. For a window of
+    /// whole days it is their number, and for one clipped at the start (`to` a
+    /// midnight) the days it touches, which is the length of the `daily` series
+    /// and what the report prints as `days`. The instants are read in
+    /// nanoseconds, so a `to` a fraction of a second past a midnight counts the
+    /// day that begins there. Proved (`calendar_days_of`): `day(to - 1) -
+    /// day(from) + 1`, the same count `simulate`'s `bucket` makes its series of.
     pub fn days(&self) -> u32 {
-        days_between(self.from.as_second(), self.to.as_second())
+        calendar_days_of(self.from.as_nanosecond(), self.to.as_nanosecond())
     }
 
     /// The whole days from `from` to `to`, rounded down: what "an effective
     /// window under 3 days" reads. Less than [`Window::days`] when `from` is
     /// not a midnight.
     pub fn whole_days(&self) -> u32 {
-        whole_days_between(self.from.as_second(), self.to.as_second())
+        whole_days_between(self.from.as_nanosecond(), self.to.as_nanosecond())
     }
 
     /// Whether `t` falls in `[from, to)`.
@@ -750,7 +811,8 @@ mod tests {
         for mark in marks {
             for offset in [-90_000, -86_401, -86_400, -3_601, -3_600, -3_599, -1, 0, 1] {
                 let second = mark.saturating_add(offset);
-                for nanos in [0, 1, 999_999_999] {
+                // A fraction takes its second's sign, so before the epoch it is negative.
+                for nanos in [0, 1, 999_999_999, -1, -500_000_000] {
                     if let Ok(t) = Timestamp::new(second, nanos) {
                         out.push(t);
                     }
@@ -863,40 +925,86 @@ mod tests {
         assert!(saturated > 0, "the grid reaches the earliest instant");
     }
 
+    /// The UTC day an instant is on, by the floor of its nanoseconds: the
+    /// reference the proofs' `day_of` is held to.
+    fn floor_day(nanos: i128) -> i128 {
+        nanos.div_euclid(DAY_NANOS)
+    }
+
     #[test]
-    fn the_days_are_what_they_were_before_the_proof() {
-        // The bodies they had: `div_ceil` and `div_euclid` of the span, held to `u32`.
+    fn the_days_are_the_calendar_days_and_the_whole_days_the_floor_of_the_exact_span() {
         let all = instants();
         for from in &all {
             for to in &all {
+                let window = Window {
+                    from: *from,
+                    to: *to,
+                };
+                let (calendar, whole) = if to > from {
+                    (
+                        floor_day(to.as_nanosecond() - 1) - floor_day(from.as_nanosecond()) + 1,
+                        (to.as_nanosecond() - from.as_nanosecond()).div_euclid(DAY_NANOS),
+                    )
+                } else {
+                    (0, 0)
+                };
+                assert_eq!(i128::from(window.days()), calendar, "{from} {to}");
+                assert_eq!(i128::from(window.whole_days()), whole, "{from} {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_days_are_what_they_were_before_the_proof_for_whole_second_windows_to_a_midnight() {
+        // The bodies they had: `div_ceil` and `div_euclid` of the span in whole
+        // seconds, held to `u32`.
+        let all = instants();
+        for from in all.iter().filter(|t| t.subsec_nanosecond() == 0) {
+            for to in all.iter().filter(|t| t.subsec_nanosecond() == 0) {
                 let seconds = to.as_second() - from.as_second();
                 let window = Window {
                     from: *from,
                     to: *to,
                 };
                 assert_eq!(
-                    window.days(),
-                    u32::try_from(u64::try_from(seconds).unwrap_or(0).div_ceil(86_400))
-                        .unwrap_or(u32::MAX),
-                    "{from} {to}"
-                );
-                assert_eq!(
                     window.whole_days(),
                     u32::try_from(seconds.max(0).div_euclid(DAY_SECONDS)).unwrap_or(u32::MAX),
                     "{from} {to}"
                 );
+                if to.as_second().rem_euclid(DAY_SECONDS) == 0 {
+                    assert_eq!(
+                        window.days(),
+                        u32::try_from(u64::try_from(seconds).unwrap_or(0).div_ceil(86_400))
+                            .unwrap_or(u32::MAX),
+                        "{from} {to}"
+                    );
+                }
             }
         }
-        // The whole range fits `u32`, so the saturation those bodies kept is not reached.
+        // The whole range fits `u32`.
         let widest = Window {
             from: Timestamp::MIN,
             to: Timestamp::MAX,
         };
-        assert_eq!(
-            i64::from(widest.days()),
-            (MAX_SECONDS - MIN_SECONDS + DAY_SECONDS - 1) / DAY_SECONDS
-        );
-        assert!(widest.days() < u32::MAX);
+        assert!(widest.days() < u32::MAX && widest.days() > 7_000_000);
+    }
+
+    #[test]
+    fn a_window_ending_a_fraction_of_a_second_past_a_midnight_has_that_day() {
+        let window = |from: &str, to: &str| Window {
+            from: ts(from),
+            to: ts(to),
+        };
+        // It was 1 day: the half second is on the next day, and the series
+        // (`simulate::bucket`) has an entry for it.
+        let w = window("2026-12-01T00:00:00Z", "2026-12-02T00:00:00.5Z");
+        assert_eq!((w.days(), w.whole_days()), (2, 1));
+        // Two days on from 06:00 ends at 06:00: three days touched (it read 2).
+        let w = window("2026-12-01T06:00:00Z", "2026-12-03T06:00:00Z");
+        assert_eq!((w.days(), w.whole_days()), (3, 2));
+        // Within one second of a midnight.
+        let w = window("2026-12-02T00:00:00.1Z", "2026-12-02T00:00:00.9Z");
+        assert_eq!((w.days(), w.whole_days()), (1, 0));
     }
 
     #[test]

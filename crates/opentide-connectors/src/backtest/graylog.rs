@@ -318,6 +318,49 @@ impl Backtester for GraylogBacktest {
 
 // ---- failures ----
 
+/// The mark of an [`ConnectorError::Authentication`] `detail` that names the
+/// streams the credential may not read, ids separated by commas.
+const STREAM_PERMISSION: &str = "stream_permission:";
+
+/// The ids of the streams Graylog's `403 MissingStreamPermission` names: only
+/// 24 lower-case hex digits are kept, so no other text of the answer is.
+fn denied_streams_of(body: &[u8]) -> Option<Vec<String>> {
+    let body: Value = serde_json::from_slice(body).ok()?;
+    if body.get("type").and_then(Value::as_str) != Some("MissingStreamPermission") {
+        return None;
+    }
+    let ids: Vec<String> = body
+        .get("streams")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|id| {
+            id.len() == 24
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .map(str::to_owned)
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
+/// The streams `error` says the credential may not read: ids only, in the
+/// order Graylog named them.
+#[must_use]
+pub fn denied_streams(error: &ConnectorError) -> Vec<String> {
+    match error {
+        ConnectorError::Authentication {
+            detail: Some(detail),
+            ..
+        } => detail
+            .strip_prefix(STREAM_PERMISSION)
+            .map(|ids| ids.split(',').map(str::to_owned).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 /// What went wrong with an answer, in fixed words: the class and the status,
 /// never the tenant's text.
 fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
@@ -544,6 +587,20 @@ impl GraylogBacktest {
             }
         };
         if !(200..300).contains(&answer.status) {
+            if answer.status == 403
+                && let Some(ids) = denied_streams_of(&answer.body)
+            {
+                return Err(ConnectorError::Authentication {
+                    platform: PLATFORM.to_owned(),
+                    tenant,
+                    message: format!(
+                        "Graylog refused the {what}: the credential has no read permission \
+                         on stream {} (HTTP 403)",
+                        ids.join(", ")
+                    ),
+                    detail: Some(format!("{STREAM_PERMISSION}{}", ids.join(","))),
+                });
+            }
             return Err(failure(&tenant, what, answer.status));
         }
         let body: Value =
