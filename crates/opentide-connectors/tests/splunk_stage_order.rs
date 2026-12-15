@@ -35,6 +35,8 @@ token = "$SPLUNK_TOKEN"
 "#;
 
 const NAMESPACE: &str = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches";
+/// The search the tenant holds, as the recorded answer has it.
+const SEARCH: &str = "index=main sourcetype=auth action=success | stats count by user";
 const NAME: &str = "Sweep Rule - Rule";
 
 /// The real answer for the saved search holding the throttle.
@@ -121,14 +123,16 @@ fn a_block_that_stops_throttling_turns_suppression_off_in_the_first_update() {
     let tenant = tenant(vec![
         lookup(),
         update(
-            "search=index%3Dmain+%7C+head+1&cron_schedule=7+*+*+*+*&alert.severity=2\
+            "search=index%3Dmain+sourcetype%3Dauth+action%3Dsuccess+%7C+stats+count+by+user&cron_schedule=7+*+*+*+*&alert.severity=2\
              &alert.managedBy=&description=Sweep.&alert.suppress=0\
              &alert.suppress.period=&alert.suppress.fields=",
         ),
-        update("search=index%3Dmain+%7C+head+1&is_scheduled=1"),
+        update(
+            "search=index%3Dmain+sourcetype%3Dauth+action%3Dsuccess+%7C+stats+count+by+user&is_scheduled=1",
+        ),
     ]);
     let body = settings(&[
-        ("search", text("index=main | head 1")),
+        ("search", text(SEARCH)),
         ("cron_schedule", text("7 * * * *")),
         ("alert.severity", Json::Int(2)),
         ("alert.managedBy", text("")),
@@ -152,14 +156,17 @@ fn a_block_that_still_throttles_turns_suppression_on_in_the_second_update() {
     let tenant = tenant(vec![
         lookup(),
         update(
-            "search=index%3Dmain+%7C+head+1&cron_schedule=9+*+*+*+*\
+            "search=index%3Dmain+sourcetype%3Dauth+action%3Dsuccess+%7C+stats+count+by+user&cron_schedule=9+*+*+*+*&alert.severity=2\
              &alert.suppress.period=1h&alert.suppress.fields=host",
         ),
-        update("search=index%3Dmain+%7C+head+1&alert.suppress=1&is_scheduled=1"),
+        update(
+            "search=index%3Dmain+sourcetype%3Dauth+action%3Dsuccess+%7C+stats+count+by+user&alert.suppress=1&is_scheduled=1",
+        ),
     ]);
     let body = settings(&[
-        ("search", text("index=main | head 1")),
+        ("search", text(SEARCH)),
         ("cron_schedule", text("9 * * * *")),
+        ("alert.severity", Json::Int(2)),
         ("alert.suppress.period", text("1h")),
         ("alert.suppress.fields", text("host")),
         ("alert.suppress", text("1")),
