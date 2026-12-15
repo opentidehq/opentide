@@ -88,4 +88,10 @@ exit: 0
   }
 }
 
-━━━ stderr · empty
+━━━ stderr · json, 1 lines
+{
+  "event": "splunk_alert_deleted",
+  "level": "warning",
+  "name": "Splunk retire rule",
+  "timestamp": "0000-00-00 00:00:00"
+}
