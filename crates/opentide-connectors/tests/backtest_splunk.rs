@@ -1569,7 +1569,7 @@ async fn retention_is_read_per_index_the_shortest_of_each_ones_servers() {
 async fn the_trait_answers_the_shortest_retention_so_no_quiet_day_is_counted_without_data() {
     let stand = Stand::new().await;
     stand.job(&job_of(6), &fixture("indexes")).await;
-    let kept = stand.backtester().retention(stand.cx()).await.unwrap();
+    let kept = stand.backtester().retention(stand.cx(), &[]).await.unwrap();
     // 30 days (`web`), not the 90 of `main` or the 365 of `win`
     assert_eq!(kept, Some(Duration::from_secs(30 * DAY)));
 }
@@ -1579,7 +1579,7 @@ async fn a_partial_list_of_indexes_cannot_say() {
     let stand = Stand::new().await;
     stand.job(&job_of(1), &fixture("indexes_partial")).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1591,7 +1591,7 @@ async fn a_finalized_list_of_indexes_cannot_say() {
         .job(&fixture("job_finalized"), &fixture("indexes"))
         .await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1601,7 +1601,7 @@ async fn no_enabled_index_cannot_say() {
     let stand = Stand::new().await;
     stand.job(&fixture("job_empty"), &fixture("empty")).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1610,7 +1610,11 @@ async fn no_enabled_index_cannot_say() {
 async fn a_retention_that_is_not_a_number_is_refused() {
     let stand = Stand::new().await;
     stand.job(&job_of(1), &fixture("indexes_unreadable")).await;
-    let error = stand.backtester().retention(stand.cx()).await.unwrap_err();
+    let error = stand
+        .backtester()
+        .retention(stand.cx(), &[])
+        .await
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
         "Splunk answered the backtest's search on soc with a row that cannot be read"
@@ -1658,7 +1662,11 @@ async fn a_whole_replay_sends_only_search_jobs_and_reads() {
     rows.backtester().rows(rows.cx(), &request).await.unwrap();
     let indexes = Stand::new().await;
     indexes.job(&job_of(6), &fixture("indexes")).await;
-    indexes.backtester().retention(indexes.cx()).await.unwrap();
+    indexes
+        .backtester()
+        .retention(indexes.cx(), &[])
+        .await
+        .unwrap();
     let mut seen = rows.seen().await;
     seen.extend(indexes.seen().await);
     assert_eq!(seen.len(), 6);
@@ -1776,6 +1784,39 @@ async fn a_rule_naming_its_indexes_is_read_on_exactly_those_internal_ones_includ
     assert_eq!(held, Some(Duration::from_secs(365 * DAY)));
 }
 
+/// The trait's `retention` answers for the indexes the rule reads: a rule that
+/// reads only a long-retention index is not held to a short one's.
+#[tokio::test]
+async fn the_backtesters_retention_is_the_shortest_over_the_rules_own_indexes() {
+    use opentide_connectors::backtest::Backtester;
+    let named = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
+    // (what the rule reads, the retention asked of the tenant)
+    let cases: [(Vec<String>, Option<u64>); 6] = [
+        // `win` keeps a year, the longest of them: the rule is not held to `web`'s 30 days
+        (named(&["win"]), Some(365 * DAY)),
+        (named(&["main"]), Some(90 * DAY)),
+        (named(&["main", "web"]), Some(30 * DAY)),
+        // no source the backtest can name: every enabled index, the shortest, as before
+        (named(&[]), Some(30 * DAY)),
+        // an index the tenant does not list: cannot say
+        (named(&["nowhere"]), None),
+        (named(&["win", "nowhere"]), None),
+    ];
+    for (sources, expected) in cases {
+        let stand = Stand::new().await;
+        stand.job(&job_of(6), &fixture("indexes")).await;
+        let backtester = stand.backtester();
+        let held = backtester.retention(stand.cx(), &sources).await.unwrap();
+        assert_eq!(held, expected.map(Duration::from_secs), "{sources:?}");
+    }
+}
+
+#[test]
+fn splunk_says_its_retention_depends_on_the_sources() {
+    use opentide_connectors::backtest::Backtester;
+    assert!(SplunkBacktest::new().retention_reads_sources());
+}
+
 #[tokio::test]
 async fn a_period_of_zero_or_less_is_unknown_for_that_index_not_a_retention_of_nothing() {
     let stand = Stand::new().await;
@@ -1805,7 +1846,7 @@ async fn a_period_of_zero_or_less_is_unknown_for_that_index_not_a_retention_of_n
         .job(&job_of(1), &fixture("indexes_all_unbounded"))
         .await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }

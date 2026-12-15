@@ -146,7 +146,8 @@ same for calibration (12). The `Backtester` trait only **fetches**:
 | Method | Answers |
 |---|---|
 | `limits()` | `Limits { max_span, max_rows, native_chunk, concurrency, per_minute }`, which the planner (07) reads |
-| `retention(cx)` | How long the tenant keeps the data a rule reads |
+| `retention(cx, sources)` | How long the tenant keeps the data of the rule's `sources` (the tables, indexes, data views or streams its queries read); a platform that keeps no data per source ignores them |
+| `retention_reads_sources()` | Whether `retention` answers differently for different `sources` (Splunk): the command then asks once per set of sources, else once per tenant |
 | `rows(cx, &RowsRequest)` | `Rows { observations, truncated, partial }` |
 | `bins(cx, &BinsRequest)` | `Bins { bins, truncated, partial }`, counts per `every`-sized bin |
 | `source_events(cx, &SourceRequest)` | `SourceEvents { events, partial }`, for data presence |
@@ -972,10 +973,15 @@ exactly those stages. A text that does not parse, or has a command that writes (
 - **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
   timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
   `partial`; a failed or cancelled job is an error; fewer rows than the job's `resultCount`, or more than 500,000, are `truncated` (exactly 500,000 is complete). A `401` or `403` is a refused credential (`unreachable`). A cut creation of a job is never sent again. A row with no `_time` is read at a literal, the last second of the span, never `now()`.
-- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The trait takes no source,
-  so `retention()` answers the **conservative minimum**: the shortest `frozenTimePeriodInSecs` over the enabled indexes, which
-  can report `clipped` too early and never counts a day without data as quiet. Splunk retention stays the conservative minimum
-  until [#3709](https://github.com/opentidehq/opentide/issues/3709) (`retention(cx, sources)` for every platform).
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`).
+  `retention(cx, sources)` answers `SplunkBacktest::retention_for(sources)` ([#3709](https://github.com/opentidehq/opentide/issues/3709)):
+  the shortest `frozenTimePeriodInSecs` over exactly the indexes the rule reads (an internal one it names included, a
+  disabled one not), so a rule that reads only a long-retention index is not `clipped` by a short one. The executor
+  and the command feed it the indexes of the plan's source count (`exec::retention_sources`). Where the rule names no
+  index the backtest can read (`index=*`), it falls back to the shortest over every enabled non-internal index, which
+  never counts a day without data as quiet. An index the tenant does not list is "cannot say" (`None`), not the
+  shortest of the others. `retention_reads_sources()` is `true`, so the command asks once per set of sources (every
+  other platform ignores `sources`, and it asks once per tenant).
 - **Pace.** Two jobs at a time (below the smallest role quota, `srchJobsQuota` 3) and 120 requests a minute, each resend
   through the pacer; Splunk states no rate.
 - **Unverified**, until a recorded answer exists (the fixtures are synthetic, the capability stays `no`): the v1 endpoints on

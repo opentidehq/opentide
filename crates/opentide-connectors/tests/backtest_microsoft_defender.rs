@@ -513,7 +513,7 @@ async fn an_ingest_clock_rule_whose_query_does_not_parse_is_refused_and_nothing_
 #[tokio::test]
 async fn the_retention_is_the_thirty_days_advanced_hunting_keeps_and_asks_no_one() {
     let stand = Stand::new().await;
-    let kept = stand.backtester().retention(stand.cx()).await.unwrap();
+    let kept = stand.backtester().retention(stand.cx(), &[]).await.unwrap();
     assert_eq!(kept, Some(Duration::from_hours(720)));
     assert_eq!(stand.server.received_requests().await.unwrap().len(), 0);
 }

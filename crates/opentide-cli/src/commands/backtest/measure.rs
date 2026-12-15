@@ -30,7 +30,7 @@ use opentide_compile::{Json, Owned, Rule, modifiers, preview};
 use opentide_connectors::backtest::Backtester;
 use opentide_connectors::backtest::cache::{Cache, CacheKey};
 use opentide_connectors::backtest::exec::{
-    ExecError, ExecInput, cached, execute_known, read_retention,
+    ExecError, ExecInput, cached, execute_known, read_retention, retention_sources,
 };
 use opentide_connectors::backtest::rule::{PlanRuleError, RuleInput, native_allowed, plan_rule};
 use opentide_connectors::connector::TenantContext;
@@ -81,6 +81,11 @@ pub struct Shared<'a> {
     pub cancel: &'a CancellationToken,
 }
 
+/// What a tenant keeps its data for, by the sources asked about (one empty set
+/// for a platform that keeps it per tenant), each read once.
+type Retentions =
+    std::collections::HashMap<Vec<String>, std::sync::Arc<tokio::sync::OnceCell<Option<Duration>>>>;
+
 /// A tenant's connection, or why there is none.
 pub struct Connection {
     /// The tenant.
@@ -97,7 +102,7 @@ pub struct Connection {
     identity: String,
     /// How long the tenant keeps its data, read once for every rule and base
     /// of the tenant.
-    retention: tokio::sync::OnceCell<Option<Duration>>,
+    retention: std::sync::Mutex<Retentions>,
 }
 
 /// A cache whose keys are salted with the tenant's identity.
@@ -314,7 +319,7 @@ pub fn connect(
                     table.backtest.as_object(),
                     shared.environment,
                 ),
-                retention: tokio::sync::OnceCell::new(),
+                retention: std::sync::Mutex::default(),
             })
         }
         Err(error) => Err(unreachable_cause(
@@ -742,7 +747,14 @@ async fn measure_rule(
     ) {
         return Ok(kept);
     }
-    let retention = retention_of(shared, backtester, cx, connection).await;
+    let retention = retention_of(
+        shared,
+        backtester,
+        cx,
+        connection,
+        &retention_sources(&first.plan),
+    )
+    .await;
     let planned = planning(retention)?;
     let budget = shared
         .deadline
@@ -767,24 +779,41 @@ fn failed_planning(error: NotModelled) -> Failed {
     Failed::Unsupported(error.what.into_owned())
 }
 
-/// How long the tenant keeps its data, asked once for the tenant and only
-/// when a rule has to be measured, through the tenant's concurrency limit and
-/// pace, `[backtest] timeout` and Ctrl-C like any search. A retention the
-/// tenant could not give is unknown (`None`) for the rest of the run, not a
+/// How long the tenant keeps the data of `sources` (the sources the rule
+/// reads), asked once for the tenant, or once for each set of sources when the
+/// platform keeps data per source ([`Backtester::retention_reads_sources`]),
+/// and only when a rule has to be measured, through the tenant's concurrency
+/// limit and pace, `[backtest] timeout` and Ctrl-C like any search. A retention
+/// the tenant could not give is unknown (`None`) for the rest of the run, not a
 /// failure: the rule is measured all the same.
 async fn retention_of(
     shared: &Shared<'_>,
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
     connection: &Connection,
+    sources: &[String],
 ) -> Option<Duration> {
-    *connection
-        .retention
+    let key = if backtester.retention_reads_sources() {
+        sources.to_vec()
+    } else {
+        Vec::new()
+    };
+    let cell = std::sync::Arc::clone(
+        connection
+            .retention
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key.clone())
+            .or_default(),
+    );
+    *cell
         .get_or_init(|| async {
             let budget = shared
                 .deadline
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-            read_retention(backtester, cx, budget).await.unwrap_or(None)
+            read_retention(backtester, cx, budget, &key)
+                .await
+                .unwrap_or(None)
         })
         .await
 }

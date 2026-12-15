@@ -1232,7 +1232,7 @@ async fn a_429_on_a_source_count_and_on_the_retention_is_inconclusive() {
         matches!(source, ConnectorError::Inconclusive { status: 429, .. }),
         "{source:?}"
     );
-    let retention = backtester.retention(stand.cx()).await.unwrap_err();
+    let retention = backtester.retention(stand.cx(), &[]).await.unwrap_err();
     assert!(
         matches!(retention, ConnectorError::Inconclusive { status: 429, .. }),
         "{retention:?}"
@@ -1381,7 +1381,7 @@ async fn the_retention_is_the_age_of_the_oldest_record() {
     let before = Timestamp::now();
     let kept = stand
         .backtester()
-        .retention(stand.cx())
+        .retention(stand.cx(), &[])
         .await
         .unwrap()
         .unwrap();
@@ -1404,13 +1404,13 @@ async fn a_workspace_with_no_records_has_no_retention_to_report() {
     answer["tables"][0]["rows"] = serde_json::json!([[null]]);
     stand.answer_with(200, &answer).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
     let stand = Stand::new().await;
     stand.answer("empty").await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1421,7 +1421,7 @@ async fn a_partial_oldest_is_not_a_retention() {
     stand.answer("oldest_partial").await;
     // the oldest of the tables that finished would be a shorter retention
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1431,7 +1431,7 @@ async fn a_cut_oldest_is_not_a_retention_either() {
     let stand = Stand::new().await;
     stand.answer_with(504, &vendor_body()).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1440,7 +1440,7 @@ async fn a_cut_oldest_is_not_a_retention_either() {
 async fn the_oldest_is_looked_for_in_two_years_up_to_now() {
     let stand = Stand::new().await;
     stand.answer("oldest").await;
-    stand.backtester().retention(stand.cx()).await.unwrap();
+    stand.backtester().retention(stand.cx(), &[]).await.unwrap();
     let queries = stand.queries().await;
     let timespan = queries[0]["timespan"].as_str().unwrap();
     let (start, end) = timespan.split_once('/').unwrap();

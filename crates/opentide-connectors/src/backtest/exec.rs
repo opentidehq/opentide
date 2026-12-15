@@ -362,6 +362,25 @@ pub fn cached(
     Some(kept)
 }
 
+/// The sources the rule's own queries read (each distinct name once, in the
+/// order the plan has them): what the tenant's retention is asked for
+/// ([`Backtester::retention`]). Empty when the plan names none, which asks for
+/// the whole tenant's.
+#[must_use]
+pub fn retention_sources(plan: &Plan) -> Vec<String> {
+    let mut sources: Vec<String> = Vec::new();
+    for query in &plan.queries {
+        if let PlannedRequest::Source(request) = &query.request {
+            for name in &request.filter.sources {
+                if !sources.contains(name) {
+                    sources.push(name.clone());
+                }
+            }
+        }
+    }
+    sources
+}
+
 /// How long the tenant keeps its data, asked through the same places as a
 /// search: the tenant's concurrency limit and pace (shared with every rule of
 /// the process), `budget` and the cancellation. An answer the tenant could not
@@ -378,6 +397,7 @@ pub async fn read_retention(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
     budget: Option<Duration>,
+    sources: &[String],
 ) -> Result<Option<Duration>, RetentionUnknown> {
     let sent = AtomicU32::new(0);
     let gate = Gate::new(&sent);
@@ -389,7 +409,7 @@ pub async fn read_retention(
         limiter: &limiter,
         deadline: budget.map(deadline_after),
     };
-    match ctx.dispatch(0, &Job::Retention, true).await {
+    match ctx.dispatch(0, &Job::Retention(sources), true).await {
         Ok(Answer::Retention(found)) => Ok(found),
         _ => Err(RetentionUnknown),
     }
@@ -515,7 +535,8 @@ pub(crate) async fn run(
             .collect(),
         None => Vec::new(),
     };
-    let mut jobs: Vec<Job<'_>> = vec![Job::Retention];
+    let sources = retention_sources(plan);
+    let mut jobs: Vec<Job<'_>> = vec![Job::Retention(&sources)];
     if resolved.is_some() {
         jobs.extend(patched.iter().map(Job::of));
     } else {
@@ -1243,7 +1264,8 @@ enum Answer {
 
 /// A request to send.
 enum Job<'a> {
-    Retention,
+    /// How long the tenant keeps the data of these sources.
+    Retention(&'a [String]),
     /// The sources the rule names, to resolve before any search.
     Scope(&'a [String]),
     Rows(&'a RowsRequest),
@@ -1271,7 +1293,7 @@ impl<'a> Job<'a> {
 
     /// Whether it is a search, which `queries_sent` counts.
     fn counts(&self) -> bool {
-        !matches!(self, Self::Retention | Self::Scope(_))
+        !matches!(self, Self::Retention(_) | Self::Scope(_))
     }
 
     fn send(
@@ -1280,9 +1302,12 @@ impl<'a> Job<'a> {
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Answer, ConnectorError>> {
         match *self {
-            Self::Retention => {
-                Box::pin(async move { backtester.retention(cx).await.map(Answer::Retention) })
-            }
+            Self::Retention(sources) => Box::pin(async move {
+                backtester
+                    .retention(cx, sources)
+                    .await
+                    .map(Answer::Retention)
+            }),
             Self::Scope(scope) => {
                 Box::pin(async move { backtester.scope(cx, scope).await.map(Answer::Scope) })
             }

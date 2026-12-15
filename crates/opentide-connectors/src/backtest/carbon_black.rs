@@ -898,6 +898,7 @@ impl Backtester for CarbonBlackBacktest {
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         // The platform keeps 30 days of events (RFC 0023 A.11); there is no call
         // that says so for a tenant.

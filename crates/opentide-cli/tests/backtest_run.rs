@@ -164,6 +164,10 @@ struct Scripted {
     delay: Duration,
     /// How many retention requests were asked.
     retention_calls: Arc<std::sync::atomic::AtomicUsize>,
+    /// The sources each retention request was asked for.
+    retention_asked: Arc<Mutex<Vec<Vec<String>>>>,
+    /// Whether the tenant keeps its data per source (`Splunk`'s indexes).
+    reads_sources: bool,
     /// The status the tenant answers every retention request with, when it
     /// does not answer.
     retention_status: Arc<Mutex<Option<u16>>>,
@@ -181,6 +185,8 @@ impl Scripted {
             refusing: Arc::default(),
             delay: Duration::ZERO,
             retention_calls: Arc::default(),
+            retention_asked: Arc::default(),
+            reads_sources: false,
             retention_status: Arc::default(),
             leftovers: Arc::default(),
             platform: "sentinel",
@@ -293,13 +299,19 @@ impl Backtester for Scripted {
         }
     }
 
+    fn retention_reads_sources(&self) -> bool {
+        self.reads_sources
+    }
+
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
             self.retention_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.retention_asked.lock().unwrap().push(sources.to_vec());
             match *self.retention_status.lock().unwrap() {
                 Some(status) => Err(ConnectorError::inconclusive(
                     "sentinel",
@@ -2421,4 +2433,39 @@ fn a_markdown_run_does_not_tally_samples() {
     );
     assert!(scripted.total() > sent, "the cached run had no keys");
     assert!(results(&table)[0].get("samples").is_some());
+}
+
+/// A rule of `table`, matching `EventID == id`.
+fn sentinel_block_of(table: &str, id: u32) -> String {
+    sentinel_block("PRODUCTION", id).replace("SecurityEvent", table)
+}
+
+/// A platform that keeps its data per source is asked once for each set of
+/// sources the rules read, not once for the tenant: the rules of two tables
+/// are two requests, each carrying its own table, and a rule of the first
+/// table again is not a third.
+#[test]
+fn retention_is_asked_once_for_each_set_of_sources_when_the_platform_keeps_it_per_source() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block_of("SecurityEvent", 4688))),
+            ("b", rule(2, &sentinel_block_of("SecurityEvent", 4689))),
+            ("c", rule(3, &sentinel_block_of("Syslog", 4690))),
+        ],
+        "",
+    );
+    let mut scripted = Scripted::new(&[(4688, 2), (4689, 2), (4690, 2)]);
+    scripted.reads_sources = true;
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    run(ws.path(), &scripted, &args);
+    let mut asked = scripted.retention_asked.lock().unwrap().clone();
+    asked.sort();
+    assert_eq!(
+        asked,
+        vec![vec!["SecurityEvent".to_owned()], vec!["Syslog".to_owned()]],
+        "{asked:?}"
+    );
 }

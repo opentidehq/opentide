@@ -100,12 +100,14 @@
 //! ([`SplunkBacktest::retention_by_index`], and
 //! [`SplunkBacktest::retention_for`]: exactly the indexes a rule names, an
 //! internal one included, else every enabled non-internal one).
-//! [`Backtester::retention`], which
-//! has no index to ask for (the trait takes none; a follow-up would feed it
-//! the rule's sources), answers the **shortest** of the enabled indexes: the
-//! conservative minimum. A rule that reads a short-retention index never
-//! counts days that hold no data as quiet; one that reads a long-retention
-//! index may be reported `clipped` too early, which is less coverage said so.
+//! [`Backtester::retention`] takes the sources the rule reads (the executor
+//! feeds it the indexes of the plan's source count) and answers
+//! [`SplunkBacktest::retention_for`] of them: the **shortest** over exactly
+//! those indexes, so a rule that reads only a long-retention index is not
+//! `clipped` by a short one; with no index the backtest can name (`index=*`) it
+//! answers the shortest of every enabled one, the conservative minimum, which
+//! never counts days that hold no data as quiet. An index the tenant does not
+//! list is "cannot say" (`None`: not clipped), not the shortest of the others.
 //! The size limit of an index (`maxTotalDataSizeMB`) can freeze data sooner
 //! than the period: a lower bound the other way, **unverified**.
 //!
@@ -1532,16 +1534,19 @@ impl Backtester for SplunkBacktest {
         }
     }
 
+    /// The shortest period over exactly the indexes the rule reads
+    /// ([`SplunkBacktest::retention_for`]); over every enabled index when it
+    /// names none the backtest can read, as before.
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async move {
-            Ok(self
-                .retention_by_index(cx)
-                .await?
-                .and_then(|held| held.into_values().min()))
-        })
+        Box::pin(self.retention_for(cx, sources))
+    }
+
+    fn retention_reads_sources(&self) -> bool {
+        true
     }
 
     fn rows<'a>(

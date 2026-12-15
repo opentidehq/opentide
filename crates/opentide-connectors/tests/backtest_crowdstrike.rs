@@ -1915,7 +1915,7 @@ async fn the_retention_is_the_age_of_the_oldest_ingestion_time() {
     let before = Timestamp::now();
     let age = stand
         .backtester()
-        .retention(stand.cx())
+        .retention(stand.cx(), &[])
         .await
         .unwrap()
         .unwrap();
@@ -1942,7 +1942,7 @@ async fn no_oldest_event_has_no_retention_to_report() {
         let stand = Stand::new().await;
         stand.job(name).await;
         assert_eq!(
-            stand.backtester().retention(stand.cx()).await.unwrap(),
+            stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
             None,
             "{name}"
         );
@@ -1953,7 +1953,11 @@ async fn no_oldest_event_has_no_retention_to_report() {
 async fn an_unreadable_oldest_is_refused() {
     let stand = Stand::new().await;
     stand.job("oldest_unreadable").await;
-    let error = stand.backtester().retention(stand.cx()).await.unwrap_err();
+    let error = stand
+        .backtester()
+        .retention(stand.cx(), &[])
+        .await
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
         "Next-Gen SIEM answered the backtest's search on soc with a result that has no readable time or count"
@@ -1970,19 +1974,19 @@ async fn a_partial_or_cut_oldest_is_not_a_retention() {
         )
         .await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
     let stand = Stand::new().await;
     stand.job("cancelled").await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
     let stand = Stand::new().await;
     stand.start_with(504, &vendor_body()).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -2004,7 +2008,11 @@ async fn a_429_on_a_source_count_and_on_the_retention_is_inconclusive() {
         matches!(error, ConnectorError::Inconclusive { status: 429, .. }),
         "{error:?}"
     );
-    let error = stand.backtester().retention(stand.cx()).await.unwrap_err();
+    let error = stand
+        .backtester()
+        .retention(stand.cx(), &[])
+        .await
+        .unwrap_err();
     assert!(
         matches!(error, ConnectorError::Inconclusive { status: 429, .. }),
         "{error:?}"
