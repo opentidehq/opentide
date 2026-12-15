@@ -1194,6 +1194,32 @@ async fn esql_rows_without_a_time_column_are_refused_not_guessed() {
 }
 
 #[tokio::test]
+async fn eql_events_at_the_limit_are_a_lower_bound_and_fewer_are_not() {
+    // An EQL answer's total is the events it returned: a full one is all the
+    // sign there is that more matched.
+    for (count, truncated) in [(MAX_ROWS - 1, false), (MAX_ROWS, true)] {
+        let stand = Stand::new().await;
+        let events: Vec<Value> = (0..count)
+            .map(|i| json!({"_id": format!("e{i}"), "_source": {"@timestamp": "2026-12-01T10:00:00Z"}}))
+            .collect();
+        stand
+            .post_body(
+                "/logs-*,winlogbeat-*/_eql/search",
+                json!({"hits": {"events": events}}),
+            )
+            .await;
+        let got = rows(
+            &stand,
+            &rows_request(LanguageId::Eql, "process where true", &[]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.truncated, truncated, "{count}");
+        assert_eq!(got.observations.len() as u64, count, "{count}");
+    }
+}
+
+#[tokio::test]
 async fn eql_events_are_rows_and_a_sequence_is_not() {
     let stand = Stand::new().await;
     stand
@@ -1208,6 +1234,13 @@ async fn eql_events_are_rows_and_a_sequence_is_not() {
     let mut event = Observation::new(at("2026-12-01T10:00:03Z")).with_group(["cmd.exe"]);
     event.id = Some("e1".into());
     assert_eq!(got.observations, [event]);
+    assert!(!got.truncated);
+    // What a live cluster accepts: `fields` (not `fetch_fields`, which it
+    // refuses as an unknown field) and a `size` within `max_result_window`.
+    let body = stand.body_of("/logs-*,winlogbeat-*/_eql/search").await;
+    assert_eq!(body["fields"], json!(["@timestamp", "process.name"]));
+    assert!(body.get("fetch_fields").is_none());
+    assert_eq!(body["size"], MAX_ROWS);
 
     let stand = Stand::new().await;
     stand

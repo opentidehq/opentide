@@ -984,11 +984,14 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
     let mut source = vec!["@timestamp".to_owned()];
     source.extend(request.columns.iter().cloned());
     if request.language == LanguageId::Eql {
+        // `size` may not pass Elasticsearch's `max_result_window` (`limit`
+        // itself), and the field list is `fields`: a live cluster answered
+        // `400` (`unknown field [fetch_fields]`) to every EQL replay.
         let body = json!({
             "query": request.text,
             "filter": span_filter(&request.span),
-            "size": limit + 1,
-            "fetch_fields": source,
+            "size": limit,
+            "fields": source,
         });
         let answer = search(&client, cx, &indices, "_eql/search", body).await?;
         let value = read(&answer, tenant, "EQL replay")?;
@@ -1002,7 +1005,11 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
             .pointer("/hits/events")
             .and_then(Value::as_array)
             .ok_or_else(|| unreadable(tenant, "EQL replay"))?;
-        return observations(hits, request, limit, tenant, request_partial(&value));
+        // An EQL total is the events it returned, so a full answer is the
+        // only sign of a cut one: a count at the cap is a lower bound.
+        let mut rows = observations(hits, request, limit, tenant, request_partial(&value))?;
+        rows.truncated |= hits.len() >= limit;
+        return Ok(rows);
     }
     let body = json!({
         "size": limit + 1,
