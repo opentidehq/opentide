@@ -135,13 +135,6 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             );
         }
     }
-    if fields.trigger_type.is_none() {
-        unverified.push(
-            "trigger.type is not set: a notable is modelled for every result, as the spec states \
-             for any type but once, though Splunk's own default is once per search"
-                .to_owned(),
-        );
-    }
 
     Ok(Extracted {
         schedule,
@@ -367,9 +360,12 @@ fn alert_model(
     fields: &Fields<'_>,
     unverified: &mut Vec<String>,
 ) -> Result<(AlertModel, Option<String>), Unsupported> {
+    // `once` is one notable per run that returns a result; so is an unset type,
+    // because a deploy that sets none leaves Splunk's `alert.digest_mode` at its
+    // default of 1 (specs/backtest.md 1.10). Any other type is one per result.
     let unit = if fields
         .trigger_type
-        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("once"))
+        .is_none_or(|kind| kind.trim().eq_ignore_ascii_case("once"))
     {
         Unit::PerRun
     } else {
@@ -1093,28 +1089,27 @@ mod tests {
                 "{kind}"
             );
         }
-        assert_eq!(model("{}").unit, Unit::PerResult);
+        // An unset type is once per search too: a deploy sets no `alert.digest_mode`
+        // and Splunk's default is 1 (specs/backtest.md 1.10).
+        assert_eq!(model("{}").unit, Unit::PerRun);
+        assert_eq!(model(r#"{"type":null}"#).unit, Unit::PerRun);
     }
 
     #[test]
-    fn an_unset_type_is_unverified_and_a_set_one_is_not() {
-        let unset = run(&block(
-            r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#,
-            "{}",
-        ))
-        .unwrap();
-        assert_eq!(unset.unverified.len(), 1);
-        assert!(unset.unverified[0].starts_with("trigger.type is not set"));
-        let set = run(&block(
-            r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#,
-            r#"{"type":"for_each"}"#,
-        ))
-        .unwrap();
+    fn an_unset_type_is_one_notable_per_run_and_says_nothing_is_unverified() {
+        let scheduling = r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#;
+        let unset = run(&block(scheduling, "{}")).unwrap();
+        assert_eq!(unset.model.unit, Unit::PerRun);
         assert!(
-            !set.unverified
+            !unset
+                .unverified
                 .iter()
-                .any(|note| note.starts_with("trigger.type"))
+                .any(|note| note.starts_with("trigger.type")),
+            "{:?}",
+            unset.unverified
         );
+        let each = run(&block(scheduling, r#"{"type":"for_each"}"#)).unwrap();
+        assert_eq!(each.model.unit, Unit::PerResult);
     }
 
     #[test]
