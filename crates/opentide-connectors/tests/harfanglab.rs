@@ -182,10 +182,11 @@ fn harfanglab_deploy_sends_the_documented_requests() {
             .0
             .contains("(HTTP 403): check the API token's permissions")
     );
-    let missing = run("Sigma", Operation::Delete, "sigma-missing", Vec::new()).unwrap_err();
+    // The tenant holds no such rule (404): the delete wrote nothing, and is
+    // `unchanged`, not a failure.
     assert_eq!(
-        deploy_refusal(&missing).0,
-        "Could not delete rule sigma-missing on HarfangLab tenant hl (HTTP 404)"
+        run("Sigma", Operation::Delete, "sigma-missing", Vec::new()).unwrap(),
+        None
     );
     // The same tenant takes YARA files by the rule's UUID, as it takes Sigma
     // rules: put (a 404: posted with the UUID as its id), put again, then
@@ -210,7 +211,7 @@ fn harfanglab_deploy_sends_the_documented_requests() {
         deploy_refusal(&rejected).0,
         "Could not create or update the YARA file on HarfangLab tenant hl (HTTP 400)"
     );
-    run("YARA", Operation::Delete, "yara-missing", Vec::new()).unwrap_err();
+    run("YARA", Operation::Delete, "yara-missing", Vec::new()).unwrap();
     assert_eq!(replay.proxy.verify(), Vec::new());
 }
 
@@ -565,7 +566,17 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
     assert_eq!(received(), [("PUT".to_owned(), at.clone(), body())]);
     // The delete asks for the address the put did.
     answer("DELETE", &at, 204);
-    send(Operation::Delete, Vec::new());
+    let deleted = send(Operation::Delete, Vec::new());
+    assert!(!deleted.unchanged());
+    assert_eq!(
+        received(),
+        [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]
+    );
+    // The tenant holds no such file (404): nothing was deleted, so the
+    // delete is `unchanged`, not a failure and not a delete.
+    answer("DELETE", &at, 404);
+    let absent = send(Operation::Delete, Vec::new());
+    assert!(absent.unchanged());
     assert_eq!(
         received(),
         [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]

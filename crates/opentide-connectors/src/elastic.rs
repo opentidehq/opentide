@@ -1430,8 +1430,14 @@ impl Elastic {
                 }
             };
             return match answer.status {
-                200 | 404 => Ok(DeployOutcome {
+                200 => Ok(DeployOutcome {
                     deployed: Deployed::Deleted,
+                    warnings: Vec::new(),
+                }),
+                // A rule the tenant does not hold is deleted already: nothing
+                // was written, so it is `unchanged`, not a delete.
+                404 => Ok(DeployOutcome {
+                    deployed: Deployed::Unchanged,
                     warnings: Vec::new(),
                 }),
                 401 | 403 => Err(ElasticError::Tenant(http_error_text(
@@ -1984,7 +1990,8 @@ impl Deployer for Elastic {
                 }
             };
             let mut done = ConnectorOutcome::new(
-                (outcome.deployed != Deployed::Deleted).then(|| request.rule_id.clone()),
+                (request.operation != Operation::Delete && outcome.deployed != Deployed::Deleted)
+                    .then(|| request.rule_id.clone()),
                 request.operation,
             )
             .with_warnings(warnings);

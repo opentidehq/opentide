@@ -134,7 +134,8 @@ fn elastic_deploy_sends_the_documented_requests() {
             "02 Updated",
             "03 Recreated",
             "04 refusing_to_modify_prebuilt_rule None: refusing to modify prebuilt rule",
-            "05 Deleted",
+            // The delete of a rule the tenant does not hold (404) wrote nothing.
+            "05 Unchanged",
             "06 Created",
             "07 Created",
             "08 Created",
@@ -525,7 +526,7 @@ fn elastic_deploys_through_the_platform_with_the_documented_requests() {
             "02 elastic_rule_updated []",
             "03 elastic_rule_recreated []",
             "04 rule refusing_to_modify_prebuilt_rule",
-            "05 elastic_rule_deleted []",
+            "05 rule_unchanged []",
             "06 elastic_rule_created []",
             "07 elastic_rule_created []",
             "08 elastic_rule_created []",

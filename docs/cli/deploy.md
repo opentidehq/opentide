@@ -359,6 +359,8 @@ opentide --json deploy --strategy PREVIEW --platform sentinel
 
 ### Unchanged rules
 
+A rule whose status deletes it (`REMOVED`) that the tenant does not hold is `unchanged` too, and is not counted under `delete`: the `DELETE` is answered `404`, which is already done. Elastic and HarfangLab report it so; Microsoft Defender skips it ([Microsoft Defender rules](#microsoft-defender-rules)). A `404` on a retirement is `skipped`, as the section on retiring deleted rules says.
+
 A deploy does not rewrite a rule the tenant already holds as the run would write it, whether the run selected the rule from the commit or with `--all`. It compares what it would send with what the lookup it makes anyway answered, field by field, on the fields opentide sends (Sentinel's replace also drops a member opentide no longer sends, so the workspace's is compared too):
 
 | Platform | Compared | Not a difference |
