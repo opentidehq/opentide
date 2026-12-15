@@ -33,6 +33,33 @@ const STATUSES: [(u16, &str); 4] = [
 
 const CANARY: &str = "secret-vendor-text";
 
+/// A clock that never waits: a sleep only moves its time on. Datadog and
+/// Sysdig wait out a rate limit on the clock they are given.
+#[derive(Default)]
+struct NoWait {
+    elapsed: std::sync::Mutex<Duration>,
+}
+
+impl opentide_connectors::pace::Clock for NoWait {
+    fn now(&self) -> Duration {
+        *self.elapsed.lock().unwrap()
+    }
+
+    fn sleep<'a>(
+        &'a self,
+        duration: Duration,
+        _cancel: &'a CancellationToken,
+    ) -> opentide_connectors::connector::BoxFuture<
+        'a,
+        Result<(), opentide_connectors::ConnectorError>,
+    > {
+        Box::pin(async move {
+            *self.elapsed.lock().unwrap() += duration;
+            Ok(())
+        })
+    }
+}
+
 /// Where the status is answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Endpoint {
@@ -80,10 +107,15 @@ fn reason(id: &str, make: fn(&str) -> Wire, endpoint: Endpoint, status: u16) -> 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let server = runtime.block_on(MockServer::start());
     let wire = make(&server.uri());
-    let refusal = ResponseTemplate::new(status).set_body_json(serde_json::json!({
-        "errors": [CANARY], "message": CANARY,
-        "error": "invalid_client", "error_description": CANARY,
-    }));
+    // `Retry-After: 0`: a platform that waits out a rate limit or a failing
+    // tenant (Bitdefender, Exabeam, Google SecOps, the shared retries) is
+    // told to wait no time, so no test waits on the real clock.
+    let refusal = ResponseTemplate::new(status)
+        .insert_header("Retry-After", "0")
+        .set_body_json(serde_json::json!({
+            "errors": [CANARY], "message": CANARY,
+            "error": "invalid_client", "error_description": CANARY,
+        }));
     runtime.block_on(async {
         if let (Some((verb, at, body)), Endpoint::Data) = (&wire.token, endpoint) {
             Mock::given(method(*verb))
@@ -122,7 +154,16 @@ fn reason(id: &str, make: fn(&str) -> Wire, endpoint: Endpoint, status: u16) -> 
         cancel: &cancel,
     };
     let registry = opentide_connectors::builtin_with(&env);
-    let auditor = registry.get(id).unwrap().auditor().unwrap();
+    let datadog =
+        opentide_connectors::datadog::Datadog::with_clock(std::sync::Arc::new(NoWait::default()));
+    let sysdig =
+        opentide_connectors::sysdig::Sysdig::with_clock(std::sync::Arc::new(NoWait::default()));
+    let platform: &dyn opentide_connectors::Platform = match id {
+        "datadog" => &datadog,
+        "sysdig" => &sysdig,
+        _ => registry.get(id).unwrap(),
+    };
+    let auditor = platform.auditor().unwrap();
     let audited: Result<_, AuditError> = block_on(
         opentide_connectors::connector::audit_with_status(auditor, cx, &request(id, wire.rule_id)),
     )
@@ -298,10 +339,6 @@ struct Row {
     id: &'static str,
     make: fn(&str) -> Wire,
     signs_in: bool,
-    /// Whether a `429` is tried: Bitdefender, Exabeam and Google SecOps wait
-    /// their own rate limits out on the real clock (minutes), so theirs is
-    /// left to their own tests.
-    rate_limit: bool,
 }
 
 const ROWS: &[Row] = &[
@@ -309,55 +346,46 @@ const ROWS: &[Row] = &[
         id: "datadog",
         make: datadog,
         signs_in: false,
-        rate_limit: true,
     },
     Row {
         id: "elastic",
         make: elastic,
         signs_in: false,
-        rate_limit: true,
     },
     Row {
         id: "graylog",
         make: graylog,
         signs_in: false,
-        rate_limit: true,
     },
     Row {
         id: "harfanglab",
         make: harfanglab,
         signs_in: false,
-        rate_limit: true,
     },
     Row {
         id: "carbon_black_cloud",
         make: carbon_black,
         signs_in: false,
-        rate_limit: true,
     },
     Row {
         id: "bitdefender",
         make: bitdefender,
         signs_in: false,
-        rate_limit: false,
     },
     Row {
         id: "sysdig",
         make: sysdig,
         signs_in: false,
-        rate_limit: true,
     },
     Row {
         id: "google_secops",
         make: google_secops,
         signs_in: true,
-        rate_limit: false,
     },
     Row {
         id: "exabeam",
         make: exabeam,
         signs_in: true,
-        rate_limit: false,
     },
 ];
 
@@ -384,9 +412,6 @@ fn check(id: &str) {
     };
     for endpoint in endpoints {
         for (status, expected) in STATUSES {
-            if status == 429 && !row.rate_limit {
-                continue;
-            }
             let got = reason(row.id, row.make, *endpoint, status);
             assert_eq!(got, expected, "{} {endpoint:?} HTTP {status}", row.id);
             assert!(!got.contains(CANARY));

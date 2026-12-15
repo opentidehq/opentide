@@ -78,6 +78,8 @@ impl Transport for Scripted {
             };
             let mut headers = HeaderMap::new();
             headers.insert("content-type", "application/json".parse().unwrap());
+            // No test waits on the real clock: a retry waits no time.
+            headers.insert("retry-after", "0".parse().unwrap());
             Ok(Response::new(
                 StatusCode::from_u16(status).unwrap(),
                 headers,
