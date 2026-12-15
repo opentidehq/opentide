@@ -147,6 +147,7 @@ fn http_defaults_for(id: &str) -> HttpSettings {
         "exabeam" => exabeam::http_defaults(),
         "bitdefender" => bitdefender::http_defaults(),
         "sysdig" => sysdig::http_defaults(),
+        "google_secops" => google_secops::http_defaults(),
         other => panic!("no settings for {other}"),
     }
 }
@@ -261,11 +262,49 @@ fn exabeam(uri: &str) -> Wire {
     wire
 }
 
+fn google_secops(uri: &str) -> Wire {
+    let directory = tempfile::tempdir().unwrap();
+    let adc = directory.path().join("adc.json");
+    std::fs::write(
+        &adc,
+        serde_json::json!({
+            "type": "authorized_user", "client_id": "cid", "client_secret": "cs",
+            "refresh_token": "rt", "token_uri": format!("{uri}/token"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut wire = plain(
+        format!(
+            "project = \"acme-secops\"\nlocation = \"eu\"\n\
+             instance = \"3f0ac524-5ae1-4bfd-b86d-53afc953e7e6\"\nendpoint = \"{uri}\"\n\
+             deletion = \"archive\"\n"
+        ),
+        vec![(
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            adc.to_str().unwrap().to_owned(),
+        )],
+        "google_secops",
+        "ru_00000000-0000-4000-8000-000000000001",
+    );
+    wire.token = Some((
+        "POST",
+        "/token",
+        serde_json::json!({"access_token": "ya29.test", "expires_in": 3600}),
+    ));
+    wire._keep = Some(directory);
+    wire
+}
+
 /// One platform's stand-in and whether it signs in.
 struct Row {
     id: &'static str,
     make: fn(&str) -> Wire,
     signs_in: bool,
+    /// Whether a `429` is tried: Bitdefender and Exabeam wait their own rate
+    /// limits out on the real clock (minutes), so theirs is left to their
+    /// own tests.
+    rate_limit: bool,
 }
 
 const ROWS: &[Row] = &[
@@ -273,41 +312,55 @@ const ROWS: &[Row] = &[
         id: "datadog",
         make: datadog,
         signs_in: false,
+        rate_limit: true,
     },
     Row {
         id: "elastic",
         make: elastic,
         signs_in: false,
+        rate_limit: true,
     },
     Row {
         id: "graylog",
         make: graylog,
         signs_in: false,
+        rate_limit: true,
     },
     Row {
         id: "harfanglab",
         make: harfanglab,
         signs_in: false,
+        rate_limit: true,
     },
     Row {
         id: "carbon_black_cloud",
         make: carbon_black,
         signs_in: false,
+        rate_limit: true,
     },
     Row {
         id: "bitdefender",
         make: bitdefender,
         signs_in: false,
+        rate_limit: false,
     },
     Row {
         id: "sysdig",
         make: sysdig,
         signs_in: false,
+        rate_limit: true,
+    },
+    Row {
+        id: "google_secops",
+        make: google_secops,
+        signs_in: true,
+        rate_limit: true,
     },
     Row {
         id: "exabeam",
         make: exabeam,
         signs_in: true,
+        rate_limit: false,
     },
 ];
 
@@ -332,6 +385,9 @@ fn check(id: &str) {
     };
     for endpoint in endpoints {
         for (status, expected) in STATUSES {
+            if status == 429 && !row.rate_limit {
+                continue;
+            }
             let got = reason(row.id, row.make, *endpoint, status);
             assert_eq!(got, expected, "{} {endpoint:?} HTTP {status}", row.id);
             assert!(!got.contains(CANARY));
@@ -359,4 +415,5 @@ platforms! {
     a_failed_bitdefender_read_is_its_class_and_status: "bitdefender",
     a_failed_sysdig_read_is_its_class_and_status: "sysdig",
     a_failed_exabeam_read_is_its_class_and_status: "exabeam",
+    a_failed_google_secops_read_is_its_class_and_status: "google_secops",
 }
