@@ -1173,7 +1173,49 @@ async fn a_count_of_the_whole_query_is_a_bin_even_at_zero() {
             group: Vec::new(),
         }]
     );
-    assert_eq!(stand.bodies().await[0]["group_by"], json!([]));
+    // Graylog refuses an empty `group_by` (`400`); a count of the whole is
+    // grouped by the `timestamp` every message has, in day buckets.
+    assert_eq!(
+        stand.bodies().await[0]["group_by"],
+        json!([{"field": "timestamp", "timeunit": "1d"}])
+    );
+}
+
+/// Graylog 6.3 answers `group_by: []` with `400` (`groupings must not be
+/// empty`), which every filter-only rule's folded replay sent: the rule was
+/// `unreachable` with `query_rejected` and nothing was counted. No request of
+/// the backtester may carry an empty grouping, and the day buckets of a count
+/// of the whole are one bin and one source count.
+#[tokio::test]
+async fn no_count_is_asked_with_an_empty_grouping_and_its_day_buckets_are_summed() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "count_two_rows").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .await
+        .unwrap();
+    assert_eq!(
+        bins.bins,
+        [Bin {
+            start: at("2026-12-01T10:00:00Z"),
+            count: 12,
+            group: Vec::new(),
+        }]
+    );
+    let events = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&["winlogs"], span()))
+        .await
+        .unwrap();
+    assert_eq!(events.events, 12);
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 2);
+    for body in bodies {
+        assert_eq!(
+            body["group_by"],
+            json!([{"field": "timestamp", "timeunit": "1d"}]),
+            "{body}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1387,7 +1429,7 @@ async fn source_events_are_counted_on_the_rules_streams() {
             "streams": [OTHER_STREAM_ID, STREAM_ID],
             "timerange": {"type": "absolute", "from": "2026-12-01T10:00:00.000Z",
                           "to": "2026-12-01T10:09:59.999Z"},
-            "group_by": [],
+            "group_by": [{"field": "timestamp", "timeunit": "1d"}],
             "metrics": [{"function": "count"}],
         })]
     );
