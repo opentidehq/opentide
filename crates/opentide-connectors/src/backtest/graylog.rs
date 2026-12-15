@@ -8,7 +8,8 @@
 //!   the tenant's streams, a page at a time, in time order.
 //! - [`Backtester::bins`] and [`Backtester::source_events`]:
 //!   `POST /api/search/aggregate` with a `count` metric (and the rule's
-//!   `group_by` fields as groupings).
+//!   `group_by` fields as groupings; Graylog refuses an empty `group_by`, so a
+//!   count of the whole is grouped by `timestamp` in day buckets and summed).
 //! - A source count (data presence) is the messages of the rule's streams with
 //!   no query filter: `SourceFilter::count_query` is not read, and with no
 //!   stream at all it is an error ("cannot say"), never 0.
@@ -179,6 +180,15 @@ pub const CONCURRENCY: u32 = 2;
 
 /// The query that matches every message of a stream.
 const MATCH_ALL: &str = "*";
+
+/// The grouping a count of the whole query is asked with. `/api/search/aggregate`
+/// refuses a request with no grouping (`400`, "groupings must not be empty":
+/// Graylog 6.3), so a count with no `group_by` field of the rule's is grouped
+/// by the one field every message has, its `timestamp`, in buckets of a day,
+/// and the buckets are summed. The grouping takes `timeunit` or `limit`, never
+/// both: a span holds at most `MAX_SPAN` / a day + 1 buckets in a bin and a
+/// retention's worth of days in a source count, far below any limit.
+const WHOLE_COUNT_GROUP: (&str, &str) = ("timestamp", "1d");
 
 /// The aggregation's count column, as Graylog names a metric.
 const COUNT_FUNCTIONS: [&str; 2] = ["count()", "count"];
@@ -977,10 +987,15 @@ impl GraylogBacktest {
         last: Timestamp,
     ) -> Result<Option<Counted>, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        let groups: Vec<Value> = columns
-            .iter()
-            .map(|field| json!({"field": field, "limit": self.caps.group_limit}))
-            .collect();
+        let groups: Vec<Value> = if columns.is_empty() {
+            let (field, timeunit) = WHOLE_COUNT_GROUP;
+            vec![json!({"field": field, "timeunit": timeunit})]
+        } else {
+            columns
+                .iter()
+                .map(|field| json!({"field": field, "limit": self.caps.group_limit}))
+                .collect()
+        };
         let body = json!({
             "query": text,
             "streams": streams,
@@ -1031,6 +1046,14 @@ impl GraylogBacktest {
         // A grouping holds `group_limit` buckets: as many rows as that may be
         // a cut one.
         let truncated = !columns.is_empty() && raw.len() >= self.caps.group_limit;
+        if columns.is_empty() {
+            // The day buckets of `WHOLE_COUNT_GROUP` are one count of the whole,
+            // zero when the query matched no message (no bucket at all).
+            let whole = rows
+                .iter()
+                .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+            rows = vec![(Vec::new(), whole)];
+        }
         Ok(Some(Counted {
             rows,
             partial,
