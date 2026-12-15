@@ -405,6 +405,13 @@ export interface BacktestResult {
   samples: Array<BacktestSample> | undefined
   /** What went wrong, in fixed words, when a rule was not measured. */
   cause: string | undefined
+  /**
+   * The names of the jobs that may remain on the tenant after this
+   * backtest (a Datadog historical job whose delete failed): delete them
+   * there, or they run on. Never in the command's document (backtest 1.4),
+   * which carries the note `job_may_remain`; empty when none may remain.
+   */
+  jobs: Array<string>
 }
 
 /** The rule a result is about. */
