@@ -370,6 +370,14 @@ fn a_text_the_rule_does_not_compile_back_to_is_refused() {
     let write_back = plan(&ws, &[finding], &options());
     assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "no_reverse_mapping");
+    // The reason says why, and does not claim the field is the platform's
+    // own: a field the block sets can have no 1:1 mapping too.
+    let reason = &write_back.not_expressible[0].reason;
+    assert!(
+        reason.contains("only the fields with a 1:1 mapping"),
+        "{reason}"
+    );
+    assert!(!reason.contains("platform's own"), "{reason}");
 }
 
 #[test]

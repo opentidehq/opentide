@@ -125,7 +125,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("no_policy", "the tenant has no such policy table"),
     (
         "no_reverse_mapping",
-        "the field is the platform's own, or a value opentide does not send",
+        "no 1:1 mapping writes this field back to the repository",
     ),
     ("no_tenant", "the tenant is not configured"),
     (
@@ -1268,7 +1268,7 @@ impl Planner<'_> {
             (
                 "no_reverse_mapping",
                 format!(
-                    "`{path}` has no reverse mapping on {platform}: the platform's own field, or a value opentide does not send"
+                    "`{path}` has no reverse mapping on {platform}: write-back writes only the fields with a 1:1 mapping, and this field has none"
                 ),
             )
         })?;
