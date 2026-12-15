@@ -489,6 +489,7 @@ impl SavedSearch {
                 return matches_send_time(&sent, held);
             }
             sent == held
+                || normal(key, &sent) == normal(key, held)
                 || matches!((flag(&sent), flag(held)), (Some(sent), Some(held)) if sent == held)
         })
     }
@@ -606,6 +607,19 @@ fn matches_send_time(sent: &str, held: &str) -> bool {
             .iter()
             .zip(&held)
             .all(|(sent, held)| sent == held || is_send_time(sent))
+}
+
+/// *text* as Splunk answers the setting *key*: `actions` is a set, answered
+/// sorted (`email, notable, risk`), whatever order it was sent in (the compile
+/// writes the tenant's `actions_enabled` order). Recorded on Splunk Enterprise
+/// 10.6.1.1.
+fn normal(key: &str, text: &str) -> String {
+    if key != "actions" {
+        return text.to_owned();
+    }
+    let mut names = action_names(text);
+    names.sort_unstable();
+    names.join(", ")
 }
 
 /// Whether a cron field is exactly one `<send-time:NAME>` placeholder.
@@ -1868,7 +1882,7 @@ pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Diff
                     {
                         shown.clone_from(there);
                     }
-                    (key.clone(), Json::Str(shown))
+                    (key.clone(), Json::Str(normal(key, &shown)))
                 })
                 .collect(),
         )
@@ -1880,7 +1894,7 @@ pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Diff
         &Json::Object(
             held_settings
                 .iter()
-                .map(|(key, value)| (key.clone(), Json::Str(text(value))))
+                .map(|(key, value)| (key.clone(), Json::Str(normal(key, &text(value)))))
                 .collect(),
         ),
         &DRIFT,
@@ -2266,6 +2280,33 @@ mod tests {
         let (first, second) = held("notable").stages(&sends(&[("actions", "notable")]));
         assert!(!first.contains_key("actions"));
         assert_eq!(text(&second, "actions").as_deref(), Some("notable"));
+    }
+
+    /// Splunk answers `actions` sorted, so a request listing the same actions
+    /// in another order (the compile writes the tenant's `actions_enabled`
+    /// order) is held, and drift lists no difference for it.
+    #[test]
+    fn actions_are_a_set_whatever_order_they_are_sent_in() {
+        let saved = SavedSearch {
+            path: "saved/searches/x".into(),
+            search: None,
+            content: vec![
+                ("search".into(), "index=main".into()),
+                ("actions".into(), "email, notable, risk".into()),
+            ],
+        };
+        let sends = |actions: &str| -> Object {
+            [
+                ("search".to_owned(), Json::Str("index=main".into())),
+                ("actions".to_owned(), Json::Str(actions.into())),
+            ]
+            .into_iter()
+            .collect()
+        };
+        assert!(saved.unchanged(&sends("notable, risk, email")));
+        assert!(explain(&saved, &sends("notable, risk, email")).is_empty());
+        assert!(!saved.unchanged(&sends("notable, risk")));
+        assert_eq!(explain(&saved, &sends("notable, risk")).len(), 1);
     }
 
     /// A body that is not the dry run's writes is never in sync, whatever
