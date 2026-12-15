@@ -485,6 +485,10 @@ fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
 /// #3574: a YARA file is put, created and deleted under one id, the rule's
 /// uuid. It was posted with no id, so the tenant held it under an id of its
 /// own and the delete by uuid never found it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one tenant walked through every request a YARA file takes, in order"
+)]
 #[test]
 fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
     use wiremock::matchers::{method, path};
@@ -514,17 +518,17 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
     let cancel = CancellationToken::new();
     let registry = registry();
     let deployer = registry.get("harfanglab").unwrap().deployer().unwrap();
-    let send = |operation, rule: Vec<u8>| {
+    let try_send_with = |operation, rule: Vec<u8>| {
         let cx = TenantContext {
             tenant: &tenant,
             http: &http,
             cancel: &cancel,
         };
         let request = DeployRequest::new(RULE_ID.to_owned(), operation, envelope("YARA", &rule));
-        block_on(async { deployer.deploy(cx, &request).await })
-            .unwrap()
-            .unwrap()
+        block_on(async { deployer.deploy(cx, &request).await }).unwrap()
     };
+    let try_send = |operation| try_send_with(operation, Vec::new());
+    let send = |operation, rule: Vec<u8>| try_send_with(operation, rule).unwrap();
     // What the tenant received since the last call, in order: method, path, body.
     let received = || -> Vec<(String, String, serde_json::Value)> {
         let requests = runtime.block_on(server.received_requests()).unwrap();
@@ -572,14 +576,35 @@ fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
         received(),
         [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]
     );
-    // The tenant holds no such file (404): nothing was deleted, so the
-    // delete is `unchanged`, not a failure and not a delete.
-    answer("DELETE", &at, 404);
+    // The vendor's own "no such rule" (a REST framework's `{"detail": ...}`)
+    // means nothing was deleted: the delete is `unchanged`, not a failure.
+    runtime.block_on(
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(at.as_str()))
+            .respond_with(
+                wiremock::ResponseTemplate::new(404).set_body_string(r#"{"detail":"Not found."}"#),
+            )
+            .mount(&server),
+    );
     let absent = send(Operation::Delete, Vec::new());
     assert!(absent.unchanged());
     assert_eq!(
         received(),
         [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]
     );
+    // Any other 404 (a page, an empty answer) is the route's, not the rule's.
+    for body in ["<html>no such page</html>", "", "{}"] {
+        runtime.block_on(
+            wiremock::Mock::given(method("DELETE"))
+                .and(path(at.as_str()))
+                .respond_with(wiremock::ResponseTemplate::new(404).set_body_string(body))
+                .mount(&server),
+        );
+        assert!(
+            try_send(Operation::Delete).is_err(),
+            "a route 404 ({body:?}) is an error"
+        );
+        received();
+    }
     assert_eq!(body()["id"], RULE_ID);
 }

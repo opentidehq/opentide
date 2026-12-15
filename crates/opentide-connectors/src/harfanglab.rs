@@ -435,7 +435,7 @@ impl<'a> Client<'a> {
     }
 
     /// Deletes the rule *rule_id* of *kind*: `true` for a 200 or 204 (it was
-    /// deleted), `false` for a 404 (the tenant does not hold it).
+    /// deleted), `false` for the vendor's own 404 (the tenant does not hold it).
     pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<bool, ConnectorError> {
         let url = self.rule_url(kind, rule_id)?;
         let answer = self
@@ -444,7 +444,9 @@ impl<'a> Client<'a> {
         if matches!(answer.status, 200 | 204) {
             return Ok(true);
         }
-        if answer.status == 404 {
+        // Only the vendor's own "no such rule" is already gone; any other 404
+        // (a page, an empty answer) is the route's.
+        if answer.status == 404 && is_rule_not_found(&answer) {
             return Ok(false);
         }
         Err(self.http_error(&answer, &format!("Could not delete rule {rule_id}")))

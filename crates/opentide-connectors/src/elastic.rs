@@ -1434,9 +1434,11 @@ impl Elastic {
                     deployed: Deployed::Deleted,
                     warnings: Vec::new(),
                 }),
-                // A rule the tenant does not hold is deleted already: nothing
-                // was written, so it is `unchanged`, not a delete.
-                404 => Ok(DeployOutcome {
+                // Kibana's own "rule not found" means the rule is deleted
+                // already: nothing was written, so it is `unchanged`, not a
+                // delete. Any other 404 is the route's (a space that does not
+                // exist, a proxy page), and fails the rule below.
+                404 if is_rule_not_found(&answer) => Ok(DeployOutcome {
                     deployed: Deployed::Unchanged,
                     warnings: Vec::new(),
                 }),
