@@ -51,6 +51,79 @@ pub struct Tenant {
     pub variables: Vec<Variable>,
 }
 
+/// Where a platform's `backtest` capability stands (`specs/backtest.md`,
+/// Platforms). The set of states may grow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum BacktestState {
+    /// No backtest exists for the platform; its rules are `unsupported`.
+    #[default]
+    Unsupported,
+    /// A backtest targets the platform's `fidelity` and none has shipped: the
+    /// capability still reads `no`.
+    Pending,
+    /// A backtester has shipped at the platform's `fidelity`.
+    Available,
+}
+
+/// How a backtest obtains its count (`specs/backtest.md`, Fidelity). The set
+/// of fidelities may grow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum BacktestFidelity {
+    /// The platform's own engine replays the rule.
+    Native,
+    /// opentide replays every run and applies the platform's alert model.
+    Replayed,
+    /// Anything less: a sample, an approximation, a span past retention.
+    Estimated,
+}
+
+impl From<opentide_schema::platforms::Fidelity> for BacktestFidelity {
+    fn from(fidelity: opentide_schema::platforms::Fidelity) -> Self {
+        use opentide_schema::platforms::Fidelity;
+        match fidelity {
+            Fidelity::Native => Self::Native,
+            Fidelity::Replayed => Self::Replayed,
+            Fidelity::Estimated => Self::Estimated,
+        }
+    }
+}
+
+/// A platform's `backtest` capability (`specs/backtest.md`, Fidelity), as the
+/// registry has it.
+///
+/// The values change as platforms qualify: every `state` is `pending` or
+/// `unsupported` until the backtest epic (#3632) flips platforms to
+/// `available`. The shape does not change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct BacktestInfo {
+    /// Where the capability stands.
+    pub state: BacktestState,
+    /// The fidelity it targets (`pending`) or ships (`available`); `None`
+    /// exactly where the state is `unsupported`.
+    pub fidelity: Option<BacktestFidelity>,
+}
+
+impl BacktestInfo {
+    /// The capability `support` says.
+    pub fn of(support: opentide_schema::platforms::BacktestSupport) -> Self {
+        use opentide_schema::platforms::BacktestSupport;
+        let state = match support {
+            BacktestSupport::Unsupported => BacktestState::Unsupported,
+            BacktestSupport::Pending(_) => BacktestState::Pending,
+            BacktestSupport::Available(_) => BacktestState::Available,
+        };
+        Self {
+            state,
+            fidelity: support.fidelity().map(BacktestFidelity::from),
+        }
+    }
+}
+
 /// One platform's row.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[expect(
@@ -69,6 +142,9 @@ pub struct PlatformInfo {
     pub can_validate: bool,
     /// Whether `opentide query` runs on it.
     pub can_query: bool,
+    /// Its `backtest` capability: the fidelity it targets and whether a
+    /// backtester has shipped.
+    pub backtest: BacktestInfo,
     /// The tenants its configuration declares.
     pub tenants: Vec<Tenant>,
 }
@@ -188,6 +264,7 @@ pub fn platforms(
                 can_deploy: platform.deploys,
                 can_validate: platform.live_check,
                 can_query: platform.query_runner,
+                backtest: BacktestInfo::of(platform.backtest),
                 tenants: tenants(config.and_then(|c| get(c, "tenants")), is_set),
             }
         })

@@ -227,6 +227,25 @@ fn every_resource_answers_on_the_corpus() {
         platforms.as_array().unwrap().len(),
         opentide_schema::platforms::COUNT
     );
+    // The `backtest` capability of a pending and of an unsupported platform,
+    // as `info --json` prints it.
+    let backtest = |name: &str| {
+        platforms
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is listed"))["backtest"]
+            .clone()
+    };
+    assert_eq!(
+        backtest("sentinel"),
+        serde_json::json!({"state": "pending", "fidelity": "replayed"})
+    );
+    assert_eq!(
+        backtest("harfanglab"),
+        serde_json::json!({"state": "unsupported", "fidelity": null})
+    );
     let Answer::Error(error) = server.read("opentide://nothing") else {
         panic!("an unknown resource is an error");
     };
