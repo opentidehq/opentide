@@ -20,11 +20,10 @@
 //!   error. A refused argument is the call's own error, in opentide's words.
 //! - **Samples.** `samples` is allowed here (the output goes to the agent, not
 //!   a pull-request comment) and capped at [`MAX_SAMPLES`].
-//! - **Not advertised until a backtest ships.** [`advertised`] is the
-//!   registry's: while no platform's `backtest` capability is `Available`, the
-//!   tool is left out of `tools/list` and a call to it is
-//!   `operation_unsupported`, so a half-finished release never pretends to
-//!   measure (#3667 flips it).
+//! - **Advertised while a backtest is available.** [`advertised`] is the
+//!   registry's: while a platform's `backtest` capability is `Available` the
+//!   tool is in `tools/list`; if none were, it would be left out and a call to
+//!   it would be `operation_unsupported`.
 
 use serde_json::Value;
 
@@ -614,8 +613,8 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_says_none_has_shipped_so_the_tool_is_not_advertised() {
-        assert!(!advertised());
+    fn the_registry_says_a_backtest_has_shipped_so_the_tool_is_advertised() {
+        assert!(advertised());
     }
 
     #[test]

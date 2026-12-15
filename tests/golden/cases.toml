@@ -1631,7 +1631,7 @@ fixtures = ["deploy-bodies"]
 
 # ---- backtest ----
 
-# #3647: `backtest` (epic #3632), hidden until #3667. No network: every case
+# #3647: `backtest` (epic #3632). No network: every case
 # stops before a tenant (`--plan` reads nothing from one, a usage error or an
 # invalid backtest.toml stops the run, a run that would measure is refused), so
 # what is held is the `--json` contract and the exit code of each outcome. What

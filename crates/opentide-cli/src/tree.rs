@@ -734,8 +734,7 @@ pub struct DriftScope {
     pub output: Option<String>,
 }
 
-/// `opentide backtest` (epic #3632, `specs/backtest.md`): hidden until the
-/// command is complete (#3667).
+/// `opentide backtest` (epic #3632, `specs/backtest.md`).
 #[derive(Debug, Args)]
 pub struct BacktestArgs {
     #[arg(
@@ -2172,7 +2171,6 @@ pub enum RootCommand {
     Drift(DriftArgs),
     #[command(
         name = "backtest",
-        hide = true,
         about = "Count the alerts a rule would raise over a past window and hold it to its budget",
         long_about = "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
         after_help = "Examples:\n  $ opentide backtest --changed --plan\n  $ opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant sentinel-prod"

@@ -24,7 +24,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "replayed",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -36,7 +36,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "replayed",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -48,7 +48,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "replayed",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -60,7 +60,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "estimated",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -72,7 +72,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "replayed",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -96,7 +96,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "estimated",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -108,7 +108,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "native",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -174,7 +174,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "replayed",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -186,7 +186,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "replayed",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -198,7 +198,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "native",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,
@@ -210,7 +210,7 @@ exit: 0
     {
       "backtest": {
         "fidelity": "estimated",
-        "state": "pending"
+        "state": "available"
       },
       "can_deploy": true,
       "can_query": true,

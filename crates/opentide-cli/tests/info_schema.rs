@@ -44,7 +44,7 @@ fn info_json_validates_against_the_published_output_schema() {
     let sentinel = platforms.iter().find(|p| p["name"] == "sentinel").unwrap();
     assert_eq!(
         sentinel["backtest"],
-        serde_json::json!({"state": "pending", "fidelity": "replayed"})
+        serde_json::json!({"state": "available", "fidelity": "replayed"})
     );
 }
 

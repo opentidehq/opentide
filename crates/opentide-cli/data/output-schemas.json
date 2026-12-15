@@ -816,7 +816,7 @@
           }
         }
       ],
-      "description": "A platform's backtest capability. The values change as platforms qualify (every state is pending or unsupported until the backtest epic flips platforms to available); the shape does not",
+      "description": "A platform's backtest capability. The values change as platforms qualify (eleven platforms are available and three unsupported; a platform whose backtester has not shipped reads pending); the shape does not",
       "properties": {
         "state": {
           "description": "unsupported (no backtest exists), pending (it targets the fidelity and none has shipped) or available",

@@ -1,0 +1,8 @@
+- **`opentide backtest` counts the alerts a rule would raise** ([#3667](https://github.com/opentidehq/opentide/issues/3667)). Before you deploy a rule, see how often it would have fired on your own tenants' data over the last 14 days, and hold it to an alert budget. Eleven platforms have a backtest; HarfangLab, Sysdig and Bitdefender have none, and their rules report `unsupported`.
+  - Elastic and Google SecOps ask the platform's own engine (`native`); Sentinel, Microsoft Defender, Splunk, CrowdStrike, Graylog and Exabeam replay each run (`replayed`); Datadog, SentinelOne and Carbon Black Cloud are `estimated`, and each result says why a count may be too low or extrapolated
+  - `backtest.toml` sets the budget (`daily_mean`, `daily_peak`, `max_increase`), per-platform and per-rule overrides, and exceptions with an owner and an expiry; with the bundled settings it reports and fails nothing, and `breach = "error"` turns it into a gate
+  - Output is a table, JSON, Markdown for a pull request or SARIF; `--samples N` adds the top grouping values to the table and the JSON; Markdown and SARIF never carry data from your tenants
+  - `opentide setup ci` adds a backtest step to a generated pipeline for each platform that has one: `opentide backtest --changed` on pull requests, with its report as the run's summary
+  - The `backtest_rule` MCP tool lets an agent loop on a rule's alert rate
+  - The Rust, Python and Node.js SDKs backtest a rule with `plan` and `Connection.backtest`
+  - `opentide info --json` prints each platform's `backtest` (`state` and `fidelity`), and `opentide doctor` and the MCP platforms resource show it

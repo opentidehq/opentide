@@ -4,12 +4,10 @@
 //! rows. How a backtest reads is [`render`]; this module decides **which**
 //! rules and tenants to measure.
 //!
-//! The command is hidden until it is complete (#3667). Today it runs the
-//! selection, the routing and the extraction of each rule's schedule and
-//! alert model, and `--plan` prints them: no tenant, no credential, no
-//! network. A run that would measure refuses with exit 2
-//! (`operation_unsupported`) until the planner and the executor are in, so a
-//! half-finished release never pretends to measure.
+//! It runs the selection, the routing and the extraction of each rule's
+//! schedule and alert model, then the planner and the executor measure each
+//! rule on its tenants; `--plan` prints what would be measured with no tenant,
+//! no credential and no network.
 //!
 //! | Module | Holds |
 //! |---|---|

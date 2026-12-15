@@ -90,7 +90,7 @@ Missing objects return:
     "can_deploy": true,
     "can_validate": true,
     "can_query": true,
-    "backtest": { "state": "pending", "fidelity": "replayed" }
+    "backtest": { "state": "available", "fidelity": "replayed" }
   }
 ]
 ```

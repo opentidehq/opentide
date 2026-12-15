@@ -636,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn backtest_rule_is_listed_only_once_a_backtest_has_shipped() {
+    fn backtest_rule_is_listed_only_while_a_backtest_is_available() {
         let manifest = Manifest::load("1.2.3");
         let names = |advertised: bool| -> Vec<String> {
             listed_tools(&manifest.tools, advertised)
@@ -650,13 +650,13 @@ mod tests {
         let listed = names(true);
         assert_eq!(listed.len(), 12);
         assert_eq!(listed.last().map(String::as_str), Some("backtest_rule"));
-        // The registry says none has shipped: the server lists the manifest's.
-        assert!(!super::super::backtest::advertised());
+        // The registry says a backtest has shipped: the server lists the tool.
+        assert!(super::super::backtest::advertised());
         assert_eq!(
             listed_tools(&manifest.tools, super::super::backtest::advertised())
                 .tools
                 .len(),
-            11
+            12
         );
         // The definition reads, and is the tool's own.
         let definition = super::super::backtest::definition();
