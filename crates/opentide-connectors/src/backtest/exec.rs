@@ -113,8 +113,9 @@ pub enum ExecError {
     /// tenant may remain (backtest 1.4): the result is the inner error's
     /// (`reason` is its), with the note `job_may_remain`. The job's name is on
     /// standard error, never in the report; it is here, for a caller that
-    /// has no report (an SDK error). A cancelled run is not wrapped: it
-    /// reports nothing for the tenant.
+    /// has no report (an SDK error). A cancelled run is wrapped too: its
+    /// `cause()` is [`ExecError::Cancelled`], which reports nothing for the
+    /// tenant.
     #[error("{error}")]
     JobMayRemain {
         /// The failure itself.
@@ -266,6 +267,21 @@ async fn scoped(
     simulator: &Simulator<'_>,
     retention: Retention,
 ) -> Result<Measurement, ExecError> {
+    scoped_naming(backtester, cx, plan, input, simulator, retention)
+        .await
+        .0
+}
+
+/// [`scoped`] with the names of the jobs that may remain on the tenant, which
+/// a caller that has no report to carry the note names itself (an SDK result).
+async fn scoped_naming(
+    backtester: &dyn Backtester,
+    cx: TenantContext<'_>,
+    plan: &Plan,
+    input: ExecInput<'_>,
+    simulator: &Simulator<'_>,
+    retention: Retention,
+) -> (Result<Measurement, ExecError>, Vec<String>) {
     let id = super::NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     super::RUN
         .scope(id, async move {
@@ -283,9 +299,25 @@ async fn scoped(
             )
             .await;
             let left = backtester.settle().await;
-            with_leftovers(measured, &left)
+            (with_leftovers(measured, &left), left)
         })
         .await
+}
+
+/// [`execute`] that also names the jobs that may remain on the tenant when the
+/// run ends: the measurement carries the note `job_may_remain` and no name
+/// (backtest 1.4, never in a report); an SDK names them on what it returns
+/// (backtest 1.8). A failed run's error names them itself
+/// ([`ExecError::jobs`]).
+pub fn execute_naming<'a>(
+    backtester: &'a dyn Backtester,
+    cx: TenantContext<'a>,
+    plan: &'a Plan,
+    input: ExecInput<'a>,
+) -> BoxFuture<'a, (Result<Measurement, ExecError>, Vec<String>)> {
+    Box::pin(
+        async move { scoped_naming(backtester, cx, plan, input, &simulate, Retention::Ask).await },
+    )
 }
 
 /// [`execute`] for a tenant whose retention is already read
@@ -391,9 +423,10 @@ fn with_leftovers(
             }
             Ok(measurement)
         }
-        // A cancelled run reports nothing for the tenant; the name is on
-        // standard error and in `pending_jobs`.
-        Err(ExecError::Cancelled) => Err(ExecError::Cancelled),
+        // A cancelled run reports nothing for the tenant, but its error still
+        // names the job that may remain (`cause()` is `Cancelled`, which the
+        // command reads as an interruption): an SDK call that was aborted
+        // learns of it too.
         Err(error) if error.job_may_remain() => Err(error),
         Err(error) => Err(ExecError::JobMayRemain {
             error: Box::new(error),

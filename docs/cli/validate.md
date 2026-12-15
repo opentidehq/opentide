@@ -681,22 +681,22 @@ there is nothing to check.
 
 Live query validation works on **ten platforms**; the offline engine on thirteen, nine of them the same:
 
-| Platform | `--live` | Offline |
-|----------|:--------:|:-------:|
-| `sentinel` (KQL) | ✅ | ✅ |
-| `microsoft_defender` (KQL) | ✅ | ✅ |
-| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ |
-| `splunk` (SPL) | ✅ | ✅ |
-| `sentinel_one` (S1QL) | ✅ | ❌ |
-| `carbon_black_cloud` (Lucene) | ✅ | ✅ |
-| `sysdig` (Falco) | ❌ `supported: false` | ✅ |
-| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ |
-| `harfanglab` (YARA) | ❌ `supported: false` | ✅ |
-| `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA |
-| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ |
-| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ |
-| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L |
-| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ |
+| Platform | `--live` | Offline | Backtest |
+|----------|:--------:|:-------:|:--------:|
+| `sentinel` (KQL) | ✅ | ✅ | no (target: replayed) |
+| `microsoft_defender` (KQL) | ✅ | ✅ | no (target: replayed) |
+| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ | no (target: native) |
+| `splunk` (SPL) | ✅ | ✅ | no (target: replayed) |
+| `sentinel_one` (S1QL) | ✅ | ❌ | no (target: estimated) |
+| `carbon_black_cloud` (Lucene) | ✅ | ✅ | no (target: estimated) |
+| `sysdig` (Falco) | ❌ `supported: false` | ✅ | no |
+| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ | no (target: replayed) |
+| `harfanglab` (YARA) | ❌ `supported: false` | ✅ | no |
+| `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA | no |
+| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ | no (target: replayed) |
+| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ | no (target: replayed) |
+| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L | no (target: native) |
+| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ | no (target: estimated) |
 
 ### Exabeam live validation
 

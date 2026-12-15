@@ -192,3 +192,11 @@ pub fn plan(
         .map_err(|error| from_facade(&error))?;
     Ok(planned.as_json().to_text())
 }
+
+/// The names of the Datadog historical jobs this process created and has not
+/// confirmed deleted, and of those that may remain on a tenant: what a
+/// backtest dropped mid-cleanup (its task cancelled twice) tells its user.
+#[pyfunction(name = "backtest_pending_jobs")]
+pub fn pending_jobs() -> Vec<String> {
+    backtest::pending_jobs()
+}

@@ -19,6 +19,7 @@ runtime starts on the first tenant operation, never on import.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -204,6 +205,51 @@ async def _document(
         return json.loads(await function(*args, **kwargs))
     except SdkError as exc:
         raise _error(exc) from None
+
+
+async def _until_cleaned_up(
+    cancel: Any, function: Callable[..., Awaitable[str]], *args: object, **kwargs: object
+) -> Any:
+    """:func:`_document` for a call that cleans up after itself (a backtest):
+    cancelling the awaiting task fires *cancel* and waits for the call to
+    settle, so the platform's cleanup (a Datadog job's cancel and delete) is
+    sent before the cancellation lands. A job the cleanup could not delete
+    raises its :class:`OpentideError` (naming it) in place of ``CancelledError``;
+    a second cancellation stops the wait."""
+    call = asyncio.ensure_future(_document(function, *args, cancel=cancel, **kwargs))
+    try:
+        return await asyncio.shield(call)
+    except asyncio.CancelledError:
+        cancel.cancel()
+        try:
+            await call
+        except OpentideError as error:
+            if error.job_may_remain:
+                raise error from None
+        except asyncio.CancelledError:
+            # A second cancellation drops the call mid-cleanup: the job the
+            # cleanup was deleting may remain, and is named (as the command's
+            # second Ctrl-C does), since nothing else will.
+            _name_pending_jobs()
+            raise
+        except BaseException:  # the cancellation is what propagates
+            pass
+        raise
+
+
+def _name_pending_jobs() -> None:
+    """Names, on standard error, each Datadog historical job this process
+    created and has not confirmed deleted (backtest 1.4)."""
+    import sys
+
+    from opentide._native.sdk import backtest_pending_jobs
+
+    for name in backtest_pending_jobs():
+        sys.stderr.write(
+            "warning: a Datadog historical job may remain on the tenant and runs on "
+            f"until it is deleted: {name}\n"
+        )
+        sys.stderr.flush()
 
 
 @dataclass(frozen=True)
@@ -615,12 +661,15 @@ class TenantConfig:
         setup: Mapping[str, str],
         *,
         backtest: Mapping[str, str] | None = None,
+        native_jobs: bool | None = None,
     ) -> None:
         """The tenant *name* of *platform*; each value of *setup* is a string, a
         ``$NAME`` one read from the environment when it connects. *backtest* is
         the tenant's ``[tenants.backtest]`` credentials, which replace the
         *setup*'s credential keys for a backtest only (a read-only credential);
-        without it a backtest uses the *setup*'s."""
+        without it a backtest uses the *setup*'s. *native_jobs* is that table's
+        ``native_jobs`` (Datadog: a backtest may start the platform's historical
+        job, which writes); a workspace tenant carries the file's own."""
         _load()
         from opentide._native.sdk import TenantConfig as NativeTenantConfig
 
@@ -629,6 +678,7 @@ class TenantConfig:
             name,
             list(setup.items()),
             backtest=None if backtest is None else list(backtest.items()),
+            native_jobs=native_jobs,
         )
 
     @classmethod
@@ -828,7 +878,11 @@ class Connection:
         bundled 5 and 25 otherwise); the SDK never reads ``backtest.toml``.
         *compiled* is the rule as a deploy sends it (JSON text), which lets a
         platform's own engine replay it. The awaitable is cancellable: it stops
-        the searches where the API allows it. The connection's own credentials
+        the searches where the API allows it, and **waits for the platform's
+        cleanup before the cancellation lands** (a Datadog historical job is
+        cancelled and deleted on the tenant); a job it could not delete raises
+        :class:`OpentideError` with :attr:`OpentideError.jobs` naming it, in
+        place of ``CancelledError``. The connection's own credentials
         are used, or the tenant's ``[tenants.backtest]`` credentials when it has them (a
         workspace tenant; they replace the ``setup``'s credential keys for
         backtests only, as the command reads them).
@@ -844,7 +898,11 @@ class Connection:
         from opentide.backtest import day_text, parse_result, rule_source, window_days
 
         yaml, path = rule_source(rule)
-        data = await _document(
+        from opentide._native.sdk import BacktestCancel
+
+        cancel = BacktestCancel()
+        data = await _until_cleaned_up(
+            cancel,
             self._inner.backtest,
             yaml,
             window=None if window is None else window_days(window),
@@ -859,7 +917,8 @@ class Connection:
             now=now,
             path=path,
         )
-        return parse_result(data)
+        jobs = [str(job) for job in data.pop("jobs", [])]
+        return parse_result(data, jobs=jobs)
 
     async def validate_query(
         self,

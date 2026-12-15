@@ -917,10 +917,25 @@ fn platforms(workspace: &Workspace) -> Json {
                         "can_query",
                         Json::Bool(super::queries::query_platforms().contains(name)),
                     ),
+                    (
+                        "backtest",
+                        opentide_schema::platforms::get(name)
+                            .map_or(Json::Null, |platform| backtest_json(platform.backtest)),
+                    ),
                 ])
             })
             .collect(),
     )
+}
+
+/// A platform's `backtest` capability, serialised from the one type
+/// `opentide info --json` prints ([`opentide_workspace::info::BacktestInfo`]),
+/// so the two documents cannot drift apart.
+fn backtest_json(support: opentide_schema::platforms::BacktestSupport) -> Json {
+    serde_json::to_string(&opentide_workspace::info::BacktestInfo::of(support))
+        .ok()
+        .and_then(|text| Json::parse(&text).ok())
+        .unwrap_or(Json::Null)
 }
 
 fn path_json(path: &Path) -> Json {

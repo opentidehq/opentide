@@ -74,7 +74,7 @@ exit: 1
     {
       "code": "platforms_enabled",
       "fix": null,
-      "message": "Enabled: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig",
+      "message": "Enabled: sentinel (backtest no, target replayed), microsoft_defender (backtest no, target replayed), splunk (backtest no, target replayed), sentinel_one (backtest no, target estimated), crowdstrike (backtest no, target replayed), harfanglab (backtest no), carbon_black_cloud (backtest no, target estimated), elastic (backtest no, target native), sysdig (backtest no)",
       "status": "pass",
       "subject": null
     },

@@ -291,19 +291,32 @@ pub fn connect(
         &settings,
         shared.proxy,
     ) {
-        Ok((tenant, http, backtest)) => Ok(Connection {
-            tenant,
-            http,
-            held: backtest,
-            identity: identity_of(
-                platform,
-                name,
-                &setup,
-                table.backtest.as_object(),
-                shared.environment,
-            ),
-            retention: tokio::sync::OnceCell::new(),
-        }),
+        Ok((tenant, http, backtest)) => {
+            // Told what the tenant's `[tenants.backtest]` makes of the run,
+            // right after the connection: a Datadog tenant with `native_jobs`
+            // gets its historical job, and one without has an earlier
+            // permission withdrawn (`Backtester::configure`).
+            if let Some(backtester) = shared
+                .registry
+                .get(platform.as_str())
+                .and_then(|found| found.backtester())
+            {
+                backtester.configure(&tenant, &backtest);
+            }
+            Ok(Connection {
+                tenant,
+                http,
+                held: backtest,
+                identity: identity_of(
+                    platform,
+                    name,
+                    &setup,
+                    table.backtest.as_object(),
+                    shared.environment,
+                ),
+                retention: tokio::sync::OnceCell::new(),
+            })
+        }
         Err(error) => Err(unreachable_cause(
             &ExecError::Connector(error),
             platform,

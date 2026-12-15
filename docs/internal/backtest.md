@@ -363,8 +363,7 @@ job result into a signal, which notifies). **The promise: a job we create is alw
 - **The opt-in fails closed.** `native()` refuses, sending nothing, unless the backtester was told about the tenant by
   the new trait hook `Backtester::configure(&Tenant, &tenant::Backtest)`, which allows the tenant's full label only when
   `Backtest::native(NativeWrite::Job)` is `Allowed` (`native_jobs = true` and the setup credential) and **withdraws** it
-  otherwise. The list is the instance's own. The command (#3667) calls `configure` right after `backtest_connection`
-  (`TODO(#3667)` on the hook).
+  otherwise. The list is the instance's own. The command and the SDK call `configure` right after `backtest_connection`.
 - **A job outlives its request.** The executor drops a request on cancel or deadline, so a job's lifecycle (create,
   poll, signals, cleanup) is a task of its own that owns its cleanup; the request only awaits it. A cancel, or the
   request dropped, fires the task's token and the task cancels and deletes. `Backtester::settle` (a new trait hook,
@@ -382,14 +381,17 @@ job result into a signal, which notifies). **The promise: a job we create is alw
   and `execute` adds the note `job_may_remain` to the measurement (without the name). A `settle` whose bound runs out
   puts each unfinished job on that list too. The note survives an error: a run that fails and leaves a job returns
   `ExecError::JobMayRemain` (its `reason` and `cause()` are the failure's), which the command's `unreachable` result
-  turns into the note; a cancelled run is not wrapped (nothing is reported for the tenant). The log line is at ERROR
+  turns into the note; a cancelled run is wrapped too (its `cause()` is `Cancelled`, which reports nothing for the tenant, and its error names the job for an SDK caller). The log line is at ERROR
   so that `--quiet` prints it, and the job's task carries the caller's `tracing` dispatcher, since the CLI sets its
   log layer for the calling thread only.
-- **Ctrl-C** (`TODO(#3667)`, on `Backtester::settle`). `settle` is bounded (`SETTLE_WAIT`, 160 s), longer than the
-  CLI's 5 s interrupt grace. The backtest command must keep the process alive on the first Ctrl-C while `settle`
-  runs (saying that Datadog jobs are being cleaned up and that a second Ctrl-C abandons them), not run `execute`
-  under a `select!` that drops it, and on a second Ctrl-C or when the grace runs out print every name of
-  `datadog_jobs::pending_jobs()` (jobs created and not confirmed deleted, and those that may remain) to stderr.
+- **Ctrl-C and an abort.** `settle` is bounded (`SETTLE_WAIT`, 160 s), longer than the CLI's 5 s interrupt grace. The
+  backtest command never drops `execute` on a press (`watched_to_settle`: the press cancels the token and the run
+  goes on to its end, where each executor runs `settle`). The first Ctrl-C says that Datadog jobs are being cleaned
+  up and that a second abandons them, and the process outlives the grace while a job is pending, up to `SETTLE_WAIT`;
+  a second Ctrl-C or the end of that wait prints every name of `datadog_jobs::pending_jobs()` (jobs created and not
+  confirmed deleted, and those that may remain) to stderr with `error: interrupted`. The SDKs' abort is one
+  backtest's `BacktestCancel` (`Connection::backtest_until`): it cancels a child of the connection's token and the
+  call settles after the cleanup, with `interrupted`, or `Error::Backtest` naming a job it could not delete.
 - **Cleanup is outside every pace.** The job's own requests (create, poll, signals) take a pace of their own, apart from
   Logs Aggregate's; cancel and delete take none (a `429` is still waited out) and count `CLEANUP_WAIT` from the first
   send. A delete that fails is reported in place of the count (`Inconclusive`, naming the job, and saying when nothing

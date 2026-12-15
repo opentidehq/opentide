@@ -5,7 +5,7 @@ description: Replay a rule over a past window on the tenants it deploys to, coun
 
 # opentide backtest
 
-`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships. The budget file and the platforms are added with the command.
+`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships, and the tables below say which platforms target which fidelity. The budget file and the platforms are added with the command.
 
 ```bash
 opentide backtest --changed --plan
@@ -34,6 +34,29 @@ The idea, the budget and how to adopt the gate are in [Alert budgets and backtes
 
 Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uuid`; `--calibrate` takes the whole catalogue unless `--file` or `--uuid` name rules. `--changed` with `--file` or `--uuid`, `--all` with any other selector, and no selector at all, are usage errors (exit `2`).
 
+## Platforms
+
+The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform.
+
+| Platform | Backtest |
+|----------|:--------:|
+| `sentinel` | no (target: replayed) |
+| `microsoft_defender` | no (target: replayed) |
+| `splunk` | no (target: replayed) |
+| `sentinel_one` | no (target: estimated) |
+| `crowdstrike` | no (target: replayed) |
+| `harfanglab` | no |
+| `carbon_black_cloud` | no (target: estimated) |
+| `elastic` | no (target: native) |
+| `sysdig` | no |
+| `bitdefender` | no |
+| `graylog` | no (target: replayed) |
+| `exabeam` | no (target: replayed) |
+| `google_secops` | no (target: native) |
+| `datadog` | no (target: estimated) |
+
+`no (target: <fidelity>)` means a backtest is planned at that fidelity but none has been qualified on a real tenant: the capability is `no` until it is, and the command stays hidden (`info --json` prints `state: "pending"`). Plain `no` means the platform has no backtest, and its rules are `unsupported` (`state: "unsupported"`).
+
 ## Which rules and tenants
 
 Each rule is measured where its release would deploy it. The budget protects the production queue, and a rule in `DEVELOPMENT` is on its way there.
@@ -55,7 +78,7 @@ With `--changed`, a deleted rule file is retired: its blocks come from the base,
 
 Without `--plan`, a run measures each rule on each tenant it reaches: it builds the tenant's connection, plans the replay (the platform's own engine, one folded query, one query per run, or an estimate for a streaming rule), sends the queries, applies the platform's alert model and grades the count against the rule's budget. Nothing is written to a tenant.
 
-- **A failing tenant stops no other**, and each rule is graded on its own. The tenants run side by side; the rules of one tenant run a few at a time, within the platform's own limits. `[backtest] timeout` bounds the whole run: what has not finished is `incomplete` with the lower bound `timed_out`. Ctrl-C stops the searches in flight and ends the run with exit `130`, as every command, with no report: the exit codes above are the gate's, and an interrupted run is not a pass.
+- **A failing tenant stops no other**, and each rule is graded on its own. The tenants run side by side; the rules of one tenant run a few at a time, within the platform's own limits. `[backtest] timeout` bounds the whole run: what has not finished is `incomplete` with the lower bound `timed_out`. Ctrl-C stops the searches in flight and ends the run with exit `130`, as every command, with no report: the exit codes above are the gate's, and an interrupted run is not a pass. A Datadog tenant with `native_jobs` may have a historical job running: the first Ctrl-C says that the jobs are being cancelled and deleted and that a second Ctrl-C abandons them, and the command waits for that cleanup (up to 160 s) before it exits. A second Ctrl-C, or the end of the wait, names every job that may remain on the tenant on standard error (`warning: a Datadog historical job may remain on the tenant ...`) and exits at once: delete those jobs on the tenant, or they run on.
 - **A tenant that cannot be queried is `unreachable`** at the budget's `unmeasured` level: a credential variable that is unset (the result names the variables to set), credentials the tenant refuses, a network failure, or a query the tenant refuses to run (`query_rejected`). It is never `unsupported`, which passes at `info`.
 - **Unchanged and retired rules send nothing.** With `--changed`, when the block and query text the deploy would send a tenant are byte-identical on the base and the head (a changed description, tag or reference), the tenant's result is `skipped` with the reason `unchanged`; one blank in the query is a change. `--no-base` turns the check off.
 - **The base is measured on demand**, over the same window, only when the head is over its budget (so that a rule already over budget on the base, and no worse, is `grandfathered`) or the budget sets `max_increase`. `--no-base` skips it: nothing is grandfathered and `max_increase` is not checked.
