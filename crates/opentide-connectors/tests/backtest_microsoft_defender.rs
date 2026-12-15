@@ -1368,6 +1368,20 @@ fn the_budgets_are_a_share_of_microsofts_allowance() {
     assert_eq!(Meter::shared().budget(), Duration::from_mins(90));
 }
 
+/// Which budget goes with which window on the process's meter: five minutes of
+/// the hour and ninety of the day, never the other way about.
+#[test]
+fn the_process_meter_pairs_each_budget_with_its_own_window() {
+    let limits = Meter::shared().limits().to_vec();
+    assert_eq!(
+        limits,
+        vec![
+            (Duration::from_mins(5), Duration::from_hours(1)),
+            (Duration::from_mins(90), Duration::from_hours(24)),
+        ]
+    );
+}
+
 #[test]
 fn the_process_shares_one_meter() {
     assert!(Arc::ptr_eq(&Meter::shared(), &Meter::shared()));

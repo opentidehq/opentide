@@ -197,7 +197,8 @@ pub const HOURLY_QUERY_BUDGET: Duration = Duration::from_mins(5);
 /// What a backtest may spend of [`DAILY_QUERY_TIME`] in a day: half, so the
 /// tenant's own hunting keeps the rest.
 pub const QUERY_TIME_BUDGET: Duration = Duration::from_mins(90);
-/// The window [`HOURLY_QUERY_BUDGET`] is counted in: an hour, rolling.
+/// The window [`HOURLY_QUERY_BUDGET`] is counted in: an hour, rolling (our
+/// reading of Microsoft's "every hour", not a vendor statement).
 pub const HOURLY_WINDOW: Duration = Duration::from_hours(1);
 /// The window the query time is counted in: a day, rolling.
 pub const METER_WINDOW: Duration = Duration::from_hours(24);
@@ -303,6 +304,11 @@ impl Meter {
             ))
         });
         Arc::clone(&SHARED)
+    }
+
+    /// Each limit, as `(budget, window)`.
+    pub fn limits(&self) -> &[(Duration, Duration)] {
+        &self.limits
     }
 
     /// The budget of the longest window.
