@@ -11,7 +11,7 @@
 //! = "Real Time"` deploys `rt` windows: streaming, which is estimated.
 //!
 //! The alert model is `trigger.condition`, `comparator` and `threshold` per run,
-//! `trigger.type = once` for one notable per run (else one per result),
+//! `trigger.type = once` (or unset) for one notable per run (else one per result),
 //! `trigger.throttling` per group, and `trigger.custom_condition` carried as
 //! the search to append ([`Extracted::append_search`]).
 //!
