@@ -76,6 +76,8 @@ All three are checked against the budget. An over-budget `estimated` result has 
 
 A result can also be a **lower bound**: a row cap was hit, a call timed out, the platform answered partially, or a query quota ran out. More data can only add alerts. A lower bound already over budget is `over`. One that looks within budget is `incomplete`: it is never reported as passing.
 
+That holds while a run's trigger can only be met by more rows: `>`, `>=`, or no threshold. Under a `<`, `<=`, `==` or `!=` trigger (a Sentinel `LessThan`, a Splunk `less than`, a Graylog `count() < 5`), a cut read can add an alert as well as drop one, so its count is no bound at all. The result is `incomplete` whatever the count, over budget or not; it still lists the reason in `lower_bound`, no report writes "at least" or `≥` for it, and `--plan` says so under the rule. Such a result is never `grandfathered`, never `excepted`, and is not the base of `max_increase` or of grandfathering.
+
 ## What a result says
 
 Each rule on each tenant gets one status, the first that applies. Each status has a level: `off`, `info`, `warning` or `error`, ordered like `validate`'s severities. `error` fails the check; `warning` and `info` are reported; `off` is listed only in `--format json`.
@@ -89,7 +91,7 @@ Each rule on each tenant gets one status, the first that applies. Each status ha
 | `excepted` | Over budget, but a reviewed exception applies and covers it. | `info` |
 | `grandfathered` | Over budget, but already over on the base branch and no worse. | as `over`, at most `warning` |
 | `over` | A limit is breached: `daily_mean`, `daily_peak` or `max_increase`. | `breach` (`estimated_breach` for an estimate) |
-| `incomplete` | A lower bound within budget, or fewer than 3 days of data. | `unmeasured` |
+| `incomplete` | A lower bound within budget, a cut read under a `<`, `<=`, `==` or `!=` trigger (whatever its count), or fewer than 3 days of data. | `unmeasured` |
 | `no_data` | The rule's source had no events in the window, so zero proves nothing. | `warning`, or `breach` when that is lower |
 | `within` | Within budget. | `off` |
 
@@ -197,9 +199,9 @@ A pull request cannot loosen the budget it is measured against, and it cannot ch
 A catalogue that turns the gate on already has noisy rules. Two things keep that from blocking every unrelated edit.
 
 - **Unchanged rules are skipped.** When the block and the query a tenant would receive are byte-identical on the base and the head, that tenant's result is `skipped` (`unchanged`): no query is sent and nothing is gated. Editing a rule's description, tags or references costs nothing.
-- **Grandfathering.** With `grandfather = true` (the default), a changed rule whose base version is already over its budget on a tenant is held to "no worse": it passes when its mean and its peak are each no higher than the base's, over the same window. The result is `grandfathered`, never above `warning`. A base that could not be measured, is a lower bound, or covers under 3 days grandfathers nothing. A team that wants every rule it touches brought under budget sets `grandfather = false`, globally or in an override.
+- **Grandfathering.** With `grandfather = true` (the default), a changed rule whose base version is already over its budget on a tenant is held to "no worse": it passes when its mean and its peak are each no higher than the base's, over the same window. The result is `grandfathered`, never above `warning`. A base that could not be measured, is a lower bound, is a cut read under a `<`, `<=`, `==` or `!=` trigger, or covers under 3 days grandfathers nothing. A team that wants every rule it touches brought under budget sets `grandfather = false`, globally or in an override.
 
-`max_increase` is a third limit for changes: how many alerts a day a change may *add* to the base's mean. It is not checked for a new rule or a base with no counts.
+`max_increase` is a third limit for changes: how many alerts a day a change may *add* to the base's mean. It is not checked for a new rule, a base with no counts, or a base that is a cut read under a `<`, `<=`, `==` or `!=` trigger. A base that is a lower bound under `>` or `>=` is used as measured: the rise it gives can only be overstated.
 
 ## Adopting the gate
 

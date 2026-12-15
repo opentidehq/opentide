@@ -537,7 +537,7 @@ async fn one(
         tenant: entry.tenant.clone(),
         base: base_measurement
             .as_ref()
-            .filter(|base| base.fidelity.is_some())
+            .filter(|base| base.fidelity.is_some() && !base.is_no_bound())
             .and_then(|base| {
                 Some(Base {
                     daily_mean: base.daily_mean(),

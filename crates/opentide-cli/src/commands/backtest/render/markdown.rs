@@ -14,7 +14,7 @@
 use std::fmt::Write as _;
 
 use jiff::Span;
-use opentide_compile::backtest::{BacktestResult, Breach, Key, Level, Status};
+use opentide_compile::backtest::{BacktestResult, Breach, Key, Level, Measurement, Status};
 use opentide_core::escape::{self, Escapes};
 
 use super::prose;
@@ -175,18 +175,7 @@ fn section(report: &Report, result: &BacktestResult) -> String {
             None => out.push_str("- Base: none measured (a new rule, or not needed)\n"),
         }
     }
-    if !measurement.lower_bound.is_empty() {
-        let reasons: Vec<&str> = measurement
-            .lower_bound
-            .iter()
-            .map(|reason| reason.name())
-            .collect();
-        let _ = writeln!(
-            out,
-            "- Lower bound: the count may be too low ({})",
-            reasons.join(", ")
-        );
-    }
+    cut_read_line(&mut out, measurement);
     if !measurement.notes.is_empty() {
         let notes: Vec<&str> = measurement.notes.iter().map(|note| note.name()).collect();
         let _ = writeln!(out, "- Notes: {}", notes.join(", "));
@@ -207,6 +196,28 @@ fn section(report: &Report, result: &BacktestResult) -> String {
         out.push_str(&exception_block(report, result));
     }
     out
+}
+
+/// The line for a read that was cut short: a lower bound, or, under a `<`,
+/// `<=`, `==` or `!=` trigger, no bound at all.
+fn cut_read_line(out: &mut String, measurement: &Measurement) {
+    if !measurement.is_cut() {
+        return;
+    }
+    let reasons: Vec<&str> = measurement
+        .lower_bound
+        .iter()
+        .map(|reason| reason.name())
+        .collect();
+    let reasons = reasons.join(", ");
+    let _ = if measurement.non_monotone {
+        writeln!(
+            out,
+            "- Cut read: the count may be too low or too high ({reasons}); it is no bound under this trigger"
+        )
+    } else {
+        writeln!(out, "- Lower bound: the count may be too low ({reasons})")
+    };
 }
 
 /// A breached limit, with the budget it is over.
