@@ -568,7 +568,7 @@ async function datadogRunningJob() {
   const url = `http://127.0.0.1:${server.address().port}`
   const ws = Workspace.fromFiles('/ws', {
     '.opentide/configurations/platforms/datadog.toml':
-      '[platform]\nenabled = true\n\n[[tenants]]\nname = "prod"\n[tenants.setup]\n' +
+      '[platform]\nenabled = true\n\n[[tenants]]\nname = "abort"\n[tenants.setup]\n' +
       `api_url = "${url}"\napi_key = "$DD_API"\napp_key = "$DD_APP"\n` +
       '[tenants.backtest]\nnative_jobs = true\n',
   })
