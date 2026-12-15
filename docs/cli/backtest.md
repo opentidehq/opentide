@@ -13,7 +13,7 @@ opentide backtest --all --plan --platform sentinel
 opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant sentinel-prod --plan
 ```
 
-A backtest replays a rule over a past window of whole UTC days on the tenants its release would deploy it to, and counts the **alerts** it would have raised, not the rows its query returns. It never writes to a tenant.
+The idea, the budget and how to adopt the gate are in [Alert budgets and backtesting](../usage/concepts/alert-budgets.md). A backtest replays a rule over a past window of whole UTC days on the tenants its release would deploy it to, and counts the **alerts** it would have raised, not the rows its query returns. It never writes to a tenant.
 
 | Option | Purpose |
 |--------|---------|
@@ -36,7 +36,7 @@ Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uui
 
 ## Platforms
 
-The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform.
+The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform. The methods, limits and least privilege of each platform are on [Alert budgets and backtesting](../usage/concepts/alert-budgets.md#platforms).
 
 | Platform | Backtest |
 |----------|:--------:|
