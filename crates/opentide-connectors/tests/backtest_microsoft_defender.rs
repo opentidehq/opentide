@@ -1341,18 +1341,31 @@ fn the_meter_is_a_rolling_window() {
 
 #[test]
 fn the_budgets_are_a_share_of_microsofts_allowance() {
+    // 10 minutes an hour; 3 hours a day (the lower of the two figures the
+    // vendor's pages give); the backtest takes half of each.
+    assert_eq!(
+        microsoft_defender::HOURLY_QUERY_TIME,
+        Duration::from_mins(10)
+    );
     assert_eq!(
         microsoft_defender::DAILY_QUERY_TIME,
-        Duration::from_hours(4)
+        Duration::from_hours(3)
+    );
+    assert_eq!(microsoft_defender::HEADROOM, 2);
+    assert_eq!(
+        microsoft_defender::HOURLY_QUERY_BUDGET,
+        Duration::from_mins(5)
     );
     assert_eq!(
         microsoft_defender::QUERY_TIME_BUDGET,
-        Duration::from_hours(2)
+        Duration::from_mins(90)
     );
+    assert_eq!(microsoft_defender::HOURLY_WINDOW, Duration::from_hours(1));
     assert_eq!(microsoft_defender::METER_WINDOW, Duration::from_hours(24));
     assert_eq!(microsoft_defender::PACED_REQUESTS, 30);
     assert_eq!(microsoft_defender::PACE_WINDOW, Duration::from_secs(60));
-    assert_eq!(Meter::shared().budget(), Duration::from_hours(2));
+    // The process's meter holds both limits: the day's budget is the longest.
+    assert_eq!(Meter::shared().budget(), Duration::from_mins(90));
 }
 
 #[test]
@@ -1980,4 +1993,114 @@ async fn two_backtesters_of_one_tenant_spend_one_call_budget() {
 async fn another_tenant_is_not_charged_for_it() {
     let other = opentide_connectors::TenantLabel::new("microsoft_defender", "untouched-tenant");
     assert_eq!(calls_left(&other), microsoft_defender::PACED_REQUESTS);
+}
+
+// --- the vendor's limits: an hour and a day ------------------------------------
+
+#[tokio::test]
+async fn the_hourly_limit_stops_a_run_the_daily_one_would_let_through() {
+    // 4 s a query. 8 s an hour (and a day's much larger): after two queries the
+    // hour is spent, so a third is not sent; an hour later it is.
+    let stand = Stand::new().await;
+    let clock = Arc::new(Manual::default());
+    let meter = Arc::new(Meter::with_limits(
+        &[
+            (Duration::from_secs(8), microsoft_defender::HOURLY_WINDOW),
+            (Duration::from_hours(2), microsoft_defender::METER_WINDOW),
+        ],
+        clock.clone(),
+    ));
+    let backtester = four_seconds_a_query(&stand, meter.clone()).await;
+    let error = backtester
+        .rows(stand.cx(), &three_chunks())
+        .await
+        .unwrap_err();
+    assert!(is_quota(&error), "{error:?}");
+    assert_eq!(
+        stand.queries().await.len(),
+        2,
+        "two sent, the third held back"
+    );
+    // Not an hour: still spent.
+    clock.advance(Duration::from_mins(59));
+    assert!(meter.exhausted(&stand.tenant.label));
+    // Exactly an hour after the queries: they are out of the hour (the day's
+    // total still counts both).
+    clock.advance(Duration::from_mins(1));
+    assert!(!meter.exhausted(&stand.tenant.label));
+    assert_eq!(
+        meter.spent_in(&stand.tenant.label, microsoft_defender::METER_WINDOW),
+        Duration::from_secs(8)
+    );
+    assert_eq!(
+        meter.spent_in(&stand.tenant.label, microsoft_defender::HOURLY_WINDOW),
+        Duration::ZERO
+    );
+}
+
+#[tokio::test]
+async fn the_daily_limit_stops_a_run_the_hourly_one_would_let_through() {
+    let stand = Stand::new().await;
+    let clock = Arc::new(Manual::default());
+    let meter = Arc::new(Meter::with_limits(
+        &[
+            (Duration::from_hours(1), microsoft_defender::HOURLY_WINDOW),
+            (Duration::from_secs(8), microsoft_defender::METER_WINDOW),
+        ],
+        clock,
+    ));
+    let backtester = four_seconds_a_query(&stand, meter).await;
+    let error = backtester
+        .rows(stand.cx(), &three_chunks())
+        .await
+        .unwrap_err();
+    assert!(is_quota(&error), "{error:?}");
+    assert_eq!(stand.queries().await.len(), 2);
+}
+
+#[tokio::test]
+async fn two_backtesters_of_one_tenant_spend_one_process_wide_account() {
+    // `DefenderBacktest::new` meters on `Meter::shared()`: two of them, as two
+    // connections of a process are, share a tenant's account; another tenant
+    // has its own.
+    let one = Stand::named("shared-account-a").await;
+    let other = Stand::named("shared-account-b").await;
+    one.answer("rows_stats").await;
+    other.answer("rows_stats").await;
+    let first = default_metered(&one);
+    let second = default_metered(&one);
+    let elsewhere = default_metered(&other);
+    first.rows(one.cx(), &one_hour()).await.unwrap();
+    let shared = Meter::shared();
+    assert_eq!(shared.spent(&one.tenant.label), Duration::from_secs(4));
+    second.rows(one.cx(), &one_hour()).await.unwrap();
+    assert_eq!(shared.spent(&one.tenant.label), Duration::from_secs(8));
+    assert_eq!(shared.spent(&other.tenant.label), Duration::ZERO);
+    elsewhere.rows(other.cx(), &one_hour()).await.unwrap();
+    assert_eq!(shared.spent(&other.tenant.label), Duration::from_secs(4));
+    assert_eq!(shared.spent(&one.tenant.label), Duration::from_secs(8));
+    // The hour's budget spent on the process-wide account holds back the
+    // other backtester too, with nothing sent.
+    shared.charge(&one.tenant.label, microsoft_defender::HOURLY_QUERY_BUDGET);
+    let sent = one.server.received_requests().await.unwrap().len();
+    let error = second.rows(one.cx(), &one_hour()).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("share of the advanced hunting query time"),
+        "{error:?}"
+    );
+    assert_eq!(one.server.received_requests().await.unwrap().len(), sent);
+}
+
+/// A backtester of `stand` on the process's own meter, as every backtester made
+/// without `metered` is.
+fn default_metered(stand: &Stand) -> DefenderBacktest {
+    DefenderBacktest::new(Arc::new(TokenCache::new()))
+        .paced(microsoft_defender::pace())
+        .at(Endpoints {
+            login: stand.server.uri(),
+            hunting: format!("{}{HUNT_PATH}", stand.server.uri()),
+        })
+        .counting_from(at(NOW))
 }
