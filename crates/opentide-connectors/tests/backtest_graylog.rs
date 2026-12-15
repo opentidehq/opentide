@@ -815,6 +815,47 @@ async fn a_refused_token_is_an_authentication_error_in_fixed_words() {
     }
 }
 
+/// A `403` that says which stream the credential may not read names that
+/// stream's id (24 hex digits, nothing else of the answer), so a role that
+/// lacks `streams:read` is told apart from a token Graylog does not know.
+#[tokio::test]
+async fn a_forbidden_stream_is_named_by_its_id_and_nothing_else_of_the_answer() {
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "missing_stream_permission").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        opentide_connectors::backtest::graylog::denied_streams(&error),
+        [STREAM_ID]
+    );
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "Graylog refused the message search: the credential has no read permission on \
+             stream {STREAM_ID} (HTTP 403)"
+        )
+    );
+    let text = error_text(&error);
+    assert!(
+        !text.contains(VENDOR_WORDS) && !text.contains(TOKEN),
+        "{text}"
+    );
+    // A plain 403 names none.
+    let stand = Stand::new().await;
+    stand.serve(MESSAGES, "forbidden").await;
+    let error = backtester(Caps::default())
+        .rows(stand.cx(), &rows_request("x", &[], span()))
+        .await
+        .unwrap_err();
+    assert!(opentide_connectors::backtest::graylog::denied_streams(&error).is_empty());
+}
+
 #[tokio::test]
 async fn a_rate_limit_is_sent_again_after_its_wait_and_then_read() {
     let stand = Stand::new().await;

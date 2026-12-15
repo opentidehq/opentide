@@ -390,6 +390,17 @@ fn unreachable_cause(
     if reason != "credentials" {
         return reason.to_owned();
     }
+    // A Graylog credential that may not read a stream says which: the ids,
+    // never what else the tenant answered.
+    if let ExecError::Connector(refused) = error.cause() {
+        let denied = opentide_connectors::backtest::graylog::denied_streams(refused);
+        if !denied.is_empty() {
+            return format!(
+                "credentials: no read permission on stream {}",
+                denied.join(", ")
+            );
+        }
+    }
     let merged = match table {
         Some(table) => {
             opentide_connectors::tenant::backtest_setup(platform.as_str(), name, setup, table)
@@ -868,6 +879,38 @@ mod tests {
 
     /// An error of the tenant is `unreachable` with the class of the error, a
     /// Ctrl-C is no result.
+    /// A Graylog credential that may not read a stream says which, by id;
+    /// any other refusal is the class alone.
+    #[test]
+    fn a_forbidden_graylog_stream_is_named_in_the_cause_by_its_id_only() {
+        let setup = opentide_core::json::Object::new();
+        let environment = Environment::from_pairs([("X", "1")]);
+        let cause = |detail: Option<&str>| {
+            unreachable_cause(
+                &ExecError::Connector(opentide_connectors::ConnectorError::Authentication {
+                    platform: "graylog".into(),
+                    tenant: "lab".into(),
+                    message: "vendor words".into(),
+                    detail: detail.map(str::to_owned),
+                }),
+                PlatformId::Graylog,
+                "lab",
+                &setup,
+                None,
+                &environment,
+            )
+        };
+        assert_eq!(
+            cause(Some(
+                "stream_permission:65f0c0ffee0123456789abce,65f0c0ffee0123456789abcd"
+            )),
+            "credentials: no read permission on stream 65f0c0ffee0123456789abce, \
+             65f0c0ffee0123456789abcd"
+        );
+        assert_eq!(cause(None), "credentials");
+        assert_eq!(cause(Some("something else")), "credentials");
+    }
+
     #[test]
     fn an_execution_error_is_a_class_never_the_vendors_words() {
         assert_eq!(Failed::from(ExecError::Cancelled), Failed::Interrupted);
