@@ -2557,6 +2557,7 @@ fn replay_plan() -> opentide_connectors::backtest::plan::Plan {
         runs: 0,
         effective,
         retention_needed: Duration::ZERO,
+        retention: None,
         chunks: Vec::new(),
         sample: None,
         self_check: Vec::new(),

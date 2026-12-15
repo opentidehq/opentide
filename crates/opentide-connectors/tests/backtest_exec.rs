@@ -24,7 +24,7 @@ use opentide_connectors::backtest::cache::{Cache, MemoryCache, NoCache};
 use opentide_connectors::backtest::exec::{
     ExecError, ExecInput, RetentionUnknown, Simulator, execute_known, execute_with, read_retention,
 };
-use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
+use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest, Warning};
 use opentide_connectors::backtest::{
     Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
     RowsRequest, SourceEvents, SourceRequest, UnsupportedScope,
@@ -166,6 +166,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
         runs: 0,
         effective: window(),
         retention_needed: Duration::ZERO,
+        retention: None,
         chunks: Vec::new(),
         sample: None,
         self_check: Vec::new(),
@@ -1182,6 +1183,7 @@ fn measure_clipped(skipped: u64, rows: &'static [&'static str]) -> (Measurement,
     // The tenant keeps the data from an hour before the first run's read.
     let kept = Timestamp::now().as_second() - begins.as_second() + 3600;
     let kept = Duration::from_secs(u64::try_from(kept).unwrap());
+    clipped.retention = Some(kept);
     let fake = fake_of(rows);
     let extracted = extracted();
     let measured = on_paused_clock(execute_known(
@@ -1238,6 +1240,48 @@ fn a_plan_clipped_to_two_days_is_incomplete_at_the_gate_not_within() {
     assert_eq!(graded.status, Status::Incomplete);
 }
 
+#[test]
+fn a_native_plan_is_measured_over_the_planners_window_not_the_executors_clock() {
+    // A native plan has no runs: the planner starts its window at where the
+    // data begins plus the lead (`plan.effective`). The executor used to start
+    // the days where the data begins, so a lead that crosses a midnight gave a
+    // leading zero day and a mean over one day too many.
+    let requested = window();
+    let begins = ts("2026-11-22T23:30:00Z");
+    let mut native = native_plan(1);
+    native.effective = requested.effective(ts("2026-11-23T00:30:00Z"));
+    native.notes = vec![Note::Clipped];
+    let kept = Timestamp::now().as_second() - begins.as_second();
+    native.retention = Some(Duration::from_secs(u64::try_from(kept).unwrap()));
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.native = Box::new(|_, _| {
+        Ok(NativeAlerts {
+            alerts: vec![Alert::new(ts("2026-11-23T10:00:00Z"))],
+            ..NativeAlerts::default()
+        })
+    });
+    let extracted = extracted();
+    let measured = on_paused_clock(execute_known(
+        &fake,
+        Rig::new("native-planned").cx(),
+        &native,
+        ExecInput {
+            extracted: &extracted,
+            window: &requested,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        native.retention,
+    ))
+    .unwrap();
+    assert_eq!(measured.window, native.effective);
+    assert_eq!(measured.window.days(), 11, "11-23 to 12-03");
+    assert_eq!(measured.daily.len(), 11);
+    assert_eq!(measured.daily.as_slice()[0], 1, "no leading zero day");
+    assert_eq!(measured.alerts, 1);
+}
+
 // ---- the cache ---------------------------------------------------------
 
 #[test]
@@ -1253,6 +1297,36 @@ fn a_measurement_is_cached_and_a_second_execution_sends_nothing() {
     assert_eq!(fake.total(), 1);
     assert_eq!(second.queries_sent, 0);
     assert_eq!(second.alerts, first.alerts);
+}
+
+/// The plan holds how far back its data starts *from now* (`retention_needed`,
+/// and the same figure in a retention warning), which differs between two runs
+/// of one UTC day. It is not what the measurement depends on, so it must not
+/// be in the key: with it in, no run ever found an earlier one (Refs #3632).
+#[test]
+fn a_rerun_later_the_same_day_hits_the_cache() {
+    let fake = fake_of(THREE_DAYS);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("cache-clock");
+    let kept = Duration::from_hours(20 * 24);
+    let at = |extra: Duration| {
+        let mut planned = folded_one(14);
+        planned.retention_needed = Duration::from_hours(14 * 24 + 2) + extra;
+        planned.warnings.push(Warning::RetentionExceeded {
+            needed: planned.retention_needed,
+            kept,
+        });
+        planned
+    };
+    let first = run_all(&fake, &rig, &at(Duration::ZERO), None, &cache).unwrap();
+    assert_eq!(first.queries_sent, 1);
+    let second = run_all(&fake, &rig, &at(Duration::from_mins(31)), None, &cache).unwrap();
+    assert_eq!(
+        second.queries_sent, 0,
+        "a run later in the day found no cache"
+    );
+    assert_eq!(fake.total(), 1);
+    assert_eq!(cache.len(), 1);
 }
 
 #[test]

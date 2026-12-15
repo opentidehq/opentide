@@ -237,7 +237,7 @@ opentide writes UTF-8 on every stream (the Windows console through its wide API)
 | `platform`, `tenant` | str | Where it was measured |
 | `status` | str | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data` or `within`: the first that applies |
 | `level` | str | `off`, `info`, `warning` or `error`: what the result does to the check. Only `error` exits `1` |
-| `reason` | str or null | Why a `skipped` result was skipped: `unchanged` or `retired` |
+| `reason` | str or null | Why a `skipped` result was skipped: `unchanged`, `retired` or `not_counted` |
 | `fidelity` | str or null | `native`, `replayed` or `estimated`; `null` for a result nothing was measured for |
 | `plan` | str or null | `native`, `folded`, `per_run` or `estimate` |
 | `window` | object | The effective window, as above |

@@ -681,9 +681,7 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   bounded by the rule of three. `daily_mean` and `daily_peak` are checked on the upper bounds. `would_deactivate` of a
   sampled phase also holds when a verified one-day guardrail is under the peak's upper bound. `schedule.runs` is the
   population, not the sample.
-- **The effective window** starts at the first run whose whole read span is in the data (`now` less the
-  shorter of the block's and the tenant's retention): for a sampled phase, the first run of the population, which is
-  `data_from + lookback + delay`.
+- **The effective window** comes from the plan, in every arm (`Plan.effective`, and `Plan.retention`, the retention the plan was made with). The planner starts it at the **first run whose whole read span is in the data** (that run's time, `now` less the shorter of the block's and the tenant's retention, plus the lead, taken to the next run), so its first day is partial and `daily_mean` is over the days of `daily`; a native or streaming plan, which has no runs, starts it at where the data begins plus the lead. A plan made with the retention is executed over its own window and its own runs, never clipped again by the executor's later clock; a plan made without (the SDK's `execute`, which asks the tenant itself) is clipped by the executor from the same rule. A cached measurement carries its window, so `CACHE_SCHEMA` is 2.
 - **The cache key** is `CacheKey::of` over: the plan (every request, the kind, phases, fallback, notes), the
   schedule and retention, the row cap, a schema number and the build's version, the platform and tenant, the alert
   model and the window. A result cut short (`timed_out`, `quota_exhausted`, `partial`, `aborted`) is not cached;
@@ -809,6 +807,7 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
   interval (the minute deploy draws is the run's anchor, which `--phases` varies); a cron is a `Cron` schedule in
   UTC. A time modifier with no fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
   `rises by` are `Unsupported::Kind`.
+  A `Real Time` search (or an `rt` earliest time) has no runs, so its unit is per event whatever `trigger.type` says: the simulator walks a streaming rule only per event, and a per-run or per-result unit counted no alert at all. `trigger.throttling` is applied to it; a trigger condition is not (it counts results in a rolling window), and `unverified` says so.
 - **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
   `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
   without `METADATA _id`. `machine_learning` is `Unsupported` (04c's `extract/unsupported.rs` says so before this
@@ -988,7 +987,7 @@ exactly those stages. A text that does not parse, or has a command that writes (
 - **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
   timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
   `partial`; a failed or cancelled job is an error; fewer rows than the job's `resultCount`, or more than 500,000, are `truncated` (exactly 500,000 is complete). A `401` or `403` is a refused credential (`unreachable`). A cut creation of a job is never sent again. A row with no `_time` is read at a literal, the last second of the span, never `now()`.
-- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`).
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The role needs `rest_properties_get` and `dispatch_rest_to_indexers`: without the second, Splunk restricts `rest` to the local instance and adds a `WARN`, which reads as `partial`, so the retention is unknown for the run and nothing is clipped ([the role](../usage/concepts/alert-budgets.md#splunks-read-only-role)).
   `retention(cx, sources)` answers `SplunkBacktest::retention_for(sources)` ([#3709](https://github.com/opentidehq/opentide/issues/3709)).
   It narrows only when it knows every index the rule reads, and then answers the shortest `frozenTimePeriodInSecs`
   over exactly those, so a rule that reads only a long-retention index is not `clipped` by a short one. Only `index=`
