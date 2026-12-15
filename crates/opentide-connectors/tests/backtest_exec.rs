@@ -744,6 +744,44 @@ fn a_timeout_between_two_chunks_keeps_the_first_chunks_counts_and_marks_the_rest
     assert_eq!(fake.most_in_flight.load(Ordering::SeqCst), 1);
 }
 
+/// A native plan that runs out of time keeps every chunk that finished (#3837):
+/// the days of the chunks not reached stay 0, and the result is a lower bound.
+#[test]
+fn a_native_timeout_keeps_the_finished_chunks_and_marks_the_rest_timed_out() {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.delay = Duration::from_secs(40);
+    fake.native = Box::new(|n, _| {
+        Ok(NativeAlerts {
+            alerts: vec![Alert::new(ts([
+                "2026-11-20T10:00:00Z",
+                "2026-11-27T10:00:00Z",
+                "2026-12-03T10:00:00Z",
+            ][n]))],
+            ..NativeAlerts::default()
+        })
+    });
+    let rig = Rig::new("native-timeout");
+    // Chunks take 40 s one at a time: two finish in 100 s, the third is cut off.
+    let measured = run_all(
+        &fake,
+        &rig,
+        &native_plan(3),
+        Some(Duration::from_secs(100)),
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.alerts, 2, "the two finished chunks are kept");
+    assert_eq!(measured.lower_bound, [LowerBound::TimedOut]);
+    assert_eq!(measured.queries_sent, 3, "the third was sent, and cut off");
+    let daily = measured.daily.as_slice();
+    assert_eq!(daily.iter().map(|day| u64::from(*day)).sum::<u64>(), 2);
+    assert_eq!(
+        daily.last().copied(),
+        Some(0),
+        "the last day was not reached"
+    );
+}
+
 #[test]
 fn a_budget_that_is_enough_leaves_no_lower_bound_and_a_budget_of_none_never_expires() {
     for budget in [Some(Duration::from_secs(81)), None] {
