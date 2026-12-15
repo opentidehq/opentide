@@ -1,0 +1,12 @@
+{
+  "synthetic": "synthetic: the data is synthetic; the shape is what a throwaway Graylog 6.3.15 answered a search on a stream the token may not read (the message text is replaced by a marker the test checks never reaches a result).",
+  "status": 403,
+  "body": {
+    "type": "MissingStreamPermission",
+    "message": "vendor-words-must-not-reach-a-result: you are not permitted",
+    "streams": [
+      "65f0c0ffee0123456789abce",
+      "not-an-id vendor-words-must-not-reach-a-result"
+    ]
+  }
+}
