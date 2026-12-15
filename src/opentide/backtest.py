@@ -206,9 +206,29 @@ def parse_plan(data: dict[str, Any]) -> BacktestPlan:
     )
 
 
+def _refuse_a_path(text: str) -> None:
+    """A one-line ``str`` that names a file is a path given as text: refused with
+    the way to pass it, not read as YAML (a scalar, so the rule "has no block")."""
+    if "\n" in text or len(text) > 4096:
+        return
+    try:
+        is_file = Path(text).is_file()
+    except (OSError, ValueError):
+        return
+    if is_file:
+        from opentide.sdk import OpentideError
+
+        raise OpentideError(
+            "usage_invalid_value",
+            f"rule: a str is YAML text, and {text!r} is a file: "
+            f"pass pathlib.Path({text!r}) to read it",
+        )
+
+
 def rule_source(rule: RuleLike) -> tuple[str, str | None]:
     """*rule* as the YAML text the core reads, and the file it came from."""
     if isinstance(rule, str):
+        _refuse_a_path(rule)
         return rule, None
     if isinstance(rule, Mapping):
         return json.dumps(rule), None
