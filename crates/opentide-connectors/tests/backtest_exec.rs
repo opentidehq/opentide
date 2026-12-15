@@ -14,10 +14,11 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
+use opentide_compile::backtest::gate::{GateContext, grade};
 use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::{
     Alert, AlertModel, Clock, Daily, Extracted, Fidelity, LowerBound, Measurement, Note,
-    Observation, PlanKind, Run, Schedule, SimError, Simulated, Window,
+    Observation, PlanKind, ResolvedBudget, Run, Schedule, SimError, Simulated, Status, Window,
 };
 use opentide_connectors::backtest::cache::{Cache, MemoryCache, NoCache};
 use opentide_connectors::backtest::exec::{
@@ -1155,6 +1156,86 @@ fn a_window_longer_than_the_retention_is_clipped_to_where_the_data_begins() {
     assert_eq!(measured.notes, [Note::Clipped]);
     assert_eq!(measured.lower_bound, [], "clipped is not a lower bound");
     assert_eq!(measured.daily.len(), measured.window.days() as usize);
+}
+
+/// Rows read by the runs of the 25th and the 27th: one alert each per run (the
+/// model is per run), raised on the runs' days, the 26th and the 28th.
+const AFTER_THE_CLIP: &[&str] = &[
+    "2026-11-25T10:00:00Z",
+    "2026-11-25T11:00:00Z",
+    "2026-11-27T09:00:00Z",
+];
+
+/// `folded_one`'s plan as the planner clips it when the tenant keeps the data
+/// from `skipped` days into the window, run by the command's `execute_known`:
+/// the measurement, and where the window begins.
+fn measure_clipped(skipped: u64, rows: &'static [&'static str]) -> (Measurement, Timestamp) {
+    let requested = window();
+    let begins = requested
+        .from
+        .checked_add(Duration::from_hours(24 * skipped))
+        .unwrap();
+    let mut clipped = folded_one(14);
+    clipped.effective = requested.effective(begins);
+    clipped.notes = vec![Note::Clipped];
+    clipped.phases[0].runs = daily_runs(14).split_off(usize::try_from(skipped).unwrap());
+    // The tenant keeps the data from an hour before the first run's read.
+    let kept = Timestamp::now().as_second() - begins.as_second() + 3600;
+    let kept = Duration::from_secs(u64::try_from(kept).unwrap());
+    let fake = fake_of(rows);
+    let extracted = extracted();
+    let measured = on_paused_clock(execute_known(
+        &fake,
+        Rig::new("planner-clipped").cx(),
+        &clipped,
+        ExecInput {
+            extracted: &extracted,
+            window: &requested,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        Some(kept),
+    ))
+    .unwrap();
+    assert_eq!(measured.window, clipped.effective, "the window planned");
+    (measured, begins)
+}
+
+#[test]
+fn a_plan_the_planner_clipped_is_measured_over_the_window_it_planned() {
+    // The command plans with the tenant's retention, so the plan already holds
+    // only the runs that have their data and says where its window starts; the
+    // executor then finds that every run it was given has data. That is the
+    // plan's window, not the requested one: the rate is over the days measured
+    // (`specs/backtest.md`, The window), not over the days asked for.
+    let (measured, begins) = measure_clipped(4, AFTER_THE_CLIP);
+    assert_eq!(measured.window.from, begins);
+    assert_eq!(measured.window.to, window().to);
+    assert_eq!(measured.window.days(), 10);
+    assert_eq!(measured.alerts, 2);
+    assert_eq!(measured.daily.as_slice(), [0, 0, 1, 0, 1, 0, 0, 0, 0, 0]);
+    assert_eq!(measured.daily.len(), measured.window.days() as usize);
+    assert!(
+        (measured.daily_mean() - 0.2).abs() < 1e-9,
+        "over 10 days, not 14"
+    );
+}
+
+#[test]
+fn a_plan_clipped_to_two_days_is_incomplete_at_the_gate_not_within() {
+    // Two whole days of data: under the 3 days of `MIN_EFFECTIVE_DAYS`, so
+    // the result is `incomplete`, which the whole window hid as `within`.
+    let (measured, _) = measure_clipped(12, &["2026-12-02T10:00:00Z"]);
+    assert_eq!(measured.window.whole_days(), 2);
+    assert_eq!(measured.daily.len(), 2);
+    let graded = grade(
+        &measured,
+        &ResolvedBudget::bundled(),
+        None,
+        &GateContext::default(),
+    );
+    assert_eq!(graded.status, Status::Incomplete);
 }
 
 // ---- the cache ---------------------------------------------------------

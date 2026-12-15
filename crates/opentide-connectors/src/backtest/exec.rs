@@ -1145,11 +1145,14 @@ fn phase_candidate(
         let first = env
             .data_from
             .and_then(|from| from.checked_add(env.lead).ok());
-        first.map_or(*env.window, |first| env.window.effective(first))
+        first.map_or(plan.effective, |first| plan.effective.effective(first))
     } else {
         match runs.first() {
-            // Every run has its data: the whole window.
-            Some(_) if runs.len() == held.len() => *env.window,
+            // Every run it was given has its data: the window the plan
+            // covers, which is the requested one unless the planner knew the
+            // retention and clipped it (`plan.effective`, the runs it holds
+            // being those of it).
+            Some(_) if runs.len() == held.len() => plan.effective,
             // The first runs read before the data begins: it starts at
             // the first run that has all of its own.
             Some(first) => env.window.effective(first.t),
