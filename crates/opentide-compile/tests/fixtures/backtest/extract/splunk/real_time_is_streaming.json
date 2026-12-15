@@ -8,7 +8,7 @@
     "guardrail": null,
     "suppression": null,
     "trigger": null,
-    "unit": "per_run"
+    "unit": "per_event"
   },
   "not_counted": null,
   "retention_seconds": null,

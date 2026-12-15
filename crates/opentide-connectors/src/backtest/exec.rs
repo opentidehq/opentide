@@ -807,12 +807,23 @@ const CACHE_SCHEMA: u32 = 1;
 /// platform and tenant, the row cap, and the version of this build.
 fn cache_key(plan: &Plan, input: &ExecInput<'_>, label: &TenantLabel, limits: &Limits) -> CacheKey {
     use opentide_compile::Json;
+    // How far back the data starts is counted from *now*, so it differs
+    // between two runs of one UTC day; whether it exceeds what the platform
+    // keeps stays in the key, as the warning and the retention. Left in, no
+    // run found an earlier one.
+    let mut stable = plan.clone();
+    stable.retention_needed = Duration::ZERO;
+    for warning in &mut stable.warnings {
+        if let super::plan::Warning::RetentionExceeded { needed, .. } = warning {
+            *needed = Duration::ZERO;
+        }
+    }
     let compiled = Json::Array(vec![
         Json::Str(format!(
             "opentide-backtest/{CACHE_SCHEMA}/{}",
             env!("CARGO_PKG_VERSION")
         )),
-        Json::Str(format!("{plan:?}")),
+        Json::Str(format!("{stable:?}")),
         Json::Str(format!("{:?}", input.extracted.schedule)),
         Json::Str(format!("{:?}", input.extracted.retention)),
         Json::Str(limits.max_rows.to_string()),

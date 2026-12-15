@@ -67,6 +67,7 @@ Each rule is measured where its release would deploy it. The budget protects the
 | `INERT` | No result |
 | `DISABLEMENT`, `DELETION`, or the file is deleted | `skipped` with the reason `retired` |
 | The change drops the block | `skipped` with the reason `retired`, on each tenant the dropped block deployed to |
+| All the rule's output is what a budget does not count: a Graylog definition with `alert: false`, an Elastic `building_block` rule, a Google SecOps rule with alerting off, an Exabeam rule whose outcome is `none` or that runs in test mode | `skipped` with the reason `not_counted`, at level `off`, with no fidelity; nothing is sent |
 
 A tenant is reached as a deploy reaches it: a rule's `tenants` list names it, or the rule lists none and the tenant is not `manual`, and the tenant accepts the strategy. A rule with no tenant says why, in the words of `deploy --dry-run`. Each reached tenant gets the block as the deploy sends it, after the platform's `[[modifiers]]`.
 
