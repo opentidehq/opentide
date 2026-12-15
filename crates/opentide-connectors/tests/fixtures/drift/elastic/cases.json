@@ -31,5 +31,42 @@
   },
   "required_fields_ecs_is_kibanas": {
     "compiled": "without-max-signals"
+  },
+  "recorded_kql_query": {
+    "compiled": "recorded-kql_query"
+  },
+  "recorded_esql": {
+    "compiled": "recorded-esql"
+  },
+  "recorded_eql": {
+    "compiled": "recorded-eql"
+  },
+  "recorded_lucene_with_severity_mapping": {
+    "compiled": "recorded-lucene_with_severity_mapping"
+  },
+  "recorded_disabled_by_status": {
+    "compiled": "recorded-disabled_by_status",
+    "disabled": true
+  },
+  "recorded_full_with_notify_action": {
+    "compiled": "recorded-full_with_notify_action"
+  },
+  "recorded_threshold": {
+    "compiled": "recorded-threshold"
+  },
+  "recorded_new_terms": {
+    "compiled": "recorded-new_terms"
+  },
+  "recorded_extras_action_without_frequency": {
+    "compiled": "recorded-extras_action_without_frequency"
+  },
+  "recorded_threat_match_filters": {
+    "compiled": "recorded-threat_match_filters"
+  },
+  "recorded_notify_action_params_changed": {
+    "compiled": "recorded-full_with_notify_action"
+  },
+  "recorded_action_frequency_set_by_hand": {
+    "compiled": "recorded-extras_action_without_frequency"
   }
 }

@@ -1,0 +1,173 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000010",
+    "type": "query",
+    "name": "Drift Extras",
+    "description": "Extras rule for the live drift pass.",
+    "enabled": true,
+    "severity": "low",
+    "risk_score": 40,
+    "interval": "5m",
+    "from": "now-6m",
+    "to": "now",
+    "language": "kuery",
+    "query": "process.name: \"x.exe\"",
+    "index": [
+      "logs-*"
+    ],
+    "filters": [
+      {
+        "negate": false,
+        "meta": {
+          "alias": "custom"
+        },
+        "query": {
+          "match_all": {}
+        }
+      },
+      {
+        "meta": {
+          "key": "user.name",
+          "negate": false,
+          "disabled": false,
+          "type": "phrase",
+          "params": {
+            "query": "bob"
+          }
+        },
+        "query": {
+          "match_phrase": {
+            "user.name": "bob"
+          }
+        }
+      }
+    ],
+    "severity_mapping": [
+      {
+        "field": "user.name",
+        "value": "admin",
+        "operator": "equals",
+        "severity": "critical"
+      }
+    ],
+    "risk_score_mapping": [
+      {
+        "field": "event.risk_score",
+        "operator": "equals",
+        "value": ""
+      }
+    ],
+    "actions": [
+      {
+        "action_type_id": ".server-log",
+        "id": "f5c1e02f-8c77-4b00-ba36-78c8632164d5",
+        "group": "default",
+        "params": {
+          "level": "info",
+          "message": "hi"
+        }
+      }
+    ],
+    "related_integrations": [
+      {
+        "package": "endpoint",
+        "version": "*"
+      },
+      {
+        "package": "windows",
+        "integration": "sysmon",
+        "version": "^8.0.0"
+      }
+    ],
+    "exceptions_list": [
+      {
+        "id": "9132a0b4-3b8a-4425-9d6b-04ee6177e4f0",
+        "list_id": "shared-list",
+        "namespace_type": "single",
+        "type": "detection"
+      }
+    ],
+    "tags": [
+      "opentide"
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "query",
+    "query": "process.name: \"x.exe\"\n",
+    "language": "kuery",
+    "filters": [
+      {
+        "negate": false,
+        "meta": {
+          "alias": "custom"
+        },
+        "query": {
+          "match_all": {}
+        }
+      },
+      {
+        "field": "user.name",
+        "value": "bob",
+        "negate": false
+      }
+    ],
+    "severity": {
+      "default": "Low",
+      "mapping": [
+        {
+          "field": "user.name",
+          "value": "admin",
+          "operator": "equals",
+          "severity": "critical"
+        }
+      ]
+    },
+    "risk": {
+      "score": 40,
+      "mapping": [
+        {
+          "field": "event.risk_score",
+          "operator": "equals",
+          "value": ""
+        }
+      ]
+    },
+    "integration": [
+      "endpoint",
+      {
+        "package": "windows",
+        "integration": "sysmon",
+        "version": "^8.0.0"
+      }
+    ],
+    "exceptions": {
+      "endpoint": false,
+      "lists": [
+        {
+          "id": "9132a0b4-3b8a-4425-9d6b-04ee6177e4f0",
+          "list_id": "shared-list",
+          "namespace_type": "single",
+          "type": "detection"
+        }
+      ]
+    },
+    "building_block": false,
+    "actions": {
+      "notify": [
+        {
+          "action_type_id": ".server-log",
+          "id": "f5c1e02f-8c77-4b00-ba36-78c8632164d5",
+          "group": "default",
+          "params": {
+            "level": "info",
+            "message": "hi"
+          }
+        }
+      ]
+    }
+  }
+}
