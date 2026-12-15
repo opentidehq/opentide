@@ -2772,8 +2772,8 @@ fn the_filter_decides_which_changed_files_come_back() {
             "outside.txt"
         ]
     );
-    let (none, note) = rules_changed(&root, &|_| false);
-    assert_eq!((none, note), (Vec::new(), None));
+    let (nothing, after) = rules_changed(&root, &|_| false);
+    assert_eq!((nothing, after), (Vec::new(), None));
     let (one, _) = rules_changed(&root, &|path| path == "outside.txt");
     assert_eq!(
         summary(&one),
