@@ -144,15 +144,16 @@ fn extension_recommendation(recommended: &JsonValue) -> Check {
 
 const OPENTIDE_DIR: &str = ".opentide";
 
-/// What a platform's `backtest` capability reads in the checklist:
-/// `unsupported`, `pending: <fidelity>` (a backtester targeted, none shipped)
-/// or the fidelity of the one that has.
+/// What a platform's `backtest` capability reads in the checklist: `no` where
+/// no backtest exists, `no, target <fidelity>` while one is pending (the
+/// capability is `no` until a backtester ships), else the fidelity of the one
+/// that has.
 fn backtest_note(id: &str) -> String {
     use opentide_schema::platforms::BacktestSupport;
     match opentide_schema::platforms::get(id).map(|platform| platform.backtest) {
-        Some(BacktestSupport::Pending(fidelity)) => format!("pending: {fidelity}"),
+        Some(BacktestSupport::Pending(fidelity)) => format!("no, target {fidelity}"),
         Some(BacktestSupport::Available(fidelity)) => fidelity.to_string(),
-        Some(BacktestSupport::Unsupported) | None => "unsupported".to_owned(),
+        Some(BacktestSupport::Unsupported) | None => "no".to_owned(),
     }
 }
 
@@ -3004,7 +3005,7 @@ mod tests {
         );
         assert_eq!(
             get("platforms_enabled"),
-            [("pass", "Enabled: elastic (backtest pending: native)")]
+            [("pass", "Enabled: elastic (backtest no, target native)")]
         );
         assert!(get("platform_sdk").is_empty());
         assert_eq!(
@@ -3485,10 +3486,10 @@ mod tests {
     #[test]
     fn a_platform_s_backtest_capability_reads_by_state_and_fidelity() {
         // One per arm of the registry's three states, through real platforms.
-        assert_eq!(backtest_note("sentinel"), "pending: replayed");
-        assert_eq!(backtest_note("elastic"), "pending: native");
-        assert_eq!(backtest_note("datadog"), "pending: estimated");
-        assert_eq!(backtest_note("harfanglab"), "unsupported");
-        assert_eq!(backtest_note("not-a-platform"), "unsupported");
+        assert_eq!(backtest_note("sentinel"), "no, target replayed");
+        assert_eq!(backtest_note("elastic"), "no, target native");
+        assert_eq!(backtest_note("datadog"), "no, target estimated");
+        assert_eq!(backtest_note("harfanglab"), "no");
+        assert_eq!(backtest_note("not-a-platform"), "no");
     }
 }

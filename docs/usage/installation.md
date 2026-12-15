@@ -220,20 +220,20 @@ These `--platform` values are built into the package:
 
 | `--platform` | Product | Backtest |
 |--------------|---------|----------|
-| `sentinel` | Microsoft Sentinel | pending (replayed) |
-| `microsoft_defender` | Microsoft Defender | pending (replayed) |
-| `elastic` | Elastic Security | pending (native) |
-| `splunk` | Splunk Enterprise Security | pending (replayed) |
-| `sentinel_one` | SentinelOne | pending (estimated) |
-| `carbon_black_cloud` | Carbon Black Cloud | pending (estimated) |
-| `crowdstrike` | CrowdStrike Falcon | pending (replayed) |
+| `sentinel` | Microsoft Sentinel | no (target: replayed) |
+| `microsoft_defender` | Microsoft Defender | no (target: replayed) |
+| `elastic` | Elastic Security | no (target: native) |
+| `splunk` | Splunk Enterprise Security | no (target: replayed) |
+| `sentinel_one` | SentinelOne | no (target: estimated) |
+| `carbon_black_cloud` | Carbon Black Cloud | no (target: estimated) |
+| `crowdstrike` | CrowdStrike Falcon | no (target: replayed) |
 | `harfanglab` | HarfangLab | no |
 | `sysdig` | Sysdig Secure (Falco) | no |
 | `bitdefender` | Bitdefender GravityZone | no |
-| `graylog` | Graylog | pending (replayed) |
-| `exabeam` | Exabeam New-Scale SIEM | pending (replayed) |
-| `google_secops` | Google Security Operations (YARA-L 2.0) | pending (native) |
-| `datadog` | Datadog Cloud SIEM (Datadog search syntax) | pending (estimated) |
+| `graylog` | Graylog | no (target: replayed) |
+| `exabeam` | Exabeam New-Scale SIEM | no (target: replayed) |
+| `google_secops` | Google Security Operations (YARA-L 2.0) | no (target: native) |
+| `datadog` | Datadog Cloud SIEM (Datadog search syntax) | no (target: estimated) |
 
 See [Platforms](./concepts/platforms.md) for deploy vs query-validation capabilities. `pending` in the Backtest column is the fidelity the platform's [backtest](../cli/backtest.md) targets; no platform has shipped one yet, and `opentide backtest` stays hidden until one has.
 

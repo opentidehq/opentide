@@ -2,12 +2,12 @@
 
 Which platforms the workspace enables.
 
-Reported by `opentide doctor`, each platform with its `backtest` capability: `pending: <fidelity>` while a backtester is built but not shipped, `unsupported` where no backtest exists. Warns when none is enabled: rules validate but nothing deploys.
+Reported by `opentide doctor`, each platform with its `backtest` capability: `no, target <fidelity>` while a backtest is planned but none has shipped, plain `no` where no backtest exists, the fidelity itself once one has shipped. Warns when none is enabled: rules validate but nothing deploys.
 
 ## Example
 
 ```text
-✓ Enabled: sentinel (backtest pending: replayed) · platforms_enabled
+✓ Enabled: sentinel (backtest no, target replayed) · platforms_enabled
 ```
 
 ## How to fix

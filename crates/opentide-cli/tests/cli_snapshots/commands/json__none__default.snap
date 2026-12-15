@@ -1,6 +1,5 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
-assertion_line: 1248
 description: commands/json/none/default
 ---
 args: opentide --json commands
@@ -587,9 +586,35 @@ exit: 0
     },
     "BacktestInfo": {
       "additionalProperties": true,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "fidelity": {
+                "type": "string"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unsupported"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fidelity": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "description": "A platform's backtest capability. The values change as platforms qualify (every state is pending or unsupported until the backtest epic flips platforms to available); the shape does not",
       "properties": {
         "fidelity": {
-          "description": "The fidelity the platform targets or ships; null where the state is unsupported",
+          "description": "The fidelity the platform targets or ships; null exactly where the state is unsupported",
           "enum": [
             "native",
             "replayed",
@@ -5927,7 +5952,7 @@ exit: 0
       "properties": {
         "backtest": {
           "$ref": "#/$defs/BacktestInfo",
-          "description": "The platform's backtest capability: the fidelity it targets and whether a backtester has shipped"
+          "description": "The platform's backtest capability: the fidelity it targets and whether a backtester has shipped (its values change as platforms qualify)"
         },
         "can_deploy": {
           "title": "Can Deploy",

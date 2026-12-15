@@ -5,7 +5,7 @@ description: Replay a rule over a past window on the tenants it deploys to, coun
 
 # opentide backtest
 
-`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships. The budget file and the platforms are added with the command.
+`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships, and the tables below say which platforms target which fidelity. The budget file and the platforms are added with the command.
 
 ```bash
 opentide backtest --changed --plan
@@ -40,22 +40,22 @@ The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it 
 
 | Platform | Backtest |
 |----------|:--------:|
-| `sentinel` | pending (replayed) |
-| `microsoft_defender` | pending (replayed) |
-| `splunk` | pending (replayed) |
-| `sentinel_one` | pending (estimated) |
-| `crowdstrike` | pending (replayed) |
+| `sentinel` | no (target: replayed) |
+| `microsoft_defender` | no (target: replayed) |
+| `splunk` | no (target: replayed) |
+| `sentinel_one` | no (target: estimated) |
+| `crowdstrike` | no (target: replayed) |
 | `harfanglab` | no |
-| `carbon_black_cloud` | pending (estimated) |
-| `elastic` | pending (native) |
+| `carbon_black_cloud` | no (target: estimated) |
+| `elastic` | no (target: native) |
 | `sysdig` | no |
 | `bitdefender` | no |
-| `graylog` | pending (replayed) |
-| `exabeam` | pending (replayed) |
-| `google_secops` | pending (native) |
-| `datadog` | pending (estimated) |
+| `graylog` | no (target: replayed) |
+| `exabeam` | no (target: replayed) |
+| `google_secops` | no (target: native) |
+| `datadog` | no (target: estimated) |
 
-`pending` means a backtester is built but not yet qualified on a real tenant: the capability reads `no` until it is, and the command stays hidden. `no` means the platform has no backtest, and its rules are `unsupported`.
+`no (target: <fidelity>)` means a backtest is planned at that fidelity but none has been qualified on a real tenant: the capability is `no` until it is, and the command stays hidden (`info --json` prints `state: "pending"`). Plain `no` means the platform has no backtest, and its rules are `unsupported` (`state: "unsupported"`).
 
 ## Which rules and tenants
 

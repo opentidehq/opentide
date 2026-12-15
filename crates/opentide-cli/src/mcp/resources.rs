@@ -928,18 +928,14 @@ fn platforms(workspace: &Workspace) -> Json {
     )
 }
 
-/// A platform's `backtest` capability: `{"state", "fidelity"}`, as
-/// `opentide info --json` prints it.
+/// A platform's `backtest` capability, serialised from the one type
+/// `opentide info --json` prints ([`opentide_workspace::info::BacktestInfo`]),
+/// so the two documents cannot drift apart.
 fn backtest_json(support: opentide_schema::platforms::BacktestSupport) -> Json {
-    Json::object([
-        ("state", Json::str(support.state())),
-        (
-            "fidelity",
-            support
-                .fidelity()
-                .map_or(Json::Null, |fidelity| Json::str(fidelity.name())),
-        ),
-    ])
+    serde_json::to_string(&opentide_workspace::info::BacktestInfo::of(support))
+        .ok()
+        .and_then(|text| Json::parse(&text).ok())
+        .unwrap_or(Json::Null)
 }
 
 fn path_json(path: &Path) -> Json {

@@ -842,7 +842,8 @@ impl BacktestSupport {
     }
 
     /// Whether a backtester has shipped: only [`BacktestSupport::Available`].
-    /// A `Pending` platform reads `no` in the capability matrix.
+    /// A `Pending` platform reads `no (target: <fidelity>)` in the capability
+    /// matrix, a platform with nothing to replay plain `no`.
     pub const fn is_available(self) -> bool {
         matches!(self, Self::Available(_))
     }
@@ -1406,9 +1407,7 @@ mod tests {
             );
         }
     }
-    /// The capability column: the three platforms with nothing to replay are
-    /// `Unsupported`, the other eleven target the fidelity of
-    /// `specs/backtest.md` (Platforms), and none has shipped yet.
+
     #[test]
     fn a_support_names_its_state_and_its_fidelity() {
         use super::{BacktestSupport as B, Fidelity as F};
@@ -1420,6 +1419,9 @@ mod tests {
         assert_eq!(B::Available(F::Native).fidelity(), Some(F::Native));
     }
 
+    /// The capability column: the three platforms with nothing to replay are
+    /// `Unsupported`, the other eleven target the fidelity of
+    /// `specs/backtest.md` (Platforms), and none has shipped yet.
     #[test]
     fn the_backtest_column_is_the_specs_target_fidelity() {
         use super::{BacktestSupport as B, Fidelity as F};
