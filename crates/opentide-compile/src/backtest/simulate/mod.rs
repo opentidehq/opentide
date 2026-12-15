@@ -1450,8 +1450,8 @@ mod proof_tests {
     }
 
     /// The series by the floor of each instant's nanoseconds over a day: the
-    /// oracle the proved `bucket_counts` is held to, written without it.
-    fn oracle(alerts: &[Alert], window: &Window) -> Vec<u32> {
+    /// reference the proved `bucket_counts` is held to, written without it.
+    fn floor_series(alerts: &[Alert], window: &Window) -> Vec<u32> {
         let day = |t: Timestamp| t.as_nanosecond().div_euclid(86_400_000_000_000);
         if window.to <= window.from {
             return Vec::new();
@@ -1483,7 +1483,7 @@ mod proof_tests {
     }
 
     #[test]
-    fn the_series_is_the_oracles_and_the_old_bodies_in_every_case_but_the_two_they_got_wrong() {
+    fn the_series_is_the_floor_days_and_the_old_bodies_in_every_case_but_the_two_they_got_wrong() {
         let all = instants();
         let alerts: Vec<Alert> = all.iter().map(|at| Alert::new(*at)).collect();
         let plain_alerts: Vec<Alert> = alerts.iter().filter(|a| plain(a.at)).cloned().collect();
@@ -1493,7 +1493,7 @@ mod proof_tests {
                     from: *from,
                     to: *to,
                 };
-                let want = oracle(&alerts, &window);
+                let want = floor_series(&alerts, &window);
                 let (new, new_series) = (calendar_days(&window), bucket(&alerts, &window));
                 assert_eq!(new, want.len(), "{from} {to}");
                 assert!(new_series.as_slice() == want.as_slice(), "{from} {to}");

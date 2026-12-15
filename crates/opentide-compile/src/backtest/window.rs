@@ -926,7 +926,7 @@ mod tests {
     }
 
     /// The UTC day an instant is on, by the floor of its nanoseconds: the
-    /// oracle the proofs' `day_of` is held to.
+    /// reference the proofs' `day_of` is held to.
     fn floor_day(nanos: i128) -> i128 {
         nanos.div_euclid(DAY_NANOS)
     }
