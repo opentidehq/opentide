@@ -21,6 +21,7 @@
 
 use std::collections::BTreeSet;
 
+use super::capped;
 use super::civil::{DAY, civil_from_days, days_in_month, weekday};
 use super::zone::Zone;
 use crate::backtest::NotModelled;
@@ -34,7 +35,6 @@ const NEAREST_WEEKDAY: NotModelled =
 const DAY_FIELDS: NotModelled = NotModelled::new(
     "schedule::runs (a Quartz expression that does not leave exactly one day field to ?)",
 );
-const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -336,14 +336,7 @@ impl Cron {
                                 fires.push(t);
                             }
                         }
-                        if fires.len() > cap {
-                            // the same instant twice is one run
-                            fires.sort_unstable();
-                            fires.dedup();
-                            if fires.len() > cap {
-                                return Err(TOO_MANY);
-                            }
-                        }
+                        capped(&mut fires, cap)?;
                     }
                 }
             }
@@ -356,6 +349,7 @@ impl Cron {
 
 #[cfg(test)]
 mod tests {
+    use super::super::TOO_MANY;
     use super::*;
 
     #[test]
@@ -367,5 +361,41 @@ mod tests {
         let fires = cron.fires(&zone, day, day + 86_400, 1);
         assert!(fires.is_ok(), "{fires:?}");
         assert_eq!(fires.unwrap().len(), 1);
+    }
+
+    fn instant(text: &str) -> i64 {
+        text.parse::<jiff::Timestamp>().unwrap().as_second()
+    }
+
+    #[test]
+    fn a_number_is_digits_only_or_a_name() {
+        let months = ["JAN", "FEB", "MAR"];
+        assert_eq!(number("5", &[], 0), Some(5));
+        assert_eq!(number("007", &[], 0), Some(7));
+        assert_eq!(number("feb", &months, 1), Some(2));
+        // a sign is not a digit, though `parse` takes a plus
+        assert_eq!(number("+5", &[], 0), None);
+        assert_eq!(number("-5", &[], 0), None);
+        assert_eq!(number("5x", &[], 0), None);
+        assert_eq!(number("", &[], 0), None);
+        // too large for a `u32`
+        assert_eq!(number("99999999999", &[], 0), None);
+    }
+
+    #[test]
+    fn a_wildcard_hour_across_a_fold_is_stopped_by_the_cap_whatever_the_count_jumps_to() {
+        // Paris on 2026-10-25: 02:30 happens twice, so one local time pushes two
+        // instants and the count can pass the cap without equalling it.
+        let zone = Zone::get("Europe/Paris").unwrap();
+        let cron = Cron::parse("30 */2 * * *").unwrap();
+        let (from, to) = (
+            instant("2026-10-24T22:00:00Z"),
+            instant("2026-10-25T23:00:00Z"),
+        );
+        // twelve local times, one of them twice: thirteen distinct instants
+        let all = cron.fires(&zone, from, to, 13).unwrap();
+        assert_eq!(all.len(), 13);
+        assert_eq!(cron.fires(&zone, from, to, 12), Err(TOO_MANY));
+        assert_eq!(cron.fires(&zone, from, to, 1), Err(TOO_MANY));
     }
 }

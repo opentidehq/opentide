@@ -27,6 +27,20 @@ const START_RANGE: NotModelled =
     NotModelled::new("schedule::runs (a start outside the years 1 to 9999)");
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 
+/// Fails when `fires` holds more than `cap` distinct instants. Only a list
+/// longer than the cap is sorted and de-duplicated (the same instant twice is
+/// one run), so a list within it comes back as it was.
+fn capped(fires: &mut Vec<i64>, cap: usize) -> Result<(), NotModelled> {
+    if fires.len() > cap {
+        fires.sort_unstable();
+        fires.dedup();
+        if fires.len() > cap {
+            return Err(TOO_MANY);
+        }
+    }
+    Ok(())
+}
+
 /// `wall`, a time on a clock, as seconds since 1970-01-01T00:00 on that clock
 /// (not an instant: no `Timestamp` holds it).
 fn wall_seconds(wall: jiff::civil::DateTime) -> Result<i64, NotModelled> {
@@ -3108,6 +3122,19 @@ mod tests {
              Europe/Paris's clock change on 2027-10-31 03:00, when the clock goes back; use \
              INTERVAL=1 or a cron schedule)"
         );
+        // the same for a SECONDLY rule, named as it is
+        assert_eq!(
+            refusal(
+                "FREQ=SECONDLY;INTERVAL=2",
+                "Europe/Paris",
+                "2027-10-01T00:00:00",
+                "2027-10-30T00:00:00Z",
+                "2027-11-02T00:00:00Z"
+            ),
+            "schedule::runs (a SECONDLY recurrence with INTERVAL=2 cannot place its runs across \
+             Europe/Paris's clock change on 2027-10-31 03:00, when the clock goes back; use \
+             INTERVAL=1 or a cron schedule)"
+        );
         // from a start after the last change in range, it runs
         for rule in [
             "FREQ=HOURLY;INTERVAL=2",
@@ -3436,5 +3463,79 @@ mod tests {
             checked, ZONE_NAMES,
             "the catalogue changed: pin the new count"
         );
+    }
+
+    #[test]
+    fn an_hourly_rule_fires_at_the_minute_and_second_it_names() {
+        // 15 minutes and 30 seconds past each hour: neither is zero or one
+        let rule = rule_of(
+            "FREQ=HOURLY;BYMINUTE=15;BYSECOND=30",
+            Some("2026-12-01T00:00:00"),
+        );
+        assert_eq!(
+            times(
+                &rule,
+                &win("2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"),
+                Duration::ZERO
+            ),
+            [
+                "2026-12-01T00:15:30Z",
+                "2026-12-01T01:15:30Z",
+                "2026-12-01T02:15:30Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_daily_run_in_a_zone_fourteen_hours_ahead_of_utc_is_not_lost_at_the_edges() {
+        // Kiritimati is UTC+14: 00:30 on the 2nd is 10:30 on the 1st in UTC, hours
+        // before the day it belongs to starts in UTC.
+        let rule = zoned_rule(
+            "FREQ=DAILY;BYHOUR=0;BYMINUTE=30",
+            "Pacific/Kiritimati",
+            "2026-11-28T00:00:00",
+        );
+        assert_eq!(
+            times(
+                &rule,
+                &win("2026-12-01T00:00:00Z", "2026-12-01T12:00:00Z"),
+                Duration::ZERO
+            ),
+            ["2026-12-01T10:30:00Z"]
+        );
+        // and a run just before the window's end, 13 hours ahead of its local day
+        assert_eq!(
+            times(
+                &rule,
+                &win("2026-12-01T10:30:00Z", "2026-12-01T10:30:01Z"),
+                Duration::ZERO
+            ),
+            ["2026-12-01T10:30:00Z"]
+        );
+        assert!(
+            times(
+                &rule,
+                &win("2026-12-01T10:30:01Z", "2026-12-02T10:30:00Z"),
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_cap_counts_distinct_instants_and_stops_above_it() {
+        // at the cap, or under it, nothing is checked or changed
+        let mut fires = vec![3, 1, 2];
+        assert!(capped(&mut fires, 3).is_ok());
+        assert_eq!(fires, [3, 1, 2]);
+        // above it by repeats alone, the distinct instants are exactly the cap: ok
+        let mut fires = vec![2, 1, 2, 1];
+        assert!(capped(&mut fires, 2).is_ok());
+        assert_eq!(fires, [1, 2]);
+        // above it with one distinct instant too many: refused
+        let mut fires = vec![2, 1, 3, 1];
+        assert_eq!(capped(&mut fires, 2), Err(TOO_MANY));
+        let mut fires = vec![1, 2, 3];
+        assert_eq!(capped(&mut fires, 2), Err(TOO_MANY));
     }
 }
