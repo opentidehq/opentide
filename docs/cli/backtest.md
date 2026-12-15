@@ -100,7 +100,7 @@ A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule
 - the schedule (`every`, or the cron expression or recurrence rule and its zone, then `lookback`, `delay`, the clock, or streaming) and the alert model the block extracts to, with where the source is named, behaviours the model leaves off because no vendor source confirms them, and why a rule's alerts are not counted;
 - `unsupported` with the reason for a platform or rule type with no backtest, `retired` for a retired rule, and a list of the rules that reach no tenant (with why) and of the inert ones.
 
-The runs, the plan and fidelity it expects, the queries it would send and the budget that applies with each key's source join this report with the command.
+The JSON of `--plan` holds, for each rule and tenant, the keys above: `schedule`, `alert_model`, `source`, `retention`, `unverified` and `not_counted`, with the `disposition` (`measure`, `unsupported`, `retired`, `invalid`). It names no run count, no fidelity, no queries and no budget: those need a tenant's answers (its retention, a data view) or a compiled rule. The SDK's `plan()` ([Backtest a rule](../sdk/backtest.md)) holds the plan kind, the fidelity it expects and the queries it would send.
 
 ## Exit codes
 
@@ -142,7 +142,7 @@ Brute force against Entra ID  sentinel-prod  no_data         0.0     0  5 / 25  
 ```
 
 - A `*` marks the limit a result breached: the mean, the busiest day, or, for `max_increase`, the base's mean the rule rose from.
-- `≥` before a number marks a count that is a lower bound: the result lists a `lower_bound` reason, and more data can only add alerts.
+- `≥` before a number marks a count that is a lower bound: the result lists a `lower_bound` reason, and more data can only add alerts. A cut read under a `<`, `<=`, `==` or `!=` trigger has no `≥`: fewer rows can add an alert as well as drop one, so the count is no bound, and the result is `incomplete`.
 - `new` is a rule with no base on the tenant. A result nothing was measured for (`unsupported`, `unreachable`) has `-` for the numbers, the base and the fidelity.
 - A result at level `off` is not a row. A table of nothing above `off` says so in one line.
 
@@ -158,7 +158,7 @@ The report is `{window, results, summary}`; each result is the document of [the 
 
 The pull-request summary. It starts with the marker `<!-- opentide-backtest -->`, which a pipeline that keeps one comment finds it by, and holds nothing that changes between runs but the data: a re-run writes the same bytes. Per result:
 
-- the limits breached (`daily_mean`, `daily_peak`, `max_increase`), *at least* the number for a lower bound;
+- the limits breached (`daily_mean`, `daily_peak`, `max_increase`), *at least* the number for a lower bound (none for a cut read under a `<`, `<=`, `==` or `!=` trigger, which is `incomplete` and breaches nothing);
 - the base's mean and busiest day;
 - a sparkline of `daily`, one block (`▁` to `█`) per day, oldest first, each scaled by the busiest day; a window without an alert is a flat run of `▁`;
 - the budget, with where each limit came from (`[budget]`, `override <name>`, `exception <name>`, `as breach`);

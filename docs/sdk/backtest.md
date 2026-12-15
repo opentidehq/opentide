@@ -14,7 +14,7 @@ Two calls, both on the Rust core:
 | `opentide.backtest.plan(rule, platform)` | nothing: no tenant, credential or network | `BacktestPlan`: which of the four plans measures the rule, over which window, with what it would send |
 | `await Connection.backtest(rule)` | an open [`Connection`](./workspace.md#tenant-operations) | `BacktestResult`: the status, the alert counts per day, and why a count may be too low |
 
-A rule is a Tide rule document: YAML text, a path to a file, or a mapping (any JSON object is YAML).
+A rule is a Tide rule document: YAML text (a `str`, which is never read as a path: a one-line `str` that names a file is refused with a hint), a file (an `os.PathLike` such as `pathlib.Path`), or a mapping (any JSON object is YAML).
 
 ## Plan a rule
 
@@ -53,7 +53,7 @@ The call is async, runs on the Rust core's runtime without the GIL, and is cance
 | `max_queries_per_rule` | `[backtest]`'s: past it the runs are sampled, and the result is `estimated` with the note `sampled` |
 | `timeout` | `[backtest]`'s, in seconds: what has not finished is `incomplete` with `timed_out`, never dropped |
 | `budget_daily_mean`, `budget_daily_peak` | The budget the result is graded against, both or neither; the bundled 5 and 25 otherwise |
-| `compiled` | The rule as a deploy sends it (JSON text): lets a platform's own engine replay it (Elastic's preview, Google SecOps' test rule) |
+| `compiled` | The rule as a deploy sends it (JSON text): lets a platform's own engine replay it (Elastic's preview, Google SecOps' test rule). `Workspace.deploy_plan(uuids=[...])` holds it: for Elastic, `json.dumps(plan.document["payloads"]["elastic"][0]["api_request"]["payload"])`. Without it an Elastic rule written in Kibana KQL has no replay and raises `operation_unsupported` |
 | `now` | An RFC 3339 instant replacing the clock (tests) |
 
 The SDK never reads `backtest.toml`: budgets, overrides and exceptions are the command's. A caller that wants a rule's budget passes it. A tenant from a workspace (`Workspace.tenants`) backtests with its `[tenants.backtest]` credentials when it has them: they replace the `setup`'s credential keys for backtests only, so CI can hold a read-only credential, as the command does. A tenant built from raw credentials (`TenantConfig(platform, name, setup)`) uses those; `TenantConfig(..., backtest={...})` gives one a table in code. An unset variable of the table is `credential_unset`, naming it. A tenant that has a table opens without the `setup`'s secret: only a call that needs the `setup`'s credential (`query`, `deploy`) names the unset variable. A read-only table is never planned onto a vendor's write-needing replay (Elastic's preview, Datadog's job), whether or not `compiled` is passed. The workspace's `[[modifiers]]` apply to a workspace tenant's queries, as in the command; a raw tenant has none. The offline `plan` has no tenant, so it applies no modifiers: for a workspace with `[[modifiers]]` its queries can differ from the ones `Connection.backtest` sends. A table given in code (`TenantConfig(..., backtest={...})`) takes strings, so Datadog's `native_jobs` is its own keyword (`TenantConfig(..., native_jobs=True)`; Rust's `TenantConfig::with_native_jobs(true)`); a workspace tenant carries the file's boolean.

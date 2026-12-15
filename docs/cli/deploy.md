@@ -359,6 +359,8 @@ opentide --json deploy --strategy PREVIEW --platform sentinel
 
 ### Unchanged rules
 
+A rule whose status deletes it (`REMOVED`) that the tenant does not hold is not `unchanged` (nothing was written to compare) and is not counted under `delete`: it is `skipped` with the reason `already gone from the tenant`, as a retirement the tenant answers `404` is, and its binding is forgotten. Elastic reads Kibana's `{"message": "rule_id: … not found", "status_code": 404}` as the tenant's own "no such rule", HarfangLab its REST framework's `{"detail": …}`; any other `404` (a proxy page, an empty answer, a space that does not exist) is the route's and fails the rule. Microsoft Defender skips it with its own reason ([Microsoft Defender rules](#microsoft-defender-rules)).
+
 A deploy does not rewrite a rule the tenant already holds as the run would write it, whether the run selected the rule from the commit or with `--all`. It compares what it would send with what the lookup it makes anyway answered, field by field, on the fields opentide sends (Sentinel's replace also drops a member opentide no longer sends, so the workspace's is compared too):
 
 | Platform | Compared | Not a difference |

@@ -248,7 +248,7 @@ opentide writes UTF-8 on every stream (the Windows console through its wide API)
 | `daily` | list[int] | Alerts per day, first day first |
 | `interval` | object or null | A sampled result: `daily_mean` and `daily_peak`, each `{low, high}`, the 90% interval |
 | `source_events` | int or null | Events in the rule's source over the window |
-| `lower_bound` | list[str] | Why the count may be too low: `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted`. Empty when it is exact |
+| `lower_bound` | list[str] | Why the count may be too low: `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted`. Empty when it is exact. Under a `<`, `<=`, `==` or `!=` trigger a cut read can also be too high: the result is then `incomplete` and the count is no bound |
 | `notes` | list[str] | What else a reader should know: `clipped`, `retention_unknown`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` |
 | `queries_sent` | int | Queries sent to the tenant for it |
 | `base` | object or null | The base version's `daily_mean` and `daily_peak`, when it was measured |

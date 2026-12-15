@@ -584,9 +584,11 @@ async fn an_aborted_preview_keeps_what_it_raised_and_says_aborted() {
 }
 
 #[tokio::test]
-async fn a_run_at_the_rules_own_cap_is_truncated_and_one_below_it_is_not() {
-    // `alerts_one_run_two`: run-1 raised 2 alerts, run-2 raised 1.
-    for (cap, truncated) in [(1, true), (2, true), (3, false), (100, false)] {
+async fn a_run_at_the_rules_own_cap_is_complete_without_kibanas_warning_and_one_past_it_is_not() {
+    // `alerts_one_run_two`: run-1 raised 2 alerts, run-2 raised 1. A run at the
+    // cap raised what matched, and Kibana warned of nothing: complete (live:
+    // exactly 100 matches under a cap of 100 raise 100 alerts and no warning).
+    for (cap, truncated) in [(1, true), (2, false), (3, false), (100, false)] {
         let stand = Stand::new().await;
         preview_with(&stand, "preview_ok", "alerts_one_run_two").await;
         let mut rule = rule();
@@ -676,8 +678,10 @@ async fn a_partial_search_of_the_alerts_is_inconclusive_never_a_complete_count()
 
 #[tokio::test]
 async fn a_rule_with_no_cap_has_kibanas_100() {
-    // A run of 100 alerts is at the default cap; 99 are one below it.
-    for (busiest, truncated) in [(99, false), (100, true)] {
+    // A run of 100 alerts is at the default cap and complete (Kibana's warning
+    // says otherwise: `the_maximum_alert_warning_is_truncated_and_keeps_the_alerts`);
+    // one past it cannot be, and is a lower bound.
+    for (busiest, truncated) in [(99, false), (100, false), (101, true)] {
         let stand = Stand::new().await;
         stand
             .post_body(
@@ -1850,8 +1854,9 @@ async fn a_machine_learning_rule_is_refused_and_sends_nothing() {
 
 #[tokio::test]
 async fn an_eql_sequences_building_blocks_count_toward_the_cap_and_not_as_alerts() {
-    // Three documents in one run, two of them building blocks.
-    for (cap, truncated) in [(3, true), (4, false)] {
+    // Three documents in one run, two of them building blocks: past a cap of 2,
+    // and not past a cap of 3.
+    for (cap, truncated) in [(2, true), (3, false), (4, false)] {
         let stand = Stand::new().await;
         preview_with(&stand, "preview_ok", "alerts_sequence_building_blocks").await;
         let mut rule = rule();

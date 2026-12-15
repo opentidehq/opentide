@@ -244,6 +244,20 @@ def test_a_rule_is_yaml_text_a_file_or_a_mapping(tmp_path: Path) -> None:
     assert plan(RULE_DOC, "sentinel_one", now=NOW).document == from_text
 
 
+def test_a_str_that_names_a_file_is_refused_with_the_way_to_pass_it(tmp_path: Path) -> None:
+    """A ``str`` is YAML text, a ``Path`` a file: a path given as text used to fail as a
+    rule "with no block" (#3632); it says what to do instead."""
+    path = tmp_path / "rule.yaml"
+    path.write_text(RULE, encoding="utf-8")
+    with pytest.raises(OpentideError) as caught:
+        plan(str(path), "sentinel_one", window="3d")
+    assert caught.value.code == "usage_invalid_value"
+    assert "pathlib.Path(" in str(caught.value)
+    # The same file as a Path, and the same text, are rules.
+    from_text = plan(RULE, "sentinel_one", now=NOW).document
+    assert plan(path, "sentinel_one", now=NOW).document == from_text
+
+
 def test_a_window_is_days_text_days_or_two_dates() -> None:
     seven_text = plan(RULE, "sentinel_one", window="7d", now=NOW)
     seven_int = plan(RULE, "sentinel_one", window=7, now=NOW)

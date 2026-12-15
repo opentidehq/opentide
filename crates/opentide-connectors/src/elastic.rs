@@ -456,8 +456,11 @@ pub enum Deployed {
     Unchanged,
     /// Its type changed: it was deleted and created again.
     Recreated,
-    /// It was deleted (or was not there).
+    /// It was deleted.
     Deleted,
+    /// A delete found the rule gone already: Kibana's own "rule not found"
+    /// (`RULE_GONE`).
+    Gone,
     /// It failed; the rest of the batch goes on.
     Failed {
         /// The log event (`create_elastic_rule_failed`).
@@ -1473,8 +1476,17 @@ impl Elastic {
                 }
             };
             return match answer.status {
-                200 | 404 => Ok(DeployOutcome {
+                200 => Ok(DeployOutcome {
                     deployed: Deployed::Deleted,
+                    warnings: Vec::new(),
+                }),
+                // Kibana's own "rule not found" means the rule is gone
+                // already: nothing was deleted, so the sender reports it
+                // skipped, not a delete. Any other 404 is the route's (a
+                // space that does not exist, a proxy page), and fails the
+                // rule below.
+                404 if is_rule_not_found(&answer) => Ok(DeployOutcome {
+                    deployed: Deployed::Gone,
                     warnings: Vec::new(),
                 }),
                 401 | 403 => Err(ElasticError::Tenant(http_error_text(
@@ -2001,6 +2013,7 @@ impl Deployer for Elastic {
                 Deployed::Unchanged => crate::connector::RULE_UNCHANGED,
                 Deployed::Recreated => "elastic_rule_recreated",
                 Deployed::Deleted => "elastic_rule_deleted",
+                Deployed::Gone => crate::connector::RULE_GONE,
                 Deployed::Failed {
                     event,
                     status,
@@ -2027,7 +2040,8 @@ impl Deployer for Elastic {
                 }
             };
             let mut done = ConnectorOutcome::new(
-                (outcome.deployed != Deployed::Deleted).then(|| request.rule_id.clone()),
+                (request.operation != Operation::Delete && outcome.deployed != Deployed::Deleted)
+                    .then(|| request.rule_id.clone()),
                 request.operation,
             )
             .with_warnings(warnings);
