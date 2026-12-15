@@ -47,7 +47,8 @@ pub(crate) open spec fn is_settled_midnight(now: int, t: int) -> bool {
 /// The last UTC midnight at least one hour before `now`, in seconds
 /// (`Window::ending_before`'s `to`, before it is held to `jiff`'s range).
 /// Proved: a midnight, and the last one that is at least `SETTLE_SECONDS`
-/// before `now`, for every instant `jiff` holds.
+/// before `now`, for every instant `jiff` holds, read as its whole seconds
+/// (`Timestamp::as_second`, truncated toward zero).
 pub(crate) fn settled_midnight(now: i64) -> (to: i64)
     requires
         MIN_SECONDS <= now <= MAX_SECONDS,
@@ -321,7 +322,9 @@ impl Window {
     /// The default window: `to` is the last UTC midnight at least one hour
     /// before `now`, so the last day's late data has landed, and `from` is
     /// `to` minus `days` whole days. `days` is not checked here: the file's
-    /// `window` is held to 1 to 90 days where it is read (issue 01).
+    /// `window` is held to 1 to 90 days where it is read (issue 01). A window
+    /// that would pass the earliest instant `jiff` holds is saturated there,
+    /// and an end saturated at `Timestamp::MIN` is not a midnight.
     pub fn ending_before(now: Timestamp, days: u32) -> Self {
         let (from, to) = ending_before_seconds(now.as_second(), days);
         Self {
@@ -831,12 +834,18 @@ mod tests {
 
     #[test]
     fn ending_before_keeps_the_proved_shape_of_its_ends() {
+        let mut saturated = 0;
         for now in instants() {
             let window = Window::ending_before(now, 90);
             let to = window.to.as_second();
             // Saturated at the earliest instant, which is not a midnight, the
             // end is that instant; anywhere else it is the proved midnight.
-            if window.to != Timestamp::MIN {
+            if window.to == Timestamp::MIN {
+                // Saturation happened: the earliest instant is not a midnight.
+                assert_ne!(to.rem_euclid(DAY_SECONDS), 0);
+                assert!(now.as_second() - SETTLE_SECONDS - DAY_SECONDS < MIN_SECONDS);
+                saturated += 1;
+            } else {
                 assert_eq!(to.rem_euclid(DAY_SECONDS), 0, "{now}");
             }
             assert!(
@@ -851,6 +860,7 @@ mod tests {
                 assert_eq!(window.from.as_second(), to - 90 * DAY_SECONDS, "{now}");
             }
         }
+        assert!(saturated > 0, "the grid reaches the earliest instant");
     }
 
     #[test]
