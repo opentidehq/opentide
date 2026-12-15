@@ -316,10 +316,9 @@ fn a_backtest_tenant_keeps_its_connect_timeout_and_reads_past_the_servers_wait()
 }
 
 #[tokio::test]
-async fn retention_is_not_known_and_there_is_no_native_plan() {
+async fn there_is_no_native_plan() {
     let stand = Stand::new().await;
     let backtest = backtester(Caps::default());
-    assert_eq!(backtest.retention(stand.cx(), &[]).await.unwrap(), None);
     let request = NativeRequest {
         compiled: opentide_compile::Json::Null,
         window: span(),
@@ -1923,6 +1922,161 @@ async fn a_raw_stream_id_is_refused_as_deploy_refuses_it() {
         ConnectorError::Refused { .. }
     ));
     assert!(stand.received().await.is_empty());
+}
+
+// ---- where the data starts: the retention of the rule's streams (#3818) ---
+
+/// An answer to the message search whose oldest message is `age` old.
+fn oldest_answered(age: Duration) -> ResponseTemplate {
+    let at = jiff::Timestamp::now() - jiff::SignedDuration::try_from(age).unwrap();
+    ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "timestamp"}],
+        "datarows": [[at.to_string()]],
+    }))
+}
+
+async fn mount_oldest(stand: &Stand, template: ResponseTemplate) {
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .respond_with(template)
+        .mount(&stand.server)
+        .await;
+}
+
+/// How old the oldest message of the rule's streams is: its streams, no query
+/// filter, sorted by time, a page of one.
+#[tokio::test]
+async fn the_retention_is_the_age_of_the_oldest_message_of_the_rules_streams() {
+    let stand = Stand::new().await;
+    mount_oldest(&stand, oldest_answered(Duration::from_hours(5 * 24))).await;
+    let kept = backtester(Caps::default())
+        .retention(stand.cx(), &["sysmon".to_owned()])
+        .await
+        .unwrap()
+        .unwrap();
+    let five_days = Duration::from_hours(5 * 24);
+    // Rounded up to the hour: never before the data (a start that is early
+    // loses no alert, one that is late does).
+    assert!(
+        kept >= five_days && kept <= five_days + Duration::from_hours(1),
+        "{kept:?}"
+    );
+    assert_eq!(kept.as_secs() % 3_600, 0, "{kept:?}");
+    let bodies = stand.bodies().await;
+    assert_eq!(bodies.len(), 1);
+    let body = &bodies[0];
+    assert_eq!(body["query"], "*");
+    assert_eq!(body["streams"], json!([STREAM_ID]));
+    assert_eq!(body["fields"], json!(["timestamp"]));
+    assert_eq!(
+        (
+            &body["sort"],
+            &body["sort_order"],
+            &body["from"],
+            &body["size"]
+        ),
+        (&json!("timestamp"), &json!("asc"), &json!(0), &json!(1))
+    );
+    assert_eq!(body["timerange"]["type"], "absolute");
+    assert!(backtester(Caps::default()).retention_reads_sources());
+}
+
+/// With no stream named the tenant's default streams are the rule's.
+#[tokio::test]
+async fn a_rule_with_no_stream_asks_for_the_tenants_default_streams() {
+    let stand = Stand::new().await;
+    mount_oldest(&stand, oldest_answered(Duration::from_hours(48))).await;
+    backtester(Caps::default())
+        .retention(stand.cx(), &[])
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
+}
+
+/// No message in the horizon is no start of data to report; with no stream to
+/// ask nothing is sent.
+#[tokio::test]
+async fn streams_with_no_message_and_no_stream_at_all_have_no_start() {
+    let stand = Stand::new().await;
+    mount_oldest(
+        &stand,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "schema": [{"column_type": "field", "field": "timestamp"}],
+            "datarows": [],
+        })),
+    )
+    .await;
+    assert_eq!(
+        backtester(Caps::default())
+            .retention(stand.cx(), &["sysmon".to_owned()])
+            .await
+            .unwrap(),
+        None
+    );
+    let stand = Stand::with_streams(true, "").await;
+    assert_eq!(
+        backtester(Caps::default())
+            .retention(stand.cx(), &[])
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(stand.requests().await.is_empty());
+}
+
+/// An answer in part, a cut search, a refusal and a body that is not a
+/// message answer leave the retention unknown (an error the caller treats as
+/// "unknown", and measures the rule all the same), never a start.
+#[tokio::test]
+async fn a_partial_cut_or_unreadable_answer_leaves_the_retention_unknown() {
+    let partial = ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "timestamp"}],
+        "datarows": [["2026-12-01T10:00:00.000Z"]],
+        "errors": [{"description": VENDOR_WORDS}],
+    }));
+    let no_time = ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "source"}],
+        "datarows": [["a"]],
+    }));
+    let bad_time = ResponseTemplate::new(200).set_body_json(json!({
+        "schema": [{"column_type": "field", "field": "timestamp"}],
+        "datarows": [["yesterday"]],
+    }));
+    for (name, template) in [
+        ("partial", partial),
+        ("cut", ResponseTemplate::new(504)),
+        ("refused", ResponseTemplate::new(403)),
+        ("no timestamp column", no_time),
+        ("a time that is not one", bad_time),
+    ] {
+        let stand = Stand::new().await;
+        mount_oldest(&stand, template).await;
+        let error = backtester(Caps::default())
+            .retention(stand.cx(), &["sysmon".to_owned()])
+            .await
+            .unwrap_err();
+        assert!(!error_text(&error).contains(VENDOR_WORDS), "{name}");
+    }
+}
+
+/// The age is rounded up to the hour, never down: 10 minutes is an hour, an
+/// exact hour stays, an hour and a second is two.
+#[tokio::test]
+async fn the_age_is_rounded_up_to_the_hour_never_down() {
+    for (age, hours) in [
+        (Duration::from_mins(10), 1),
+        (Duration::from_hours(3) + Duration::from_mins(1), 4),
+        (Duration::from_hours(48) + Duration::from_secs(30), 49),
+    ] {
+        let stand = Stand::new().await;
+        mount_oldest(&stand, oldest_answered(age)).await;
+        let kept = backtester(Caps::default())
+            .retention(stand.cx(), &["sysmon".to_owned()])
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept, Duration::from_hours(hours), "{age:?}");
+    }
 }
 
 // ---- the bucketed count of bins (#3811) ----------------------------------
