@@ -5,7 +5,7 @@ description: Replay a rule over a past window on the tenants it deploys to, coun
 
 # opentide backtest
 
-`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships. The budget file and the platforms are added with the command.
+`opentide backtest` is not available yet: the command is hidden and every platform's `backtest` capability is `no` until it ships, and the tables below say which platforms target which fidelity. The budget file and the platforms are added with the command.
 
 ```bash
 opentide backtest --changed --plan
@@ -33,6 +33,29 @@ A backtest replays a rule over a past window of whole UTC days on the tenants it
 | `--calibrate` | Compare the backtest of each deployed, unchanged rule with the alerts the platform really raised: [a report](#calibration), never a gate |
 
 Name what to measure with exactly one of `--changed`, `--all` or `--file`/`--uuid`; `--calibrate` takes the whole catalogue unless `--file` or `--uuid` name rules. `--changed` with `--file` or `--uuid`, `--all` with any other selector, and no selector at all, are usage errors (exit `2`).
+
+## Platforms
+
+The fidelity each platform targets (`specs/backtest.md`, Fidelity) and where it stands. `opentide info --json` prints the same as `platforms[].backtest`, the `opentide://platforms` MCP resource lists it, and `opentide doctor` shows it for each enabled platform.
+
+| Platform | Backtest |
+|----------|:--------:|
+| `sentinel` | no (target: replayed) |
+| `microsoft_defender` | no (target: replayed) |
+| `splunk` | no (target: replayed) |
+| `sentinel_one` | no (target: estimated) |
+| `crowdstrike` | no (target: replayed) |
+| `harfanglab` | no |
+| `carbon_black_cloud` | no (target: estimated) |
+| `elastic` | no (target: native) |
+| `sysdig` | no |
+| `bitdefender` | no |
+| `graylog` | no (target: replayed) |
+| `exabeam` | no (target: replayed) |
+| `google_secops` | no (target: native) |
+| `datadog` | no (target: estimated) |
+
+`no (target: <fidelity>)` means a backtest is planned at that fidelity but none has been qualified on a real tenant: the capability is `no` until it is, and the command stays hidden (`info --json` prints `state: "pending"`). Plain `no` means the platform has no backtest, and its rules are `unsupported` (`state: "unsupported"`).
 
 ## Which rules and tenants
 

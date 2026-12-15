@@ -9,22 +9,22 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 
 ## Capability matrix
 
-| Platform | CLI `--platform` | Deploy | Query validate (live) | Offline query check | [Query](../../cli/query.md) | Query language |
-|----------|------------------|:------:|:--------------:|:------------:|:-----:|----------------|
-| Microsoft Sentinel | `sentinel` | yes | yes | yes | yes | KQL |
-| Microsoft Defender | `microsoft_defender` | yes | yes | yes | yes | KQL |
-| Elastic Security | `elastic` | yes | yes | yes | yes | Kuery / Lucene / EQL / ES\|QL |
-| Splunk Enterprise Security | `splunk` | yes | yes | yes | yes | SPL |
-| SentinelOne | `sentinel_one` | yes | yes | no | yes | S1QL |
-| Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene |
-| CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) |
-| HarfangLab | `harfanglab` | yes | no | YARA | telemetry filters | Sigma or YARA |
-| Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition |
-| Bitdefender GravityZone | `bitdefender` | yes | no | YARA | no | Basic criteria or YARA |
-| Graylog | `graylog` | yes | yes | yes | yes | Lucene (Graylog dialect) |
-| Exabeam New-Scale SIEM | `exabeam` | yes | yes (the filter) | yes | yes | Exabeam Query Language |
-| Google Security Operations | `google_secops` | yes | yes (`verifyRuleText`) | yes (YARA-L) | yes (`udmSearch`) | YARA-L 2.0 |
-| Datadog Cloud SIEM | `datadog` | yes | yes (`rules/validation`) | yes | yes (Logs Search) | Datadog search syntax |
+| Platform | CLI `--platform` | Deploy | Query validate (live) | Offline query check | [Query](../../cli/query.md) | Query language | [Backtest](../../cli/backtest.md) |
+|----------|------------------|:------:|:--------------:|:------------:|:-----:|----------------|:--------:|
+| Microsoft Sentinel | `sentinel` | yes | yes | yes | yes | KQL | no (target: replayed) |
+| Microsoft Defender | `microsoft_defender` | yes | yes | yes | yes | KQL | no (target: replayed) |
+| Elastic Security | `elastic` | yes | yes | yes | yes | Kuery / Lucene / EQL / ES\|QL | no (target: native) |
+| Splunk Enterprise Security | `splunk` | yes | yes | yes | yes | SPL | no (target: replayed) |
+| SentinelOne | `sentinel_one` | yes | yes | no | yes | S1QL | no (target: estimated) |
+| Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | no (target: estimated) |
+| CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | no (target: replayed) |
+| HarfangLab | `harfanglab` | yes | no | YARA | telemetry filters | Sigma or YARA | no |
+| Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition | no |
+| Bitdefender GravityZone | `bitdefender` | yes | no | YARA | no | Basic criteria or YARA | no |
+| Graylog | `graylog` | yes | yes | yes | yes | Lucene (Graylog dialect) | no (target: replayed) |
+| Exabeam New-Scale SIEM | `exabeam` | yes | yes (the filter) | yes | yes | Exabeam Query Language | no (target: replayed) |
+| Google Security Operations | `google_secops` | yes | yes (`verifyRuleText`) | yes (YARA-L) | yes (`udmSearch`) | YARA-L 2.0 | no (target: native) |
+| Datadog Cloud SIEM | `datadog` | yes | yes (`rules/validation`) | yes | yes (Logs Search) | Datadog search syntax | no (target: estimated) |
 
 The offline check is the analysis engine that ships with `pip install opentide` (`opentide validate`, `opentide validate query`, `opentide lint`, [`opentide lsp`](../../cli/lsp.md)): it parses each query in its language, with the platform's tables or dialect, and needs no tenant.
 
