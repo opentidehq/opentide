@@ -201,13 +201,20 @@ impl Backtester for Elastic {
     }
 
     /// Elasticsearch keeps data per index lifecycle policy, which this
-    /// credential is not asked to read: not known.
+    /// credential is not asked to read. What the rule's sources hold is: the
+    /// oldest `@timestamp` of each index pattern, which is where the data
+    /// starts, and so where the effective window does.
     fn retention<'a>(
         &'a self,
-        _cx: TenantContext<'a>,
-        _sources: &'a [String],
+        cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async { Ok(None) })
+        Box::pin(data_age(cx, sources))
+    }
+
+    /// The patterns are the rule's own, asked once for each set of them.
+    fn retention_reads_sources(&self) -> bool {
+        true
     }
 
     fn rows<'a>(
@@ -345,6 +352,121 @@ async fn resolve_scope(
         return Ok(Err(UnsupportedScope::DataViewUnreadable));
     }
     Ok(Ok(patterns))
+}
+
+// ---- where the data starts ----
+
+/// The hour the age of the data is rounded up to, so that two runs of one day
+/// agree on where the data starts.
+const AGE_STEP_SECS: u64 = 3600;
+
+/// How far back the search for where the data starts looks, as Graylog's does
+/// (`OLDEST_HORIZON`): the longest window is 90 days, so data older than this
+/// adds nothing, and the search stays cheap on an index that holds years.
+const START_HORIZON: Duration = Duration::from_hours(91 * 24);
+
+/// A hit's `@timestamp`: the `fields` the search asked for (the date as
+/// Elasticsearch formats it), else the `_source`, as text or as epoch
+/// milliseconds.
+fn hit_time(hit: &Value) -> Option<Timestamp> {
+    let value = hit
+        .pointer("/fields/@timestamp/0")
+        .or_else(|| {
+            hit.get("fields")
+                .and_then(|fields| fields.get("@timestamp"))
+        })
+        .filter(|value| !value.is_array())
+        .or_else(|| {
+            hit.get("_source")
+                .and_then(|source| field(source, "@timestamp"))
+        })?;
+    match value {
+        Value::String(text) => text.parse().ok(),
+        Value::Number(millis) => Timestamp::from_millisecond(millis.as_i64()?).ok(),
+        _ => None,
+    }
+}
+
+/// How far back the data of `sources` starts: the oldest `@timestamp` of each
+/// index pattern within [`START_HORIZON`] (a size-1 search sorted ascending),
+/// the youngest of those starts winning, rounded up to the hour. A rule that
+/// names no source reads the tenant's `index` list; a data view is its index
+/// pattern. `None`, the retention unknown (`retention_unknown`, and the rule
+/// is measured all the same), when no pattern holds an event, none can be
+/// named, a start is in the future, or a search is refused, cut, partial or
+/// unreadable.
+///
+/// # Errors
+///
+/// What stops the whole run: no answer at all (the tenant is unreachable), or a
+/// cancel.
+async fn data_age(
+    cx: TenantContext<'_>,
+    sources: &[String],
+) -> Result<Option<Duration>, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let named: Vec<String> = if sources.is_empty() {
+        cx.tenant.list("index").to_vec()
+    } else {
+        sources.to_vec()
+    };
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let Ok(patterns) = resolve_scope(cx, &named).await? else {
+        return Ok(None);
+    };
+    let client = client(cx)?;
+    let now = Timestamp::now();
+    let horizon = now.checked_sub(START_HORIZON).unwrap_or(now);
+    let mut starts = Vec::new();
+    for pattern in &patterns {
+        // A pattern that matches nothing is not an error here: it holds no data.
+        let answer = search(
+            &client,
+            cx,
+            pattern,
+            "_search?ignore_unavailable=true&allow_no_indices=true",
+            json!({
+                "size": 1,
+                "track_total_hits": false,
+                "_source": ["@timestamp"],
+                "fields": [{"field": "@timestamp", "format": "strict_date_optional_time"}],
+                "sort": [{"@timestamp": {"order": "asc", "unmapped_type": "date"}}],
+                "query": {"range": {"@timestamp": {
+                    "gte": utc_z(horizon),
+                    "lte": utc_z(now),
+                    "format": "strict_date_optional_time",
+                }}},
+            }),
+        )
+        .await?;
+        // A refused, partial or unreadable answer says nothing of where the data
+        // starts: the retention is unknown, never a guess from the others.
+        let Ok(value) = read(&answer, tenant, "data start") else {
+            return Ok(None);
+        };
+        if request_partial(&value) {
+            return Ok(None);
+        }
+        let Some(hits) = value.pointer("/hits/hits").and_then(Value::as_array) else {
+            return Ok(None);
+        };
+        if let Some(hit) = hits.first() {
+            let Some(start) = hit_time(hit).filter(|start| *start <= now) else {
+                return Ok(None);
+            };
+            starts.push(start);
+        }
+    }
+    // The data of the rule starts where the youngest pattern's does.
+    let Some(start) = starts.into_iter().max() else {
+        return Ok(None);
+    };
+    let age = u64::try_from(now.duration_since(start).as_secs()).unwrap_or(0);
+    Ok(Some(Duration::from_secs(
+        age.div_ceil(AGE_STEP_SECS).saturating_mul(AGE_STEP_SECS),
+    )))
 }
 
 // ---- chunks ----

@@ -403,6 +403,16 @@ impl SavedSearch {
     /// drift check both read it.
     #[must_use]
     pub fn wanted(&self, settings: &Object) -> Object {
+        self.wanted_with(settings, &Inherited::new())
+    }
+
+    /// [`SavedSearch::wanted`] with the parameters the actions *settings*
+    /// turns on inherit from `alert_actions.conf` (*inherited*, read from the
+    /// tenant by [`Splunk::inherited_for`]): an omitted one the tenant holds
+    /// differently is restored to that value. One the tenant did not answer
+    /// for is not in *inherited*, so it stays the tenant's: no guess.
+    #[must_use]
+    pub fn wanted_with(&self, settings: &Object, inherited: &Inherited) -> Object {
         let mut wanted = settings.clone();
         if !settings.contains_key("disabled") && self.disabled() {
             wanted.insert("disabled".into(), Json::Str("false".into()));
@@ -420,6 +430,19 @@ impl SavedSearch {
                 wanted.insert(key.into(), Json::Str(default.into()));
             }
         }
+        for (key, default) in inherited {
+            if settings.contains_key(key.as_str()) {
+                continue;
+            }
+            let Some((_, held)) = self.content.iter().find(|(name, _)| name == key) else {
+                continue;
+            };
+            let same = held == default
+                || matches!((flag(held), flag(default)), (Some(held), Some(default)) if held == default);
+            if !held.is_empty() && !same {
+                wanted.insert(key.clone(), Json::Str(default.clone()));
+            }
+        }
         wanted
     }
 
@@ -431,7 +454,13 @@ impl SavedSearch {
     /// which leaves it before its parameters are cleared.
     #[must_use]
     pub fn stages(&self, settings: &Object) -> (Object, Object) {
-        let mut first = self.wanted(settings);
+        self.stages_with(settings, &Inherited::new())
+    }
+
+    /// [`SavedSearch::stages`] of [`SavedSearch::wanted_with`].
+    #[must_use]
+    pub fn stages_with(&self, settings: &Object, inherited: &Inherited) -> (Object, Object) {
+        let mut first = self.wanted_with(settings, inherited);
         let mut second = Object::new();
         // An action dropped from `actions` goes in the first update, before
         // its parameters are cleared: Splunk refuses `action.email.to` set to
@@ -475,6 +504,12 @@ impl SavedSearch {
         self.holds(&self.wanted(settings))
     }
 
+    /// [`SavedSearch::unchanged`] of [`SavedSearch::wanted_with`].
+    #[must_use]
+    pub fn unchanged_with(&self, settings: &Object, inherited: &Inherited) -> bool {
+        self.holds(&self.wanted_with(settings, inherited))
+    }
+
     /// Whether the saved search already has every one of *settings*, as
     /// an update would write them (#1711): an update only writes the
     /// settings it sends, so the others are not compared. Splunk answers a
@@ -510,6 +545,65 @@ impl SavedSearch {
                 || matches!((flag(&sent), flag(held)), (Some(sent), Some(held)) if sent == held)
         })
     }
+}
+
+/// What `alerts/alert_actions/<name>` answers for the parameters the compile
+/// emits, by the saved search's setting (`action.email.subject`): the values a
+/// saved search inherits when it does not set them (an organisation's own
+/// `alert_actions.conf`, Enterprise Security's).
+pub type Inherited = BTreeMap<String, String>;
+
+/// The actions whose parameters the compile emits, each with the setting names
+/// under its `alert_actions` stanza (the saved search's `action.<name>.<key>`).
+/// Not `email`'s `to`: its default is empty and Splunk refuses to clear it
+/// while the action is on (`action.email.to is required if email action is
+/// enabled`), so an omitted recipient stays the tenant's.
+pub const EMITTED_PARAMETERS: &[(&str, &[&str])] = &[
+    (
+        "notable",
+        &[
+            "param.rule_title",
+            "param.rule_description",
+            "param.security_domain",
+            "param.severity",
+            "param.drilldown_name",
+            "param.drilldown_search",
+        ],
+    ),
+    (
+        "risk",
+        &["param._risk", "param._risk_message", "param._risk_score"],
+    ),
+    (
+        "email",
+        &[
+            "cc",
+            "bcc",
+            "priority",
+            "subject",
+            "message.alert",
+            "content_type",
+            "sendcsv",
+            "sendpdf",
+            "inline",
+            "include.results_link",
+            "include.search",
+            "include.trigger",
+            "include.trigger_time",
+        ],
+    ),
+];
+
+/// Whether the request *settings* turns the action *name* on: `action.<name>`
+/// is on, or the name is in `actions`.
+fn action_requested(settings: &Object, name: &str) -> bool {
+    settings
+        .get(&format!("action.{name}"))
+        .is_some_and(|value| flag(&value.to_text()) == Some(true))
+        || settings
+            .get("actions")
+            .map(Json::to_text)
+            .is_some_and(|actions| action_names(&actions).iter().any(|listed| listed == name))
 }
 
 /// The typed settings the compile emits only when the block sets them, each
@@ -749,6 +843,11 @@ pub struct Splunk {
     /// The user each tenant's token authenticates as (`None`: the lookup
     /// failed, and only `nobody`'s copies are opentide's).
     user: Mutex<BTreeMap<TenantLabel, Option<String>>>,
+    /// What each tenant's `alert_actions` stanza of an action answers, read
+    /// once per tenant per run (`None`: the read failed, so the parameters of
+    /// the action stay the tenant's).
+    #[expect(clippy::type_complexity, reason = "a cache keyed by tenant and action")]
+    actions: Mutex<BTreeMap<(TenantLabel, String), Option<Vec<(String, String)>>>>,
     /// The read-only backtester (`Platform::backtester`).
     backtest: crate::backtest::splunk::SplunkBacktest,
 }
@@ -1042,6 +1141,71 @@ impl Splunk {
         Ok(())
     }
 
+    /// `GET alerts/alert_actions/<name>`: the values the saved searches of the
+    /// tenant's app inherit for the action *name*, by their setting under the
+    /// stanza (`subject`, `param.rule_title`); `None` when the tenant does not
+    /// answer (no such action, a refusal, no entry). Read once per tenant per
+    /// run.
+    async fn action_defaults(
+        &self,
+        cx: TenantContext<'_>,
+        name: &str,
+    ) -> Option<Vec<(String, String)>> {
+        let key = (cx.tenant.label.clone(), name.to_owned());
+        if let Some(known) = self
+            .actions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+        {
+            return known.clone();
+        }
+        let read = async {
+            let path = format!(
+                "{}alerts/alert_actions/{}",
+                Self::namespace(cx).ok()?,
+                entity_name(name)
+            );
+            let reply = Self::send(cx, crate::transport::Method::GET, &path, None)
+                .await
+                .ok()?;
+            if reply.failed() {
+                return None;
+            }
+            entries(&reply.answer.body)
+                .first()
+                .map(|entry| entry.keys.clone())
+        }
+        .await;
+        self.actions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, read.clone());
+        read
+    }
+
+    /// What the actions the request *settings* turns on inherit, for the
+    /// parameters the compile emits ([`EMITTED_PARAMETERS`]): an action the
+    /// tenant does not answer for adds nothing, so its parameters stay the
+    /// tenant's.
+    pub async fn inherited_for(&self, cx: TenantContext<'_>, settings: &Object) -> Inherited {
+        let mut inherited = Inherited::new();
+        for (name, keys) in EMITTED_PARAMETERS {
+            if !action_requested(settings, name) {
+                continue;
+            }
+            let Some(defaults) = self.action_defaults(cx, name).await else {
+                continue;
+            };
+            for (key, value) in defaults {
+                if keys.contains(&key.as_str()) {
+                    inherited.insert(format!("action.{name}.{key}"), value);
+                }
+            }
+        }
+        inherited
+    }
+
     /// The user the tenant's token authenticates as
     /// (`authentication/current-context`, `entry[0].content.username`): one
     /// read-only request per tenant, kept for the run. Splunk records this
@@ -1333,10 +1497,11 @@ impl Splunk {
             return Ok(None);
         }
         // The body checked is the body sent: `wanted` (RFC 0024 §11.2).
-        if saved.unchanged(template.unwrap_or(settings)) {
+        let inherited = self.inherited_for(cx, template.unwrap_or(settings)).await;
+        if saved.unchanged_with(template.unwrap_or(settings), &inherited) {
             return Ok(Some(false));
         }
-        let (first, second) = saved.stages(settings);
+        let (first, second) = saved.stages_with(settings, &inherited);
         self.update_saved_search(cx, &saved, &first).await?;
         if !second.is_empty() {
             self.update_saved_search(cx, &saved, &second).await?;
@@ -1870,6 +2035,15 @@ fn resolved(expected: &Object, held: &Json) -> Object {
 /// search disabled by hand differs at `disabled`). Values are compared as
 /// Splunk answers them, a boolean as `1` or `0`.
 pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Difference> {
+    explain_with(saved, settings, &Inherited::new())
+}
+
+/// [`explain`] of [`SavedSearch::wanted_with`].
+pub fn explain_with(
+    saved: &SavedSearch,
+    settings: &Object,
+    inherited: &Inherited,
+) -> Vec<crate::drift::Difference> {
     let held = saved.to_json();
     let text = |value: &Json| match value {
         // A list and a null are never held ([`SavedSearch::holds`]): a text
@@ -1899,7 +2073,7 @@ pub fn explain(saved: &SavedSearch, settings: &Object) -> Vec<crate::drift::Diff
         )
     };
     let held_settings = held.as_object().cloned().unwrap_or_default();
-    let wanted = saved.wanted(settings);
+    let wanted = saved.wanted_with(settings, inherited);
     let mut found = crate::drift::diff(
         &side(&wanted, &held_settings),
         &Json::Object(
@@ -1935,6 +2109,16 @@ const SEND_TIME_KEY: &str = "cron_schedule";
 /// texts; `None` when it has none): [`SavedSearch::unchanged`], the check
 /// deploy calls before it writes, decides; [`explain`] lists the fields.
 pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    audit_held_with(request, held, &Inherited::new())
+}
+
+/// [`audit_held`], the parameters of the actions the rule turns on inherit
+/// *inherited* ([`SavedSearch::wanted_with`]).
+pub fn audit_held_with(
+    request: &AuditRequest,
+    held: Option<&Json>,
+    inherited: &Inherited,
+) -> Audit {
     // A body that is not the dry run's writes says nothing of what the
     // deploy would send: uncertain is changed, never in sync.
     let settings = expected_settings(&request.body).map(|(_, settings)| settings);
@@ -1945,13 +2129,13 @@ pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
             let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
                 return true;
             };
-            !saved.unchanged(&resolved(settings, held))
+            !saved.unchanged_with(&resolved(settings, held), inherited)
         },
         |held| {
             let (Some(settings), Some(saved)) = (&settings, SavedSearch::from_json(held)) else {
                 return Vec::new();
             };
-            explain(&saved, &resolved(settings, held))
+            explain_with(&saved, &resolved(settings, held), inherited)
         },
     )
 }
@@ -1978,7 +2162,14 @@ impl crate::connector::Auditor for Splunk {
                     .await?
                     .map(|saved| saved.to_json())
             };
-            Ok(audit_held(request, held.as_ref()))
+            // The parameters the rule's enabled actions inherit.
+            let inherited = match expected_settings(&request.body) {
+                Some((_, settings)) if request.expect != crate::connector::Expect::Absent => {
+                    self.inherited_for(cx, &settings).await
+                }
+                _ => Inherited::new(),
+            };
+            Ok(audit_held_with(request, held.as_ref(), &inherited))
         })
     }
 }
@@ -2292,6 +2483,78 @@ mod tests {
         sets.insert("action.email.subject".into(), Json::Str("Hit".into()));
         assert!(!enabled.unchanged(&sets));
         assert_eq!(explain(&enabled, &sets)[0].path, "action\\.email\\.subject");
+    }
+
+    /// The configured default of an enabled action's parameter (read from
+    /// `alerts/alert_actions/<name>`) is what an omitted parameter must hold: a
+    /// saved search holding its own subject is drifted and restored to the
+    /// configured one; one holding the configured one is unchanged; where the
+    /// tenant did not answer, the parameter stays the tenant's.
+    #[test]
+    fn an_omitted_parameter_of_an_enabled_action_is_the_configured_default() {
+        let inherited: Inherited = [
+            ("action.email.subject", "ACME default: $name$"),
+            ("action.email.priority", "2"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+        let sent = sending(&[("action.email", "1"), ("actions", "email")]);
+        let held = |subject: &str, priority: &str| {
+            holding(&[
+                ("actions", "email"),
+                ("action.email", "1"),
+                ("action.email.subject", subject),
+                ("action.email.priority", priority),
+            ])
+        };
+        // Holding the configured values: unchanged, nothing to explain.
+        let same = held("ACME default: $name$", "2");
+        assert!(same.unchanged_with(&sent, &inherited));
+        assert!(explain_with(&same, &sent, &inherited).is_empty());
+        // Its own subject, set by hand: drifted, and restored to the default.
+        let own = held("by hand", "2");
+        assert!(!own.unchanged_with(&sent, &inherited));
+        let found = explain_with(&own, &sent, &inherited);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "action\\.email\\.subject");
+        assert_eq!(
+            own.wanted_with(&sent, &inherited)
+                .get("action.email.subject"),
+            Some(&Json::Str("ACME default: $name$".into()))
+        );
+        // Not answered: the tenant's, no guess.
+        assert!(own.unchanged_with(&sent, &Inherited::new()));
+        // A block that sets the subject is its own.
+        let mut sets = sent.clone();
+        sets.insert("action.email.subject".into(), Json::Str("Hit".into()));
+        assert!(!same.unchanged_with(&sets, &inherited));
+        // A parameter the tenant holds empty or not at all is left alone.
+        assert!(
+            holding(&[("actions", "email"), ("action.email", "1")])
+                .unchanged_with(&sent, &inherited)
+        );
+    }
+
+    /// The actions the request turns on, by their switch or `actions`.
+    #[test]
+    fn an_action_is_requested_by_its_switch_or_by_actions() {
+        let sends = |pairs: &[(&str, &str)]| sending(pairs);
+        assert!(action_requested(&sends(&[("action.email", "1")]), "email"));
+        assert!(action_requested(
+            &sends(&[("action.email", "true")]),
+            "email"
+        ));
+        assert!(action_requested(
+            &sends(&[("actions", "notable, email")]),
+            "email"
+        ));
+        assert!(!action_requested(&sends(&[("action.email", "0")]), "email"));
+        assert!(!action_requested(
+            &sends(&[("actions", "notable")]),
+            "email"
+        ));
+        assert!(!action_requested(&sends(&[]), "email"));
     }
 
     /// The Enterprise Security case: `action.notable.param.security_domain`

@@ -1,0 +1,33 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:s="http://dev.splunk.com/ns/rest">
+  <entry>
+    <title>email</title>
+    <id>https://splunk.invalid:8089/servicesNS/nobody/search/alerts/alert_actions/email</id>
+    <updated>2026-12-15T12:34:28+00:00</updated>
+    <link href="/servicesNS/nobody/search/alerts/alert_actions/email" rel="alternate" />
+    <author>
+      <name>splunk-system-user</name>
+    </author>
+    <link href="/servicesNS/nobody/search/alerts/alert_actions/email" rel="list" />
+    <link href="/servicesNS/nobody/search/alerts/alert_actions/email/_reload" rel="_reload" />
+    <link href="/servicesNS/nobody/search/alerts/alert_actions/email" rel="edit" />
+    <link href="/servicesNS/nobody/search/alerts/alert_actions/email/disable" rel="disable" />
+    <content type="text/xml">
+      <s:dict>
+        <s:key name="bcc" />
+        <s:key name="cc" />
+        <s:key name="content_type">html</s:key>
+        <s:key name="include.results_link">1</s:key>
+        <s:key name="include.search">0</s:key>
+        <s:key name="include.trigger">0</s:key>
+        <s:key name="include.trigger_time">0</s:key>
+        <s:key name="inline">0</s:key>
+        <s:key name="message.alert">The alert condition for '$name$' was triggered.</s:key>
+        <s:key name="priority">2</s:key>
+        <s:key name="sendcsv">0</s:key>
+        <s:key name="sendpdf">0</s:key>
+        <s:key name="subject">ACME default: $name$</s:key>
+        <s:key name="to" />
+        </s:dict>
+    </content>
+  </entry>
+</feed>
