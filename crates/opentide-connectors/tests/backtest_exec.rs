@@ -3715,6 +3715,57 @@ fn the_retention_sources_are_the_plans_own_each_once_in_order() {
     assert_eq!(retention_sources(&plan), ["main", "web", "win"]);
 }
 
+/// A platform whose block names the source (Graylog's `streams`, Elastic's
+/// `index`) is asked for those names; a rule that reads the tenant's default
+/// asks for the whole tenant's, and a query's own retention names win.
+#[test]
+fn a_block_scope_is_the_retention_source_and_the_tenants_default_is_not() {
+    use opentide_connectors::backtest::SourceOrigin;
+    use opentide_connectors::backtest::exec::retention_sources;
+    let scoped = |origin: SourceOrigin, scope: &[&str], filter: SourceFilter| {
+        let mut query = source_query();
+        let PlannedRequest::Source(request) = &mut query.request else {
+            unreachable!("a source query");
+        };
+        request.origin = origin;
+        request.scope = scope.iter().map(|name| (*name).to_owned()).collect();
+        request.filter = filter;
+        query
+    };
+    let nothing = || SourceFilter::default().with_retention(None);
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &["web", "auth"], nothing()));
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &["auth", "dns"], nothing()));
+    assert_eq!(retention_sources(&plan), ["web", "auth", "dns"]);
+    // The tenant's default names nothing: the whole tenant's.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::TenantDefault, &[], nothing()));
+    assert!(retention_sources(&plan).is_empty());
+    // A scope that is empty names nothing either.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &[], nothing()));
+    assert!(retention_sources(&plan).is_empty());
+    // A query's own names beat the block's scope.
+    let mut plan = folded_one(14);
+    plan.queries.push(scoped(
+        SourceOrigin::Scope,
+        &["web"],
+        SourceFilter::new(["main"], "x"),
+    ));
+    assert_eq!(retention_sources(&plan), ["main"]);
+    // One query of two that names none leaves the whole tenant's.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &["web"], nothing()));
+    plan.queries
+        .push(scoped(SourceOrigin::TenantDefault, &[], nothing()));
+    assert!(retention_sources(&plan).is_empty());
+}
+
 #[test]
 fn a_query_with_no_retention_name_leaves_the_whole_tenants_retention() {
     use opentide_connectors::backtest::exec::retention_sources;
