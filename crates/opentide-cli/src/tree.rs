@@ -114,8 +114,6 @@ toggle::pair! {
     Backtest {
         on: ("backtest", "backtest", "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has"),
         off: ("no_backtest", "no-backtest", "Turn --backtest off, including one the existing pipeline records"),
-        // Hidden with the command: #3667 reveals both together.
-        hidden: true,
     }
 }
 

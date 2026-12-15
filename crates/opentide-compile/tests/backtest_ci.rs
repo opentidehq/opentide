@@ -108,26 +108,50 @@ fn the_command_and_report_are_the_specs() {
     );
 }
 
-/// No platform's capability is `Available` yet: the registry names none, so a
-/// generated pipeline has no step until #3667 flips one.
+/// The platforms that can backtest are the registry's `Available` ones, in
+/// the table's order: eleven, and never HarfangLab, Sysdig or Bitdefender.
 #[test]
-fn no_platform_can_backtest_yet() {
-    assert!(backtest_platforms().is_empty());
+fn the_platforms_that_can_backtest_are_the_registrys_available_ones() {
+    let listed = backtest_platforms();
+    assert_eq!(
+        listed,
+        [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "carbon_black_cloud",
+            "elastic",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog",
+        ]
+    );
+    for none in ["harfanglab", "sysdig", "bitdefender"] {
+        assert!(!listed.contains(&none), "{none}");
+    }
 }
 
+/// With the registry's own list, a pipeline has a step for each enabled
+/// platform that can backtest and none for Sysdig, on every provider; the
+/// header records the flag; `--no-backtest` writes none and records nothing.
 #[test]
-fn with_no_platform_available_every_pipeline_is_the_one_written_before() {
+fn the_registrys_list_gives_a_step_per_enabled_platform_that_can_backtest() {
+    let available = backtest_platforms();
     for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
-        let platforms = ["sentinel", "splunk", "elastic"];
-        let before = {
-            let mut options = options(provider, &platforms, &[]);
-            options.backtest = false;
-            render(&options).unwrap()
-        };
-        let on = render(&options(provider, &platforms, &[])).unwrap();
-        assert_eq!(on, before, "{provider:?}");
-        assert!(!on.contains("backtest"), "{on}");
-        assert!(!backtest(&on));
+        let platforms = ["sentinel", "sysdig", "elastic"];
+        let on = render(&options(provider, &platforms, &available)).unwrap();
+        assert!(on.contains(&backtest_command("sentinel")), "{provider:?}");
+        assert!(on.contains(&backtest_command("elastic")), "{provider:?}");
+        assert!(!on.contains(&backtest_command("sysdig")), "{provider:?}");
+        assert!(backtest(&on), "{provider:?}");
+        let mut off = options(provider, &platforms, &available);
+        off.backtest = false;
+        let off = render(&off).unwrap();
+        assert!(!off.contains("opentide backtest"), "{provider:?}");
+        assert!(!backtest(&off), "{provider:?}");
     }
 }
 

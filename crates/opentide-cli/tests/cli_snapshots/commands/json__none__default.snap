@@ -15952,6 +15952,23 @@ exit: 0
           "type": "boolean"
         },
         {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--backtest"
+          ],
+          "help": "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "backtest",
+          "required": false,
+          "secondary_flags": [
+            "--no-backtest"
+          ],
+          "type": "boolean"
+        },
+        {
           "choices": [
             "RELEASE",
             "PREVIEW",
@@ -16882,6 +16899,23 @@ exit: 0
           "required": false,
           "secondary_flags": [
             "--no-drift"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--backtest"
+          ],
+          "help": "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "backtest",
+          "required": false,
+          "secondary_flags": [
+            "--no-backtest"
           ],
           "type": "boolean"
         },

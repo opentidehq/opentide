@@ -917,11 +917,14 @@ pub fn backtest_command(platform: &str) -> String {
 }
 
 /// The platforms whose `backtest` capability is `Available`, in the platform
-/// table's order. The registry has no such capability yet (#3633 adds the
-/// column, #3667 flips it per platform), so no platform has a backtest step
-/// today and every pipeline is written as before.
+/// table's order: the registry's, with no list of names here. A platform with
+/// no backtest (HarfangLab, Sysdig, Bitdefender) gets no step.
 pub fn backtest_platforms() -> Vec<&'static str> {
-    Vec::new()
+    opentide_schema::platforms::PLATFORMS
+        .iter()
+        .filter(|platform| platform.backtest.is_available())
+        .map(|platform| platform.id)
+        .collect()
 }
 
 /// The `opentide backtest` step, in a script that keeps its exit code: the
