@@ -1,0 +1,27 @@
+name: Datadog rule on a recurrence
+metadata:
+  uuid: 00000000-0000-4000-8052-000000000001
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: A scheduled Datadog rule whose recurrence and zone are in the plan.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: PRODUCTION
+    queries:
+      - query: "@evt.name:authentication @evt.outcome:error"
+        group_by: ["@usr.name"]
+    detection:
+      window: 1d
+    signal:
+      keep_alive: 1d
+      max_duration: 1d
+    cases:
+      - condition: a > 5
+    schedule:
+      rrule: "FREQ=DAILY;INTERVAL=1"
+      timezone: Europe/Brussels
+      start: "2026-12-01T06:00:00"

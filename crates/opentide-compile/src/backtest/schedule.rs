@@ -506,6 +506,19 @@ mod tests {
         };
         assert_eq!(cron.pattern(), Some(("cron", "*/15 * * * *", "UTC")));
         assert_eq!(cron.every(), None);
+        let recurrence = Schedule::Recurrence {
+            rrule: "FREQ=DAILY".into(),
+            zone: "Europe/Brussels".into(),
+            start: None,
+            lookback: Duration::from_hours(24),
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(
+            recurrence.pattern(),
+            Some(("rrule", "FREQ=DAILY", "Europe/Brussels"))
+        );
+        assert_eq!(recurrence.every(), None);
         let interval = Schedule::interval(
             Duration::from_hours(1),
             Duration::from_hours(1),

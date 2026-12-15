@@ -15,7 +15,7 @@
 use std::path::Path;
 
 use opentide_compile::backtest::Window;
-use opentide_compile::backtest::schedule::duration_text;
+use opentide_compile::backtest::schedule::{Schedule, duration_text};
 
 use super::route::{Disposition, Entry, Routed};
 use super::select::Selected;
@@ -279,6 +279,40 @@ fn document(request: &Request, window: &Window, routed: &Routed) -> Object {
     object
 }
 
+/// How a schedule reads in the plan's text: `every 1h`, `cron */15 * * * * (UTC)`
+/// or `rrule FREQ=DAILY (Europe/Brussels)`, then the lookback and delay; a
+/// streaming schedule has only its delay. A cron expression and a zone are the
+/// block's own text, so control characters are replaced: the text goes to
+/// `--output` as it is, and a newline in an expression would start a line of
+/// the file that no rule wrote.
+fn schedule_text(schedule: &Schedule) -> String {
+    if schedule.is_streaming() {
+        return format!("streaming, delay {}", duration_text(schedule.delay()));
+    }
+    let when = schedule.every().map_or_else(
+        || {
+            schedule
+                .pattern()
+                .map_or_else(String::new, |(kind, expression, zone)| {
+                    format!("{kind} {} ({})", printable(expression), printable(zone))
+                })
+        },
+        |every| format!("every {}", duration_text(every)),
+    );
+    format!(
+        "{when}, lookback {}, delay {}",
+        duration_text(schedule.lookback()),
+        duration_text(schedule.delay())
+    )
+}
+
+/// `text` with each control character (a newline, an escape) replaced by `?`.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
 /// The plan as lines.
 fn lines(routed: &Routed) -> Vec<String> {
     let mut lines = Vec::new();
@@ -289,25 +323,7 @@ fn lines(routed: &Routed) -> Vec<String> {
             Disposition::Invalid(reason) => format!("invalid: {reason}"),
             Disposition::Measure(extracted) => match extracted.as_ref() {
                 Err(reason) => format!("unsupported: {reason}"),
-                Ok(extracted) => {
-                    let schedule = &extracted.schedule;
-                    if schedule.is_streaming() {
-                        format!("streaming, delay {}", duration_text(schedule.delay()))
-                    } else {
-                        let when = match (schedule.every(), schedule.pattern()) {
-                            (Some(every), _) => format!("every {}", duration_text(every)),
-                            (None, Some((kind, expression, zone))) => {
-                                format!("{kind} {expression} ({zone})")
-                            }
-                            (None, None) => "no fixed times".to_owned(),
-                        };
-                        format!(
-                            "{when}, lookback {}, delay {}",
-                            duration_text(schedule.lookback()),
-                            duration_text(schedule.delay())
-                        )
-                    }
-                }
+                Ok(extracted) => schedule_text(&extracted.schedule),
             },
         };
         lines.push(format!(
@@ -349,5 +365,75 @@ fn body(routed: &Routed) -> Vec<Block> {
         Vec::new()
     } else {
         vec![Block::Lines(lines)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use opentide_compile::backtest::Clock;
+
+    use super::*;
+
+    fn cron(expression: &str, zone: &str) -> Schedule {
+        Schedule::Cron {
+            expression: expression.into(),
+            zone: zone.into(),
+            lookback: Duration::from_mins(15),
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        }
+    }
+
+    #[test]
+    fn a_cron_reads_as_its_expression_and_zone() {
+        assert_eq!(
+            schedule_text(&cron("*/15 * * * *", "UTC")),
+            "cron */15 * * * * (UTC), lookback 15m, delay 0m"
+        );
+    }
+
+    #[test]
+    fn a_recurrence_reads_as_its_rule_and_zone() {
+        let recurrence = Schedule::Recurrence {
+            rrule: "FREQ=DAILY;INTERVAL=1".into(),
+            zone: "Europe/Brussels".into(),
+            start: None,
+            lookback: Duration::from_hours(24),
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(
+            schedule_text(&recurrence),
+            "rrule FREQ=DAILY;INTERVAL=1 (Europe/Brussels), lookback 1d, delay 0m"
+        );
+    }
+
+    #[test]
+    fn an_interval_and_a_streaming_schedule_read_as_before() {
+        let interval = Schedule::interval(
+            Duration::from_hours(1),
+            Duration::from_hours(2),
+            Duration::from_mins(5),
+            Clock::Event,
+        );
+        assert_eq!(schedule_text(&interval), "every 1h, lookback 2h, delay 5m");
+        let streaming = Schedule::Streaming {
+            delay: Duration::from_mins(2),
+            clock: Clock::Event,
+        };
+        assert_eq!(schedule_text(&streaming), "streaming, delay 2m");
+    }
+
+    #[test]
+    fn a_control_character_in_an_expression_or_a_zone_never_starts_a_line() {
+        let forged = cron("0 * * * *\n[rule] injected\u{1b}[31m", "UTC\r\nX");
+        let text = schedule_text(&forged);
+        assert!(!text.contains(['\n', '\r', '\u{1b}']), "{text:?}");
+        assert_eq!(
+            text,
+            "cron 0 * * * *?[rule] injected?[31m (UTC??X), lookback 15m, delay 0m"
+        );
     }
 }
