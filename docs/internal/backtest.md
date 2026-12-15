@@ -988,7 +988,7 @@ exactly those stages. A text that does not parse, or has a command that writes (
 - **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
   timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
   `partial`; a failed or cancelled job is an error; fewer rows than the job's `resultCount`, or more than 500,000, are `truncated` (exactly 500,000 is complete). A `401` or `403` is a refused credential (`unreachable`). A cut creation of a job is never sent again. A row with no `_time` is read at a literal, the last second of the span, never `now()`.
-- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`).
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The role needs `rest_properties_get` and `dispatch_rest_to_indexers`: without the second, Splunk restricts `rest` to the local instance and adds a `WARN`, which reads as `partial`, so the retention is unknown for the run and nothing is clipped ([the role](../usage/concepts/alert-budgets.md#splunks-read-only-role)).
   `retention(cx, sources)` answers `SplunkBacktest::retention_for(sources)` ([#3709](https://github.com/opentidehq/opentide/issues/3709)).
   It narrows only when it knows every index the rule reads, and then answers the shortest `frozenTimePeriodInSecs`
   over exactly those, so a rule that reads only a long-retention index is not `clipped` by a short one. Only `index=`
