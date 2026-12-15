@@ -951,6 +951,16 @@ fn a_rule_whose_output_is_not_counted_is_skipped_and_sends_nothing() {
         ),
         &[("GRAYLOG_TOKEN", "graylog-secret-value")],
     );
+    // Its condition is one the replay cannot judge: skipped all the same.
+    assert_not_counted_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    alert: false\n    aggregation:\n      group_by: user\n      condition: avg(bytes) > 3\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+    );
     assert_not_counted_unasked(
         ("elastic", "soc", "elastic"),
         ELASTIC,

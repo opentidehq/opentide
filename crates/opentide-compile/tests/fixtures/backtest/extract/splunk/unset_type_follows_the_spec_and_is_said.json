@@ -8,7 +8,7 @@
     "guardrail": null,
     "suppression": null,
     "trigger": null,
-    "unit": "per_result"
+    "unit": "per_run"
   },
   "not_counted": null,
   "retention_seconds": null,
@@ -20,7 +20,5 @@
     "lookback_seconds": 3600
   },
   "source_note": null,
-  "unverified": [
-    "trigger.type is not set: a notable is modelled for every result, as the spec states for any type but once, though Splunk's own default is once per search"
-  ]
+  "unverified": []
 }

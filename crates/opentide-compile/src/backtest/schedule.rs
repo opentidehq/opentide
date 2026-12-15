@@ -381,6 +381,20 @@ impl Schedule {
         }
     }
 
+    /// What a cron or recurrence schedule runs at: its kind (`cron` or
+    /// `rrule`), the expression as the block states it, and the zone it is read
+    /// in. `None` for an interval and a streaming schedule, which have an
+    /// [`every`](Self::every) or no runs.
+    pub fn pattern(&self) -> Option<(&'static str, &str, &str)> {
+        match self {
+            Self::Cron {
+                expression, zone, ..
+            } => Some(("cron", expression, zone)),
+            Self::Recurrence { rrule, zone, .. } => Some(("rrule", rrule, zone)),
+            Self::Interval { .. } | Self::Streaming { .. } => None,
+        }
+    }
+
     /// How far back a run reads; zero for a streaming schedule.
     pub fn lookback(&self) -> Duration {
         match self {
@@ -480,6 +494,44 @@ pub fn duration_text(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cron_and_a_recurrence_name_their_pattern_and_zone_and_have_no_every() {
+        let cron = Schedule::Cron {
+            expression: "*/15 * * * *".into(),
+            zone: "UTC".into(),
+            lookback: Duration::from_mins(15),
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(cron.pattern(), Some(("cron", "*/15 * * * *", "UTC")));
+        assert_eq!(cron.every(), None);
+        let recurrence = Schedule::Recurrence {
+            rrule: "FREQ=DAILY".into(),
+            zone: "Europe/Brussels".into(),
+            start: None,
+            lookback: Duration::from_hours(24),
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(
+            recurrence.pattern(),
+            Some(("rrule", "FREQ=DAILY", "Europe/Brussels"))
+        );
+        assert_eq!(recurrence.every(), None);
+        let interval = Schedule::interval(
+            Duration::from_hours(1),
+            Duration::from_hours(1),
+            Duration::ZERO,
+            Clock::Event,
+        );
+        assert_eq!(interval.pattern(), None);
+        let streaming = Schedule::Streaming {
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(streaming.pattern(), None);
+    }
 
     /// A time on a zone's clock, as a `Recurrence` start is.
     fn civil(text: &str) -> jiff::civil::DateTime {
