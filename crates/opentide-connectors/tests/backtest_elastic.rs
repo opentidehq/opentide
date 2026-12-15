@@ -1617,8 +1617,100 @@ async fn the_limits_and_retention_are_elastics() {
     assert_eq!(limits.native_chunk, Some(Duration::from_hours(24)));
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, None);
+    // The retention is read from the data: an index that holds no event has none.
     let stand = Stand::new().await;
+    stand
+        .post_body("/logs-*/_search", json!({"hits": {"hits": []}}))
+        .await;
+    stand
+        .post_body("/winlogbeat-*/_search", json!({"hits": {"hits": []}}))
+        .await;
     assert_eq!(backtester.retention(stand.cx(), &[]).await.unwrap(), None);
+    assert!(backtester.retention_reads_sources());
+}
+
+// ---- where the data starts (retention) ----
+
+/// An answer whose one hit is `days` and 30 minutes old: rounded up to the hour,
+/// it is `days` and an hour.
+fn oldest(days: u64) -> Value {
+    let at = jiff::Timestamp::now() - Duration::from_secs(days * 86_400 + 30 * 60);
+    json!({"hits": {"hits": [{"_source": {"@timestamp": at.to_string()}}]}})
+}
+
+async fn data_age(stand: &Stand, sources: &[&str]) -> Result<Option<Duration>, ConnectorError> {
+    let sources: Vec<String> = sources.iter().map(|source| (*source).to_owned()).collect();
+    elastic::Elastic
+        .backtester()
+        .unwrap()
+        .retention(stand.cx(), &sources)
+        .await
+}
+
+#[tokio::test]
+async fn the_data_starts_where_the_youngest_patterns_oldest_event_is_rounded_up_to_the_hour() {
+    let stand = Stand::new().await;
+    stand.post_body("/old-*/_search", oldest(20)).await;
+    stand.post_body("/young-*/_search", oldest(5)).await;
+    let got = data_age(&stand, &["old-*", "young-*"]).await.unwrap();
+    // The rule's data starts where the last pattern's does, and the hour above.
+    assert_eq!(got, Some(Duration::from_hours(5 * 24 + 1)));
+    // One size-1 search sorted ascending on `@timestamp` for each pattern, and
+    // nothing else is asked.
+    let mut asked = stand.received().await;
+    asked.sort();
+    assert_eq!(
+        asked,
+        ["POST /old-*/_search", "POST /young-*/_search"].map(str::to_owned)
+    );
+    let body = stand.body_of("/old-*/_search").await;
+    assert_eq!(body["size"], 1);
+    assert_eq!(
+        body["sort"],
+        json!([{"@timestamp": {"order": "asc", "unmapped_type": "date"}}])
+    );
+    assert_eq!(body["_source"], json!(["@timestamp"]));
+}
+
+#[tokio::test]
+async fn a_pattern_with_no_event_does_not_move_the_start_and_a_rule_naming_none_reads_the_tenants_index()
+ {
+    let stand = Stand::new().await;
+    // The tenant's `index` list is `logs-*` and `winlogbeat-*`; one holds nothing.
+    stand.post_body("/logs-*/_search", oldest(9)).await;
+    stand
+        .post_body("/winlogbeat-*/_search", json!({"hits": {"hits": []}}))
+        .await;
+    let got = data_age(&stand, &[]).await.unwrap();
+    assert_eq!(got, Some(Duration::from_hours(9 * 24 + 1)));
+}
+
+#[tokio::test]
+async fn a_search_that_is_partial_or_refused_leaves_the_data_start_unknown() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            "/logs-*/_search",
+            json!({"timed_out": true, "hits": {"hits": []}}),
+        )
+        .await;
+    let error = data_age(&stand, &["logs-*"]).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Inconclusive { .. }),
+        "{error:?}"
+    );
+
+    let stand = Stand::new().await;
+    stand
+        .post(
+            LOGS_SEARCH
+                .replace("logs-*,winlogbeat-*", "logs-*")
+                .as_str(),
+            "preview_forbidden",
+        )
+        .await;
+    // Whatever class a refusal is, the start is unknown and nothing is guessed.
+    assert!(data_age(&stand, &["logs-*"]).await.is_err());
 }
 
 // ---- native: a preview's logs, all of them ----
@@ -2608,7 +2700,15 @@ fn replay_plan() -> opentide_connectors::backtest::plan::Plan {
 }
 
 async fn run_replay(stand: &Stand) -> Result<opentide_compile::backtest::Measurement, ExecError> {
-    use opentide_compile::backtest::{AlertModel, Extracted, Schedule, Window};
+    use opentide_compile::backtest::Window;
+    run_replay_over(stand, Window::ending_before(at("2026-12-04T01:00:00Z"), 14)).await
+}
+
+async fn run_replay_over(
+    stand: &Stand,
+    window: opentide_compile::backtest::Window,
+) -> Result<opentide_compile::backtest::Measurement, ExecError> {
+    use opentide_compile::backtest::{AlertModel, Extracted, Schedule};
     use opentide_connectors::backtest::cache::NoCache;
     use opentide_connectors::backtest::exec::{ExecInput, execute};
     let extracted = Extracted {
@@ -2625,7 +2725,6 @@ async fn run_replay(stand: &Stand) -> Result<opentide_compile::backtest::Measure
         scope: vec!["#data_view:dv-1".to_owned()],
         reads_tenant_default: false,
     };
-    let window = Window::ending_before(at("2026-12-04T01:00:00Z"), 14);
     let plan = replay_plan();
     let input = ExecInput {
         extracted: &extracted,
@@ -2635,6 +2734,39 @@ async fn run_replay(stand: &Stand) -> Result<opentide_compile::backtest::Measure
         samples: 0,
     };
     execute(&elastic::Elastic, stand.cx(), &plan, input).await
+}
+
+/// The window is clipped to where the data starts: the youngest of the patterns'
+/// oldest events, through the executor, with the note `clipped`.
+#[tokio::test]
+async fn a_window_longer_than_the_data_is_clipped_and_says_so() {
+    use opentide_compile::backtest::{Note, Window};
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    // The plan names no source of its own, so the tenant's `index` list is where
+    // the data is asked about: one pattern holds data from 20 days ago, the other
+    // from 3 days and 30 minutes ago.
+    stand.post_body("/logs-*/_search", oldest(20)).await;
+    stand.post_body("/winlogbeat-*/_search", oldest(3)).await;
+    let measured = run_replay_over(&stand, Window::ending_before(jiff::Timestamp::now(), 14))
+        .await
+        .unwrap();
+    assert!(
+        measured.notes.contains(&Note::Clipped),
+        "{:?}",
+        measured.notes
+    );
+    assert!(
+        measured.window.days() <= 4,
+        "the window is not clipped to the data: {:?}",
+        measured.window
+    );
+    assert!(
+        !measured.notes.contains(&Note::RetentionUnknown),
+        "{:?}",
+        measured.notes
+    );
 }
 
 /// A data-view rule that cannot be replayed is `unsupported` whatever the read
@@ -2673,10 +2805,17 @@ async fn a_data_view_without_runtime_fields_is_searched_over_its_title_through_t
     get_view(&stand, "data_view_ok").await;
     stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
     run_replay(&stand).await.unwrap();
+    // Beside the view and the replay's search, the executor asks where the
+    // tenant's data starts (`logs-*`, its default `index`; this stand does not
+    // answer it, so the retention stays unknown and the rule is measured all the
+    // same).
+    let mut asked = stand.received().await;
+    asked.sort();
     assert_eq!(
-        stand.received().await,
+        asked,
         [
             format!("GET {VIEW_GET}"),
+            "POST /logs-*/_search".to_owned(),
             "POST /sysmon-*,audit-*/_search".to_owned()
         ]
     );

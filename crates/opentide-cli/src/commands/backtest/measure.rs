@@ -771,14 +771,14 @@ async fn measure_rule(
     ) {
         return Ok(kept);
     }
-    let retention = retention_of(
-        shared,
-        backtester,
-        cx,
-        connection,
-        &retention_sources(&first.plan),
-    )
-    .await;
+    let mut sources = retention_sources(&first.plan);
+    // A plan with no request per source (a native one over a data view) names
+    // none, though the rule's block does: a platform that keeps its data per
+    // source is asked for those.
+    if sources.is_empty() && backtester.retention_reads_sources() {
+        sources.clone_from(&first.extracted.scope);
+    }
+    let retention = retention_of(shared, backtester, cx, connection, &sources).await;
     let planned = planning(retention)?;
     let budget = shared
         .deadline

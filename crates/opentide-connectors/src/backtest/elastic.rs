@@ -199,13 +199,20 @@ impl Backtester for Elastic {
     }
 
     /// Elasticsearch keeps data per index lifecycle policy, which this
-    /// credential is not asked to read: not known.
+    /// credential is not asked to read. What the rule's sources hold is: the
+    /// oldest `@timestamp` of each index pattern, which is where the data
+    /// starts, and so where the effective window does.
     fn retention<'a>(
         &'a self,
-        _cx: TenantContext<'a>,
-        _sources: &'a [String],
+        cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async { Ok(None) })
+        Box::pin(data_age(cx, sources))
+    }
+
+    /// The patterns are the rule's own, asked once for each set of them.
+    fn retention_reads_sources(&self) -> bool {
+        true
     }
 
     fn rows<'a>(
@@ -343,6 +350,88 @@ async fn resolve_scope(
         return Ok(Err(UnsupportedScope::DataViewUnreadable));
     }
     Ok(Ok(patterns))
+}
+
+// ---- where the data starts ----
+
+/// The hour the age of the data is rounded up to, so that two runs of one day
+/// agree on where the data starts.
+const AGE_STEP_SECS: u64 = 3600;
+
+/// How far back the data of `sources` starts: the oldest `@timestamp` of each
+/// index pattern (a size-1 search sorted ascending), the youngest of those
+/// starts winning, rounded up to the hour. A rule that names no source reads
+/// the tenant's `index` list; a data view is its index pattern. `None` when
+/// none of the patterns holds an event, or none can be named.
+///
+/// # Errors
+///
+/// A refused, cut or partial search: the retention is then unknown, and the
+/// rule is measured all the same.
+async fn data_age(
+    cx: TenantContext<'_>,
+    sources: &[String],
+) -> Result<Option<Duration>, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let named: Vec<String> = if sources.is_empty() {
+        cx.tenant.list("index").to_vec()
+    } else {
+        sources.to_vec()
+    };
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let Ok(patterns) = resolve_scope(cx, &named).await? else {
+        return Ok(None);
+    };
+    let client = client(cx)?;
+    let now = Timestamp::now();
+    let mut starts = Vec::new();
+    for pattern in &patterns {
+        // A pattern that matches nothing is not an error here: it holds no data.
+        let answer = search(
+            &client,
+            cx,
+            pattern,
+            "_search?ignore_unavailable=true&allow_no_indices=true",
+            json!({
+                "size": 1,
+                "track_total_hits": false,
+                "_source": ["@timestamp"],
+                "sort": [{"@timestamp": {"order": "asc", "unmapped_type": "date"}}],
+                "query": {"match_all": {}},
+            }),
+        )
+        .await?;
+        let value = read(&answer, tenant, "data start")?;
+        if request_partial(&value) {
+            return Err(ConnectorError::inconclusive(
+                PLATFORM,
+                tenant,
+                answer.status,
+                format!("Elastic answered the data start search on {tenant} in part"),
+                None,
+            ));
+        }
+        let hits = value
+            .pointer("/hits/hits")
+            .and_then(Value::as_array)
+            .ok_or_else(|| unreadable(tenant, "data start"))?;
+        if let Some(hit) = hits.first() {
+            let source = hit.get("_source").unwrap_or(&Value::Null);
+            let start = parse_time(field(source, "@timestamp"))
+                .ok_or_else(|| unreadable(tenant, "data start"))?;
+            starts.push(start);
+        }
+    }
+    // The data of the rule starts where the youngest pattern's does.
+    let Some(start) = starts.into_iter().max() else {
+        return Ok(None);
+    };
+    let age = u64::try_from(now.duration_since(start).as_secs()).unwrap_or(0);
+    Ok(Some(Duration::from_secs(
+        age.div_ceil(AGE_STEP_SECS).saturating_mul(AGE_STEP_SECS),
+    )))
 }
 
 // ---- chunks ----
