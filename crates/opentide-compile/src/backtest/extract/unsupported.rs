@@ -596,6 +596,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_index_list_names_risk_at_a_word_boundary() {
+        for (text, expected) in [
+            ("index in(risk)", true),
+            ("| where index in(main, risk)", true),
+            ("(index in(\"risk\"))", true),
+            ("x.index in(risk)", false),
+            ("x-index in(risk)", false),
+            ("x_index in(risk)", false),
+            ("xindex in(risk)", false),
+            ("| where index in(main, other)", false),
+        ] {
+            assert_eq!(index_in_list(text), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn a_glob_matches_at_each_edge() {
         for (pattern, text, expected) in [
             ("*", "risk", true),
