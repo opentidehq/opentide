@@ -935,9 +935,10 @@ fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tal
         for counted in &answer.counted {
             let day = counted.day.as_second().div_euclid(86_400) - first_day;
             if let Some(slot) = usize::try_from(day).ok().and_then(|day| daily.get_mut(day)) {
-                let add = u32::try_from(counted.alerts).unwrap_or(u32::MAX);
-                *slot = slot.saturating_add(add);
-                alerts += u64::from(add);
+                // a day holds a `u32`: the total is what the days kept
+                let kept = slot.saturating_add(u32::try_from(counted.alerts).unwrap_or(u32::MAX));
+                alerts += u64::from(kept - *slot);
+                *slot = kept;
             }
         }
     }

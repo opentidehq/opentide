@@ -283,7 +283,11 @@ async fn the_alerts_are_counted_by_preview_id_within_the_calls_runs_per_utc_day(
 }
 
 /// The whole request, held as a file: a change to the search is a change to a
-/// golden that a person reads.
+/// golden that a person reads. It pins two choices that only the request shows:
+/// `shard_size` (the busiest run's count is exact on one shard, and on several
+/// while a call has fewer alert-raising runs than it), and `missing: "(none)"`
+/// (an alert with no execution id shares one bucket, so a false `truncated` at
+/// the cap is the worst it does: a lower bound said, never a cap hidden).
 #[tokio::test]
 async fn the_alerts_search_is_the_request_the_golden_holds() {
     let stand = Stand::new().await;
@@ -600,13 +604,74 @@ fn counted_answer(count: u64, busiest: u64) -> Value {
         "hits": {"hits": []},
         "aggregations": {
             "days": {"buckets": [{
-                "key": 1_764_547_200_000_i64,
+                "key": 1_796_083_200_000_i64,
                 "doc_count": count,
                 "counted": {"doc_count": count},
             }]},
             "busiest_run": {"buckets": [{"key": "run-1", "doc_count": busiest}]},
         },
     })
+}
+
+/// A search that did not count everything is not a count: a timeout, a failed
+/// shard and a skipped or failed remote cluster are each `Inconclusive`, never
+/// a complete count and never a count of 0 (the replay reads them the same way).
+#[tokio::test]
+async fn a_partial_search_of_the_alerts_is_inconclusive_never_a_complete_count() {
+    for (name, partial) in [
+        ("timed_out", json!({"timed_out": true})),
+        (
+            "failed shard",
+            json!({"_shards": {"total": 3, "failed": 1}}),
+        ),
+        (
+            "skipped cluster",
+            json!({"_clusters": {"total": 2, "skipped": 1, "failed": 0}}),
+        ),
+        (
+            "failed cluster",
+            json!({"_clusters": {"total": 2, "skipped": 0, "failed": 1}}),
+        ),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .post_body(
+                PREVIEW,
+                json!({"previewId": "p", "logs": [], "isAborted": false}),
+            )
+            .await;
+        let mut answer = counted_answer(5, 5);
+        answer
+            .as_object_mut()
+            .unwrap()
+            .extend(partial.as_object().unwrap().clone());
+        stand.post_body(ALERTS, answer).await;
+        let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+        let ConnectorError::Inconclusive { status, .. } = &error else {
+            panic!("{name}: {error:?}");
+        };
+        assert_eq!(*status, 200, "{name}");
+        assert_eq!(
+            error.to_string(),
+            "Elastic's search of the preview alerts on elastic-soc timed out or lost a shard, \
+             so its count is not known",
+            "{name}"
+        );
+    }
+    // and a search that says it counted everything is counted
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            PREVIEW,
+            json!({"previewId": "p", "logs": [], "isAborted": false}),
+        )
+        .await;
+    let mut answer = counted_answer(5, 5);
+    answer["timed_out"] = json!(false);
+    answer["_shards"] = json!({"total": 3, "failed": 0});
+    stand.post_body(ALERTS, answer).await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(total(&got), 5);
 }
 
 #[tokio::test]

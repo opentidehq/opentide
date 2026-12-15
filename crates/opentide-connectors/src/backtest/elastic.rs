@@ -751,6 +751,20 @@ async fn read_alerts(
         });
     }
     let value = read(&answer, tenant, "preview alerts")?;
+    // A search that timed out or lost a shard or a remote cluster counted part
+    // of the alerts: not a count at all, and `NativeAlerts` has no `partial`.
+    if request_partial(&value) {
+        return Err(ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            answer.status,
+            format!(
+                "Elastic's search of the preview alerts on {tenant} timed out or lost a shard, \
+                 so its count is not known"
+            ),
+            None,
+        ));
+    }
     count(&value, per_run_cap, tenant)
 }
 
@@ -777,8 +791,9 @@ fn alerts_search(id: &str, span: &TimeWindow) -> Value {
             "busiest_run": {"terms": {
                 "field": "kibana.alert.rule.execution.uuid",
                 "size": 1,
-                // every shard reports its busiest runs, not only its first: a
-                // call holds a few hundred runs at most, so the total is exact
+                // every shard reports its 1,000 busiest runs, not only its
+                // first: the busiest run's count is exact on one shard, and on
+                // several while a call has fewer alert-raising runs than that
                 "shard_size": 1000,
                 "missing": NO_EXECUTION,
             }},

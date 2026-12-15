@@ -207,9 +207,16 @@ with a `filter` sub-aggregation (`must_not exists kibana.alert.building_block_ty
 count. A count has no document cap, so a noisy rule (more than the 1,000 documents a search reads) is counted complete.
 `truncated` is only for a run at the rule's per-run cap and Kibana's maximum-alert warning. The cap check needs the busiest run's
 alerts, building blocks included (Kibana's `max_signals` counts them): a `terms` aggregation of **one bucket** on
-`kibana.alert.rule.execution.uuid` gives it without a document or a bucket per run (`shard_size` 1,000, more than a call's runs,
-so the count is exact; an alert with no execution id falls in one bucket, `(none)`, a false `truncated` at the cap and never a
-missed one). `NativeAlerts.counted` carries the days (`DayCount { day, alerts }`) beside `alerts`, and `exec::native` adds
+`kibana.alert.rule.execution.uuid` gives it without a document or a bucket per run. `shard_size` is 1,000: each shard reports its
+1,000 busiest runs, so the busiest run's count is **exact on one shard, and on several while a call has fewer alert-raising runs
+than that** (a call's runs are sized from how long the first took, so a fast rule can hold more than a few hundred; beyond 1,000
+alert-raising runs on a multi-shard index the count can undercount, boundedly). An alert with no execution id falls in one
+`(none)` bucket: that can only say `truncated` when no run is at the cap (a lower bound said, never a cap hidden), and Kibana
+writes the id on every preview alert, so it only arises on a malformed answer. A search that timed out or lost a shard or a
+remote cluster counted part of the alerts: it is `Inconclusive` (`request_partial`, as the replay reads it), never a complete count.
+No `_id` deduplication is needed: the preview is one write alias, an `_id` is unique within a backing index, and Kibana's own
+bulk-create conflict drops a repeated one; a per-run duplicate under a **different** `_id` (an ES|QL query that does not keep
+`_id`) still counts, as the spec says ("Elastic dedupes by document"). `NativeAlerts.counted` carries the days (`DayCount { day, alerts }`) beside `alerts`, and `exec::native` adds
 each to the window's day: a day with 0 is a quiet day, a day outside the window is not read. A preview's `logs[].warnings`
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.

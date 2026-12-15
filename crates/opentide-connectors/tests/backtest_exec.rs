@@ -504,6 +504,54 @@ fn a_native_plan_adds_the_vendors_daily_counts_to_the_days_of_the_window() {
     assert_eq!(measured.lower_bound, []);
 }
 
+/// Elastic answers one `DayCount` per call, and a day spans several calls (the
+/// first takes six runs, and chunks cut at midnights): the counts of one day
+/// add up, within an answer and across the chunks' answers.
+#[test]
+fn a_native_plan_adds_the_counts_of_one_day_across_answers_and_chunks() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-22T00:00:00Z"),
+                alerts: 3,
+            },
+            DayCount {
+                day: ts("2026-11-22T00:00:00Z"),
+                alerts: 4,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted-sum");
+    let measured = run_all(&fake, &rig, &two_native_chunks(), None, &NoCache).unwrap();
+    // two chunks, each answering 3 and 4 for the day
+    assert_eq!(measured.daily.as_slice()[2], 14);
+    assert_eq!(measured.alerts, 14);
+}
+
+/// A count past what a day's `u32` holds saturates, and adds to the total only
+/// what the day kept.
+#[test]
+fn a_native_days_count_saturates_at_what_a_day_can_hold() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: u64::from(u32::MAX) + 10,
+            },
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: 5,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted-saturate");
+    let measured = run_all(&fake, &rig, &native_plan(1), None, &NoCache).unwrap();
+    assert_eq!(measured.daily.as_slice()[0], u32::MAX);
+    assert_eq!(measured.alerts, u64::from(u32::MAX));
+}
+
 #[test]
 fn a_native_plan_carries_aborted_truncated_and_state_resets() {
     let fake = native_fake(|n| NativeAlerts {
