@@ -153,3 +153,105 @@ pub(super) fn candidates(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backtest::alert_model::Suppression;
+    use crate::backtest::schedule::Run;
+    use crate::backtest::window::Window;
+    use std::time::Duration;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_name_sits_where_the_columns_have_it() {
+        let columns = names(&["host", "user", "process"]);
+        assert_eq!(positions(&columns, &names(&["host"])), [Some(0)]);
+        assert_eq!(positions(&columns, &names(&["user"])), [Some(1)]);
+        assert_eq!(positions(&columns, &names(&["process"])), [Some(2)]);
+    }
+
+    #[test]
+    fn positions_follow_the_order_of_the_names_not_the_columns() {
+        let columns = names(&["host", "user", "process"]);
+        assert_eq!(
+            positions(&columns, &names(&["process", "host", "user"])),
+            [Some(2), Some(0), Some(1)]
+        );
+        assert_eq!(
+            positions(&columns, &names(&["user", "user"])),
+            [Some(1), Some(1)]
+        );
+    }
+
+    #[test]
+    fn a_name_the_columns_lack_is_a_missing_field_and_the_others_keep_their_place() {
+        let columns = names(&["host", "user"]);
+        assert_eq!(
+            positions(&columns, &names(&["user", "nope", "host"])),
+            [Some(1), None, Some(0)]
+        );
+        assert_eq!(positions(&[], &names(&["host"])), [None]);
+    }
+
+    #[test]
+    fn no_names_have_no_positions() {
+        assert_eq!(
+            positions(&names(&["host"]), &[]),
+            Vec::<Option<usize>>::new()
+        );
+        assert_eq!(positions(&[], &[]), Vec::<Option<usize>>::new());
+    }
+
+    #[test]
+    fn values_read_the_columns_at_their_positions_and_a_missing_one_is_empty() {
+        let row = Observation::new("2026-12-01T10:00:00Z".parse().unwrap())
+            .with_group(["h1", "alice", ""]);
+        assert_eq!(
+            values(&row, &[Some(1), Some(0), None, Some(2), Some(7)]),
+            ["alice", "h1", "", "", ""]
+        );
+        assert_eq!(values(&row, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_alert_is_named_by_its_group_column_not_the_first_column() {
+        // Columns are the suppression's `host`, then the grouping's `user`:
+        // the alert's key is the user (position 1), and the suppression's
+        // group is the host (position 0).
+        let model = AlertModel {
+            group_by: vec!["user".into()],
+            suppression: Some(Suppression {
+                duration: Duration::from_hours(1),
+                group_by: vec!["host".into()],
+            }),
+            ..AlertModel::new(Unit::PerResult)
+        };
+        assert_eq!(model.columns(), ["host", "user"]);
+        let at = |text: &str| -> jiff::Timestamp { text.parse().unwrap() };
+        let rows = [
+            Observation::new(at("2026-12-01T09:55:00Z")).with_group(["h1", "alice"]),
+            Observation::new(at("2026-12-01T09:56:00Z")).with_group(["h2", "bob"]),
+            Observation::new(at("2026-12-01T09:57:00Z")).with_group(["h1", "carol"]),
+        ];
+        let window = Window::new(at("2026-12-01T00:00:00Z"), at("2026-12-02T00:00:00Z")).unwrap();
+        let run = Run::at(
+            at("2026-12-01T10:00:00Z"),
+            Duration::from_mins(10),
+            Duration::ZERO,
+        );
+        let simulated =
+            crate::backtest::simulate::simulate(&model, &[run], &rows, &window).unwrap();
+        let keys: Vec<_> = simulated
+            .alerts
+            .iter()
+            .map(|alert| alert.key.clone())
+            .collect();
+        // h1's second row (carol) is suppressed behind alice's; bob's host
+        // differs.
+        assert_eq!(keys, [vec!["alice".to_owned()], vec!["bob".to_owned()]]);
+    }
+}
