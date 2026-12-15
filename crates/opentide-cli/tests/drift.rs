@@ -493,6 +493,16 @@ fn a_failure_of_the_tenant_ends_its_reads_and_one_of_the_rule_does_not() {
             reasons.iter().all(|reason| *reason == reasons[0]),
             "{reasons:?}"
         );
+        // Each is addressed by the id deployment state records, the one that
+        // failed and the ones left unread alike.
+        let ids: Vec<&str> = report.outcome.data["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| *at(row, "state") == Json::str("not_reached"))
+            .map(|row| at(row, "remote_id").as_str().unwrap_or("<null>"))
+            .collect();
+        assert_eq!(ids, ["abc-123-eu", "abc-456-eu", "abc-456-us"], "{class:?}");
     }
     // A refusal of the read does not stop the tenant: every rule is read.
     for error in [

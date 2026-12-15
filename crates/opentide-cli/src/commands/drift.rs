@@ -994,7 +994,8 @@ fn audit_tenant(
         if let Some(reason) = &halted {
             findings.push(Finding {
                 expected: (*rule).clone(),
-                remote_id: None,
+                // What deployment state records, as for a rule that was read.
+                remote_id: Some(id),
                 state: "not_reached",
                 differences: Vec::new(),
                 info: Vec::new(),
