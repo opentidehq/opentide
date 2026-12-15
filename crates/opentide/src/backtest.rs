@@ -596,7 +596,9 @@ pub(crate) fn graded(
 fn exec_error(error: opentide_connectors::backtest::exec::ExecError, platform: &str) -> Error {
     use opentide_connectors::backtest::exec::ExecError;
     match error {
-        ExecError::Connector(error) | ExecError::Rejected(error) => Error::from(error),
+        ExecError::Connector(error) | ExecError::Rejected(error) | ExecError::NoReplay(error) => {
+            Error::from(error)
+        }
         ExecError::Cancelled => Error::from(opentide_connectors::ConnectorError::Cancelled),
         // A rule the platform cannot replay (a data view it cannot read): the
         // same `operation_unsupported` a rule type with no backtest is, in the

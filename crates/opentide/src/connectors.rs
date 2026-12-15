@@ -997,6 +997,15 @@ impl From<ConnectorError> for Error {
                 detail,
                 ..
             } => ("authentication_failed", platform, tenant, detail),
+            ConnectorError::Forbidden {
+                platform,
+                tenant,
+                detail,
+                ..
+            } => ("authentication_failed", platform, tenant, detail),
+            ConnectorError::Unsupported {
+                platform, tenant, ..
+            } => ("operation_unsupported", platform, tenant, None),
             ConnectorError::QueryTimedOut {
                 platform,
                 tenant,

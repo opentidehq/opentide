@@ -4108,3 +4108,123 @@ fn a_rule_reading_only_a_long_retention_source_is_not_clipped_by_a_short_one() {
     // no source it can name: the tenant's own (the shortest), as before
     assert_eq!(notes_of_a_run_reading(&[]), [Note::Clipped]);
 }
+
+// ---- a native plan the tenant forbids (spec 1.9) ------------------------
+
+/// A native plan whose replay is `fallback`, the plan the rule has without the
+/// platform's own engine.
+fn native_with_replay(fallback: Option<Plan>) -> Plan {
+    let mut native = native_plan(1);
+    native.fallback = fallback.map(Box::new);
+    native
+}
+
+fn forbidding(fake: &mut Fake) {
+    fake.native = Box::new(|_, _| {
+        Err(ConnectorError::forbidden(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the rule preview on prod (HTTP 403)",
+        ))
+    });
+}
+
+#[test]
+fn a_preview_the_tenant_forbids_is_replayed_where_the_rule_has_a_replay() {
+    let mut fake = fake_of(THREE_DAYS);
+    forbidding(&mut fake);
+    let rig = Rig::new("forbidden-replay");
+    let measured = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    // The replay's own answer, labelled as the replay it is.
+    assert_eq!(measured.plan, Some(PlanKind::Folded));
+    assert_eq!(measured.fidelity, Some(Fidelity::Replayed));
+    assert_eq!(measured.alerts, 3);
+    let (rows, _, _, native) = fake.calls();
+    assert_eq!((rows, native), (1, 1), "the preview was tried once first");
+}
+
+#[test]
+fn a_preview_the_tenant_forbids_for_a_rule_with_no_replay_is_unsupported_with_the_reason() {
+    let mut fake = fake_of(THREE_DAYS);
+    forbidding(&mut fake);
+    fake.rows = Box::new(|_, _| {
+        Err(ConnectorError::unsupported(
+            "elastic",
+            "prod",
+            "Kibana KQL runs only inside Kibana: only a rule preview measures it (elastic 'prod')",
+        ))
+    });
+    let rig = Rig::new("forbidden-no-replay");
+    let error = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap_err();
+    assert!(matches!(error, ExecError::NoReplay(_)), "{error:?}");
+    assert_eq!(error.reason(), "no_replay");
+    let words = error.to_string();
+    assert!(
+        words.contains("refused the platform's own replay for this credential"),
+        "{words}"
+    );
+    assert!(
+        words.contains("Kibana KQL runs only inside Kibana"),
+        "{words}"
+    );
+}
+
+#[test]
+fn a_credential_the_tenant_does_not_accept_is_not_replayed() {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.native = Box::new(|_, _| {
+        Err(ConnectorError::authentication(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the rule preview on prod (HTTP 401)",
+        ))
+    });
+    // `rows` and `source` are never asked: the fake panics on them.
+    let rig = Rig::new("unauthorized-no-replay");
+    let error = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ExecError::Connector(ConnectorError::Authentication { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+}
+
+#[test]
+fn a_forbidden_preview_of_a_rule_the_planner_could_not_replay_stays_forbidden() {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    forbidding(&mut fake);
+    let rig = Rig::new("forbidden-no-fallback");
+    let error = run_all(&fake, &rig, &native_with_replay(None), None, &NoCache).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ExecError::Connector(ConnectorError::Forbidden { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+}

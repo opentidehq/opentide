@@ -118,8 +118,10 @@ fn planning_error(error: NotModelled) -> PlanRuleError {
 /// Whether the platform's own engine may replay the rule with the credential a
 /// backtest connection holds (`held`, what
 /// [`backtest_connection`](crate::backtest_connection) returns): Elastic's
-/// preview writes, so a read-only credential falls back to a replay; Datadog's
-/// historical job also needs `native_jobs`; Google SecOps' test rule writes
+/// preview is tried with whichever credential that is, and a tenant that
+/// refuses it for privilege (`403`) is replayed instead, where the rule has a
+/// replay (`specs/backtest.md` 1.9); Datadog's historical job creates an
+/// object, so it also needs `native_jobs`; Google SecOps' test rule writes
 /// nothing; every other platform has no native plan.
 pub fn native_allowed(platform: &str, held: &crate::tenant::Backtest) -> bool {
     use crate::tenant::{Native, NativeWrite};
@@ -602,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_only_credential_never_plans_onto_a_write() {
+    fn only_a_datadog_job_is_withheld_from_a_read_only_credential() {
         use crate::credentials::CredentialSource;
         use crate::tenant::Backtest;
         let setup = Backtest::SETUP;
@@ -615,7 +617,9 @@ mod tests {
             native_jobs: true,
         };
         assert!(native_allowed("elastic", &setup));
-        assert!(!native_allowed("elastic", &read_only));
+        // Spec 1.9: the preview is tried with a `[tenants.backtest]` credential,
+        // and replayed when the tenant refuses it for privilege.
+        assert!(native_allowed("elastic", &read_only));
         assert!(!native_allowed("datadog", &setup), "native_jobs is off");
         assert!(native_allowed("datadog", &jobs));
         assert!(
