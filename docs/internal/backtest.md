@@ -625,9 +625,27 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
   warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is
   sent after it. Of several failures the one of the earliest request in the plan is reported.
-- **`quota_exhausted`** is the backstop: an `Inconclusive` 429 that outlasted the retries halts the sends and keeps
-  what finished. The spec also requires an implementation to meter Defender's query time per tenant *before*
-  Defender blocks the tenant's hunting; that proactive meter is not here (#3708).
+- **`quota_exhausted`** has two sources. The backstop: an `Inconclusive` 429 that outlasted the retries halts the
+  sends and keeps what finished. And the Defender meter (`microsoft_defender::Meter`, #3708, which the spec's
+  "Safety and cost" requires), proactive: a process-wide account, per tenant, of the query time spent (the response's
+  `Stats.ExecutionTime`, else the time the request took), checked before each Defender request, so a run stops
+  before Defender blocks the tenant's own hunting. **The vendor's limits** (the advanced hunting API's quotas, per
+  tenant): 10 minutes of running time every hour and 4 hours a day
+  ([Microsoft Defender XDR advanced hunting API](https://learn.microsoft.com/en-us/defender-xdr/api-advanced-hunting),
+  [API terms](https://learn.microsoft.com/en-us/legal/microsoft-365/api-terms)); the Defender for Endpoint page says
+  3 hours a day
+  ([run-advanced-query-api](https://learn.microsoft.com/en-us/defender-endpoint/api/run-advanced-query-api)), and the
+  lower is taken (`DAILY_QUERY_TIME`, 3 h; `HOURLY_QUERY_TIME`, 10 min). Graph's `runHuntingQuery` names the quota
+  (call count and execution time, a 429 when it is reached) but gives no figure, so these are taken to hold for it
+  (still **unverified** for Graph, RFC 0023 question 13). The backtest takes half of each (`HEADROOM`, a constant, not
+  a setting: the spec adds none): `HOURLY_QUERY_BUDGET` 5 min an hour and `QUERY_TIME_BUDGET` 90 min a day. Both
+  windows roll (`HOURLY_WINDOW`, `METER_WINDOW`); "rolling" is our reading of Microsoft's "every hour" and "a day",
+  not a vendor statement (the vendor does not say how it counts). A request is not sent while either budget is spent
+  (`Inconclusive` 429, which the executor reports `quota_exhausted`); other tenants have their own account. **Neither
+  limit is a guarantee**: a query's cost is known only after it ran, so the queries in flight when a budget is
+  crossed (up to the slots' worth, `CONCURRENCY`) finish and overspend it, and the tenant's own hunting is not in the
+  account at all. The 429 Defender itself answers is what covers that case: the backstop above stays, and a run that
+  meets it is `quota_exhausted` too.
 - **Folded replay.** The queries with `run: None` are the folded ones, those with `run: Some` beside them in a
   folded plan are the self-check's. The self-check compares, for three runs, the simulator on the run's own rows
   with the simulator on the folded rows inside the run's span. It is skipped when a folded query was lost, or the

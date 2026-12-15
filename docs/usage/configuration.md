@@ -553,6 +553,8 @@ The editor (`opentide lsp start`) reports what `opentide validate` reports; the 
 
 ## Backtest budget
 
+For what a budget is, how overrides and exceptions combine, and how to adopt the gate, read [Alert budgets and backtesting](./concepts/alert-budgets.md); this section is the reference.
+
 `backtest.toml` is the SOC's alert budget: how many alerts a day a rule may raise, over which window, and which rules and tenants get their own limits. `opentide validate` checks the file; the `opentide backtest` command that measures a changed rule against it is not released yet, so a budget you write now is checked, not yet enforced. The bundled default measures and reports, and fails nothing. Turning the gate on is one key:
 
 ```toml
