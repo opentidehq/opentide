@@ -68,6 +68,13 @@ impl Zone {
             .map_err(|_| UNKNOWN)
     }
 
+    /// The instant `t` seconds since the epoch, held to the years `jiff`
+    /// represents: one beyond them is read at the nearest end.
+    fn instant_at(t: i64) -> Timestamp {
+        Timestamp::from_second(t.clamp(Timestamp::MIN.as_second(), Timestamp::MAX.as_second()))
+            .unwrap_or(Timestamp::MIN)
+    }
+
     /// The seconds the zone is ahead of UTC at the instant `t` (seconds since
     /// the epoch). An instant beyond the years `jiff` represents (1 to 9999) is
     /// read at the nearest end: no schedule lists runs there, and the offset of
@@ -75,14 +82,7 @@ impl Zone {
     pub(super) fn offset(&self, t: i64) -> i64 {
         match &self.tz {
             None => 0,
-            Some(tz) => {
-                let t = Timestamp::from_second(t).unwrap_or(if t < 0 {
-                    Timestamp::MIN
-                } else {
-                    Timestamp::MAX
-                });
-                i64::from(tz.to_offset(t).seconds())
-            }
+            Some(tz) => i64::from(tz.to_offset(Self::instant_at(t)).seconds()),
         }
     }
 
@@ -105,11 +105,7 @@ impl Zone {
         let Some(tz) = &self.tz else {
             return Vec::new();
         };
-        let start = Timestamp::from_second(from).unwrap_or(if from < 0 {
-            Timestamp::MIN
-        } else {
-            Timestamp::MAX
-        });
+        let start = Self::instant_at(from);
         let mut changes = Vec::new();
         for transition in tz.following(start) {
             let at = transition.timestamp().as_second();
@@ -131,7 +127,7 @@ impl Zone {
         // a gap's shifted times are within a day after its transition
         self.changes(from.saturating_sub(DAY), to)
             .into_iter()
-            .filter(|(_, jump)| *jump > 0)
+            .filter(|(_, jump)| jump.is_positive())
             .collect()
     }
 
@@ -184,5 +180,72 @@ impl Zone {
             .into_iter()
             .map(|offset| local - i64::from(offset.seconds()))
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Europe/Paris, 2027: the clock goes from 02:00 CET to 03:00 CEST on March
+    // 28 (a gap of an hour) and back from 03:00 CEST to 02:00 CET on October 31
+    // (a fold). The local times are seconds since 1970-01-01T00:00 on the
+    // clock, worked out from the calendar, not read back from the code.
+    const SPRING_LOCAL: i64 = 1_806_199_200; // 2027-03-28T02:00
+    const AUTUMN_LOCAL: i64 = 1_824_951_600; // 2027-10-31T03:00
+    const YEAR_2027: i64 = 1_798_761_600; // 2027-01-01T00:00Z
+    const YEAR_2028: i64 = 1_830_297_600; // 2028-01-01T00:00Z
+
+    #[test]
+    fn the_changes_of_a_year_are_the_gap_and_the_fold_in_order() {
+        let paris = Zone::get("Europe/Paris").unwrap();
+        assert_eq!(
+            paris.changes(YEAR_2027, YEAR_2028),
+            [(SPRING_LOCAL, 3_600), (AUTUMN_LOCAL, -3_600)]
+        );
+        // only the forward jump is a gap
+        assert_eq!(paris.gaps(YEAR_2027, YEAR_2028), [(SPRING_LOCAL, 3_600)]);
+        // a zone with no database has none
+        let utc = Zone::get("UTC").unwrap();
+        assert!(utc.changes(YEAR_2027, YEAR_2028).is_empty());
+        assert!(utc.gaps(YEAR_2027, YEAR_2028).is_empty());
+    }
+
+    #[test]
+    fn the_changes_are_strictly_after_from_and_before_to() {
+        let paris = Zone::get("Europe/Paris").unwrap();
+        // the transition instants: 2027-03-28T01:00:00Z and 2027-10-31T01:00:00Z
+        let (spring, autumn) = (1_806_195_600, 1_824_944_400);
+        assert_eq!(paris.changes(spring - 1, spring + 1).len(), 1);
+        assert!(paris.changes(spring, spring + 1).is_empty());
+        assert_eq!(paris.changes(spring - 1, spring + 1)[0].0, SPRING_LOCAL);
+        assert!(paris.changes(spring - 1, spring).is_empty());
+        assert_eq!(paris.changes(autumn - 1, autumn + 1)[0].0, AUTUMN_LOCAL);
+    }
+
+    #[test]
+    fn an_instant_beyond_the_years_jiff_holds_has_the_offset_of_the_nearest_end() {
+        // New York's clock before its first rule was local mean time, and after
+        // the last year of the database it is standard time in winter
+        let york = Zone::get("America/New_York").unwrap();
+        assert_eq!(york.offset(i64::MIN), -17_762);
+        assert_eq!(york.offset(-400_000_000_000), -17_762);
+        assert_eq!(york.offset(i64::MAX), -18_000);
+        assert_eq!(york.offset(400_000_000_000), -18_000);
+        assert_eq!(york.local(-400_000_000_000), -400_000_000_000 - 17_762);
+        assert_eq!(Zone::get("UTC").unwrap().offset(i64::MIN), 0);
+    }
+
+    #[test]
+    fn a_from_before_the_years_jiff_holds_reads_from_the_earliest() {
+        // New York's first rule change is in 1883: a `from` far before the
+        // database's range lists the same changes as one before 1883, and a `from`
+        // after the last year it holds lists none of the earlier ones.
+        let york = Zone::get("America/New_York").unwrap();
+        let known = york.changes(-4_000_000_000, 0);
+        assert!(known.len() > 30, "{}", known.len());
+        assert_eq!(york.changes(i64::MIN, 0), known);
+        assert_eq!(york.changes(-400_000_000_000, 0), known);
+        assert!(york.changes(i64::MAX, i64::MAX).is_empty());
     }
 }
