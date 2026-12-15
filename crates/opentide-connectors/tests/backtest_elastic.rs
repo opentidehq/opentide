@@ -1058,7 +1058,10 @@ async fn lucene_rows_are_read_with_their_group_id_and_time() {
     assert_eq!(got.observations, [first, second]);
     assert!(!got.truncated && !got.partial);
     let body = stand.body_of(LOGS_SEARCH).await;
-    assert_eq!(body["size"], MAX_ROWS + 1);
+    // Elasticsearch refuses a `size` past `max_result_window` (10,000) with a
+    // `400`, which a live cluster answered every Lucene replay with.
+    assert_eq!(body["size"], MAX_ROWS);
+    assert_eq!(body["track_total_hits"], MAX_ROWS + 1);
     assert_eq!(
         body["query"]["bool"]["filter"],
         json!([
@@ -1078,23 +1081,28 @@ async fn lucene_rows_are_read_with_their_group_id_and_time() {
 
 #[tokio::test]
 async fn rows_at_the_limit_are_not_truncated_and_one_past_it_are() {
-    for (count, truncated, kept) in [
+    // A search holds at most `MAX_ROWS` hits; its total, counted to one more,
+    // says whether there were more.
+    for (total, truncated, kept) in [
         (MAX_ROWS - 1, false, MAX_ROWS - 1),
         (MAX_ROWS, false, MAX_ROWS),
         (MAX_ROWS + 1, true, MAX_ROWS),
     ] {
         let stand = Stand::new().await;
-        let hits: Vec<Value> = (0..count)
+        let hits: Vec<Value> = (0..total.min(MAX_ROWS))
             .map(|i| json!({"_id": format!("d{i}"), "_source": {"@timestamp": "2026-12-01T10:00:00Z"}}))
             .collect();
         stand
-            .post_body(LOGS_SEARCH, json!({"hits": {"hits": hits}}))
+            .post_body(
+                LOGS_SEARCH,
+                json!({"hits": {"total": {"value": total, "relation": "eq"}, "hits": hits}}),
+            )
             .await;
         let got = rows(&stand, &rows_request(LanguageId::Lucene, "a:b", &[]))
             .await
             .unwrap();
-        assert_eq!(got.truncated, truncated, "{count}");
-        assert_eq!(got.observations.len() as u64, kept, "{count}");
+        assert_eq!(got.truncated, truncated, "{total}");
+        assert_eq!(got.observations.len() as u64, kept, "{total}");
     }
 }
 
@@ -2557,6 +2565,7 @@ fn replay_plan() -> opentide_connectors::backtest::plan::Plan {
         runs: 0,
         effective,
         retention_needed: Duration::ZERO,
+        retention: None,
         chunks: Vec::new(),
         sample: None,
         self_check: Vec::new(),

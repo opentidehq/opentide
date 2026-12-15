@@ -681,9 +681,7 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   bounded by the rule of three. `daily_mean` and `daily_peak` are checked on the upper bounds. `would_deactivate` of a
   sampled phase also holds when a verified one-day guardrail is under the peak's upper bound. `schedule.runs` is the
   population, not the sample.
-- **The effective window** starts at the first run whose whole read span is in the data (`now` less the
-  shorter of the block's and the tenant's retention): for a sampled phase, the first run of the population, which is
-  `data_from + lookback + delay`.
+- **The effective window** comes from the plan, in every arm (`Plan.effective`, and `Plan.retention`, the retention the plan was made with). The planner starts it at the **first run whose whole read span is in the data** (that run's time, `now` less the shorter of the block's and the tenant's retention, plus the lead, taken to the next run), so its first day is partial and `daily_mean` is over the days of `daily`; a native or streaming plan, which has no runs, starts it at where the data begins plus the lead. A plan made with the retention is executed over its own window and its own runs, never clipped again by the executor's later clock; a plan made without (the SDK's `execute`, which asks the tenant itself) is clipped by the executor from the same rule. A cached measurement carries its window, so `CACHE_SCHEMA` is 2.
 - **The cache key** is `CacheKey::of` over: the plan (every request, the kind, phases, fallback, notes), the
   schedule and retention, the row cap, a schema number and the build's version, the platform and tenant, the alert
   model and the window. A result cut short (`timed_out`, `quota_exhausted`, `partial`, `aborted`) is not cached;
@@ -790,7 +788,7 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
 
 | Field | Holds | Used by |
 |---|---|---|
-| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps, cron zone and unset `trigger.type`; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
+| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps and cron zone; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
 | `not_counted: Option<String>` | Why the rule's alerts are reported beside the budget, not counted | Elastic `building_block` |
 | `append_search: Option<String>` | SPL the planner appends to the replayed search | Splunk `trigger.condition = custom` |
 
@@ -810,6 +808,7 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
   UTC. A time modifier with no fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
   `rises by` are `Unsupported::Kind`.
   A `Real Time` search (or an `rt` earliest time) has no runs, so its unit is per event whatever `trigger.type` says: the simulator walks a streaming rule only per event, and a per-run or per-result unit counted no alert at all. `trigger.throttling` is applied to it; a trigger condition is not (it counts results in a rolling window), and `unverified` says so.
+  An unset `trigger.type` is one notable per run that returns a result, like `once` (specs/backtest.md 1.10): a deploy sets no `alert.digest_mode`, so Splunk's default of 1 applies; the plan no longer lists it as unverified. Any other type is one per result.
 - **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
   `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
   without `METADATA _id`. `machine_learning` is `Unsupported` (04c's `extract/unsupported.rs` says so before this

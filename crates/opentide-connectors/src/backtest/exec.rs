@@ -685,6 +685,7 @@ pub(crate) async fn run(
         model: &input.extracted.model,
         window: input.window,
         data_from,
+        planned: plan.retention.map(|_| plan.effective),
         lead,
         simulator,
         samples: input.samples,
@@ -752,7 +753,9 @@ pub(crate) async fn run(
     }
 
     measured.samples_asked = input.samples;
-    measured.grouped = !input.extracted.model.columns().is_empty();
+    // Grouped is what names an alert: the unit's own columns. A suppression's or
+    // a deduplication's columns decide which alerts are raised, and name none.
+    measured.grouped = !input.extracted.model.group_by.is_empty();
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
     measured.notes = tally.notes.iter().copied().collect();
@@ -808,7 +811,7 @@ fn settled(measured: &Measurement) -> bool {
 
 /// The version of what a cached measurement means: raise it when the executor
 /// or the simulator changes what a key stands for.
-const CACHE_SCHEMA: u32 = 1;
+const CACHE_SCHEMA: u32 = 2;
 
 /// The key of the measurement of `plan`: everything that changes the answer,
 /// not only the text sent: every request (spans, columns, bins, language, the
@@ -876,6 +879,11 @@ struct Env<'a> {
     window: &'a Window,
     /// Where the tenant's data begins, where known.
     data_from: Option<Timestamp>,
+    /// The plan's window, when the plan was made with the tenant's retention:
+    /// it starts at the first run that has its data (or where the data begins,
+    /// for a plan with no runs) and holds only the runs of it, so every arm
+    /// measures over it and nothing is clipped again by this clock.
+    planned: Option<Window>,
     /// How far before a run's time its read span begins (lookback and delay).
     lead: Duration,
     simulator: &'a Simulator<'a>,
@@ -962,7 +970,9 @@ fn merge(sets: &[&RowSet]) -> Vec<Observation> {
 /// A native plan: the vendor's alerts of every chunk, each kept to the window
 /// the chunk was asked for, bucketed by UTC day.
 fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tally) -> Measurement {
-    let effective = effective_start(env.window, env.data_from);
+    let effective = env
+        .planned
+        .unwrap_or_else(|| effective_start(env.window, env.data_from));
     let mut daily = vec![0u32; effective.days() as usize];
     let first_day = effective.from.as_second().div_euclid(86_400);
     let mut alerts = 0u64;
@@ -1155,23 +1165,32 @@ fn phase_candidate(
     let runs: Vec<Run> = held
         .iter()
         .copied()
-        .filter(|run| env.data_from.is_none_or(|from| run.read_from >= from))
+        .filter(|run| {
+            env.planned.is_some() || env.data_from.is_none_or(|from| run.read_from >= from)
+        })
         .collect();
     // Runs that were sampled stand for those that were not.
     // Only a plan that replays some of the runs extrapolates; a folded plan
     // simulates every run, whatever it sent one by one.
     let sampled = !folded && phase.population as usize > phase.runs.len();
-    let effective = if sampled {
+    let effective = if let Some(planned) = env.planned {
+        // The plan knew the retention: its window is the one, from its first
+        // run, in every arm (never this clock's, which a later `now` moves).
+        planned
+    } else if sampled {
         // The first run of the population with all its data, not the
         // first one sampled.
         let first = env
             .data_from
             .and_then(|from| from.checked_add(env.lead).ok());
-        first.map_or(*env.window, |first| env.window.effective(first))
+        first.map_or(plan.effective, |first| plan.effective.effective(first))
     } else {
         match runs.first() {
-            // Every run has its data: the whole window.
-            Some(_) if runs.len() == held.len() => *env.window,
+            // Every run it was given has its data: the window the plan
+            // covers, which is the requested one unless the planner knew the
+            // retention and clipped it (`plan.effective`, the runs it holds
+            // being those of it).
+            Some(_) if runs.len() == held.len() => plan.effective,
             // The first runs read before the data begins: it starts at
             // the first run that has all of its own.
             Some(first) => env.window.effective(first.t),

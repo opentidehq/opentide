@@ -1004,9 +1004,12 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
             .ok_or_else(|| unreadable(tenant, "EQL replay"))?;
         return observations(hits, request, limit, tenant, request_partial(&value));
     }
+    // `size` may not pass Elasticsearch's `max_result_window` (10,000, `limit`
+    // itself): one more row to tell a full answer from a cut one is a `400`
+    // for every replay. The total, counted up to `limit + 1`, tells it.
     let body = json!({
-        "size": limit + 1,
-        "track_total_hits": false,
+        "size": limit,
+        "track_total_hits": limit + 1,
         "_source": source,
         "query": {"bool": {"filter": [
             span_filter(&request.span),
@@ -1020,7 +1023,10 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
         .pointer("/hits/hits")
         .and_then(Value::as_array)
         .ok_or_else(|| unreadable(tenant, "Lucene replay"))?;
-    observations(hits, request, limit, tenant, request_partial(&value))
+    let mut rows = observations(hits, request, limit, tenant, request_partial(&value))?;
+    let total = value.pointer("/hits/total/value").and_then(Value::as_u64);
+    rows.truncated |= total.is_some_and(|total| total > u64::try_from(limit).unwrap_or(u64::MAX));
+    Ok(rows)
 }
 
 /// Whether a search answered with part of its shards or timed out.

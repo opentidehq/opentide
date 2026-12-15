@@ -13,12 +13,14 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::QueryShape;
 use opentide_compile::Json;
+use opentide_compile::backtest::gate::{GateContext, grade};
 use opentide_compile::backtest::{
     AlertModel, Clock, Extracted, Fidelity, Measurement, NotModelled, Note, PlanKind, Run, Runs,
     Schedule, Unit, Window,
 };
+use opentide_compile::backtest::{ResolvedBudget, Status};
 use opentide_connectors::backtest::cache::NoCache;
-use opentide_connectors::backtest::exec::{ExecInput, execute};
+use opentide_connectors::backtest::exec::{ExecInput, execute, execute_known};
 use opentide_connectors::backtest::plan::{LabeledText, Plan, PlanInput, plan_with_runs};
 use opentide_connectors::backtest::{Bin, Bins, Limits, Rows, SourceEvents};
 use opentide_core::LanguageId;
@@ -240,4 +242,105 @@ fn a_sampled_rule_is_extrapolated_with_an_interval_and_is_estimated() {
     // A sample of 48 of 336 hourly runs misses most of the three rows: the
     // point estimate is a multiple of the days' runs, not the exact 3.
     assert_eq!(measured.daily.len(), 14);
+}
+
+/// The folded row-wise plan of the hourly rule when the tenant keeps `kept`
+/// before the planner's `now` (2026-12-04T01:00:00Z): the planner's own window.
+fn planned_kept(kept: Duration, fake: &Fake) -> (Plan, Extracted) {
+    let extracted = extracted();
+    let window = window();
+    let queries = [LabeledText {
+        label: None,
+        text: "T | where X".into(),
+    }];
+    let input = PlanInput {
+        extracted: &extracted,
+        queries: &queries,
+        language: LanguageId::Kql,
+        shape: QueryShape::RowWise,
+        compiled: &Json::Null,
+        rule_uuid: "6f1c2a3e-0000-4000-8000-000000000001",
+        window: &window,
+        now: ts("2026-12-04T01:00:00Z"),
+        limits: fake.limits,
+        max_queries_per_rule: 200,
+        phases: 1,
+        retention: Some(kept),
+        native_allowed: false,
+    };
+    (plan_with_runs(&input, &runs).unwrap(), extracted)
+}
+
+/// `plan` executed as the command does, with `kept` as the retention it read,
+/// on a clock that is long after the planner's `now`.
+fn measure_known(plan: &Plan, extracted: &Extracted, fake: &Fake, kept: Duration) -> Measurement {
+    let window = window();
+    let rig = Rig::new("plan-exec-known");
+    let input = ExecInput {
+        extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+        samples: 0,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_known(fake, rig.cx(), plan, input, Some(kept)))
+        .unwrap()
+}
+
+#[test]
+fn a_clipped_plan_is_measured_over_its_first_runs_day_and_the_mean_counts_the_partial_day() {
+    // The tenant keeps 13 days and 1 hour: the data begins 2026-11-21T00:00,
+    // the first hourly run with its whole read span is at 01:00. The window is
+    // from that run, its first day partial: 13 calendar days, 12 whole ones.
+    let fake = fake();
+    let kept = Duration::from_hours(13 * 24 + 1);
+    let (plan, extracted) = planned_kept(kept, &fake);
+    assert_eq!(plan.effective.from, ts("2026-11-21T01:00:00Z"));
+    // The executor's clock is a year later than the planner's `now`: it would
+    // drop every planned run if it clipped them itself, and the plan is the one.
+    let measured = measure_known(&plan, &extracted, &fake, kept);
+    assert_eq!(measured.window, plan.effective);
+    assert_eq!(measured.window.days(), 13);
+    assert_eq!(measured.window.whole_days(), 12);
+    assert_eq!(measured.daily.len(), 13);
+    assert_eq!(measured.alerts, 3);
+    assert!(
+        (measured.daily_mean() - 3.0 / 13.0).abs() < 1e-9,
+        "the mean is over the 13 days of `daily`, not the 12 whole ones: {}",
+        measured.daily_mean()
+    );
+    assert!(measured.notes.contains(&Note::Clipped));
+}
+
+#[test]
+fn exactly_three_whole_days_is_within_and_just_under_is_incomplete_at_the_gate() {
+    let fake = fake();
+    let grade_of = |kept: Duration| {
+        let (plan, extracted) = planned_kept(kept, &fake);
+        let measured = measure_known(&plan, &extracted, &fake, kept);
+        assert_eq!(measured.window, plan.effective);
+        let status = grade(
+            &measured,
+            &ResolvedBudget::bundled(),
+            None,
+            &GateContext::default(),
+        )
+        .status;
+        (measured.window.whole_days(), status)
+    };
+    // The first run is 2026-12-01T00:00:00Z, three days before the window's end.
+    assert_eq!(
+        grade_of(Duration::from_hours(3 * 24 + 2)),
+        (3, Status::Within)
+    );
+    // One second less: the first hourly run is at 01:00, 2 days and 23 hours.
+    assert_eq!(
+        grade_of(Duration::from_hours(3 * 24 + 2) - Duration::from_secs(1)),
+        (2, Status::Incomplete)
+    );
 }

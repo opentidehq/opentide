@@ -141,6 +141,7 @@ pub const FIXTURES: &[&str] = &[
     "drift-unbound",
     "drift-inflight",
     "backtest-plan",
+    "backtest-plan-datadog",
     "backtest-plan-push",
     "backtest-plan-bad-config",
     "backtest-retired-tenants",
@@ -239,6 +240,10 @@ pub fn fixture(name: &str, ws: &Path) {
         "drift-inflight" => copy_tree(&repo().join("tests/golden/fixtures/drift-inflight"), ws),
         // #3647: `backtest`'s workspace, and as a push and with a bad file.
         "backtest-plan" => copy_tree(&repo().join("tests/golden/fixtures/backtest-plan"), ws),
+        "backtest-plan-datadog" => copy_tree(
+            &repo().join("tests/golden/fixtures/backtest-plan-datadog"),
+            ws,
+        ),
         "backtest-plan-bad-config" => {
             copy_tree(&repo().join("tests/golden/fixtures/backtest-plan"), ws);
             apply_edits(name, ws);
