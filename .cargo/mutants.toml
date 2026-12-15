@@ -74,6 +74,12 @@ exclude_globs = [
 # `_ => RowWise`. Deleting an arm changes nothing today, and the pinning tests
 # (`a_toscalar_a_materialize_and_a_subquery_are_aggregating_whatever_they_hold`,
 # `a_control_command_beside_a_query_does_not_parse`) hold the behaviour, not the arms.
+#
+# `read_layer`'s `clean` test (`found.severity == Severity::Error` to `!=`): the mutant folds a
+# layer that holds an error into the result instead of leaving it out, but `read_layers` returns
+# no `config` once any finding is an error, so the folded value is never seen. Node checks emit
+# only errors (the one warning, an expired exception, comes from `date_issues`, outside the
+# function). The filter stays as defence in depth for a future warning from `node_issues`.
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
@@ -81,5 +87,6 @@ exclude_re = [
     "opentide-analysis/src/tide/yara\\.rs:137:\\d+: replace > with >= in chomped$",
     "google_secops\\.rs:\\d+:\\d+: replace match guard n\\.eq_ignore_ascii_case\\(\"x-goog-user-project\"\\) with true in GoogleSecops::send_once$",
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::CONTROL_COMMAND in shape_of$",
+    "opentide-schema/src/configuration/backtest\\.rs:\\d+:\\d+: replace == with != in read_layer$",
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::SUBQUERY \\| K::TOSCALAR_EXPR \\| K::MATERIALIZE_EXPRESSION in shape_of$",
 ]
