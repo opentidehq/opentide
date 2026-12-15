@@ -1676,3 +1676,27 @@ fn a_file_that_cannot_be_put_back_stays_in_the_row_and_the_reason_names_no_path(
     let first = std::fs::read_to_string(ws.path().join(DISABLED_FILE)).unwrap();
     assert!(first.contains("evt.name:One"), "{first}");
 }
+
+/// `drift fix` refuses a `--tenant` no platform in scope configures, as
+/// `drift` does: it would otherwise fix nothing and exit 0.
+#[test]
+fn a_tenant_no_platform_in_scope_configures_is_a_usage_error() {
+    let ws = workspace();
+    for to in [to_tenant(), to_repository()] {
+        let (platform, sent) = Scripted::new();
+        let args = Args {
+            compare: DriftArgs {
+                tenants: vec!["usa".to_owned()],
+                ..DriftArgs::default()
+            },
+            ..args(to)
+        };
+        let report = fix(ws.path(), &args, &registry(platform), &NoPolicy);
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        let failure = report.outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "usage_invalid_value");
+        assert_eq!(failure.argument.as_deref(), Some("--tenant"));
+        assert_eq!(failure.suggestion.as_deref(), Some("us"));
+        assert!(sent.lock().unwrap().is_empty(), "nothing was sent");
+    }
+}

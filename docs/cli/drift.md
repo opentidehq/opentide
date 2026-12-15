@@ -24,7 +24,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 | Option | Purpose |
 |--------|---------|
 | `--platform` | Only this platform. Repeatable: several platforms are compared together, and one given twice counts once. Omitted: every enabled platform |
-| `--tenant` | Only this tenant. Repeatable |
+| `--tenant` | Only this tenant. Repeatable. A name no platform in scope configures is a usage error (`usage_invalid_value`, exit `2`) that names the configured tenants and the closest one, not a run that compares nothing |
 | `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE` unless `setup ci --drift-strategy` says otherwise, so a staging tenant holding a pull request's preview is not read as drift by default |
 | `--kind` | Only this object kind. Repeatable. `rule`, and Sysdig's `sysdig_falco_definition`, `sysdig_policy_membership` and `sysdig_policy_name`, are registered; any other value is a usage error (exit `2`) that lists the registered ones |
 | `--format` | `text` (the default), `markdown` or `json`. `markdown` and `json` print the report as the whole of stdout, or write it to `--output` |
@@ -106,7 +106,7 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 | `0` | `skipped` | | Nothing could be compared: every expectation is `unsupported` |
 | `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` (and `failure` `null`, as for every exit `0`), when every object was compared |
 | `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
-| `2` | `failed` | `usage_*` | A usage error, such as `--format html` or `--kind macro` |
+| `2` | `failed` | `usage_*` | A usage error, such as `--format html`, `--kind macro` or `--tenant` naming no configured tenant |
 | `2` | `failed` | `drift_policy_invalid` | `.opentide/configurations/drift.toml` does not read, or two of its rules overlap |
 | `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails, `output_not_written` |
 
