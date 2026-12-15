@@ -644,6 +644,11 @@ pub(crate) async fn measure(
     let operation = connection.cancel_ref().child_token();
     let _stops_with_the_call = operation.clone().drop_guard();
     if let Some(cancel) = cancel {
+        // Already cancelled: stopped before anything is sent, not after a race
+        // with the task that carries the cancel over.
+        if cancel.is_cancelled() {
+            operation.cancel();
+        }
         let (from, to) = (cancel.0.clone(), operation.clone());
         tokio::spawn(async move {
             tokio::select! {

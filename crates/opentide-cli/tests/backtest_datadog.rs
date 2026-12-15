@@ -29,8 +29,7 @@ const RULE: &str = "name: Impossible logins\nmetadata:\n  uuid: 00000000-0000-40
     schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\
     description: Impossible logins.\nresponse:\n  alert_severity: High\nconfigurations:\n  datadog:\n    \
     schema: platform::datadog::1.0\n    status: PRODUCTION\n    queries:\n      - query: \
-    source:cloudtrail @evt.name:ConsoleLogin\n    cases:\n      - condition: a > 5\n        \
-    notify: [soc]\n";
+    source:cloudtrail @evt.name:ConsoleLogin\n    cases:\n      - condition: a > 5\n";
 
 fn fixture(name: &str) -> serde_json::Value {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -234,7 +233,15 @@ fn ctrl_c_cancels_and_deletes_the_job_before_the_command_answers() {
                 .set_delay(Duration::from_secs(8)),
         )
         .await;
-        mount(&server, "PATCH", CANCEL, ResponseTemplate::new(204)).await;
+        // The cancel takes a moment, so the delete comes after the press by
+        // longer than a run that was dropped would stay.
+        mount(
+            &server,
+            "PATCH",
+            CANCEL,
+            ResponseTemplate::new(204).set_delay(Duration::from_millis(500)),
+        )
+        .await;
         mount(&server, "DELETE", JOB, ResponseTemplate::new(204)).await;
     });
     let (ws, env) = workspace(&server.uri(), true);
@@ -242,7 +249,7 @@ fn ctrl_c_cancels_and_deletes_the_job_before_the_command_answers() {
     let server = std::sync::Arc::new(server);
     let pressed = std::sync::Arc::new(AtomicBool::new(false));
     let handle = runtime.handle().clone();
-    let presser = {
+    let key_press = {
         let (pressed, server) = (
             std::sync::Arc::clone(&pressed),
             std::sync::Arc::clone(&server),
@@ -256,7 +263,7 @@ fn ctrl_c_cancels_and_deletes_the_job_before_the_command_answers() {
         })
     };
     let report = run_in(ws.path(), &env, &|| pressed.load(Ordering::SeqCst));
-    presser.join().unwrap();
+    key_press.join().unwrap();
     // The run reports the interruption, and by then the tenant had been sent
     // the cancel and the delete.
     assert!(report.outcome.failure.is_some(), "{:?}", report.outcome);

@@ -119,14 +119,15 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// One line per Datadog historical job that may remain on a tenant: the job's
 /// name, for a person to delete it (backtest 1.4). Empty for none.
 pub fn jobs_may_remain_text(pending: &[String]) -> String {
-    pending
-        .iter()
-        .map(|name| {
-            format!(
-                "warning: a Datadog historical job may remain on the tenant and runs on until it is deleted: {name}\n"
-            )
-        })
-        .collect()
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for name in pending {
+        let _ignored = writeln!(
+            text,
+            "warning: a Datadog historical job may remain on the tenant and runs on until it is deleted: {name}"
+        );
+    }
+    text
 }
 
 /// What the first Ctrl-C tells a person while a backtest cleans up its Datadog

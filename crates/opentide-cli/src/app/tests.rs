@@ -2324,14 +2324,16 @@ fn a_run_with_a_job_to_clean_up_outlives_the_grace_up_to_the_settle_bound() {
     use opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT;
     // Nothing pending: the grace ends it.
     assert!(!interrupt_grace_over(
-        INTERRUPT_GRACE - Duration::from_millis(1),
+        INTERRUPT_GRACE
+            .checked_sub(Duration::from_millis(1))
+            .unwrap(),
         false
     ));
     assert!(interrupt_grace_over(INTERRUPT_GRACE, false));
     // A job pending: the settle bound, never longer.
     assert!(!interrupt_grace_over(INTERRUPT_GRACE, true));
     assert!(!interrupt_grace_over(
-        SETTLE_WAIT - Duration::from_millis(1),
+        SETTLE_WAIT.checked_sub(Duration::from_millis(1)).unwrap(),
         true
     ));
     assert!(interrupt_grace_over(SETTLE_WAIT, true));

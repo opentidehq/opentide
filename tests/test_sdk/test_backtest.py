@@ -894,7 +894,7 @@ def test_a_datadog_tenant_with_native_jobs_runs_its_job_and_a_failed_one_names_i
 # ---------------------------------------------------------------------------
 # An aborted backtest cleans up before the cancellation lands (#3783)
 
-DATADOG_RULE = (
+ABORT_RULE = (
     "name: Impossible logins\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n"
     "  schema: rule::1.1\nconfigurations:\n  datadog:\n    schema: platform::datadog::1.0\n"
     "    status: PRODUCTION\n    queries:\n      - query: 'source:okta'\n"
@@ -902,7 +902,7 @@ DATADOG_RULE = (
     "      - condition: 'a > 5'\n        status: high\n"
 )
 
-DATADOG_COMPILED = json.dumps(
+ABORT_COMPILED = json.dumps(
     {
         "name": "Impossible logins",
         "type": "log_detection",
@@ -988,9 +988,7 @@ def datadog_jobs() -> Iterator[str]:
         server.server_close()
 
 
-def test_cancelling_a_backtest_cancels_and_deletes_the_datadog_job_before_the_cancellation_lands() -> (
-    None
-):
+def test_cancelling_a_backtest_deletes_the_datadog_job_before_the_cancellation_lands() -> None:
     with datadog_jobs() as url:
         tenant = TenantConfig(
             "datadog",
@@ -1008,7 +1006,7 @@ def test_cancelling_a_backtest_cancels_and_deletes_the_datadog_job_before_the_ca
 
         async def go() -> list[str]:
             task = asyncio.ensure_future(
-                connection.backtest(DATADOG_RULE, window="3d", now=NOW, compiled=DATADOG_COMPILED)
+                connection.backtest(ABORT_RULE, window="3d", now=NOW, compiled=ABORT_COMPILED)
             )
             loop = asyncio.get_running_loop()
             assert await loop.run_in_executor(None, DatadogJobs.polled.wait, 20)

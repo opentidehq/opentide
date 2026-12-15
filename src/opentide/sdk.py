@@ -226,7 +226,7 @@ async def _until_cleaned_up(
         except OpentideError as error:
             if error.job_may_remain:
                 raise error from None
-        except BaseException:  # noqa: BLE001, S110 -- the cancellation is what propagates
+        except BaseException:  # the cancellation is what propagates
             pass
         raise
 
@@ -877,7 +877,9 @@ class Connection:
         from opentide.backtest import day_text, parse_result, rule_source, window_days
 
         yaml, path = rule_source(rule)
-        cancel = _sdk.BacktestCancel()
+        from opentide._native.sdk import BacktestCancel
+
+        cancel = BacktestCancel()
         data = await _until_cleaned_up(
             cancel,
             self._inner.backtest,
@@ -893,7 +895,6 @@ class Connection:
             compiled=compiled,
             now=now,
             path=path,
-            cancel=cancel,
         )
         return parse_result(data)
 
