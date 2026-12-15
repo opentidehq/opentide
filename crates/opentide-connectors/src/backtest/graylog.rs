@@ -458,6 +458,19 @@ fn bucket_unit(width: SignedDuration, start: Timestamp) -> Option<String> {
     })
 }
 
+/// The most buckets one request may ask for: Graylog's grouping limit, with
+/// room to spare.
+const MAX_BUCKETS: i64 = 9_000;
+
+/// The length of the chunk one bucketed request covers: a day, or fewer whole
+/// bins when a day of them would hold more than [`MAX_BUCKETS`], so that a
+/// chunk starts on the bin's grid and its answer is never cut by a limit.
+fn bucket_chunk(width: SignedDuration) -> SignedDuration {
+    const DAY: i64 = 86_400;
+    let bins = (DAY / width.as_secs().max(1)).clamp(1, MAX_BUCKETS);
+    SignedDuration::from_secs(bins.saturating_mul(width.as_secs()))
+}
+
 /// `to` of an absolute range that includes it: `end` less a millisecond.
 fn last_instant(window: TimeWindow) -> Option<Timestamp> {
     window
@@ -856,135 +869,165 @@ impl GraylogBacktest {
             .filter(|width| width.as_secs() > 0)
             .ok_or_else(|| unsupported(&tenant, "a bin must be at least a second"))?;
         let streams = stream_ids(cx, &request.scope)?;
-        if request.columns.is_empty()
-            && let Some(timeunit) = bucket_unit(width, request.span.start)
-        {
-            return self
-                .read_buckets(cx, request, &streams, width, &timeunit)
-                .await;
-        }
-        let mut out = Bins::default();
-        let mut sent = 0_usize;
-        let mut start = request.span.start;
-        while start < request.span.end {
-            let end = start
-                .checked_add(width)
-                .map_or(request.span.end, |end| end.min(request.span.end));
-            if sent >= self.caps.max_bins {
-                out.truncated = true;
-                break;
-            }
-            let window = TimeWindow { start, end };
-            start = end;
-            let Some(last) = last_instant(window) else {
-                continue;
-            };
-            sent += 1;
-            let counted = self
-                .aggregate(
-                    cx,
-                    &request.text,
-                    &streams,
-                    &request.columns,
-                    (window, last),
-                    None,
-                )
-                .await?;
-            let Some(counted) = counted else {
-                if sent == 1 {
-                    return Err(timed_out(&tenant, "aggregation"));
-                }
-                out.truncated = true;
-                break;
-            };
-            out.partial |= counted.partial;
-            out.truncated |= counted.truncated;
-            out.bins
-                .extend(counted.rows.into_iter().map(|(group, count)| Bin {
-                    start: window.start,
-                    count,
-                    group,
-                }));
-            // The answer holds at most `max_rows` bins, as a rows answer does.
-            if out.bins.len() > self.caps.max_rows {
-                out.bins.truncate(self.caps.max_rows);
-                out.truncated = true;
-                break;
-            }
-        }
-        Ok(out)
-    }
-
-    /// A count per bin with one request per day of the span: the `timestamp`
-    /// grouped in buckets of the bin's width, which Graylog keys on multiples
-    /// of the width from the epoch, the run times of an interval schedule.
-    async fn read_buckets(
-        &self,
-        cx: TenantContext<'_>,
-        request: &BinsRequest,
-        streams: &[String],
-        width: SignedDuration,
-        timeunit: &str,
-    ) -> Result<Bins, ConnectorError> {
-        let tenant = cx.tenant.label.tenant.clone();
-        let chunk = SignedDuration::try_from(MAX_SPAN).unwrap_or(SignedDuration::from_hours(24));
-        let mut out = Bins::default();
-        let mut sent = 0_usize;
+        let mut run = BinRun {
+            request,
+            streams: &streams,
+            width,
+            sent: 0,
+            out: Bins::default(),
+        };
+        let unit = if request.columns.is_empty() {
+            bucket_unit(width, request.span.start)
+        } else {
+            None
+        };
+        let Some(unit) = unit else {
+            self.per_bin(cx, &mut run, request.span).await?;
+            return Ok(run.out);
+        };
+        // One request a chunk of the span: its `timestamp` in buckets of the
+        // bin's width.
+        let chunk = bucket_chunk(width);
         let mut start = request.span.start;
         while start < request.span.end {
             let end = start
                 .checked_add(chunk)
                 .map_or(request.span.end, |end| end.min(request.span.end));
-            if sent >= self.caps.max_bins {
-                out.truncated = true;
-                break;
-            }
             let window = TimeWindow { start, end };
             start = end;
-            let Some(last) = last_instant(window) else {
-                continue;
-            };
-            sent += 1;
-            let counted = self
-                .aggregate(
-                    cx,
-                    &request.text,
-                    streams,
-                    &request.columns,
-                    (window, last),
-                    Some(timeunit),
-                )
-                .await?;
-            let Some(counted) = counted else {
-                if sent == 1 {
-                    return Err(timed_out(&tenant, "aggregation"));
-                }
-                out.truncated = true;
-                break;
-            };
-            out.partial |= counted.partial;
-            for (bucket, count) in counted.buckets {
-                // A bucket outside the window, or not on the bin's grid, is
-                // not one this query asked for.
-                let on_grid = bucket
-                    .as_second()
-                    .checked_rem(width.as_secs())
-                    .is_some_and(|rest| rest == 0);
-                if count > 0 && on_grid && window.start <= bucket && bucket < window.end {
-                    out.bins.push(Bin {
-                        start: bucket,
-                        count,
-                        group: Vec::new(),
-                    });
-                }
-            }
-            if out.bins.len() > self.caps.max_rows {
-                out.bins.truncate(self.caps.max_rows);
-                out.truncated = true;
+            if matches!(
+                self.bucketed(cx, &mut run, window, &unit).await?,
+                Flow::Stop
+            ) {
                 break;
             }
         }
-        Ok(out)
+        Ok(run.out)
+    }
+
+    /// The bins of `window` from one request counting its `timestamp` in
+    /// buckets of `unit`. A bucket that holds messages but is not on the bin's
+    /// grid or not in the window (Graylog keyed it on another clock) is never
+    /// dropped: the window is read a request per bin instead.
+    async fn bucketed(
+        &self,
+        cx: TenantContext<'_>,
+        run: &mut BinRun<'_>,
+        window: TimeWindow,
+        unit: &str,
+    ) -> Result<Flow, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let Some(last) = last_instant(window) else {
+            return Ok(Flow::Go);
+        };
+        if run.sent >= self.caps.max_bins {
+            run.out.truncated = true;
+            return Ok(Flow::Stop);
+        }
+        run.sent += 1;
+        let counted = self
+            .aggregate(
+                cx,
+                &run.request.text,
+                run.streams,
+                &run.request.columns,
+                (window, last),
+                Some(unit),
+            )
+            .await?;
+        let Some(counted) = counted else {
+            if run.sent == 1 {
+                return Err(timed_out(&tenant, "aggregation"));
+            }
+            run.out.truncated = true;
+            return Ok(Flow::Stop);
+        };
+        let seconds = run.width.as_secs();
+        let on_grid = |at: Timestamp| at.as_second().checked_rem(seconds) == Some(0);
+        let misplaced = counted.rows.iter().any(|(at, _, count)| {
+            *count > 0 && at.is_none_or(|at| !on_grid(at) || at < window.start || at >= window.end)
+        });
+        if misplaced {
+            return self.per_bin(cx, run, window).await;
+        }
+        run.out.partial |= counted.partial;
+        run.out
+            .bins
+            .extend(counted.rows.into_iter().filter_map(|(at, group, count)| {
+                at.filter(|_| count > 0).map(|start| Bin {
+                    start,
+                    count,
+                    group,
+                })
+            }));
+        Ok(self.within_rows(&mut run.out))
+    }
+
+    /// The bins of `window` a request each.
+    async fn per_bin(
+        &self,
+        cx: TenantContext<'_>,
+        run: &mut BinRun<'_>,
+        window: TimeWindow,
+    ) -> Result<Flow, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let mut start = window.start;
+        while start < window.end {
+            let end = start
+                .checked_add(run.width)
+                .map_or(window.end, |end| end.min(window.end));
+            if run.sent >= self.caps.max_bins {
+                run.out.truncated = true;
+                return Ok(Flow::Stop);
+            }
+            let bin = TimeWindow { start, end };
+            start = end;
+            let Some(last) = last_instant(bin) else {
+                continue;
+            };
+            run.sent += 1;
+            let counted = self
+                .aggregate(
+                    cx,
+                    &run.request.text,
+                    run.streams,
+                    &run.request.columns,
+                    (bin, last),
+                    None,
+                )
+                .await?;
+            let Some(counted) = counted else {
+                if run.sent == 1 {
+                    return Err(timed_out(&tenant, "aggregation"));
+                }
+                run.out.truncated = true;
+                return Ok(Flow::Stop);
+            };
+            run.out.partial |= counted.partial;
+            run.out.truncated |= counted.truncated;
+            run.out
+                .bins
+                .extend(counted.rows.into_iter().map(|(_, group, count)| Bin {
+                    start: bin.start,
+                    count,
+                    group,
+                }));
+            if matches!(self.within_rows(&mut run.out), Flow::Stop) {
+                return Ok(Flow::Stop);
+            }
+        }
+        Ok(Flow::Go)
+    }
+
+    /// The answer holds at most `max_rows` bins, as a rows answer does.
+    fn within_rows(&self, out: &mut Bins) -> Flow {
+        if out.bins.len() > self.caps.max_rows {
+            out.bins.truncate(self.caps.max_rows);
+            out.truncated = true;
+            Flow::Stop
+        } else {
+            Flow::Go
+        }
     }
 
     async fn read_source(
@@ -1024,7 +1067,7 @@ impl GraylogBacktest {
             return Err(timed_out(&tenant, "source count"));
         };
         Ok(SourceEvents {
-            events: counted.rows.iter().map(|(_, count)| count).sum(),
+            events: counted.rows.iter().map(|(_, _, count)| count).sum(),
             partial: counted.partial || counted.truncated,
         })
     }
@@ -1089,10 +1132,8 @@ impl GraylogBacktest {
         }
         let raw = datarows(&body).ok_or_else(|| unreadable(&tenant, "aggregation"))?;
         if bucket.is_some() && columns.is_empty() {
-            let buckets = bucket_counts(&tenant, &entries, &raw, count_at)?;
             return Ok(Some(Counted {
-                rows: Vec::new(),
-                buckets,
+                rows: bucket_counts(&tenant, &entries, &raw, count_at)?,
                 partial,
                 truncated: false,
             }));
@@ -1107,7 +1148,7 @@ impl GraylogBacktest {
                 .iter()
                 .map(|index| row.get(*index).and_then(cell).unwrap_or_default())
                 .collect();
-            rows.push((group, count));
+            rows.push((None, group, count));
         }
         // A grouping holds `group_limit` buckets: as many rows as that may be
         // a cut one.
@@ -1117,12 +1158,11 @@ impl GraylogBacktest {
             // zero when the query matched no message (no bucket at all).
             let whole = rows
                 .iter()
-                .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
-            rows = vec![(Vec::new(), whole)];
+                .fold(0_u64, |sum, (_, _, count)| sum.saturating_add(*count));
+            rows = vec![(None, Vec::new(), whole)];
         }
         Ok(Some(Counted {
             rows,
-            buckets: Vec::new(),
             partial,
             truncated,
         }))
@@ -1135,7 +1175,7 @@ fn bucket_counts(
     entries: &[(Option<String>, Option<String>)],
     raw: &[&Vec<Value>],
     count_at: usize,
-) -> Result<Vec<(Timestamp, u64)>, ConnectorError> {
+) -> Result<Vec<Row>, ConnectorError> {
     let stamp_at = entries
         .iter()
         .position(|(field, function)| {
@@ -1153,18 +1193,36 @@ fn bucket_counts(
             .and_then(Value::as_str)
             .and_then(|text| text.parse::<Timestamp>().ok())
             .ok_or_else(|| unreadable(tenant, "aggregation"))?;
-        buckets.push((start, count));
+        buckets.push((Some(start), Vec::new(), count));
     }
     Ok(buckets)
 }
 
+/// Whether a read of bins goes on.
+enum Flow {
+    Go,
+    Stop,
+}
+
+/// What one read of bins has so far.
+struct BinRun<'a> {
+    request: &'a BinsRequest,
+    streams: &'a [String],
+    width: SignedDuration,
+    /// Requests sent.
+    sent: usize,
+    out: Bins,
+}
+
+/// One row of an aggregation: the bucket's start (a bucketed count only), the
+/// group (empty for a count of the whole) and the count.
+type Row = (Option<Timestamp>, Vec<String>, u64);
+
 /// What one aggregation counted.
 struct Counted {
-    /// The count of each group (an empty group for a count of the whole).
-    rows: Vec<(Vec<String>, u64)>,
-    /// The count of each bucket of a bucketed count, by the bucket's start; a
-    /// bucket with no message is not in it.
-    buckets: Vec<(Timestamp, u64)>,
+    /// The count of each group (an empty group for a count of the whole), or
+    /// of each bucket of a bucketed count: a bucket with no message is not in it.
+    rows: Vec<Row>,
     partial: bool,
     truncated: bool,
 }
@@ -1210,6 +1268,51 @@ mod tests {
         assert_eq!(cell(&json!("host-1")), Some("host-1".to_owned()));
         assert_eq!(cell(&json!(4624)), Some("4624".to_owned()));
         assert_eq!(cell(&json!("")), Some(String::new()));
+    }
+
+    fn secs(n: i64) -> SignedDuration {
+        SignedDuration::from_secs(n)
+    }
+
+    /// Each unit Graylog is asked for: the largest of `d`, `h`, `m`, `s` that
+    /// holds the width.
+    #[test]
+    fn a_bin_is_asked_for_in_the_largest_whole_unit() {
+        let midnight = at("2026-12-01T00:00:00Z");
+        assert_eq!(bucket_unit(secs(86_400), midnight).as_deref(), Some("1d"));
+        assert_eq!(bucket_unit(secs(7_200), midnight).as_deref(), Some("2h"));
+        assert_eq!(bucket_unit(secs(3_600), midnight).as_deref(), Some("1h"));
+        assert_eq!(bucket_unit(secs(300), midnight).as_deref(), Some("5m"));
+        assert_eq!(bucket_unit(secs(90), midnight).as_deref(), Some("90s"));
+        assert_eq!(bucket_unit(secs(1), midnight).as_deref(), Some("1s"));
+    }
+
+    #[test]
+    fn a_bin_off_the_grid_has_no_unit() {
+        let midnight = at("2026-12-01T00:00:00Z");
+        // Not a divisor of a day, on a start that is a multiple of it.
+        assert_eq!(bucket_unit(secs(420), at("2026-12-01T00:07:00Z")), None);
+        // A divisor of a day, a start that is not a multiple of it.
+        assert_eq!(bucket_unit(secs(300), at("2026-12-01T00:01:00Z")), None);
+        // Two days is not a divisor of a day.
+        assert_eq!(bucket_unit(secs(172_800), midnight), None);
+        // A fraction of a second, and no width.
+        assert_eq!(
+            bucket_unit(SignedDuration::from_millis(1_500), midnight),
+            None
+        );
+        assert_eq!(bucket_unit(secs(0), midnight), None);
+        // A start with a fraction of a second.
+        assert_eq!(bucket_unit(secs(300), at("2026-12-01T00:00:00.500Z")), None);
+    }
+
+    #[test]
+    fn a_chunk_is_a_day_or_nine_thousand_bins() {
+        assert_eq!(bucket_chunk(secs(300)), secs(86_400));
+        assert_eq!(bucket_chunk(secs(10)), secs(86_400));
+        assert_eq!(bucket_chunk(secs(9)), secs(81_000));
+        assert_eq!(bucket_chunk(secs(1)), secs(9_000));
+        assert_eq!(bucket_chunk(secs(86_400)), secs(86_400));
     }
 
     #[test]
