@@ -1,1 +1,0 @@
-- **A `--tenant` that no platform in scope configures is a usage error.** `opentide drift`, `drift fix`, `deploy` and `validate query --live` with `--tenant nosuch` compared, deployed or checked nothing and exited 0, so a typo passed. They now exit `2` with `usage_invalid_value` on `--tenant`, the configured tenants and the closest name, as `opentide query` and `backtest` do.
