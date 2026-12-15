@@ -78,7 +78,8 @@ pub struct Graded {
 /// - a `base` that is a cut read under a `<`, `<=`, `==` or `!=` trigger
 ///   ([`Measurement::is_no_bound`]) is no base at all, for either;
 /// - a `measurement` that is such a cut read is `incomplete`, whatever its
-///   count: it is never `over`, `excepted` or `grandfathered`.
+///   count: it is never `would_deactivate`, `over`, `excepted` or
+///   `grandfathered`.
 ///
 /// What the caller must know about `exception`: `context.exception` means "an
 /// exception applies" only together with `budget.without_exception`; the gate
@@ -123,7 +124,8 @@ pub fn grade(
     } else {
         breaches(measurement, budget, base)
     };
-    if measurement.would_deactivate {
+    // A guardrail crossed on a count that is no bound is no evidence either.
+    if measurement.would_deactivate && !measurement.is_no_bound() {
         let level = level_if_over(budget, estimated).max(Level::Warning);
         return graded(Status::WouldDeactivate, level, over);
     }
@@ -778,6 +780,33 @@ mod tests {
             );
             assert!(graded.breaches.is_empty(), "{reason:?}: nothing is checked");
         }
+    }
+
+    #[test]
+    fn a_guardrail_crossed_on_a_cut_read_that_is_no_bound_is_no_evidence() {
+        let mut cut = cut_no_bound(quiet(), LowerBound::Truncated);
+        cut.would_deactivate = true;
+        assert_eq!(
+            grade_one(&cut, &strict()),
+            (Status::Incomplete, strict().unmeasured),
+            "under `==`: incomplete"
+        );
+        let mut bound = quiet();
+        bound.lower_bound = vec![LowerBound::Truncated];
+        bound.would_deactivate = true;
+        assert_eq!(
+            grade_one(&bound, &strict()),
+            (Status::WouldDeactivate, Level::Error),
+            "under `>`: a lower bound that crossed a guardrail still would"
+        );
+        let mut exact = quiet();
+        exact.non_monotone = true;
+        exact.would_deactivate = true;
+        assert_eq!(
+            grade_one(&exact, &strict()),
+            (Status::WouldDeactivate, Level::Error),
+            "an exact read under `==` that crossed one still would"
+        );
     }
 
     #[test]

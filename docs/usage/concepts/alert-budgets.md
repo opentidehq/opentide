@@ -76,7 +76,7 @@ All three are checked against the budget. An over-budget `estimated` result has 
 
 A result can also be a **lower bound**: a row cap was hit, a call timed out, the platform answered partially, or a query quota ran out. More data can only add alerts. A lower bound already over budget is `over`. One that looks within budget is `incomplete`: it is never reported as passing.
 
-That holds while a run's trigger can only be met by more rows: `>`, `>=`, or no threshold. Under a `<`, `<=`, `==` or `!=` trigger (a Sentinel `LessThan`, a Splunk `less than`, a Graylog `count() < 5`), a cut read can add an alert as well as drop one, so its count is no bound at all. The result is `incomplete` whatever the count, over budget or not; it still lists the reason in `lower_bound`, no report writes "at least" or `≥` for it, and `--plan` says so under the rule. Such a result is never `grandfathered`, never `excepted`, and is not the base of `max_increase` or of grandfathering.
+That holds while a run's trigger can only be met by more rows: `>`, `>=`, or no threshold. Under a `<`, `<=`, `==` or `!=` trigger (a Sentinel `LessThan`, a Splunk `less than`, a Graylog `count() < 5`), a cut read can add an alert as well as drop one, so its count is no bound at all. The result is `incomplete` whatever the count, over budget or not; it still lists the reason in `lower_bound`, no report writes "at least" or `≥` for it, and `--plan` says so under the rule. Such a result is never `would_deactivate` (a guardrail crossed on a count that is no bound is no evidence), never `grandfathered`, never `excepted`, and is not the base of `max_increase` or of grandfathering.
 
 ## What a result says
 
