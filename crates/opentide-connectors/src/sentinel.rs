@@ -1020,7 +1020,7 @@ impl Deployer for Sentinel {
 
     /// The analytics rule `rule_id` (the rule's UUID): `PUT` with the
     /// compiled rule (a disabled rule is the rule with `enabled` false),
-    /// `DELETE` for a delete.
+    /// `DELETE` for a delete of a rule the workspace holds.
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1031,11 +1031,35 @@ impl Deployer for Sentinel {
                 ConnectorError::refused(PLATFORM, &cx.tenant.label.tenant, error.to_string(), None)
             };
             if request.operation == Operation::Delete {
-                self.delete(cx, &request.rule_id).await?.map_err(refused)?;
+                // Read first, as a write does: ARM answers the `DELETE` of a
+                // rule the workspace does not hold with a success (`204`), so
+                // only the read tells a rule gone already from one deleted
+                // (#3849). Only ARM's own "no such rule" is gone; any other
+                // `404` is the route's (a workspace, a resource group that is
+                // not there) and fails the rule.
+                let gone = match self.read_raw(cx, &request.rule_id).await? {
+                    Ok(_) => false,
+                    Err(error)
+                        if error.status == 404 && rule_not_found(&error, &request.rule_id) =>
+                    {
+                        true
+                    }
+                    Err(error) => return Err(refused(error).into()),
+                };
+                if !gone {
+                    self.delete(cx, &request.rule_id).await?.map_err(refused)?;
+                }
                 return Ok(DeployOutcome {
                     id_change: None,
                     sysdig: None,
-                    events: Vec::new(),
+                    events: if gone {
+                        vec![
+                            DeployEvent::new(crate::connector::RULE_GONE)
+                                .with_field("rule_id", request.rule_id.clone()),
+                        ]
+                    } else {
+                        Vec::new()
+                    },
                     remote_id: None,
                     operation: request.operation,
                     warnings: Vec::new(),

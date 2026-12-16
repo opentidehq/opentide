@@ -472,10 +472,36 @@ fn a_recreate_deployment_state_refuses_is_not_created() {
     );
 }
 
+/// The definition the tenant holds, as a `GET` of it answers.
+fn held() -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .set_body_json(serde_json::json!({"id": DEFINITION_ID, "title": "Held"}))
+}
+
+/// Mounts the `GET` of the definition, answered `answer`.
+async fn mount_read(server: &MockServer, answer: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
+        .respond_with(answer)
+        .mount(server)
+        .await;
+}
+
+/// What Graylog answers the `GET` of a definition it does not have
+/// (`EventDefinitionsResource.get`: `NotFoundException("Event definition
+/// <id> doesn't exist")`).
+fn gone() -> ResponseTemplate {
+    ResponseTemplate::new(404).set_body_json(serde_json::json!({
+        "type": "ApiError",
+        "message": format!("Event definition <{DEFINITION_ID}> doesn't exist"),
+    }))
+}
+
 #[test]
 fn a_delete_forgets_the_id_and_asks_no_verdict() {
     let (runtime, server) = server();
     runtime.block_on(async {
+        mount_read(&server, held()).await;
         Mock::given(method("DELETE"))
             .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
             .respond_with(ResponseTemplate::new(204))
@@ -498,7 +524,86 @@ fn a_delete_forgets_the_id_and_asks_no_verdict() {
         Some(("graylog_definition_deleted", DEFINITION_ID.to_owned()))
     );
     let requests = runtime.block_on(server.received_requests()).unwrap();
-    assert_eq!(requests.len(), 1);
+    let sent: Vec<&str> = requests.iter().map(|r| r.method.as_str()).collect();
+    assert_eq!(sent, ["GET", "DELETE"]);
+}
+
+/// Graylog answers the `DELETE` of an id it does not have with `204`, so a
+/// delete reads the definition first (#3849): one Graylog says does not
+/// exist is gone already (`RULE_GONE`), its id forgotten, and no `DELETE` is
+/// sent.
+#[test]
+fn a_delete_of_a_definition_graylog_does_not_have_sends_nothing() {
+    let (runtime, server) = server();
+    runtime.block_on(mount_read(&server, gone()));
+    let outcome = deploy(
+        &runtime,
+        &server,
+        &step(
+            Action::Delete(DEFINITION_ID.to_owned()),
+            false,
+            Version(7, 2, 0),
+        ),
+    )
+    .unwrap();
+    assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert_eq!(
+        outcome.event,
+        Some((
+            opentide_connectors::connector::RULE_GONE,
+            DEFINITION_ID.to_owned()
+        ))
+    );
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    let sent: Vec<&str> = requests.iter().map(|r| r.method.as_str()).collect();
+    assert_eq!(sent, ["GET"]);
+}
+
+/// A `404` that names no definition, or another one, is the route's (a wrong
+/// address, a proxy): the delete fails, keeps the id and sends no `DELETE`.
+/// So does a read refused otherwise.
+#[test]
+fn a_delete_whose_read_fails_keeps_the_id_and_deletes_nothing() {
+    for (status, body) in [
+        (
+            404,
+            serde_json::json!({"type": "ApiError", "message": "HTTP 404 Not Found"}),
+        ),
+        (
+            404,
+            serde_json::json!({
+                "type": "ApiError",
+                "message": "Event definition <65f1c0de2a3b4c5d6e7f0000> doesn't exist",
+            }),
+        ),
+        (404, serde_json::json!({})),
+        (403, serde_json::json!({"message": "Not authorized"})),
+        (500, serde_json::json!({"message": "Internal error"})),
+    ] {
+        let (runtime, server) = server();
+        runtime.block_on(mount_read(
+            &server,
+            ResponseTemplate::new(status).set_body_json(body.clone()),
+        ));
+        let outcome = deploy(
+            &runtime,
+            &server,
+            &step(
+                Action::Delete(DEFINITION_ID.to_owned()),
+                false,
+                Version(7, 2, 0),
+            ),
+        )
+        .unwrap();
+        let failure = outcome.failure.unwrap();
+        assert_eq!(failure.status, Some(status), "{body}");
+        assert_eq!(outcome.state, IdChange::Keep, "{body}");
+        assert_eq!(outcome.event, None, "{body}");
+        let requests = runtime.block_on(server.received_requests()).unwrap();
+        let sent: Vec<&str> = requests.iter().map(|r| r.method.as_str()).collect();
+        assert_eq!(sent, ["GET"], "{body}");
+    }
 }
 
 #[test]
@@ -553,6 +658,7 @@ fn the_failure_table_names_each_refusal() {
 fn a_delete_another_definition_depends_on_is_in_use() {
     let (runtime, server) = server();
     runtime.block_on(async {
+        mount_read(&server, held()).await;
         Mock::given(method("DELETE"))
             .respond_with(ResponseTemplate::new(409).set_body_json(
                 serde_json::json!({"message": "The event definition is in use by a notification"}),
@@ -1052,6 +1158,21 @@ fn deploy_through_platform(
     Result<opentide_connectors::connector::DeployOutcome, DeployError>,
     Vec<wiremock::Request>,
 ) {
+    deploy_through_platform_reading(system, held(), operation, rule_id, body)
+}
+
+/// [`deploy_through_platform`] where the `GET` of the definition answers
+/// `read`.
+fn deploy_through_platform_reading(
+    system: ResponseTemplate,
+    read: ResponseTemplate,
+    operation: Operation,
+    rule_id: &str,
+    body: Vec<u8>,
+) -> (
+    Result<opentide_connectors::connector::DeployOutcome, DeployError>,
+    Vec<wiremock::Request>,
+) {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
@@ -1059,6 +1180,7 @@ fn deploy_through_platform(
             .respond_with(system)
             .mount(&server)
             .await;
+        mount_read(&server, read).await;
         mount_validate(&server, ok_verdict()).await;
         Mock::given(method("POST"))
             .and(path("/api/events/definitions"))
@@ -1212,6 +1334,7 @@ fn the_platform_stops_on_a_forbidden_token() {
 }
 
 /// A delete is sent with no body: `opentide deploy`'s needs none either.
+/// It reads the definition first, then deletes it.
 #[test]
 fn the_platform_deletes_without_a_body() {
     let (outcome, requests) = deploy_through_platform(
@@ -1220,9 +1343,34 @@ fn the_platform_deletes_without_a_body() {
         DEFINITION_ID,
         Vec::new(),
     );
-    assert_eq!(outcome.unwrap().remote_id, None);
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].method.as_str(), "DELETE");
+    let done = outcome.unwrap();
+    assert_eq!(done.remote_id, None);
+    assert!(!done.gone());
+    let sent: Vec<&str> = requests.iter().map(|r| r.method.as_str()).collect();
+    assert_eq!(sent, ["GET", "GET", "DELETE"]);
+    assert_eq!(
+        requests[1].url.path(),
+        format!("/api/events/definitions/{DEFINITION_ID}")
+    );
+}
+
+/// A REMOVED rule whose definition Graylog no longer has is gone already
+/// (#3849): the deploy is a [`RULE_GONE`](opentide_connectors::connector::RULE_GONE),
+/// not a delete, the id is forgotten, and no `DELETE` is sent.
+#[test]
+fn the_platform_reports_a_definition_graylog_does_not_have_as_gone() {
+    let (outcome, requests) = deploy_through_platform_reading(
+        version("7.2.0"),
+        gone(),
+        Operation::Delete,
+        DEFINITION_ID,
+        Vec::new(),
+    );
+    let done = outcome.unwrap();
+    assert!(done.gone());
+    assert_eq!(done.remote_id, None);
+    let sent: Vec<&str> = requests.iter().map(|r| r.method.as_str()).collect();
+    assert_eq!(sent, ["GET", "GET"]);
 }
 
 /// `text` in base64, as HTTP Basic sends it.

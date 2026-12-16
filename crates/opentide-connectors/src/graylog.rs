@@ -1015,6 +1015,20 @@ async fn run(
 ) -> Result<(), Failure> {
     let definition_id = match &rule.action {
         Action::Delete(definition_id) => {
+            // Graylog answers the `DELETE` of an id it does not have with
+            // `204`, so only a read tells a definition gone already from one
+            // deleted (#3849). Only Graylog's own "doesn't exist", which
+            // names the definition, is gone; any other `404` is the route's
+            // and fails the rule.
+            match client.get(definition_id).await? {
+                Ok(_) => {}
+                Err(error) if error.not_found() && error.names(definition_id) => {
+                    outcome.state = IdChange::Forget;
+                    outcome.event = Some((crate::connector::RULE_GONE, definition_id.clone()));
+                    return Ok(());
+                }
+                Err(error) => return Err(Failure::Rule(error)),
+            }
             client.delete(definition_id).await??;
             outcome.state = IdChange::Forget;
             outcome.event = Some(("graylog_definition_deleted", definition_id.clone()));

@@ -823,6 +823,124 @@ fn sentinel_a_read_answered_with_a_page_fails_the_rule_and_writes_nothing() {
     assert_eq!(tenant.verify(), Vec::new());
 }
 
+/// A delete through the deployer: the `GET` of the rule answered `status`
+/// with `body`, then, when `deletes`, the `DELETE` ARM answered `200`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failed set-up is a failure"
+)]
+fn deploy_deleting(
+    status: u16,
+    body: &str,
+    deletes: bool,
+) -> (
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+    Replayed,
+) {
+    use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+    let full = support::cassette("sentinel/deploy");
+    let mut read = full.interactions[6].clone();
+    read.request.method = "GET".into();
+    read.response.status = status;
+    read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+    let mut interactions = vec![
+        full.interactions[0].clone(),
+        full.interactions[1].clone(),
+        read,
+    ];
+    if deletes {
+        interactions.push(full.interactions[6].clone());
+    }
+    let tenant = Replayed::start_with(
+        opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions),
+        sentinel::PLATFORM,
+        SETUP,
+        "AZURE_CLIENT_SECRET",
+        &sentinel::http_settings(Duration::from_secs(60)),
+    );
+    let request = DeployRequest::new(drift_rule_id(), Operation::Delete, Vec::new());
+    let done = block_on(async { connector().deploy(tenant.cx(), &request).await }).unwrap();
+    (done, tenant)
+}
+
+/// ARM answers the `DELETE` of a rule the workspace does not hold with a
+/// success (`204 No Content`, "Resource does not exist"), so a delete reads
+/// the rule first (#3849): a rule ARM says it does not have is gone already
+/// (`RULE_GONE`) and no `DELETE` is sent; a rule it holds is deleted.
+#[test]
+fn sentinel_a_delete_of_a_rule_the_workspace_does_not_hold_sends_nothing() {
+    let id = drift_rule_id();
+    for body in [
+        // ARM's words, and the stand-in tenant's.
+        arm_not_found(
+            "ResourceNotFound",
+            &format!(
+                "The Resource 'Microsoft.OperationalInsights/workspaces/soc workspace/providers/\
+                 Microsoft.SecurityInsights/alertRules/{id}' under resource group 'soc-rg' was \
+                 not found."
+            ),
+        ),
+        arm_not_found(
+            "NotFound",
+            &format!("Alert rule with id '{}' was not found.", id.to_uppercase()),
+        ),
+    ] {
+        let (done, tenant) = deploy_deleting(404, &body, false);
+        let done = done.unwrap();
+        assert!(done.gone(), "{body}");
+        assert_eq!(event_of(&done), ["rule_gone"], "{body}");
+        assert_eq!(done.remote_id, None);
+        // The `GET`, and no `DELETE`.
+        assert_eq!(tenant.verify(), Vec::new(), "{body}");
+    }
+    // Held: the `GET`, then the `DELETE`; a delete, not gone.
+    let (done, tenant) = deploy_deleting(200, &held_rule().to_string(), true);
+    let done = done.unwrap();
+    assert!(!done.gone());
+    assert_eq!(event_of(&done), Vec::<&str>::new());
+    assert_eq!(tenant.verify(), Vec::new());
+}
+
+/// A `404` that is not ARM's "no such rule" is the route's (a workspace, a
+/// resource group, a page): the delete fails and sends no `DELETE`. So does a
+/// read refused otherwise.
+#[test]
+fn sentinel_a_delete_whose_read_fails_fails_and_deletes_nothing() {
+    let id = drift_rule_id();
+    for (status, body) in [
+        (
+            404,
+            arm_not_found(
+                "ResourceNotFound",
+                "The Resource 'Microsoft.OperationalInsights/workspaces/soc workspace' under \
+                 resource group 'soc-rg' was not found.",
+            ),
+        ),
+        (
+            404,
+            arm_not_found("ResourceGroupNotFound", &format!("alertRules/{id}")),
+        ),
+        (
+            404,
+            arm_not_found("NotFound", "Alert rule with id 'other' was not found."),
+        ),
+        (404, "<html><title>Not Found</title></html>".to_owned()),
+        (404, String::new()),
+        (403, arm_not_found("AuthorizationFailed", "no")),
+    ] {
+        let (done, tenant) = deploy_deleting(status, &body, false);
+        let error = done.unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("HTTP {status}")),
+            "{body}: {error}"
+        );
+        assert_eq!(tenant.verify(), Vec::new(), "{body}");
+    }
+}
+
 // ------------------------------------------------------------------- drift
 
 /// `opentide drift`'s read of the rule, answered with `status` and `body`

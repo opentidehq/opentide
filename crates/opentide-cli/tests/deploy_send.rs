@@ -258,9 +258,47 @@ fn sentinel_registry() -> Registry {
     registry
 }
 
-#[test]
-fn sentinel_retires_a_rule_with_the_documented_requests() {
-    let ws = workspace(
+/// The Sentinel sign-in of `sentinel/deploy`, the `GET` a delete reads the
+/// rule with (answered `status` with `body`), then the recorded `DELETE` of
+/// interaction `delete` (6: ARM answered 200; 7: 404), if any.
+fn sentinel_delete_replay(
+    status: u16,
+    body: &str,
+    delete: Option<usize>,
+) -> (Proxy, Env, tempfile::NamedTempFile) {
+    let text =
+        std::fs::read_to_string(repo().join("tests/cassettes/sentinel/deploy.json")).unwrap();
+    let mut cassette = Cassette::parse(&text).unwrap();
+    let mut read = cassette.interactions[6].clone();
+    read.request.method = "GET".into();
+    read.response.status = status;
+    read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+    let mut interactions = vec![
+        cassette.interactions[0].clone(),
+        cassette.interactions[1].clone(),
+        read,
+    ];
+    interactions.extend(delete.map(|index| cassette.interactions[index].clone()));
+    cassette.interactions = interactions;
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("AZURE_CLIENT_SECRET".to_owned(), SECRET.to_owned())]),
+    );
+    (proxy, env, ca)
+}
+
+/// The workspace of one retired Sentinel rule.
+fn sentinel_retired_workspace() -> tempfile::TempDir {
+    workspace(
         "sentinel",
         "soc",
         SENTINEL_SETUP,
@@ -273,12 +311,19 @@ fn sentinel_retires_a_rule_with_the_documented_requests() {
                 SENTINEL_BLOCK,
             ),
         )],
-    );
-    // Sign in (the OpenID configuration, the token), then the DELETE ARM answered 200.
-    let (proxy, env, _ca) = replay("sentinel/deploy", &[0, 1, 6], "AZURE_CLIENT_SECRET");
+    )
+}
+
+#[test]
+fn sentinel_retires_a_rule_with_the_documented_requests() {
+    let ws = sentinel_retired_workspace();
+    // Sign in (the OpenID configuration, the token), the read of the rule
+    // ARM holds, then the DELETE ARM answered 200.
+    let (proxy, env, _ca) = sentinel_delete_replay(200, "{}", Some(6));
     let (sent, stderr) = deploy(ws.path(), "sentinel", &env, &sentinel_registry(), 0);
     assert_eq!(proxy.verify(), Vec::new());
     assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(summary(&sent, "delete"), Some(&Json::Int(1)));
     assert_eq!(sent.result.status, Status::Completed);
     assert_eq!(sent.result.exit, ExitCode::Success);
     assert!(
@@ -293,24 +338,35 @@ fn sentinel_retires_a_rule_with_the_documented_requests() {
     );
 }
 
+/// A retired rule ARM no longer holds: ARM would answer its `DELETE` with a
+/// success, so the read says it is gone, and nothing is sent or counted
+/// under `delete` (#3849).
+#[test]
+fn sentinel_a_retired_rule_the_workspace_no_longer_holds_is_skipped() {
+    let ws = sentinel_retired_workspace();
+    let gone = r#"{"error": {"code": "NotFound", "message": "Alert rule with id '00000000-0000-4000-8003-000000000001' was not found."}}"#;
+    let (proxy, env, _ca) = sentinel_delete_replay(404, gone, None);
+    let (sent, _) = deploy(ws.path(), "sentinel", &env, &sentinel_registry(), 0);
+    // The read, and no `DELETE`.
+    assert_eq!(proxy.verify(), Vec::new());
+    assert_eq!(rows(&sent), [("skipped".to_owned(), None)]);
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(
+        results[0].get("reason"),
+        Some(&Json::str("already gone from the tenant"))
+    );
+    assert_eq!(summary(&sent, "delete"), Some(&Json::Int(0)));
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
 #[test]
 fn sentinel_stops_the_run_on_a_refusal_with_the_platforms_words() {
-    let ws = workspace(
-        "sentinel",
-        "soc",
-        SENTINEL_SETUP,
-        &[(
-            "retired.yaml",
-            rule(
-                "Encoded PowerShell",
-                "00000000-0000-4000-8003-000000000001",
-                "Retired.",
-                SENTINEL_BLOCK,
-            ),
-        )],
-    );
-    // The DELETE ARM answered 404: the run stops with ARM's words.
-    let (proxy, env, _ca) = replay("sentinel/deploy", &[0, 1, 7], "AZURE_CLIENT_SECRET");
+    let ws = sentinel_retired_workspace();
+    // The rule is read, then the DELETE ARM answered 404: the run stops with
+    // ARM's words.
+    let (proxy, env, _ca) = sentinel_delete_replay(200, "{}", Some(7));
     let (sent, _) = deploy(ws.path(), "sentinel", &env, &sentinel_registry(), 0);
     assert_eq!(proxy.verify(), Vec::new());
     let rows = rows(&sent);
@@ -4346,6 +4402,25 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
             .respond_with(wiremock::ResponseTemplate::new(204))
             .mount(&server)
             .await;
+        // The read a delete makes first: Graylog no longer has `GRAYLOG_GONE`.
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!("/api/events/definitions/{GRAYLOG_GONE}")))
+            .respond_with(
+                wiremock::ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                    "type": "ApiError",
+                    "message": format!("Event definition <{GRAYLOG_GONE}> doesn't exist"),
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path_regex("^/api/events/definitions/[0-9a-f]{24}$"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"id": GRAYLOG_KEPT})),
+            )
+            .mount(&server)
+            .await;
     });
     server
 }
@@ -4354,6 +4429,7 @@ const GRAYLOG_CREATED: &str = "65f1c0de2a3b4c5d6e7f8091";
 const GRAYLOG_LOST: &str = "65f1c0de2a3b4c5d6e7f0000";
 const GRAYLOG_KEPT: &str = "65f1c0de2a3b4c5d6e7f1111";
 const GRAYLOG_BROKEN: &str = "65f1c0de2a3b4c5d6e7f5000";
+const GRAYLOG_GONE: &str = "65f1c0de2a3b4c5d6e7f6000";
 
 /// `opentide deploy --platform graylog` in `ws`, both strategies, every rule.
 fn graylog_deploy(ws: &Path) -> (i32, String) {
@@ -4484,6 +4560,62 @@ fn graylog_logs_records_and_forgets_as_it_deploys() {
     assert!(shard_of(ws.path(), lost).is_empty());
     assert!(shard_of(ws.path(), refused).contains(GRAYLOG_KEPT));
     assert!(shard_of(ws.path(), removed).is_empty());
+}
+
+/// A removed rule whose definition Graylog no longer has: the deploy reads
+/// it, sends no `DELETE` (Graylog would answer `204` all the same), counts
+/// nothing under `delete`, skips the row as already gone and forgets the id;
+/// a removed rule Graylog holds is still deleted (#3849).
+#[test]
+fn graylog_a_removed_rule_graylog_no_longer_has_is_skipped() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = graylog_stand(&rt, "7.1.0");
+    let setup = format!("url = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n", server.uri());
+    let (removed, gone) = (
+        "00000000-0000-4000-8099-000000000125",
+        "00000000-0000-4000-8099-000000000127",
+    );
+    let ws = stated(
+        "graylog",
+        &setup,
+        &[
+            (
+                "e.yaml",
+                removed,
+                graylog_block("REMOVED", "EventID:1"),
+                GRAYLOG_KEPT,
+            ),
+            (
+                "g.yaml",
+                gone,
+                graylog_block("REMOVED", "EventID:1"),
+                GRAYLOG_GONE,
+            ),
+        ],
+    );
+    let (code, err) = graylog_deploy(ws.path());
+    rt.block_on(server.verify());
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err.matches("✓ deleted").count(), 1, "{err}");
+    assert_eq!(
+        err.matches("already gone from the tenant").count(),
+        1,
+        "{err}"
+    );
+    assert!(shard_of(ws.path(), removed).is_empty());
+    assert!(shard_of(ws.path(), gone).is_empty());
+    let deletes = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() == "DELETE")
+        .map(|request| request.url.path().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        deletes,
+        [format!("/api/events/definitions/{GRAYLOG_KEPT}")],
+        "{err}"
+    );
 }
 
 /// A deploy resolves the tenant's stream and notification aliases through
@@ -9401,8 +9533,14 @@ fn sentinel_read_replay(
         write.request.body = opentide_cassette::cassette::Body::Text(body);
         interactions.push(write);
     }
-    // The workspace's other rule is retired: a `DELETE` ARM answers 200.
-    interactions.push(at(6, "00000000-0000-4000-8047-000000000072"));
+    // The workspace's other rule is retired: read, held, then a `DELETE` ARM
+    // answers 200.
+    let retired = "00000000-0000-4000-8047-000000000072";
+    let mut held_retired = at(6, retired);
+    held_retired.request.method = "GET".into();
+    held_retired.response.body = opentide_cassette::cassette::Body::Text("{}".into());
+    interactions.push(held_retired);
+    interactions.push(at(6, retired));
     cassette.interactions = interactions;
     let proxy = Proxy::start(
         Mode::Replay { cassette },
