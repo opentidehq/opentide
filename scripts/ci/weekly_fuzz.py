@@ -3,8 +3,10 @@
 `nightly_fuzz.py` grows the corpus each night; this is what the week adds around
 it (epic #2759, #2783). Nothing here runs on a pull request.
 
-    mutants-plan   Lists each parser crate's mutants (`cargo mutants --list`), draws
-                   a sample of at most --per-crate of them (seeded by the ISO week,
+    mutants-plan   Lists each parser crate's mutants (`cargo mutants --list`), leaves
+                   out those no fuzz target can reach (`UNREACHED`, and code under a
+                   `cfg` the replay's build drops: `#[cfg(test)]`), draws a sample of
+                   at most --per-crate of the rest (seeded by the ISO week,
                    so a rerun draws the same) and packs the sample into shards by
                    the nightly's packing (`nightly_mutants.pack`). Writes
                    `shards.json` to --out and the matrix to GITHUB_OUTPUT.
@@ -98,6 +100,173 @@ PARSER_CRATES = (
 )
 #: The package whose tests judge each mutant: the replay of the saved inputs.
 TEST_PACKAGE = "opentide-fuzz"
+#: The `cfg` names of the build that judges a mutant: the nightly's Linux build (`nm.LINUX`)
+#: without `test`. `--test-package opentide-fuzz` builds the mutated parser crate as a plain
+#: dependency of the harness, so the crate's `#[cfg(test)]` code is not compiled and its
+#: `#[cfg(not(test))]` code is what runs. cargo-mutants skips an item under `#[cfg(test)]`
+#: (a `mod tests`, a `fn`) itself, not a statement under one inside a function
+#: (`opentide-yaral`'s `scan_at`, #3604): that is what this adds.
+REPLAY_CFGS: dict[str, set[str] | None] = {k: v for k, v in nm.LINUX.items() if k != "test"}
+
+
+@dataclass(frozen=True)
+class Unreached:
+    """Code of a parser crate that no fuzz target calls, so the replay can never catch a
+    mutant of it: drawn, such a mutant only survives, and comes back every week (#3604's
+    rows). The sample leaves it out; the nightly's `mutants`, judged by the crate's own
+    tests, still mutates it."""
+
+    #: The file, from the workspace root, as cargo-mutants names it.
+    file: str
+    #: The functions, as cargo-mutants names them (`function_name`: `parse_facts::conformance`);
+    #: none is the whole file.
+    functions: tuple[str, ...]
+    #: Who calls it instead, and why no target does.
+    reason: str
+
+    def holds(self, mutant: Any) -> bool:
+        """Whether `mutant` is in this code: its file, and one of the functions if any."""
+        return mutant.file == self.file and (
+            not self.functions or mutant.function in self.functions
+        )
+
+
+#: What the sample leaves out, each with its reason. Only code no target reaches: each
+#: function was checked against every caller outside a test (`opentide-fuzz`'s targets and
+#: generators, and the crates they call). Kept, because a target calls them: Kibana KQL's,
+#: SPL's, ES|QL's and EQL's `debug_kinds`, `debug_error_kinds` and `debug_node_kinds` and
+#: Kibana KQL's `debug_parse` (the `gate` check, `targets/lang/gate.rs`), so `opentide-parse`'s
+#: `debug_kinds`, `debug_error_kinds`, `debug_tree` and `debug_errors` under them; each
+#: `debug_lex` and `debug_roundtrip` (the lexeme tiling and the lossless tree, `targets/lang.rs`);
+#: Datadog's `debug_syntax`; Exabeam's `debug_kinds` (the connectors' backtest calls it).
+#: A renamed function lapses its entry: `test_weekly_fuzz.py` fails on an entry whose file or
+#: function no longer exists, and on one that a non-test caller in another crate reaches.
+UNREACHED: tuple[Unreached, ...] = (
+    Unreached(
+        "crates/opentide-parse/src/conformance.rs",
+        (),
+        "the check of a tree against its grammar's `.ungram` (`check`, `Probe`, `Visits`, "
+        "`assert_conforms`, `assert_accessors`): only each crate's `tests/ast_conformance.rs` "
+        "calls it, through the wrappers below",
+    ),
+    Unreached(
+        "crates/opentide-kql/src/inspect.rs",
+        ("debug_parse", "conformance", "accessor_visits"),
+        "the tree snapshots (`tests/trees.rs`) and the conformance tests; the targets read "
+        "KQL's tree through `inspect::tree` and `lex_spans`",
+    ),
+    Unreached(
+        "crates/opentide-eql/src/parser.rs",
+        ("debug",),
+        "the tree snapshots (`tests/trees.rs`, which includes the file by path); the crate "
+        "itself does not call it",
+    ),
+    Unreached(
+        "crates/opentide-lucene/src/lib.rs",
+        ("debug_parse", "debug_kinds", "debug_error_kinds", "debug_node_kinds"),
+        "the tree snapshots and `opentide-analysis`'s corpus gate (`tests/corpus_gate.rs`); "
+        "the `gate` check does not hold Lucene",
+    ),
+    Unreached(
+        "crates/opentide-lucene/src/parser.rs",
+        ("debug",),
+        "`debug_parse`'s body, which only the tree snapshots call",
+    ),
+    Unreached(
+        "crates/opentide-falco/src/cst.rs",
+        ("debug_parse",),
+        "the tree snapshots",
+    ),
+    Unreached(
+        "crates/opentide-falco/src/lib.rs",
+        (
+            "debug_lower",
+            "debug_expansion",
+            "debug_operand",
+            "debug_refusal",
+            "debug_conformance",
+            "debug_accessor_visits",
+            "debug_kinds",
+            "debug_error_kinds",
+            "debug_node_kinds",
+        ),
+        "the crate's own integration tests (lowering, list expansion, output operands, "
+        "verdicts, conformance) and the corpus gate; the targets read Falco through "
+        "`analyze`, `debug_lex` and `debug_roundtrip`",
+    ),
+    Unreached(
+        "crates/opentide-cql/src/lib.rs",
+        ("debug_kinds", "debug_error_kinds", "debug_productions"),
+        "the corpus gate and `#[cfg(test)]` code (the generators' census, the backtest's "
+        "classifier test); the `gate` check does not hold CQL",
+    ),
+    Unreached(
+        "crates/opentide-exabeam/src/lib.rs",
+        ("debug_error_kinds", "debug_node_kinds", "debug_conformance", "debug_accessor_visits"),
+        "the corpus gate, the conformance tests and `#[cfg(test)]` code; `debug_kinds` is "
+        "kept (the connectors' backtest calls it)",
+    ),
+    Unreached(
+        "crates/opentide-exabeam/src/parser.rs",
+        ("debug_parse",),
+        "the crate's own tests (the tree snapshots, the long runs)",
+    ),
+    Unreached(
+        "crates/opentide-exabeam/src/highlight.rs",
+        ("debug_read_captures",),
+        "no caller in the workspace, test or not: dead code, its crate's to remove",
+    ),
+    Unreached(
+        "crates/opentide-datadog/src/lib.rs",
+        (
+            "debug_kinds",
+            "debug_error_kinds",
+            "debug_node_kinds",
+            "debug_grammar",
+            "debug_roundtrip",
+            "debug_errors",
+            "debug_tree",
+        ),
+        "the crate's tests, the tree snapshots and the corpus gate; the targets read "
+        "Datadog through `debug_syntax` and `debug_lex`",
+    ),
+    Unreached(
+        "crates/opentide-yaral/src/lib.rs",
+        (
+            "debug_parse",
+            "debug_kinds",
+            "debug_error_kinds",
+            "debug_node_kinds",
+            "parse_facts::conformance",
+            "parse_facts::accessor_visits",
+        ),
+        "the tree snapshots, the conformance tests and the corpus gate; the targets read "
+        "YARA-L through `parse_facts::tree` and `lex_spans`",
+    ),
+    Unreached(
+        "crates/opentide-yara/src/lib.rs",
+        ("debug_parse", "debug_kinds", "debug_node_kinds"),
+        "the tree snapshots and the corpus gate",
+    ),
+)
+
+
+def unreached(
+    mutant: Any,
+    root: Path,
+    features: Mapping[str, set[str]],
+    cache: dict[Path, tuple[str, list[tuple[int, int]]]],
+) -> str:
+    """Why the replay can never catch `mutant`, or '' when it can: code the replay's build
+    leaves out (a `cfg`, `#[cfg(test)]` included), or an entry of `UNREACHED`."""
+    if nm.is_gated(mutant, root, features, cache, REPLAY_CFGS):
+        return "a `cfg` the replay's build leaves out"
+    for entry in UNREACHED:
+        if entry.holds(mutant):
+            return entry.reason
+    return ""
+
+
 #: Mutants drawn from each crate: a crate's sample must fit a shard's 100-minute box
 #: (nightly.yml's MUTANTS_MINUTES), the build and baseline before it included. A mutant took
 #: about 180 s in the first run's log (60 to 330 s of build, 120 s of replay), so 30 mutants
@@ -253,23 +422,41 @@ def list_mutants(crate: str, root: Path, cargo: Run) -> list[Any]:
     return [nm.Mutant.from_json(e) for e in json.loads(listed or "[]")]
 
 
+def metadata_of(args: argparse.Namespace) -> Any:
+    """`cargo metadata --no-deps`, or the file `--metadata` names."""
+    if args.metadata is None:
+        return json.loads(
+            run("cargo", "metadata", "--no-deps", "--format-version", "1", cwd=args.root)
+        )
+    return json.loads(args.metadata.read_text(encoding="utf-8"))
+
+
 def plan_mutants(args: argparse.Namespace, cargo: Run = run) -> int:
     crates = [c for c in args.crates.split(",") if c] if args.crates else list(PARSER_CRATES)
     unknown = sorted(set(crates) - set(PARSER_CRATES))
     if unknown:
         raise ValueError(f"not parser crates: {', '.join(unknown)}")
     seed = args.seed or week_seed()
+    features = nm.default_features(metadata_of(args))
+    cache: dict[Path, tuple[str, list[tuple[int, int]]]] = {}
     drawn: dict[str, list[str]] = {}
     lines = [
         f"### Replay mutants: sample of {args.per_crate} per crate (seed {seed})\n\n",
-        "| Crate | Mutants | Sampled |\n|---|---|---|\n",
+        "Left out: code no target can reach (a `cfg` the replay's build drops, "
+        "`#[cfg(test)]` included, and `weekly_fuzz.UNREACHED`).\n\n",
+        "| Crate | Mutants | Left out | Sampled |\n|---|---|---|---|\n",
     ]
     for crate in crates:
-        names = [m.name for m in list_mutants(crate, args.root, cargo)]
-        if not names:
+        listed = list_mutants(crate, args.root, cargo)
+        if not listed:
             raise ValueError(f"{crate}: cargo mutants lists no mutant")
+        names = [m.name for m in listed if not unreached(m, args.root, features, cache)]
+        if not names:
+            raise ValueError(f"{crate}: every mutant is left out as unreached")
         drawn[crate] = sample(names, args.per_crate, f"{seed}:{crate}")
-        lines.append(f"| {crate} | {len(names)} | {len(drawn[crate])} |\n")
+        lines.append(
+            f"| {crate} | {len(listed)} | {len(listed) - len(names)} | {len(drawn[crate])} |\n"
+        )
     shards = plan_replay_shards(drawn)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / SHARDS_FILE).write_text(
@@ -406,14 +593,11 @@ def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run)
         lines += ["", "| Crate | Sampled | Detected | Survived |", "|---|---|---|---|", *by_crate]
     survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
     if survivors:
-        metadata = json.loads(
-            run("cargo", "metadata", "--no-deps", "--format-version", "1", cwd=args.root)
-            if args.metadata is None
-            else args.metadata.read_text(encoding="utf-8")
-        )
-        features = nm.default_features(metadata)
+        features = nm.default_features(metadata_of(args))
         cache: dict[Path, tuple[str, list[tuple[int, int]]]] = {}
-        gated = [m for m in survivors if nm.is_gated(m, args.root, features, cache)]
+        # The replay's build, not the nightly's test build: a survivor under
+        # `#[cfg(not(test))]` is code the replay ran, and one under `#[cfg(test)]` is not.
+        gated = [m for m in survivors if nm.is_gated(m, args.root, features, cache, REPLAY_CFGS)]
         survivors = [m for m in survivors if m not in gated]
         all_keys = nm.file_keys(survivors, args.root, cargo) if survivors else {}
         known = (
@@ -423,7 +607,7 @@ def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run)
         )
         new = [m for m in survivors if all_keys[m.name] not in known]
         lines.append(
-            f"\n{len(survivors) + len(gated)} survived: {len(gated)} in code the Linux test build "
+            f"\n{len(survivors) + len(gated)} survived: {len(gated)} in code the replay's build "
             f"leaves out (a `cfg`), {len(survivors) - len(new)} already reported, {len(new)} new."
         )
         if new:
@@ -1384,6 +1568,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--per-crate", type=int, default=PER_CRATE)
     p.add_argument("--crates", default="", help="comma-separated parser crates (default: all)")
     p.add_argument("--seed", default="", help="the sample's seed (default: the ISO week)")
+    p.add_argument("--metadata", type=Path, help="`cargo metadata` (default: run it)")
     p = commands.add_parser("mutants-args", help="one shard's arguments, one a line")
     p.add_argument("--plan", type=Path, default=Path("replay-plan"))
     p.add_argument("--shard", type=int, required=True)
