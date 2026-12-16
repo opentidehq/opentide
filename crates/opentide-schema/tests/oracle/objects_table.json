@@ -5402,7 +5402,7 @@
   {
    "id": "platform-carbon-black-full",
    "family": "rule",
-   "yaml": "name: Rule\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000001\n  schema: rule::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d\nconfigurations:\n  carbon_black_cloud:\n    status: STAGING\n    query: process_name:cmd.exe\n    organizations: [o]\n    watchlist: w\n    tags: [t]\n",
+   "yaml": "name: Rule\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000001\n  schema: rule::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d\nconfigurations:\n  carbon_black_cloud:\n    status: STAGING\n    query: process_name:cmd.exe\n    organizations: [o]\n    watchlist: w\n    report: r\n    tags: [t]\n",
    "value": {
     "name": "Rule",
     "metadata": {
@@ -5426,6 +5426,7 @@
        "o"
       ],
       "watchlist": "w",
+      "report": "r",
       "tags": [
        "t"
       ]

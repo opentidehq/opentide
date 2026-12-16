@@ -380,35 +380,26 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     ]
   },
   "platform-carbon-black-full": {
-    "value": {
-      "configurations": {
-        "carbon_black_cloud": {
-          "enabled": false,
-          "name": "",
-          "organizations": [
-            "o"
-          ],
-          "query": "process_name:cmd.exe",
-          "status": "STAGING",
-          "tags": [
-            "t"
-          ],
-          "watchlist": "w"
-        }
-      },
-      "description": "d",
-      "metadata": {
-        "created": "2026-01-01",
-        "modified": "2026-01-02",
-        "schema": "rule::1.1",
-        "tlp": "clear",
-        "uuid": "00000000-0000-4000-8000-000000000001",
-        "version": 1
-      },
-      "name": "Rule",
-      "platforms": {},
-      "techniques": []
-    }
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "carbon_black_cloud",
+          "report"
+        ],
+        "input": "r",
+        "msg": "Extra inputs are not permitted",
+        "span": [
+          16,
+          5,
+          11,
+          true
+        ],
+        "type": "extra_forbidden",
+        "yaml_line": 15
+      }
+    ]
   },
   "platform-crowdstrike-full": {
     "value": {

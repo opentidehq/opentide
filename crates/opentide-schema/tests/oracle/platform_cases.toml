@@ -42,6 +42,11 @@ id = "sentinel-durations"
 reason = "`scheduling.frequency`, `scheduling.lookback`, `grouping.alert.grouping_lookback` and a string `alert.suppression` must be what Sentinel's deploy converts to ISO 8601: ISO 8601 (`PT1H`, `P1D`, any case) or shorthand (`30m`, `1h10m`), around blanks; empty stays deploy's to judge. The Pydantic models accepted `frequency: hourly` and failed at deploy; the Rust model refuses it as `value_error` on the field (UC-1.4 Known gap). A duration longer than deploy's `timedelta` holds (999999999 days, 23:59:59: `1000000000d`, `P99999999999D`, `P142857143W`) is refused the same way, where the Pydantic models accepted it and deploy crashed with `OverflowError`. Digits are ASCII only."
 changelog = "**Sentinel durations are checked when the rule is validated**"
 
+[[difference]]
+id = "carbon-black-report-removed"
+reason = "A Carbon Black Cloud block's `report` key is removed (carbon-black-cloud 1.4, #3619): a rule's report is titled with the rule's name and holds its IOC alone. The Pydantic models accepted `report` and kept it in the validated block; the Rust model refuses it as an unknown key (`extra_forbidden`), which `opentide validate` reports as `carbon_black_report_removed`."
+changelog = "**Carbon Black Cloud: each rule is its own report, and the block's `report` key is removed**"
+
 [[case]]
 id = "platform-unknown-key"
 family = "rule"
@@ -1359,6 +1364,7 @@ configurations:
 [[case]]
 id = "platform-carbon-black-full"
 family = "rule"
+difference = ["carbon-black-report-removed"]
 yaml = '''
 name: Rule
 metadata:
@@ -1375,6 +1381,7 @@ configurations:
     query: process_name:cmd.exe
     organizations: [o]
     watchlist: w
+    report: r
     tags: [t]
 '''
 
