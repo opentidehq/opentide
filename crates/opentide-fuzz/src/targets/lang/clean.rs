@@ -14,12 +14,13 @@
 //! syntax error), Datadog's (none of 4,000 fixed-seed clean draws, nor of the
 //! nightly's corpus, has one), Lucene's in each dialect (none of 11,236
 //! clean draws of 12,000 a dialect, once a range bound no longer wrote an
-//! escaped space, which Lucene's `RANGE_GOOP` ends at) and EQL's (none of
+//! escaped space, which Lucene's `RANGE_GOOP` ends at), EQL's (none of
 //! 54,387, once a sequence written `with maxspan` before `by`, the builder's
-//! mistake the generator makes on purpose, counts as drawn wrong). KQL's and
-//! SPL's write some that do not parse without a flaw, and ES|QL's a few (3 in
-//! 18,084), so a check there would fail on the generator. YARA's are held to
-//! more (below).
+//! mistake the generator makes on purpose, counts as drawn wrong) and SPL's
+//! (none of 46,930, once a catalog command by its name alone and a wildcard
+//! value in an `eval` expression count as drawn wrong). KQL's writes some that
+//! do not parse without a flaw, and ES|QL's a few (3 in 18,084), so a check
+//! there would fail on the generator. YARA's are held to more (below).
 //!
 //! YARA's generator knows more (`yara_drawn`): it writes from the engine's own
 //! catalogue and grammar, so a file with no flaw has no error at all under the
@@ -40,7 +41,7 @@ use opentide_core::{Severity, codes};
 
 use super::Setting;
 use crate::generate::query::combine::Flaw;
-use crate::generate::query::{datadog, eql, kuery, lucene, yara};
+use crate::generate::query::{datadog, eql, kuery, lucene, spl, yara};
 use crate::known;
 use crate::oracles;
 
@@ -52,6 +53,7 @@ pub fn exercise(language: LanguageId, setting: &Setting, bytes: &[u8], query: &s
         LanguageId::Kuery => kuery::drawn(u),
         LanguageId::Datadog => datadog::drawn(u),
         LanguageId::Eql => eql::drawn(u),
+        LanguageId::Spl => spl::drawn(u),
         LanguageId::Lucene => lucene_drawn(bytes, query),
         LanguageId::Yara => {
             let drawn = yara::drawn_for(u, setting.platform);

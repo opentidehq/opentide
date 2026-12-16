@@ -17,6 +17,7 @@ mod datadog;
 mod eql;
 mod exabeam;
 mod lucene;
+mod spl;
 mod yara;
 mod yaral;
 
@@ -26,6 +27,7 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
     match language {
         LanguageId::Datadog => datadog::exercise(text, &response.diagnostics, setting),
         LanguageId::Eql => eql::exercise(text, &response.diagnostics, &response.tokens),
+        LanguageId::Spl => spl::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Lucene => lucene::exercise(text, &response.tokens),
         LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
         LanguageId::Yaral => yaral::exercise(text, &response.diagnostics),
