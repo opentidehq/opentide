@@ -342,6 +342,16 @@ mod tests {
         );
     }
 
+    /// A token that stands for a class of texts is spelled by what it stands
+    /// for, the end of the text included: "expected `}` or end of input".
+    #[test]
+    fn a_class_of_tokens_is_spelled_by_what_it_stands_for() {
+        assert_eq!(K::EOF.describe(), "end of input");
+        assert_eq!(K::IDENT.describe(), "a name");
+        assert_eq!(K::DURATION.describe(), "a duration such as `5m`");
+        assert_eq!(K::L_BRACE.describe(), "`{`");
+    }
+
     #[test]
     fn a_word_is_one_text_one_kind() {
         let mut seen = BTreeSet::new();

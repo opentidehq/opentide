@@ -609,7 +609,7 @@ fn implicit_and(source: &str, start: usize, end: usize) -> Option<(String, char)
     // Back up to the start of the clause the error is in.
     // `start` is a token's or an error's bound.
     let from = cut(source, 0, start)
-        .rfind(['(', ')', ':', '<', '>', '"'])
+        .rfind(['(', ')', ':', '<', '>', '"', '{', '}'])
         .map_or(0, |i| i + 1);
     let to = (end + 1).min(source.len());
     let region = source.get(from..to)?;
@@ -630,6 +630,9 @@ fn implicit_and(source: &str, start: usize, end: usize) -> Option<(String, char)
                 segment.clear();
             }
             '(' | ')' | '=' => segment.clear(),
+            // A brace is no part of a value (one of Kibana's special characters):
+            // the error is the brace, not two clauses with no `and` (#3604).
+            '{' | '}' => return None,
             _ => segment.push(c),
         }
     }

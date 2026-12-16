@@ -454,6 +454,17 @@ and files one issue per crate with new survivors, labelled `fuzz-mutants` (the k
 `--test-package` judges the mutants but not its baseline, so the workflow runs the replay on the
 unmutated tree first and skips the other (`--baseline skip`).
 
+The sample leaves out what no target can reach, since a mutant there only ever survives and its row
+comes back every week (#3604): code under a `cfg` the replay's build drops (it builds the crate as a
+plain dependency, so `#[cfg(test)]` statements inside a function are left out and
+`#[cfg(not(test))]` code is kept; cargo-mutants skips `#[cfg(test)]` items itself), and the list
+`UNREACHED` in `scripts/ci/weekly_fuzz.py`: `opentide-parse`'s `conformance.rs` and the crates'
+`debug_*` helpers that only their tests and the corpus gate call, each entry a file and its
+functions with the reason. A helper a target calls stays (the `gate` check's `debug_kinds`, each
+`debug_lex` and `debug_roundtrip`, and `debug_tree` under Kibana KQL's `debug_parse`); the tests
+fail on an entry a non-test caller in another crate reaches. The nightly still mutates all of it,
+judged by the crate's own tests.
+
 ### Where the survivors came from, and the two answers (2026-12-08)
 
 By 2026-12-08 the nightly had filed 771 survivors in its `mutants` issues. 433 (56%) were in

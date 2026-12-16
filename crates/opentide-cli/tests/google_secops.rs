@@ -446,6 +446,80 @@ fn a_rule_to_disable_that_is_gone_is_forgotten_after_its_failure() {
     );
 }
 
+/// #3849: a `REMOVED` rule whose binding names a rule Google no longer has
+/// (its deployment's read answers `NOT_FOUND`) is `skipped`, `already gone
+/// from the tenant`, counted under no `delete`, and its binding forgotten. A
+/// `404` that is not Google's (a proxy's page) fails the rule and keeps it.
+#[test]
+fn a_removed_rule_google_no_longer_has_is_skipped_and_forgotten() {
+    let deployment = format!("/v1/{}/rules/{RULE_ID}/deployment", resource());
+    for (reply, status, reason, deleted) in [
+        (
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "error": {"code": 404, "status": "NOT_FOUND", "message": format!("rule {RULE_ID} not found")}
+            })),
+            "skipped",
+            Some("already gone from the tenant"),
+            true,
+        ),
+        (
+            ResponseTemplate::new(404).set_body_string("<html>Not Found</html>"),
+            "failed",
+            None,
+            false,
+        ),
+    ] {
+        let runtime = runtime();
+        let server = runtime.block_on(async {
+            let server = MockServer::start().await;
+            mount_token(&server).await;
+            Mock::given(method("GET"))
+                .and(path(deployment.clone()))
+                .respond_with(reply)
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("PATCH"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+                .expect(0)
+                .mount(&server)
+                .await;
+            server
+        });
+        let (ws, env) = workspace(&server.uri(), "REMOVED");
+        let states = opentide_cli::commands::deploy_state::state_dir(ws.path());
+        std::fs::create_dir_all(&states).unwrap();
+        let shard = states.join(format!("{UUID}.json"));
+        std::fs::write(
+            &shard,
+            format!(
+                "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"google_secops\": \
+                 {{\"secops-eu\": \"{RULE_ID}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        let (sent, stderr) = deploy(ws.path(), &env);
+        runtime.block_on(server.verify());
+        let Json::Array(results) = value(&sent.result.data, "results") else {
+            panic!("no results")
+        };
+        assert_eq!(
+            results[0].get("status").and_then(Json::as_str),
+            Some(status),
+            "{stderr}"
+        );
+        assert_eq!(results[0].get("reason").and_then(Json::as_str), reason);
+        let summary = &sent.result.summary;
+        assert_eq!(summary.get("delete"), Some(&Json::Int(0)), "{summary:?}");
+        assert_eq!(
+            summary.get("skipped"),
+            Some(&Json::Int(i64::from(deleted))),
+            "{summary:?}"
+        );
+        assert_eq!(shard.exists(), !deleted, "{status}");
+    }
+}
+
 #[test]
 fn a_rule_google_refuses_fails_with_the_compile_error() {
     let runtime = runtime();

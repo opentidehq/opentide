@@ -1,11 +1,13 @@
 //! `cargo xtask bench --check BUDGETS BENCH.json [--previous LAST.json]`:
-//! a report against its budgets and the last result of the base branch.
+//! a report against its budgets and the last results of the base branch.
 //!
 //! A command fails when:
 //!
 //! - its median or peak RSS is more than `policy.regression` (10%) above the
-//!   last result of the base branch (`BASE_BRANCH`) of the same engine, scale and seed
-//!   (`--previous`);
+//!   median of the last [`REFERENCE_RESULTS`] (3) results of the base branch
+//!   (`BASE_BRANCH`) of the same engine, scale, seed and CPU model
+//!   (`--previous`: one report, or a JSON array of them), or above the last
+//!   one alone when fewer are comparable;
 //! - for the `python` engine, more than `policy.regression` above the oracle
 //!   baseline recorded in the budgets (`baseline_s`, `baseline_rss_mib`), when
 //!   the report is of the baseline's scale and seed;
@@ -43,6 +45,15 @@ const SEED_OF_TARGETS: u64 = crate::bench::workspace::SEED;
 
 /// The version of `budgets.toml`'s shape this code reads.
 pub const BUDGETS_SCHEMA_VERSION: u32 = 1;
+
+/// How many of the base branch's last comparable results (same engine,
+/// workspace, run count and CPU model) a command is held to the median of
+/// (#3733): one runner that happened to be fast never sets the reference
+/// alone, and a red run never becomes one, so an outlier kept every night of
+/// its CPU model red. With fewer, the last one alone is the reference. Odd,
+/// so that the median is one of the results (`median` takes the middle of
+/// three). `scripts/ci/bench_reference.py` gathers as many.
+pub const REFERENCE_RESULTS: usize = 3;
 
 /// `tests/bench/budgets.toml`.
 #[derive(Clone, Debug, Deserialize)]
@@ -172,11 +183,11 @@ pub struct Policy {
     pub cross_cpu_regression: f64,
     /// When the recorded reference ran (seconds since the Unix epoch): a
     /// last result of the base branch measured before it is not compared
-    /// with. Each CPU model's newest green result is the reference, and one
-    /// model's can be many merges old (the runners come on several), so it
+    /// with. Each CPU model's newest green results are the reference, and one
+    /// model's can be many merges old (the runners come on several), so they
     /// would hold a run to that whole interval, and a red run never becomes
-    /// the reference: the model would stay red. The run is held to its
-    /// budgets alone, and the first green run since records the reference.
+    /// a reference: the model would stay red. The run is held to its
+    /// budgets alone, and the green runs since record the reference.
     #[serde(default)]
     pub reference_unix: Option<u64>,
     /// The recorded reference run, as the notes name it; with `reference_unix`.
@@ -562,7 +573,23 @@ fn check_command_acceptance(id: &str, budget: &CommandBudget) -> Result<()> {
 
 /// Parses a report and refuses a schema this code does not know.
 pub fn parse_report(text: &str) -> Result<Report> {
-    let raw: serde_json::Value = serde_json::from_str(text)?;
+    report_of_value(serde_json::from_str(text)?)
+}
+
+/// Parses `--previous`: one report, or a JSON array of them (CI's
+/// `previous/bench.json`, the base branch's last results on the run's CPU).
+pub fn parse_previous(text: &str) -> Result<Vec<Report>> {
+    match serde_json::from_str(text)? {
+        serde_json::Value::Array(reports) => reports
+            .into_iter()
+            .enumerate()
+            .map(|(index, raw)| report_of_value(raw).with_context(|| format!("report {index}")))
+            .collect(),
+        raw => Ok(vec![report_of_value(raw)?]),
+    }
+}
+
+fn report_of_value(raw: serde_json::Value) -> Result<Report> {
     // `seed` is null for a workspace of one's own; a report without the key
     // is not one this tool wrote.
     if raw.get("seed").is_none() {
@@ -635,7 +662,8 @@ pub struct Row {
     /// The median against the reference (the oracle baseline for `python`,
     /// the plan target for `rust`), as a fraction: 0.05 is 5% slower.
     pub delta_reference: Option<f64>,
-    /// The median against the base branch's last result, as a fraction.
+    /// The median against the base branch's last results (their median, or
+    /// the last one alone), as a fraction.
     pub delta_previous: Option<f64>,
     /// The verdict.
     pub verdict: Verdict,
@@ -724,7 +752,7 @@ fn incomparable(report: &Report, previous: &Report) -> Option<String> {
     None
 }
 
-/// The branch whose last result `--previous` is: bench.yml's `BASE_BRANCH`
+/// The branch whose last results `--previous` holds: bench.yml's `BASE_BRANCH`
 /// (development).
 fn base_branch() -> String {
     std::env::var("BASE_BRANCH")
@@ -739,20 +767,34 @@ fn last_result() -> String {
     format!("the last {} result", base_branch())
 }
 
-/// Checks `report` against `budgets` and, when given, the last result of the
-/// base branch (bench.yml's `BASE_BRANCH`).
-pub fn check(budgets: &Budgets, report: &Report, previous: Option<&Report>) -> Outcome {
-    check_with(budgets, report, previous, false)
+/// The median of the last results, as the messages name it.
+fn last_results() -> String {
+    format!(
+        "the median of the last {REFERENCE_RESULTS} {} results",
+        base_branch()
+    )
 }
 
-/// [`check`], and with `require_reference` (CI) a failure for every measured
+/// Checks `report` against `budgets` and, when given, one last result of
+/// the base branch (bench.yml's `BASE_BRANCH`).
+pub fn check(budgets: &Budgets, report: &Report, previous: Option<&Report>) -> Outcome {
+    check_with(
+        budgets,
+        report,
+        previous.map(std::slice::from_ref).unwrap_or_default(),
+        false,
+    )
+}
+
+/// [`check`] against the base branch's last results (`previous`, in any
+/// order), and with `require_reference` (CI) a failure for every measured
 /// command that no reference applies to (no baseline, no target, no
 /// comparable previous result), and for a report that names no CPU: a gate
 /// that compares with nothing must not pass.
 pub fn check_with(
     budgets: &Budgets,
     report: &Report,
-    previous: Option<&Report>,
+    previous: &[Report],
     require_reference: bool,
 ) -> Outcome {
     let mut outcome = check_against(budgets, report, previous);
@@ -777,7 +819,7 @@ pub fn check_with(
     outcome
 }
 
-fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) -> Outcome {
+fn check_against(budgets: &Budgets, report: &Report, previous: &[Report]) -> Outcome {
     let policy = &budgets.policy;
     let mut notes = Vec::new();
     let mut failures = Vec::new();
@@ -798,11 +840,8 @@ fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) 
         ));
     }
     let reference = reference_label(budgets, report, baseline_applies, other_cpu, &mut notes);
-    let previous = comparable_previous(policy, report, previous, &mut notes, &mut failures);
-    let previous_label = previous.map(|previous| {
-        let sha = previous.git_sha.as_deref().unwrap_or("unknown commit");
-        format!("commit {}", short(sha))
-    });
+    let prior = prior_results(policy, report, previous, &mut notes, &mut failures);
+    let previous_label = prior.label();
 
     let mut rows = Vec::new();
     for result in &report.results {
@@ -810,7 +849,7 @@ fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) 
             budgets,
             report,
             result,
-            previous,
+            &prior,
             baseline_applies,
             &mut notes,
             &mut failures,
@@ -904,26 +943,48 @@ fn reference_label(
     }
 }
 
-/// The base branch's last result, if it can be compared with `report`: a
-/// note where it is not the same kind of run or predates the reference, a
-/// failure where the reference is after this run.
-fn comparable_previous<'a>(
+/// The base branch's last results a report is held to.
+struct Prior<'a> {
+    /// The comparable ones ([`why_not_compared`]), newest first.
+    comparable: Vec<&'a Report>,
+}
+
+impl Prior<'_> {
+    /// What the previous column compares with, as the summary names it.
+    fn label(&self) -> Option<String> {
+        let commits = |reports: &[&Report]| {
+            let shas: Vec<&str> = reports
+                .iter()
+                .map(|report| short(report.git_sha.as_deref().unwrap_or("unknown")))
+                .collect();
+            shas.join(", ")
+        };
+        match self.comparable.get(..REFERENCE_RESULTS) {
+            Some(last) => Some(format!(
+                "the median of the last {REFERENCE_RESULTS} on this CPU (commits {})",
+                commits(last)
+            )),
+            None => self.comparable.first().map(|last| {
+                format!(
+                    "commit {} (fewer than {REFERENCE_RESULTS} comparable results on this \
+                     CPU: the last one alone)",
+                    commits(&[last])
+                )
+            }),
+        }
+    }
+}
+
+/// The base branch's last results that can be compared with `report`,
+/// newest first: a note on why the newest cannot when none can, and a
+/// failure where the recorded reference is after this run.
+fn prior_results<'a>(
     policy: &Policy,
     report: &Report,
-    previous: Option<&'a Report>,
+    previous: &'a [Report],
     notes: &mut Vec<String>,
     failures: &mut Vec<String>,
-) -> Option<&'a Report> {
-    let previous = previous.and_then(|previous| match incomparable(report, previous) {
-        Some(why) => {
-            notes.push(format!(
-                "{} is not comparable ({why}); no regression check against it",
-                last_result()
-            ));
-            None
-        }
-        None => Some(previous),
-    });
+) -> Prior<'a> {
     if let Some(unix) = policy.reference_unix
         && unix > report.created_unix
     {
@@ -934,27 +995,91 @@ fn comparable_previous<'a>(
             report.created_unix
         ));
     }
-    previous.and_then(|previous| match policy.reference_unix {
-        Some(unix) if previous.created_unix < unix => {
-            notes.push(format!(
-                "{} predates the recorded reference ({}): no regression check against it; \
-                 held to the budgets",
-                last_result(),
-                policy.reference_run.as_deref().unwrap_or_default()
-            ));
-            None
-        }
-        _ => Some(previous),
-    })
+    let mut newest_first: Vec<&Report> = previous.iter().collect();
+    newest_first.sort_by_key(|previous| std::cmp::Reverse(previous.created_unix));
+    let comparable: Vec<&Report> = newest_first
+        .iter()
+        .copied()
+        .filter(|previous| why_not_compared(policy, report, previous).is_none())
+        .collect();
+    if comparable.is_empty()
+        && let Some(why) = newest_first
+            .first()
+            .and_then(|newest| why_not_compared(policy, report, newest))
+    {
+        notes.push(why);
+    }
+    Prior { comparable }
 }
 
-/// One command's row: its budget, the last result and an accepted change
-/// that came after it.
+/// Why `previous` is no reference for `report`, if it is not: another kind
+/// of run, another CPU model ([`incomparable`]), or measured before the
+/// recorded reference (`policy.reference_unix`).
+fn why_not_compared(policy: &Policy, report: &Report, previous: &Report) -> Option<String> {
+    if let Some(why) = incomparable(report, previous) {
+        return Some(format!(
+            "{} is not comparable ({why}); no regression check against it",
+            last_result()
+        ));
+    }
+    match policy.reference_unix {
+        Some(unix) if previous.created_unix < unix => Some(format!(
+            "{} predates the recorded reference ({}): no regression check against it; \
+             held to the budgets",
+            last_result(),
+            policy.reference_run.as_deref().unwrap_or_default()
+        )),
+        _ => None,
+    }
+}
+
+/// The median time and the median peak RSS of `results`, each on its own:
+/// the middle one of three.
+fn median(results: [Measured; REFERENCE_RESULTS]) -> Measured {
+    let middle = |mut values: [f64; REFERENCE_RESULTS]| {
+        values.sort_by(f64::total_cmp);
+        let [_, middle, _] = values;
+        middle
+    };
+    Measured {
+        median: middle(results.map(|result| result.median)),
+        rss: middle(results.map(|result| result.rss)),
+    }
+}
+
+/// `report`'s median and peak RSS of the command `id`, if it measured it.
+fn measured_in(report: &Report, id: &str) -> Option<Measured> {
+    let result = report.results.iter().find(|result| result.id == id)?;
+    match (result.status, result.median_s, result.peak_rss_bytes) {
+        (Status::Measured, Some(median), Some(rss)) => {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "an RSS in bytes is far below 2^52"
+            )]
+            let rss = rss as f64;
+            Some(Measured { median, rss })
+        }
+        _ => None,
+    }
+}
+
+/// What a command's last-result column compares with.
+#[derive(Clone, Copy)]
+struct PriorNumbers {
+    /// The median and peak RSS it is held to.
+    numbers: Measured,
+    /// Whether they are the median of the last [`REFERENCE_RESULTS`]
+    /// results, not the last one alone.
+    of_median: bool,
+}
+
+/// One command's row: its budget, the last results and an accepted change
+/// that came after them.
 fn check_result(
     budgets: &Budgets,
     report: &Report,
     result: &CommandResult,
-    previous: Option<&Report>,
+    prior: &Prior<'_>,
     baseline_applies: bool,
     notes: &mut Vec<String>,
     failures: &mut Vec<String>,
@@ -974,25 +1099,62 @@ fn check_result(
             result.id, report.created_unix
         ));
     }
-    let accepted = budget.filter(|budget| {
-        previous.is_some_and(|previous| budget.predates_acceptance(&report.engine, previous))
-    });
-    if let Some(budget) = accepted {
-        notes.push(format!(
-            "{}: {} predates an accepted change ({}); held to the accepted numbers",
-            result.id,
-            last_result(),
-            budget.accepted.as_deref().unwrap_or_default()
-        ));
-    }
-    let prior = previous
-        .filter(|_| accepted.is_none())
-        .and_then(|p| p.results.iter().find(|r| r.id == result.id));
+    // The median of the last results that measured the command (since its
+    // accepted change, if one is recorded); with fewer, the last one alone.
+    let since_acceptance: Vec<Measured> = prior
+        .comparable
+        .iter()
+        .filter(|previous| !budget.is_some_and(|b| b.predates_acceptance(&report.engine, previous)))
+        .filter_map(|previous| measured_in(previous, &result.id))
+        .take(REFERENCE_RESULTS)
+        .collect();
+    let last = prior.comparable.first().copied();
+    let (held, accepted) = match <[Measured; REFERENCE_RESULTS]>::try_from(since_acceptance) {
+        Ok(results) => {
+            let numbers = median(results);
+            (
+                Some(PriorNumbers {
+                    numbers,
+                    of_median: true,
+                }),
+                None,
+            )
+        }
+        Err(_) => {
+            let accepted = budget.filter(|budget| {
+                last.is_some_and(|last| budget.predates_acceptance(&report.engine, last))
+            });
+            if let Some(budget) = accepted {
+                notes.push(format!(
+                    "{}: {} predates an accepted change ({}); held to the accepted numbers",
+                    result.id,
+                    last_result(),
+                    budget.accepted.as_deref().unwrap_or_default()
+                ));
+            }
+            let held = last
+                .filter(|_| accepted.is_none())
+                .and_then(|last| measured_in(last, &result.id))
+                .map(|numbers| PriorNumbers {
+                    numbers,
+                    of_median: false,
+                });
+            if held.is_some() && prior.comparable.len() >= REFERENCE_RESULTS {
+                notes.push(format!(
+                    "{}: fewer than {REFERENCE_RESULTS} of the last comparable {} results \
+                     measured it (since its accepted change, if any): held to the last one alone",
+                    result.id,
+                    base_branch()
+                ));
+            }
+            (held, accepted)
+        }
+    };
     let mut row = check_one(
         report,
         result,
         budget,
-        prior,
+        held,
         policy,
         Applies {
             baseline: baseline_applies,
@@ -1094,7 +1256,7 @@ fn check_one(
     report: &Report,
     result: &CommandResult,
     budget: Option<&CommandBudget>,
-    prior: Option<&CommandResult>,
+    prior: Option<PriorNumbers>,
     policy: &Policy,
     applies: Applies,
     failures: &mut Vec<String>,
@@ -1418,48 +1580,46 @@ fn check_oracle_baseline(
     }
 }
 
-/// The measured median and RSS against the base branch's last result.
+/// The measured median and RSS against the base branch's last results.
 fn check_against_previous(
     check: &mut RowCheck<'_>,
-    prior: &CommandResult,
+    prior: PriorNumbers,
     measured: Measured,
     policy: &Policy,
 ) {
     let Measured { median, rss } = measured;
+    let Measured {
+        median: prior_median,
+        rss: prior_rss,
+    } = prior.numbers;
+    let against = if prior.of_median {
+        last_results()
+    } else {
+        last_result()
+    };
     let floor_rss = policy.noise_floor_rss_mib * MIB;
-    if prior.status == Status::Measured
-        && let (Some(prior_median), Some(prior_rss)) = (prior.median_s, prior.peak_rss_bytes)
-    {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "an RSS in bytes is far below 2^52"
-        )]
-        let prior_rss = prior_rss as f64;
-        check.row.delta_previous = fraction(median, prior_median);
-        if regressed(
-            median,
-            prior_median,
-            policy.regression,
-            policy.noise_floor_s,
-        ) {
-            check.fail(format!(
-                "median {median:.3} s is {:+.1}% against {} {prior_median:.3} s \
-                 (more than {:.0}%)",
-                (median / prior_median - 1.0) * 100.0,
-                last_result(),
-                policy.regression * 100.0
-            ));
-        }
-        if regressed(rss, prior_rss, policy.regression, floor_rss) {
-            check.fail(format!(
-                "peak RSS {:.1} MiB is {:+.1}% against {} {:.1} MiB (more than {:.0}%)",
-                rss / MIB,
-                (rss / prior_rss - 1.0) * 100.0,
-                last_result(),
-                prior_rss / MIB,
-                policy.regression * 100.0
-            ));
-        }
+    check.row.delta_previous = fraction(median, prior_median);
+    if regressed(
+        median,
+        prior_median,
+        policy.regression,
+        policy.noise_floor_s,
+    ) {
+        check.fail(format!(
+            "median {median:.3} s is {:+.1}% against {against} {prior_median:.3} s \
+             (more than {:.0}%)",
+            (median / prior_median - 1.0) * 100.0,
+            policy.regression * 100.0
+        ));
+    }
+    if regressed(rss, prior_rss, policy.regression, floor_rss) {
+        check.fail(format!(
+            "peak RSS {:.1} MiB is {:+.1}% against {against} {:.1} MiB (more than {:.0}%)",
+            rss / MIB,
+            (rss / prior_rss - 1.0) * 100.0,
+            prior_rss / MIB,
+            policy.regression * 100.0
+        ));
     }
 }
 
@@ -1607,11 +1767,11 @@ pub fn check_files(
         .with_context(|| format!("parse {}", report_path.display()))?;
     let previous = match previous_path {
         Some(path) => {
-            Some(parse_report(&read(path)?).with_context(|| format!("parse {}", path.display()))?)
+            parse_previous(&read(path)?).with_context(|| format!("parse {}", path.display()))?
         }
-        None => None,
+        None => Vec::new(),
     };
-    let outcome = check_with(&budgets, &report, previous.as_ref(), require_reference);
+    let outcome = check_with(&budgets, &report, &previous, require_reference);
     Ok((outcome, report))
 }
 
@@ -2217,7 +2377,7 @@ target_s = 0.03
         );
         r.oracle = Some("opentide 0.24.0".into());
         assert!(check(&budgets(), &r, None).passed(), "locally it is a note");
-        let outcome = check_with(&budgets(), &r, None, true);
+        let outcome = check_with(&budgets(), &r, &[], true);
         assert_eq!(outcome.failures.len(), 2, "{:?}", outcome.failures);
         assert!(
             outcome.failures[0].contains("no reference applies"),
@@ -2232,13 +2392,13 @@ target_s = 0.03
         ] {
             let mut r = report("python", vec![measured("validate_clean", 9.0, 170.0)]);
             edit(&mut r);
-            assert!(!check_with(&budgets(), &r, None, true).passed());
+            assert!(!check_with(&budgets(), &r, &[], true).passed());
         }
         // A comparable previous result is a reference.
         let mut r = report("python", vec![measured("validate_clean", 3.0, 170.0)]);
         r.oracle = Some("opentide 0.24.0".into());
         let previous = r.clone();
-        let outcome = check_with(&budgets(), &r, Some(&previous), true);
+        let outcome = check_with(&budgets(), &r, std::slice::from_ref(&previous), true);
         assert!(
             !outcome.failures.iter().any(|f| f.contains("no reference")),
             "{:?}",
@@ -2252,9 +2412,9 @@ target_s = 0.03
                 measured("explain", 0.2, 33.0),
             ],
         );
-        assert!(check_with(&budgets(), &r, None, true).passed());
+        assert!(check_with(&budgets(), &r, &[], true).passed());
         r.host.cpu_model = None;
-        let outcome = check_with(&budgets(), &r, None, true);
+        let outcome = check_with(&budgets(), &r, &[], true);
         assert!(
             outcome.failures.iter().any(|f| f.contains("no CPU model")),
             "{:?}",
@@ -2427,11 +2587,11 @@ target_s = 0.03
         };
         let same = "AMD EPYC 9V45 96-Core Processor";
         // At the oracle's 0.2 s: passes, a reference applies (CI's gate).
-        let outcome = check_with(&budgets, &rust(0.2, same), None, true);
+        let outcome = check_with(&budgets, &rust(0.2, same), &[], true);
         assert!(outcome.passed(), "{:?}", outcome.failures);
         assert_eq!(outcome.rows[1].budget_s, Some(0.2));
         // Slower than the oracle on its CPU: fails, whatever the noise floor.
-        let outcome = check_with(&budgets, &rust(0.205, same), None, true);
+        let outcome = check_with(&budgets, &rust(0.205, same), &[], true);
         assert!(!outcome.passed());
         assert!(
             outcome.failures[0].contains("slower than the implementation it replaces"),
@@ -2440,9 +2600,9 @@ target_s = 0.03
         );
         // On a CPU recorded nowhere: the slowest recorded + cross_cpu_regression
         // (50% in these budgets).
-        let outcome = check_with(&budgets, &rust(0.29, "Some Other CPU"), None, true);
+        let outcome = check_with(&budgets, &rust(0.29, "Some Other CPU"), &[], true);
         assert!(outcome.passed(), "{:?}", outcome.failures);
-        let outcome = check_with(&budgets, &rust(0.31, "Some Other CPU"), None, true);
+        let outcome = check_with(&budgets, &rust(0.31, "Some Other CPU"), &[], true);
         assert!(!outcome.passed(), "{:?}", outcome.rows[1].reasons);
     }
 
@@ -2524,7 +2684,7 @@ target_s = 0.03
             )
         };
         // Over both targets, within both waivers: waived, and the gate passes.
-        let outcome = check_with(&waived, &rust(0.9, 140.0), None, true);
+        let outcome = check_with(&waived, &rust(0.9, 140.0), &[], true);
         assert!(outcome.passed(), "{:?}", outcome.failures);
         assert_eq!(outcome.rows[0].verdict, Verdict::Waived);
         assert!(
@@ -2716,5 +2876,321 @@ target_s = 0.03
         let mut r = report("python", vec![]);
         r.schema_version = 99;
         assert!(parse_report(&serde_json::to_string(&r).unwrap()).is_err());
+    }
+
+    /// A rust run of `validate_clean` as [`rust_at`], of commit `sha`.
+    fn rust_of(sha: &str, seconds: f64, mib: f64, unix: u64) -> Report {
+        let mut r = rust_at(seconds, mib, unix);
+        r.git_sha = Some(sha.repeat(40 / sha.len()));
+        r
+    }
+
+    /// The label of the median of three commits, as the summary names it.
+    fn median_label(shas: [&str; 3]) -> String {
+        let shas = shas.map(|sha| sha.repeat(12 / sha.len()));
+        format!(
+            "the median of the last 3 on this CPU (commits {})",
+            shas.join(", ")
+        )
+    }
+
+    /// #3733: the 7763's reference was one fast run (validate_clean 0.234 s
+    /// against 0.273-0.279 s on its other nights), and a red run never
+    /// replaces it. Among the last three, an outlier, fast or slow, sets
+    /// neither the time nor the RSS reference: each is the median of the
+    /// three, on its own.
+    #[test]
+    fn one_outlier_among_the_last_three_does_not_set_the_reference() {
+        // Newest first: the fast outlier is the middle one by time and by
+        // RSS, so the median is not whatever sits in the middle unsorted.
+        let previous = vec![
+            rust_of("c", 0.49, 81.0, AFTER - 3),
+            rust_of("a", 0.50, 80.0, AFTER - 1),
+            rust_of("b", 0.40, 60.0, AFTER - 2),
+        ];
+        let current = rust_at(0.53, 87.0, AFTER);
+        let outcome = check_with(&budgets(), &current, &previous, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.49 - 1.0));
+        assert_eq!(outcome.previous, Some(median_label(["a", "b", "c"])));
+        assert!(outcome.notes.is_empty(), "{:?}", outcome.notes);
+        // Against the outlier alone, both fail.
+        let alone = check(&budgets(), &current, Some(&previous[2]));
+        assert_eq!(
+            alone.failures,
+            [
+                format!(
+                    "validate_clean: median 0.530 s is +32.5% against {} 0.400 s (more than 10%)",
+                    last_result()
+                ),
+                format!(
+                    "validate_clean: peak RSS 87.0 MiB is +45.0% against {} 60.0 MiB (more \
+                     than 10%)",
+                    last_result()
+                ),
+            ]
+        );
+
+        // A slow outlier does not let a regression through.
+        let previous = vec![
+            rust_of("a", 0.49, 80.0, AFTER - 3),
+            rust_of("b", 0.70, 120.0, AFTER - 1),
+            rust_of("c", 0.48, 79.0, AFTER - 2),
+        ];
+        // Within 10% of the median (0.49 s, 80 MiB), whatever the outlier.
+        let outcome = check_with(&budgets(), &current, &previous, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.49 - 1.0));
+        let slower = rust_at(0.55, 89.0, AFTER);
+        let outcome = check_with(&budgets(), &slower, &previous, true);
+        assert_eq!(
+            outcome.failures,
+            [
+                format!(
+                    "validate_clean: median 0.550 s is +12.2% against {} 0.490 s (more than 10%)",
+                    last_results()
+                ),
+                format!(
+                    "validate_clean: peak RSS 89.0 MiB is +11.3% against {} 80.0 MiB (more \
+                     than 10%)",
+                    last_results()
+                ),
+            ]
+        );
+        assert_eq!(outcome.previous, Some(median_label(["b", "c", "a"])));
+    }
+
+    /// The median is of the report's CPU model's results alone, however
+    /// many newer ones another CPU has; with fewer than three on it, the
+    /// last one on it is the reference.
+    #[test]
+    fn another_cpu_models_results_are_ignored() {
+        let elsewhere = |sha: &str, seconds: f64, unix: u64| {
+            let mut r = rust_of(sha, seconds, 80.0, unix);
+            r.host.cpu_model = Some("AMD EPYC 9V74 80-Core Processor".into());
+            r
+        };
+        let current = rust_at(0.53, 85.0, AFTER);
+        let previous = vec![
+            elsewhere("d", 0.40, AFTER - 1),
+            elsewhere("e", 0.40, AFTER - 2),
+            rust_of("a", 0.49, 80.0, AFTER - 3),
+            rust_of("b", 0.50, 80.0, AFTER - 4),
+            rust_of("c", 0.48, 80.0, AFTER - 5),
+        ];
+        let outcome = check_with(&budgets(), &current, &previous, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.49 - 1.0));
+        assert_eq!(outcome.previous, Some(median_label(["a", "b", "c"])));
+
+        // Two on this CPU: the last of them, not a median with the others.
+        let previous = vec![
+            elsewhere("d", 0.60, AFTER - 1),
+            elsewhere("e", 0.60, AFTER - 2),
+            elsewhere("f", 0.60, AFTER - 3),
+            rust_of("b", 0.49, 80.0, AFTER - 5),
+            rust_of("a", 0.40, 80.0, AFTER - 4),
+        ];
+        let outcome = check_with(&budgets(), &current, &previous, true);
+        assert_eq!(
+            outcome.failures,
+            [format!(
+                "validate_clean: median 0.530 s is +32.5% against {} 0.400 s (more than 10%)",
+                last_result()
+            )]
+        );
+        assert_eq!(
+            outcome.previous.as_deref(),
+            Some(
+                "commit aaaaaaaaaaaa (fewer than 3 comparable results on this CPU: the last \
+                 one alone)"
+            )
+        );
+
+        // None on this CPU: compared with nothing, and the newest says why.
+        let outcome = check(&budgets(), &current, Some(&previous[0]));
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.previous, None);
+        assert_eq!(outcome.rows[0].delta_previous, None);
+        assert_eq!(
+            outcome.notes,
+            [format!(
+                "{} is not comparable (CPU AMD EPYC 9V74 80-Core Processor != AMD EPYC 9V45 \
+                 96-Core Processor); no regression check against it",
+                last_result()
+            )]
+        );
+    }
+
+    /// With fewer than three comparable results (one of three measured
+    /// before the recorded reference, or two given), the last one alone is
+    /// the reference, as it was before the median.
+    #[test]
+    fn fewer_than_three_comparable_results_fall_back_to_the_last_one() {
+        let budgets = referenced_budgets(AFTER - 10);
+        let current = rust_at(0.53, 80.0, AFTER);
+        let stale = rust_of("c", 0.49, 80.0, BEFORE);
+        for previous in [
+            vec![
+                stale.clone(),
+                rust_of("b", 0.49, 80.0, AFTER - 5),
+                rust_of("a", 0.40, 80.0, AFTER - 4),
+            ],
+            vec![
+                rust_of("b", 0.49, 80.0, AFTER - 5),
+                rust_of("a", 0.40, 80.0, AFTER - 4),
+            ],
+        ] {
+            let outcome = check_with(&budgets, &current, &previous, true);
+            assert_eq!(
+                outcome.failures,
+                [format!(
+                    "validate_clean: median 0.530 s is +32.5% against {} 0.400 s (more than 10%)",
+                    last_result()
+                )]
+            );
+            assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.40 - 1.0));
+            assert_eq!(
+                outcome.previous.as_deref(),
+                Some(
+                    "commit aaaaaaaaaaaa (fewer than 3 comparable results on this CPU: the \
+                     last one alone)"
+                )
+            );
+            assert!(outcome.notes.is_empty(), "{:?}", outcome.notes);
+        }
+        // Three since the reference: their median.
+        let previous = vec![
+            rust_of("c", 0.49, 80.0, AFTER - 10),
+            rust_of("b", 0.49, 80.0, AFTER - 5),
+            rust_of("a", 0.40, 80.0, AFTER - 4),
+        ];
+        let outcome = check_with(&budgets, &current, &previous, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.previous, Some(median_label(["a", "b", "c"])));
+        // Only stale ones: compared with nothing, and the newest says why.
+        let outcome = check_with(&budgets, &current, std::slice::from_ref(&stale), false);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.previous, None);
+        assert_eq!(
+            outcome.notes,
+            [format!(
+                "{} predates the recorded reference (run 7): no regression check against \
+                 it; held to the budgets",
+                last_result()
+            )]
+        );
+    }
+
+    /// Exactly +10% over the median passes; any more fails, for the time
+    /// (0.625 s, 0.6875 s: exact in binary) and the RSS (bytes).
+    #[test]
+    fn the_median_holds_a_command_to_exactly_ten_percent() {
+        let previous = vec![
+            rust_of("a", 0.6, 90.0, AFTER - 1),
+            rust_of("b", 0.7, 80.0, AFTER - 2),
+            rust_of("c", 0.625, 95.0, AFTER - 3),
+        ];
+        let at = |seconds: f64, rss_bytes: u64| {
+            let mut r = rust_at(seconds, 99.0, AFTER);
+            r.results[0].peak_rss_bytes = Some(rss_bytes);
+            check_with(&budgets(), &r, &previous, true)
+        };
+        let mib = 1024 * 1024;
+        let outcome = at(0.6875, 99 * mib);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.6875 / 0.625 - 1.0));
+        let slower = at(0.687_500_001, 99 * mib);
+        assert_eq!(slower.failures.len(), 1, "{:?}", slower.failures);
+        assert!(slower.failures[0].contains("median 0.688 s is +10.0% against the median"));
+        let bigger = at(0.6875, 99 * mib + 1);
+        assert_eq!(bigger.failures.len(), 1, "{:?}", bigger.failures);
+        assert!(bigger.failures[0].contains("peak RSS 99.0 MiB is +10.0% against the median"));
+    }
+
+    /// An accepted change takes the median of the three results since it;
+    /// with fewer since, the last one alone (and a note says so), and with
+    /// none since, the accepted numbers.
+    #[test]
+    fn an_accepted_change_takes_the_median_of_the_results_since_it() {
+        let budgets = accepted_budgets();
+        let current = rust_at(0.53, 85.0, AFTER);
+        let after = 1_794_680_173 + 10;
+        let since = vec![
+            rust_of("a", 0.49, 80.0, after + 3),
+            rust_of("b", 0.40, 80.0, after + 2),
+            rust_of("c", 0.50, 80.0, after + 1),
+            rust_of("d", 0.20, 50.0, BEFORE),
+        ];
+        let outcome = check_with(&budgets, &current, &since, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.49 - 1.0));
+        assert!(outcome.notes.is_empty(), "{:?}", outcome.notes);
+
+        // Two since it, of three: the last one alone.
+        let two = vec![
+            rust_of("a", 0.40, 80.0, after + 3),
+            rust_of("b", 0.49, 80.0, after + 2),
+            rust_of("d", 0.49, 80.0, BEFORE),
+        ];
+        let outcome = check_with(&budgets, &current, &two, true);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.40 - 1.0));
+        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        assert_eq!(
+            outcome.notes,
+            [
+                "validate_clean: fewer than 3 of the last comparable base-branch results \
+              measured it (since its accepted change, if any): held to the last one alone"
+            ]
+        );
+        // The other command, measured by all three, takes their median.
+        assert_eq!(outcome.rows[1].delta_previous, Some(0.0));
+
+        // None since it: the accepted numbers, and no note of the median.
+        let none = vec![
+            rust_of("a", 0.40, 80.0, BEFORE + 3),
+            rust_of("b", 0.40, 80.0, BEFORE + 2),
+            rust_of("c", 0.40, 80.0, BEFORE + 1),
+        ];
+        let outcome = check_with(&budgets, &current, &none, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, None);
+        assert_eq!(
+            outcome.notes,
+            [format!(
+                "validate_clean: {} predates an accepted change (#1, more checks); held to \
+                 the accepted numbers",
+                last_result()
+            )]
+        );
+    }
+
+    /// `--previous` is one report or an array of them; a bad one is named
+    /// by its index.
+    #[test]
+    fn previous_is_one_report_or_an_array_of_them() {
+        let one = rust_of("a", 0.4, 80.0, AFTER);
+        let two = rust_of("b", 0.5, 80.0, AFTER - 1);
+        let text = |value: &serde_json::Value| value.to_string();
+        let json = |report: &Report| serde_json::to_value(report).unwrap();
+        let both = serde_json::Value::Array(vec![json(&one), json(&two)]);
+        let parsed = parse_previous(&text(&both)).unwrap();
+        assert_eq!(parsed, [one.clone(), two]);
+        assert_eq!(
+            parse_previous(&text(&json(&one))).unwrap(),
+            std::slice::from_ref(&one)
+        );
+        assert_eq!(parse_previous("[]").unwrap(), []);
+        let mut bad = one.clone();
+        bad.schema_version = 99;
+        let error = parse_previous(&text(&serde_json::Value::Array(vec![
+            json(&one),
+            json(&bad),
+        ])))
+        .unwrap_err();
+        assert_eq!(
+            format!("{error:#}"),
+            format!("report 1: schema_version 99 (this xtask reads {SCHEMA_VERSION})")
+        );
     }
 }

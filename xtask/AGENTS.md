@@ -80,7 +80,9 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   (a run at scale 10 reuses its own; `--workspace DIR` has no large one and reports the scenario as not implemented).
   It is the scale where a keystroke's bookkeeping showed (#2122); its budget is an absolute `target_s`.
 - `--check` (`src/bench/check.rs`) fails a median or peak RSS more than `policy.regression` (10%)
-  over the base branch's last result (`--previous`) or over the oracle baseline in the budgets
+  over the base branch's last results (`--previous`: one report or a JSON array of them; the
+  median of the last three comparable ones, each command's time and RSS on their own, or the
+  last one alone with fewer: below) or over the oracle baseline in the budgets
   (`python`), and a rust result over the absolute plan section 11 target (a time target + 10%:
   two runners of one CPU model differ by that much; or, where a
   `target_waiver` names the work item that will meet it, more than 10% over the Rust baseline;
@@ -94,8 +96,8 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   with `accepted_engine`, `accepted_unix` (its merge time: not before 2020, and a run older
   than it fails) and `accepted_s` / `accepted_rss_mib` (what it was measured at). A last
   result measured before then is not compared with for that command; the run is held to
-  the accepted numbers + 10% and to its absolute budget instead, and the next run on the
-  base branch becomes its reference. Record it with the profile that explains the change,
+  the accepted numbers + 10% and to its absolute budget instead, and the results on the
+  base branch since then become its reference (the last one alone until there are three). Record it with the profile that explains the change,
   as `[commands.lint]` does. With `--require-reference`
   (CI), a measured command that no baseline, target or comparable previous result applies to
   fails, and so does a report without a CPU model. It prints, and with `--summary` appends, a
@@ -106,9 +108,17 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   no entry, times get the slowest recorded + `cross_cpu_regression` (20%). RSS keeps 10%. The
   workspace digest in the report must equal `[baseline] digest`. A previous result counts only with the same engine,
   oracle, workspace, run count and CPU model; GitHub's `ubuntu-24.04` runners come on several
-  CPUs, so CI looks for the newest successful development run on the same CPU. One measured
+  CPUs, so CI gathers the newest three successful development runs on the same CPU
+  (`scripts/ci/bench_reference.py`). One measured
   before the recorded reference (`[policy] reference_unix`) does not count: a CPU model last
   seen many merges back would hold a run to that whole interval, and stay red.
+- The reference of a command is the median of the last `REFERENCE_RESULTS` (3) comparable
+  results that measured it (since its accepted change, if one is recorded), its time and its
+  RSS each on their own; with fewer, the last one alone, and the summary and a note say so. A
+  red run never becomes a reference, so one fast runner's result held every later night of its
+  CPU model to it and kept them red with no regression in the code (#3733: the EPYC 7763's
+  `validate_clean` at 0.234 s against 0.273 to 0.279 s on its other nights). The tolerance
+  stays 10%, and a slow outlier among the three does not loosen it either.
 - Peak RSS has a floor: on Linux `exec` records the high-water mark of the memory a child shared
   with xtask until then, so a child's `ru_maxrss` is at least xtask's mark at the spawn. xtask
   resets its own mark to its current RSS before each spawn (`/proc/self/clear_refs`), generates
@@ -135,9 +145,10 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   process of the test binary, alone (`bench::measured_alone`), under `cargo test` and nextest alike.
 - `XTASK_BENCH_INJECT_SLEEP_MS` is test-only: a sleep inside every measured run's timed window.
   `tests/bench.rs` proves that it makes the check fail.
-- CI: [`bench.yml`](../.github/workflows/bench.yml). "The last result" (`--previous`, named after the branch in the messages)
-  is the last result of the workflow's comparison base, `BASE_BRANCH`: `development`
-  (its nightly and manual runs). Only the rust engine is given a last result:
+- CI: [`bench.yml`](../.github/workflows/bench.yml). "The last results" (`--previous`, named after the branch in the messages)
+  are the last results of the workflow's comparison base, `BASE_BRANCH`: `development`
+  (its nightly and manual runs), on the run's CPU model, which `bench_reference.py` writes to
+  `previous/bench.json` as an array, newest first. Only the rust engine is given last results:
   the python engine is a fixed PyPI wheel no change here touches, so a 10% rule against its last
   result measured the runner (one CPU model's runs differed by up to 27%, every command together)
   and it is held to the oracle baseline of its CPU alone. Re-record the baseline only from a CI run

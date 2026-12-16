@@ -2,15 +2,16 @@
 
 The benchmarks run in the nightly (nightly.yml calls bench.yml, its jobs named
 ``Benchmarks / Benchmarks (<engine>)``; before 2026-12, ci.yml's nightly called
-nightly.yml) and in bench.yml run alone; the reference is the newest successful
-run of any of them on the base branch, on the same CPU. gh is a fake that
-answers from the runs below.
+nightly.yml) and in bench.yml run alone; the references are the newest three
+successful runs of any of them on the base branch, on the same CPU (xtask holds
+each command to their median). gh is a fake that answers from the runs below.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -129,15 +130,19 @@ def ci_push(at: str) -> dict[str, Any]:
     return run
 
 
-def find(tmp_path: Path, runs: dict[str, dict[str, Any]]) -> tuple[str | None, FakeGh]:
+def find(tmp_path: Path, runs: dict[str, dict[str, Any]]) -> tuple[list[str], FakeGh]:
     tmp_path.mkdir(exist_ok=True)
     current = tmp_path / "bench.json"
     current.write_text(json.dumps({"host": {"cpu_model": CPU}}), encoding="utf-8")
     fake = FakeGh(runs)
-    found = bench_reference.find_reference(ENV, current, tmp_path / "previous", run_gh=fake)
-    if found is not None:
-        kept = json.loads((tmp_path / "previous" / "bench.json").read_text(encoding="utf-8"))
-        assert kept["run"] == found
+    found = bench_reference.find_references(ENV, current, tmp_path / "previous", run_gh=fake)
+    kept = tmp_path / "previous" / "bench.json"
+    if found:
+        # The reports themselves, newest first: what xtask's --previous reads.
+        reports = json.loads(kept.read_text(encoding="utf-8"))
+        assert [report["run"] for report in reports] == found
+    else:
+        assert not kept.exists()
     assert not (tmp_path / "previous.candidate").exists()
     return found, fake
 
@@ -148,12 +153,12 @@ def test_the_newest_of_either_workflow_wins(tmp_path: Path) -> None:
         "2": bench_alone("2026-11-14T10:00:00Z"),
         "3": ci_push("2026-11-14T12:00:00Z"),
     }
-    assert find(tmp_path, runs)[0] == "2"
+    assert find(tmp_path, runs)[0] == ["2", "1"]
     runs["4"] = ci_nightly("2026-11-15T01:15:00Z")
-    assert find(tmp_path / "again", runs)[0] == "4"
+    assert find(tmp_path / "again", runs)[0] == ["4", "2", "1"]
     # The first night of nightly.yml's own schedule follows ci.yml's last.
     runs["5"] = nightly("2026-12-11T01:15:00Z")
-    assert find(tmp_path / "split", runs)[0] == "5"
+    assert find(tmp_path / "split", runs)[0] == ["5", "4", "2"]
 
 
 def test_a_failed_job_another_cpu_a_lost_artifact_this_run_or_a_pr_is_never_the_reference(
@@ -166,12 +171,12 @@ def test_a_failed_job_another_cpu_a_lost_artifact_this_run_or_a_pr_is_never_the_
         "4": bench_alone("2026-11-13T00:00:00Z", cpu=None),
     }
     found, fake = find(tmp_path, runs)
-    assert found == "1"
+    assert found == ["1"]
     assert fake.downloads == ["4", "3", "1"]
     # This run (900) and a pull request's never are either.
     runs = {"900": ci_nightly("2026-11-15T00:00:00Z"), "5": bench_alone("2026-11-14T00:00:00Z")}
     runs["5"]["event"] = "pull_request"
-    assert find(tmp_path / "own", runs)[0] is None
+    assert find(tmp_path / "own", runs)[0] == []
 
 
 def test_a_busy_branchs_pushes_do_not_crowd_the_nightly_out(tmp_path: Path) -> None:
@@ -181,7 +186,7 @@ def test_a_busy_branchs_pushes_do_not_crowd_the_nightly_out(tmp_path: Path) -> N
     for index in range(100):
         runs[str(1000 + index)] = ci_push(f"2026-11-11T{index // 60:02d}:{index % 60:02d}:00Z")
     found, fake = find(tmp_path, runs)
-    assert found == "1"
+    assert found == ["1"]
     assert fake.downloads == ["1"]
 
 
@@ -189,7 +194,39 @@ def test_a_run_whose_jobs_cannot_be_listed_is_skipped(tmp_path: Path) -> None:
     """One failed jobs request (a rate limit, a 502) must not fail the search."""
     runs = {"1": bench_alone("2026-11-10T00:00:00Z"), "2": ci_push("2026-11-11T00:00:00Z")}
     runs["2"]["jobs"] = None
-    assert find(tmp_path, runs)[0] == "1"
+    assert find(tmp_path, runs)[0] == ["1"]
+
+
+def test_three_results_on_this_cpu_end_the_search(tmp_path: Path) -> None:
+    """#3733: xtask holds each command to the median of the last three green results on
+    this CPU, so one fast runner never sets the reference alone. Another CPU's and a red
+    run's are passed over, and nothing older than the third is downloaded."""
+    runs = {
+        "1": nightly("2026-12-01T01:15:00Z"),
+        "2": nightly("2026-12-02T01:15:00Z"),
+        "3": nightly("2026-12-03T01:15:00Z", cpu="AMD EPYC 9V74 80-Core Processor"),
+        "4": nightly("2026-12-04T01:15:00Z", conclusion="failure"),
+        "5": bench_alone("2026-12-05T10:00:00Z"),
+        "6": nightly("2026-12-06T01:15:00Z"),
+    }
+    found, fake = find(tmp_path, runs)
+    assert found == ["6", "5", "2"]
+    assert fake.downloads == ["6", "5", "3", "2"]
+    # A later search replaces the earlier file.
+    runs["7"] = nightly("2026-12-07T01:15:00Z")
+    found, _ = find(tmp_path, runs)
+    assert found == ["7", "6", "5"]
+
+
+def test_it_gathers_as_many_results_as_xtask_takes_the_median_of() -> None:
+    check = Path(__file__).resolve().parents[2] / "xtask" / "src" / "bench" / "check.rs"
+    declared = re.search(
+        r"^pub const REFERENCE_RESULTS: usize = (\d+);$",
+        check.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert declared is not None
+    assert bench_reference.RESULTS == int(declared.group(1)) == 3
 
 
 def test_the_workflows_agree_with_the_names_it_looks_for() -> None:
