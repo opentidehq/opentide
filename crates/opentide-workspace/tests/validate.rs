@@ -3439,28 +3439,69 @@ configurations:
         assert_eq!(compiled(Some(Check::UuidFormat)), 0);
     }
 
+    /// *run* on a rayon pool of *threads*: what a resumable run checks between
+    /// two asks of `stop` is [`batch_len`] of that pool, not of the host.
+    ///
+    /// [`batch_len`]: opentide_workspace::validate::batch_len
+    fn on_threads<T: Send>(threads: usize, run: impl FnOnce() -> T + Send) -> T {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(run)
+    }
+
+    /// A pool's batch is 32 objects up to 8 threads and 4 per thread above:
+    /// the host's core count changes how often a run is asked to stop.
+    #[test]
+    fn a_batch_is_32_objects_or_4_per_thread() {
+        use opentide_workspace::validate::batch_len;
+        let lens: Vec<usize> = [1, 8, 9, 64]
+            .into_iter()
+            .map(|threads| on_threads(threads, batch_len))
+            .collect();
+        assert_eq!(lens, [32, 32, 36, 256]);
+    }
+
     /// A run that stops at every Nth ask and is resumed to the end reports
     /// what `validate` does, for any N; a call is never asked before its first
-    /// batch, so each makes progress.
+    /// batch, so each makes progress. It holds on one thread and on 64, whose
+    /// batches are 8 times as long: the workspace is sized in batches, so
+    /// each run is asked as often whatever the host's cores (#3914).
     #[test]
     fn a_run_that_stops_and_goes_on_equals_one_that_does_not() {
-        use opentide_workspace::validate::ObjectMemo;
+        for threads in [1, 64] {
+            on_threads(threads, || stops_and_goes_on(threads));
+        }
+    }
+
+    fn stops_and_goes_on(threads: usize) {
+        use opentide_workspace::validate::{ObjectMemo, batch_len};
         use std::cell::Cell;
 
         let fs = workspace();
-        for i in 0..150 {
+        // Four whole batches and part of a fifth of objects with a UUID of
+        // their own: a file that shares one is checked apart, in no batch.
+        // 150 files on one thread.
+        let batched = 4 * batch_len() + 8;
+        let (mut i, mut own) = (0, 0);
+        while own < batched {
             // Every 10th shares the first's UUID, every 7th has no name.
             let uuid = if i % 10 == 0 {
                 U1.to_string()
             } else {
                 format!("11111111-1111-4111-8111-{i:012}")
             };
+            if i % 10 != 0 || i == 0 {
+                own += 1;
+            }
             let text = if i % 7 == 0 {
                 format!("metadata:\n  uuid: {uuid}\n  schema: rule::1.1\n")
             } else {
                 rule(&uuid, &format!("Rule {i}"))
             };
-            fs.write(format!("/ws/objects/rules/rule-{i:03}.yaml"), text);
+            fs.write(format!("/ws/objects/rules/rule-{i:04}.yaml"), text);
+            i += 1;
         }
         let workspace = open(&fs);
         let expected = workspace.validate(&Options::default());
@@ -3475,7 +3516,10 @@ configurations:
             let mut attempts = 0;
             let resumed = loop {
                 attempts += 1;
-                assert!(attempts < 100, "every {nth}: it never finishes");
+                assert!(
+                    attempts < 100,
+                    "{threads} threads, every {nth}: it never finishes"
+                );
                 let options = Options {
                     memo: Some(&memo),
                     stop: Some(&stop),
@@ -3485,17 +3529,13 @@ configurations:
                     break done;
                 }
             };
-            assert!(attempts > 1, "every {nth}: it never stopped");
-            assert_eq!(resumed.report.issues, expected.report.issues, "every {nth}");
-            assert_eq!(
-                resumed.report.warnings, expected.report.warnings,
-                "every {nth}"
-            );
-            assert_eq!(resumed.failed, expected.failed, "every {nth}");
-            assert_eq!(
-                resumed.summary.objects, expected.summary.objects,
-                "every {nth}"
-            );
+            let case = format!("{threads} threads, every {nth}");
+            // Four asks a pass, one before each batch but the first of a call.
+            assert_eq!(attempts, 1 + 4 / nth, "{case}: attempts");
+            assert_eq!(resumed.report.issues, expected.report.issues, "{case}");
+            assert_eq!(resumed.report.warnings, expected.report.warnings, "{case}");
+            assert_eq!(resumed.failed, expected.failed, "{case}");
+            assert_eq!(resumed.summary.objects, expected.summary.objects, "{case}");
         }
     }
 
