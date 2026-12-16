@@ -11,6 +11,7 @@ use crate::Target;
 use crate::input;
 use crate::oracles::{self, Cover, budgets};
 
+mod findings;
 mod kuery;
 mod metamorphic;
 mod query_at;
@@ -351,6 +352,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         kuery::exercise(text, &response.diagnostics, &response.tokens);
         asked.kuery = true;
     }
+    findings::exercise(language, text, &response, setting);
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
