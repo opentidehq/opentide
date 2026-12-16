@@ -2,20 +2,24 @@
 //!
 //! A language target's shared checks hold the shape of an answer (its ranges in
 //! the text, its tokens tiling it, its tree being the text), and that shape
-//! holds for a finding placed on the whitespace beside a clause, or a warning
-//! about a word the text does not have there. Each module here holds one
-//! language's findings and answers to the text they cover, in the direction a
-//! working engine never breaks, on any input; each check has a test that feeds
-//! it a broken answer. Kibana KQL's own are `super::kuery`'s.
+//! holds for a finding placed on the whitespace beside a clause, or a hover
+//! about a word the text does not have. Each module here holds one language's
+//! findings and answers to the text they cover, in the direction a working
+//! engine never breaks, on any input; each check has a test that feeds it a
+//! broken answer. Kibana KQL's own are `super::kuery`'s.
 
-use opentide_analysis::{AnalyzeResponse, LanguageId};
+use opentide_analysis::{AnalyzeResponse, HighlightToken, LanguageId};
 
 use super::Setting;
 
 mod datadog;
 mod eql;
 mod esql;
+mod exabeam;
 mod kql;
+mod kql;
+mod lucene;
+mod yaral;
 
 /// The checks of `language`'s module on the analysis of `text` in the default
 /// setting (`response`), and on what the drawn `setting` answers.
@@ -25,6 +29,61 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Eql => eql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Esql => esql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Kql => kql::exercise(text, &response.diagnostics, &response.tokens),
+        LanguageId::Lucene => lucene::exercise(text, &response.tokens),
+        LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
+        LanguageId::Yaral => yaral::exercise(text, &response.diagnostics),
         _ => {}
+    }
+}
+
+/// The offsets hover is asked at: the text's start and end, and each token's
+/// start and end, up to 32 tokens.
+fn hover_offsets(text: &str, tokens: &[HighlightToken]) -> Vec<usize> {
+    let mut at = vec![0, text.len()];
+    for token in tokens.iter().take(32) {
+        at.push(token.span.start);
+        at.push(token.span.end);
+    }
+    at.sort_unstable();
+    at.dedup();
+    at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentide_core::{ByteSpan, Position, Range};
+
+    fn token(start: usize, end: usize) -> HighlightToken {
+        let at = |c: usize| Position {
+            line: 0,
+            character: u32::try_from(c).unwrap_or(0),
+        };
+        HighlightToken {
+            span: ByteSpan::new(start, end),
+            range: Range {
+                start: at(start),
+                end: at(end),
+            },
+            capture: "keyword".to_string(),
+            token_type: 0,
+        }
+    }
+
+    /// Hover is asked at the text's ends and at each token's, once each, and
+    /// at no more than 32 tokens'.
+    #[test]
+    fn hover_is_asked_at_the_ends_of_the_text_and_of_each_token() {
+        assert_eq!(
+            hover_offsets("abcdefgh", &[token(2, 4), token(4, 7)]),
+            [0, 2, 4, 7, 8]
+        );
+        assert_eq!(hover_offsets("", &[]), [0]);
+        let many: Vec<HighlightToken> = (0..40).map(|i| token(2 * i, 2 * i + 1)).collect();
+        let text = "x".repeat(100);
+        let at = hover_offsets(&text, &many);
+        assert_eq!(at.len(), 2 + 64 - 1, "{at:?}");
+        assert_eq!(at.last(), Some(&100));
+        assert!(!at.contains(&64), "the 33rd token is not asked: {at:?}");
     }
 }
