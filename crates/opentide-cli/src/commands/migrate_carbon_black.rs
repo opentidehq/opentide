@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
+use opentide_core::json::TomlTable;
 use opentide_schema::configuration::modifiers::OPERATIONS;
 use opentide_schema::objects::platform::carbon_black::REMOVED_REPORT_KEY;
 use opentide_workspace::{OsFs, root};
@@ -118,7 +119,7 @@ fn strip_modifiers(text: &str) -> Result<Option<String>, String> {
     };
     // Read back: the edited file must be the file without the key, and
     // nothing else changed (a line ending inside a string, a value).
-    if toml::from_str::<toml::Table>(&written).ok() != without_modifier_key(text) {
+    if read_toml(&written) != without_modifier_key(text) {
         return Err(format!(
             "modifiers.*.{REMOVED_REPORT_KEY} cannot be removed: the edited file does not read \
              back as the file without it; remove it by hand"
@@ -127,26 +128,30 @@ fn strip_modifiers(text: &str) -> Result<Option<String>, String> {
     Ok(Some(written))
 }
 
+/// `text` read as TOML, straight into an [`Object`]; `None` when it is not
+/// TOML.
+fn read_toml(text: &str) -> Option<Object> {
+    toml::from_str::<TomlTable>(text)
+        .ok()
+        .map(|TomlTable(table)| table)
+}
+
 /// `text`, a platform file, read as TOML with the key taken out of every
 /// operation table of its `[[modifiers]]` (an operation left empty goes too):
 /// what [`strip_modifiers`]'s edit must read back as.
-fn without_modifier_key(text: &str) -> Option<toml::Table> {
-    let mut table: toml::Table = toml::from_str(text).ok()?;
-    let modifiers = table
-        .get_mut("modifiers")
-        .and_then(toml::Value::as_array_mut)
-        .map(Vec::as_mut_slice)
-        .unwrap_or_default();
-    for modifier in modifiers.iter_mut().filter_map(toml::Value::as_table_mut) {
+fn without_modifier_key(text: &str) -> Option<Object> {
+    let mut table = read_toml(text)?;
+    let modifiers = match table.get_mut("modifiers") {
+        Some(Json::Array(modifiers)) => modifiers.as_mut_slice(),
+        _ => &mut [],
+    };
+    for modifier in modifiers.iter_mut().filter_map(Json::as_object_mut) {
         for operation in OPERATIONS {
-            let Some(edits) = modifier
-                .get_mut(operation)
-                .and_then(toml::Value::as_table_mut)
-            else {
+            let Some(edits) = modifier.get_mut(operation).and_then(Json::as_object_mut) else {
                 continue;
             };
-            if edits.remove(REMOVED_REPORT_KEY).is_some() && edits.is_empty() {
-                modifier.remove(operation);
+            if edits.take(REMOVED_REPORT_KEY).is_some() && edits.is_empty() {
+                modifier.take(operation);
             }
         }
     }
@@ -524,7 +529,7 @@ mod tests {
     /// rest as read.
     #[test]
     fn the_read_back_is_the_file_without_the_key() {
-        let expected: toml::Table = toml::from_str(
+        let expected = read_toml(
             "[[tenants]]\nname = \"prod\"\n[[modifiers]]\nname = \"a\"\n[[modifiers]]\nname = \
              \"b\"\nset = { tags = [\"x\"] }\n",
         )
@@ -540,7 +545,7 @@ mod tests {
         assert_eq!(without_modifier_key("[[modifiers]\n"), None);
         assert_eq!(
             without_modifier_key("name = \"x\"\n"),
-            Some(toml::from_str("name = \"x\"\n").unwrap())
+            read_toml("name = \"x\"\n")
         );
     }
 
