@@ -13,8 +13,8 @@
 //!   is an unknown column.
 //! - `distinct`: after `distinct A`, another plain name is an unknown column.
 //! - `made`: a `where` that reads a column the operator right before it makes
-//!   (`extend`, `project`, `summarize`, `distinct` `X = ...`) is not told to come
-//!   first: it cannot (#109).
+//!   (`extend`, `project`, `summarize`, `distinct` `X = ...`, and `summarize ...
+//!   by tostring(X)`) is not told to come first: it cannot (#109).
 //! - `narrowed`: a `join` on a `let` whose query ends in `summarize` is not told
 //!   to project first: the summarize narrowed it.
 //! - `arg_max`: `summarize arg_max(A, *) by K` of a documented table copies no
@@ -144,9 +144,9 @@ fn typo_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
         return None;
     }
     let columns = table_columns(table);
-    if !columns.contains(name) {
-        let near =
-            opentide_core::suggest::closest_within(name, columns.iter().map(String::as_str), 1)?;
+    let near = opentide_core::suggest::closest_within(name, columns.iter().map(String::as_str), 1)
+        .filter(|_| !columns.contains(name));
+    if let Some(near) = near {
         // A name that folds to a column (another case) is not a typo of it here.
         if opentide_core::suggest::fold(near) == opentide_core::suggest::fold(name) {
             return None;
@@ -156,7 +156,11 @@ fn typo_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
         });
     }
     let at = text.find(&format!(" {name} "))? + 1;
-    if name.len() < 4 || !is_column_at(text, at) {
+    // A column of this table, or of the ASIM schema it is: not one the open schema of
+    // an unknown table lends its name.
+    let of_it = opentide_kql::hover(text, at, opentide_kql::Dialect::Sentinel)
+        .is_some_and(|h| h.contains(&format!("`{table}`")) || h.contains("of the ASIM"));
+    if name.len() < 4 || !is_column_at(text, at) || !of_it {
         return None;
     }
     let cut = name.len() - 2;
@@ -245,8 +249,16 @@ fn made_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let (op, items) = operator(middle);
     let name = where_name(filter)?;
     let items = items.replace(" by ", ", ");
+    // `summarize ... by tostring(X)` makes a column `X` of its own (Kusto names the key
+    // after the column it converts).
+    let converted = op == "summarize"
+        && middle.split_once(" by ").is_some_and(|(_, by)| {
+            top_items(by)
+                .iter()
+                .any(|k| k.trim() == format!("tostring({name})"))
+        });
     let made = matches!(op, "extend" | "project" | "summarize" | "distinct")
-        && assigned(&items).contains(&name);
+        && (assigned(&items).contains(&name) || converted);
     let told = diagnostics
         .iter()
         .any(|d| d.code == codes::KQL_WHERE_NOT_FIRST);
@@ -369,7 +381,7 @@ mod tests {
     }
 
     /// The texts of the seeds this module adds to `seeds/kql`.
-    pub(super) const SEEDS: [&str; 12] = [
+    pub(super) const SEEDS: [&str; 13] = [
         "SecurityEvent | where Acount == 1",
         "_Im_NetworkSession | where SrcIpAddr == 1",
         "datatable(a:string)[\"x\"] | where b == \"y\"",
@@ -378,6 +390,7 @@ mod tests {
         "Foo_CL | project c = a | where c > 1",
         "Foo_CL | summarize c = count() by a | where c > 1",
         "Foo_CL | distinct c = a | where c > 1",
+        "SecurityEvent | summarize count() by tostring(Account) | where Account != 1",
         "let s = (SecurityEvent | summarize count() by Account); s | join (Syslog) on Account | project Account",
         "SecurityEvent | summarize arg_max(TimeGenerated, *) by Account | where Account1 == 1",
         "SecurityEvent | where Account : \"x\" matches regex \"y\"",
@@ -447,7 +460,7 @@ mod tests {
             codes::KQL_WHERE_NOT_FIRST,
             "`where` is not the first operator",
         )];
-        for text in &SEEDS[4..8] {
+        for text in &SEEDS[4..9] {
             assert_eq!(made_fault(text, &analysis(text)), None, "{text}");
             assert!(made_fault(text, &told).is_some(), "{text}");
         }
@@ -456,23 +469,23 @@ mod tests {
             None,
             "not made"
         );
-        let text = SEEDS[8];
+        let text = SEEDS[9];
         assert_eq!(narrowed_fault(text, &analysis(text)), None);
         let join = [finding(
             codes::KQL_JOIN_SUMMARIZE_BEFORE_PROJECT,
             "project first",
         )];
         assert!(narrowed_fault(text, &join).is_some());
-        let text = SEEDS[9];
+        let text = SEEDS[10];
         assert_eq!(arg_max_fault(text, &analysis(text)), None);
         assert!(arg_max_fault(text, &none).is_some());
-        let text = SEEDS[10];
+        let text = SEEDS[11];
         assert_eq!(term_fault(text, &analysis(text)), None);
         assert!(term_fault(text, &none).is_some());
         let text = "union SecurityEvent Syslog";
         assert_eq!(union_fault(text, &analysis(text)), None);
         assert!(union_fault(text, &none).is_some());
-        let text = SEEDS[11];
+        let text = SEEDS[12];
         assert_eq!(quoted_fault(text), None);
         assert_eq!(
             sorted_codes(&[finding("b", "x"), finding("a", "y")]),

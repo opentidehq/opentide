@@ -397,7 +397,6 @@ impl SyntaxKind {
             K::IDENT | K::QUOTED_IDENT => "a name".into(),
             K::STRING => "a string".into(),
             K::NUMBER => "a number".into(),
-            K::TIMESPAN => "a timespan".into(),
             K::TYPED_LITERAL => "a typed literal".into(),
             K::HINT_NAME => "a hint such as `hint.strategy`".into(),
             K::BOOLEAN => "`true` or `false`".into(),
