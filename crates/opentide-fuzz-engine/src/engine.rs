@@ -81,6 +81,9 @@ pub struct Options {
     pub name: String,
     /// The resident-set cap in megabytes (0: none).
     pub rss_limit_mb: u64,
+    /// The CPU time one run may use ([`EXEC_TIMEOUT`] unless a test shortens it; ten times it
+    /// on the wall clock, [`guard::wall_limit`]).
+    pub timeout: Duration,
     /// Leave out of the observer the counters no input touches (see [`fuzz`]).
     pub prune: bool,
     /// The size of the pieces the counters are pruned in.
@@ -115,6 +118,7 @@ impl Options {
             tokens: Vec::new(),
             name: String::from("target"),
             rss_limit_mb: guard::DEFAULT_RSS_LIMIT_MB,
+            timeout: EXEC_TIMEOUT,
             prune: true,
             chunk: DEFAULT_CHUNK,
             recheck_execs: DEFAULT_RECHECK_EXECS,
@@ -595,9 +599,9 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
         .fuzzer(&mut fuzzer)
         .state(&mut state)
         .event_mgr(&mut manager)
-        // The monitor of `guard` ends a run at `EXEC_TIMEOUT` with its signature; this is the
-        // backstop for a run it cannot reach.
-        .timeout(EXEC_TIMEOUT + Duration::from_secs(1))
+        // The monitor of `guard` ends a run past its CPU time or its wall clock with its
+        // signature; this wall-clock timer is the backstop for a run it cannot reach.
+        .timeout(guard::backstop(options.timeout))
         .build()
         .map_err(lib)?;
     let cmplog = StdCmpObserver::new("cmplog", OwnedRefMut::Owned(Box::new(GlobalCmpLog)), true);
@@ -738,7 +742,7 @@ pub fn fuzz(options: &Options) -> Result<Report> {
         target: options.name.clone(),
         sink: guard::Sink::Beside(options.out.join("crashes")),
         rss_limit_mb: options.rss_limit_mb,
-        timeout: EXEC_TIMEOUT,
+        timeout: options.timeout,
     })
     .context("start the monitor")?;
     hooks::set_per_site(options.cmp_per_site);
@@ -1064,17 +1068,22 @@ mod tests {
     /// Whether the slow target has been through already.
     static SLOWED: AtomicBool = AtomicBool::new(false);
 
-    /// Takes 1.5 s for its first input: longer than the backstop would be were it `EXEC_TIMEOUT`
-    /// less a second, and shorter than the monitor's own limit.
+    /// How long [`slow_once`] sleeps: past the CPU limit on the wall clock, the run a loaded
+    /// runner gives linear work (#3796), and within the wall clock's limit.
+    const SLOW_ONCE: Duration = Duration::from_millis(2500);
+
+    /// Takes [`SLOW_ONCE`] for its first input, asleep: no CPU time, so neither of the
+    /// monitor's limits is passed, and longer than LibAFL's timer would be were the backstop
+    /// the CPU limit or less.
     fn slow_once(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         if !SLOWED.swap(true, Relaxed) {
-            std::thread::sleep(Duration::from_millis(1500));
+            std::thread::sleep(SLOW_ONCE);
         }
         Ok(())
     }
 
     #[test]
-    fn a_run_the_monitor_lets_pass_is_not_cut_short_by_the_backstop() {
+    fn a_run_that_waits_past_its_cpu_limit_is_no_timeout_and_the_backstop_lets_it_end() {
         let _one = ONE_LOOP_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1089,8 +1098,8 @@ mod tests {
         })
         .expect("the monitor starts");
         assert!(
-            Duration::from_millis(1500) < EXEC_TIMEOUT,
-            "the monitor lets 1.5 s pass"
+            EXEC_TIMEOUT < SLOW_ONCE && SLOW_ONCE < guard::wall_limit(EXEC_TIMEOUT),
+            "past the CPU limit on the wall clock, within the wall clock's"
         );
         let began = Instant::now();
         let pieces = chunks(&regions(), options.chunk);
