@@ -8,7 +8,8 @@
 //! on any input:
 //!
 //! - `cql_event`: a `cql_unknown_event` warning never names an event the
-//!   catalog has, and what it suggests instead is one.
+//!   catalog has, nor a pattern (`Process*` names no one event), and what it
+//!   suggests instead is one.
 //! - `cql_function`: in a query with no syntax error, each name the lexer reads
 //!   as a function's (a word that touches its `(`) is highlighted as a function
 //!   (`function`, or `function.builtin` for one of the catalog's).
@@ -63,10 +64,15 @@ fn event_fault(diagnostics: &[Diagnostic], known: &dyn Fn(&str) -> bool) -> Opti
         .iter()
         .filter(|d| d.code == codes::CQL_UNKNOWN_EVENT)
     {
-        if let Some(name) = named(&d.message)
-            && known(name)
-        {
-            return Some(format!("`{name}` is a known event, and called unknown"));
+        if let Some(name) = named(&d.message) {
+            if known(name) {
+                return Some(format!("`{name}` is a known event, and called unknown"));
+            }
+            if name.contains('*') {
+                return Some(format!(
+                    "`{name}` is a pattern, and called an unknown event"
+                ));
+            }
         }
         if let Some(suggested) = &d.suggestion
             && !known(suggested)
@@ -119,7 +125,7 @@ mod tests {
     /// close to a known one, and function calls.
     #[test]
     fn the_engine_s_findings_are_what_the_catalog_and_the_lexer_say() {
-        let text = "#event_simpleName=ProcessRollup2 | event_simpleName=ProcessRollup | groupBy(aid, function=count())";
+        let text = "#event_simpleName=ProcessRollup2 | event_simpleName=ProcessRollup | #event_simpleName=Process* | groupBy(aid, function=count())";
         let response = opentide_analysis::analyze(
             &opentide_analysis::MemoryWorkspace { files: Vec::new() },
             opentide_analysis::AnalyzeRequest {
@@ -159,6 +165,7 @@ mod tests {
             None
         );
         assert!(event_fault(&[warning("ProcessRollup2", None)], &known).is_some());
+        assert!(event_fault(&[warning("Process*", None)], &known).is_some());
         assert!(event_fault(&[warning("Other", Some("xyzzy"))], &known).is_some());
         assert_eq!(named("`a` b `c`"), Some("a"));
         assert_eq!(named("no name"), None);

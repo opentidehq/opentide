@@ -301,7 +301,7 @@ mod ip_tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("fieldquery.rs"),
-            0x8d71_72c5_677b_0685,
+            0x3890_442f_2db9_70ea,
             |written| {
                 for bytes in super::super::tests::buffers(3_000, 0x2771_0000_0001) {
                     written.add(&super::super::kuery::query(&mut Unstructured::new(&bytes)));

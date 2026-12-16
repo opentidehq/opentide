@@ -400,10 +400,11 @@ fn too_complex_with(re: &Re, stack: Stack, work: &mut u64) -> Option<Verdict> {
             Err(Determinize::OverBudget) => None,
         };
     }
-    // Lucene 9's CompiledAutomaton: empty and total automata are done; the
-    // rest is determinized, a single string is done, and the rest goes
-    // through a recursive finiteness check limited to 1000 levels.
-    if a.len() == 0 || is_empty_language(&a) || is_total(&a) {
+    // Lucene 9's CompiledAutomaton: empty and total automata are done (an
+    // automaton of no states has an empty language); the rest is
+    // determinized, a single string is done, and the rest goes through a
+    // recursive finiteness check limited to 1000 levels.
+    if is_empty_language(&a) || is_total(&a) {
         return Some(Verdict::Ok);
     }
     let det = match determinize(a, DETERMINIZE_WORK_LIMIT, work) {

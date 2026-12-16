@@ -38,17 +38,30 @@ fn fields(platform: &str) -> &'static [Field] {
 
 /// A query drawn from `u` for `platform`.
 pub fn query(u: &mut Unstructured<'_>, platform: &str) -> String {
-    let catalog = fields(platform);
-    let mut cx = Cx::new(Draw::new(u), 3);
-    cx.expression(&SPELLING, &mut |cx| term(cx, catalog))
+    drawn(u, platform).0
 }
 
-/// A range's bound: a value of `kind`, or `*`.
+/// A query drawn from `u` for `platform`, and whether it was drawn a slip
+/// (drawn first, whatever the platform): one drawn none is a query Lucene's
+/// grammar accepts, and the `lucene` target holds it to that.
+pub fn drawn(u: &mut Unstructured<'_>, platform: &str) -> (String, bool) {
+    let catalog = fields(platform);
+    let mut cx = Cx::new(Draw::new(u), 3);
+    let slipped = cx.slips.pending();
+    (
+        cx.expression(&SPELLING, &mut |cx| term(cx, catalog)),
+        slipped,
+    )
+}
+
+/// A range's bound: a value of `kind`, or `*`. A bound runs to the next space,
+/// escaped or not (Lucene's `RANGE_GOOP`), so a value's escaped space is an
+/// escaped `-` there.
 fn bound(cx: &mut Cx<'_, '_>, kind: Kind) -> String {
     if cx.d.chance(1, 6) {
         "*".to_owned()
     } else {
-        cx.plain_value(kind)
+        cx.plain_value(kind).replace("\\ ", "\\-")
     }
 }
 
@@ -203,7 +216,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("lucene.rs"),
-            0xaf8d_1515_07e8_8010,
+            0x6e58_c44b_4352_a0be,
             |written| {
                 for platform in ["", "elastic", "carbon_black_cloud", "graylog"] {
                     for bytes in buffers(2_000, 0x2771_0000_0003) {
