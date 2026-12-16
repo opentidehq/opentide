@@ -276,6 +276,35 @@ mod tests {
         assert_eq!(std::fs::read(&held).unwrap(), b"status: STAGING\n");
     }
 
+    /// A folder the disk does not have lists the files held in it, and is an
+    /// error, as on the disk, when it holds none: a folder that does not
+    /// exist is never read as an empty one.
+    #[test]
+    fn a_folder_missing_from_the_disk_lists_its_held_files_or_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("rules");
+        let held = missing.join("new.yaml");
+        let overlay = Overlay::new([(held, b"status: PREVIEW\n".to_vec())]);
+        let names: Vec<String> = overlay
+            .read_dir(&missing)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, ["new.yaml"]);
+        let error = overlay.read_dir(&dir.path().join("other")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        // A folder of the disk with nothing held in it lists the disk's files.
+        std::fs::write(dir.path().join("on-disk.yaml"), "").unwrap();
+        let names: Vec<String> = overlay
+            .read_dir(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, ["on-disk.yaml"]);
+    }
+
     fn github(reference: &str, extra: &[(&str, &str)]) -> Env {
         let mut pairs = vec![
             ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
