@@ -23,8 +23,8 @@ use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    BoxFuture, DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation,
-    Platform, TenantContext,
+    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, Deployer,
+    Operation, Platform, TenantContext,
 };
 
 const GONE: &str = "00000000-0000-4000-8113-000000000001";
@@ -254,6 +254,8 @@ struct Recorder {
     id: &'static str,
     answers: Mutex<Vec<Result<(), DeployError>>>,
     seen: Mutex<Vec<Seen>>,
+    /// Each done delete says the tenant had no such rule (`RULE_GONE`).
+    gone: bool,
 }
 
 impl Deployer for Recorder {
@@ -275,7 +277,17 @@ impl Deployer for Recorder {
         };
         let remote = (request.operation != Operation::Delete).then(|| "77".to_owned());
         let operation = request.operation;
-        Box::pin(async move { next.map(|()| DeployOutcome::new(remote, operation)) })
+        let gone = self.gone && operation == Operation::Delete;
+        Box::pin(async move {
+            next.map(|()| {
+                let mut done = DeployOutcome::new(remote, operation);
+                if gone {
+                    done.events
+                        .push(DeployEvent::new(opentide_connectors::connector::RULE_GONE));
+                }
+                done
+            })
+        })
     }
 }
 
@@ -296,10 +308,20 @@ fn recorder(
     platform: &'static str,
     answers: Vec<Result<(), DeployError>>,
 ) -> (Registry, &'static Recorder) {
+    recording(platform, answers, false)
+}
+
+/// [`recorder`], each done delete reported gone when *gone*.
+fn recording(
+    platform: &'static str,
+    answers: Vec<Result<(), DeployError>>,
+    gone: bool,
+) -> (Registry, &'static Recorder) {
     let recorder: &'static Recorder = Box::leak(Box::new(Recorder {
         id: platform,
         answers: Mutex::new(answers),
         seen: Mutex::new(Vec::new()),
+        gone,
     }));
     let mut registry = Registry::new();
     registry.register(Box::new(Forward(recorder))).unwrap();
@@ -361,6 +383,70 @@ fn a_deleted_sentinel_rule_is_retired_by_its_uuid_with_prune() {
     assert_eq!(changes[0].get("retired"), Some(&Json::Bool(true)));
     assert_eq!(changes[0].get("status"), Some(&Json::str("PRODUCTION")));
     assert!(stderr.contains("✓ deleted   Gone rule"), "{stderr}");
+}
+
+/// A retirement the connector reports gone (the tenant's own "no such
+/// rule", `RULE_GONE`) deleted nothing: `skipped`, already gone, counted
+/// under no `delete`, its recorded id forgotten (#3910).
+#[test]
+fn a_retirement_the_connector_reports_gone_is_skipped_and_forgotten() {
+    let ws = s1_state();
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{KEPT}.json")),
+    )
+    .unwrap();
+    let (registry, _) = recording("sentinel_one", Vec::new(), true);
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    let (sent, _) = deploy(ws.path(), &args, &registry);
+    assert_eq!(
+        rows(&sent),
+        [(
+            GONE.to_owned(),
+            "skipped".to_owned(),
+            Some("delete".to_owned()),
+            true
+        )]
+    );
+    let Some(Json::Array(results)) = get(&sent, "results") else {
+        panic!("results")
+    };
+    assert_eq!(
+        results[0].get("reason"),
+        Some(&Json::str("already gone from the tenant"))
+    );
+    let summary = &sent.result.summary;
+    assert_eq!(summary.get("delete"), Some(&Json::Int(0)), "{summary:?}");
+    assert!(
+        !ws.path()
+            .join(format!(".opentide/states/deployment/{GONE}.json"))
+            .exists()
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
+/// On a platform whose connector reports its own "no such rule" as gone, a
+/// retirement that fails with `404` met the route's (a wrong address, a
+/// proxy): it fails, and is not taken for gone (#3910).
+#[test]
+fn a_retirement_failed_404_on_a_platform_with_its_own_not_found_fails() {
+    let ws = sentinel_push();
+    let route = DeployError::rule(
+        DeployFailure::new("tenant_refused", "HTTP 404 Not Found").with_status(404),
+    );
+    let (registry, _) = recorder("sentinel", vec![Err(route)]);
+    let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert_eq!(
+        rows(&sent),
+        [(
+            GONE.to_owned(),
+            "failed".to_owned(),
+            Some("delete".to_owned()),
+            true
+        )]
+    );
+    assert_ne!(sent.result.exit, ExitCode::Success);
 }
 
 #[test]
