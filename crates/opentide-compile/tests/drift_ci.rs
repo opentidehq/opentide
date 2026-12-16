@@ -2077,6 +2077,10 @@ fn a_manual_platform_that_is_no_registry_id_is_refused_before_anything_runs() {
         let output = std::process::Command::new("sh")
             .current_dir(dir.path())
             .env("OPENTIDE_DRIFT_PLATFORM", hostile)
+            // A locale that collates upper case inside `a-z` in macOS's
+            // `/bin/sh` (bash 3.2): the check must not depend on it, on any
+            // runner. Where the locale is missing, the shell keeps C's.
+            .env("LC_ALL", "en_US.UTF-8")
             .args(["-e", "-c", &script])
             .output()
             .unwrap();
