@@ -619,6 +619,14 @@ const NAMED: &[(LanguageId, u8, &str, &[&str])] = &[
         &[" base64(\"", "\")"],
     ),
     (LanguageId::Yara, 1, "regex-flags", &["= /", "/is"]),
+    (LanguageId::Yara, 0, "regex-flag-group", &["= /", "(?i-s:"]),
+    (
+        LanguageId::Yara,
+        1,
+        "many-strings-and-a-wildcard",
+        &["$s8 = ", "($s*)"],
+    ),
+    (LanguageId::Yara, 1, SLIP, &["with slip0 = 1"]),
     (LanguageId::Yara, 1, "of-percent", &["% of "]),
     (
         LanguageId::Yara,
@@ -772,6 +780,27 @@ fn kind_of(language: LanguageId, platform: &'static str) -> Kind {
     Kind { language, platform }
 }
 
+/// The seed whose file slips YARA-X-only syntax into a profile that refuses it:
+/// its one error is that.
+const SLIP: &str = "yara-x-slip";
+
+/// Whether a seed's text is what its name says it is: clean, or for [`SLIP`],
+/// with no error but `yara_x_only_syntax`, and that one.
+fn as_named(kind: Kind, name: &str, text: &str) -> bool {
+    if name != SLIP {
+        return is_clean(kind, text);
+    }
+    let errors: Vec<String> = diagnostics(kind, text)
+        .into_iter()
+        .filter(|(_, severity, _)| *severity == Severity::Error)
+        .map(|(code, _, _)| code)
+        .collect();
+    !errors.is_empty()
+        && errors
+            .iter()
+            .all(|code| code == opentide_core::codes::YARA_X_ONLY_SYNTAX)
+}
+
 #[test]
 fn each_generated_seed_still_draws_the_construct_in_its_name_and_is_clean() {
     let mut seen: Vec<Vec<u8>> = Vec::new();
@@ -786,7 +815,7 @@ fn each_generated_seed_still_draws_the_construct_in_its_name_and_is_clean() {
             );
         }
         assert!(
-            is_clean(kind_of(*language, platform), &text),
+            as_named(kind_of(*language, platform), name, &text),
             "generated-{name} draws a text with an error:\n{text}"
         );
         assert!(
@@ -817,7 +846,8 @@ fn regenerate_seeds() {
     for (language, platform_byte, name, needles) in NAMED {
         let header = [1, *platform_byte, 0, 0];
         let fits = |text: &str, platform: &'static str| {
-            needles.iter().all(|n| text.contains(n)) && is_clean(kind_of(*language, platform), text)
+            needles.iter().all(|n| text.contains(n))
+                && as_named(kind_of(*language, platform), name, text)
         };
         if let Ok(bytes) = std::fs::read(seed_path(*language, name)) {
             let (text, platform) = seed_text(*language, &bytes);

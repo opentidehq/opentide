@@ -354,7 +354,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         asked.kuery = true;
     }
     if language == LanguageId::Yara && text.len() <= EXTRA_MAX_INPUT {
-        yara::exercise(text, &response.tokens);
+        yara::exercise(text, &response.diagnostics, &response.tokens);
     }
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.

@@ -10,7 +10,9 @@
 //!
 //! - `yara_drawn`: a YARA file with no flaw has no error under the setting it
 //!   was drawn for, but Bitdefender's ASCII check on a file drawn to have a
-//!   character outside ASCII ([`yara::Drawn::non_ascii`]); a file with a flaw
+//!   character outside ASCII ([`yara::Drawn::non_ascii`]) and the profile's
+//!   refusal of the YARA-X-only syntax a file is drawn to slip in
+//!   ([`yara::Drawn::yara_x`], which then has that error); a file with a flaw
 //!   has an error of that flaw ([`yara_flaw_codes`]). The generator holds its
 //!   own rates over 10,000 fixed draws a profile (`rule_validity.rs`); this
 //!   holds every draw, the fuzzer's included.
@@ -37,9 +39,14 @@ pub struct Drawn {
 enum Known {
     /// Nothing: the generator does not say.
     Nothing,
-    /// A YARA file: its flaw, and whether it may have a character outside
-    /// ASCII under the Bitdefender profile.
-    Yara { flaw: Option<Flaw>, non_ascii: bool },
+    /// A YARA file: its flaw, whether it may have a character outside ASCII
+    /// under the Bitdefender profile, and whether it writes YARA-X-only syntax
+    /// under a profile that refuses it.
+    Yara {
+        flaw: Option<Flaw>,
+        non_ascii: bool,
+        yara_x: bool,
+    },
 }
 
 impl From<String> for Drawn {
@@ -58,6 +65,7 @@ impl From<yara::Drawn> for Drawn {
             known: Known::Yara {
                 flaw: drawn.flaw,
                 non_ascii: drawn.non_ascii,
+                yara_x: drawn.yara_x,
             },
         }
     }
@@ -99,36 +107,46 @@ impl Drawn {
         match self.known {
             Known::Nothing => None,
             Known::Yara {
-                flaw: None,
+                flaw,
                 non_ascii,
-            } => {
-                let unexpected: Vec<&str> = errors
-                    .iter()
-                    .copied()
-                    .filter(|code| !(non_ascii && *code == codes::BITDEFENDER_YARA_ASCII))
-                    .collect();
-                (!unexpected.is_empty()).then(|| {
-                    (
-                        "yara_drawn",
-                        format!("a file drawn with no flaw has errors {unexpected:?}"),
-                    )
-                })
-            }
-            Known::Yara {
-                flaw: Some(flaw), ..
-            } => {
-                let of_flaw = yara_flaw_codes(flaw);
-                (!errors.iter().any(|code| of_flaw.contains(code))).then(|| {
-                    (
-                        "yara_drawn",
-                        format!(
-                            "a file drawn with the flaw {flaw:?} has none of its errors {of_flaw:?}, but {errors:?}"
-                        ),
-                    )
-                })
-            }
+                yara_x,
+            } => yara_fault(&errors, flaw, non_ascii, yara_x).map(|fault| ("yara_drawn", fault)),
         }
     }
+}
+
+/// What is wrong with the `errors` of a YARA file drawn with `flaw`, that may
+/// have a character outside ASCII (`non_ascii`) and that slips YARA-X-only
+/// syntax into a profile that refuses it (`yara_x`).
+fn yara_fault(
+    errors: &[&str],
+    flaw: Option<Flaw>,
+    non_ascii: bool,
+    yara_x: bool,
+) -> Option<String> {
+    if yara_x && !errors.contains(&codes::YARA_X_ONLY_SYNTAX) {
+        return Some(format!(
+            "a file drawn with YARA-X-only syntax for a profile that refuses it has no `{}`, but {errors:?}",
+            codes::YARA_X_ONLY_SYNTAX
+        ));
+    }
+    if let Some(flaw) = flaw {
+        let of_flaw = yara_flaw_codes(flaw);
+        return (!errors.iter().any(|code| of_flaw.contains(code))).then(|| {
+            format!(
+                "a file drawn with the flaw {flaw:?} has none of its errors {of_flaw:?}, but {errors:?}"
+            )
+        });
+    }
+    let unexpected: Vec<&str> = errors
+        .iter()
+        .copied()
+        .filter(|code| {
+            !(non_ascii && *code == codes::BITDEFENDER_YARA_ASCII
+                || yara_x && *code == codes::YARA_X_ONLY_SYNTAX)
+        })
+        .collect();
+    (!unexpected.is_empty()).then(|| format!("a file drawn with no flaw has errors {unexpected:?}"))
 }
 
 /// The errors a YARA file with `flaw` has one of: what the generator writes for
@@ -163,7 +181,11 @@ mod tests {
     fn yara(flaw: Option<Flaw>, non_ascii: bool) -> Drawn {
         Drawn {
             text: String::new(),
-            known: Known::Yara { flaw, non_ascii },
+            known: Known::Yara {
+                flaw,
+                non_ascii,
+                yara_x: false,
+            },
         }
     }
 
@@ -210,6 +232,22 @@ mod tests {
                 "{flaw:?}"
             );
         }
+        // A slip into YARA-X-only syntax has its error, and may have no other.
+        let slip = Drawn {
+            text: String::new(),
+            known: Known::Yara {
+                flaw: None,
+                non_ascii: false,
+                yara_x: true,
+            },
+        };
+        assert_eq!(slip.fault(&[error(codes::YARA_X_ONLY_SYNTAX)]), None);
+        assert!(slip.fault(&[]).is_some());
+        assert!(
+            slip.fault(&[error(codes::YARA_X_ONLY_SYNTAX), error(codes::YARA_TYPE)])
+                .is_some()
+        );
+        assert!(clean.fault(&[error(codes::YARA_X_ONLY_SYNTAX)]).is_some());
         let nothing = Drawn::from("rule".to_owned());
         assert_eq!(nothing.fault(&[error(codes::YARA_TYPE)]), None);
     }
