@@ -247,6 +247,62 @@ def test_a_module_declared_under_a_false_cfg_is_left_out(tmp_path: Path) -> None
     assert not nm.is_gated(mutant("both.rs"), tmp_path, features)
 
 
+BODY = """\
+fn f(a: bool) -> u8 {
+    #[cfg(windows)]
+    if a {
+        return 2;
+    }
+    3
+}
+"""
+
+
+def test_a_body_replaced_whole_is_gated_only_when_all_of_it_is(tmp_path: Path) -> None:
+    (tmp_path / "f.rs").write_text(BODY, encoding="utf-8")
+    features: dict[str, set[str]] = {"p": set()}
+
+    def mutant(line: int, end: int | None, description: str) -> Any:
+        listed = entry("f.rs", line, description)
+        if end is None:
+            del listed["span"]["end"]
+        else:
+            listed["span"]["end"]["line"] = end
+        return nm.Mutant.from_json(listed)
+
+    # The body starts at the gated `if`, but `3` is code every build runs.
+    whole = mutant(2, 6, "replace f -> u8 with 0")
+    assert whole.end_line == 6
+    assert not nm.is_gated(whole, tmp_path, features)
+    # A mutant inside the gated statement, and one whose span ends at its last line.
+    assert nm.is_gated(mutant(3, 3, "delete ! in f"), tmp_path, features)
+    assert nm.is_gated(mutant(4, 5, "replace 2 with 0 in f"), tmp_path, features)
+    # A listing without the span's end reads the start line alone.
+    bare = mutant(3, None, "delete ! in f")
+    assert bare.end_line == 0
+    assert nm.is_gated(bare, tmp_path, features)
+
+
+def test_a_cfg_is_read_in_the_build_it_is_given(tmp_path: Path) -> None:
+    without_test = {k: v for k, v in nm.LINUX.items() if k != "test"}
+    assert nm.evaluate_cfg("test", set()) is True
+    assert nm.evaluate_cfg("test", set(), without_test) is False
+    assert nm.evaluate_cfg("not(test)", set(), without_test) is True
+    assert nm.evaluate_cfg('all(not(test), target_os = "linux")', set(), without_test) is True
+    source = "fn f() {\n    #[cfg(test)]\n    g();\n    #[cfg(not(test))]\n    h();\n}\n"
+    assert nm.gated_lines(source, set()) == [(4, 5)]
+    assert nm.gated_lines(source, set(), without_test) == [(2, 3)]
+    (tmp_path / "f.rs").write_text(source, encoding="utf-8")
+    tested = nm.Mutant.from_json(entry("f.rs", 3, "replace g with ()"))
+    live = nm.Mutant.from_json(entry("f.rs", 5, "replace h with ()"))
+    features: dict[str, set[str]] = {"p": set()}
+    assert [nm.is_gated(m, tmp_path, features) for m in (tested, live)] == [False, True]
+    assert [nm.is_gated(m, tmp_path, features, {}, without_test) for m in (tested, live)] == [
+        True,
+        False,
+    ]
+
+
 def test_default_features_follow_the_features_they_enable() -> None:
     metadata = {
         "packages": [
