@@ -780,6 +780,9 @@ fn reply_of(answer: &Answer) -> Option<Reply> {
     })
 }
 
+/// 2^64, the first whole number past `u64::MAX` (exactly an `f64`).
+const PAST_U64: f64 = 18_446_744_073_709_551_616.0;
+
 /// A count as the API writes it: a whole, non-negative number.
 fn count_of(value: &Value) -> Option<u64> {
     if let Some(count) = value.as_u64() {
@@ -791,7 +794,7 @@ fn count_of(value: &Value) -> Option<u64> {
         clippy::cast_sign_loss,
         reason = "checked whole, finite and within range just before"
     )]
-    (float.is_finite() && float >= 0.0 && float.fract() == 0.0 && float < 1.8e19)
+    (float.is_finite() && float >= 0.0 && float.fract() == 0.0 && float < PAST_U64)
         .then_some(float as u64)
 }
 
@@ -1376,6 +1379,15 @@ mod tests {
         assert_eq!(count_of(&json!("7")), None);
         assert_eq!(count_of(&json!(null)), None);
         assert_eq!(count_of(&json!(u64::MAX)), Some(u64::MAX));
+        // A whole float up to the last one below 2^64 is that count; 2^64 and
+        // past it are no count (a cast would saturate them to `u64::MAX`).
+        assert_eq!(count_of(&json!(1.8e19)), Some(18_000_000_000_000_000_000));
+        let last_below = 18_446_744_073_709_549_568_u64;
+        #[expect(clippy::cast_precision_loss, reason = "exactly an f64")]
+        let last_below_float = last_below as f64;
+        assert_eq!(count_of(&json!(last_below_float)), Some(last_below));
+        assert_eq!(count_of(&json!(PAST_U64)), None);
+        assert_eq!(count_of(&json!(PAST_U64 * 2.0)), None);
     }
 
     #[test]

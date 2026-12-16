@@ -386,6 +386,10 @@ pub fn validate_cron(cron: &str) -> Result<String, String> {
     Ok(words.join(" "))
 }
 
+/// Every character a platform id may hold, for a shell bracket expression:
+/// listed, never a range, which some shells match by the locale's collation.
+const PLATFORM_ID_CHARACTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789_";
+
 /// The shell that turns the drift run's scope into `"$@"`, the arguments
 /// `opentide drift` and `opentide drift fix` share: the strategy the pipeline
 /// was written with (fixed at generation: the job's environment and lock follow
@@ -395,6 +399,11 @@ pub fn validate_cron(cron: &str) -> Result<String, String> {
 /// `--platform` per `--drift-platform`, else every enabled platform) and
 /// optionally one tenant (`$OPENTIDE_DRIFT_TENANT`), each passed as one
 /// argument.
+///
+/// The check lists the characters of a platform id one by one
+/// (`PLATFORM_ID_CHARACTERS`): a range such as `[a-z]` follows the
+/// runner's collation in some shells (macOS's `/bin/sh`, bash 3.2, under
+/// `en_US.UTF-8` takes `S` for one of `a-z`), so `Splunk` would pass it.
 pub fn drift_scope(options: &Options) -> String {
     let drift = &options.drift_options;
     let mut shell = format!(
@@ -402,7 +411,7 @@ pub fn drift_scope(options: &Options) -> String {
 if [ -n \"${{OPENTIDE_DRIFT_PLATFORM:-}}\" ]; then
   set -f
   for platform in $OPENTIDE_DRIFT_PLATFORM; do
-    case \"$platform\" in *[!a-z0-9_]*) echo \"not a platform id: $platform\" >&2; exit 2 ;; esac
+    case \"$platform\" in *[!{PLATFORM_ID_CHARACTERS}]*) echo \"not a platform id: $platform\" >&2; exit 2 ;; esac
     set -- \"$@\" --platform \"$platform\"
   done
   set +f
@@ -2003,6 +2012,25 @@ fn values(options: &Options) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The drift run's platform check lists its characters: every registry
+    /// id is made of them, and they are exactly the lower-case ASCII letters,
+    /// the digits and `_`, with no range a shell could widen by its locale.
+    #[test]
+    fn the_platform_check_lists_the_characters_of_every_platform_id() {
+        let expected: String = ('a'..='z').chain('0'..='9').chain(['_']).collect();
+        assert_eq!(PLATFORM_ID_CHARACTERS, expected);
+        for platform in opentide_schema::platforms::PLATFORMS {
+            assert!(
+                platform
+                    .id
+                    .chars()
+                    .all(|c| PLATFORM_ID_CHARACTERS.contains(c)),
+                "{}",
+                platform.id
+            );
+        }
+    }
 
     #[test]
     fn words_are_quoted_as_the_shell_reads_them() {

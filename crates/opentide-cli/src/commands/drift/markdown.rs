@@ -411,6 +411,36 @@ mod tests {
         }
     }
 
+    /// Each state's section opens with its own advice, right under its
+    /// heading; `in_sync`, which has no section, has none.
+    #[test]
+    fn each_state_has_its_own_advice() {
+        for (state, opening) in [
+            (
+                "inflight",
+                "The tenant holds the version an open pull request",
+            ),
+            ("drifted", "Someone changed the rule on the tenant."),
+            ("missing", "The rule is gone from the tenant."),
+            (
+                "lingering",
+                "The repository deletes the rule, the tenant still runs it.",
+            ),
+            (
+                "not_deployed",
+                "Deployment state has no vendor id for the rule",
+            ),
+            ("unreadable", "Drift could not read these rules"),
+            ("not_reached", "Drift could not read these rules"),
+            ("unsupported", "These platforms cannot be read back"),
+        ] {
+            let text = render(&[finding(state, Vec::new())], "9.9.9");
+            let section = format!("## {} (1)\n\n{opening}", heading(state));
+            assert!(text.contains(&section), "{state}: {text}");
+        }
+        assert_eq!(advice("in_sync"), "");
+    }
+
     #[test]
     fn a_clean_run_says_so() {
         let text = render(&[finding("in_sync", Vec::new())], "9.9.9");

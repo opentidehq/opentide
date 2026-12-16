@@ -222,6 +222,15 @@ mod tests {
     }
 
     #[test]
+    fn three_sampled_runs_divide_their_squares_by_two() {
+        // 10 runs, [0, 0, 12]: mean 4, s² (16 + 16 + 64) / 2 = 48 is above its
+        // Poisson value 4: variance 100 × 0.7 × 48 / 3 = 1120.
+        let got = extrapolate(&[stratum(10, &[0, 0, 12])]);
+        assert_eq!(got.daily, Daily::new(vec![40]));
+        close(got.interval.daily_mean.high, 40.0 + Z90 * 1120f64.sqrt());
+    }
+
+    #[test]
     fn the_low_end_is_never_below_zero() {
         // 4 runs, [1]: 4, variance 16 × 0.75 × 1 = 12, 4 - 1.645 × 3.46 < 0.
         let got = extrapolate(&[stratum(4, &[1])]);

@@ -11,12 +11,13 @@ use crate::Target;
 use crate::input;
 use crate::oracles::{self, Cover, budgets};
 
+mod clean;
+mod gate;
 mod kuery;
 mod metamorphic;
 mod query_at;
 mod requests;
 pub mod server;
-mod verdict;
 mod yara;
 pub use requests::offsets;
 
@@ -389,6 +390,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     if small {
         metamorphic::exercise(language, text, setting, metamorphic::rewrites);
         asked.rewrites = true;
+        gate::exercise(language, text);
     }
     assert_eq!(
         opentide_parse::repairs(),
@@ -789,9 +791,11 @@ macro_rules! language {
                 let drawn = generated(u);
                 let setting = draw(u, LanguageId::$glanguage);
                 if drawn {
-                    let query = verdict::Drawn::from(($generator)(u, &setting));
-                    exercise_at(LanguageId::$glanguage, &query.text, &setting, Effort::Light);
-                    query.hold(LanguageId::$glanguage, &setting);
+                    // What the generator reads, for `clean::exercise` to draw again.
+                    let bytes = u.peek_bytes(u.len()).unwrap_or_default();
+                    let query = ($generator)(u, &setting);
+                    exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
+                    clean::exercise(LanguageId::$glanguage, &setting, bytes, &query);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
                 }
@@ -821,7 +825,7 @@ macro_rules! language {
                     let drawn = generated(u);
                     let setting = draw(u, LanguageId::$glanguage);
                     let query = if drawn {
-                        verdict::Drawn::from(($generator)(u, &setting)).text
+                        ($generator)(u, &setting)
                     } else {
                         text(u).to_owned()
                     };
@@ -859,7 +863,7 @@ language! {
         falco: "falco" => Falco via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::falco::query(u),
         cql: "cql" => Cql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::cql::query(u),
         exabeam: "exabeam" => Exabeam via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::exabeam::query(u),
-        yara: "yara" => Yara via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::yara::drawn_for(u, s.platform),
+        yara: "yara" => Yara via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::yara::rule_for(u, s.platform),
         yaral: "yaral" => Yaral via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::yaral::query(u),
     }
 }

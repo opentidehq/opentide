@@ -12,7 +12,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Json, Owned, Rule};
 use opentide_connectors::connector::Operation;
 use opentide_connectors::deploy::{
-    bitdefender_request, datadog_request, elastic_suppression, exabeam_request,
+    bitdefender_request, datadog_request, elastic_suppression, exabeam_request, splunk_request,
 };
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
@@ -224,4 +224,79 @@ fn a_datadog_send_resolves_the_rules_it_names_and_a_disable_needs_none() {
         body(&disable)["queries"][0]["query"],
         "@workflow.rule.id:(<rule:00000000-0000-4000-8003-000000000110>)"
     );
+}
+
+/// A Splunk rule with *uuid*, its block's last line *extra* (none when empty).
+fn splunk_rule(uuid: &str, extra: &str) -> String {
+    format!(
+        "name: Splunk SPL Rule\n\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  A Splunk \
+         rule.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\n\nresponse:\n  \
+         alert_severity: High\n\nconfigurations:\n  splunk:\n    enabled: true\n    name: Splunk \
+         SPL Rule\n    status: STAGING\n    query: index=main | head 5\n    scheduling:\n      \
+         schedule:\n        cron: \"0 * * * *\"\n    {extra}\n"
+    )
+}
+
+/// A Splunk rule sent carries the body of the dry run (no clock) for the
+/// unchanged check (#3606); its deletion names the rule and carries none.
+/// On a tenant that runs Enterprise Security the saved search is the
+/// correlation search's (` - Rule`), unless the block says it is not one.
+#[test]
+fn a_splunk_send_carries_its_dry_run_body_and_a_deletion_none() {
+    let (inherits, plain) = (
+        "00000000-0000-4000-8003-000000000003",
+        "00000000-0000-4000-8003-000000000004",
+    );
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations/platforms");
+    fs.create_dir("/ws/objects/rules");
+    fs.write("/ws/objects/rules/a.yaml", splunk_rule(inherits, ""));
+    fs.write(
+        "/ws/objects/rules/b.yaml",
+        splunk_rule(plain, "correlation_search: false"),
+    );
+    let workspace = Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let rule = |uuid: &str| Rule::new(index.get("rule", uuid).unwrap().root().unwrap(), None);
+    let table = opentide_compile::config::Tenant::from_json(
+        &Json::parse(r#"{"name": "splunk-1", "setup": {"enterprise_security": true}}"#).unwrap(),
+    )
+    .unwrap();
+    let now = "2026-12-14T10:00:00Z".parse().unwrap();
+    let request = |uuid: &str, deletion| {
+        splunk_request(&cx, &rule(uuid), "splunk", &table, now, deletion)
+            .unwrap()
+            .request
+    };
+    let sent = request(inherits, false);
+    assert_eq!(
+        (sent.operation, sent.rule_id.as_str()),
+        (Operation::Update, "Splunk SPL Rule - Rule")
+    );
+    // The schedule is a cron of its own: the dry run's body is the one sent.
+    assert_eq!(sent.dry_body.as_deref(), Some(sent.body.as_slice()));
+    let deletion = request(inherits, true);
+    assert_eq!(
+        (deletion.operation, deletion.rule_id.as_str()),
+        (Operation::Delete, "Splunk SPL Rule - Rule")
+    );
+    assert_eq!(deletion.dry_body, None);
+    assert_eq!(request(plain, false).rule_id, "Splunk SPL Rule");
 }

@@ -585,17 +585,15 @@ fn bin_width(extracted: &Extracted, limits: Limits, folded: bool) -> Option<Dura
 }
 
 /// A request's chunk length: the platform's `max_span`, a whole number of bins
-/// when counting.
+/// when counting (`max_span` itself when it is whole days, as a bin divides a
+/// day: [`bin_width`]).
 fn chunk_len(limits: Limits, bin: Option<Duration>) -> Duration {
-    match bin {
-        Some(every) if !every.is_zero() && limits.max_span >= Duration::from_hours(24) => {
-            limits.max_span
-        }
-        Some(every) if !every.is_zero() => {
-            let whole = limits.max_span.as_nanos() / every.as_nanos();
-            Duration::from_nanos(u64::try_from(whole * every.as_nanos()).unwrap_or(u64::MAX))
-        }
-        _ => limits.max_span,
+    let span = limits.max_span.as_nanos();
+    match bin.map(|every| every.as_nanos()) {
+        Some(every) => span.checked_div(every).map_or(limits.max_span, |whole| {
+            Duration::from_nanos(u64::try_from(whole * every).unwrap_or(u64::MAX))
+        }),
+        None => limits.max_span,
     }
 }
 
@@ -1370,6 +1368,30 @@ mod tests {
             let span = rows(query).span;
             assert_eq!(since(span.end, span.start), 6 * HOUR);
         }
+    }
+
+    #[test]
+    fn a_counting_chunk_is_whole_bins_of_the_platform_span() {
+        let limits = |max_span: Duration| Limits {
+            max_span,
+            ..folded_case().limits
+        };
+        let mins = Duration::from_mins;
+        // Rows: the span as it is.
+        assert_eq!(chunk_len(limits(mins(10)), None), mins(10));
+        // Counts: as many whole bins as the span holds, under a day too.
+        assert_eq!(chunk_len(limits(mins(10)), Some(mins(3))), mins(9));
+        assert_eq!(chunk_len(limits(mins(10)), Some(mins(5))), mins(10));
+        // A span of whole days is whole bins of any bin that divides a day.
+        let month = Duration::from_hours(30 * 24);
+        assert_eq!(chunk_len(limits(month), Some(mins(5))), month);
+        // A day and a half is not whole bins of 4 h 48 min (a fifth of a day).
+        assert_eq!(
+            chunk_len(limits(Duration::from_hours(36)), Some(mins(288))),
+            mins(7 * 288)
+        );
+        // A bin of zero (never planned) leaves the span.
+        assert_eq!(chunk_len(limits(mins(10)), Some(Duration::ZERO)), mins(10));
     }
 
     #[test]

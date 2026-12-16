@@ -242,7 +242,6 @@ pub(super) fn classify(text: &str) -> QueryShape {
     let mut parts: Vec<QueryShape> = Vec::new();
     for node in root.descendants() {
         let part = match node.kind() {
-            K::PIPELINE => RowWise,
             K::SUBSEARCH => Aggregating,
             K::MACRO_CALL => Unknown,
             K::FUNCTION_CALL => match command_name(&node) {
@@ -269,11 +268,11 @@ fn is_stage(node: &SyntaxNode) -> bool {
         .is_some_and(|parent| parent.kind() == K::PIPELINE)
 }
 
-/// The class of a stage: a bare search by its terms, a macro as not told, a command by its name.
+/// The class of a stage other than a macro (which `classify` takes first, as not told): a bare
+/// search by its terms, a command by its name.
 fn stage_shape(stage: &SyntaxNode, kind: K) -> QueryShape {
     match kind {
         K::BARE_SEARCH => COMMANDS.shape("search"),
-        K::MACRO_CALL => Unknown,
         _ => command_name(stage).map_or(Unknown, |name| COMMANDS.shape(&name)),
     }
 }

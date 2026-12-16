@@ -1637,3 +1637,31 @@ mod policy_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod strategy_tests {
+    use super::status_strategies;
+    use opentide_compile::strategy::StatusStrategy;
+
+    /// The plan names the run's strategies; each is read back in its order,
+    /// and a name that is no run strategy is none.
+    #[test]
+    fn the_runs_strategies_are_read_from_the_plans_names() {
+        let names = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        assert_eq!(
+            status_strategies(&names(&["RELEASE", "PREVIEW"])),
+            [StatusStrategy::Release, StatusStrategy::Preview]
+        );
+        assert_eq!(
+            status_strategies(&names(&["RELEASE"])),
+            [StatusStrategy::Release]
+        );
+        assert_eq!(
+            status_strategies(&names(&["UNIVERSAL", "PREVIEW", "release"])),
+            [StatusStrategy::Preview]
+        );
+        assert_eq!(status_strategies(&[]), []);
+    }
+}

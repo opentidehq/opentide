@@ -1490,4 +1490,38 @@ mod tests {
         assert_eq!(key_of("graylog-prod"), key_of("graylog-prod"));
         assert_ne!(key_of("graylog-prod"), key_of("graylog-dev"));
     }
+
+    /// A bucket's start is the cell of the `timestamp` grouping, wherever the
+    /// schema puts it: not another grouping's, nor a metric's over `timestamp`.
+    #[test]
+    fn a_buckets_start_is_read_from_the_timestamp_grouping() {
+        let entry = |field: Option<&str>, function: Option<&str>| {
+            (field.map(str::to_owned), function.map(str::to_owned))
+        };
+        let entries = [
+            entry(Some("source"), None),
+            entry(Some("timestamp"), Some("latest")),
+            entry(Some("timestamp"), None),
+            entry(None, Some("count")),
+        ];
+        let row = vec![
+            json!("web-1"),
+            json!("2026-12-09T00:00:00.000Z"),
+            json!("2026-12-01T00:00:00.000Z"),
+            json!(7),
+        ];
+        assert_eq!(
+            bucket_counts("t", &entries, &[&row], 3).unwrap(),
+            [(Some(at("2026-12-01T00:00:00Z")), Vec::new(), 7)]
+        );
+        // A schema with no `timestamp` grouping is unreadable.
+        let error = bucket_counts("t", &entries[..2], &[&row], 3).unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Refused { .. })
+                && error
+                    .to_string()
+                    .contains("aggregation on t with a body that cannot be read"),
+            "{error:?}"
+        );
+    }
 }
