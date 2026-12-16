@@ -12,19 +12,21 @@
 //! Only the generators whose clean draws all parse are held: Kibana KQL's (none
 //! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
 //! syntax error), Datadog's (none of 4,000 fixed-seed clean draws, nor of the
-//! nightly's corpus, has one), EQL's (none of 54,387, once a sequence written
-//! `with maxspan` before `by`, the builder's mistake the generator makes on
-//! purpose, counts as drawn wrong) and ES|QL's (none of 105,929, once a command
-//! the catalog does not have counts as drawn wrong, and `HIGHLIGHT` and
-//! `FILLNULL` read their `ON` names in a subquery). KQL's and SPL's write some
-//! that do not parse without a flaw, so a check there would fail on the
-//! generator.
+//! nightly's corpus, has one), Lucene's in each dialect (none of 11,236
+//! clean draws of 12,000 a dialect, once a range bound no longer wrote an
+//! escaped space, which Lucene's `RANGE_GOOP` ends at), EQL's (none of 54,387,
+//! once a sequence written `with maxspan` before `by`, the builder's mistake the
+//! generator makes on purpose, counts as drawn wrong) and ES|QL's (none of
+//! 105,929, once a command the catalog does not have counts as drawn wrong, and
+//! `HIGHLIGHT` and `FILLNULL` read their `ON` names in a subquery). KQL's and
+//! SPL's write some that do not parse without a flaw, so a check there would
+//! fail on the generator.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
 use super::Setting;
-use crate::generate::query::{datadog, eql, esql, kuery};
+use crate::generate::query::{datadog, eql, esql, kuery, lucene};
 use crate::known;
 use crate::oracles;
 
@@ -37,6 +39,7 @@ pub fn exercise(language: LanguageId, bytes: &[u8], query: &str, setting: &Setti
         LanguageId::Datadog => datadog::drawn(u),
         LanguageId::Eql => eql::drawn(u),
         LanguageId::Esql => esql::drawn(u, setting.stack),
+        LanguageId::Lucene => lucene_drawn(bytes, query),
         _ => return,
     };
     if again != query {
@@ -53,6 +56,23 @@ pub fn exercise(language: LanguageId, bytes: &[u8], query: &str, setting: &Setti
     if !slipped {
         oracles::reparses(language, query);
     }
+}
+
+/// Lucene's draw from `bytes` that is `query`: the generator reads the fields of
+/// the dialect the setting's platform names, which `bytes` (what follows the
+/// setting) does not say, so each platform's draw is made and the one that wrote
+/// `query` taken (the first when none did). The slip is drawn first, before
+/// any field, so it is the same in each.
+fn lucene_drawn(bytes: &[u8], query: &str) -> (String, bool) {
+    let draws: Vec<(String, bool)> = super::platforms(LanguageId::Lucene)
+        .iter()
+        .map(|platform| lucene::drawn(&mut Unstructured::new(bytes), platform))
+        .collect();
+    let at = draws
+        .iter()
+        .position(|(text, _)| text == query)
+        .unwrap_or(0);
+    draws.into_iter().nth(at).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -130,6 +150,27 @@ mod tests {
         assert!(message.starts_with("[clean_draw]"), "{message}");
         // A language with no promise held passes anything.
         assert_eq!(failure_with(LanguageId::Kql, &clean, "T | where ("), None);
+    }
+
+    /// Lucene's draw is the one of the platforms' that wrote the query: each
+    /// dialect's clean draw passes, and a text no platform draws is refused.
+    #[test]
+    fn a_clean_lucene_draw_of_any_dialect_must_parse() {
+        let clean = (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| !lucene::drawn(&mut Unstructured::new(bytes), "").1)
+            .expect("bytes");
+        for platform in super::super::platforms(LanguageId::Lucene) {
+            let (query, _) = lucene::drawn(&mut Unstructured::new(&clean), platform);
+            assert_eq!(lucene_drawn(&clean, &query).0, query, "{platform}");
+            assert_eq!(
+                failure_with(LanguageId::Lucene, &clean, &query),
+                None,
+                "{platform}"
+            );
+        }
+        let message = failure_with(LanguageId::Lucene, &clean, "a:(b").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
     }
 
     /// Datadog's draws are held the same way: a clean one passes, and the
