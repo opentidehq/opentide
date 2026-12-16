@@ -11,28 +11,32 @@
 //!
 //! Only the generators whose clean draws all parse are held: Kibana KQL's (none
 //! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
-//! syntax error) and EQL's (none of 54,387, once a sequence written `with
-//! maxspan` before `by`, the builder's mistake the generator makes on purpose,
-//! counts as drawn wrong), and ES|QL's (none of 105,929, once a command the
-//! catalog does not have counts as drawn wrong, and `HIGHLIGHT` and `FILLNULL`
-//! read their `ON` names in a subquery). KQL's and SPL's write some that do not
-//! parse without a flaw, so a check there would fail on the generator.
+//! syntax error), Datadog's (none of 4,000 fixed-seed clean draws, nor of the
+//! nightly's corpus, has one), EQL's (none of 54,387, once a sequence written
+//! `with maxspan` before `by`, the builder's mistake the generator makes on
+//! purpose, counts as drawn wrong) and ES|QL's (none of 105,929, once a command
+//! the catalog does not have counts as drawn wrong, and `HIGHLIGHT` and
+//! `FILLNULL` read their `ON` names in a subquery). KQL's and SPL's write some
+//! that do not parse without a flaw, so a check there would fail on the
+//! generator.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
 use super::Setting;
-use crate::generate::query::{eql, esql, kuery};
+use crate::generate::query::{datadog, eql, esql, kuery};
 use crate::known;
 use crate::oracles;
 
 /// Holds the query a generating target drew from `bytes` (`query`) to what its
 /// generator promises.
 pub fn exercise(language: LanguageId, bytes: &[u8], query: &str, setting: &Setting) {
+    let u = &mut Unstructured::new(bytes);
     let (again, slipped) = match language {
-        LanguageId::Kuery => kuery::drawn(&mut Unstructured::new(bytes)),
-        LanguageId::Eql => eql::drawn(&mut Unstructured::new(bytes)),
-        LanguageId::Esql => esql::drawn(&mut Unstructured::new(bytes), setting.stack),
+        LanguageId::Kuery => kuery::drawn(u),
+        LanguageId::Datadog => datadog::drawn(u),
+        LanguageId::Eql => eql::drawn(u),
+        LanguageId::Esql => esql::drawn(u, setting.stack),
         _ => return,
     };
     if again != query {
@@ -126,5 +130,19 @@ mod tests {
         assert!(message.starts_with("[clean_draw]"), "{message}");
         // A language with no promise held passes anything.
         assert_eq!(failure_with(LanguageId::Kql, &clean, "T | where ("), None);
+    }
+
+    /// Datadog's draws are held the same way: a clean one passes, and the
+    /// query must be what the bytes draw.
+    #[test]
+    fn a_clean_datadog_draw_must_parse() {
+        let clean = (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| !datadog::drawn(&mut Unstructured::new(bytes)).1)
+            .expect("bytes");
+        let (query, _) = datadog::drawn(&mut Unstructured::new(&clean));
+        assert_eq!(failure_with(LanguageId::Datadog, &clean, &query), None);
+        let message = failure_with(LanguageId::Datadog, &clean, "@a:(b").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
     }
 }

@@ -286,7 +286,16 @@ async fn update_and_disable_send_the_whole_body_and_keep_the_binding() {
 
 #[tokio::test]
 async fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
-    for status in [204, 404] {
+    for (status, done, said) in [
+        (204, "exabeam_rule_deleted", &[][..]),
+        // Exabeam has no such rule: nothing was deleted (#3849), and the
+        // `404`, which a route answers too, is said.
+        (
+            404,
+            opentide_connectors::connector::RULE_GONE,
+            &["exabeam_rule_missing"][..],
+        ),
+    ] {
         let stand = Stand::start().await;
         stand.token().await;
         stand
@@ -300,6 +309,8 @@ async fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
         let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
         assert_eq!(outcome.state, IdChange::Forget, "{status}");
         assert!(outcome.failure.is_none());
+        assert_eq!(outcome.done, Some((done, FIRST_ID.to_owned())), "{status}");
+        assert_eq!(warnings(&outcome), said, "{status}");
     }
 }
 
@@ -1146,6 +1157,7 @@ async fn the_platform_deploys_through_the_generic_interface() {
     request.operation = Operation::Delete;
     let outcome = deployer.deploy(stand.cx(), &request).await.unwrap();
     assert_eq!(outcome.remote_id, None);
+    assert!(!outcome.gone());
     // One token for the run, across the three calls.
     let tokens = stand
         .routes()
