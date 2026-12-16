@@ -124,7 +124,10 @@ fn an_invalid_parent_configuration_file_stops_validate_and_drift() {
     ] {
         let (code, report) = run_json(&nested.ws(), &[], argv);
         assert_ne!(code, 0, "{argv:?}: {report}");
-        let text = report.to_string();
+        // The parent's file is outside the workspace, so it is named by its
+        // whole path: on Windows the folder's part has `\` (`\\` in JSON),
+        // the configuration's own part `/`. Read with either.
+        let text = report.to_string().replace("\\\\", "/");
         assert!(text.contains("config_parse"), "{argv:?}: {text}");
         assert!(
             text.contains("inst/.opentide/configurations/deployment.toml"),
