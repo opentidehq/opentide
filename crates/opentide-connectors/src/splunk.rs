@@ -3288,4 +3288,38 @@ mod tests {
         assert_eq!(entity_path("😀/services/saved/é"), "saved/é");
         assert_eq!(entity_path("é😀"), "é😀");
     }
+
+    /// A body of settings read as a saved search: its search is the
+    /// `search` setting, wherever it stands, each setting a text.
+    #[test]
+    fn a_saved_search_read_from_its_settings_has_their_search() {
+        let held = Json::parse(
+            r#"{"cron_schedule": "*/5 * * * *", "search": "index=main", "disabled": 1}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            SavedSearch::from_json(&held),
+            Some(SavedSearch {
+                path: String::new(),
+                search: Some("index=main".into()),
+                content: vec![
+                    ("cron_schedule".into(), "*/5 * * * *".into()),
+                    ("search".into(), "index=main".into()),
+                    ("disabled".into(), "1".into()),
+                ],
+            })
+        );
+        let none = Json::parse(r#"{"cron_schedule": "*/5 * * * *"}"#).unwrap();
+        assert_eq!(SavedSearch::from_json(&none).unwrap().search, None);
+        assert_eq!(SavedSearch::from_json(&Json::Array(Vec::new())), None);
+    }
+
+    /// A Splunk tenant's client reads for the caller's timeout, not the
+    /// transport's default.
+    #[test]
+    fn a_splunk_client_reads_for_the_callers_timeout() {
+        let timeout = Duration::from_secs(7);
+        assert_ne!(timeout, HttpSettings::default().timeout);
+        assert_eq!(http_settings(timeout).timeout, timeout);
+    }
 }
