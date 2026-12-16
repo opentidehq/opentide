@@ -272,8 +272,8 @@ impl AlertStore for Elastic {
 
 /// The alerts Kibana raised for the rule `rule_id` (the UUID a deploy gives it
 /// as its `rule_id`) over `window`, counted in `.alerts-security.alerts-<space>`
-/// by their `@timestamp`, as the preview's are. Closed and acknowledged alerts
-/// count: they were raised. Read with the tenant's `[tenants.backtest]`
+/// by their `@timestamp`, as the preview's are, without the building-block alerts the
+/// preview's count leaves out. Closed and acknowledged alerts count: they were raised. Read with the tenant's `[tenants.backtest]`
 /// credential, one `_count`, sent once.
 ///
 /// A `401` is the credential (`Authentication`); a `403`, which a credential
@@ -291,10 +291,15 @@ async fn real_alerts(
     let client = client(cx)?;
     let index = format!(".alerts-security.alerts-{}", client.space);
     let url = client.es(&format!("/{}/_count", seg(&cx.tenant.label, &index)?));
-    let body = json(json!({"query": {"bool": {"filter": [
-        {"term": {"kibana.alert.rule.rule_id": rule_id}},
-        span_filter(window),
-    ]}}}));
+    // The backtest counts no building-block alert (`alerts_search`'s `counted`):
+    // the store does not either, so both sides measure the same thing.
+    let body = json(json!({"query": {"bool": {
+        "filter": [
+            {"term": {"kibana.alert.rule.rule_id": rule_id}},
+            span_filter(window),
+        ],
+        "must_not": [{"exists": {"field": "kibana.alert.building_block_type"}}],
+    }}}));
     let answer = client
         .call_for(
             cx,

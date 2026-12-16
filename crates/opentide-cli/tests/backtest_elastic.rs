@@ -208,14 +208,11 @@ fn git(dir: &std::path::Path, args: &[&str], date: Option<&str>) {
 
 /// A tenant for `--calibrate`: the preview is refused (the replay measures),
 /// the data starts well before the window, every other search answers one row on
-/// the 3rd, and the alerts index counts 3.
-async fn calibrate_tenant(server: &MockServer) {
+/// the 3rd, and the alerts index answers a `_count` with `count`.
+async fn calibrate_tenant(server: &MockServer, count: ResponseTemplate) {
     Mock::given(method("POST"))
         .and(path_regex(r"/\.alerts-security\.alerts-default/_count$"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "count": 3,
-            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0}
-        })))
+        .respond_with(count)
         .mount(server)
         .await;
     Mock::given(method("POST"))
@@ -252,19 +249,16 @@ async fn calibrate_tenant(server: &MockServer) {
 }
 
 /// `--calibrate --window 3d` of a Lucene rule on an Elastic tenant whose preview
-/// is refused (so the replay measures it): the backtest's count is the one row
-/// of the day, and the real count is what the alerts index's `_count` says. The
-/// store is asked once, by the rule's UUID, over the window, on the space's
-/// alerts index, with the backtest credential.
-#[test]
-fn calibrate_counts_the_real_alerts_in_the_spaces_alerts_index() {
+/// is refused (so the replay measures it) and whose alerts index answers `count`:
+/// the report, and the requests the tenant took.
+fn calibrate(count: ResponseTemplate) -> (opentide_cli::commands::Report, Vec<wiremock::Request>) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
     let server = runtime.block_on(MockServer::start());
-    runtime.block_on(calibrate_tenant(&server));
+    runtime.block_on(calibrate_tenant(&server, count));
     let (ws, env) = workspace(&server.uri(), &rule(LUCENE));
     git(ws.path(), &["init", "-q"], None);
     git(ws.path(), &["add", "-A"], None);
@@ -292,6 +286,25 @@ fn calibrate_counts_the_real_alerts_in_the_spaces_alerts_index() {
             now: NOW.parse().unwrap(),
         },
     );
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    (report, requests)
+}
+
+fn store_count(requests: &[wiremock::Request]) -> Vec<&wiremock::Request> {
+    requests
+        .iter()
+        .filter(|request| request.url.path() == "/.alerts-security.alerts-default/_count")
+        .collect()
+}
+
+/// The real count the alerts index gives: 3 of the 1 the replay measured.
+#[test]
+fn calibrate_counts_the_real_alerts_in_the_spaces_alerts_index() {
+    let (report, requests) =
+        calibrate(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "count": 3,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0}
+        })));
     let rules = report.outcome.data["rules"].as_array().unwrap();
     assert_eq!(rules.len(), 1, "{:?}", report.outcome);
     assert_eq!(
@@ -315,11 +328,9 @@ fn calibrate_counts_the_real_alerts_in_the_spaces_alerts_index() {
         "{:?}",
         report.outcome
     );
-    let requests = runtime.block_on(server.received_requests()).unwrap();
-    let counts: Vec<_> = requests
-        .iter()
-        .filter(|request| request.url.path() == "/.alerts-security.alerts-default/_count")
-        .collect();
+    // Asked once, by the rule's UUID, over the window, with the backtest
+    // credential; building-block alerts are left out, as the backtest leaves them.
+    let counts = store_count(&requests);
     assert_eq!(counts.len(), 1, "one count of the store");
     assert_eq!(
         counts[0]
@@ -339,4 +350,46 @@ fn calibrate_counts_the_real_alerts_in_the_spaces_alerts_index() {
         body.pointer("/query/bool/filter/1/range/@timestamp/gte"),
         Some(&serde_json::json!("2026-12-01T00:00:00.000Z"))
     );
+    assert_eq!(
+        body.pointer("/query/bool/must_not/0/exists/field"),
+        Some(&serde_json::json!("kibana.alert.building_block_type"))
+    );
+}
+
+/// A credential that may not read the alerts index (`403`), and a space whose
+/// alerts index does not exist yet (`404`), are `no_alert_store`, never a real 0
+/// and never `unreachable`; the tenant's words are in no part of the report.
+#[test]
+fn a_refused_or_missing_alerts_index_is_no_alert_store_and_prints_no_vendor_words() {
+    for (status, body) in [
+        (
+            403,
+            serde_json::json!({"error": {"type": "security_exception", "reason": "vendor words"}}),
+        ),
+        (
+            404,
+            serde_json::json!({"error": {"type": "index_not_found_exception", "reason": "vendor words"}}),
+        ),
+    ] {
+        let (report, requests) = calibrate(ResponseTemplate::new(status).set_body_json(body));
+        let rules = report.outcome.data["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1, "{status}: {:?}", report.outcome);
+        assert_eq!(
+            rules[0].get("status"),
+            Some(&Json::Str("unsupported".into())),
+            "{status}: {:?}",
+            rules[0]
+        );
+        assert_eq!(
+            rules[0].get("cause"),
+            Some(&Json::Str("no_alert_store".into())),
+            "{status}: {:?}",
+            rules[0]
+        );
+        assert_eq!(rules[0].get("real"), Some(&Json::Null), "{status}");
+        assert_eq!(store_count(&requests).len(), 1, "{status}: asked once");
+        let printed =
+            opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
+        assert!(!printed.contains("vendor words"), "{status}: {printed}");
+    }
 }

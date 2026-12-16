@@ -3044,28 +3044,50 @@ async fn the_default_space_reads_the_default_alerts_index() {
     assert_eq!(real_count(&stand, "rule-uuid").await.unwrap(), 0);
 }
 
+/// The variant an error is, by name.
+fn kind(error: &ConnectorError) -> &'static str {
+    match error {
+        ConnectorError::Forbidden { .. } => "forbidden",
+        ConnectorError::Unsupported { .. } => "unsupported",
+        ConnectorError::Authentication { .. } => "authentication",
+        ConnectorError::Inconclusive { .. } => "inconclusive",
+        ConnectorError::Refused { .. } => "refused",
+        ConnectorError::Timeout { .. } => "timeout",
+        ConnectorError::Gateway { .. } => "gateway",
+        _ => "other",
+    }
+}
+
 /// A credential that may not read the alerts index is no store this credential
-/// can count in; a credential the tenant does not accept is the credential's
-/// (`401`); a missing index (a Kibana that never raised an alert) is no store;
-/// none carries the tenant's words.
+/// can count in (`Forbidden`); a missing index is no store (`Unsupported`); a
+/// credential the tenant does not accept is the credential's (`Authentication`);
+/// a count that may be partial or a tenant that did not answer is `Inconclusive`,
+/// an answer that cannot be read is `Refused`: never a zero. None carries the
+/// tenant's words, and each is one request, never resent.
 #[tokio::test]
-async fn the_alert_stores_failures_are_the_credentials_or_no_store_and_never_a_zero() {
-    for (status, body) in [
+async fn the_alert_stores_failures_are_each_their_own_class_and_never_a_zero() {
+    let missing = json!({"error": {"type": "index_not_found_exception", "reason": "vendor-words"}});
+    let words = json!({"error": "vendor-words"});
+    let lost_shard =
+        json!({"count": 7, "_shards": {"total": 2, "successful": 1, "skipped": 0, "failed": 1}});
+    for (status, body, expected) in [
         (
             403,
             json!({"error": {"type": "security_exception", "reason": "vendor-words"}}),
+            "forbidden",
         ),
-        (401, json!({"error": "vendor-words"})),
-        (
-            404,
-            json!({"error": {"type": "index_not_found_exception", "reason": "vendor-words"}}),
-        ),
-        (500, json!({"error": "vendor-words"})),
-        (
-            200,
-            json!({"count": 7, "_shards": {"total": 2, "successful": 1, "skipped": 0, "failed": 1}}),
-        ),
-        (200, json!({"unexpected": true})),
+        (401, words.clone(), "authentication"),
+        (404, missing, "unsupported"),
+        (404, words.clone(), "refused"),
+        (400, words.clone(), "refused"),
+        (500, words.clone(), "inconclusive"),
+        (408, words.clone(), "inconclusive"),
+        (429, words.clone(), "inconclusive"),
+        (502, words.clone(), "inconclusive"),
+        (503, words.clone(), "inconclusive"),
+        (504, words.clone(), "inconclusive"),
+        (200, lost_shard, "inconclusive"),
+        (200, json!({"unexpected": true}), "refused"),
     ] {
         let stand = Stand::new().await;
         Mock::given(method("POST"))
@@ -3074,19 +3096,55 @@ async fn the_alert_stores_failures_are_the_credentials_or_no_store_and_never_a_z
             .mount(&stand.server)
             .await;
         let error = real_count(&stand, "rule-uuid").await.unwrap_err();
+        assert_eq!(kind(&error), expected, "{status} {body}: {error:?}");
         assert!(
             !error.to_string().contains("vendor-words"),
             "{status}: {error}"
         );
-        match (status, &error) {
-            (403, ConnectorError::Forbidden { .. })
-            | (404, ConnectorError::Unsupported { .. })
-            | (401, ConnectorError::Authentication { .. })
-            | (500 | 200, ConnectorError::Inconclusive { .. } | ConnectorError::Refused { .. }) => {
-            }
-            other => panic!("{other:?}"),
-        }
-        // One request, never resent.
-        assert_eq!(stand.received().await.len(), 1, "{status}");
+        assert_eq!(stand.received().await.len(), 1, "{status}: sent once");
     }
+}
+
+/// A tenant that does not answer within the client's timeout is `Timeout`, sent
+/// once.
+#[tokio::test]
+async fn an_alert_store_that_does_not_answer_in_time_is_a_timeout_not_a_zero() {
+    let stand = Stand::timed(1).await;
+    Mock::given(method("POST"))
+        .and(path("/.alerts-security.alerts-default/_count"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(4))
+                .set_body_json(json!({"count": 0})),
+        )
+        .mount(&stand.server)
+        .await;
+    let error = real_count(&stand, "rule-uuid").await.unwrap_err();
+    assert_eq!(kind(&error), "timeout", "{error:?}");
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+/// The query holds what the backtest's own count holds: the rule's `rule_id`,
+/// the window's half-open `@timestamp`, and no building-block alert.
+#[tokio::test]
+async fn the_alert_store_leaves_out_building_block_alerts_as_the_backtests_count_does() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            "/.alerts-security.alerts-default/_count",
+            json!({"count": 4}),
+        )
+        .await;
+    assert_eq!(real_count(&stand, "rule-uuid").await.unwrap(), 4);
+    let body = stand
+        .body_of("/.alerts-security.alerts-default/_count")
+        .await;
+    assert_eq!(
+        body.pointer("/query/bool/must_not"),
+        Some(&json!([{"exists": {"field": "kibana.alert.building_block_type"}}]))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/0"),
+        Some(&json!({"term": {"kibana.alert.rule.rule_id": "rule-uuid"}}))
+    );
 }
