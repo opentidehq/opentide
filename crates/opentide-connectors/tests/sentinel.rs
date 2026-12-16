@@ -930,6 +930,39 @@ fn sentinel_a_delete_whose_read_fails_fails_and_deletes_nothing() {
         (404, "<html><title>Not Found</title></html>".to_owned()),
         (404, String::new()),
         (403, arm_not_found("AuthorizationFailed", "no")),
+        // The stand-in tenant's fallback, a route's `404` that quotes the
+        // request's path, the rule's id with it.
+        (
+            404,
+            arm_not_found(
+                "NotFound",
+                &format!(
+                    "no route GET /subscriptions/sub-0001/resourceGroups/soc-rg/providers/\
+                     Microsoft.OperationalInsights/workspaces/soc%20workspace/providers/\
+                     Microsoft.SecurityInsights/alertRules/{id}"
+                ),
+            ),
+        ),
+        // ARM's and Sentinel's own words under another status: the status
+        // is checked too.
+        (
+            400,
+            arm_not_found(
+                "ResourceNotFound",
+                &format!(
+                    "The Resource 'Microsoft.OperationalInsights/workspaces/soc workspace/\
+                     providers/Microsoft.SecurityInsights/alertRules/{id}' under resource group \
+                     'soc-rg' was not found."
+                ),
+            ),
+        ),
+        (
+            403,
+            arm_not_found(
+                "NotFound",
+                &format!("Alert rule with id '{id}' was not found."),
+            ),
+        ),
     ] {
         let (done, tenant) = deploy_deleting(status, &body, false);
         let error = done.unwrap_err();
@@ -1058,6 +1091,12 @@ fn sentinel_drift_a_404_that_does_not_name_the_rule_is_the_route() {
         serde_json::json!({"error": {"message": own}}).to_string(),
         String::new(),
         "<html><title>Not Found</title></html>".to_owned(),
+        // A `NotFound` that only quotes the request's path (the stand-in
+        // tenant's fallback).
+        arm_not_found(
+            "NotFound",
+            &format!("no route GET /providers/Microsoft.SecurityInsights/alertRules/{own}"),
+        ),
     ];
     for body in cases {
         for expect in [Expect::Present, Expect::Absent] {

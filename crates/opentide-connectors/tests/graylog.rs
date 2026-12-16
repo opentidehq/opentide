@@ -578,8 +578,31 @@ fn a_delete_whose_read_fails_keeps_the_id_and_deletes_nothing() {
             }),
         ),
         (404, serde_json::json!({})),
+        // A route's `404` that quotes the id, in its path.
+        (
+            404,
+            serde_json::json!({
+                "message": format!("no route GET /api/events/definitions/{DEFINITION_ID}"),
+            }),
+        ),
         (403, serde_json::json!({"message": "Not authorized"})),
         (500, serde_json::json!({"message": "Internal error"})),
+        // Graylog's own words under another status are no missing
+        // definition: the status is checked too.
+        (
+            500,
+            serde_json::json!({
+                "type": "ApiError",
+                "message": format!("Event definition <{DEFINITION_ID}> doesn't exist"),
+            }),
+        ),
+        (
+            403,
+            serde_json::json!({
+                "type": "ApiError",
+                "message": format!("Event definition <{DEFINITION_ID}> doesn't exist"),
+            }),
+        ),
     ] {
         let (runtime, server) = server();
         runtime.block_on(mount_read(

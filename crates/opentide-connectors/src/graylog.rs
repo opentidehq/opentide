@@ -130,16 +130,17 @@ impl ApiError {
         self.status == 404
     }
 
-    /// Whether Graylog's message names `definition_id`: the `404` of a
-    /// `GET` for a definition it does not have says `Event definition
-    /// <id> doesn't exist`, and the `404` of a route (a wrong address, a proxy)
-    /// names no definition.
-    pub fn names(&self, definition_id: &str) -> bool {
-        !definition_id.is_empty()
+    /// Whether this is Graylog's answer for `definition_id` it does not
+    /// have: a `404` whose message is the one `EventDefinitionsResource`'s
+    /// `GET` words, `Event definition <id> doesn't exist` (in either case).
+    /// The `404` of a route (a wrong address, a proxy) words another
+    /// message, even one that quotes the id; any other status is not a
+    /// missing definition, whatever its message.
+    pub fn definition_missing(&self, definition_id: &str) -> bool {
+        self.not_found()
             && self
                 .message
-                .to_lowercase()
-                .contains(&definition_id.to_lowercase())
+                .eq_ignore_ascii_case(&format!("Event definition <{definition_id}> doesn't exist"))
     }
 
     /// `403`.
@@ -1022,7 +1023,7 @@ async fn run(
             // and fails the rule.
             match client.get(definition_id).await? {
                 Ok(_) => {}
-                Err(error) if error.not_found() && error.names(definition_id) => {
+                Err(error) if error.definition_missing(definition_id) => {
                     outcome.state = IdChange::Forget;
                     outcome.event = Some((crate::connector::RULE_GONE, definition_id.clone()));
                     return Ok(());
@@ -2008,7 +2009,7 @@ impl crate::connector::Auditor for Graylog {
                 Ok(answer) => {
                     Some(held_definition(&answer).ok_or_else(|| AuditError::answered(200))?)
                 }
-                Err(error) if error.not_found() && error.names(&request.rule_id) => None,
+                Err(error) if error.definition_missing(&request.rule_id) => None,
                 Err(error) if error.not_found() => {
                     return Err(AuditError::with_status(AuditFailure::Route, 404));
                 }
@@ -3009,18 +3010,36 @@ mod tests {
         }
     }
 
-    /// A message names a definition when it holds its id, in either case.
+    /// A definition is missing on Graylog's own `404` for its id, in either
+    /// case; never on another status with those words, another message that
+    /// quotes the id (a route's), or another id.
     #[test]
-    fn a_404_names_the_definition_it_is_for() {
-        let gone = api(
-            "GET",
-            404,
-            "Event definition <65F1C0DE2A3B4C5D6E7F8091> doesn't exist",
-        );
-        assert!(gone.names("65f1c0de2a3b4c5d6e7f8091"));
-        assert!(!gone.names("65f1c0de2a3b4c5d6e7f8092"));
-        assert!(!gone.names(""));
-        assert!(!api("GET", 404, "HTTP 404 Not Found").names("65f1c0de2a3b4c5d6e7f8091"));
+    fn a_definition_is_missing_on_graylogs_own_404_for_it() {
+        const ID: &str = "65f1c0de2a3b4c5d6e7f8091";
+        let words = "Event definition <65F1C0DE2A3B4C5D6E7F8091> doesn't exist";
+        let gone = api("GET", 404, words);
+        assert!(gone.definition_missing(ID));
+        assert!(!gone.definition_missing("65f1c0de2a3b4c5d6e7f8092"));
+        assert!(!gone.definition_missing("65f1c0de2a3b4c5d6e7f809"));
+        assert!(!gone.definition_missing(""));
+        for status in [400, 403, 500] {
+            assert!(
+                !api("GET", status, words).definition_missing(ID),
+                "{status}"
+            );
+        }
+        for message in [
+            "HTTP 404 Not Found",
+            "no route GET /api/events/definitions/65f1c0de2a3b4c5d6e7f8091",
+            "Event definition <65f1c0de2a3b4c5d6e7f8091> doesn't exist (proxy)",
+            "HTTP 404 with a body that is not JSON (\"Event definition \
+             <65f1c0de2a3b4c5d6e7f8091> doesn't exist\")",
+        ] {
+            assert!(
+                !api("GET", 404, message).definition_missing(ID),
+                "{message}"
+            );
+        }
     }
 
     fn request(body: &str, disabled: bool) -> crate::connector::AuditRequest {
