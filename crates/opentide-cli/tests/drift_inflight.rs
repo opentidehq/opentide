@@ -580,6 +580,57 @@ fn shard_status(ws: &Path, status: &str) {
     );
 }
 
+/// The bundled statuses the fixture uses, and `EVERYWHERE`, which maps to
+/// `UNIVERSAL`: a workspace's list replaces the bundled one.
+const WITH_UNIVERSAL: &str = "[[statuses]]\nname = \"DEVELOPMENT\"\ndescription = \"DEVELOPMENT\"\n\
+     strategy = \"PREVIEW\"\n\n[[statuses]]\nname = \"PRODUCTION\"\ndescription = \"PRODUCTION\"\n\
+     strategy = \"RELEASE\"\n\n[[statuses]]\nname = \"REMOVED\"\ndescription = \"REMOVED\"\n\
+     strategy = \"DELETION\"\n\n[[statuses]]\nname = \"EVERYWHERE\"\ndescription = \"EVERYWHERE\"\n\
+     strategy = \"UNIVERSAL\"\n";
+
+/// The workspace with [`WITH_UNIVERSAL`]'s statuses.
+fn universal_workspace() -> tempfile::TempDir {
+    let ws = workspace(&[]);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        WITH_UNIVERSAL,
+    )
+    .unwrap();
+    ws
+}
+
+/// A rule whose status deploys under every strategy reaches the production
+/// tenants whatever they accept, so no shard applies to it: not when the
+/// shard's version has such a status, and not when the committed one has.
+/// The tenant holding the shard's version is then drifted, read once.
+#[test]
+fn a_universal_status_on_either_side_takes_no_shard() {
+    let held = with(committed(), "a-eu", A_SHARD);
+    // The statuses alone change nothing: the shard applies.
+    let ws = universal_workspace();
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(found.state("eu", A), "inflight");
+    // The shard's version is universal.
+    let ws = universal_workspace();
+    shard_status(ws.path(), "EVERYWHERE");
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(found.state("eu", A), "drifted");
+    assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
+    assert_eq!(found.reads("eu", "a-eu"), 1);
+    // The committed version is universal.
+    let ws = universal_workspace();
+    edit(
+        ws.path(),
+        "objects/rules/datadog-a-fresh.yaml",
+        "status: DEVELOPMENT",
+        "status: EVERYWHERE",
+    );
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(found.state("eu", A), "drifted");
+    assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
+    assert_eq!(found.reads("eu", "a-eu"), 1);
+}
+
 #[test]
 fn a_shard_that_deletes_a_rule_is_not_planned_for_a_preview_only_tenant() {
     // The committed object expects the rule present; the shard's status is a

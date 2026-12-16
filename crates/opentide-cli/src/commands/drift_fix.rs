@@ -732,7 +732,6 @@ fn apply(
             strategies: strategies.clone(),
             uuids: group.uuids,
             platform: Some(platform),
-            keep_deprecated: Some(true),
             // A fix never rewrites a rule file: no promotion.
             skip_promotion: true,
             tenants: vec![tenant.clone()],

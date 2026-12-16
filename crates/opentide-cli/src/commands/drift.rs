@@ -627,12 +627,14 @@ pub fn compare(
     let owned = owned_of(&workspace)?;
     let platforms = distinct(&args.platforms);
     check_tenants(args, &owned, registry)?;
+    // No `cwd`: the plan shows only its warnings' paths from it, and drift
+    // reports none of the plan's warnings (a rule file that does not load
+    // fails the plan).
     let request = Request {
         strategies: run_strategies(args),
         all: true,
         platforms: platforms.clone(),
         keep_deprecated: Some(true),
-        cwd: cx.cwd.to_path_buf(),
         plugins: crate::plugins::plugin_ids(),
         ..Request::default()
     };
