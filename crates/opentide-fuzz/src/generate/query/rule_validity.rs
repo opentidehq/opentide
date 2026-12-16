@@ -620,6 +620,8 @@ const NAMED: &[(LanguageId, u8, &str, &[&str])] = &[
     ),
     (LanguageId::Yara, 1, "regex-flags", &["= /", "/is"]),
     (LanguageId::Yara, 0, "regex-flag-group", &["= /", "(?i-s:"]),
+    (LanguageId::Yara, 0, "regex-p-named-group", &["(?P<g1>"]),
+    (LanguageId::Yara, 0, "regex-named-group", &["(?<g_2>"]),
     (
         LanguageId::Yara,
         1,

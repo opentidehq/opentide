@@ -301,8 +301,9 @@ const META_KEYS: &[&str] = &[
 /// Regexp atoms with a lazy quantifier, which only go with each other.
 const LAZY_ATOMS: &[&str] = &["a.*?b", "\\w+?x", "[0-9]{2,}?", "y*?z+?"];
 
-/// The flags of a YARA-X flag group (`(?flags:...)`): set, cleared, both.
-const FLAG_GROUPS: &[&str] = &["i", "s", "is", "i-s", "-s"];
+/// The heads of YARA-X's groups (`(?flags:...)`, `(?P<name>...)`): flags set,
+/// cleared, both, and the two ways to name a group.
+const FLAG_GROUPS: &[&str] = &["i", "s", "is", "i-s", "-s", "P<g1>", "<g_2>"];
 
 /// The `with` a file drawn to slip writes under a profile that refuses
 /// YARA-X-only syntax: its one error, `yara_x_only_syntax`.
@@ -310,9 +311,13 @@ fn slip_with(depth: usize) -> String {
     format!("with slip{depth} = 1 : ( slip{depth} == 1 )")
 }
 
-/// `rest` in a group with `flags`: `(?i-s:rest)`.
-fn flag_group(flags: &str, rest: &str) -> String {
-    format!("(?{flags}:{rest})")
+/// `rest` in a group with the head `head`: `(?i-s:rest)`, `(?P<g1>rest)`.
+fn flag_group(head: &str, rest: &str) -> String {
+    if head.ends_with('>') {
+        format!("(?{head}{rest})")
+    } else {
+        format!("(?{head}:{rest})")
+    }
 }
 
 /// A regexp's building blocks, each a complete atom of a regexp.
@@ -701,7 +706,7 @@ impl File<'_, '_> {
                 rest.push_str(self.d.pick_ref(REGEX_ATOMS));
             }
         }
-        // YARA-X's flag groups (`(?i:...)`), in a raw file only.
+        // YARA-X's flag and named groups (`(?i:...)`, `(?P<g1>...)`), in a raw file only.
         if self.dialect.is_none() && self.d.chance(1, 6) {
             rest = flag_group(self.d.pick_ref(FLAG_GROUPS), &rest);
         }
@@ -1455,7 +1460,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yara.rs"),
-            0x0967_a605_306e_aed3,
+            0x862d_7a14_ff62_f184,
             |written| {
                 for dialect in [None, Some(Dialect::Harfanglab), Some(Dialect::Bitdefender)] {
                     for bytes in crate::generate::query::tests::buffers(3_000, 0x3165) {
