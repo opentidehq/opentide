@@ -797,7 +797,7 @@ jobs:
                 if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
                   set -f
                   for platform in $OPENTIDE_DRIFT_PLATFORM; do
-                    case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+                    case "$platform" in *[!abcdefghijklmnopqrstuvwxyz0123456789_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
                     set -- "$@" --platform "$platform"
                   done
                   set +f
@@ -835,7 +835,7 @@ jobs:
                   if [ -n "${OPENTIDE_DRIFT_PLATFORM:-}" ]; then
                     set -f
                     for platform in $OPENTIDE_DRIFT_PLATFORM; do
-                      case "$platform" in *[!a-z0-9_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
+                      case "$platform" in *[!abcdefghijklmnopqrstuvwxyz0123456789_]*) echo "not a platform id: $platform" >&2; exit 2 ;; esac
                       set -- "$@" --platform "$platform"
                     done
                     set +f
