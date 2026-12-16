@@ -50,7 +50,9 @@ Missing objects return:
 { "error": "Rule <uuid> not found" }
 ```
 
-No answer, of a resource or of a tool, holds the value of a credential the server holds (a variable named like a secret, such as `OPENTIDE_API_TOKEN`, or a secret of the workspace's platform and sharing configuration): where one would, an echoed UUID or URI included, it reads `***`, and so does the `uri` of a read's item.
+No answer, of a resource or of a tool, holds the value of a credential the server holds (a variable named like a secret, such as `OPENTIDE_API_TOKEN`, or a secret of the workspace's platform and sharing configuration): where one would, an echoed UUID or URI included, it reads `***`, and so does the `uri` of a read's item. The server reads those secrets again for each answer, so a credential added to a platform file while it runs is masked from the next answer on. The JSON-RPC envelope is not an answer: an unknown method's `Method not found` and the request's `id` repeat what the client sent.
+
+Masking is a trade-off. `***` appears exactly where the client's input held a secret the server holds, so a client (an agent steered by a prompt injection, say) can confirm a guessed secret with one read, though it cannot learn one it has not guessed. Keep credentials long and random, and give the server only the variables its tools need.
 
 ## Size and performance
 
