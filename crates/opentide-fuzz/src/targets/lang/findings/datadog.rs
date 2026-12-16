@@ -7,10 +7,9 @@
 //! breaks, on any input:
 //!
 //! - `trimmed`: a finding's range neither starts nor ends with whitespace. The
-//!   checks place every finding on a node's range, which starts and ends at a
-//!   significant token (the toolkit puts the whitespace before a node in its
-//!   parent), or on a token, or on an empty range. A syntax error is the
-//!   parser's, placed on what it read, and is left out.
+//!   checks place every finding on a node's range without the whitespace at its
+//!   ends (`check.rs`'s `trimmed`), or on a token, or on an empty range. A
+//!   syntax error is the parser's, placed on what it read, and is left out.
 //! - `lowercase`: a `datadog_lowercase_operator` finding covers `and`, `or` or
 //!   `not` in a spelling that is not upper case, the word its message names.
 

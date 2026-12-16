@@ -27,8 +27,15 @@ const SPELLING: Spelling = Spelling {
 
 /// A query drawn from `u`.
 pub fn query(u: &mut Unstructured<'_>) -> String {
+    drawn(u).0
+}
+
+/// A query drawn from `u`, and whether it was drawn a slip: one drawn none is a
+/// query Datadog's grammar accepts, and the `datadog` target holds it to that.
+pub fn drawn(u: &mut Unstructured<'_>) -> (String, bool) {
     let mut cx = Cx::new(Draw::new(u), 3);
-    cx.expression(&SPELLING, &mut term)
+    let slipped = cx.slips.pending();
+    (cx.expression(&SPELLING, &mut term), slipped)
 }
 
 fn term(cx: &mut Cx<'_, '_>) -> String {
