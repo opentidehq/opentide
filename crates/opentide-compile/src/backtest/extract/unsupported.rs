@@ -291,15 +291,15 @@ fn named_index(text: &str) -> Option<Read> {
 fn index_value(value: &SyntaxNode) -> Option<Read> {
     match value.kind() {
         K::IDENTIFIER => {
-            let first = value.first_token()?;
-            if first.kind() == K::IDENT || first.kind() == K::NUMBER_TOKEN {
+            // A token (`$idx$`), a template or a dynamic name is not a name.
+            if value.first_token()?.kind() == K::IDENT {
                 named_index(&value.text().to_string())
             } else {
-                // A token (`$idx$`), a template or a dynamic name.
                 Some(Read::Unresolved)
             }
         }
-        K::SEARCH_WORD | K::STR | K::GLOB => {
+        // A number (`index=123`) is a name too: an index may be all digits.
+        K::NUMBER | K::SEARCH_WORD | K::STR | K::GLOB => {
             let text = value.text().to_string();
             if text.contains('$') {
                 // A token (`$idx$`) is filled in when the search runs.
@@ -608,6 +608,26 @@ mod tests {
             ("| where index in(main, other)", false),
         ] {
             assert_eq!(index_in_list(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_risk_read_in_text_is_one_at_a_word_boundary() {
+        for (text, expected) in [
+            ("index=risk", true),
+            ("search index=risk", true),
+            ("(index=risk)", true),
+            ("x|index = risk", true),
+            ("datamodel:risk.all_risk", true),
+            ("x.index=risk", false),
+            ("x-index=risk", false),
+            ("x_index=risk", false),
+            ("xindex=risk", false),
+            ("index=risk-x", false),
+            ("index=risk_x", false),
+            ("index=riskx", false),
+        ] {
+            assert_eq!(reads_risk(text), expected, "{text}");
         }
     }
 

@@ -812,10 +812,10 @@ fn sysdig_a_policy_join_sysdig_refuses_as_unknown_is_a_type_mismatch() {
 #[test]
 fn sysdig_an_unreachable_tenant_is_sysdig_tenant_unreachable() {
     use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
-    // A port nothing listens on: the connection is refused at once.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    // A port nothing listens on: the connection is refused at once. Port 1,
+    // which no server of a test running at the same time can take (below
+    // every ephemeral range), as a port bound and released can be (#3749).
+    let url = "http://127.0.0.1:1";
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(
         "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"

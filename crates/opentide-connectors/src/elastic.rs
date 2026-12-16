@@ -5220,4 +5220,38 @@ mod tests {
         assert_eq!(d.found(), "date, text");
         assert!(read(r#"{"fields":[1]}"#).fields.is_empty());
     }
+
+    /// Only an action's own `frequency`, at an index, is an action's
+    /// frequency: not one without an index, nor a response action's.
+    #[test]
+    fn an_action_frequency_is_the_frequency_of_an_indexed_action() {
+        assert!(is_action_frequency("actions[0].frequency"));
+        assert!(is_action_frequency("actions[12].frequency"));
+        assert!(!is_action_frequency("actions[].frequency"));
+        assert!(!is_action_frequency("actions[x].frequency"));
+        assert!(!is_action_frequency("actions[0].frequency.summary"));
+        assert!(!is_action_frequency("response_actions[0].frequency"));
+    }
+
+    /// Drift reads Kibana's default `frequency` on an action sent without
+    /// one as Kibana's, not a difference; any other is one.
+    #[test]
+    fn drift_takes_kibanas_default_frequency_for_none_sent() {
+        let sent = Json::parse(r#"{"actions": [{"id": "a"}, {"id": "b"}]}"#).unwrap();
+        let held = |summary: bool| {
+            Json::parse(&format!(
+                r#"{{"actions": [{{"id": "a"}}, {{"id": "b", "frequency":
+                    {{"summary": {summary}, "notifyWhen": "onActiveAlert", "throttle": null}}}}]}}"#
+            ))
+            .unwrap()
+        };
+        let found = |summary: bool| -> Vec<String> {
+            crate::drift::diff(&sent, &held(summary), &DRIFT)
+                .into_iter()
+                .map(|difference| difference.path)
+                .collect()
+        };
+        assert_eq!(found(true), Vec::<String>::new());
+        assert_eq!(found(false), ["actions[1].frequency"]);
+    }
 }

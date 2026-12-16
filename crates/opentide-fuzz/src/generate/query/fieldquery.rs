@@ -52,6 +52,13 @@ impl Slips {
         }
     }
 
+    /// Whether a slip is still to be applied: before the query is written, whether
+    /// it was drawn one.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Whether the query's slip is `kind`: true once, and it is spent.
     pub fn take(&mut self, kind: Slip) -> bool {
         if self.pending == Some(kind) {

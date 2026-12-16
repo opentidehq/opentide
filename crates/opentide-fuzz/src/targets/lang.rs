@@ -11,7 +11,9 @@ use crate::Target;
 use crate::input;
 use crate::oracles::{self, Cover, budgets};
 
+mod clean;
 mod findings;
+mod gate;
 mod kuery;
 mod metamorphic;
 mod query_at;
@@ -386,6 +388,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     if small {
         metamorphic::exercise(language, text, setting, metamorphic::rewrites);
         asked.rewrites = true;
+        gate::exercise(language, text);
     }
     assert_eq!(
         opentide_parse::repairs(),
@@ -786,8 +789,11 @@ macro_rules! language {
                 let drawn = generated(u);
                 let setting = draw(u, LanguageId::$glanguage);
                 if drawn {
+                    // What the generator reads, for `clean::exercise` to draw again.
+                    let bytes = u.peek_bytes(u.len()).unwrap_or_default();
                     let query = ($generator)(u, &setting);
                     exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
+                    clean::exercise(LanguageId::$glanguage, bytes, &query);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
                 }

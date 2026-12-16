@@ -57,11 +57,15 @@ fn rules_below(dir: &str, extension: &str) -> Vec<(String, String)> {
             }
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if name.ends_with(extension) && !name.contains(".broken.") {
+                // `folder/rule.cql` on every OS: its components joined by
+                // `/`, never Windows's `\`.
                 let shown = path
                     .strip_prefix(&base)
                     .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
                 rules.push((shown, fs::read_to_string(&path).unwrap()));
             }
         }

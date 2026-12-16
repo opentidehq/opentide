@@ -1608,6 +1608,105 @@ mod tests {
         assert_eq!(tenants, ["one", "two"]);
     }
 
+    fn refusals(out: &WriteBack) -> Vec<(usize, Option<&str>, &str)> {
+        out.not_expressible
+            .iter()
+            .map(|entry| (entry.finding, entry.field.as_deref(), entry.code))
+            .collect()
+    }
+
+    fn ids(out: &WriteBack) -> Vec<usize> {
+        out.intents.iter().map(|intent| intent.id).collect()
+    }
+
+    #[test]
+    fn a_contested_field_refuses_only_the_findings_that_write_it_in_that_file() {
+        let mut out = empty(4);
+        let mut elsewhere = set(3, 3, "a", "w");
+        elsewhere.file = PathBuf::from("/ws/y.yaml");
+        out.intents = vec![
+            set(0, 0, "a", "x"),
+            set(1, 1, "a", "y"),
+            // The same file at another path, and the same path in another file.
+            set(2, 2, "b", "z"),
+            elsewhere,
+        ];
+        dedupe(&mut out);
+        assert_eq!(
+            refusals(&out),
+            [
+                (0, Some("a"), "two_findings_one_field"),
+                (1, Some("a"), "two_findings_one_field"),
+            ]
+        );
+        assert_eq!(ids(&out), [2, 3]);
+    }
+
+    #[test]
+    fn a_path_contested_in_two_files_is_refused_in_each() {
+        let mut out = empty(4);
+        let in_y = |id: usize, value: &str| {
+            let mut intent = set(id, id, "a", value);
+            intent.file = PathBuf::from("/ws/y.yaml");
+            intent
+        };
+        out.intents = vec![
+            set(0, 0, "a", "x"),
+            set(1, 1, "a", "y"),
+            in_y(2, "x"),
+            in_y(3, "y"),
+        ];
+        dedupe(&mut out);
+        let refused: Vec<usize> = refusals(&out)
+            .iter()
+            .map(|(finding, ..)| *finding)
+            .collect();
+        assert_eq!(refused, [0, 1, 2, 3]);
+        assert_eq!(ids(&out), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_finding_that_merged_after_the_disagreement_is_contested_too() {
+        let mut out = empty(3);
+        out.tenants = vec!["one".to_owned(), "two".to_owned(), "three".to_owned()];
+        out.intents = vec![
+            set(0, 0, "a", "x"),
+            set(1, 1, "a", "y"),
+            set(2, 2, "a", "x"),
+        ];
+        dedupe(&mut out);
+        // Three tenants, three findings: different tenants' values of one block.
+        assert_eq!(
+            refusals(&out),
+            [
+                (0, Some("a"), "shared_block"),
+                (1, Some("a"), "shared_block"),
+                (2, Some("a"), "shared_block"),
+            ]
+        );
+        assert_eq!(ids(&out), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn one_finding_that_writes_a_field_two_ways_is_not_a_shared_block() {
+        let mut out = empty(1);
+        out.intents = vec![set(0, 0, "a", "x"), set(1, 0, "a", "y")];
+        dedupe(&mut out);
+        assert_eq!(refusals(&out), [(0, Some("a"), "two_findings_one_field")]);
+        assert_eq!(ids(&out), Vec::<usize>::new());
+        // Two findings of one tenant are not either.
+        let mut out = empty(2);
+        out.intents = vec![set(0, 0, "a", "x"), set(1, 1, "a", "y")];
+        dedupe(&mut out);
+        assert_eq!(
+            refusals(&out),
+            [
+                (0, Some("a"), "two_findings_one_field"),
+                (1, Some("a"), "two_findings_one_field"),
+            ]
+        );
+    }
+
     #[test]
     fn blame_tries_only_the_edits_the_write_back_holds() {
         let ws = workspace("/ws/x.yaml", "a: 1\nb: 2\n");

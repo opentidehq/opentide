@@ -2246,4 +2246,29 @@ mod tests {
         // An unmatched `)` does not go below the outer level.
         assert_eq!(outside_parentheses(") (a) b"), "      b");
     }
+
+    /// A scope id is a string or a whole number, one above `i64::MAX`
+    /// included, as its exact digits; anything else names no scope.
+    #[test]
+    fn a_scope_id_above_i64_max_is_its_exact_digits() {
+        let object = |text: &str| json(text).as_object().unwrap().clone();
+        let filter = object(r#"{"siteIds": [18446744073709551615]}"#);
+        assert_eq!(
+            wanted_scope(&filter),
+            Some(("siteId", "18446744073709551615".to_owned()))
+        );
+        assert!(same_scope(
+            &object(r#"{"siteId": "18446744073709551615"}"#),
+            &filter
+        ));
+        assert_eq!(
+            wanted_scope(&object(r#"{"groupIds": [-7]}"#)),
+            Some(("groupId", "-7".to_owned()))
+        );
+        assert_eq!(
+            wanted_scope(&object(r#"{"accountIds": ["a-1"]}"#)),
+            Some(("accountId", "a-1".to_owned()))
+        );
+        assert_eq!(wanted_scope(&object(r#"{"siteIds": [1.5]}"#)), None);
+    }
 }

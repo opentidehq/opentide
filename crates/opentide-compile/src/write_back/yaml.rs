@@ -1023,6 +1023,24 @@ mod tests {
     fn an_integer_in_a_quoted_slot_stays_quoted() {
         let before = "v: \"3\"\n";
         assert_eq!(edit(before, &[set("v", Value::Int(4))]), "v: \"4\"\n");
+        let before = "v: '3'\n";
+        assert_eq!(edit(before, &[set("v", Value::Int(42))]), "v: '42'\n");
+        let before = "v: 3\n";
+        assert_eq!(edit(before, &[set("v", Value::Int(42))]), "v: 42\n");
+    }
+
+    #[test]
+    fn a_literal_block_is_indented_two_columns_in_from_its_key() {
+        // At the top (column 0), and four columns in: not twice the column.
+        assert_eq!(
+            edit("q: old\nr: 1\n", &[text("q", "one\ntwo\n")]),
+            "q: |\n  one\n  two\nr: 1\n"
+        );
+        let before = "a:\n  b:\n    q: old\n    r: 1\n";
+        assert_eq!(
+            edit(before, &[text("a.b.q", "one\ntwo\n")]),
+            "a:\n  b:\n    q: |\n      one\n      two\n    r: 1\n"
+        );
     }
 
     #[test]
