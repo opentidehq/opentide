@@ -1706,6 +1706,21 @@ mod tests {
     // --- recurrence rules -----------------------------------------------------------
 
     #[test]
+    fn a_series_from_the_first_day_of_1970_is_walked_from_the_window_on() {
+        // its days are counted from 0 (2026-12-01 is day 20788), and every
+        // second day is in the series
+        let window = win("2026-12-01T00:00:00Z", "2026-12-05T00:00:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY;INTERVAL=2", Some("1970-01-01T07:15:00")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T07:15:00Z", "2026-12-03T07:15:00Z"]
+        );
+    }
+
+    #[test]
     fn a_daily_rule_with_an_hour_fires_at_that_hour_and_the_starts_minute() {
         let window = win("2026-12-01T00:00:00Z", "2026-12-04T00:00:00Z");
         assert_eq!(
