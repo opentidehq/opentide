@@ -811,7 +811,8 @@ const SELF_WRITTEN: [&str; 11] = [
 ];
 
 /// The scope ids of a read rule, each paired with the `filter` list that
-/// names it (`accountIds`, `siteIds`, `groupIds`).
+/// names it (`accountIds`, `siteIds`, `groupIds`), the widest first: an
+/// account holds sites, a site groups ([`holds_scope`]).
 const SCOPES: [(&str, &str); 3] = [
     ("accountIds", "accountId"),
     ("siteIds", "siteId"),
@@ -980,21 +981,21 @@ fn same_scope(held: &Object, filter: &Object) -> bool {
         } else {
             // The parent a site or group sits under is its own, not a move.
             // Only a narrower scope than the one written is a move.
-            value.is_none() || narrower_ok(held_member, member)
+            value.is_none() || holds_scope(held_member, member)
         }
     })
 }
 
-/// Whether the held rule may carry `held_member` when the written scope is
-/// `written`: an account holds no site or group, a site no group; a site's
-/// rule carries its account, a group's its site and account.
-fn narrower_ok(held_member: &str, written: &str) -> bool {
-    let depth = |member: &str| match member {
-        "accountId" => 0,
-        "siteId" => 1,
-        _ => 2,
-    };
-    depth(held_member) < depth(written)
+/// Whether `held_member` names a scope that holds the written scope
+/// `written`, one before it in [`SCOPES`]: a site's rule carries its account,
+/// a group's its site and account; an account's carries no site or group, a
+/// site's no group.
+fn holds_scope(held_member: &str, written: &str) -> bool {
+    SCOPES
+        .iter()
+        .map(|(_, member)| *member)
+        .take_while(|member| *member != written)
+        .any(|member| member == held_member)
 }
 
 /// What `opentide drift` reads of a SentinelOne rule: the profile its report
@@ -1163,7 +1164,7 @@ pub fn differences(held: &Json, sent: &Json) -> Vec<Difference> {
                     let wanted = Json::Str(wanted.clone());
                     explain(&at, Some(&wanted), value, &mut found);
                 }
-            } else if value.is_some() && !narrower_ok(held_member, member) {
+            } else if value.is_some() && !holds_scope(held_member, member) {
                 explain(&at, None, value, &mut found);
             }
         }
@@ -2270,5 +2271,25 @@ mod tests {
             Some(("accountId", "a-1".to_owned()))
         );
         assert_eq!(wanted_scope(&object(r#"{"siteIds": [1.5]}"#)), None);
+    }
+
+    /// A held rule carries the scopes that hold the written one (a site's
+    /// rule its account, a group's its site and account), never a narrower.
+    #[test]
+    fn a_scope_is_held_by_the_wider_ones_only() {
+        for (held_member, written, holds) in [
+            ("accountId", "siteId", true),
+            ("accountId", "groupId", true),
+            ("siteId", "groupId", true),
+            ("siteId", "accountId", false),
+            ("groupId", "accountId", false),
+            ("groupId", "siteId", false),
+        ] {
+            assert_eq!(
+                holds_scope(held_member, written),
+                holds,
+                "{held_member} beside {written}"
+            );
+        }
     }
 }
