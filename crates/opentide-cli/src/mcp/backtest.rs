@@ -414,9 +414,9 @@ fn live_step(request: &BacktestRule) -> Json {
         put("samples", Json::Int(request.samples.min(MAX_SAMPLES)));
     }
     put("live", Json::Bool(true));
+    // Only a plan that was not asked for (`plan` is false) shows this step.
     let live = BacktestRule {
         live: true,
-        plan: false,
         ..request.clone()
     };
     let (argv, _) = command(&live);
