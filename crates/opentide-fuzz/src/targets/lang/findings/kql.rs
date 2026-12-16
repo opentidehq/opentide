@@ -6,9 +6,10 @@
 //!   (`inspect::conformance`), and every node's range is the same found from its
 //!   ends or by walking its tokens (`inspect::ranges_disagree`): what the crate's
 //!   corpus tests hold of the corpus, held of every input.
-//! - `typo`: in `T | where X ...`, a name one edit from a column of `T` (as its
-//!   hover lists them) and not one itself is an unknown column; and when hover
-//!   says `X` is a column (of a table or an ASIM schema), `X` less a letter is.
+//! - `typo`: in `T | where X <comparison> ...`, a name one edit from a column of
+//!   `T` (as its schema has them, every one) and not one itself is an unknown
+//!   column; and when hover says `X` is a column (of a table or an ASIM schema),
+//!   `X` less a letter is.
 //! - `datatable`: after `datatable(a: t, ...)[...]`, a name it does not declare
 //!   is an unknown column.
 //! - `distinct`: after `distinct A`, another plain name is an unknown column.
@@ -18,9 +19,10 @@
 //! - `narrowed`: a `join` on a `let` whose query ends in `summarize` is not told
 //!   to project first: the summarize narrowed it.
 //! - `arg_max`: `summarize arg_max(A, *) by K` of a documented table copies no
-//!   `K1` (#3445): `K1` after it is an unknown column.
-//! - `term`: a string operator after a `:` search term (`a : "x" has "y"`) is a
-//!   syntax error, as in Kusto.
+//!   `K1` (#3445): `K1` after it is an unknown column, unless the table has a
+//!   column of that name (`NetworkMonitoring`'s `SubnetId1`), which `*` copies.
+//! - `term`: a string operator after a `:` search term (`a : "x" has "y"`, the
+//!   string with no `\`) is a syntax error, as in Kusto.
 //! - `union`: `union A B`, two tables with no comma, is a syntax error.
 //! - `quoted`: `project N` and `project ['N']` name the same column: the same
 //!   findings.
@@ -100,11 +102,20 @@ fn operator(stage: &str) -> (&str, &str) {
         .map_or((stage, ""), |(w, rest)| (w, rest.trim()))
 }
 
-/// The name a `where` stage reads first: `where X == ...`.
+/// The comparisons a `where X <comparison> ...` reads its column `X` with.
+const COMPARISONS: [&str; 8] = ["==", "!=", "<", ">", "<=", ">=", "=~", "!~"];
+
+/// The column a `where` stage compares first: `where X == ...`, `X` a name and not a
+/// literal (`true`, `false`, `null`).
 fn where_name(stage: &str) -> Option<&str> {
     let (op, rest) = operator(stage);
-    let name = rest.split_whitespace().next()?;
-    (op == "where" && is_name(name)).then_some(name)
+    let mut words = rest.split_whitespace();
+    let name = words.next()?;
+    let compared = words.next().is_some_and(|w| COMPARISONS.contains(&w));
+    let literal = ["true", "false", "null"]
+        .iter()
+        .any(|l| name.eq_ignore_ascii_case(l));
+    (op == "where" && is_name(name) && compared && !literal).then_some(name)
 }
 
 /// Whether a finding of an unknown column names `name`.
@@ -114,14 +125,14 @@ fn unknown(diagnostics: &[Diagnostic], name: &str) -> bool {
         .any(|d| d.code == codes::KQL_UNKNOWN_COLUMN && d.message.starts_with(&format!("'{name}'")))
 }
 
-/// The columns hover lists for the table `table` (`- `Name` ...` lines).
+/// The columns of the table `table`, every one, as the schema reads them from the
+/// catalogue (hover lists only the first 24).
 fn table_columns(table: &str) -> BTreeSet<String> {
-    let hover = opentide_kql::hover(table, 0, opentide_kql::Dialect::Sentinel).unwrap_or_default();
-    hover
-        .lines()
-        .filter_map(|line| line.strip_prefix("- `")?.split_once('`'))
-        .map(|(name, _)| name.to_owned())
-        .collect()
+    opentide_kql::columns(table, opentide_kql::Dialect::Sentinel)
+        .pipelines
+        .first()
+        .map(|p| p.source.columns.iter().map(|c| c.name.clone()).collect())
+        .unwrap_or_default()
 }
 
 /// Whether hover at byte `at` of `text` says a column is there (of a table or an ASIM
@@ -298,7 +309,9 @@ fn arg_max_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let key = by.trim().strip_prefix("by ")?.trim();
     let (first, star) = args.split_once(',')?;
     let name = where_name(filter)?;
-    let documented = !table_columns(table).is_empty() && is_name(table);
+    let columns = table_columns(table);
+    // A column `K1` of the table's own is one `*` copies.
+    let documented = !columns.is_empty() && is_name(table) && !columns.contains(name);
     let shape = star.trim() == "*" && is_name(first.trim()) && is_name(key);
     (documented && shape && name == format!("{key}1") && !unknown(diagnostics, name))
         .then(|| format!("`{name}` after `arg_max(*) by {key}` is not said to be no column"))
@@ -313,7 +326,11 @@ fn syntax_error(diagnostics: &[Diagnostic]) -> bool {
 fn term_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let (table, filter) = text.split_once(" | where ")?;
     let (name, rest) = filter.split_once(" : \"")?;
-    let (_, rest) = rest.split_once("\" ")?;
+    let (string, rest) = rest.split_once("\" ")?;
+    // `\"` is a quote inside the string: where it ends is the lexer's to say.
+    if string.contains('\\') {
+        return None;
+    }
     let op = rest.split_whitespace().next()?;
     let string_op = matches!(
         op,
@@ -405,6 +422,47 @@ mod tests {
         }
     }
 
+    /// The texts the review found failing a correct engine: each passes every check.
+    #[test]
+    fn valid_texts_fail_no_check() {
+        for text in [
+            "Alert | where Custom4 == 1",
+            "LinuxAuditLog | where euid == 1",
+            "W3CIISLog | where sIP == 1",
+            "NetworkMonitoring | summarize arg_max(TimeGenerated, *) by SubnetId | where SubnetId1 == 1",
+            "datatable(a:string)[\"x\"] | where true",
+            "SecurityEvent | distinct Account | where true",
+            "Foo_CL | distinct a | where false",
+            "SecurityEvent | where Account : \"x\\\" has y\"",
+        ] {
+            let found = opentide_kql::analyze(text, opentide_kql::Dialect::Sentinel);
+            exercise(text, &found.diagnostics, &found.tokens);
+        }
+    }
+
+    /// Every column of the catalogue one edit from another of its table is no typo.
+    #[test]
+    fn no_column_of_a_table_is_a_typo_of_another() {
+        let mut held = 0;
+        for table in opentide_kql::catalog::azure_monitor().keys() {
+            let columns = table_columns(table);
+            for name in &columns {
+                let near = columns.iter().any(|other| {
+                    other != name
+                        && opentide_core::suggest::closest_within(name, [other.as_str()], 1)
+                            .is_some()
+                });
+                if !near || !is_name(name) {
+                    continue;
+                }
+                let text = format!("{table} | where {name} == 1");
+                assert_eq!(typo_fault(&text, &analysis(&text)), None, "{text}");
+                held += 1;
+            }
+        }
+        assert!(held >= 20, "{held} columns one edit from another");
+    }
+
     #[test]
     fn a_tree_with_no_error_conforms() {
         assert_eq!(conformance_fault("T | where a == 1"), None);
@@ -420,11 +478,25 @@ mod tests {
         assert_eq!(stages("T | where a"), Some(vec!["T", "where a"]));
         assert_eq!(stages("T | where a == \"x\""), None);
         assert_eq!(where_name("where a == 1"), Some("a"));
+        assert_eq!(where_name("where a >= 1"), Some("a"));
         assert_eq!(where_name("extend a = 1"), None);
+        assert_eq!(where_name("where a"), None, "no comparison");
+        assert_eq!(where_name("where a has 1"), None, "no comparison");
+        for literal in ["true", "False", "null"] {
+            assert_eq!(
+                where_name(&format!("where {literal} == a")),
+                None,
+                "{literal}"
+            );
+        }
         assert_eq!(assigned("c = count(), d = max(a, b)"), ["c", "d"]);
         assert_eq!(assigned("c == 1, a"), Vec::<&str>::new());
         assert!(table_columns("SecurityEvent").contains("Account"));
         assert!(table_columns("Foo_CL").is_empty());
+        // Past the 24 hover lists.
+        let alert = table_columns("Alert");
+        assert!(alert.len() > 24 && alert.contains("Custom4"), "{alert:?}");
+        assert!(table_columns("NetworkMonitoring").contains("SubnetId1"));
     }
 
     #[test]
@@ -479,9 +551,17 @@ mod tests {
         let text = SEEDS[10];
         assert_eq!(arg_max_fault(text, &analysis(text)), None);
         assert!(arg_max_fault(text, &none).is_some());
+        let own = "NetworkMonitoring | summarize arg_max(TimeGenerated, *) by SubnetId | where SubnetId1 == 1";
+        assert_eq!(
+            arg_max_fault(own, &none),
+            None,
+            "a column of the table's own"
+        );
         let text = SEEDS[11];
         assert_eq!(term_fault(text, &analysis(text)), None);
         assert!(term_fault(text, &none).is_some());
+        let escaped = "SecurityEvent | where Account : \"x\\\" has y\"";
+        assert_eq!(term_fault(escaped, &none), None, "an escaped quote");
         let text = "union SecurityEvent Syslog";
         assert_eq!(union_fault(text, &analysis(text)), None);
         assert!(union_fault(text, &none).is_some());
