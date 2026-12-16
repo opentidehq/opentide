@@ -871,7 +871,7 @@ mod tests {
             std::panic::catch_unwind(move || check_run(&argv, code, stdout, "", &[])).is_ok()
         };
         let line = "opentide 0.0.0\n";
-        // The two saved inputs, as the run answers them.
+        // Lines shaped like the two saved inputs, as the run answers them.
         for argv in [
             args(&["-V", "", "", "--json", "", ""]),
             args(&["-V", "", "\u{fffd}\u{15}", "", "--json", "l"]),
