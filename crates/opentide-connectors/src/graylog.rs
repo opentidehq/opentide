@@ -725,9 +725,10 @@ impl<'a> Client<'a> {
     }
 
     /// `GET /api/events/definitions/{id}`: the definition as the tenant holds
-    /// it, read only (`opentide drift`). A `404` is the rule's [`ApiError`]
-    /// ([`ApiError::names`] tells a definition that is gone from a route that
-    /// is not there); a 2xx that is not JSON is an error with that status.
+    /// it, read by `opentide drift` and before a deploy's delete. A `404` is
+    /// the rule's [`ApiError`] ([`ApiError::definition_missing`] tells a
+    /// definition that is gone from a route that is not there); a 2xx that is
+    /// not JSON is an error with that status.
     pub async fn get(&self, definition_id: &str) -> Result<Result<Json, ApiError>, CodedError> {
         let method = crate::transport::Method::GET;
         let path = delete_path(definition_id);
