@@ -250,6 +250,10 @@ impl wiremock::Respond for Tenant {
 const CI_RUNNERS: &str =
     "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\"]\nitems = [\"gitlab-runner\"]\n";
 
+/// A `sysdig.toml` that breaks a constraint: `and` is a Falco keyword, so it
+/// is no `falco_definition_name`.
+const BROKEN_FILE: &str = "[[lists]]\nname = \"and\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n";
+
 /// A tuning rule that names `ci_runners`: it joins no policy, so it needs
 /// only the rule's own create.
 fn tuning_rule(status: &str) -> String {
@@ -586,7 +590,7 @@ fn a_file_that_breaks_a_constraint_stops_every_send_for_sysdig() {
     let (rt, server) = serve(&tenant);
     let ws = workspace(
         &server.uri(),
-        "[[lists]]\nname = \"and\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n",
+        BROKEN_FILE,
         &[("shell.yaml", tuning_rule("PRODUCTION"))],
     );
     let (code, out, _) = cli(
@@ -1928,16 +1932,17 @@ fn what_left_the_file_goes_in_sysdigs_step_alone() {
     assert_eq!(tenant.ids("macro"), Vec::<i64>::new(), "the append went");
 }
 
-/// A run narrowed to rules that sends none to Sysdig has no entries to send
-/// either, whatever `sysdig.toml` holds: it skips the platform for want of
-/// rules, and a file that breaks a constraint is not what it reports.
+/// Pins the real run's current behaviour: a run narrowed to rules that sends
+/// none to Sysdig counts no entries pending, so it skips the platform for want
+/// of rules and does not report the broken `sysdig.toml`. A dry run of the
+/// same command currently disagrees and refuses on the file (#3915).
 #[test]
 fn a_narrowed_run_with_no_sysdig_rule_does_not_read_a_broken_file_as_entries() {
     let tenant = Tenant::new();
     let (rt, server) = serve(&tenant);
     let ws = workspace(
         &server.uri(),
-        "[[lists]]\nname = \"and\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n",
+        BROKEN_FILE,
         &[
             ("a-datadog.yaml", datadog_rule()),
             ("shell.yaml", tuning_rule("PRODUCTION")),
