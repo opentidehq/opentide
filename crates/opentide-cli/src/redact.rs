@@ -288,6 +288,14 @@ impl Redactor {
         }
     }
 
+    /// `text` with each secret masked, as written and as `{:?}` writes it,
+    /// and nothing else changed: for text that is not opentide's own words
+    /// (a rule, a query, an identifier a client sent), which the patterns of
+    /// [`redact`](Self::redact) would cut into.
+    pub fn mask_secrets(&self, text: &str) -> String {
+        mask_literals(text, &self.literals())
+    }
+
     /// Each secret as written and as `{:?}` writes it, when that differs.
     fn literals(&self) -> Vec<String> {
         let mut literals = Vec::with_capacity(self.secrets.len());
