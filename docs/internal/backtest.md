@@ -856,7 +856,8 @@ field that says it is finding-based, so the search is what is read, #3716). A li
 matches `risk` and has at least one literal character in it: `risk*`, `ri*k`, `ri?k`, `?isk`, `*isk`, `ri*`, `r*`.
 The price is an over-refusal on purpose: `index=r*` meant for `router` is refused, because the other side of the
 choice is replaying a risk read. `risky`, `riskless`, `risk-archive`, `risk?` and `ma*` are other indexes and are
-replayed. A string or a comment that says `index=risk` is not a read.
+replayed. A number is a literal name too (`index=123`, an index of digits only). A string or a comment that says
+`index=risk` is not a read.
 
 Where the tree cannot resolve what is read, the safe side is `splunk_risk_unresolved`: a macro whose name has `risk`
 in it, an `index` or `datamodel` that is not a literal (a `$token$`, a macro such as

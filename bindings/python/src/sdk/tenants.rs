@@ -864,4 +864,37 @@ mod tests {
             )
         );
     }
+
+    /// `TenantConfig.backtest_keys`: the keys of its `[tenants.backtest]`
+    /// table in name order (`native_jobs` among them when set), never the
+    /// values; none without a table.
+    #[test]
+    fn a_tenants_backtest_keys_are_its_backtest_tables_in_name_order() {
+        let pairs = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let tenant = TenantConfig::new(
+            "datadog".into(),
+            "eu".into(),
+            pairs(&[("site", "datadoghq.eu"), ("api_key", "$SETUP")]),
+            Some(pairs(&[("app_key", "$APP"), ("api_key", "$READ")])),
+            Some(true),
+        );
+        assert_eq!(
+            tenant.backtest_keys(),
+            ["api_key", "app_key", "native_jobs"]
+        );
+        assert_eq!(tenant.setup_keys(), ["api_key", "site"]);
+        let without = TenantConfig::new(
+            "datadog".into(),
+            "us".into(),
+            pairs(&[("site", "datadoghq.com")]),
+            None,
+            None,
+        );
+        assert_eq!(without.backtest_keys(), Vec::<String>::new());
+    }
 }

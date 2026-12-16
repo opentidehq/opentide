@@ -5683,11 +5683,10 @@ fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
             "{code_logged}: {err}"
         );
     }
-    // A tenant that does not answer: a port nothing listens on.
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    // A tenant that does not answer: port 1, which nothing listens on and no
+    // server of a test running at the same time can take (below every
+    // ephemeral range), as a port bound and released can be (#3749).
+    let port = 1;
     let setup = format!("url = \"http://127.0.0.1:{port}\"\ntoken = \"$GRAYLOG_TOKEN\"\n");
     let ws = workspace(
         "graylog",
