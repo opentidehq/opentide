@@ -688,7 +688,10 @@ pub struct MigrateVocabScopeArgs {
 /// `opentide migrate carbon-black-report`.
 #[derive(Debug, Args)]
 pub struct MigrateCarbonBlackReportArgs {
-    #[arg(long = "apply", help = "Rewrite the rules (default: dry-run report)")]
+    #[arg(
+        long = "apply",
+        help = "Rewrite the rules and the platform file (default: dry-run report)"
+    )]
     pub apply: bool,
 }
 

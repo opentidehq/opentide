@@ -8,7 +8,9 @@
 //! still sets `report` fails `carbon_black_report_removed`. The edit is
 //! `opentide_workspace::state::migrate::remove_block_keys`: the key's lines are
 //! deleted and nothing else, and the edited file must read back as the rule
-//! without the key, or it is left as it is and reported.
+//! without the key, or it is left as it is and reported. The platform file is
+//! edited by toml_edit and held the same way: it must read back as the file
+//! without the key in any modifier.
 
 use std::path::{Path, PathBuf};
 
@@ -104,15 +106,51 @@ fn strip_modifiers(text: &str) -> Result<Option<String>, String> {
             }
         }
     }
+    if !removed {
+        return Ok(None);
+    }
     // toml_edit writes LF: a CRLF file keeps its line endings.
-    Ok(removed.then(|| {
-        let written = document.to_string();
-        if text.contains("\r\n") {
-            written.replace("\r\n", "\n").replace('\n', "\r\n")
-        } else {
-            written
+    let written = document.to_string();
+    let written = if text.contains("\r\n") {
+        written.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        written
+    };
+    // Read back: the edited file must be the file without the key, and
+    // nothing else changed (a line ending inside a string, a value).
+    if toml::from_str::<toml::Table>(&written).ok() != without_modifier_key(text) {
+        return Err(format!(
+            "modifiers.*.{REMOVED_REPORT_KEY} cannot be removed: the edited file does not read \
+             back as the file without it; remove it by hand"
+        ));
+    }
+    Ok(Some(written))
+}
+
+/// `text`, a platform file, read as TOML with the key taken out of every
+/// operation table of its `[[modifiers]]` (an operation left empty goes too):
+/// what [`strip_modifiers`]'s edit must read back as.
+fn without_modifier_key(text: &str) -> Option<toml::Table> {
+    let mut table: toml::Table = toml::from_str(text).ok()?;
+    let modifiers = table
+        .get_mut("modifiers")
+        .and_then(toml::Value::as_array_mut)
+        .map(Vec::as_mut_slice)
+        .unwrap_or_default();
+    for modifier in modifiers.iter_mut().filter_map(toml::Value::as_table_mut) {
+        for operation in OPERATIONS {
+            let Some(edits) = modifier
+                .get_mut(operation)
+                .and_then(toml::Value::as_table_mut)
+            else {
+                continue;
+            };
+            if edits.remove(REMOVED_REPORT_KEY).is_some() && edits.is_empty() {
+                modifier.remove(operation);
+            }
         }
-    }))
+    }
+    Some(table)
 }
 
 /// Every rule file under *rules*, in path order, edited where it sets the
@@ -449,6 +487,60 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.path().join(PLATFORM_FILE)).unwrap(),
             PLATFORM_MIGRATED
+        );
+    }
+
+    /// A platform file whose edit would not read back as the file without
+    /// the key is refused, and the run leaves it as it is: a CRLF file with a
+    /// string whose line break is a lone LF, which the CRLF rewrite changes.
+    #[test]
+    fn a_modifier_edit_that_does_not_read_back_is_refused() {
+        let text = "[[modifiers]]\r\nname = \"\"\"one\ntwo\"\"\"\r\nset = { report = \"x\", \
+                    tags = [\"t\"] }\r\n";
+        let refused = strip_modifiers(text).unwrap_err();
+        assert_eq!(
+            refused,
+            "modifiers.*.report cannot be removed: the edited file does not read back as the \
+             file without it; remove it by hand"
+        );
+        let dir = workspace(&[(PLATFORM_FILE, text)]);
+        let report = run_in(dir.path(), true);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        let Json::Object(failed) = data(&report, "failed_files") else {
+            panic!("failed_files is an object");
+        };
+        assert_eq!(
+            failed.get(PLATFORM_FILE).and_then(Json::as_str),
+            Some(refused.as_str())
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(PLATFORM_FILE)).unwrap(),
+            text
+        );
+    }
+
+    /// The read-back is the file without the key: the key out of every
+    /// operation of every modifier, an operation left empty gone, and the
+    /// rest as read.
+    #[test]
+    fn the_read_back_is_the_file_without_the_key() {
+        let expected: toml::Table = toml::from_str(
+            "[[tenants]]\nname = \"prod\"\n[[modifiers]]\nname = \"a\"\n[[modifiers]]\nname = \
+             \"b\"\nset = { tags = [\"x\"] }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            without_modifier_key(
+                "[[tenants]]\nname = \"prod\"\n[[modifiers]]\nname = \"a\"\nprefix = { report = \
+                 \"p\" }\n[[modifiers]]\nname = \"b\"\nset = { report = \"s\", tags = [\"x\"] \
+                 }\nfill = { report = \"f\" }\n"
+            ),
+            Some(expected)
+        );
+        assert_eq!(without_modifier_key("[[modifiers]\n"), None);
+        assert_eq!(
+            without_modifier_key("name = \"x\"\n"),
+            Some(toml::from_str("name = \"x\"\n").unwrap())
         );
     }
 

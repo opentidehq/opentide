@@ -18219,7 +18219,7 @@ exit: 0
           "flags": [
             "--apply"
           ],
-          "help": "Rewrite the rules (default: dry-run report)",
+          "help": "Rewrite the rules and the platform file (default: dry-run report)",
           "is_flag": true,
           "multiple": false,
           "name": "apply",
