@@ -11,9 +11,10 @@
 //!
 //! Only the generators whose clean draws all parse are held: Kibana KQL's (none
 //! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
-//! syntax error), and YARA's. KQL's, SPL's and EQL's write some that do not
-//! parse without a flaw, and ES|QL's a few (3 in 18,084), so a check there would
-//! fail on the generator.
+//! syntax error), Datadog's (none of 4,000 fixed-seed clean draws, nor of the
+//! nightly's corpus, has one), and YARA's (below). KQL's, SPL's and EQL's write
+//! some that do not parse without a flaw, and ES|QL's a few (3 in 18,084), so a
+//! check there would fail on the generator.
 //!
 //! YARA's generator knows more (`yara_drawn`): it writes from the engine's own
 //! catalogue and grammar, so a file with no flaw has no error at all under the
@@ -33,17 +34,19 @@ use opentide_core::{Severity, codes};
 
 use super::Setting;
 use crate::generate::query::combine::Flaw;
-use crate::generate::query::{kuery, yara};
+use crate::generate::query::{datadog, kuery, yara};
 use crate::known;
 use crate::oracles;
 
 /// Holds the query a generating target drew from `bytes` (`query`), under
 /// `setting`, to what its generator promises.
 pub fn exercise(language: LanguageId, setting: &Setting, bytes: &[u8], query: &str) {
+    let u = &mut Unstructured::new(bytes);
     let (again, slipped) = match language {
-        LanguageId::Kuery => kuery::drawn(&mut Unstructured::new(bytes)),
+        LanguageId::Kuery => kuery::drawn(u),
+        LanguageId::Datadog => datadog::drawn(u),
         LanguageId::Yara => {
-            let drawn = yara::drawn_for(&mut Unstructured::new(bytes), setting.platform);
+            let drawn = yara::drawn_for(u, setting.platform);
             if drawn.text == query {
                 yara_exercise(&drawn, setting);
             }
@@ -203,6 +206,20 @@ mod tests {
         assert_eq!(failure(LanguageId::Kuery, &slipped, &query), None);
         // A language with no promise held passes anything.
         assert_eq!(failure(LanguageId::Kql, &clean, "T | where ("), None);
+    }
+
+    /// Datadog's draws are held the same way: a clean one passes, and the
+    /// query must be what the bytes draw.
+    #[test]
+    fn a_clean_datadog_draw_must_parse() {
+        let clean = (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| !datadog::drawn(&mut Unstructured::new(bytes)).1)
+            .expect("bytes");
+        let (query, _) = datadog::drawn(&mut Unstructured::new(&clean));
+        assert_eq!(failure(LanguageId::Datadog, &clean, &query), None);
+        let message = failure(LanguageId::Datadog, &clean, "@a:(b").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
     }
 
     /// A clean YARA draw with an error, a flawed one without its error, a slip

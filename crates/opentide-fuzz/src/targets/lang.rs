@@ -12,13 +12,13 @@ use crate::input;
 use crate::oracles::{self, Cover, budgets};
 
 mod clean;
+mod findings;
 mod gate;
 mod kuery;
 mod metamorphic;
 mod query_at;
 mod requests;
 pub mod server;
-mod yara;
 pub use requests::offsets;
 
 /// Past this many bytes of text a language target keeps to what it asked before
@@ -354,9 +354,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         kuery::exercise(text, &response.diagnostics, &response.tokens);
         asked.kuery = true;
     }
-    if language == LanguageId::Yara && text.len() <= EXTRA_MAX_INPUT {
-        yara::exercise(text, &response.diagnostics, &response.tokens);
-    }
+    findings::exercise(language, text, &response, setting);
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
