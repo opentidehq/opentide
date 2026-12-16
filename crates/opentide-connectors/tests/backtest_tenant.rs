@@ -464,18 +464,20 @@ fn backtest_of(source: CredentialSource, native_jobs: bool) -> Backtest {
 }
 
 #[test]
-fn a_preview_runs_with_the_setup_credential_and_falls_back_with_a_read_only_one() {
+fn a_preview_is_tried_with_whichever_credential_the_backtest_holds() {
+    // Spec 1.9: a `[tenants.backtest]` credential is not assumed read-only. The
+    // preview is tried with it, and a tenant that refuses it for privilege is
+    // replayed (the executor's fallback), so the credential decides nothing here.
     let preview = NativeWrite::Preview;
     // `native_jobs` does not change an Elastic-style preview.
     for native_jobs in [false, true] {
-        assert_eq!(
-            backtest_of(CredentialSource::Setup, native_jobs).native(preview),
-            Native::Allowed
-        );
-        assert_eq!(
-            backtest_of(CredentialSource::ReadOnly, native_jobs).native(preview),
-            Native::FallBack
-        );
+        for source in [CredentialSource::Setup, CredentialSource::ReadOnly] {
+            assert_eq!(
+                backtest_of(source, native_jobs).native(preview),
+                Native::Allowed,
+                "{source:?} {native_jobs}"
+            );
+        }
     }
 }
 
@@ -512,7 +514,15 @@ fn unset_variables_are_sorted_once_and_leave_out_the_set_ones() {
             &setup,
             &Environment::from_pairs([("SET", ""), ("ZED", ""), ("ALPHA", "")])
         ),
-        Vec::<String>::new()
+        // A variable set to nothing is as unset as one not set at all.
+        ["ALPHA", "SET", "ZED"]
+    );
+    assert!(
+        unset_variables(
+            &setup,
+            &Environment::from_pairs([("SET", "1"), ("ZED", "z"), ("ALPHA", "a")])
+        )
+        .is_empty()
     );
 }
 

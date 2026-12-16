@@ -333,6 +333,11 @@ kind = "copy"
 source = "tests/golden/fixtures/backtest-plan"
 about = "two platforms (`sentinel`: `prod` takes RELEASE and `lab` takes PREVIEW; `splunk`: `soc` takes RELEASE) and five rules: a Sentinel rule in DEVELOPMENT (measured on `prod`, as released), a Splunk rule in PRODUCTION, a Sentinel rule that lists a tenant that does not exist (unrouted), a Splunk rule in DISABLED (retired) and one in DESIGN (inert); no backtest.toml, so the bundled defaults (#3647)"
 
+[fixtures.backtest-plan-datadog]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan-datadog"
+about = "one Datadog rule on a recurrence (`FREQ=DAILY` in `Europe/Brussels`), whose plan names the rrule and its zone beside a cron's (#3632)"
+
 [fixtures.backtest-plan-push]
 kind = "copy"
 source = "tests/golden/fixtures/backtest-plan"
@@ -1492,6 +1497,14 @@ variant = "unknown-kind"
 args = ["drift", "--kind", "macro"]
 fixtures = ["deploy-bodies"]
 
+# A tenant no platform in scope configures is a usage error, exit 2, naming the
+# configured ones and the closest (a typo must not compare nothing and pass).
+[[case]]
+command = "drift"
+variant = "unknown-tenant"
+args = ["drift", "--tenant", "us-west"]
+fixtures = ["deploy-bodies"]
+
 # A usage error: `--format`.
 [[case]]
 command = "drift"
@@ -1629,9 +1642,16 @@ variant = "unknown-kind"
 args = ["drift", "fix", "--kind", "macro"]
 fixtures = ["deploy-bodies"]
 
+# So does a tenant that is not configured.
+[[case]]
+command = "drift fix"
+variant = "unknown-tenant"
+args = ["drift", "fix", "--tenant", "us-west"]
+fixtures = ["deploy-bodies"]
+
 # ---- backtest ----
 
-# #3647: `backtest` (epic #3632), hidden until #3667. No network: every case
+# #3647: `backtest` (epic #3632). No network: every case
 # stops before a tenant (`--plan` reads nothing from one, a usage error or an
 # invalid backtest.toml stops the run, a run that would measure is refused), so
 # what is held is the `--json` contract and the exit code of each outcome. What
@@ -1648,6 +1668,14 @@ command = "backtest"
 variant = "plan-all"
 args = ["backtest", "--all", "--plan"]
 fixtures = ["backtest-plan"]
+
+# A recurrence rule is in the plan as an `rrule` with its zone (`cron` is null),
+# as a cron schedule is a `cron` (`plan-all`, the Splunk rule).
+[[case]]
+command = "backtest"
+variant = "plan-recurrence"
+args = ["backtest", "--all", "--plan"]
+fixtures = ["backtest-plan-datadog"]
 
 # `--as-deployed` asks where each rule's own status deploys it: the DEVELOPMENT
 # rule is now on `lab`, the tenant that takes PREVIEW.
@@ -2794,6 +2822,17 @@ normalise = ["live-frames"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
 cassette = "golden/deploy-splunk"
 
+# #3849: a rule to retire that Splunk no longer holds (its read answers `Could
+# not find object`) is skipped as already gone, not deployed.
+[[case]]
+command = "deploy"
+variant = "send-splunk-gone"
+args = ["deploy", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+normalise = ["live-frames"]
+env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/deploy-splunk-gone"
+
 # #3509: a Sysdig rule whose name differs from its binding's is replaced by
 # a deploy; the dry run's row says so, with the rule it retires (`replaces`,
 # `replaces_name`), for an update and for a disable.
@@ -3158,7 +3197,7 @@ fixtures = ["tide-corpus"]
 [[case]]
 command = "setup ci"
 variant = "azure"
-args = ["setup", "ci", "azure", "--default-branch", "development", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "development", "--no-backtest", "--yes"]
 fixtures = ["tide-corpus"]
 
 # #1713: --no-prune writes the production deploy without --prune and
@@ -3223,7 +3262,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "tenant-variables-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--no-backtest", "--yes"]
 fixtures = ["tenants"]
 
 # sharing.toml's destinations read ${MISP_API_KEY}: the share job maps it
@@ -3237,7 +3276,7 @@ fixtures = ["share-misp"]
 [[case]]
 command = "setup ci"
 variant = "sharing-variables-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--sharing", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--sharing", "--no-backtest", "--yes"]
 fixtures = ["share-misp"]
 
 # A pipeline the user wrote is kept, in a plan and in a run, by the command
@@ -3285,7 +3324,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "drift-options-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "splunk", "--drift-schedule", "*/30 2-4 * * MON-FRI", "--drift-fix-pr", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "splunk", "--drift-schedule", "*/30 2-4 * * MON-FRI", "--drift-fix-pr", "--no-backtest", "--yes"]
 fixtures = ["tenants"]
 
 # A schedule that is no cron and a platform the repository does not enable
@@ -3314,7 +3353,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "drift-no-issue-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--no-drift-issue", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--no-drift-issue", "--no-backtest", "--yes"]
 fixtures = ["tenants"]
 
 # Drift options without --drift are ignored, with a warning.

@@ -14,19 +14,21 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
+use opentide_compile::backtest::alert_model::{Comparator, Suppression, Trigger};
+use opentide_compile::backtest::gate::{GateContext, grade};
 use opentide_compile::backtest::sample::{Stratum, extrapolate};
 use opentide_compile::backtest::{
     Alert, AlertModel, Clock, Daily, Extracted, Fidelity, LowerBound, Measurement, Note,
-    Observation, PlanKind, Run, Schedule, SimError, Simulated, Window,
+    Observation, PlanKind, ResolvedBudget, Run, Schedule, SimError, Simulated, Status, Window,
 };
 use opentide_connectors::backtest::cache::{Cache, MemoryCache, NoCache};
 use opentide_connectors::backtest::exec::{
     ExecError, ExecInput, RetentionUnknown, Simulator, execute_known, execute_with, read_retention,
 };
-use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
+use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest, Warning};
 use opentide_connectors::backtest::{
-    Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
-    SourceEvents, SourceRequest, UnsupportedScope,
+    Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
+    RowsRequest, SourceEvents, SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::TimeWindow;
 use opentide_connectors::error::ConnectorError;
@@ -165,6 +167,7 @@ fn plan(kind: PlanKind, fidelity: Fidelity, queries: Vec<PlannedQuery>) -> Plan 
         runs: 0,
         effective: window(),
         retention_needed: Duration::ZERO,
+        retention: None,
         chunks: Vec::new(),
         sample: None,
         self_check: Vec::new(),
@@ -212,10 +215,21 @@ fn run_with(
     cache: &dyn Cache,
     simulator: &Simulator<'_>,
 ) -> Result<Measurement, ExecError> {
-    let extracted = extracted();
+    run_extracted(fake, rig, plan, budget, cache, simulator, &extracted())
+}
+
+fn run_extracted(
+    fake: &Fake,
+    rig: &Rig,
+    plan: &Plan,
+    budget: Option<Duration>,
+    cache: &dyn Cache,
+    simulator: &Simulator<'_>,
+    extracted: &Extracted,
+) -> Result<Measurement, ExecError> {
     let window = window();
     let input = ExecInput {
-        extracted: &extracted,
+        extracted,
         window: &window,
         budget,
         cache,
@@ -463,6 +477,95 @@ fn a_native_plan_buckets_the_vendors_alerts_by_utc_day_and_drops_those_outside_t
     assert_eq!(measured.lower_bound, []);
 }
 
+/// A vendor that counts per UTC day (Elastic's `date_histogram`, #3703) adds its
+/// counts to the days of the window: a count has no document cap, a day with 0
+/// is a quiet day and adds nothing, and a day outside the window is not read.
+#[test]
+fn a_native_plan_adds_the_vendors_daily_counts_to_the_days_of_the_window() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-19T00:00:00Z"),
+                alerts: 7,
+            },
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: 25_000,
+            },
+            DayCount {
+                day: ts("2026-11-21T00:00:00Z"),
+                alerts: 0,
+            },
+            DayCount {
+                day: ts("2026-12-03T00:00:00Z"),
+                alerts: 5,
+            },
+            DayCount {
+                day: ts("2026-12-04T00:00:00Z"),
+                alerts: 9,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted");
+    let measured = run_all(&fake, &rig, &native_plan(1), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 25_005);
+    assert_eq!(measured.daily.len(), 14);
+    assert_eq!(measured.daily.as_slice()[0], 25_000);
+    assert_eq!(measured.daily.as_slice()[1], 0);
+    assert_eq!(measured.daily.as_slice()[13], 5);
+    // counted complete: no lower bound
+    assert_eq!(measured.lower_bound, []);
+}
+
+/// Elastic answers one `DayCount` per call, and a day spans several calls (the
+/// first takes six runs, and chunks cut at midnights): the counts of one day
+/// add up, within an answer and across the chunks' answers.
+#[test]
+fn a_native_plan_adds_the_counts_of_one_day_across_answers_and_chunks() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-22T00:00:00Z"),
+                alerts: 3,
+            },
+            DayCount {
+                day: ts("2026-11-22T00:00:00Z"),
+                alerts: 4,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted-sum");
+    let measured = run_all(&fake, &rig, &two_native_chunks(), None, &NoCache).unwrap();
+    // two chunks, each answering 3 and 4 for the day
+    assert_eq!(measured.daily.as_slice()[2], 14);
+    assert_eq!(measured.alerts, 14);
+}
+
+/// A count past what a day's `u32` holds saturates, and adds to the total only
+/// what the day kept.
+#[test]
+fn a_native_days_count_saturates_at_what_a_day_can_hold() {
+    let fake = native_fake(|_| NativeAlerts {
+        counted: vec![
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: u64::from(u32::MAX) + 10,
+            },
+            DayCount {
+                day: ts("2026-11-20T00:00:00Z"),
+                alerts: 5,
+            },
+        ],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("native-counted-saturate");
+    let measured = run_all(&fake, &rig, &native_plan(1), None, &NoCache).unwrap();
+    assert_eq!(measured.daily.as_slice()[0], u32::MAX);
+    assert_eq!(measured.alerts, u64::from(u32::MAX));
+}
+
 #[test]
 fn a_native_plan_carries_aborted_truncated_and_state_resets() {
     let fake = native_fake(|n| NativeAlerts {
@@ -533,6 +636,55 @@ fn an_answer_with_exactly_the_cap_is_truncated_and_one_fewer_is_not() {
     }
 }
 
+/// A cut read (`truncated`, or none) of a rule whose trigger is `comparator`.
+fn measured_under(comparator: Option<Comparator>, cut: bool, name: &str) -> Measurement {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(move |_, _| {
+        Ok(Rows {
+            truncated: cut,
+            ..ok_rows(&["2026-11-21T10:00:00Z"])
+        })
+    });
+    let mut under = extracted();
+    under.model.trigger = comparator.map(|comparator| Trigger {
+        comparator,
+        threshold: 3,
+    });
+    let rig = Rig::new(name);
+    run_extracted(
+        &fake,
+        &rig,
+        &folded_one(14),
+        None,
+        &NoCache,
+        &per_row,
+        &under,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_cut_read_is_no_bound_under_lt_le_eq_and_ne_and_one_under_gt_ge_or_none() {
+    for (comparator, bound) in [
+        (Some(Comparator::Lt), false),
+        (Some(Comparator::Le), false),
+        (Some(Comparator::Eq), false),
+        (Some(Comparator::Ne), false),
+        (Some(Comparator::Gt), true),
+        (Some(Comparator::Ge), true),
+        (None, true),
+    ] {
+        let name = format!("cut-{comparator:?}");
+        let cut = measured_under(comparator, true, &name);
+        assert_eq!(cut.lower_bound, vec![LowerBound::Truncated], "{name}");
+        assert_eq!(cut.is_lower_bound(), bound, "{name}");
+        assert_eq!(cut.is_no_bound(), !bound, "{name}");
+        let exact = measured_under(comparator, false, &format!("exact-{comparator:?}"));
+        assert!(!exact.is_cut(), "{name}: a read that was not cut");
+        assert!(!exact.is_no_bound() && !exact.is_lower_bound(), "{name}");
+    }
+}
+
 #[test]
 fn a_backtester_that_says_truncated_or_partial_is_believed() {
     for (truncated, partial, expected) in [
@@ -590,6 +742,44 @@ fn a_timeout_between_two_chunks_keeps_the_first_chunks_counts_and_marks_the_rest
     assert_eq!(measured.lower_bound, [LowerBound::TimedOut]);
     assert_eq!(measured.queries_sent, 2, "the second was sent, and cut off");
     assert_eq!(fake.most_in_flight.load(Ordering::SeqCst), 1);
+}
+
+/// A native plan that runs out of time keeps every chunk that finished (#3837):
+/// the days of the chunks not reached stay 0, and the result is a lower bound.
+#[test]
+fn a_native_timeout_keeps_the_finished_chunks_and_marks_the_rest_timed_out() {
+    let mut fake = Fake::new(limits(1, None, 500_000));
+    fake.delay = Duration::from_secs(40);
+    fake.native = Box::new(|n, _| {
+        Ok(NativeAlerts {
+            alerts: vec![Alert::new(ts([
+                "2026-11-20T10:00:00Z",
+                "2026-11-27T10:00:00Z",
+                "2026-12-03T10:00:00Z",
+            ][n]))],
+            ..NativeAlerts::default()
+        })
+    });
+    let rig = Rig::new("native-timeout");
+    // Chunks take 40 s one at a time: two finish in 100 s, the third is cut off.
+    let measured = run_all(
+        &fake,
+        &rig,
+        &native_plan(3),
+        Some(Duration::from_secs(100)),
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.alerts, 2, "the two finished chunks are kept");
+    assert_eq!(measured.lower_bound, [LowerBound::TimedOut]);
+    assert_eq!(measured.queries_sent, 3, "the third was sent, and cut off");
+    let daily = measured.daily.as_slice();
+    assert_eq!(daily.iter().map(|day| u64::from(*day)).sum::<u64>(), 2);
+    assert_eq!(
+        daily.last().copied(),
+        Some(0),
+        "the last day was not reached"
+    );
 }
 
 #[test]
@@ -1068,6 +1258,129 @@ fn a_window_longer_than_the_retention_is_clipped_to_where_the_data_begins() {
     assert_eq!(measured.daily.len(), measured.window.days() as usize);
 }
 
+/// Rows read by the runs of the 25th and the 27th: one alert each per run (the
+/// model is per run), raised on the runs' days, the 26th and the 28th.
+const AFTER_THE_CLIP: &[&str] = &[
+    "2026-11-25T10:00:00Z",
+    "2026-11-25T11:00:00Z",
+    "2026-11-27T09:00:00Z",
+];
+
+/// `folded_one`'s plan as the planner clips it when the tenant keeps the data
+/// from `skipped` days into the window, run by the command's `execute_known`:
+/// the measurement, and where the window begins.
+fn measure_clipped(skipped: u64, rows: &'static [&'static str]) -> (Measurement, Timestamp) {
+    let requested = window();
+    let begins = requested
+        .from
+        .checked_add(Duration::from_hours(24 * skipped))
+        .unwrap();
+    let mut clipped = folded_one(14);
+    clipped.effective = requested.effective(begins);
+    clipped.notes = vec![Note::Clipped];
+    clipped.phases[0].runs = daily_runs(14).split_off(usize::try_from(skipped).unwrap());
+    // The tenant keeps the data from an hour before the first run's read.
+    let kept = Timestamp::now().as_second() - begins.as_second() + 3600;
+    let kept = Duration::from_secs(u64::try_from(kept).unwrap());
+    clipped.retention = Some(kept);
+    let fake = fake_of(rows);
+    let extracted = extracted();
+    let measured = on_paused_clock(execute_known(
+        &fake,
+        Rig::new("planner-clipped").cx(),
+        &clipped,
+        ExecInput {
+            extracted: &extracted,
+            window: &requested,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        Some(kept),
+    ))
+    .unwrap();
+    assert_eq!(measured.window, clipped.effective, "the window planned");
+    (measured, begins)
+}
+
+#[test]
+fn a_plan_the_planner_clipped_is_measured_over_the_window_it_planned() {
+    // The command plans with the tenant's retention, so the plan already holds
+    // only the runs that have their data and says where its window starts; the
+    // executor then finds that every run it was given has data. That is the
+    // plan's window, not the requested one: the rate is over the days measured
+    // (`specs/backtest.md`, The window), not over the days asked for.
+    let (measured, begins) = measure_clipped(4, AFTER_THE_CLIP);
+    assert_eq!(measured.window.from, begins);
+    assert_eq!(measured.window.to, window().to);
+    assert_eq!(measured.window.days(), 10);
+    assert_eq!(measured.alerts, 2);
+    assert_eq!(measured.daily.as_slice(), [0, 0, 1, 0, 1, 0, 0, 0, 0, 0]);
+    assert_eq!(measured.daily.len(), measured.window.days() as usize);
+    assert!(
+        (measured.daily_mean() - 0.2).abs() < 1e-9,
+        "over 10 days, not 14"
+    );
+}
+
+#[test]
+fn a_plan_clipped_to_two_days_is_incomplete_at_the_gate_not_within() {
+    // Two whole days of data: under the 3 days of `MIN_EFFECTIVE_DAYS`, so
+    // the result is `incomplete`, which the whole window hid as `within`.
+    let (measured, _) = measure_clipped(12, &["2026-12-02T10:00:00Z"]);
+    assert_eq!(measured.window.whole_days(), 2);
+    assert_eq!(measured.daily.len(), 2);
+    let graded = grade(
+        &measured,
+        &ResolvedBudget::bundled(),
+        None,
+        &GateContext::default(),
+    );
+    assert_eq!(graded.status, Status::Incomplete);
+}
+
+#[test]
+fn a_native_plan_is_measured_over_the_planners_window_not_the_executors_clock() {
+    // A native plan has no runs: the planner starts its window at where the
+    // data begins plus the lead (`plan.effective`). The executor used to start
+    // the days where the data begins, so a lead that crosses a midnight gave a
+    // leading zero day and a mean over one day too many.
+    let requested = window();
+    let begins = ts("2026-11-22T23:30:00Z");
+    let mut native = native_plan(1);
+    native.effective = requested.effective(ts("2026-11-23T00:30:00Z"));
+    native.notes = vec![Note::Clipped];
+    let kept = Timestamp::now().as_second() - begins.as_second();
+    native.retention = Some(Duration::from_secs(u64::try_from(kept).unwrap()));
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.native = Box::new(|_, _| {
+        Ok(NativeAlerts {
+            alerts: vec![Alert::new(ts("2026-11-23T10:00:00Z"))],
+            ..NativeAlerts::default()
+        })
+    });
+    let extracted = extracted();
+    let measured = on_paused_clock(execute_known(
+        &fake,
+        Rig::new("native-planned").cx(),
+        &native,
+        ExecInput {
+            extracted: &extracted,
+            window: &requested,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        native.retention,
+    ))
+    .unwrap();
+    assert_eq!(measured.window, native.effective);
+    assert_eq!(measured.window.days(), 11, "11-23 to 12-03");
+    assert_eq!(measured.daily.len(), 11);
+    assert_eq!(measured.daily.as_slice()[0], 1, "no leading zero day");
+    assert_eq!(measured.alerts, 1);
+}
+
 // ---- the cache ---------------------------------------------------------
 
 #[test]
@@ -1083,6 +1396,36 @@ fn a_measurement_is_cached_and_a_second_execution_sends_nothing() {
     assert_eq!(fake.total(), 1);
     assert_eq!(second.queries_sent, 0);
     assert_eq!(second.alerts, first.alerts);
+}
+
+/// The plan holds how far back its data starts *from now* (`retention_needed`,
+/// and the same figure in a retention warning), which differs between two runs
+/// of one UTC day. It is not what the measurement depends on, so it must not
+/// be in the key: with it in, no run ever found an earlier one (Refs #3632).
+#[test]
+fn a_rerun_later_the_same_day_hits_the_cache() {
+    let fake = fake_of(THREE_DAYS);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("cache-clock");
+    let kept = Duration::from_hours(20 * 24);
+    let at = |extra: Duration| {
+        let mut planned = folded_one(14);
+        planned.retention_needed = Duration::from_hours(14 * 24 + 2) + extra;
+        planned.warnings.push(Warning::RetentionExceeded {
+            needed: planned.retention_needed,
+            kept,
+        });
+        planned
+    };
+    let first = run_all(&fake, &rig, &at(Duration::ZERO), None, &cache).unwrap();
+    assert_eq!(first.queries_sent, 1);
+    let second = run_all(&fake, &rig, &at(Duration::from_mins(31)), None, &cache).unwrap();
+    assert_eq!(
+        second.queries_sent, 0,
+        "a run later in the day found no cache"
+    );
+    assert_eq!(fake.total(), 1);
+    assert_eq!(cache.len(), 1);
 }
 
 #[test]
@@ -2803,6 +3146,7 @@ impl opentide_connectors::backtest::Backtester for RetentionFails {
     fn retention<'a>(
         &'a self,
         _cx: opentide_connectors::connector::TenantContext<'a>,
+        _sources: &'a [String],
     ) -> opentide_connectors::connector::BoxFuture<'a, Result<Option<Duration>, ConnectorError>>
     {
         Box::pin(async move { Err((self.error)()) })
@@ -2881,6 +3225,8 @@ fn a_refused_or_lost_retention_request_means_no_clip_and_not_a_failed_run() {
         assert_eq!(measured.alerts, 3, "{name}");
         assert_eq!(measured.window, window(), "{name}: not clipped");
         assert_eq!(measured.lower_bound, [], "{name}");
+        // Said, not silent: a day before the data begins counts as quiet.
+        assert_eq!(measured.notes, [Note::RetentionUnknown], "{name}");
         assert_eq!(
             measured.queries_sent, 1,
             "{name}: the retention request is not a search"
@@ -3273,13 +3619,14 @@ fn retention_is_read_with_one_request() {
     let mut fake = fake_of(THREE_DAYS);
     fake.retention = Some(Duration::from_hours(24 * 5));
     let rig = Rig::new("read-retention");
-    let read = on_paused_clock(read_retention(&fake, rig.cx(), None));
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), None, &[]));
     assert_eq!(read, Ok(Some(Duration::from_hours(24 * 5))));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 1);
-    let silent = fake_of(THREE_DAYS);
+    let mut silent = fake_of(THREE_DAYS);
+    silent.retention = None;
     let rig = Rig::new("read-retention-none");
     assert_eq!(
-        on_paused_clock(read_retention(&silent, rig.cx(), None)),
+        on_paused_clock(read_retention(&silent, rig.cx(), None, &[])),
         Ok(None)
     );
 }
@@ -3302,7 +3649,7 @@ fn a_retention_that_fails_is_unknown() {
         };
         let rig = Rig::new(&format!("read-retention-{name}"));
         assert_eq!(
-            on_paused_clock(read_retention(&backtester, rig.cx(), None)),
+            on_paused_clock(read_retention(&backtester, rig.cx(), None, &[])),
             Err(RetentionUnknown),
             "{name}"
         );
@@ -3314,7 +3661,7 @@ fn a_retention_that_fails_is_unknown() {
 fn a_retention_read_after_the_deadline_is_not_sent() {
     let fake = fake_of(THREE_DAYS);
     let rig = Rig::new("read-retention-late");
-    let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO)));
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO), &[]));
     assert_eq!(read, Err(RetentionUnknown));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 0);
 }
@@ -3372,6 +3719,100 @@ fn an_execution_given_the_retention_does_not_ask_again() {
     .unwrap();
     assert_eq!(known.retention_calls.load(Ordering::SeqCst), 0);
     assert_ne!(clipped.window, window, "clipped to where the data begins");
+}
+
+#[test]
+fn a_retention_the_block_names_is_known_when_the_tenants_read_fails_and_says_nothing() {
+    // A block that states its own retention (Defender's 30 days for its XDR
+    // tables) has one whatever the tenant answers: the read that fails, or
+    // that the command passes as `None`, is no reason to say it is unknown.
+    let mut own = extracted();
+    own.retention = Some(Duration::from_hours(24 * 3650));
+    let window = window();
+    let input = || ExecInput {
+        extracted: &own,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+        samples: 0,
+    };
+    let failing = RetentionFails {
+        inner: fake_of(THREE_DAYS),
+        error: || ConnectorError::refused("sentinel", "t", "no", None),
+    };
+    let asked = on_paused_clock(execute_with(
+        &failing,
+        Rig::new("own-retention-asked").cx(),
+        &folded_one(14),
+        input(),
+        &per_row,
+    ))
+    .unwrap();
+    assert_eq!(asked.notes, [], "the tenant refused, the block knows");
+    let fake = fake_of(THREE_DAYS);
+    let known = on_paused_clock(execute_known(
+        &fake,
+        Rig::new("own-retention-known").cx(),
+        &folded_one(14),
+        input(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(known.notes, [], "the command read nothing, the block knows");
+}
+
+/// `execute_known` of the folded plan with `retention` as the command reads it.
+fn run_known(name: &str, retention: Option<Duration>) -> Measurement {
+    let extracted = extracted();
+    let window = window();
+    let fake = fake_of(THREE_DAYS);
+    on_paused_clock(execute_known(
+        &fake,
+        Rig::new(name).cx(),
+        &folded_one(14),
+        ExecInput {
+            extracted: &extracted,
+            window: &window,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        retention,
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_retention_that_could_not_be_read_is_a_note_and_a_known_one_is_not() {
+    // The command reads the retention before it executes: an unknown one is
+    // `None`, whether the tenant refused it, answered it partly (Splunk's
+    // `WARN` that `rest` ran on the local instance only) or cannot say.
+    let unknown = run_known("retention-unknown", None);
+    assert_eq!(unknown.notes, [Note::RetentionUnknown]);
+    assert_eq!(unknown.window, window(), "nothing was clipped");
+    assert_eq!(unknown.lower_bound, [], "a note, never a lower bound");
+    let known = run_known("retention-known", Some(Duration::from_hours(24 * 3650)));
+    assert_eq!(known.notes, []);
+    // A tenant that is asked and says nothing is unknown too.
+    let mut silent = fake_of(THREE_DAYS);
+    silent.retention = None;
+    let extracted = extracted();
+    let window = window();
+    let asked = on_paused_clock(execute_with(
+        &silent,
+        Rig::new("retention-silent").cx(),
+        &folded_one(14),
+        ExecInput {
+            extracted: &extracted,
+            window: &window,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        },
+        &per_row,
+    ))
+    .unwrap();
+    assert_eq!(asked.notes, [Note::RetentionUnknown]);
 }
 
 // ---- --samples: the top grouping values ---------------------------------
@@ -3570,4 +4011,388 @@ fn a_measurement_knows_whether_the_alert_model_groups() {
         ))
         .unwrap();
     assert!(measured.grouped);
+}
+
+#[test]
+fn a_suppression_column_does_not_make_a_measurement_grouped() {
+    // The alerts of a model whose only column is its suppression's (Splunk's
+    // `trigger.throttling.fields`) carry no key, so `--samples` has none to give and
+    // the command warns "not grouped by a column":
+    // it must say so rather than read as grouped with an empty list.
+    let fake = fake_of(GROUPED);
+    let rig = Rig::new("samples-suppressed");
+    let mut throttled = extracted();
+    throttled.model.suppression = Some(Suppression {
+        duration: Duration::from_hours(1),
+        group_by: vec!["Account".into()],
+    });
+    assert_eq!(throttled.model.columns(), ["Account"]);
+    let window = window();
+    let measured = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(execute_with(
+            &fake,
+            rig.cx(),
+            &folded_one(14),
+            ExecInput {
+                extracted: &throttled,
+                window: &window,
+                budget: None,
+                cache: &NoCache,
+                samples: 1,
+            },
+            &keyed,
+        ))
+        .unwrap();
+    assert!(!measured.grouped);
+}
+
+// ---- retention is asked for the rule's own sources ----------------------------
+
+/// A source count over `names`.
+fn source_over(names: &[&str]) -> PlannedQuery {
+    let mut query = source_query();
+    let PlannedRequest::Source(request) = &mut query.request else {
+        unreachable!("a source query");
+    };
+    request.filter = SourceFilter::new(names.iter().copied(), "x | stats count");
+    query
+}
+
+#[test]
+fn the_retention_sources_are_the_plans_own_each_once_in_order() {
+    use opentide_connectors::backtest::exec::retention_sources;
+    // none: the plan reads no source the backtest can name
+    assert!(retention_sources(&folded_one(14)).is_empty());
+    let mut plan = folded_one(14);
+    plan.queries.push(source_over(&["main", "web"]));
+    plan.queries.push(source_over(&["web", "win"]));
+    assert_eq!(retention_sources(&plan), ["main", "web", "win"]);
+}
+
+/// A platform whose block names the source (Graylog's `streams`, Elastic's
+/// `index`) is asked for those names; a rule that reads the tenant's default
+/// asks for the whole tenant's, and a query's own retention names win.
+#[test]
+fn a_block_scope_is_the_retention_source_and_the_tenants_default_is_not() {
+    use opentide_connectors::backtest::SourceOrigin;
+    use opentide_connectors::backtest::exec::retention_sources;
+    let scoped = |origin: SourceOrigin, scope: &[&str], filter: SourceFilter| {
+        let mut query = source_query();
+        let PlannedRequest::Source(request) = &mut query.request else {
+            unreachable!("a source query");
+        };
+        request.origin = origin;
+        request.scope = scope.iter().map(|name| (*name).to_owned()).collect();
+        request.filter = filter;
+        query
+    };
+    let nothing = || SourceFilter::default().with_retention(None);
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &["web", "auth"], nothing()));
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &["auth", "dns"], nothing()));
+    assert_eq!(retention_sources(&plan), ["web", "auth", "dns"]);
+    // The tenant's default names nothing: the whole tenant's.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::TenantDefault, &[], nothing()));
+    assert!(retention_sources(&plan).is_empty());
+    // A scope that is empty names nothing either.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &[], nothing()));
+    assert!(retention_sources(&plan).is_empty());
+    // A query's own names beat the block's scope.
+    let mut plan = folded_one(14);
+    plan.queries.push(scoped(
+        SourceOrigin::Scope,
+        &["web"],
+        SourceFilter::new(["main"], "x"),
+    ));
+    assert_eq!(retention_sources(&plan), ["main"]);
+    // One query of two that names none leaves the whole tenant's.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Scope, &["web"], nothing()));
+    plan.queries
+        .push(scoped(SourceOrigin::TenantDefault, &[], nothing()));
+    assert!(retention_sources(&plan).is_empty());
+}
+
+#[test]
+fn a_query_with_no_retention_name_leaves_the_whole_tenants_retention() {
+    use opentide_connectors::backtest::exec::retention_sources;
+    let mut plan = folded_one(14);
+    plan.queries.push(source_over(&["main"]));
+    let mut by_sourcetype = source_over(&["syslog"]);
+    let PlannedRequest::Source(request) = &mut by_sourcetype.request else {
+        unreachable!("a source query");
+    };
+    request.filter = request.filter.clone().with_retention(None);
+    plan.queries.push(by_sourcetype);
+    // one query of two names no index: no index narrows the answer
+    assert!(retention_sources(&plan).is_empty());
+}
+
+/// The executor asks the tenant's retention for the sources of the plan, not
+/// for the whole tenant.
+#[test]
+fn the_executor_asks_retention_for_the_plans_sources() {
+    let mut plan = folded_one(14);
+    plan.queries.push(source_over(&["main", "web"]));
+    let mut fake = source_fake(&[(5, false)]);
+    fake.retention = Some(Duration::from_hours(24 * 30));
+    run_all(&fake, &Rig::new("retention-sources"), &plan, None, &NoCache).unwrap();
+    assert_eq!(
+        *fake.retention_asked.lock().unwrap(),
+        vec![vec!["main".to_owned(), "web".to_owned()]]
+    );
+}
+
+/// The notes of a 14-day folded run whose source count names `sources`, on a
+/// tenant that keeps 5 days of everything but `long` (90 days).
+fn notes_of_a_run_reading(sources: &[&str]) -> Vec<Note> {
+    let now = Timestamp::now();
+    let window = Window::ending_before(now, 14);
+    let mut fake = source_fake(&[(5, false)]);
+    fake.retention = Some(Duration::from_hours(24 * 5));
+    fake.retention_by_source = vec![
+        ("long".to_owned(), Duration::from_hours(24 * 90)),
+        ("short".to_owned(), Duration::from_hours(24 * 5)),
+    ];
+    let mut folded = folded_one(14);
+    if !sources.is_empty() {
+        folded.queries.push(source_over(sources));
+    }
+    folded.phases[0].runs = (0..14)
+        .map(|day| {
+            let from = window
+                .from
+                .checked_add(Duration::from_hours(24 * day))
+                .unwrap();
+            Run {
+                t: from.checked_add(Duration::from_hours(24)).unwrap(),
+                read_from: from,
+                read_to: from.checked_add(Duration::from_hours(24)).unwrap(),
+            }
+        })
+        .collect();
+    let extracted = extracted();
+    let rig = Rig::new("clipped-by-sources");
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+        samples: 0,
+    };
+    on_paused_clock(execute_with(&fake, rig.cx(), &folded, input, &per_row))
+        .unwrap()
+        .notes
+}
+
+/// A rule that reads only a long-retention source is not `clipped` by a short
+/// one; one that reads the short one, or none it can name, is.
+#[test]
+fn a_rule_reading_only_a_long_retention_source_is_not_clipped_by_a_short_one() {
+    assert_eq!(notes_of_a_run_reading(&["long"]), []);
+    assert_eq!(notes_of_a_run_reading(&["short"]), [Note::Clipped]);
+    assert_eq!(notes_of_a_run_reading(&["long", "short"]), [Note::Clipped]);
+    // no source it can name: the tenant's own (the shortest), as before
+    assert_eq!(notes_of_a_run_reading(&[]), [Note::Clipped]);
+}
+
+// ---- a native plan the tenant forbids (spec 1.9) ------------------------
+
+/// A native plan whose replay is `fallback`, the plan the rule has without the
+/// platform's own engine.
+fn native_with_replay(fallback: Option<Plan>) -> Plan {
+    let mut native = native_plan(1);
+    native.fallback = fallback.map(Box::new);
+    native
+}
+
+fn forbidding(fake: &mut Fake) {
+    fake.native = Box::new(|_, _| {
+        Err(ConnectorError::forbidden(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the rule preview on prod (HTTP 403)",
+        ))
+    });
+}
+
+#[test]
+fn a_preview_the_tenant_forbids_is_replayed_where_the_rule_has_a_replay() {
+    let mut fake = fake_of(THREE_DAYS);
+    forbidding(&mut fake);
+    let rig = Rig::new("forbidden-replay");
+    let measured = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    // The replay's own answer, labelled as the replay it is.
+    assert_eq!(measured.plan, Some(PlanKind::Folded));
+    assert_eq!(measured.fidelity, Some(Fidelity::Replayed));
+    assert_eq!(measured.alerts, 3);
+    let (rows, _, _, native) = fake.calls();
+    assert_eq!((rows, native), (1, 1), "the preview was tried once first");
+}
+
+#[test]
+fn a_preview_the_tenant_forbids_for_a_rule_with_no_replay_is_unsupported_with_the_reason() {
+    let mut fake = fake_of(THREE_DAYS);
+    forbidding(&mut fake);
+    fake.rows = Box::new(|_, _| {
+        Err(ConnectorError::unsupported(
+            "elastic",
+            "prod",
+            "Kibana KQL runs only inside Kibana: only a rule preview measures it (elastic 'prod')",
+        ))
+    });
+    let rig = Rig::new("forbidden-no-replay");
+    let error = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap_err();
+    assert!(matches!(error, ExecError::NoReplay(_)), "{error:?}");
+    assert_eq!(error.reason(), "no_replay");
+    let words = error.to_string();
+    assert!(
+        words.contains("refused the platform's own replay for this credential"),
+        "{words}"
+    );
+    assert!(
+        words.contains("Kibana KQL runs only inside Kibana"),
+        "{words}"
+    );
+}
+
+#[test]
+fn a_credential_the_tenant_does_not_accept_is_not_replayed() {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.native = Box::new(|_, _| {
+        Err(ConnectorError::authentication(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the rule preview on prod (HTTP 401)",
+        ))
+    });
+    // `rows` and `source` are never asked: the fake panics on them.
+    let rig = Rig::new("unauthorized-no-replay");
+    let error = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ExecError::Connector(ConnectorError::Authentication { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+}
+
+#[test]
+fn a_forbidden_preview_of_a_rule_the_planner_could_not_replay_is_unsupported_not_unreachable() {
+    // The planner models no replay of the rule (`plan.fallback` is `None`): a
+    // credential refused the preview has nothing to fall back on (spec 1.9).
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    forbidding(&mut fake);
+    let rig = Rig::new("forbidden-no-fallback");
+    let error = run_all(&fake, &rig, &native_with_replay(None), None, &NoCache).unwrap_err();
+    assert!(matches!(error, ExecError::NoReplay(_)), "{error:?}");
+    assert_eq!(error.reason(), "no_replay");
+    assert!(
+        error.to_string().contains("the rule has no replay"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_403_on_the_replay_itself_is_unreachable_and_the_replay_is_tried_once() {
+    // The preview is refused and the replay is refused too: the credential is
+    // the problem, not the rule. The fallback is tried once, never again.
+    let mut fake = fake_of(THREE_DAYS);
+    forbidding(&mut fake);
+    fake.rows = Box::new(|_, _| {
+        Err(ConnectorError::forbidden(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the Lucene replay on prod (HTTP 403)",
+        ))
+    });
+    let rig = Rig::new("forbidden-replay-forbidden");
+    let error = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ExecError::Connector(ConnectorError::Forbidden { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+    let (rows, _, _, native) = fake.calls();
+    assert_eq!((rows, native), (1, 1), "the replay was tried once");
+}
+
+#[test]
+fn a_403_on_the_retention_request_is_no_reason_to_replay() {
+    // Only the preview's refusal falls back. The retention is asked with the
+    // same credential and may be refused alone: the preview then runs, the
+    // retention is unknown, and the rule is measured natively all the same.
+    let mut fake = native_fake(|_| NativeAlerts {
+        alerts: vec![Alert::new(ts("2026-11-21T10:00:00Z"))],
+        ..NativeAlerts::default()
+    });
+    fake.retention_error = Some(|| {
+        ConnectorError::forbidden(
+            "elastic",
+            "prod",
+            "Elastic refused the credential for the data start on prod (HTTP 403)",
+        )
+    });
+    let rig = Rig::new("forbidden-retention");
+    let measured = run_all(
+        &fake,
+        &rig,
+        &native_with_replay(Some(folded_one(14))),
+        None,
+        &NoCache,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::Native));
+    assert_eq!(measured.fidelity, Some(Fidelity::Native));
+    assert!(
+        measured.notes.contains(&Note::RetentionUnknown),
+        "{:?}",
+        measured.notes
+    );
+    let (rows, _, _, native) = fake.calls();
+    assert_eq!((rows, native), (0, 1), "no replay was tried");
 }

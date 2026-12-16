@@ -30,7 +30,7 @@ use opentide_compile::{Json, Owned, Rule, modifiers, preview};
 use opentide_connectors::backtest::Backtester;
 use opentide_connectors::backtest::cache::{Cache, CacheKey};
 use opentide_connectors::backtest::exec::{
-    ExecError, ExecInput, cached, execute_known, read_retention,
+    ExecError, ExecInput, cached, execute_known, read_retention, retention_sources,
 };
 use opentide_connectors::backtest::rule::{PlanRuleError, RuleInput, native_allowed, plan_rule};
 use opentide_connectors::connector::TenantContext;
@@ -81,6 +81,11 @@ pub struct Shared<'a> {
     pub cancel: &'a CancellationToken,
 }
 
+/// What a tenant keeps its data for, by the sources asked about (one empty set
+/// for a platform that keeps it per tenant), each read once.
+type Retentions =
+    std::collections::HashMap<Vec<String>, std::sync::Arc<tokio::sync::OnceCell<Option<Duration>>>>;
+
 /// A tenant's connection, or why there is none.
 pub struct Connection {
     /// The tenant.
@@ -97,7 +102,7 @@ pub struct Connection {
     identity: String,
     /// How long the tenant keeps its data, read once for every rule and base
     /// of the tenant.
-    retention: tokio::sync::OnceCell<Option<Duration>>,
+    retention: std::sync::Mutex<Retentions>,
 }
 
 /// A cache whose keys are salted with the tenant's identity.
@@ -174,8 +179,13 @@ impl From<ExecError> for Failed {
         match error.cause() {
             ExecError::Cancelled => Self::Interrupted,
             ExecError::Unsupported(why) => Self::Unsupported(why.text().to_owned()),
+            // The backtester's own words: no replay of the rule, and no native plan
+            // the credential may run. Nothing was refused by the tenant for the rule.
+            ExecError::NoReplay(refusal) => Self::Unsupported(refusal.to_string()),
             _ if error.job_may_remain() => Self::JobMayRemain(error.reason().to_owned()),
-            _ => Self::Unreachable(error.reason().to_owned()),
+            _ => Self::Unreachable(
+                denied_streams_cause(&error).unwrap_or_else(|| error.reason().to_owned()),
+            ),
         }
     }
 }
@@ -291,19 +301,32 @@ pub fn connect(
         &settings,
         shared.proxy,
     ) {
-        Ok((tenant, http, backtest)) => Ok(Connection {
-            tenant,
-            http,
-            held: backtest,
-            identity: identity_of(
-                platform,
-                name,
-                &setup,
-                table.backtest.as_object(),
-                shared.environment,
-            ),
-            retention: tokio::sync::OnceCell::new(),
-        }),
+        Ok((tenant, http, backtest)) => {
+            // Told what the tenant's `[tenants.backtest]` makes of the run,
+            // right after the connection: a Datadog tenant with `native_jobs`
+            // gets its historical job, and one without has an earlier
+            // permission withdrawn (`Backtester::configure`).
+            if let Some(backtester) = shared
+                .registry
+                .get(platform.as_str())
+                .and_then(|found| found.backtester())
+            {
+                backtester.configure(&tenant, &backtest);
+            }
+            Ok(Connection {
+                tenant,
+                http,
+                held: backtest,
+                identity: identity_of(
+                    platform,
+                    name,
+                    &setup,
+                    table.backtest.as_object(),
+                    shared.environment,
+                ),
+                retention: std::sync::Mutex::default(),
+            })
+        }
         Err(error) => Err(unreachable_cause(
             &ExecError::Connector(error),
             platform,
@@ -358,6 +381,21 @@ fn identity_of(
     opentide_core::text::sha256_hex(text.as_bytes())
 }
 
+/// The cause of a Graylog credential that may not read a stream: the ids,
+/// never what else the tenant answered. `None` for any other error.
+fn denied_streams_cause(error: &ExecError) -> Option<String> {
+    let ExecError::Connector(refused) = error.cause() else {
+        return None;
+    };
+    let denied = opentide_connectors::backtest::graylog::denied_streams(refused);
+    (!denied.is_empty()).then(|| {
+        format!(
+            "credentials: no read permission on stream {}",
+            denied.join(", ")
+        )
+    })
+}
+
 /// What an unreachable result says: the class, and for a credential the
 /// variables to set. Never the vendor's text.
 fn unreachable_cause(
@@ -371,6 +409,9 @@ fn unreachable_cause(
     let reason = error.reason();
     if reason != "credentials" {
         return reason.to_owned();
+    }
+    if let Some(denied) = denied_streams_cause(error) {
+        return denied;
     }
     let merged = match table {
         Some(table) => {
@@ -437,8 +478,12 @@ async fn one(
                 context.unsupported = true;
                 cause = Some(reason.to_string());
             }
-            Ok(_) => {
-                if is_unchanged(shared, entry, candidate) {
+            Ok(extracted) => {
+                if extracted.not_counted.is_some() {
+                    // Everything the rule raises is what a budget does not
+                    // count (backtest 1.10): nothing is sent, nothing is gated.
+                    context.skip = Some(SkipReason::NotCounted);
+                } else if is_unchanged(shared, entry, candidate) {
                     context.skip = Some(SkipReason::Unchanged);
                 } else {
                     match measure_head(shared, entry, candidate, connection).await {
@@ -493,15 +538,7 @@ async fn one(
         rule: entry.rule.clone(),
         platform: entry.platform,
         tenant: entry.tenant.clone(),
-        base: base_measurement
-            .as_ref()
-            .filter(|base| base.fidelity.is_some())
-            .and_then(|base| {
-                Some(Base {
-                    daily_mean: base.daily_mean(),
-                    daily_peak: base.peak()?,
-                })
-            }),
+        base: shown_base(base_measurement.as_ref()),
         measurement,
         status: graded.status,
         level: graded.level,
@@ -512,6 +549,17 @@ async fn one(
         samples,
         cause,
     }
+}
+
+/// The base a result shows: its mean and busiest day, when it counted
+/// something and is a figure the gate stands on (a cut read under a `<`, `<=`,
+/// `==` or `!=` trigger is no bound, so it is no base).
+fn shown_base(base: Option<&Measurement>) -> Option<Base> {
+    let base = base.filter(|base| base.fidelity.is_some() && !base.is_no_bound())?;
+    Some(Base {
+        daily_mean: base.daily_mean(),
+        daily_peak: base.peak()?,
+    })
 }
 
 /// Whether the base is worth measuring: a modified rule, not `--no-base`,
@@ -575,7 +623,7 @@ async fn measure_head(
         .registry
         .get(entry.platform.as_str())
         .and_then(|platform| platform.backtester())
-        .ok_or_else(|| Failed::Unsupported(format!("{} has no backtest yet", entry.platform)))?;
+        .ok_or_else(|| Failed::Unsupported(format!("{} has no backtest", entry.platform)))?;
     measure_rule(
         shared,
         entry,
@@ -729,7 +777,13 @@ async fn measure_rule(
     ) {
         return Ok(kept);
     }
-    let retention = retention_of(shared, backtester, cx, connection).await;
+    let sources = retention_names(
+        retention_sources(&first.plan),
+        first.plan.kind,
+        &first.extracted.scope,
+        backtester.retention_reads_sources(),
+    );
+    let retention = retention_of(shared, backtester, cx, connection, &sources).await;
     let planned = planning(retention)?;
     let budget = shared
         .deadline
@@ -745,6 +799,26 @@ async fn measure_rule(
     .map_err(Failed::from)
 }
 
+/// The sources the retention is asked for: the plan's own (`names`), and, for a
+/// native plan that names none (a native one has no request per source over a
+/// data view) on a platform that keeps its data per source, the sources the
+/// rule's block names (`scope`). Every other plan, and a platform that keeps
+/// its data for the tenant, is asked as the plan says: for no source, the
+/// tenant's whole.
+fn retention_names(
+    names: Vec<String>,
+    kind: opentide_compile::backtest::PlanKind,
+    scope: &[String],
+    reads_sources: bool,
+) -> Vec<String> {
+    use opentide_compile::backtest::PlanKind;
+    if names.is_empty() && reads_sources && kind == PlanKind::Native {
+        scope.to_vec()
+    } else {
+        names
+    }
+}
+
 /// Why a rule could not be planned: every `NotModelled` of the planner is a
 /// schedule (or a part) the backtest has no model for, so the rule is
 /// `unsupported` at `info`, with the part named in its words (backtest 1.7), and
@@ -754,24 +828,45 @@ fn failed_planning(error: NotModelled) -> Failed {
     Failed::Unsupported(error.what.into_owned())
 }
 
-/// How long the tenant keeps its data, asked once for the tenant and only
-/// when a rule has to be measured, through the tenant's concurrency limit and
-/// pace, `[backtest] timeout` and Ctrl-C like any search. A retention the
-/// tenant could not give is unknown (`None`) for the rest of the run, not a
+/// How long the tenant keeps the data of `sources` (the sources the rule
+/// reads), asked once for the tenant, or once for each set of sources when the
+/// platform keeps data per source ([`Backtester::retention_reads_sources`]),
+/// and only when a rule has to be measured, through the tenant's concurrency
+/// limit and pace, `[backtest] timeout` and Ctrl-C like any search. A retention
+/// the tenant could not give is unknown (`None`) for the rest of the run, not a
 /// failure: the rule is measured all the same.
 async fn retention_of(
     shared: &Shared<'_>,
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
     connection: &Connection,
+    sources: &[String],
 ) -> Option<Duration> {
-    *connection
-        .retention
+    let key = if backtester.retention_reads_sources() {
+        // Sorted: `[a, b]` and `[b, a]` are one question.
+        let mut sorted = sources.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        sorted
+    } else {
+        Vec::new()
+    };
+    let cell = std::sync::Arc::clone(
+        connection
+            .retention
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key.clone())
+            .or_default(),
+    );
+    *cell
         .get_or_init(|| async {
             let budget = shared
                 .deadline
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-            read_retention(backtester, cx, budget).await.unwrap_or(None)
+            read_retention(backtester, cx, budget, &key)
+                .await
+                .unwrap_or(None)
         })
         .await
 }
@@ -809,6 +904,63 @@ pub fn unsupported_text(reason: &Unsupported) -> String {
 mod tests {
     use super::*;
 
+    /// The retention of a native plan that names no source is asked for the
+    /// block's own sources (a data view), and for nothing else: not for a plan
+    /// that names its own, not for an empty scope, not where the platform keeps
+    /// its data for the tenant, and not for a plan that is not native (a Graylog
+    /// or Splunk rule's names are the plan's own).
+    #[test]
+    fn a_native_plan_with_no_source_of_its_own_is_asked_for_the_rules_scope() {
+        use opentide_compile::backtest::PlanKind;
+        let scope = vec!["#data_view:dv-1".to_owned()];
+        let own = vec!["logs-*".to_owned()];
+        // The one case that takes the scope.
+        assert_eq!(
+            retention_names(Vec::new(), PlanKind::Native, &scope, true),
+            scope
+        );
+        // The plan's own names are kept.
+        assert_eq!(
+            retention_names(own.clone(), PlanKind::Native, &scope, true),
+            own
+        );
+        // An empty scope leaves the tenant's whole.
+        assert!(retention_names(Vec::new(), PlanKind::Native, &[], true).is_empty());
+        // A platform that keeps its data for the tenant is asked for the tenant.
+        assert!(retention_names(Vec::new(), PlanKind::Native, &scope, false).is_empty());
+        // A replay or an estimate is asked as its plan says.
+        for kind in [PlanKind::Folded, PlanKind::RunByRun, PlanKind::Estimate] {
+            assert!(
+                retention_names(Vec::new(), kind, &scope, true).is_empty(),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_base_under_a_non_monotone_trigger_is_not_shown_but_a_lower_bound_is() {
+        let window = Window::ending_before("2026-12-04T05:00:00Z".parse().unwrap(), 3);
+        let mut base = Measurement::empty(window);
+        base.daily = opentide_compile::backtest::Daily::new(vec![2, 2, 2]);
+        base.alerts = 6;
+        assert_eq!(
+            shown_base(Some(&base)),
+            None,
+            "no fidelity: nothing counted"
+        );
+        base.fidelity = Some(opentide_compile::backtest::Fidelity::Replayed);
+        assert_eq!(shown_base(Some(&base)).map(|b| b.daily_mean), Some(2.0));
+        base.lower_bound = vec![opentide_compile::backtest::LowerBound::Truncated];
+        assert_eq!(
+            shown_base(Some(&base)).map(|b| b.daily_mean),
+            Some(2.0),
+            "a lower bound under `>` is shown"
+        );
+        base.non_monotone = true;
+        assert_eq!(shown_base(Some(&base)), None, "no bound: no base");
+        assert_eq!(shown_base(None), None);
+    }
+
     #[test]
     fn every_planning_not_modelled_is_unsupported_in_the_words_of_its_part() {
         for error in [
@@ -822,6 +974,51 @@ mod tests {
 
     /// An error of the tenant is `unreachable` with the class of the error, a
     /// Ctrl-C is no result.
+    /// A Graylog credential that may not read a stream says which, by id;
+    /// any other refusal is the class alone.
+    #[test]
+    fn a_forbidden_graylog_stream_is_named_in_the_cause_by_its_id_only() {
+        let setup = opentide_core::json::Object::new();
+        let environment = Environment::from_pairs([("X", "1")]);
+        let cause = |detail: Option<&str>| {
+            unreachable_cause(
+                &ExecError::Connector(opentide_connectors::ConnectorError::Authentication {
+                    platform: "graylog".into(),
+                    tenant: "lab".into(),
+                    message: "vendor words".into(),
+                    detail: detail.map(str::to_owned),
+                }),
+                PlatformId::Graylog,
+                "lab",
+                &setup,
+                None,
+                &environment,
+            )
+        };
+        assert_eq!(
+            cause(Some(
+                "stream_permission:65f0c0ffee0123456789abce,65f0c0ffee0123456789abcd"
+            )),
+            "credentials: no read permission on stream 65f0c0ffee0123456789abce, \
+             65f0c0ffee0123456789abcd"
+        );
+        assert_eq!(cause(None), "credentials");
+        // The path of a refused search is `Failed::from`, which says the same.
+        let refused = ExecError::Connector(opentide_connectors::ConnectorError::Authentication {
+            platform: "graylog".into(),
+            tenant: "lab".into(),
+            message: "vendor words".into(),
+            detail: Some("stream_permission:65f0c0ffee0123456789abce".into()),
+        });
+        assert_eq!(
+            Failed::from(refused),
+            Failed::Unreachable(
+                "credentials: no read permission on stream 65f0c0ffee0123456789abce".into()
+            )
+        );
+        assert_eq!(cause(Some("something else")), "credentials");
+    }
+
     #[test]
     fn an_execution_error_is_a_class_never_the_vendors_words() {
         assert_eq!(Failed::from(ExecError::Cancelled), Failed::Interrupted);

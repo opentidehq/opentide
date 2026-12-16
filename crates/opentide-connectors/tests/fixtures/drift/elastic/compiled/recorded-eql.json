@@ -1,0 +1,61 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000003",
+    "type": "eql",
+    "name": "Drift EQL",
+    "description": "Drift EQL rule for the live drift pass.",
+    "enabled": true,
+    "severity": "high",
+    "risk_score": 73,
+    "interval": "5m",
+    "from": "now-6m",
+    "to": "now",
+    "language": "eql",
+    "query": "process where process.name == \"rundll32.exe\"",
+    "index": [
+      "logs-*"
+    ],
+    "timestamp_field": "@timestamp",
+    "tiebreaker_field": "event.sequence",
+    "tags": [
+      "opentide"
+    ],
+    "threat": [
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0002",
+          "name": "Execution",
+          "reference": "https://attack.mitre.org/tactics/TA0002/"
+        },
+        "technique": [
+          {
+            "id": "T1059",
+            "name": "Command and Scripting Interpreter",
+            "reference": "https://attack.mitre.org/techniques/T1059",
+            "subtechnique": [
+              {
+                "id": "T1059.001",
+                "name": "PowerShell",
+                "reference": "https://attack.mitre.org/techniques/T1059/001"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "eql",
+    "query": "process where process.name == \"rundll32.exe\"",
+    "eql": {
+      "timestamp_field": "@timestamp",
+      "tiebreaker_field": "event.sequence"
+    },
+    "building_block": false
+  }
+}

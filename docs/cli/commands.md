@@ -5,7 +5,7 @@ description: Every command and option, read from the CLI itself, for agents and 
 
 # opentide commands
 
-`opentide --json commands` prints every visible command, read from the CLI itself, so it never drifts from what the CLI accepts. A hidden command (`backtest`, until it ships) is not listed:
+`opentide --json commands` prints every visible command, read from the CLI itself, so it never drifts from what the CLI accepts. A hidden command is not listed:
 
 ```bash
 opentide --json commands

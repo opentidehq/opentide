@@ -59,18 +59,20 @@
 //! `504` again). One still refused after the last resend is
 //! [`ConnectorError::Inconclusive`].
 //!
-//! Defender meters the query time of the tenant, not only the calls
-//! (Microsoft's API terms: [`DAILY_QUERY_TIME`] a day, **unverified** for
-//! Graph, RFC 0023 question 13), and hunting is also the tenant's own. A
-//! [`Meter`] shared by the whole process, per tenant, adds up the time each
-//! query ran (`Stats.ExecutionTime` as the API reports it, else the time the
-//! request took, an upper bound) and refuses the next query once
-//! [`QUERY_TIME_BUDGET`], a share of the day's allowance, is spent: that is
-//! `Inconclusive` with status `429`, which the executor reports as
-//! `quota_exhausted`, a lower bound, never a smaller complete count. A request
-//! that meets the quota stops there; what the executor read with its other
-//! requests is kept. Queries in flight when the budget is crossed finish, so
-//! the budget is overspent by at most the slots' queries.
+//! Defender meters the query time of the tenant, not only the calls, per hour
+//! and per day (Microsoft's API terms: [`HOURLY_QUERY_TIME`] and
+//! [`DAILY_QUERY_TIME`]; the sources are in `docs/internal/backtest.md`), and
+//! hunting is also the tenant's own. A [`Meter`] shared by the whole process,
+//! per tenant, adds up the time each query ran (`Stats.ExecutionTime` as the
+//! API reports it, else the time the request took, an upper bound) and refuses
+//! the next query once [`HOURLY_QUERY_BUDGET`] or [`QUERY_TIME_BUDGET`], the
+//! backtest's half of each limit ([`HEADROOM`] is the other half, the tenant's
+//! own hunting), is spent: that is `Inconclusive` with status `429`, which the
+//! executor reports as `quota_exhausted`, a lower bound, never a smaller
+//! complete count. A request that meets the quota stops there; what the
+//! executor read with its other requests is kept. Queries in flight when a
+//! budget is crossed finish, so it is overspent by at most the slots' queries.
+//! The `429` Defender itself answers stays the backstop after the fact.
 //!
 //! # What a failure says
 //!
@@ -176,12 +178,28 @@ pub const CONCURRENCY: u32 = 3;
 pub const PACED_REQUESTS: usize = 30;
 /// The window [`PACED_REQUESTS`] are counted in.
 pub const PACE_WINDOW: Duration = Duration::from_secs(60);
-/// The query time Microsoft's API terms allow a tenant a day: 4 hours
-/// (unverified for Graph, RFC 0023 question 13).
-pub const DAILY_QUERY_TIME: Duration = Duration::from_hours(4);
-/// What a backtest may spend of [`DAILY_QUERY_TIME`]: half, so the tenant's own
-/// hunting keeps the rest.
-pub const QUERY_TIME_BUDGET: Duration = Duration::from_hours(2);
+/// The query time Microsoft's API terms allow a tenant an hour: 10 minutes.
+/// Source: the advanced hunting API's limits, <https://learn.microsoft.com/en-us/defender-xdr/api-advanced-hunting>
+/// and <https://learn.microsoft.com/en-us/legal/microsoft-365/api-terms> (the
+/// Defender for Endpoint page says the same: 10 minutes every hour). Graph's
+/// `runHuntingQuery` page names the quota (call count and execution time) but
+/// gives no figure, so the XDR figures are taken to hold for it.
+pub const HOURLY_QUERY_TIME: Duration = Duration::from_mins(10);
+/// The query time Microsoft's API terms allow a tenant a day: the pages
+/// disagree, 4 hours (Defender XDR) and 3 hours (Defender for Endpoint), and
+/// the lower is taken.
+pub const DAILY_QUERY_TIME: Duration = Duration::from_hours(3);
+/// How many shares a limit is cut into: the backtest takes one, so the tenant's
+/// own hunting keeps the rest. A constant, not a setting (the spec adds none).
+pub const HEADROOM: u32 = 2;
+/// What a backtest may spend of [`HOURLY_QUERY_TIME`] in an hour.
+pub const HOURLY_QUERY_BUDGET: Duration = Duration::from_mins(5);
+/// What a backtest may spend of [`DAILY_QUERY_TIME`] in a day: half, so the
+/// tenant's own hunting keeps the rest.
+pub const QUERY_TIME_BUDGET: Duration = Duration::from_mins(90);
+/// The window [`HOURLY_QUERY_BUDGET`] is counted in: an hour, rolling (our
+/// reading of Microsoft's "every hour", not a vendor statement).
+pub const HOURLY_WINDOW: Duration = Duration::from_hours(1);
 /// The window the query time is counted in: a day, rolling.
 pub const METER_WINDOW: Duration = Duration::from_hours(24);
 /// How far before a span an event's own time may lie for it to be seen on the
@@ -235,8 +253,9 @@ pub fn shared_pace(tenant: &TenantLabel) -> Arc<Pace> {
 /// by every backtest of the process ([`Meter::shared`]), so rules run side by
 /// side spend one budget.
 pub struct Meter {
-    budget: Duration,
-    window: Duration,
+    /// What a tenant may spend, and in which rolling window: a query is sent
+    /// only while every limit has room.
+    limits: Vec<(Duration, Duration)>,
     clock: Arc<dyn PaceClock>,
     /// Each tenant's queries: when each was charged (on the clock) and the time
     /// it ran.
@@ -246,8 +265,7 @@ pub struct Meter {
 impl std::fmt::Debug for Meter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Meter")
-            .field("budget", &self.budget)
-            .field("window", &self.window)
+            .field("limits", &self.limits)
             .finish_non_exhaustive()
     }
 }
@@ -255,36 +273,70 @@ impl std::fmt::Debug for Meter {
 impl Meter {
     /// A meter of `budget` of query time per `window`, on the system clock.
     pub fn new(budget: Duration, window: Duration) -> Self {
-        Self::with_clock(budget, window, Arc::new(SystemClock::default()))
+        Self::with_limits(&[(budget, window)], Arc::new(SystemClock::default()))
     }
 
     /// A meter on `clock`.
     pub fn with_clock(budget: Duration, window: Duration, clock: Arc<dyn PaceClock>) -> Self {
+        Self::with_limits(&[(budget, window)], clock)
+    }
+
+    /// A meter of several limits, each `(budget, window)`, on `clock`.
+    pub fn with_limits(limits: &[(Duration, Duration)], clock: Arc<dyn PaceClock>) -> Self {
         Self {
-            budget,
-            window,
+            limits: limits.to_vec(),
             clock,
             spent: Mutex::new(HashMap::new()),
         }
     }
 
-    /// The meter every backtest of the process shares, of
-    /// [`QUERY_TIME_BUDGET`] per [`METER_WINDOW`]: the quota is the tenant's,
-    /// not a command's.
+    /// The meter every backtest of the process shares: [`HOURLY_QUERY_BUDGET`]
+    /// per [`HOURLY_WINDOW`] and [`QUERY_TIME_BUDGET`] per [`METER_WINDOW`]:
+    /// the quota is the tenant's, not a command's.
     pub fn shared() -> Arc<Self> {
-        static SHARED: LazyLock<Arc<Meter>> =
-            LazyLock::new(|| Arc::new(Meter::new(QUERY_TIME_BUDGET, METER_WINDOW)));
+        static SHARED: LazyLock<Arc<Meter>> = LazyLock::new(|| {
+            Arc::new(Meter::with_limits(
+                &[
+                    (HOURLY_QUERY_BUDGET, HOURLY_WINDOW),
+                    (QUERY_TIME_BUDGET, METER_WINDOW),
+                ],
+                Arc::new(SystemClock::default()),
+            ))
+        });
         Arc::clone(&SHARED)
     }
 
-    /// The budget of one window.
-    pub fn budget(&self) -> Duration {
-        self.budget
+    /// Each limit, as `(budget, window)`.
+    pub fn limits(&self) -> &[(Duration, Duration)] {
+        &self.limits
     }
 
-    /// The query time spent on `tenant` in the window ending now.
+    /// The budget of the longest window.
+    pub fn budget(&self) -> Duration {
+        self.longest().map_or(Duration::ZERO, |(budget, _)| budget)
+    }
+
+    fn longest(&self) -> Option<(Duration, Duration)> {
+        self.limits
+            .iter()
+            .copied()
+            .max_by_key(|(_, window)| *window)
+    }
+
+    /// The query time spent on `tenant` in the longest window ending now.
     pub fn spent(&self, tenant: &TenantLabel) -> Duration {
+        self.spent_in(
+            tenant,
+            self.longest().map_or(Duration::ZERO, |(_, window)| window),
+        )
+    }
+
+    /// The query time spent on `tenant` in the `window` ending now.
+    pub fn spent_in(&self, tenant: &TenantLabel, window: Duration) -> Duration {
         let now = self.clock.now();
+        let longest = self
+            .longest()
+            .map_or(window, |(_, longest)| longest.max(window));
         let mut all = self
             .spent
             .lock()
@@ -294,18 +346,22 @@ impl Meter {
         };
         while queries
             .front()
-            .is_some_and(|(at, _)| now.saturating_sub(*at) >= self.window)
+            .is_some_and(|(at, _)| now.saturating_sub(*at) >= longest)
         {
             queries.pop_front();
         }
         queries
             .iter()
+            .filter(|(at, _)| now.saturating_sub(*at) < window)
             .fold(Duration::ZERO, |sum, (_, ran)| sum.saturating_add(*ran))
     }
 
-    /// Whether the budget of `tenant` is spent: the next query is not sent.
+    /// Whether a budget of `tenant` is spent, in any of the windows: the next
+    /// query is not sent.
     pub fn exhausted(&self, tenant: &TenantLabel) -> bool {
-        self.spent(tenant) >= self.budget
+        self.limits
+            .iter()
+            .any(|(budget, window)| self.spent_in(tenant, *window) >= *budget)
     }
 
     /// Adds a query of `ran` to what `tenant` has spent.
@@ -970,6 +1026,7 @@ impl Backtester for DefenderBacktest {
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async { Ok(Some(MAX_SPAN)) })
     }
@@ -1299,7 +1356,10 @@ mod tests {
         assert_eq!(MAX_SPAN, Duration::from_hours(720));
         assert_eq!(MAX_ROWS, 100_000);
         assert_eq!(MAX_LEN, 100_000);
-        assert_eq!(QUERY_TIME_BUDGET * 2, DAILY_QUERY_TIME);
+        assert_eq!(HOURLY_QUERY_BUDGET * HEADROOM, HOURLY_QUERY_TIME);
+        assert_eq!(QUERY_TIME_BUDGET * HEADROOM, DAILY_QUERY_TIME);
+        assert_eq!(HOURLY_QUERY_TIME, Duration::from_mins(10));
+        assert_eq!(DAILY_QUERY_TIME, Duration::from_hours(3));
         assert_eq!(PACED_REQUESTS, 30);
         assert_eq!(Endpoints::default().hunting, HUNTING_QUERY_ENDPOINT);
     }

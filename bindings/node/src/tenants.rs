@@ -357,10 +357,18 @@ impl Connection {
     ) -> napi::Result<Object<'env>> {
         let (given, signal) = backtest::given(options);
         let abort = listen(*env, signal);
+        // The signal cancels the backtest instead of dropping it: it runs the
+        // platform's cleanup (a Datadog job's cancel and delete) before the
+        // promise rejects.
+        let cancel = opentide::backtest::BacktestCancel::new();
         let work = backtest::rule(*env, rule_document, given.path.as_deref())
             .and_then(|rule| Ok((rule, given.options()?)))
-            .map(|(rule, options)| run_backtest(Arc::clone(&self.inner), rule, options));
-        promise_with(env, work, abort, |env, text: String| parse(env, &text))
+            .map(|(rule, options)| {
+                run_backtest(Arc::clone(&self.inner), rule, options, cancel.clone())
+            });
+        promise_with(env, work, abort, Some(cancel), |env, text: String| {
+            parse(env, &text)
+        })
     }
 
     /// Applies `operation` to the rule `ruleId` on the tenant, sending `body`
@@ -617,12 +625,12 @@ async fn run_backtest(
     connection: Arc<connectors::Connection>,
     rule: opentide::backtest::Rule,
     options: opentide::backtest::BacktestOptions,
+    cancel: opentide::backtest::BacktestCancel,
 ) -> Result<String, Failure> {
     Ok(connection
-        .backtest(&rule, &options)
+        .backtest_until(&rule, &options, &cancel)
         .await?
-        .as_json()
-        .to_text())
+        .to_text_with_jobs())
 }
 
 async fn run_deploy(
@@ -648,7 +656,7 @@ where
     T: Serialize + Send + 'static,
     F: Future<Output = Result<T, Failure>> + Send + 'static,
 {
-    promise_with(env, work, listening, |env, document: T| {
+    promise_with(env, work, listening, None, |env, document: T| {
         env.to_js_value(&document)
     })
 }
@@ -660,6 +668,7 @@ fn promise_with<T, F, C>(
     env: &Env,
     work: Result<F, Failure>,
     listening: Result<Listening, Failure>,
+    cleaning_up: Option<opentide::backtest::BacktestCancel>,
     convert: C,
 ) -> napi::Result<Object<'_>>
 where
@@ -684,7 +693,13 @@ where
             }
         }));
     });
-    let ready = ready(work, abort).and_then(|work| Ok((runtime()?, work)));
+    // An operation that cleans up after itself is not dropped when its
+    // signal aborts: the signal cancels it, and it settles when it is done.
+    let ready = match cleaning_up {
+        Some(cancel) => cleaning(work, abort, cancel).map(|work| Box::pin(work) as Pinned<T>),
+        None => ready(work, abort).map(|work| Box::pin(work) as Pinned<T>),
+    }
+    .and_then(|work| Ok((runtime()?, work)));
     match ready {
         Ok((runtime, work)) => {
             runtime.spawn(async move { settle(work.await) });
@@ -718,6 +733,44 @@ where
         Abort::Already => Err(interrupted()),
         abort => Ok(abortable(work, abort)),
     }
+}
+
+/// An operation's future, pinned.
+type Pinned<T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send>>;
+
+/// [`ready`] for an operation that cleans up after itself (a backtest): the
+/// signal's `abort` fires `cancel` and the operation runs on, to its end,
+/// instead of being dropped, so what it started on the tenant (a Datadog job)
+/// is cancelled and deleted before the promise settles.
+fn cleaning<T, F>(
+    work: Result<F, Failure>,
+    abort: Result<Abort, Failure>,
+    cancel: opentide::backtest::BacktestCancel,
+) -> Result<impl Future<Output = Result<T, Failure>>, Failure>
+where
+    F: Future<Output = Result<T, Failure>>,
+{
+    let work = work?;
+    let mut receiver = match abort? {
+        Abort::Already => return Err(interrupted()),
+        Abort::Never => None,
+        Abort::On(receiver) => Some(receiver),
+    };
+    let mut work = Box::pin(work);
+    Ok(std::future::poll_fn(move |cx| {
+        if let Some(signal) = receiver.as_mut() {
+            match Pin::new(signal).poll(cx) {
+                Poll::Ready(Ok(())) => {
+                    cancel.cancel();
+                    receiver = None;
+                }
+                // The listener is gone (the signal was collected): it never aborts.
+                Poll::Ready(Err(_)) => receiver = None,
+                Poll::Pending => {}
+            }
+        }
+        work.as_mut().poll(cx)
+    }))
 }
 
 /// Whether, and when, an operation stops waiting: its `AbortSignal`.
@@ -1571,6 +1624,145 @@ mod tests {
         assert!(canceller.is_cancelled());
         let failure = run(run_query(Arc::clone(&connection.inner), query)).unwrap_err();
         assert_eq!(failure.code, "interrupted");
+    }
+
+    const RULE: &str = "name: Example
+metadata:
+  uuid: 11111111-1111-4111-8111-111111111111
+  schema: rule::1.1
+configurations:
+  sentinel_one:
+    status: RELEASE
+    name: Example
+    severity: HIGH
+    condition:
+      type: Single Event
+      single_event:
+        query: event.type = \"Process Creation\"
+";
+
+    /// A SentinelOne console on loopback that answers every request with the
+    /// three alerts' rows: it reads each request whole, answers it and closes.
+    fn console() -> String {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        // 2026-12-11T10:00Z, 2026-12-12T10:00Z and 2026-12-12T11:00Z, in milliseconds.
+        let (first, second, third) = (
+            1_796_983_200_000_i64,
+            1_797_069_600_000_i64,
+            1_797_073_200_000_i64,
+        );
+        let body = serde_json::json!({ "data": {
+            "status": "FINISHED",
+            "progress": 100,
+            "queryId": "q-1",
+            "columns": [{ "name": "event.time" }, { "name": "endpoint.name" }],
+            "data": [
+                [serde_json::json!(first), serde_json::json!("ws-1")],
+                [serde_json::json!(second), serde_json::json!("ws-2")],
+                [serde_json::json!(third), serde_json::json!("ws-3")],
+            ],
+        }})
+        .to_string();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut seen = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                // The head, then as many body bytes as it announces.
+                let wanted = loop {
+                    let Ok(read) = stream.read(&mut chunk) else {
+                        break None;
+                    };
+                    if read == 0 {
+                        break None;
+                    }
+                    seen.extend_from_slice(&chunk[..read]);
+                    let text = String::from_utf8_lossy(&seen).to_lowercase();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break Some(end + 4 + length);
+                    }
+                };
+                while wanted.is_some_and(|total| seen.len() < total) {
+                    let Ok(read) = stream.read(&mut chunk) else {
+                        break;
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    seen.extend_from_slice(&chunk[..read]);
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    /// `run_backtest` resolves to the result's document as the facade writes
+    /// it: the counts the tenant's rows give, in a text that parses, never an
+    /// empty or a made-up one.
+    #[test]
+    fn a_backtest_resolves_to_the_results_document() {
+        let open_console = soc(&console());
+        let connection = open(&open_console, environment(&[("S1_API_TOKEN", "s3cret")])).unwrap();
+        let rule = opentide::backtest::Rule::from_yaml(RULE).unwrap();
+        let options = crate::backtest::Given {
+            window: Some(Either::B("3d".to_owned())),
+            now: Some(crate::backtest::When::Text(
+                "2026-12-14T05:00:00Z".to_owned(),
+            )),
+            ..crate::backtest::Given::default()
+        }
+        .options()
+        .unwrap();
+        let cancel = opentide::backtest::BacktestCancel::new();
+        let text = run(run_backtest(
+            Arc::clone(&connection.inner),
+            rule,
+            options,
+            cancel,
+        ))
+        .unwrap();
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(document["platform"], "sentinel_one");
+        assert_eq!(document["tenant"], "soc");
+        assert_eq!(document["rule"]["name"], "Example");
+        assert_eq!(document["status"], "within");
+        assert_eq!(document["alerts"], 3);
+        assert_eq!(document["daily"], serde_json::json!([1, 2, 0]));
+        assert_eq!(document["window"]["days"], 3);
+        // Counts only: no row of the tenant is in the text.
+        assert!(!text.contains("ws-1") && !text.contains("s3cret"), "{text}");
+    }
+
+    /// A tenant nothing listens at fails the backtest with its code: the
+    /// failure is carried, not turned into a document.
+    #[test]
+    fn a_backtest_on_a_tenant_that_cannot_be_reached_fails_with_its_code() {
+        let closed = soc("http://127.0.0.1:9");
+        let connection = open(&closed, environment(&[("S1_API_TOKEN", "s3cret")])).unwrap();
+        let rule = opentide::backtest::Rule::from_yaml(RULE).unwrap();
+        let options = opentide::backtest::BacktestOptions::default();
+        let cancel = opentide::backtest::BacktestCancel::new();
+        let failure = run(run_backtest(
+            Arc::clone(&connection.inner),
+            rule,
+            options,
+            cancel,
+        ))
+        .unwrap_err();
+        assert_eq!(failure.code, "tenant_unreachable");
+        assert!(!failure.message.contains("s3cret"), "{failure:?}");
     }
 
     #[test]

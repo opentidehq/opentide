@@ -519,6 +519,49 @@ fn the_plan_holds_the_schedule_the_block_extracts_to() {
     assert_eq!(text(first.get("alert_model").unwrap(), "unit"), "per_run");
 }
 
+/// The plan's text says once, under the entry, why a cut read of a rule with
+/// a `<`, `<=`, `==` or `!=` trigger is no bound; a `>` rule gets no note.
+#[test]
+fn the_plan_says_a_cut_read_is_no_bound_under_a_non_monotone_trigger() {
+    let trigger =
+        |operator: &str| format!("    trigger:\n      operator: {operator}\n      threshold: 3\n");
+    let text_of = |operator: &str| {
+        let ws = workspace(&[(
+            "a",
+            rule(1, &sentinel_block("PRODUCTION", &trigger(operator))),
+        )]);
+        let report = plan(ws.path(), &all());
+        report
+            .body
+            .iter()
+            .filter_map(|block| match block {
+                opentide_cli::commands::Block::Lines(lines) => Some(lines),
+                _ => None,
+            })
+            .flatten()
+            .map(opentide_cli::render::text::Text::as_plain)
+            .collect::<Vec<_>>()
+    };
+    // Two tenants reach the rule: each entry has its note under it.
+    for operator in ["LessThan", "Equal", "NotEqual"] {
+        let lines = text_of(operator);
+        assert_eq!(lines.len(), 4, "{operator}: {lines:?}");
+        for note in [&lines[1], &lines[3]] {
+            assert!(
+                note.contains("a cut read is no bound under this"),
+                "{operator}: {lines:?}"
+            );
+            assert!(note.contains("incomplete, never over"), "{lines:?}");
+        }
+    }
+    let lines = text_of("GreaterThan");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines.iter().all(|line| !line.contains("a cut read")),
+        "{lines:?}"
+    );
+}
+
 /// A rule type with no backtest is `unsupported` with the reason, never a
 /// fake schedule: a Splunk finding-based (risk) detection.
 #[test]
@@ -1257,19 +1300,16 @@ fn cli(ws: &Path, args: &[&str]) -> (i32, String) {
     (code, String::from_utf8(out).unwrap())
 }
 
-/// The command stays hidden until #3667: it is in neither `--help` nor
-/// `commands`, and still runs by name; no platform's `backtest` capability is
-/// available.
+/// The command is listed in `--help` and in `commands`, and eleven platforms'
+/// `backtest` capability is available.
 #[test]
-fn the_command_stays_hidden_and_every_capability_stays_off() {
+fn the_command_is_listed_and_eleven_capabilities_are_available() {
     let ws = workspace(&[]);
     for args in [&["--help"][..], &["commands"]] {
         let (code, out) = cli(ws.path(), args);
         assert_eq!(code, 0, "{args:?}");
-        assert!(!out.contains("backtest"), "{args:?}: {out}");
+        assert!(out.contains("backtest"), "{args:?}: {out}");
     }
-    // `--json commands` also holds the report schemas (`$defs`), which name
-    // the document; the commands it lists do not.
     let (code, out) = cli(ws.path(), &["--json", "commands"]);
     assert_eq!(code, 0);
     let document = Json::parse(&out).unwrap();
@@ -1281,22 +1321,13 @@ fn the_command_stays_hidden_and_every_capability_stays_off() {
         .iter()
         .map(|command| text(command, "path"))
         .collect();
-    assert!(listed.len() > 20, "{listed:?}");
-    assert!(
-        listed.iter().all(|path| !path.contains("backtest")),
-        "{listed:?}"
-    );
+    assert!(listed.contains(&"backtest"), "{listed:?}");
     let (code, out) = cli(ws.path(), &["backtest", "--help"]);
     assert_eq!(code, 0);
     assert!(out.contains("--plan"), "{out}");
-    for row in opentide_schema::platforms::PLATFORMS {
-        assert!(
-            !matches!(
-                row.backtest,
-                opentide_schema::platforms::BacktestSupport::Available(_)
-            ),
-            "{}",
-            row.id
-        );
-    }
+    let available = opentide_schema::platforms::PLATFORMS
+        .iter()
+        .filter(|row| row.backtest.is_available())
+        .count();
+    assert_eq!(available, 11);
 }

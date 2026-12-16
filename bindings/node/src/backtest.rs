@@ -229,7 +229,7 @@ pub struct BacktestResult {
     pub lower_bound: Vec<String>,
     /// What else a reader should know.
     #[napi(
-        ts_type = "Array<'clipped' | 'sampled' | 'streaming' | 'retention_limit' | 'self_check_mismatch' | 'time_relative_query' | 'state_reset' | 'exception_pending' | 'exception_expired' | 'config_changed' | 'job_may_remain'>"
+        ts_type = "Array<'clipped' | 'retention_unknown' | 'sampled' | 'streaming' | 'retention_limit' | 'self_check_mismatch' | 'time_relative_query' | 'state_reset' | 'exception_pending' | 'exception_expired' | 'config_changed' | 'job_may_remain'>"
     )]
     pub notes: Vec<String>,
     /// How many queries were sent.
@@ -254,6 +254,12 @@ pub struct BacktestResult {
     #[napi(ts_type = "string | undefined")]
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cause: String,
+    /// The names of the jobs that may remain on the tenant after this
+    /// backtest (a Datadog historical job whose delete failed): delete them
+    /// there, or they run on. Never in the command's document (backtest 1.4),
+    /// which carries the note `job_may_remain`; empty when none may remain.
+    #[serde(default)]
+    pub jobs: Vec<String>,
 }
 
 /// One query a plan would send.
@@ -388,11 +394,11 @@ pub struct BacktestOptions<'a> {
     /// The file the rule came from, which the document's `rule.path` names.
     pub path: Option<String>,
     /// Aborts this backtest alone: the promise rejects with `interrupted` and
-    /// the searches stop where the API allows it. The abort stops waiting at
-    /// once: a Datadog historical job the backtest created is cancelled and
-    /// deleted in the background, which finishes only while the process lives
-    /// (`Connection.canceller` waits for that before it rejects; #3783). A
-    /// signal already aborted rejects at once.
+    /// the searches stop where the API allows it. The abort cancels the
+    /// backtest instead of dropping it: a Datadog historical job it created is
+    /// cancelled and deleted on the tenant **before** the promise rejects, as
+    /// `Connection.canceller` does; a job the cleanup could not delete is named
+    /// on the error (`jobs`). A signal already aborted rejects at once.
     #[napi(ts_type = "AbortSignal")]
     pub signal: Option<Object<'a>>,
 }
@@ -700,6 +706,109 @@ mod tests {
         given.options()
     }
 
+    /// Every option `plan` takes reaches the facade's options, and nothing it
+    /// does not take is set (`From<PlanOptions>`).
+    #[test]
+    fn every_option_plan_takes_reaches_the_given_options() {
+        let given = Given::from(PlanOptions {
+            window: Some(Either::A(14.0)),
+            from_date: Some("2026-12-01".to_owned()),
+            to_date: Some("2026-12-04".to_owned()),
+            max_queries_per_rule: Some(7.0),
+            phases: Some(2.0),
+            now: Some(Either::B("2026-12-14T05:00:00Z".to_owned())),
+            path: Some("rules/a.yaml".to_owned()),
+        });
+        let Some(Either::A(days)) = given.window else {
+            panic!("the window: {:?}", given.window)
+        };
+        assert_eq!(days, 14.0);
+        assert_eq!(given.from_date.as_deref(), Some("2026-12-01"));
+        assert_eq!(given.to_date.as_deref(), Some("2026-12-04"));
+        assert_eq!(given.max_queries_per_rule, Some(7.0));
+        assert_eq!(given.phases, Some(2.0));
+        assert_eq!(
+            given.now,
+            Some(When::Text("2026-12-14T05:00:00Z".to_owned()))
+        );
+        assert_eq!(given.path.as_deref(), Some("rules/a.yaml"));
+        // What a plan does not take stays unset.
+        assert_eq!(
+            (
+                given.timeout,
+                given.budget_daily_mean,
+                given.budget_daily_peak
+            ),
+            (None, None, None)
+        );
+        assert_eq!(given.compiled, None);
+        // Nothing given is nothing set.
+        let none = Given::from(PlanOptions {
+            window: None,
+            from_date: None,
+            to_date: None,
+            max_queries_per_rule: None,
+            phases: None,
+            now: None,
+            path: None,
+        });
+        assert!(none.window.is_none() && none.now.is_none());
+        assert_eq!(
+            (none.from_date, none.to_date, none.path),
+            (None, None, None)
+        );
+        assert_eq!((none.max_queries_per_rule, none.phases), (None, None));
+    }
+
+    /// The same for `connection.backtest`'s options, and its signal.
+    #[test]
+    fn every_option_backtest_takes_reaches_the_given_options() {
+        let (given, signal) = given(Some(BacktestOptions {
+            window: Some(Either::B("30d".to_owned())),
+            from_date: Some("2026-12-01".to_owned()),
+            to_date: Some("2026-12-04".to_owned()),
+            max_queries_per_rule: Some(7.0),
+            phases: Some(2.0),
+            timeout: Some(1.5),
+            budget_daily_mean: Some(2.5),
+            budget_daily_peak: Some(11.0),
+            compiled: Some("{}".to_owned()),
+            now: Some(Either::B("2026-12-14T05:00:00Z".to_owned())),
+            path: Some("rules/a.yaml".to_owned()),
+            signal: None,
+        }));
+        assert!(signal.is_none());
+        let Some(Either::B(window)) = given.window else {
+            panic!("the window: {:?}", given.window)
+        };
+        assert_eq!(window, "30d");
+        assert_eq!(given.from_date.as_deref(), Some("2026-12-01"));
+        assert_eq!(given.to_date.as_deref(), Some("2026-12-04"));
+        assert_eq!(given.max_queries_per_rule, Some(7.0));
+        assert_eq!(given.phases, Some(2.0));
+        assert_eq!(given.timeout, Some(1.5));
+        assert_eq!(given.budget_daily_mean, Some(2.5));
+        assert_eq!(given.budget_daily_peak, Some(11.0));
+        assert_eq!(given.compiled.as_deref(), Some("{}"));
+        assert_eq!(
+            given.now,
+            Some(When::Text("2026-12-14T05:00:00Z".to_owned()))
+        );
+        assert_eq!(given.path.as_deref(), Some("rules/a.yaml"));
+        // No options at all is nothing set and no signal.
+        let (none, signal) = super::given(None);
+        assert!(signal.is_none());
+        assert_eq!(
+            (
+                none.window.is_none(),
+                none.from_date,
+                none.timeout,
+                none.compiled
+            ),
+            (true, None, None, None)
+        );
+    }
+
     #[test]
     fn a_count_is_a_whole_number_from_one_to_u32_max() {
         assert_eq!(count("phases", 1.0).unwrap(), 1);
@@ -836,9 +945,10 @@ mod tests {
     const PLAN: &str = r#"{"plan":"per_run","fidelity":"replayed","language":"kql","window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"runs":336,"phases":1,"required":{"from":"2026-10-31T23:00:00Z","to":"2026-11-15T00:00:00Z"},"retention_needed":1213200,"chunks":14,"queries":[{"kind":"rows","label":null,"text":"T | take 1","span":{"from":"2026-11-01T00:00:00Z","to":"2026-11-02T00:00:00Z"},"run":[0,0]}],"sampled":false,"self_check":0,"incomplete":false,"fallback":false,"notes":[],"warnings":[]}"#;
 
     /// A result document as `opentide backtest --format json` prints it,
-    /// with every nullable key set.
-    const RESULT: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":"rules/a.yaml"},"platform":"sentinel","tenant":"prod","status":"over","level":"error","reason":null,"fidelity":"replayed","plan":"per_run","window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":{"every":"1h","lookback":"1h","delay":"0s","runs":336},"alerts":812,"daily_mean":58,"daily_peak":{"date":"2026-11-03","alerts":120},"daily":[1,2],"interval":{"daily_mean":{"low":50,"high":66},"daily_peak":{"low":100,"high":140}},"source_events":9000,"lower_bound":["truncated"],"notes":["sampled"],"queries_sent":14,"base":{"daily_mean":41.2,"daily_peak":{"date":"2026-11-02","alerts":90}},"budget":{"daily_mean":5,"daily_peak":25,"max_increase":0.5,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{"daily_mean":"default","daily_peak":"default"}},"breaches":["daily_mean","daily_peak"],"exception":{"name":"known noisy","owner":"soc","expires":"2027-01-01"}}"#;
+    /// with every nullable key set, and the SDK's last key, `jobs`, which the
+    /// command's document never has.
+    const RESULT: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":"rules/a.yaml"},"platform":"sentinel","tenant":"prod","status":"over","level":"error","reason":null,"fidelity":"replayed","plan":"per_run","window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":{"every":"1h","lookback":"1h","delay":"0s","runs":336},"alerts":812,"daily_mean":58,"daily_peak":{"date":"2026-11-03","alerts":120},"daily":[1,2],"interval":{"daily_mean":{"low":50,"high":66},"daily_peak":{"low":100,"high":140}},"source_events":9000,"lower_bound":["truncated"],"notes":["sampled"],"queries_sent":14,"base":{"daily_mean":41.2,"daily_peak":{"date":"2026-11-02","alerts":90}},"budget":{"daily_mean":5,"daily_peak":25,"max_increase":0.5,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{"daily_mean":"default","daily_peak":"default"}},"breaches":["daily_mean","daily_peak"],"exception":{"name":"known noisy","owner":"soc","expires":"2027-01-01"},"jobs":[]}"#;
 
     /// The same with `samples` and `cause`, and nothing in the nullable keys.
-    const RESULT_WITH_EXTRAS: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":""},"platform":"sentinel","tenant":"prod","status":"unreachable","level":"error","reason":null,"fidelity":null,"plan":null,"window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":null,"alerts":0,"daily_mean":0,"daily_peak":null,"daily":[],"interval":null,"source_events":null,"lower_bound":[],"notes":[],"queries_sent":0,"base":null,"budget":{"daily_mean":5,"daily_peak":25,"max_increase":null,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{}},"breaches":[],"exception":null,"samples":[{"key":["a"],"alerts":3}],"cause":"authentication_failed"}"#;
+    const RESULT_WITH_EXTRAS: &str = r#"{"rule":{"uuid":"00000000-0000-4000-8000-000000000001","name":"A rule","path":""},"platform":"sentinel","tenant":"prod","status":"unreachable","level":"error","reason":null,"fidelity":null,"plan":null,"window":{"from":"2026-11-01T00:00:00Z","to":"2026-11-15T00:00:00Z","days":14},"schedule":null,"alerts":0,"daily_mean":0,"daily_peak":null,"daily":[],"interval":null,"source_events":null,"lower_bound":[],"notes":[],"queries_sent":0,"base":null,"budget":{"daily_mean":5,"daily_peak":25,"max_increase":null,"breach":"error","unmeasured":"warning","estimated_breach":"warning","grandfather":true,"from":{}},"breaches":[],"exception":null,"samples":[{"key":["a"],"alerts":3}],"cause":"authentication_failed","jobs":[]}"#;
 }

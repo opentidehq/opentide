@@ -8381,9 +8381,12 @@ fn a_crowdstrike_dry_run_shows_the_requests_the_tenant_receives() {
 #[test]
 fn a_splunk_dry_run_shows_the_requests_the_tenant_receives() {
     let (planned, received) = golden_send("splunk", "golden/deploy-splunk", "SPLUNK_TOKEN");
+    // The creation's three writes, then the DELETE of the retired saved
+    // search: a real run sends it because the tenant holds that saved search
+    // (a deploy reads it first; the dry run plans what it tries).
     // The saved search created, then its settings, each update with the
     // search first, as Splunk receives them.
-    assert_eq!(planned.len(), 3);
+    assert_eq!(planned.len(), 4);
     let first = |write: &Json| {
         write
             .get("body")
@@ -8392,6 +8395,10 @@ fn a_splunk_dry_run_shows_the_requests_the_tenant_receives() {
     };
     assert_eq!(first(&planned[1]).as_deref(), Some("search"));
     assert_eq!(first(&planned[2]).as_deref(), Some("search"));
+    assert_eq!(
+        planned[3].get("method").and_then(Json::as_str),
+        Some("DELETE")
+    );
     assert_sent_as_planned(&planned, &received, 0);
 }
 

@@ -17,13 +17,13 @@
 
 use std::collections::BTreeMap;
 
+use super::capped;
 use super::civil::{DAY, civil_from_days, days_from_civil, weekday};
 use super::zone::Zone;
 use crate::backtest::NotModelled;
 
 const UNREADABLE: NotModelled =
     NotModelled::new("schedule::runs (a recurrence rule it cannot read)");
-const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 const TOO_LONG: NotModelled =
     NotModelled::new("schedule::runs (a recurrence rule over more than 10,000,000 periods)");
 const UNKNOWN_KEY: NotModelled =
@@ -393,7 +393,7 @@ impl Rule {
                     && (!fixed || self.fixed_hour(zone, t)?)
                 {
                     fires.push(t);
-                    Self::capped(&mut fires, cap)?;
+                    capped(&mut fires, cap)?;
                 }
             }
             p += 1;
@@ -408,7 +408,7 @@ impl Rule {
                     // a time before the start's own on the clock is not in the series
                     if n >= start_wall && t >= from && t < to && self.keeps_until(zone, t) {
                         fires.push(t);
-                        Self::capped(&mut fires, cap)?;
+                        capped(&mut fires, cap)?;
                     }
                 }
             }
@@ -437,7 +437,11 @@ impl Rule {
             Freq::Minutely => "a MINUTELY",
             _ => "an HOURLY",
         };
-        let how = if jump > 0 { "forward" } else { "back" };
+        let how = if jump.is_negative() {
+            "back"
+        } else {
+            "forward"
+        };
         let by_hour = if self.by_hour.is_empty() {
             ""
         } else {
@@ -505,26 +509,13 @@ impl Rule {
                         // a time before the start's own on the clock is not in the series
                         if n >= start_wall && t >= from && t < to && self.keeps_until(zone, t) {
                             fires.push(t);
-                            Self::capped(&mut fires, cap)?;
+                            capped(&mut fires, cap)?;
                         }
                     }
                 }
             }
         }
         Ok(fires)
-    }
-
-    /// Fails when `fires` holds more than `cap` distinct instants.
-    fn capped(fires: &mut Vec<i64>, cap: usize) -> Result<(), NotModelled> {
-        if fires.len() > cap {
-            // the same instant twice is one run
-            fires.sort_unstable();
-            fires.dedup();
-            if fires.len() > cap {
-                return Err(TOO_MANY);
-            }
-        }
-        Ok(())
     }
 
     /// Whether `t` is not after `UNTIL`.
@@ -614,7 +605,7 @@ impl Rule {
                 // a time before the start's own on the clock is not in the series
                 if local >= local_start && t >= from && t < to && self.keeps_until(zone, t) {
                     fires.push(t);
-                    Self::capped(&mut fires, cap)?;
+                    capped(&mut fires, cap)?;
                 }
             }
             p += 1;
@@ -644,5 +635,39 @@ impl Rule {
         fires.sort_unstable();
         fires.dedup();
         Ok(fires)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Seconds since the epoch of 2026-12-01T00:00, worked out from the calendar.
+    const DEC_1: i64 = 1_796_083_200;
+
+    #[test]
+    fn until_reads_a_date_as_that_day_and_a_date_time_as_its_exact_instant() {
+        assert_eq!(until("20261201"), Ok(Until::Day(DEC_1 / DAY)));
+        // 01:02:03 on the day: each part, and every part different
+        assert_eq!(
+            until("20261201T010203Z"),
+            Ok(Until::Instant(DEC_1 + 3_600 + 2 * 60 + 3))
+        );
+        assert_eq!(
+            until("20261201T235959Z"),
+            Ok(Until::Instant(DEC_1 + 86_399))
+        );
+        assert_eq!(until("20261201T000000Z"), Ok(Until::Instant(DEC_1)));
+        // a time that is not six digits between `T` and `Z`, or a date that is not one
+        assert!(until("20261201T0102Z").is_err());
+        assert!(until("20261201T010203").is_err());
+        assert!(until("20261301").is_err());
+        assert!(until("20261232").is_err());
+        // only digits make a number, though `parse` takes a sign
+        assert!(until("+0261201").is_err());
+        assert!(until("2026+201").is_err());
+        assert!(until("202612+1").is_err());
+        assert!(until("20261201T+10203Z").is_err());
+        assert!(until("20261201T0102+3Z").is_err());
     }
 }

@@ -257,11 +257,24 @@ pub struct NativeRequest {
     pub invocation: Invocation,
 }
 
+/// The alerts a vendor counted in one UTC day, without listing them. A day with
+/// none is `0`, a quiet day, never an unknown one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayCount {
+    /// The day's first instant (00:00:00 UTC).
+    pub day: Timestamp,
+    /// The alerts counted in it.
+    pub alerts: u64,
+}
+
 /// What a native backtest answers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NativeAlerts {
-    /// The alerts the vendor's engine raised.
+    /// The alerts the vendor's engine raised, each at its own time.
     pub alerts: Vec<Alert>,
+    /// The alerts the vendor counted per UTC day without listing them (Elastic's
+    /// `date_histogram`), beside `alerts`: a count has no document cap.
+    pub counted: Vec<DayCount>,
     /// The preview stopped early (`lower_bound: aborted`).
     pub aborted: bool,
     /// A detection cap was hit (`lower_bound: truncated`).
@@ -352,11 +365,27 @@ pub trait Backtester: Send + Sync {
     fn limits(&self) -> Limits;
 
     /// How long the tenant keeps the data a rule reads; `None` when it cannot
-    /// say.
+    /// say. `sources` are the tables, indexes, data views or streams the rule's
+    /// query reads ([`SourceFilter::sources`](opentide_analysis::backtest::SourceFilter::sources)),
+    /// empty when it names none the backtest can read. A platform that keeps
+    /// data per source and can read it (Splunk's indexes) answers for exactly
+    /// those, so a rule that reads only a long-retention source is not
+    /// `clipped` by a short one; every other ignores `sources`, and
+    /// [`retention_reads_sources`](Backtester::retention_reads_sources) says
+    /// `false`.
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>>;
+
+    /// Whether [`retention`](Backtester::retention) answers differently for
+    /// different `sources`. A caller that asks once per tenant (the command's
+    /// cache) asks once per set of sources when it does, and once per tenant
+    /// when it does not.
+    fn retention_reads_sources(&self) -> bool {
+        false
+    }
 
     /// The rows of a query over a span.
     fn rows<'a>(
@@ -414,8 +443,8 @@ pub trait Backtester: Send + Sync {
     /// any earlier permission otherwise, so a process that connects again after
     /// a configuration change fails closed. The default does nothing.
     ///
-    /// The command calls it right after `backtest_connection`, with the
-    /// `Tenant` and the `Backtest` that returned (TODO(#3667)).
+    /// The command and the SDK call it right after `backtest_connection`, with
+    /// the `Tenant` and the `Backtest` that returned.
     fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
         let _ = (tenant, settings);
     }
@@ -431,19 +460,16 @@ pub trait Backtester: Send + Sync {
     /// before it ends (a second Ctrl-C, a hard exit) leaves a job on the
     /// tenant: `datadog_jobs::pending_jobs` names it for the exit path to print.
     ///
-    /// `TODO(#3667)`: the backtest command must (1) on the first Ctrl-C keep
-    /// the process alive while `settle` runs, up to the settle bound, printing
-    /// that Datadog jobs are being cleaned up and that a second Ctrl-C
-    /// abandons them, and not run `execute` under a `select!` that drops it
-    /// on cancel; (2) on a second Ctrl-C, or when the grace runs out, print
-    /// every name from `datadog_jobs::pending_jobs()` to standard error
-    /// before it exits; (3) report `ExecError::job_may_remain` as the note
-    /// `job_may_remain` on its `unreachable` result, classifying an
-    /// `ExecError` through `reason()`, `cause()` and `job_may_remain()`, never
-    /// by matching its variants; (4) a `tokio::spawn` around `execute`
-    /// carries the caller's `tracing` dispatcher
-    /// (`with_current_subscriber`), or the log of a job that may remain is lost.
-    /// The default has nothing to wait for or report.
+    /// The backtest command keeps the process alive while this runs after a
+    /// first Ctrl-C (the settle bound, with a line saying jobs are being
+    /// cleaned up and that a second Ctrl-C abandons them), never drops the
+    /// run, and on a second Ctrl-C or when the wait ends names every
+    /// `datadog_jobs::pending_jobs()` on standard error before it exits. It
+    /// reads `ExecError::job_may_remain` as the note `job_may_remain` on an
+    /// `unreachable` result, through `reason()`, `cause()` and
+    /// `job_may_remain()`. The SDKs cancel one backtest through
+    /// `BacktestCancel` and await this, so an abort cleans up before the call
+    /// settles. The default has nothing to wait for or report.
     fn settle(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async { Vec::new() })
     }
@@ -504,6 +530,7 @@ mod tests {
         fn retention<'a>(
             &'a self,
             _cx: TenantContext<'a>,
+            _sources: &'a [String],
         ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
             Box::pin(async { Ok(Some(Duration::from_hours(720))) })
         }

@@ -1,0 +1,227 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000006",
+    "type": "query",
+    "name": "Drift Full",
+    "description": "Drift Full rule for the live drift pass.",
+    "enabled": true,
+    "severity": "low",
+    "risk_score": 21,
+    "interval": "10m",
+    "from": "now-12m",
+    "to": "now",
+    "language": "kuery",
+    "query": "process.name: \"cmd.exe\"",
+    "index": [
+      "logs-endpoint.*"
+    ],
+    "filters": [
+      {
+        "meta": {
+          "key": "host.os.type",
+          "negate": true,
+          "disabled": false,
+          "type": "phrase",
+          "params": {
+            "query": "windows"
+          }
+        },
+        "query": {
+          "match_phrase": {
+            "host.os.type": "windows"
+          }
+        }
+      }
+    ],
+    "rule_name_override": "rule.name",
+    "timestamp_override": "event.ingested",
+    "timestamp_override_fallback_disabled": true,
+    "actions": [
+      {
+        "action_type_id": ".server-log",
+        "group": "default",
+        "frequency": {
+          "summary": false,
+          "notifyWhen": "onActiveAlert",
+          "throttle": null
+        },
+        "id": "f5c1e02f-8c77-4b00-ba36-78c8632164d5",
+        "params": {
+          "level": "info",
+          "message": "Alert"
+        }
+      }
+    ],
+    "timeline_id": "timeline-1",
+    "timeline_title": "Investigation",
+    "max_signals": 50,
+    "alert_suppression": {
+      "group_by": [
+        "host.name"
+      ],
+      "duration": {
+        "value": 1,
+        "unit": "h"
+      },
+      "missing_fields_strategy": "doNotSuppress"
+    },
+    "investigation_fields": {
+      "field_names": [
+        "process.name"
+      ]
+    },
+    "required_fields": [
+      {
+        "name": "process.name",
+        "type": "keyword"
+      }
+    ],
+    "setup": "Install the endpoint integration.",
+    "false_positives": [
+      "Admin tooling"
+    ],
+    "building_block_type": "default",
+    "exceptions_list": [
+      {
+        "id": "9132a0b4-3b8a-4425-9d6b-04ee6177e4f0",
+        "list_id": "shared-list",
+        "namespace_type": "single",
+        "type": "detection"
+      }
+    ],
+    "tags": [
+      "opentide",
+      "full-tag"
+    ],
+    "note": "Investigate the host.",
+    "threat": [
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0002",
+          "name": "Execution",
+          "reference": "https://attack.mitre.org/tactics/TA0002/"
+        },
+        "technique": [
+          {
+            "id": "T1059",
+            "name": "Command and Scripting Interpreter",
+            "reference": "https://attack.mitre.org/techniques/T1059",
+            "subtechnique": [
+              {
+                "id": "T1059.001",
+                "name": "PowerShell",
+                "reference": "https://attack.mitre.org/techniques/T1059/001"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0006",
+          "name": "Credential Access",
+          "reference": "https://attack.mitre.org/tactics/TA0006/"
+        },
+        "technique": [
+          {
+            "id": "T1003",
+            "name": "OS Credential Dumping",
+            "reference": "https://attack.mitre.org/techniques/T1003"
+          }
+        ]
+      }
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "query",
+    "query": "process.name: \"cmd.exe\"\n",
+    "language": "kuery",
+    "index": [
+      "logs-endpoint.*"
+    ],
+    "filters": [
+      {
+        "field": "host.os.type",
+        "value": "windows",
+        "negate": true
+      }
+    ],
+    "scheduling": {
+      "interval": "10m",
+      "lookback": "2m",
+      "max_alerts": 50
+    },
+    "risk": 21,
+    "suppression": {
+      "group_by": [
+        "host.name"
+      ],
+      "duration": "1h",
+      "missing_fields_strategy": "doNotSuppress"
+    },
+    "highlighted_fields": [
+      "process.name"
+    ],
+    "required_fields": [
+      {
+        "name": "process.name",
+        "type": "keyword"
+      }
+    ],
+    "guide": {
+      "investigation": "Investigate the host.\n",
+      "setup": "Install the endpoint integration.\n"
+    },
+    "false_positives": [
+      "Admin tooling"
+    ],
+    "tags": [
+      "full-tag"
+    ],
+    "exceptions": {
+      "endpoint": false,
+      "lists": [
+        {
+          "id": "9132a0b4-3b8a-4425-9d6b-04ee6177e4f0",
+          "list_id": "shared-list",
+          "namespace_type": "single",
+          "type": "detection"
+        }
+      ]
+    },
+    "building_block": true,
+    "overrides": {
+      "name": "rule.name",
+      "timestamp": "event.ingested",
+      "disable_fallback": true
+    },
+    "actions": {
+      "notify": [
+        {
+          "action_type_id": ".server-log",
+          "group": "default",
+          "frequency": {
+            "summary": false,
+            "notifyWhen": "onActiveAlert",
+            "throttle": null
+          },
+          "id": "f5c1e02f-8c77-4b00-ba36-78c8632164d5",
+          "params": {
+            "level": "info",
+            "message": "Alert"
+          }
+        }
+      ],
+      "timeline": {
+        "id": "timeline-1",
+        "title": "Investigation"
+      }
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "id": "b0000000-0000-0000-0000-00000000000c",
+  "rule_id": "00000000-0000-4000-9000-000000000011",
+  "name": "Drift Threat Filters",
+  "immutable": false,
+  "rule_source": {
+    "type": "internal"
+  },
+  "version": 1,
+  "revision": 0,
+  "updated_at": "2026-01-01T00:00:00.000Z",
+  "updated_by": "elastic",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "created_by": "elastic",
+  "enabled": true,
+  "interval": "5m",
+  "from": "now-6m",
+  "to": "now",
+  "execution_summary": {
+    "last_execution": {
+      "date": "2026-01-01T00:00:00.000Z",
+      "status": "partial failure",
+      "status_order": 20,
+      "message": "This rule is attempting to query data from Elasticsearch indices listed in the \"Index patterns\" section of the rule definition, however no index matching: [\"logs-*\"] was found. This warning will continue to appear until a matching index is created or this rule is disabled.",
+      "metrics": {}
+    }
+  },
+  "description": "Threat filters for the live drift pass.",
+  "tags": [
+    "opentide"
+  ],
+  "author": [],
+  "threat": [],
+  "related_integrations": [],
+  "required_fields": [],
+  "setup": "",
+  "false_positives": [],
+  "references": [],
+  "risk_score": 73,
+  "risk_score_mapping": [],
+  "severity": "high",
+  "severity_mapping": [],
+  "output_index": "",
+  "max_signals": 100,
+  "exceptions_list": [],
+  "actions": [],
+  "type": "threat_match",
+  "language": "kuery",
+  "index": [
+    "logs-*"
+  ],
+  "query": "source.ip:*",
+  "threat_filters": [
+    {
+      "meta": {
+        "key": "threat.feed.name",
+        "negate": false,
+        "disabled": false,
+        "type": "phrase",
+        "params": {
+          "query": "abuse"
+        }
+      },
+      "query": {
+        "match_phrase": {
+          "threat.feed.name": "abuse"
+        }
+      }
+    },
+    {
+      "meta": {
+        "alias": "all"
+      },
+      "query": {
+        "match_all": {}
+      }
+    }
+  ],
+  "threat_query": "threat.indicator.type:ip",
+  "threat_mapping": [
+    {
+      "entries": [
+        {
+          "field": "source.ip",
+          "type": "mapping",
+          "value": "threat.indicator.ip"
+        },
+        {
+          "field": "source.port",
+          "type": "mapping",
+          "value": "threat.indicator.port",
+          "negate": true
+        }
+      ]
+    }
+  ],
+  "threat_language": "kuery",
+  "threat_index": [
+    "threat-intel-*"
+  ],
+  "threat_indicator_path": "threat.indicator"
+}

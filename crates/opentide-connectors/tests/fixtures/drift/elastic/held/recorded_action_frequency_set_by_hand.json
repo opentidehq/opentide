@@ -1,0 +1,126 @@
+{
+  "id": "b0000000-0000-0000-0000-00000000000a",
+  "rule_id": "00000000-0000-4000-9000-000000000010",
+  "name": "Drift Extras",
+  "immutable": false,
+  "rule_source": {
+    "type": "internal"
+  },
+  "version": 1,
+  "revision": 0,
+  "updated_at": "2026-01-01T00:00:00.000Z",
+  "updated_by": "elastic",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "created_by": "elastic",
+  "enabled": true,
+  "interval": "5m",
+  "from": "now-6m",
+  "to": "now",
+  "execution_summary": {
+    "last_execution": {
+      "date": "2026-01-01T00:00:00.000Z",
+      "status": "partial failure",
+      "status_order": 20,
+      "message": "This rule is attempting to query data from Elasticsearch indices listed in the \"Index patterns\" section of the rule definition, however no index matching: [\"logs-*\"] was found. This warning will continue to appear until a matching index is created or this rule is disabled.",
+      "metrics": {}
+    }
+  },
+  "description": "Extras rule for the live drift pass.",
+  "tags": [
+    "opentide"
+  ],
+  "author": [],
+  "threat": [],
+  "related_integrations": [
+    {
+      "package": "endpoint",
+      "version": "*"
+    },
+    {
+      "package": "windows",
+      "version": "^8.0.0",
+      "integration": "sysmon"
+    }
+  ],
+  "required_fields": [],
+  "setup": "",
+  "false_positives": [],
+  "references": [],
+  "risk_score": 40,
+  "risk_score_mapping": [
+    {
+      "field": "event.risk_score",
+      "operator": "equals",
+      "value": ""
+    }
+  ],
+  "severity": "low",
+  "severity_mapping": [
+    {
+      "field": "user.name",
+      "operator": "equals",
+      "severity": "critical",
+      "value": "admin"
+    }
+  ],
+  "output_index": "",
+  "max_signals": 100,
+  "exceptions_list": [
+    {
+      "id": "9132a0b4-3b8a-4425-9d6b-04ee6177e4f0",
+      "list_id": "shared-list",
+      "type": "detection",
+      "namespace_type": "single"
+    }
+  ],
+  "actions": [
+    {
+      "id": "f5c1e02f-8c77-4b00-ba36-78c8632164d5",
+      "params": {
+        "level": "info",
+        "message": "hi"
+      },
+      "action_type_id": ".server-log",
+      "uuid": "b0000000-0000-0000-0000-00000000000b",
+      "frequency": {
+        "summary": false,
+        "notifyWhen": "onActiveAlert",
+        "throttle": null
+      },
+      "group": "default"
+    }
+  ],
+  "type": "query",
+  "language": "kuery",
+  "index": [
+    "logs-*"
+  ],
+  "query": "process.name: \"x.exe\"",
+  "filters": [
+    {
+      "negate": false,
+      "meta": {
+        "alias": "custom"
+      },
+      "query": {
+        "match_all": {}
+      }
+    },
+    {
+      "meta": {
+        "key": "user.name",
+        "negate": false,
+        "disabled": false,
+        "type": "phrase",
+        "params": {
+          "query": "bob"
+        }
+      },
+      "query": {
+        "match_phrase": {
+          "user.name": "bob"
+        }
+      }
+    }
+  ]
+}

@@ -359,7 +359,12 @@ fn audit_tenant(
             findings.push(bare(item, "not_reached", Some(reason.clone())));
             continue;
         }
-        match read_with(|_| kind_auditor.audit_kind(context, request), &cancel, cx) {
+        match read_with(
+            context.http,
+            |_| kind_auditor.audit_kind(context, request),
+            &cancel,
+            cx,
+        ) {
             Ok(read) => findings.extend(
                 read.into_iter()
                     .map(|found| finding_of(item, found, &identifiers)),

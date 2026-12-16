@@ -244,6 +244,20 @@ def test_a_rule_is_yaml_text_a_file_or_a_mapping(tmp_path: Path) -> None:
     assert plan(RULE_DOC, "sentinel_one", now=NOW).document == from_text
 
 
+def test_a_str_that_names_a_file_is_refused_with_the_way_to_pass_it(tmp_path: Path) -> None:
+    """A ``str`` is YAML text, a ``Path`` a file: a path given as text used to fail as a
+    rule "with no block" (#3632); it says what to do instead."""
+    path = tmp_path / "rule.yaml"
+    path.write_text(RULE, encoding="utf-8")
+    with pytest.raises(OpentideError) as caught:
+        plan(str(path), "sentinel_one", window="3d")
+    assert caught.value.code == "usage_invalid_value"
+    assert "pathlib.Path(" in str(caught.value)
+    # The same file as a Path, and the same text, are rules.
+    from_text = plan(RULE, "sentinel_one", now=NOW).document
+    assert plan(path, "sentinel_one", now=NOW).document == from_text
+
+
 def test_a_window_is_days_text_days_or_two_dates() -> None:
     seven_text = plan(RULE, "sentinel_one", window="7d", now=NOW)
     seven_int = plan(RULE, "sentinel_one", window=7, now=NOW)
@@ -323,6 +337,7 @@ def test_a_backtest_counts_what_the_tenant_returns_and_grades_it() -> None:
     assert isinstance(result, BacktestResult)
     assert (result.status, result.level) == ("within", "off")
     assert (result.platform, result.tenant) == ("sentinel_one", "soc")
+    assert result.jobs == []  # no job may remain, and the document never names one
     assert (result.plan, result.fidelity) == ("estimate", "estimated")
     assert result.alerts == 3
     assert result.daily == [1, 2, 0]
@@ -889,3 +904,205 @@ def test_a_datadog_tenant_with_native_jobs_runs_its_job_and_a_failed_one_names_i
     assert "Datadog jobs [" not in str(error)
     assert "vendor-words" not in str(error)
     assert "secret" not in str(error)
+
+
+# ---------------------------------------------------------------------------
+# An aborted backtest cleans up before the cancellation lands (#3783)
+
+ABORT_RULE = (
+    "name: Impossible logins\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n"
+    "  schema: rule::1.1\nconfigurations:\n  datadog:\n    schema: platform::datadog::1.0\n"
+    "    status: PRODUCTION\n    queries:\n      - query: 'source:okta'\n"
+    "        group_by: ['@usr.name']\n    detection:\n      window: 5m\n    cases:\n"
+    "      - condition: 'a > 5'\n        status: high\n"
+)
+
+ABORT_COMPILED = json.dumps(
+    {
+        "name": "Impossible logins",
+        "type": "log_detection",
+        "isEnabled": True,
+        "message": "alert",
+        "tags": [],
+        "queries": [
+            {
+                "query": "source:okta",
+                "name": "a",
+                "aggregation": "count",
+                "groupByFields": ["@usr.name"],
+            }
+        ],
+        "cases": [{"name": "c", "status": "high", "condition": "a > 5", "notifications": []}],
+        "options": {"evaluationWindow": 300, "keepAlive": 3600},
+        "groupSignalsBy": ["@usr.name"],
+    }
+)
+
+FIXTURES = (
+    Path(__file__).parents[2] / "crates/opentide-connectors/tests/fixtures/backtest/datadog_jobs"
+)
+
+
+def _fixture(name: str) -> bytes:
+    return json.dumps(json.loads((FIXTURES / f"{name}.json").read_text())["body"]).encode()
+
+
+class DatadogJobs(BaseHTTPRequestHandler):
+    """A Datadog tenant whose historical job runs until it is cancelled: it
+    records each request, and the poll of the job is slow."""
+
+    asked: list[str] = []
+    polled = threading.Event()
+    #: How long the job's cancel and delete take.
+    cleanup_delay = 0.0
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _answer(self, status: int, body: bytes = b"") -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle(self) -> None:
+        path = self.path.split("?")[0]
+        type(self).asked.append(f"{self.command} {path}")
+        if path.endswith("/cancel") or (path.endswith("/jobs/job-1") and self.command == "DELETE"):
+            time.sleep(type(self).cleanup_delay)
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if path.endswith("/logs/config/indexes"):
+            self._answer(200, _fixture("indexes"))
+        elif path.endswith("/jobs") and self.command == "POST":
+            self._answer(201, _fixture("job_created"))
+        elif path.endswith("/cancel"):
+            self._answer(204)
+        elif path.endswith("/jobs/job-1") and self.command == "GET":
+            type(self).polled.set()
+            time.sleep(8)
+            self._answer(200, _fixture("job_running"))
+        elif path.endswith("/jobs/job-1") and self.command == "DELETE":
+            self._answer(204)
+        else:
+            self._answer(404)
+
+    do_GET = do_POST = do_PATCH = do_DELETE = _handle
+
+
+@contextmanager
+def datadog_jobs(cleanup_delay: float = 0.0) -> Iterator[str]:
+    DatadogJobs.cleanup_delay = cleanup_delay
+    DatadogJobs.asked = []
+    DatadogJobs.polled = threading.Event()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DatadogJobs)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_cancelling_a_backtest_deletes_the_datadog_job_before_the_cancellation_lands() -> None:
+    with datadog_jobs() as url:
+        tenant = TenantConfig(
+            "datadog",
+            "datadog-eu",
+            {
+                "ssl": "true",
+                "site": "datadoghq.eu",
+                "api_key": "$DD_API_KEY",
+                "app_key": "$DD_APP_KEY",
+                "api_url": f"{url}/",
+            },
+            native_jobs=True,
+        )
+        connection = Connection.open(tenant, environment={"DD_API_KEY": "api", "DD_APP_KEY": "app"})
+
+        async def go() -> list[str]:
+            task = asyncio.ensure_future(
+                connection.backtest(ABORT_RULE, window="3d", now=NOW, compiled=ABORT_COMPILED)
+            )
+            loop = asyncio.get_running_loop()
+            assert await loop.run_in_executor(None, DatadogJobs.polled.wait, 20)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            # What the tenant had been sent by the time the cancellation landed.
+            return list(DatadogJobs.asked)
+
+        asked = run(go())
+    assert any(line.startswith("PATCH ") and line.endswith("/cancel") for line in asked), asked
+    assert any(line.startswith("DELETE ") and line.endswith("/jobs/job-1") for line in asked), asked
+
+
+def test_a_second_cancellation_names_the_job_the_cleanup_was_deleting(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second cancel drops the call mid-cleanup: the job may remain, and is
+    named on standard error, since nothing else will. The call is one whose
+    cleanup is slow (the cancel it is given is fired, and it goes on): the
+    Datadog stand-in's pace of four requests a minute, shared by the process,
+    would make a second real job wait out the minute."""
+    import opentide._native.sdk as native
+    from opentide.sdk import _until_cleaned_up
+
+    monkeypatch.setattr(
+        native, "backtest_pending_jobs", lambda: ["opentide backtest: Rule [run-1] (job job-1)"]
+    )
+    cancelled = threading.Event()
+
+    class Cancel:
+        def cancel(self) -> None:
+            cancelled.set()
+
+    async def slow_cleanup(*_args: object, **_kwargs: object) -> str:
+        await asyncio.sleep(30)  # the cleanup: it does not end on its own here
+        return "{}"
+
+    async def go() -> None:
+        task = asyncio.ensure_future(_until_cleaned_up(Cancel(), slow_cleanup))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        await asyncio.sleep(0.2)  # the first cancel fired the call's cancel
+        assert cancelled.is_set()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run(go())
+    err = capsys.readouterr().err
+    assert "Datadog historical job may remain" in err, err
+    assert "Rule [run-1] (job job-1)" in err, err
+
+
+def test_a_first_cancellation_alone_names_nothing(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import opentide._native.sdk as native
+    from opentide.sdk import _until_cleaned_up
+
+    monkeypatch.setattr(native, "backtest_pending_jobs", lambda: ["a job"])
+
+    class Cancel:
+        def cancel(self) -> None:
+            pass
+
+    async def cleaned_up(*_args: object, **_kwargs: object) -> str:
+        await asyncio.sleep(0.3)  # the cleanup ends on its own
+        return "{}"
+
+    async def go() -> None:
+        task = asyncio.ensure_future(_until_cleaned_up(Cancel(), cleaned_up))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run(go())
+    assert capsys.readouterr().err == ""

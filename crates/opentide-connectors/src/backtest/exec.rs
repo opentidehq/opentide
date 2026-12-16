@@ -103,6 +103,12 @@ pub enum ExecError {
     /// read-only credential.
     #[error("{0}")]
     Unsupported(UnsupportedScope),
+    /// The backtester has no way to measure the rule here: no replay of its
+    /// language, and no native plan the credential may run. The result is
+    /// `unsupported`, with the backtester's own words, and nothing wrong was
+    /// done by the tenant.
+    #[error("{0}")]
+    NoReplay(ConnectorError),
     /// The simulator could not answer.
     #[error(transparent)]
     Simulator(#[from] SimError),
@@ -113,8 +119,9 @@ pub enum ExecError {
     /// tenant may remain (backtest 1.4): the result is the inner error's
     /// (`reason` is its), with the note `job_may_remain`. The job's name is on
     /// standard error, never in the report; it is here, for a caller that
-    /// has no report (an SDK error). A cancelled run is not wrapped: it
-    /// reports nothing for the tenant.
+    /// has no report (an SDK error). A cancelled run is wrapped too: its
+    /// `cause()` is [`ExecError::Cancelled`], which reports nothing for the
+    /// tenant.
     #[error("{error}")]
     JobMayRemain {
         /// The failure itself.
@@ -157,6 +164,7 @@ impl ExecError {
         match self {
             Self::NotModelled(_) => "not_modelled",
             Self::Rejected(_) => "query_rejected",
+            Self::NoReplay(_) => "no_replay",
             Self::Unsupported(why) => why.as_str(),
             Self::Simulator(_) => "simulator",
             Self::Cancelled => "interrupted",
@@ -164,6 +172,7 @@ impl ExecError {
             Self::Connector(error) => match error {
                 ConnectorError::MissingCredential { .. }
                 | ConnectorError::Authentication { .. }
+                | ConnectorError::Forbidden { .. }
                 | ConnectorError::Setup { .. } => "credentials",
                 ConnectorError::Unreachable { .. } | ConnectorError::NetworkUnavailable { .. } => {
                     "network"
@@ -266,6 +275,21 @@ async fn scoped(
     simulator: &Simulator<'_>,
     retention: Retention,
 ) -> Result<Measurement, ExecError> {
+    scoped_naming(backtester, cx, plan, input, simulator, retention)
+        .await
+        .0
+}
+
+/// [`scoped`] with the names of the jobs that may remain on the tenant, which
+/// a caller that has no report to carry the note names itself (an SDK result).
+async fn scoped_naming(
+    backtester: &dyn Backtester,
+    cx: TenantContext<'_>,
+    plan: &Plan,
+    input: ExecInput<'_>,
+    simulator: &Simulator<'_>,
+    retention: Retention,
+) -> (Result<Measurement, ExecError>, Vec<String>) {
     let id = super::NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     super::RUN
         .scope(id, async move {
@@ -283,9 +307,25 @@ async fn scoped(
             )
             .await;
             let left = backtester.settle().await;
-            with_leftovers(measured, &left)
+            (with_leftovers(measured, &left), left)
         })
         .await
+}
+
+/// [`execute`] that also names the jobs that may remain on the tenant when the
+/// run ends: the measurement carries the note `job_may_remain` and no name
+/// (backtest 1.4, never in a report); an SDK names them on what it returns
+/// (backtest 1.8). A failed run's error names them itself
+/// ([`ExecError::jobs`]).
+pub fn execute_naming<'a>(
+    backtester: &'a dyn Backtester,
+    cx: TenantContext<'a>,
+    plan: &'a Plan,
+    input: ExecInput<'a>,
+) -> BoxFuture<'a, (Result<Measurement, ExecError>, Vec<String>)> {
+    Box::pin(
+        async move { scoped_naming(backtester, cx, plan, input, &simulate, Retention::Ask).await },
+    )
 }
 
 /// [`execute`] for a tenant whose retention is already read
@@ -330,6 +370,47 @@ pub fn cached(
     Some(kept)
 }
 
+/// The names the rule's own queries read that the tenant's retention is
+/// asked under (each distinct name once, in the order the plan has them:
+/// [`Backtester::retention`]). Empty, which asks for the whole tenant's, when
+/// any query of the plan does not name them all: one with no source, or whose
+/// filter holds no retention name (an SPL search by `sourcetype` only).
+#[must_use]
+pub fn retention_sources(plan: &Plan) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut covered: Vec<Option<&str>> = Vec::new();
+    for query in &plan.queries {
+        if let PlannedRequest::Source(request) = &query.request {
+            // A platform that keeps data per stream or index named in the
+            // block (Graylog's `streams`) is asked for those, as a query's own
+            // names are; a rule that names none reads the tenant's default.
+            let block_scope = request.filter.retention.is_none()
+                && request.origin == SourceOrigin::Scope
+                && !request.scope.is_empty();
+            let Some(held) = request
+                .filter
+                .retention
+                .as_ref()
+                .or_else(|| block_scope.then_some(&request.scope))
+            else {
+                return Vec::new();
+            };
+            covered.push(query.label.as_deref());
+            for name in held {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+    }
+    // A sub-query with no source request reads something unknown.
+    let unknown = plan.queries.iter().any(|query| {
+        !matches!(query.request, PlannedRequest::Source(_))
+            && !covered.contains(&query.label.as_deref())
+    });
+    if unknown { Vec::new() } else { names }
+}
+
 /// How long the tenant keeps its data, asked through the same places as a
 /// search: the tenant's concurrency limit and pace (shared with every rule of
 /// the process), `budget` and the cancellation. An answer the tenant could not
@@ -346,6 +427,7 @@ pub async fn read_retention(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
     budget: Option<Duration>,
+    sources: &[String],
 ) -> Result<Option<Duration>, RetentionUnknown> {
     let sent = AtomicU32::new(0);
     let gate = Gate::new(&sent);
@@ -357,7 +439,7 @@ pub async fn read_retention(
         limiter: &limiter,
         deadline: budget.map(deadline_after),
     };
-    match ctx.dispatch(0, &Job::Retention, true).await {
+    match ctx.dispatch(0, &Job::Retention(sources), true).await {
         Ok(Answer::Retention(found)) => Ok(found),
         _ => Err(RetentionUnknown),
     }
@@ -391,9 +473,10 @@ fn with_leftovers(
             }
             Ok(measurement)
         }
-        // A cancelled run reports nothing for the tenant; the name is on
-        // standard error and in `pending_jobs`.
-        Err(ExecError::Cancelled) => Err(ExecError::Cancelled),
+        // A cancelled run reports nothing for the tenant, but its error still
+        // names the job that may remain (`cause()` is `Cancelled`, which the
+        // command reads as an interruption): an SDK call that was aborted
+        // learns of it too.
         Err(error) if error.job_may_remain() => Err(error),
         Err(error) => Err(ExecError::JobMayRemain {
             error: Box::new(error),
@@ -482,7 +565,8 @@ pub(crate) async fn run(
             .collect(),
         None => Vec::new(),
     };
-    let mut jobs: Vec<Job<'_>> = vec![Job::Retention];
+    let sources = retention_sources(plan);
+    let mut jobs: Vec<Job<'_>> = vec![Job::Retention(&sources)];
     if resolved.is_some() {
         jobs.extend(patched.iter().map(Job::of));
     } else {
@@ -503,6 +587,46 @@ pub(crate) async fn run(
         .collect();
     let mut answers = crate::runtime::all(futures).await.into_iter();
     if let Some(error) = gate.error() {
+        // The tenant knows the credential and refuses the platform's own replay
+        // for what it may do (Elastic's preview, `403`): the rule is replayed
+        // instead where it has a replay, and `unsupported` where it has none
+        // (spec 1.9). A credential it does not accept (`401`) is not this.
+        if plan.kind == PlanKind::Native
+            && matches!(
+                &error,
+                ExecError::Connector(ConnectorError::Forbidden { .. })
+            )
+        {
+            let no_replay = |why: &str| {
+                ExecError::NoReplay(ConnectorError::unsupported(
+                    &cx.tenant.label.platform,
+                    &cx.tenant.label.tenant,
+                    format!(
+                        "the tenant refused the platform's own replay for this credential, \
+                         and the rule has no replay: {why}"
+                    ),
+                ))
+            };
+            // A rule the planner could not model without the platform's engine has
+            // no fallback: `unsupported` with fixed words, never `unreachable`.
+            let Some(replay) = &plan.fallback else {
+                return Err(no_replay("its schedule or query cannot be replayed"));
+            };
+            let rest = ExecInput {
+                budget: input
+                    .budget
+                    .map(|left| left.saturating_sub(started.elapsed())),
+                ..input
+            };
+            return match Box::pin(run(
+                backtester, cx, replay, rest, simulator, now, sent, known, None,
+            ))
+            .await
+            {
+                Err(ExecError::NoReplay(refusal)) => Err(no_replay(&refusal.to_string())),
+                other => other,
+            };
+        }
         return Err(error);
     }
     let retention = match answers.next() {
@@ -512,6 +636,12 @@ pub(crate) async fn run(
     let data_from = retention.and_then(|kept| now.checked_sub(kept).ok());
 
     let mut tally = Tally::default();
+    // A retention that was asked for and not read (no permission, a partial or
+    // lost answer, a tenant that cannot say) clips nothing, and a day before
+    // the data begins counts as quiet: the report says so (specs/backtest.md 1.10).
+    if retention.is_none() {
+        tally.notes.insert(Note::RetentionUnknown);
+    }
     let mut room = MAX_EXPANDED_ROWS;
     let (mut sets, mut natives, mut source) = (Vec::new(), Vec::new(), None::<u64>);
     let mut source_unknown = false;
@@ -609,6 +739,7 @@ pub(crate) async fn run(
         model: &input.extracted.model,
         window: input.window,
         data_from,
+        planned: plan.retention.map(|_| plan.effective),
         lead,
         simulator,
         samples: input.samples,
@@ -676,9 +807,12 @@ pub(crate) async fn run(
     }
 
     measured.samples_asked = input.samples;
-    measured.grouped = !input.extracted.model.columns().is_empty();
+    // Grouped is what names an alert: the unit's own columns. A suppression's or
+    // a deduplication's columns decide which alerts are raised, and name none.
+    measured.grouped = !input.extracted.model.group_by.is_empty();
     measured.source_events = source;
     measured.lower_bound = tally.lower.iter().copied().collect();
+    measured.non_monotone = !input.extracted.model.cut_is_a_bound();
     measured.notes = tally.notes.iter().copied().collect();
     measured.queries_sent = sent.load(Ordering::SeqCst);
     measured.fidelity = Some(
@@ -732,7 +866,7 @@ fn settled(measured: &Measurement) -> bool {
 
 /// The version of what a cached measurement means: raise it when the executor
 /// or the simulator changes what a key stands for.
-const CACHE_SCHEMA: u32 = 1;
+const CACHE_SCHEMA: u32 = 3;
 
 /// The key of the measurement of `plan`: everything that changes the answer,
 /// not only the text sent: every request (spans, columns, bins, language, the
@@ -740,12 +874,23 @@ const CACHE_SCHEMA: u32 = 1;
 /// platform and tenant, the row cap, and the version of this build.
 fn cache_key(plan: &Plan, input: &ExecInput<'_>, label: &TenantLabel, limits: &Limits) -> CacheKey {
     use opentide_compile::Json;
+    // How far back the data starts is counted from *now*, so it differs
+    // between two runs of one UTC day; whether it exceeds what the platform
+    // keeps stays in the key, as the warning and the retention. Left in, no
+    // run found an earlier one.
+    let mut stable = plan.clone();
+    stable.retention_needed = Duration::ZERO;
+    for warning in &mut stable.warnings {
+        if let super::plan::Warning::RetentionExceeded { needed, .. } = warning {
+            *needed = Duration::ZERO;
+        }
+    }
     let compiled = Json::Array(vec![
         Json::Str(format!(
             "opentide-backtest/{CACHE_SCHEMA}/{}",
             env!("CARGO_PKG_VERSION")
         )),
-        Json::Str(format!("{plan:?}")),
+        Json::Str(format!("{stable:?}")),
         Json::Str(format!("{:?}", input.extracted.schedule)),
         Json::Str(format!("{:?}", input.extracted.retention)),
         Json::Str(limits.max_rows.to_string()),
@@ -789,6 +934,11 @@ struct Env<'a> {
     window: &'a Window,
     /// Where the tenant's data begins, where known.
     data_from: Option<Timestamp>,
+    /// The plan's window, when the plan was made with the tenant's retention:
+    /// it starts at the first run that has its data (or where the data begins,
+    /// for a plan with no runs) and holds only the runs of it, so every arm
+    /// measures over it and nothing is clipped again by this clock.
+    planned: Option<Window>,
     /// How far before a run's time its read span begins (lookback and delay).
     lead: Duration,
     simulator: &'a Simulator<'a>,
@@ -875,7 +1025,9 @@ fn merge(sets: &[&RowSet]) -> Vec<Observation> {
 /// A native plan: the vendor's alerts of every chunk, each kept to the window
 /// the chunk was asked for, bucketed by UTC day.
 fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tally) -> Measurement {
-    let effective = effective_start(env.window, env.data_from);
+    let effective = env
+        .planned
+        .unwrap_or_else(|| effective_start(env.window, env.data_from));
     let mut daily = vec![0u32; effective.days() as usize];
     let first_day = effective.from.as_second().div_euclid(86_400);
     let mut alerts = 0u64;
@@ -895,6 +1047,17 @@ fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tal
             if let Some(slot) = usize::try_from(day).ok().and_then(|day| daily.get_mut(day)) {
                 *slot += 1;
                 alerts += 1;
+            }
+        }
+        // A vendor's own count of a UTC day: already kept to the span asked, so
+        // only the window's days are read, and a day with none adds nothing.
+        for counted in &answer.counted {
+            let day = counted.day.as_second().div_euclid(86_400) - first_day;
+            if let Some(slot) = usize::try_from(day).ok().and_then(|day| daily.get_mut(day)) {
+                // a day holds a `u32`: the total is what the days kept
+                let kept = slot.saturating_add(u32::try_from(counted.alerts).unwrap_or(u32::MAX));
+                alerts += u64::from(kept - *slot);
+                *slot = kept;
             }
         }
     }
@@ -1057,23 +1220,32 @@ fn phase_candidate(
     let runs: Vec<Run> = held
         .iter()
         .copied()
-        .filter(|run| env.data_from.is_none_or(|from| run.read_from >= from))
+        .filter(|run| {
+            env.planned.is_some() || env.data_from.is_none_or(|from| run.read_from >= from)
+        })
         .collect();
     // Runs that were sampled stand for those that were not.
     // Only a plan that replays some of the runs extrapolates; a folded plan
     // simulates every run, whatever it sent one by one.
     let sampled = !folded && phase.population as usize > phase.runs.len();
-    let effective = if sampled {
+    let effective = if let Some(planned) = env.planned {
+        // The plan knew the retention: its window is the one, from its first
+        // run, in every arm (never this clock's, which a later `now` moves).
+        planned
+    } else if sampled {
         // The first run of the population with all its data, not the
         // first one sampled.
         let first = env
             .data_from
             .and_then(|from| from.checked_add(env.lead).ok());
-        first.map_or(*env.window, |first| env.window.effective(first))
+        first.map_or(plan.effective, |first| plan.effective.effective(first))
     } else {
         match runs.first() {
-            // Every run has its data: the whole window.
-            Some(_) if runs.len() == held.len() => *env.window,
+            // Every run it was given has its data: the window the plan
+            // covers, which is the requested one unless the planner knew the
+            // retention and clipped it (`plan.effective`, the runs it holds
+            // being those of it).
+            Some(_) if runs.len() == held.len() => plan.effective,
             // The first runs read before the data begins: it starts at
             // the first run that has all of its own.
             Some(first) => env.window.effective(first.t),
@@ -1210,7 +1382,8 @@ enum Answer {
 
 /// A request to send.
 enum Job<'a> {
-    Retention,
+    /// How long the tenant keeps the data of these sources.
+    Retention(&'a [String]),
     /// The sources the rule names, to resolve before any search.
     Scope(&'a [String]),
     Rows(&'a RowsRequest),
@@ -1238,7 +1411,7 @@ impl<'a> Job<'a> {
 
     /// Whether it is a search, which `queries_sent` counts.
     fn counts(&self) -> bool {
-        !matches!(self, Self::Retention | Self::Scope(_))
+        !matches!(self, Self::Retention(_) | Self::Scope(_))
     }
 
     fn send(
@@ -1247,9 +1420,12 @@ impl<'a> Job<'a> {
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Answer, ConnectorError>> {
         match *self {
-            Self::Retention => {
-                Box::pin(async move { backtester.retention(cx).await.map(Answer::Retention) })
-            }
+            Self::Retention(sources) => Box::pin(async move {
+                backtester
+                    .retention(cx, sources)
+                    .await
+                    .map(Answer::Retention)
+            }),
             Self::Scope(scope) => {
                 Box::pin(async move { backtester.scope(cx, scope).await.map(Answer::Scope) })
             }
@@ -1304,6 +1480,8 @@ enum Halt {
     Down(ConnectorError),
     /// The tenant refused a query.
     Rejected(ConnectorError),
+    /// The backtester has no replay of the rule.
+    NoReplay(ConnectorError),
     /// The run was cancelled.
     Cancelled,
     /// The quota is spent.
@@ -1365,13 +1543,17 @@ impl<'a> Gate<'a> {
             .iter()
             .enumerate()
             .filter(|(_, (_, halt))| {
-                matches!(halt, Halt::Down(_) | Halt::Rejected(_) | Halt::Cancelled)
+                matches!(
+                    halt,
+                    Halt::Down(_) | Halt::Rejected(_) | Halt::NoReplay(_) | Halt::Cancelled
+                )
             })
             .min_by_key(|(_, (index, _))| *index)
             .map(|(at, _)| at)?;
         Some(match halts.swap_remove(at).1 {
             Halt::Down(error) => ExecError::Connector(error),
             Halt::Rejected(error) => ExecError::Rejected(error),
+            Halt::NoReplay(error) => ExecError::NoReplay(error),
             _ => ExecError::Cancelled,
         })
     }
@@ -1481,7 +1663,16 @@ impl<'a> Ctx<'a> {
     fn lose(&self, index: usize, error: ConnectorError, auxiliary: bool, scope: bool) -> Lost {
         match error {
             ConnectorError::Cancelled => self.gate.halt(index, Halt::Cancelled),
-            ConnectorError::Refused { .. } if auxiliary => return Lost::Dropped,
+            ConnectorError::Refused { .. } | ConnectorError::Unsupported { .. } if auxiliary => {
+                return Lost::Dropped;
+            }
+            // A privilege the credential lacks for the retention or a source
+            // count is nothing the rule's plan depends on: the retention is
+            // unknown (`retention_unknown`) and the rule is still measured. Only
+            // the platform's own replay, which is no auxiliary request, falls
+            // back on it (`run`, spec 1.9).
+            ConnectorError::Forbidden { .. } if auxiliary => return Lost::Dropped,
+            ConnectorError::Unsupported { .. } => self.gate.halt(index, Halt::NoReplay(error)),
             ConnectorError::Refused { .. } => self.gate.halt(index, Halt::Rejected(error)),
             ConnectorError::Inconclusive { status: 429, .. } => {
                 self.gate.halt(index, Halt::Quota);

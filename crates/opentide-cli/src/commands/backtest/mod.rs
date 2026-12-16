@@ -4,12 +4,10 @@
 //! rows. How a backtest reads is [`render`]; this module decides **which**
 //! rules and tenants to measure.
 //!
-//! The command is hidden until it is complete (#3667). Today it runs the
-//! selection, the routing and the extraction of each rule's schedule and
-//! alert model, and `--plan` prints them: no tenant, no credential, no
-//! network. A run that would measure refuses with exit 2
-//! (`operation_unsupported`) until the planner and the executor are in, so a
-//! half-finished release never pretends to measure.
+//! It runs the selection, the routing and the extraction of each rule's
+//! schedule and alert model, then the planner and the executor measure each
+//! rule on its tenants; `--plan` prints what would be measured with no tenant,
+//! no credential and no network.
 //!
 //! | Module | Holds |
 //! |---|---|
@@ -482,7 +480,9 @@ fn run_measure(
             measure::all(&shared, &routed.entries, &budgets).await,
         )
     };
-    let ran = opentide_connectors::runtime::block_on(super::interrupt::watched(
+    // Not dropped on a press: the executors see the cancel and each runs its
+    // platform's cleanup (a Datadog job's cancel and delete) before it answers.
+    let ran = opentide_connectors::runtime::block_on(super::interrupt::watched_to_settle(
         work,
         &cancel,
         cx.interrupted,

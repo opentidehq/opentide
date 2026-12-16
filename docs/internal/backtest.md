@@ -59,7 +59,7 @@ The names are the spec's, spelled as `--json` prints them. Every enum has `name(
 | `Status` | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data`, `within`, in the order the first that applies is taken | Statuses and levels |
 | `Level` | `off`, `info`, `warning`, `error`, in that order (`off` lowest) | Terminology |
 | `LowerBound` | `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted` | Completeness |
-| `Note` | `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` | Completeness |
+| `Note` | `clipped`, `retention_unknown`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` | Completeness |
 | `PlanKind` | `native`, `folded`, `per_run`, `estimate` | Output |
 | `Fidelity` | `native`, `replayed`, `estimated` | Fidelity |
 | `SkipReason` | `unchanged`, `retired` | Statuses and levels |
@@ -146,7 +146,8 @@ same for calibration (12). The `Backtester` trait only **fetches**:
 | Method | Answers |
 |---|---|
 | `limits()` | `Limits { max_span, max_rows, native_chunk, concurrency, per_minute }`, which the planner (07) reads |
-| `retention(cx)` | How long the tenant keeps the data a rule reads |
+| `retention(cx, sources)` | How long the tenant keeps the data of the rule's `sources` (the tables, indexes, data views or streams its queries read); a platform that keeps no data per source ignores them |
+| `retention_reads_sources()` | Whether `retention` answers differently for different `sources` (Splunk): the command then asks once per set of sources, else once per tenant |
 | `rows(cx, &RowsRequest)` | `Rows { observations, truncated, partial }` |
 | `bins(cx, &BinsRequest)` | `Bins { bins, truncated, partial }`, counts per `every`-sized bin |
 | `source_events(cx, &SourceRequest)` | `SourceEvents { events, partial }`, for data presence |
@@ -158,7 +159,7 @@ backtester returns rows.
 
 ### What the facade promises
 
-Nothing, until issue 18 reveals the feature. `Platform::backtester()`, `Platform::alert_store()` and the `backtest` modules of `opentide-compile`, `opentide-analysis` and `opentide-connectors` are `#[doc(hidden)]`. The `Platform` trait is re-exported by the facade and its `Backtester` types name `opentide-compile`'s, so `scripts/ci/changes.py` still lists `opentide-compile` in `FACADE_SOURCES` (the facade's semver check needs it while the types are reachable); remove it with the hiding if 18 does not need it.
+Nothing yet: the reveal (#3667) unhid the command, the MCP tool and the SDKs, not these extension points. `Platform::backtester()`, `Platform::alert_store()` and the `backtest` modules of `opentide-compile`, `opentide-analysis` and `opentide-connectors` are `#[doc(hidden)]`. The `Platform` trait is re-exported by the facade and its `Backtester` types name `opentide-compile`'s, so `scripts/ci/changes.py` still lists `opentide-compile` in `FACADE_SOURCES` (the facade's semver check needs it while the types are reachable).
 
 ### Read-only by construction
 
@@ -186,7 +187,9 @@ also checks every request a backtest sent at runtime.
 **The least privilege an Elastic backtest needs** (for 09 and 18 to collect): native: the Kibana read feature
 for Security (detection rules), `read` on the rule's indices, and `create_index`, `write` and `read` on
 `.preview.alerts-security.alerts-<space>`, which a read-only credential lacks (its `403`, or the preview log's
-security error, is `Authentication`, and the executor falls back to a replay). Replay: `read` and
+security error, is `ConnectorError::Forbidden`, and the executor falls back to the replay the planner attached to
+the native plan, `specs/backtest.md` 1.9; a rule with none, Kibana KQL and EQL sequences, is `unsupported`, and a
+`401` stays `Authentication`, `unreachable`). Replay: `read` and
 `view_index_metadata` on the rule's indices, nothing else.
 
 **`Limits.native_chunk` is a data window.** It keeps the scaffold's meaning: the longest window the planner
@@ -200,9 +203,24 @@ Kibana is `Inconclusive` (the tenant answered): the planner should shrink the ca
 Elastic preview returns no counts at all, so "cannot say" (`Inconclusive`) is the honest answer, and the executor
 (#3698) must end such a tenant as `incomplete`, never `within`.
 
-**Counting.** A preview's alerts are read from the preview index, at most 1,000 documents per call, so a noisy
-rule is `truncated`, a lower bound with the later days empty. A per-UTC-day `date_histogram` on `@timestamp`
-would count without a document cap; it is a follow-up (see the PR for #3650). A preview's `logs[].warnings`
+**Counting.** A preview's alerts are counted in the preview index by Elasticsearch, per UTC day, in one search with no
+documents (`size: 0`, #3703): a `date_histogram` on `@timestamp` (`calendar_interval: day`, `time_zone: UTC`) over
+`.preview.alerts-security.alerts-<space>`, filtered to `kibana.alert.rule.uuid = previewId` and the call's half-open span,
+with a `filter` sub-aggregation (`must_not exists kibana.alert.building_block_type`) that leaves building blocks out of a day's
+count. A count has no document cap, so a noisy rule (more than the 1,000 documents a search reads) is counted complete.
+`truncated` is only for a run at the rule's per-run cap and Kibana's maximum-alert warning. The cap check needs the busiest run's
+alerts, building blocks included (Kibana's `max_signals` counts them): a `terms` aggregation of **one bucket** on
+`kibana.alert.rule.execution.uuid` gives it without a document or a bucket per run. `shard_size` is 1,000: each shard reports its
+1,000 busiest runs, so the busiest run's count is **exact on one shard, and on several while a call has fewer alert-raising runs
+than that** (a call's runs are sized from how long the first took, so a fast rule can hold more than a few hundred; beyond 1,000
+alert-raising runs on a multi-shard index the count can undercount, boundedly). An alert with no execution id falls in one
+`(none)` bucket: that can only say `truncated` when no run is at the cap (a lower bound said, never a cap hidden), and Kibana
+writes the id on every preview alert, so it only arises on a malformed answer. A search that timed out or lost a shard or a
+remote cluster counted part of the alerts: it is `Inconclusive` (`request_partial`, as the replay reads it), never a complete count.
+No `_id` deduplication is needed: the preview is one write alias, an `_id` is unique within a backing index, and Kibana's own
+bulk-create conflict drops a repeated one; a per-run duplicate under a **different** `_id` (an ES|QL query that does not keep
+`_id`) still counts, as the spec says ("Elastic dedupes by document"). `NativeAlerts.counted` carries the days (`DayCount { day, alerts }`) beside `alerts`, and `exec::native` adds
+each to the window's day: a day with 0 is a quiet day, a day outside the window is not read. A preview's `logs[].warnings`
 other than the maximum-alert warning make the count unknown, so `native()` returns `Inconclusive` rather than a
 complete 0; `NativeAlerts` has no `partial` flag.
 
@@ -350,7 +368,7 @@ planner's count query; `source_events` sends it as given). The count is read fro
 `done`, or any `meta.warnings`, is `partial`; `timeout` is also `truncated`. A cut chunk (`408`, `502`, `503`,
 `504`, no answer in 90 s) is never sent again and is `truncated`; with no chunk answered it is `Inconclusive`.
 Only a `429` is sent again, on the pacer, after its `Retry-After` or `X-RateLimit-Reset`. A condition on `sum`,
-`max` or `count_distinct` is the extractor's (04c), not this file's. **Unverified until issue 18 records them:**
+`max` or `count_distinct` is the extractor's (04c), not this file's. **Unverified until a tenant records them:**
 the aggregate's `to` is taken as inclusive (a request asks `end` less a millisecond), buckets are anchored at
 `from`, a facet's limit is 1,000 (100 with several), and Logs Aggregate allows a few hundred requests an hour
 (the pace is 250). The capability stays `no`.
@@ -363,8 +381,7 @@ job result into a signal, which notifies). **The promise: a job we create is alw
 - **The opt-in fails closed.** `native()` refuses, sending nothing, unless the backtester was told about the tenant by
   the new trait hook `Backtester::configure(&Tenant, &tenant::Backtest)`, which allows the tenant's full label only when
   `Backtest::native(NativeWrite::Job)` is `Allowed` (`native_jobs = true` and the setup credential) and **withdraws** it
-  otherwise. The list is the instance's own. The command (#3667) calls `configure` right after `backtest_connection`
-  (`TODO(#3667)` on the hook).
+  otherwise. The list is the instance's own. The command and the SDK call `configure` right after `backtest_connection`.
 - **A job outlives its request.** The executor drops a request on cancel or deadline, so a job's lifecycle (create,
   poll, signals, cleanup) is a task of its own that owns its cleanup; the request only awaits it. A cancel, or the
   request dropped, fires the task's token and the task cancels and deletes. `Backtester::settle` (a new trait hook,
@@ -382,14 +399,17 @@ job result into a signal, which notifies). **The promise: a job we create is alw
   and `execute` adds the note `job_may_remain` to the measurement (without the name). A `settle` whose bound runs out
   puts each unfinished job on that list too. The note survives an error: a run that fails and leaves a job returns
   `ExecError::JobMayRemain` (its `reason` and `cause()` are the failure's), which the command's `unreachable` result
-  turns into the note; a cancelled run is not wrapped (nothing is reported for the tenant). The log line is at ERROR
+  turns into the note; a cancelled run is wrapped too (its `cause()` is `Cancelled`, which reports nothing for the tenant, and its error names the job for an SDK caller). The log line is at ERROR
   so that `--quiet` prints it, and the job's task carries the caller's `tracing` dispatcher, since the CLI sets its
   log layer for the calling thread only.
-- **Ctrl-C** (`TODO(#3667)`, on `Backtester::settle`). `settle` is bounded (`SETTLE_WAIT`, 160 s), longer than the
-  CLI's 5 s interrupt grace. The backtest command must keep the process alive on the first Ctrl-C while `settle`
-  runs (saying that Datadog jobs are being cleaned up and that a second Ctrl-C abandons them), not run `execute`
-  under a `select!` that drops it, and on a second Ctrl-C or when the grace runs out print every name of
-  `datadog_jobs::pending_jobs()` (jobs created and not confirmed deleted, and those that may remain) to stderr.
+- **Ctrl-C and an abort.** `settle` is bounded (`SETTLE_WAIT`, 160 s), longer than the CLI's 5 s interrupt grace. The
+  backtest command never drops `execute` on a press (`watched_to_settle`: the press cancels the token and the run
+  goes on to its end, where each executor runs `settle`). The first Ctrl-C says that Datadog jobs are being cleaned
+  up and that a second abandons them, and the process outlives the grace while a job is pending, up to `SETTLE_WAIT`;
+  a second Ctrl-C or the end of that wait prints every name of `datadog_jobs::pending_jobs()` (jobs created and not
+  confirmed deleted, and those that may remain) to stderr with `error: interrupted`. The SDKs' abort is one
+  backtest's `BacktestCancel` (`Connection::backtest_until`): it cancels a child of the connection's token and the
+  call settles after the cleanup, with `interrupted`, or `Error::Backtest` naming a job it could not delete.
 - **Cleanup is outside every pace.** The job's own requests (create, poll, signals) take a pace of their own, apart from
   Logs Aggregate's; cancel and delete take none (a `429` is still waited out) and count `CLEANUP_WAIT` from the first
   send. A delete that fails is reported in place of the count (`Inconclusive`, naming the job, and saying when nothing
@@ -453,7 +473,7 @@ for the implementation.
    nothing, against 6.2's "never a pass". Kept for bootstrap; issue 13 states it in the CI docs.
 8. **Calibration finds a rule's real alerts** "by the vendor ids in `.opentide/states/deployment/`", but only 8
    of the 14 platforms keep a state file (`ExternalId` in `platforms.rs`). Sentinel, Defender, Splunk, Elastic
-   and Carbon Black address the remote rule by its UUID or a name derived from it. Issue 12 selects "deployed
+   and Carbon Black address the remote rule by its UUID or a name derived from it. Elastic's store (`.alerts-security.alerts-<space>`, by `kibana.alert.rule.rule_id`) is the first `AlertStore` implementation (#3874); the others have none. Issue 12 selects "deployed
    unchanged" from git history and takes the id from state or the UUID.
 9. **The conformance fixtures.** The specifications repository's `fixtures/backtest/` holds the **budget-file**
    set (valid, invalid, warning, resolution, status; with `catalogue.toml` and the reference
@@ -623,9 +643,27 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
   warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is
   sent after it. Of several failures the one of the earliest request in the plan is reported.
-- **`quota_exhausted`** is the backstop: an `Inconclusive` 429 that outlasted the retries halts the sends and keeps
-  what finished. The spec also requires an implementation to meter Defender's query time per tenant *before*
-  Defender blocks the tenant's hunting; that proactive meter is not here (#3708).
+- **`quota_exhausted`** has two sources. The backstop: an `Inconclusive` 429 that outlasted the retries halts the
+  sends and keeps what finished. And the Defender meter (`microsoft_defender::Meter`, #3708, which the spec's
+  "Safety and cost" requires), proactive: a process-wide account, per tenant, of the query time spent (the response's
+  `Stats.ExecutionTime`, else the time the request took), checked before each Defender request, so a run stops
+  before Defender blocks the tenant's own hunting. **The vendor's limits** (the advanced hunting API's quotas, per
+  tenant): 10 minutes of running time every hour and 4 hours a day
+  ([Microsoft Defender XDR advanced hunting API](https://learn.microsoft.com/en-us/defender-xdr/api-advanced-hunting),
+  [API terms](https://learn.microsoft.com/en-us/legal/microsoft-365/api-terms)); the Defender for Endpoint page says
+  3 hours a day
+  ([run-advanced-query-api](https://learn.microsoft.com/en-us/defender-endpoint/api/run-advanced-query-api)), and the
+  lower is taken (`DAILY_QUERY_TIME`, 3 h; `HOURLY_QUERY_TIME`, 10 min). Graph's `runHuntingQuery` names the quota
+  (call count and execution time, a 429 when it is reached) but gives no figure, so these are taken to hold for it
+  (still **unverified** for Graph, RFC 0023 question 13). The backtest takes half of each (`HEADROOM`, a constant, not
+  a setting: the spec adds none): `HOURLY_QUERY_BUDGET` 5 min an hour and `QUERY_TIME_BUDGET` 90 min a day. Both
+  windows roll (`HOURLY_WINDOW`, `METER_WINDOW`); "rolling" is our reading of Microsoft's "every hour" and "a day",
+  not a vendor statement (the vendor does not say how it counts). A request is not sent while either budget is spent
+  (`Inconclusive` 429, which the executor reports `quota_exhausted`); other tenants have their own account. **Neither
+  limit is a guarantee**: a query's cost is known only after it ran, so the queries in flight when a budget is
+  crossed (up to the slots' worth, `CONCURRENCY`) finish and overspend it, and the tenant's own hunting is not in the
+  account at all. The 429 Defender itself answers is what covers that case: the backstop above stays, and a run that
+  meets it is `quota_exhausted` too.
 - **Folded replay.** The queries with `run: None` are the folded ones, those with `run: Some` beside them in a
   folded plan are the self-check's. The self-check compares, for three runs, the simulator on the run's own rows
   with the simulator on the folded rows inside the run's span. It is skipped when a folded query was lost, or the
@@ -645,9 +683,7 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
   bounded by the rule of three. `daily_mean` and `daily_peak` are checked on the upper bounds. `would_deactivate` of a
   sampled phase also holds when a verified one-day guardrail is under the peak's upper bound. `schedule.runs` is the
   population, not the sample.
-- **The effective window** starts at the first run whose whole read span is in the data (`now` less the
-  shorter of the block's and the tenant's retention): for a sampled phase, the first run of the population, which is
-  `data_from + lookback + delay`.
+- **The effective window** comes from the plan, in every arm (`Plan.effective`, and `Plan.retention`, the retention the plan was made with). The planner starts it at the **first run whose whole read span is in the data** (that run's time, `now` less the shorter of the block's and the tenant's retention, plus the lead, taken to the next run), so its first day is partial and `daily_mean` is over the days of `daily`; a native or streaming plan, which has no runs, starts it at where the data begins plus the lead. A plan made with the retention is executed over its own window and its own runs, never clipped again by the executor's later clock; a plan made without (the SDK's `execute`, which asks the tenant itself) is clipped by the executor from the same rule. A cached measurement carries its window, so `CACHE_SCHEMA` is 2.
 - **The cache key** is `CacheKey::of` over: the plan (every request, the kind, phases, fallback, notes), the
   schedule and retention, the row cap, a schema number and the build's version, the platform and tenant, the alert
   model and the window. A result cut short (`timed_out`, `quota_exhausted`, `partial`, `aborted`) is not cached;
@@ -754,7 +790,7 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
 
 | Field | Holds | Used by |
 |---|---|---|
-| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps, cron zone and unset `trigger.type`; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
+| `unverified: Vec<String>` | One sentence for each behaviour the model leaves off or takes as stated until a probe or calibration settles it (the spec's **(unverified)**), which `--plan` prints | Sentinel's 5 m delay and 150/30 cap; Defender's 150 cap and entity dedup (modelled off, RFC question 13); Splunk's snaps and cron zone; Elastic's timestamp override, threshold repeat and `doNotSuppress` |
 | `not_counted: Option<String>` | Why the rule's alerts are reported beside the budget, not counted | Elastic `building_block` |
 | `append_search: Option<String>` | SPL the planner appends to the replayed search | Splunk `trigger.condition = custom` |
 
@@ -773,6 +809,8 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
   interval (the minute deploy draws is the run's anchor, which `--phases` varies); a cron is a `Cron` schedule in
   UTC. A time modifier with no fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
   `rises by` are `Unsupported::Kind`.
+  A `Real Time` search (or an `rt` earliest time) has no runs, so its unit is per event whatever `trigger.type` says: the simulator walks a streaming rule only per event, and a per-run or per-result unit counted no alert at all. `trigger.throttling` is applied to it; a trigger condition is not (it counts results in a rolling window), and `unverified` says so.
+  An unset `trigger.type` is one notable per run that returns a result, like `once` (specs/backtest.md 1.10): a deploy sets no `alert.digest_mode`, so Splunk's default of 1 applies; the plan no longer lists it as unverified. Any other type is one per result.
 - **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
   `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
   without `METADATA _id`. `machine_learning` is `Unsupported` (04c's `extract/unsupported.rs` says so before this
@@ -952,10 +990,18 @@ exactly those stages. A text that does not parse, or has a command that writes (
 - **Never a smaller count with no flag.** A finalized job (`isFinalized`, after `max_time`), a gateway `504`, the request's
   timeout and 500,000 rows are `truncated`; a `WARN`, `ERROR` or `FATAL` message (by its type, never its text) is
   `partial`; a failed or cancelled job is an error; fewer rows than the job's `resultCount`, or more than 500,000, are `truncated` (exactly 500,000 is complete). A `401` or `403` is a refused credential (`unreachable`). A cut creation of a job is never sent again. A row with no `_time` is read at a literal, the last second of the span, never `now()`.
-- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The trait takes no source,
-  so `retention()` answers the **conservative minimum**: the shortest `frozenTimePeriodInSecs` over the enabled indexes, which
-  can report `clipped` too early and never counts a day without data as quiet. Splunk retention stays the conservative minimum
-  until [#3709](https://github.com/opentidehq/opentide/issues/3709) (`retention(cx, sources)` for every platform).
+- **Retention.** Per index, `| rest /services/data/indexes` (`SplunkBacktest::retention_by_index`). The role needs `rest_properties_get` and `dispatch_rest_to_indexers`: without the second, Splunk restricts `rest` to the local instance and adds a `WARN`, which reads as `partial`, so the retention is unknown for the run and nothing is clipped ([the role](../usage/concepts/alert-budgets.md#splunks-read-only-role)).
+  `retention(cx, sources)` answers `SplunkBacktest::retention_for(sources)` ([#3709](https://github.com/opentidehq/opentide/issues/3709)).
+  It narrows only when it knows every index the rule reads, and then answers the shortest `frozenTimePeriodInSecs`
+  over exactly those, so a rule that reads only a long-retention index is not `clipped` by a short one. Only `index=`
+  values narrow it (`SourceFilter.retention`; a `sourcetype` or `source` is no index). An exact name matches a listed,
+  enabled index, whatever its case (an internal one too); a pattern (`win*`) matches the enabled non-internal indexes
+  it fits. Everything else answers the shortest over every enabled non-internal index, as before, which never counts
+  a day without data as quiet: a rule with no `index=` or only a sourcetype, a pattern that matches nothing, an index
+  that is disabled, unlisted or has no stated period, or any one of those among several. The executor and the command
+  feed it the indexes of the plan's source counts (`exec::retention_sources`; empty when any query of the plan
+  names none). `retention_reads_sources()` is `true`, so the command asks once per set of sources, sorted (every
+  other platform ignores `sources`, and it asks once per tenant).
 - **Pace.** Two jobs at a time (below the smallest role quota, `srchJobsQuota` 3) and 120 requests a minute, each resend
   through the pacer; Splunk states no rate.
 - **Unverified**, until a recorded answer exists (the fixtures are synthetic, the capability stays `no`): the v1 endpoints on
@@ -966,8 +1012,8 @@ exactly those stages. A text that does not parse, or has a command that writes (
 ## 11f. The Graylog backtester
 
 Issue [#3654](https://github.com/opentidehq/opentide/issues/3654) fills `crates/opentide-connectors/src/backtest/graylog.rs`;
-its stand-in tests are `tests/backtest_graylog.rs`, its fixtures `tests/fixtures/backtest/graylog/` (all `synthetic`, so
-the capability stays `no` until issue 18).
+its stand-in tests are `tests/backtest_graylog.rs`, its fixtures `tests/fixtures/backtest/graylog/` (all `synthetic`; the
+flip to `Available` rests on them, and tenant calibration is the maintainer's, after release).
 
 - **Rows** are `POST /api/search/messages`, sorted by `gl2_message_id` (a total order, so `from` offsets never skip or repeat messages of one millisecond; rows are put in time order after), `Caps::page` (1,000) at a time with `from`/`size`, until an empty page (a short page is not proof of the last: the answer has no total). A message missing a `group_by` field is dropped, as Graylog's own aggregation does. OpenSearch
   answers at most `result_window` (10,000) rows of one query, so a window whose pages fill it is split at its middle and

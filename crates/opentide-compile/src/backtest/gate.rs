@@ -74,7 +74,12 @@ pub struct Graded {
 ///   base: it grandfathers nothing and `max_increase` is not checked against
 ///   it;
 /// - a lower-bound `base` grandfathers nothing, but it still feeds
-///   `max_increase`: its mean is a floor, so the rise is an upper estimate.
+///   `max_increase`: its mean is a floor, so the rise is an upper estimate;
+/// - a `base` that is a cut read under a `<`, `<=`, `==` or `!=` trigger
+///   ([`Measurement::is_no_bound`]) is no base at all, for either;
+/// - a `measurement` that is such a cut read is `incomplete`, whatever its
+///   count: it is never `would_deactivate`, `over`, `excepted` or
+///   `grandfathered`.
 ///
 /// What the caller must know about `exception`: `context.exception` means "an
 /// exception applies" only together with `budget.without_exception`; the gate
@@ -87,7 +92,8 @@ pub fn grade(
     base: Option<&Measurement>,
     context: &GateContext,
 ) -> Graded {
-    let base = base.filter(|base| has_figures(base));
+    // A base that is a cut read of a `<`, `<=`, `==` or `!=` rule is no base.
+    let base = base.filter(|base| has_figures(base) && !base.is_no_bound());
     let graded = |status: Status, level: Level, breaches: Vec<Breach>| Graded {
         status,
         level,
@@ -111,12 +117,19 @@ pub fn grade(
         return graded(Status::Unsupported, Level::Info, Vec::new());
     }
     let estimated = is_estimated(measurement);
-    let over = breaches(measurement, budget, base);
-    if measurement.would_deactivate {
+    // A cut read under such a trigger is no bound: it is checked against no
+    // limit, so it is neither over, nor excepted, nor grandfathered.
+    let over = if measurement.is_no_bound() {
+        Vec::new()
+    } else {
+        breaches(measurement, budget, base)
+    };
+    // A guardrail crossed on a count that is no bound is no evidence either.
+    if measurement.would_deactivate && !measurement.is_no_bound() {
         let level = level_if_over(budget, estimated).max(Level::Warning);
         return graded(Status::WouldDeactivate, level, over);
     }
-    if is_excepted(measurement, budget, base, context, &over) {
+    if !measurement.is_no_bound() && is_excepted(measurement, budget, base, context, &over) {
         let without = budget
             .without_exception
             .as_deref()
@@ -285,7 +298,7 @@ fn is_excepted(
 /// `incomplete`: a lower bound (the caller has ruled out over budget), or an
 /// effective window under 3 days.
 fn is_incomplete(measurement: &Measurement) -> bool {
-    measurement.is_lower_bound() || measurement.window.whole_days() < MIN_DAYS
+    measurement.is_cut() || measurement.window.whole_days() < MIN_DAYS
 }
 
 /// `no_data`: the source was counted and had no events.
@@ -740,6 +753,158 @@ mod tests {
         );
     }
 
+    // --- a cut read under `<`, `<=`, `==`, `!=` ----------------------------------------
+
+    /// `measurement` as a cut read of a rule whose trigger a cut can meet too.
+    fn cut_no_bound(mut measurement: Measurement, reason: LowerBound) -> Measurement {
+        measurement.lower_bound = vec![reason];
+        measurement.non_monotone = true;
+        measurement
+    }
+
+    #[test]
+    fn a_cut_read_over_budget_of_a_non_monotone_rule_is_incomplete_at_unmeasured() {
+        for reason in [
+            LowerBound::Truncated,
+            LowerBound::Aborted,
+            LowerBound::Partial,
+            LowerBound::TimedOut,
+            LowerBound::QuotaExhausted,
+        ] {
+            let measurement = cut_no_bound(busy(), reason);
+            let graded = grade(&measurement, &strict(), None, &context());
+            assert_eq!(
+                (graded.status, graded.level),
+                (Status::Incomplete, strict().unmeasured),
+                "{reason:?}"
+            );
+            assert!(graded.breaches.is_empty(), "{reason:?}: nothing is checked");
+        }
+    }
+
+    #[test]
+    fn a_guardrail_crossed_on_a_cut_read_that_is_no_bound_is_no_evidence() {
+        let mut cut = cut_no_bound(quiet(), LowerBound::Truncated);
+        cut.would_deactivate = true;
+        assert_eq!(
+            grade_one(&cut, &strict()),
+            (Status::Incomplete, strict().unmeasured),
+            "under `==`: incomplete"
+        );
+        let mut bound = quiet();
+        bound.lower_bound = vec![LowerBound::Truncated];
+        bound.would_deactivate = true;
+        assert_eq!(
+            grade_one(&bound, &strict()),
+            (Status::WouldDeactivate, Level::Error),
+            "under `>`: a lower bound that crossed a guardrail still would"
+        );
+        let mut exact = quiet();
+        exact.non_monotone = true;
+        exact.would_deactivate = true;
+        assert_eq!(
+            grade_one(&exact, &strict()),
+            (Status::WouldDeactivate, Level::Error),
+            "an exact read under `==` that crossed one still would"
+        );
+    }
+
+    #[test]
+    fn a_cut_read_within_budget_of_a_non_monotone_rule_is_incomplete_too() {
+        let measurement = cut_no_bound(quiet(), LowerBound::Truncated);
+        assert_eq!(
+            grade_one(&measurement, &strict()),
+            (Status::Incomplete, strict().unmeasured)
+        );
+    }
+
+    #[test]
+    fn a_read_that_was_not_cut_is_graded_as_before_whatever_the_trigger() {
+        let mut over = busy();
+        over.non_monotone = true;
+        assert_eq!(
+            grade_one(&over, &strict()),
+            (Status::Over, Level::Error),
+            "exact and over"
+        );
+        let mut within = quiet();
+        within.non_monotone = true;
+        assert_eq!(grade_one(&within, &strict()), (Status::Within, Level::Off));
+    }
+
+    #[test]
+    fn a_cut_read_of_a_monotone_rule_stays_a_lower_bound() {
+        let mut over = busy();
+        over.lower_bound = vec![LowerBound::Truncated];
+        assert_eq!(grade_one(&over, &strict()), (Status::Over, Level::Error));
+        let mut within = quiet();
+        within.lower_bound = vec![LowerBound::Truncated];
+        assert_eq!(
+            grade_one(&within, &strict()),
+            (Status::Incomplete, strict().unmeasured)
+        );
+    }
+
+    #[test]
+    fn a_cut_read_of_a_non_monotone_rule_is_not_grandfathered() {
+        let base = replayed(&[12; 14]);
+        let head = cut_no_bound(busy(), LowerBound::Truncated);
+        assert_eq!(
+            graded(&head, &strict(), Some(&base), &context()),
+            (Status::Incomplete, strict().unmeasured)
+        );
+    }
+
+    #[test]
+    fn a_cut_base_of_a_non_monotone_rule_grandfathers_nothing() {
+        let head = replayed(&[12; 14]);
+        let base = cut_no_bound(replayed(&[12; 14]), LowerBound::Truncated);
+        assert_eq!(
+            graded(&head, &strict(), Some(&base), &context()),
+            (Status::Over, Level::Error)
+        );
+    }
+
+    #[test]
+    fn a_cut_base_of_a_non_monotone_rule_is_no_base_for_max_increase() {
+        let head = replayed(&[6; 14]);
+        let exact = replayed(&[2; 14]);
+        assert_eq!(
+            graded(&head, &increase_budget(), Some(&exact), &context()),
+            (Status::Over, Level::Error),
+            "an exact base: a rise of 4 is over"
+        );
+        let cut = cut_no_bound(replayed(&[2; 14]), LowerBound::Truncated);
+        assert_eq!(
+            graded(&head, &increase_budget(), Some(&cut), &context()),
+            (Status::Within, Level::Off),
+            "a cut base under such a trigger is no base"
+        );
+        let mut bound = replayed(&[2; 14]);
+        bound.lower_bound = vec![LowerBound::Truncated];
+        assert_eq!(
+            graded(&head, &increase_budget(), Some(&bound), &context()),
+            (Status::Over, Level::Error),
+            "a lower bound still feeds max_increase"
+        );
+    }
+
+    #[test]
+    fn a_cut_read_of_a_non_monotone_rule_does_not_fill_an_exceptions_headroom() {
+        let (budget, context) = excepting();
+        let exact = busy();
+        assert_eq!(
+            graded(&exact, &budget, None, &context),
+            (Status::Excepted, Level::Info),
+            "an exact read of the same count is excepted"
+        );
+        let cut = cut_no_bound(busy(), LowerBound::Truncated);
+        assert_eq!(
+            graded(&cut, &budget, None, &context),
+            (Status::Incomplete, budget.unmeasured)
+        );
+    }
+
     // --- levels ------------------------------------------------------------------------
 
     #[test]
@@ -875,7 +1040,11 @@ mod tests {
 
     #[test]
     fn a_skip_carries_its_reason_and_nothing_else_does() {
-        for reason in [SkipReason::Unchanged, SkipReason::Retired] {
+        for reason in [
+            SkipReason::Unchanged,
+            SkipReason::Retired,
+            SkipReason::NotCounted,
+        ] {
             let ctx = GateContext {
                 skip: Some(reason),
                 ..context()

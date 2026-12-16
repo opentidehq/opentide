@@ -221,6 +221,11 @@ pub struct Plan {
     /// How far back from now `required` starts: what `--plan` reports against
     /// the platform's retention.
     pub retention_needed: Duration,
+    /// The retention the plan was made with, when it knew one: `effective` then
+    /// starts where the data does, and its runs are those of it, so a caller
+    /// that executes it takes the window from the plan and never clips it again
+    /// by its own clock.
+    pub retention: Option<Duration>,
     /// The chunks a folded, estimated or native plan cuts its span into; they
     /// tile it exactly unless [`Plan::sample`] took some.
     pub chunks: Vec<TimeWindow>,
@@ -354,6 +359,10 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
     let mut notes = Vec::new();
     let mut warnings = Vec::new();
 
+    let native = input.native_allowed
+        && input.limits.native_chunk.is_some()
+        && !matches!(input.compiled, Json::Null);
+
     // Retention and the effective window.
     let needed_from = back(input.window.from, lead);
     let retention_needed = since(input.now, needed_from);
@@ -378,6 +387,16 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
             effective = input.window.effective(first_run);
             if effective.from > input.window.from {
                 notes.push(Note::Clipped);
+                // The window of runs starts at the first run that has its whole
+                // read span (`specs/backtest.md`, The window): that run's time,
+                // not the instant the data begins plus the lead. A native or a
+                // streaming plan has no runs to start at.
+                if !native && !schedule.is_streaming() {
+                    effective = match (env.runs)(&effective, Duration::ZERO)?.next() {
+                        Some(run) => input.window.effective(run.t),
+                        None => input.window.effective(input.window.to),
+                    };
+                }
             }
         }
     }
@@ -398,9 +417,6 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
         input.phases
     };
 
-    let native = input.native_allowed
-        && input.limits.native_chunk.is_some()
-        && !matches!(input.compiled, Json::Null);
     if !native && !input.native_allowed && input.limits.native_chunk.is_some() {
         warnings.push(Warning::NativeNotAllowed);
     }
@@ -496,10 +512,20 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
             .iter()
             .any(|warning| matches!(warning, Warning::CostBoundTooLow | Warning::SpanTooFine));
 
-    let fallback = if kind == PlanKind::Folded {
-        Some(Box::new(build(input, env, true)?))
-    } else {
-        None
+    let fallback = match kind {
+        PlanKind::Folded => Some(Box::new(build(input, env, true)?)),
+        // The tenant may refuse the platform's own replay for what the
+        // credential may do (Elastic's preview, `403`): the rule is then measured
+        // by the plan it would have had without it. A rule that plan cannot
+        // model has no fallback, and the refusal stands.
+        PlanKind::Native => {
+            let replay = PlanInput {
+                native_allowed: false,
+                ..input.clone()
+            };
+            build(&replay, env, false).ok().map(Box::new)
+        }
+        _ => None,
     };
 
     Ok(Plan {
@@ -511,6 +537,7 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
         effective,
         required,
         retention_needed,
+        retention,
         chunks: parts.chunks,
         sample: parts.sample,
         self_check: parts.self_check,
@@ -1886,7 +1913,9 @@ mod tests {
             }]
         );
         assert_eq!(plan.notes, [Note::Clipped]);
-        assert_eq!(plan.effective.from, ts("2026-11-20T00:00:01Z"));
+        // The first hourly run whose read span is held: its time, not the instant
+        // the data begins (00:00:01) plus the lead.
+        assert_eq!(plan.effective.from, ts("2026-11-20T01:00:00Z"));
         assert_eq!(plan.effective.to, case.window.to);
         // Clipped is not a lower bound: the fidelity is as before.
         assert_eq!(plan.fidelity, Fidelity::Replayed);
@@ -1917,7 +1946,8 @@ mod tests {
 
         case.retention = Some(Duration::from_hours(3 * 24 + 2) - Duration::from_secs(1));
         let plan = case.plan();
-        assert_eq!(plan.effective.from, ts("2026-12-01T00:00:01Z"));
+        // The first run is at 01:00:00: 2 days and 23 hours, so 2 whole days.
+        assert_eq!(plan.effective.from, ts("2026-12-01T01:00:00Z"));
         assert_eq!(plan.effective.whole_days(), 2);
         assert!(plan.incomplete);
     }
@@ -1962,12 +1992,14 @@ mod tests {
         assert_eq!(plan.notes, [Note::RetentionLimit]);
         assert_eq!(plan.effective, case.window);
         assert_eq!(plan.runs, 14);
-        // One day more than a run reads: the window really is clipped, to the
-        // last day.
+        // One day more than a run reads: the window really is clipped. The one
+        // daily run after the data begins (12-03T01:00) is at the window's end,
+        // outside it: no run has its whole span, so the window is empty, from
+        // the end.
         case.retention = Some(31 * DAY);
         let plan = case.plan();
         assert_eq!(plan.notes, [Note::Clipped]);
-        assert_eq!(plan.effective.from, ts("2026-12-03T01:00:00Z"));
+        assert_eq!(plan.effective.from, ts("2026-12-04T00:00:00Z"));
         assert_eq!(plan.effective.to, case.window.to);
         assert_eq!(plan.runs, 0);
         assert!(plan.incomplete);
@@ -2510,13 +2542,19 @@ mod tests {
     }
 
     #[test]
-    fn only_a_folded_plan_has_a_fallback() {
+    fn only_a_folded_or_a_native_plan_has_a_fallback() {
         assert_eq!(per_run_case(HOUR).plan().fallback, None);
         assert_eq!(
             Case::new(streaming(), QueryShape::RowWise).plan().fallback,
             None
         );
-        assert_eq!(native_case().plan().fallback, None);
+        // A native plan's is the replay the rule would have had without the
+        // platform's own engine, for a tenant that refuses it for privilege.
+        let native = native_case().plan();
+        let replay = native.fallback.as_ref().expect("a native plan's replay");
+        assert_ne!(replay.kind, PlanKind::Native);
+        assert_ne!(replay.fidelity, Fidelity::Native);
+        assert_eq!(replay.effective, native.effective);
         let mut case = folded_case();
         case.cap = 14;
         assert_eq!(case.plan().fallback, None);

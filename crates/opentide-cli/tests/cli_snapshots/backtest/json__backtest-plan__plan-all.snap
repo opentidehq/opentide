@@ -35,10 +35,13 @@ exit: 0
       },
       "schedule": {
         "clock": "event",
+        "cron": null,
         "delay": "5m",
         "every": "1h",
         "lookback": "2h",
-        "streaming": false
+        "rrule": null,
+        "streaming": false,
+        "zone": null
       },
       "source": "the query reads SecurityEvent",
       "status": "DEVELOPMENT",
@@ -88,10 +91,13 @@ exit: 0
       },
       "schedule": {
         "clock": "event",
+        "cron": "*/15 * * * *",
         "delay": "0m",
         "every": null,
         "lookback": "1h",
-        "streaming": false
+        "rrule": null,
+        "streaming": false,
+        "zone": "UTC"
       },
       "source": null,
       "status": "PRODUCTION",

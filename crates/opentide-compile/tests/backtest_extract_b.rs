@@ -70,6 +70,7 @@ fn schedule(schedule: &Schedule) -> Value {
             clock,
             active,
             mask,
+            ..
         } => json!({
             "kind": "interval",
             "every_seconds": secs(*every),

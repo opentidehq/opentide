@@ -146,14 +146,18 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                 queries += 1;
                 RowWise
             }
+            // A control command parses only alone, and the text that holds one has no query; the
+            // arm stays so that a grammar that lets one stand beside a query cannot make it
+            // row-wise.
             K::CONTROL_COMMAND => Unknown,
             K::LET_STATEMENT => let_shape(&node),
             K::TABULAR_SOURCE if is_scalar_reference(&node, &scalars) => RowWise,
             K::TABULAR_SOURCE => source_shape(&node, &bound),
             K::TABULAR_EXPRESSION => {
                 // A query's own expression is read through its source and operators; any other
-                // is a query inside an expression (`x in (T | project x)`, `(T | where y)`),
-                // but for the name of a constant `let` (`x in (list)`).
+                // is a query inside an expression (`x in (T | project x)`, `(T | where y)`,
+                // the body of a `toscalar` or a `materialize`), but for the name of a constant
+                // `let` (`x in (list)`).
                 if node
                     .parent()
                     .is_some_and(|p| matches!(p.kind(), K::QUERY | K::LET_STATEMENT))
@@ -166,6 +170,10 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                     Aggregating
                 }
             }
+            // A subquery (of `mv-apply`, `fork`, `facet`, `partition`, ...) and the body of a
+            // `toscalar` or a `materialize` run a query of their own: not row-wise. Each is read
+            // through its operator or the arm above today; the arm stays so that a grammar that
+            // lets one stand somewhere new cannot fall through to `_ => RowWise`.
             K::SUBQUERY | K::TOSCALAR_EXPR | K::MATERIALIZE_EXPRESSION => Aggregating,
             K::FUNCTION_CALL => call_shape(&node, &bound),
             kind if is_operator(&node, kind) => operator_shape(&node),
@@ -906,6 +914,22 @@ mod tests {
     }
 
     #[test]
+    fn a_toscalar_a_materialize_and_a_subquery_are_aggregating_whatever_they_hold() {
+        assert_eq!(shape("T | where a == toscalar(5)"), Aggregating);
+        assert_eq!(shape("T | where a == toscalar(U)"), Aggregating);
+        assert_eq!(shape("T | where a == toscalar(U | project a)"), Aggregating);
+        assert_eq!(shape("materialize(T)"), Aggregating);
+        assert_eq!(
+            shape("materialize(T | project a) | where a == 1"),
+            Aggregating
+        );
+        assert_eq!(shape("T | mv-apply x = a on (project x)"), Aggregating);
+        assert_eq!(shape("T | fork (project a) (project b)"), Aggregating);
+        assert_eq!(shape("T | facet by a with (project b)"), Aggregating);
+        assert_eq!(shape("T | partition by a (project b)"), Aggregating);
+    }
+
+    #[test]
     fn a_function_as_the_source_is_aggregating() {
         assert_eq!(shape("f() | where a == 1"), Aggregating);
         assert_eq!(shape("table(\"T\") | where a == 1"), Aggregating);
@@ -979,6 +1003,14 @@ mod tests {
     }
 
     #[test]
+    fn a_let_that_binds_a_query_is_not_told_even_when_nothing_reads_it() {
+        // The `let` is what is not row-wise, not only a use of its name as a source.
+        assert_eq!(shape("let t = T | where a == 1; U | project a"), Unknown);
+        assert_eq!(shape("let t = T; U | project a"), Unknown);
+        assert_eq!(shape("let t = T | where a == 1 | project a; U"), Unknown);
+    }
+
+    #[test]
     fn a_let_that_binds_a_parenthesised_query_is_aggregating() {
         assert_eq!(
             shape("let t = (T | where a == 1); t | project a"),
@@ -1030,6 +1062,16 @@ mod tests {
     #[test]
     fn an_aggregating_operator_outweighs_one_not_told() {
         assert_eq!(shape("T | frobnicate a | summarize count()"), Aggregating);
+    }
+
+    #[test]
+    fn a_control_command_beside_a_query_does_not_parse() {
+        // A control command parses only alone, so it is never a part of a query's tree and the
+        // text that holds one has no query: not told, by `tree`, not by a rule of its own.
+        for text in ["T | where a == 1 .show tables", "T;\n.show tables"] {
+            assert!(opentide_kql::inspect::syntax_tree(text).is_none(), "{text}");
+            assert_eq!(shape(text), Unknown, "{text}");
+        }
     }
 
     #[test]
@@ -1176,6 +1218,16 @@ mod tests {
         // The parentheses are a query of their own where the list is not of a let's constant.
         assert_eq!(shape("let l = 5; T | where a in (l | take 1)"), Aggregating);
         assert_eq!(shape("let l = 5; (l) | where a == 1"), Aggregating);
+        // A query of the let's name in the list, not the name alone: its own `where` has one
+        // operator more than a reference has, and the list is no excuse.
+        assert_eq!(
+            shape("let l = 5; T | where a in (l | where x == 1)"),
+            Aggregating
+        );
+        assert_eq!(
+            shape("let l = 5; T | where a in (l | project x)"),
+            Aggregating
+        );
         assert_eq!(shape("let l = 5; T | where a in (l)"), RowWise);
     }
 

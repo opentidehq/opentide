@@ -164,6 +164,10 @@ struct Scripted {
     delay: Duration,
     /// How many retention requests were asked.
     retention_calls: Arc<std::sync::atomic::AtomicUsize>,
+    /// The sources each retention request was asked for.
+    retention_asked: Arc<Mutex<Vec<Vec<String>>>>,
+    /// Whether the tenant keeps its data per source (`Splunk`'s indexes).
+    reads_sources: bool,
     /// The status the tenant answers every retention request with, when it
     /// does not answer.
     retention_status: Arc<Mutex<Option<u16>>>,
@@ -181,6 +185,8 @@ impl Scripted {
             refusing: Arc::default(),
             delay: Duration::ZERO,
             retention_calls: Arc::default(),
+            retention_asked: Arc::default(),
+            reads_sources: false,
             retention_status: Arc::default(),
             leftovers: Arc::default(),
             platform: "sentinel",
@@ -293,13 +299,19 @@ impl Backtester for Scripted {
         }
     }
 
+    fn retention_reads_sources(&self) -> bool {
+        self.reads_sources
+    }
+
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
             self.retention_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.retention_asked.lock().unwrap().push(sources.to_vec());
             match *self.retention_status.lock().unwrap() {
                 Some(status) => Err(ConnectorError::inconclusive(
                     "sentinel",
@@ -853,6 +865,134 @@ fn a_schedule_the_backtest_has_no_model_for_is_unsupported_not_unreachable() {
     );
 }
 
+/// The result of the one rule on `platform`'s tenant, whose whole output a
+/// budget does not count (backtest 1.10): `skipped` with the reason
+/// `not_counted`, at `off`, no fidelity, exit 0, and the tenant is asked for
+/// nothing: neither a search nor the retention.
+fn assert_not_counted_unasked(
+    platform: (&'static str, &str, &str),
+    config: &str,
+    rule_text: &str,
+    env: &[(&str, &str)],
+) {
+    let (platform, tenant, file) = platform;
+    let ws = workspace(&[], "[budget]\nbreach = \"error\"\n");
+    write(
+        ws.path(),
+        &format!(".opentide/configurations/platforms/{file}.toml"),
+        config,
+    );
+    write(ws.path(), "objects/rules/a.yaml", rule_text);
+    let scripted = Scripted::new(&[]).on(platform);
+    let report = run_in(ws.path(), &scripted, &all(), env, false);
+    assert_eq!(
+        rows(&report),
+        vec![row(1, tenant, "skipped", "off")],
+        "{platform}: {:?}",
+        results(&report)
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{platform}");
+    let result = &results(&report)[0];
+    assert_eq!(text(result, "reason"), "not_counted", "{platform}");
+    assert_eq!(result.get("fidelity"), Some(&Json::Null), "{platform}");
+    assert_eq!(scripted.total(), 0, "{platform}");
+    assert_eq!(scripted.retention_calls(), 0, "{platform}");
+}
+
+const ELASTIC: &str = r#"[platform]
+enabled = true
+name = "Elastic"
+
+[[tenants]]
+name = "soc"
+strategies = ["RELEASE"]
+[tenants.setup]
+url = "https://kibana.invalid"
+api_key = "$ELASTIC_API_KEY"
+"#;
+
+const SECOPS: &str = r#"[platform]
+enabled = true
+name = "Google SecOps"
+
+[[tenants]]
+name = "eu"
+strategies = ["RELEASE"]
+[tenants.setup]
+project = "p"
+location = "eu"
+instance = "3f0ac524-5ae1-4bfd-b86d-53afc953e7e6"
+credentials = "$GOOGLE_SECOPS_CREDENTIALS"
+"#;
+
+const EXABEAM: &str = r#"[platform]
+enabled = true
+name = "Exabeam"
+
+[[tenants]]
+name = "eu"
+strategies = ["RELEASE"]
+[tenants.setup]
+region = "eu"
+client_id = "$EXABEAM_CLIENT_ID"
+client_secret = "$EXABEAM_CLIENT_SECRET"
+"#;
+
+/// A rule whose whole output is not counted is `skipped` (`not_counted`) on
+/// every platform that has such a rule, and nothing is sent for it (#3809).
+#[test]
+fn a_rule_whose_output_is_not_counted_is_skipped_and_sends_nothing() {
+    assert_not_counted_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    alert: false\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+    );
+    // Its condition is one the replay cannot judge: skipped all the same.
+    assert_not_counted_unasked(
+        ("graylog", "lab", "graylog"),
+        GRAYLOG,
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    alert: false\n    aggregation:\n      group_by: user\n      condition: avg(bytes) > 3\n",
+        ),
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+    );
+    assert_not_counted_unasked(
+        ("elastic", "soc", "elastic"),
+        ELASTIC,
+        &rule(
+            1,
+            "  elastic:\n    schema: platform::elastic::1.0\n    status: PRODUCTION\n    type: query\n    query: 'event.code:4625'\n    building_block: true\n",
+        ),
+        &[("ELASTIC_API_KEY", "elastic-secret-value")],
+    );
+    assert_not_counted_unasked(
+        ("google_secops", "eu", "google_secops"),
+        SECOPS,
+        &rule(
+            1,
+            "  google_secops:\n    schema: platform::google_secops::1.0\n    status: PRODUCTION\n    events: '$e.x = 1'\n    alerting: false\n",
+        ),
+        &[("GOOGLE_SECOPS_CREDENTIALS", "{}")],
+    );
+    assert_not_counted_unasked(
+        ("exabeam", "eu", "exabeam"),
+        EXABEAM,
+        &rule(
+            1,
+            "  exabeam:\n    schema: platform::exabeam::1.0\n    status: PRODUCTION\n    sequences:\n      - query: 'a'\n    outcome: none\n",
+        ),
+        &[
+            ("EXABEAM_CLIENT_ID", "id"),
+            ("EXABEAM_CLIENT_SECRET", "secret"),
+        ],
+    );
+}
+
 // ---- a change that stops a rule running on a tenant ---------------------
 
 /// A rule on Sentinel and Splunk, both in PRODUCTION.
@@ -1239,7 +1379,10 @@ fn a_change_to_the_configuration_is_noted_on_every_result() {
         .collect();
     assert_eq!(notes.len(), 2);
     assert!(
-        notes.iter().all(|notes| notes == &["config_changed"]),
+        // The stand-in tenant keeps no retention to read: said, with the change.
+        notes
+            .iter()
+            .all(|notes| notes == &["retention_unknown", "config_changed"]),
         "{notes:?}"
     );
 }
@@ -1630,7 +1773,10 @@ fn an_exception_the_change_adds_does_not_apply_to_itself() {
     let result = &results(&report)[0];
     let mut notes = notes_of(result);
     notes.sort_unstable();
-    assert_eq!(notes, vec!["config_changed", "exception_pending"]);
+    assert_eq!(
+        notes,
+        vec!["config_changed", "exception_pending", "retention_unknown"]
+    );
     assert_eq!(
         text(result.get("exception").unwrap(), "name"),
         "DET-1",
@@ -2421,4 +2567,161 @@ fn a_markdown_run_does_not_tally_samples() {
     );
     assert!(scripted.total() > sent, "the cached run had no keys");
     assert!(results(&table)[0].get("samples").is_some());
+}
+
+/// A rule of `table`, matching `EventID == id`.
+fn sentinel_block_of(table: &str, id: u32) -> String {
+    sentinel_block("PRODUCTION", id).replace("SecurityEvent", table)
+}
+
+/// A platform that keeps its data per source is asked once for each set of
+/// sources the rules read, not once for the tenant: the rules of two tables
+/// are two requests, each carrying its own table, and a rule of the first
+/// table again is not a third.
+#[test]
+fn retention_is_asked_once_for_each_set_of_sources_when_the_platform_keeps_it_per_source() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block_of("SecurityEvent", 4688))),
+            ("b", rule(2, &sentinel_block_of("SecurityEvent", 4689))),
+            ("c", rule(3, &sentinel_block_of("Syslog", 4690))),
+        ],
+        "",
+    );
+    let mut scripted = Scripted::new(&[(4688, 2), (4689, 2), (4690, 2)]);
+    scripted.reads_sources = true;
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    run(ws.path(), &scripted, &args);
+    let mut asked = scripted.retention_asked.lock().unwrap().clone();
+    asked.sort();
+    assert_eq!(
+        asked,
+        vec![vec!["SecurityEvent".to_owned()], vec!["Syslog".to_owned()]],
+        "{asked:?}"
+    );
+}
+
+/// A platform that does not keep its data per source is asked once for the
+/// tenant, whatever tables the rules read.
+#[test]
+fn retention_is_asked_once_across_different_tables_when_the_platform_does_not_keep_it_per_source() {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &sentinel_block_of("SecurityEvent", 4688))),
+            ("b", rule(2, &sentinel_block_of("Syslog", 4689))),
+        ],
+        "",
+    );
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(
+        *scripted.retention_asked.lock().unwrap(),
+        vec![Vec::<String>::new()]
+    );
+}
+
+/// The same sources in another order are one question.
+#[test]
+fn the_same_sources_in_another_order_share_one_retention_request() {
+    let ws = workspace(
+        &[
+            (
+                "a",
+                rule(1, &sentinel_block_of("union SecurityEvent, Syslog", 4688)),
+            ),
+            (
+                "b",
+                rule(2, &sentinel_block_of("union Syslog, SecurityEvent", 4689)),
+            ),
+        ],
+        "",
+    );
+    let mut scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    scripted.reads_sources = true;
+    run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    assert_eq!(
+        *scripted.retention_asked.lock().unwrap(),
+        vec![vec!["SecurityEvent".to_owned(), "Syslog".to_owned()]]
+    );
+}
+
+// ---- the secrets a report masks are those of the tenants measured -------------------
+
+/// The values of the variables the **measured** tenants' setups name are masked
+/// in every free text, and the values of tenants that are not measured are not
+/// (a tenant never reached holds no secret the report needs to hide): a rule
+/// named after `prod`'s secret is masked, one named after `both`'s is not, on a
+/// run of `prod` alone.
+#[test]
+fn a_report_masks_the_measured_tenants_secrets_only() {
+    const OTHER: &str = "other-tenant-secret";
+    let ws = workspace(
+        &[
+            (
+                "a",
+                rule(1, &sentinel_block("PRODUCTION", 4688))
+                    .replace("name: Rule 1", &format!("name: Rule {SECRET}")),
+            ),
+            (
+                "b",
+                rule(2, &sentinel_block("PRODUCTION", 4689))
+                    .replace("name: Rule 2", &format!("name: Rule {OTHER}")),
+            ),
+        ],
+        "",
+    );
+    // `both` reads its credential from another variable.
+    let platform = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let file = std::fs::read_to_string(&platform).unwrap();
+    let (prod, both) = file.split_once("[[tenants]]\nname = \"both\"").unwrap();
+    std::fs::write(
+        &platform,
+        format!(
+            "{prod}[[tenants]]\nname = \"both\"{}",
+            both.replace("$AZURE_CLIENT_SECRET", "$OTHER_SECRET")
+        ),
+    )
+    .unwrap();
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)]);
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+        &[("AZURE_CLIENT_SECRET", SECRET), ("OTHER_SECRET", OTHER)],
+        false,
+    );
+    let names: Vec<&str> = results(&report)
+        .iter()
+        .map(|result| text(result.get("rule").unwrap(), "name"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            // Sorted by uuid: rule 1, then rule 2.
+            "Rule ***".to_owned(),
+            format!("Rule {OTHER}"),
+        ]
+    );
 }

@@ -146,12 +146,14 @@ pub(super) fn raised(error: &ConnectorError) -> Raised {
         | ConnectorError::MissingCredential { .. }
         | ConnectorError::Crashed { .. }
         | ConnectorError::Authentication { .. }
+        | ConnectorError::Forbidden { .. }
         | ConnectorError::Gateway { .. }
         | ConnectorError::NetworkUnavailable { .. } => Stops::Tenant,
         // Exhaustive: a new kind must say what it stops, as
         // `DeployError::from` must say what it fails.
         ConnectorError::Answer { .. }
         | ConnectorError::Refused { .. }
+        | ConnectorError::Unsupported { .. }
         | ConnectorError::QueryTimedOut { .. }
         | ConnectorError::Inconclusive { .. } => Stops::Rule,
     };

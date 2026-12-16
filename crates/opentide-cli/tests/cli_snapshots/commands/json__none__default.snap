@@ -1,6 +1,5 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
-assertion_line: 1248
 description: commands/json/none/default
 ---
 args: opentide --json commands
@@ -585,6 +584,63 @@ exit: 0
       "title": "BacktestException",
       "type": "object"
     },
+    "BacktestInfo": {
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "fidelity": {
+                "type": "string"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unsupported"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fidelity": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "description": "A platform's backtest capability. The values change as platforms qualify (eleven platforms are available and three unsupported; a platform whose backtester has not shipped reads pending); the shape does not",
+      "properties": {
+        "fidelity": {
+          "description": "The fidelity the platform targets or ships; null exactly where the state is unsupported",
+          "enum": [
+            "native",
+            "replayed",
+            "estimated",
+            null
+          ],
+          "title": "Fidelity"
+        },
+        "state": {
+          "description": "unsupported (no backtest exists), pending (it targets the fidelity and none has shipped) or available",
+          "enum": [
+            "unsupported",
+            "pending",
+            "available"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "fidelity"
+      ],
+      "title": "BacktestInfo",
+      "type": "object"
+    },
     "BacktestInterval": {
       "additionalProperties": false,
       "description": "The 90% intervals of a sampled result.",
@@ -801,6 +857,7 @@ exit: 0
           "items": {
             "enum": [
               "clipped",
+              "retention_unknown",
               "sampled",
               "streaming",
               "retention_limit",
@@ -5894,6 +5951,10 @@ exit: 0
     "PlatformInfo": {
       "additionalProperties": true,
       "properties": {
+        "backtest": {
+          "$ref": "#/$defs/BacktestInfo",
+          "description": "The platform's backtest capability: the fidelity it targets and whether a backtester has shipped (its values change as platforms qualify)"
+        },
         "can_deploy": {
           "title": "Can Deploy",
           "type": "boolean"
@@ -14548,6 +14609,300 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
+      "example": "opentide backtest --changed --plan",
+      "group": false,
+      "help": "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
+      "name": "backtest",
+      "options": [
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "Only this platform (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "platforms",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Only this tenant, by name (repeatable); never adds one a rule does not deploy to",
+          "is_flag": false,
+          "multiple": true,
+          "name": "tenants",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--changed"
+          ],
+          "help": "Measure the rules the change touches against the merge base",
+          "is_flag": true,
+          "multiple": false,
+          "name": "changed",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--all"
+          ],
+          "help": "Measure every rule against its budget",
+          "is_flag": true,
+          "multiple": false,
+          "name": "all",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--file"
+          ],
+          "help": "Measure the rule in this file (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "files",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--uuid"
+          ],
+          "help": "Measure the rule with this UUID (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "uuids",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--window"
+          ],
+          "help": "The window, whole days: 1d to 90d (default: [backtest] window)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "window",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--from"
+          ],
+          "help": "The window's first day (YYYY-MM-DD, UTC); with --to",
+          "is_flag": false,
+          "multiple": false,
+          "name": "from",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--to"
+          ],
+          "help": "The window's end, exclusive (YYYY-MM-DD, UTC); with --from",
+          "is_flag": false,
+          "multiple": false,
+          "name": "to",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--phases"
+          ],
+          "help": "Replay at this many evenly spaced anchors and gate on the highest (default 1)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "phases",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--no-base"
+          ],
+          "help": "Do not measure the base version: no max_increase, no grandfathering, no unchanged check",
+          "is_flag": true,
+          "multiple": false,
+          "name": "no_base",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--as-deployed"
+          ],
+          "help": "Measure each rule where and as its own status deploys it",
+          "is_flag": true,
+          "multiple": false,
+          "name": "as_deployed",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--plan"
+          ],
+          "help": "Print what would be measured and how, with no tenant, credential or network",
+          "is_flag": true,
+          "multiple": false,
+          "name": "plan",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--calibrate"
+          ],
+          "help": "Compare deployed, unchanged rules' backtests with the alerts the platform raised: a report, never a gate",
+          "is_flag": true,
+          "multiple": false,
+          "name": "calibrate",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--samples"
+          ],
+          "help": "Add up to N grouping keys (the noisiest entities) to the JSON and the table",
+          "is_flag": false,
+          "multiple": false,
+          "name": "samples",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--format"
+          ],
+          "help": "Report format: table, json, markdown or sarif",
+          "is_flag": false,
+          "multiple": false,
+          "name": "format",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--output"
+          ],
+          "help": "Write the --format report to this file instead of stdout",
+          "is_flag": false,
+          "multiple": false,
+          "name": "output",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/BacktestReport"
+          },
+          {
+            "$ref": "#/$defs/BacktestCalibrationReport"
+          }
+        ]
+      },
+      "path": "backtest",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Count the alerts a rule would raise over a past window and hold it to its budget"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
       "example": "opentide share --dry-run",
       "group": true,
       "help": "Publish objects to intelligence platforms",
@@ -15598,6 +15953,23 @@ exit: 0
           "type": "boolean"
         },
         {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--backtest"
+          ],
+          "help": "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "backtest",
+          "required": false,
+          "secondary_flags": [
+            "--no-backtest"
+          ],
+          "type": "boolean"
+        },
+        {
           "choices": [
             "RELEASE",
             "PREVIEW",
@@ -16528,6 +16900,23 @@ exit: 0
           "required": false,
           "secondary_flags": [
             "--no-drift"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--backtest"
+          ],
+          "help": "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "backtest",
+          "required": false,
+          "secondary_flags": [
+            "--no-backtest"
           ],
           "type": "boolean"
         },
@@ -18101,14 +18490,14 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "63 commands",
+  "message": "64 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 63,
+    "commands": 64,
     "groups": 17
   },
   "version": "0.28.1"

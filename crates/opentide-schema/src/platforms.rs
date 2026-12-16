@@ -224,10 +224,12 @@ pub enum BacktestSupport {
     /// (HarfangLab, Sysdig, Bitdefender).
     Unsupported,
     /// The fidelity the platform targets; no backtester has shipped, so the
-    /// capability still reads `no`.
+    /// capability still reads `no`. A platform whose backtester, recorded
+    /// answers and semantics fixtures have not all landed is here; none is
+    /// now.
     Pending(Fidelity),
-    /// A backtester has shipped at this fidelity. No platform is here until
-    /// the last issue of the backtest epic (#3632) flips them.
+    /// A backtester has shipped at this fidelity (the epic's last issue,
+    /// #3667, flipped the eleven that have one).
     Available(Fidelity),
 }
 
@@ -268,7 +270,8 @@ pub struct Platform {
     pub query_file_suffixes: &'static [&'static str],
     /// Whether `opentide backtest` replays its rules, and how faithfully
     /// (`specs/backtest.md`, Platforms). `Pending` until the platform's
-    /// backtester, recorded answers and semantics fixtures land.
+    /// backtester, recorded answers and semantics fixtures land; `Available`
+    /// once they have.
     pub backtest: BacktestSupport,
 }
 
@@ -307,7 +310,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["kql"],
         offline_languages: &["kql"],
         query_file_suffixes: &["kql"],
-        backtest: BacktestSupport::Pending(Fidelity::Replayed),
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "microsoft_defender",
@@ -322,7 +325,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["kql"],
         offline_languages: &["kql"],
         query_file_suffixes: &["kql"],
-        backtest: BacktestSupport::Pending(Fidelity::Replayed),
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "splunk",
@@ -337,7 +340,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["spl"],
         offline_languages: &["spl"],
         query_file_suffixes: &["spl"],
-        backtest: BacktestSupport::Pending(Fidelity::Replayed),
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "sentinel_one",
@@ -352,7 +355,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["powerquery"],
         offline_languages: &[],
         query_file_suffixes: &[],
-        backtest: BacktestSupport::Pending(Fidelity::Estimated),
+        backtest: BacktestSupport::Available(Fidelity::Estimated),
     },
     Platform {
         id: "crowdstrike",
@@ -367,7 +370,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["cql"],
         offline_languages: &["cql"],
         query_file_suffixes: &["cql"],
-        backtest: BacktestSupport::Pending(Fidelity::Replayed),
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "harfanglab",
@@ -400,7 +403,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["lucene"],
         offline_languages: &["lucene"],
         query_file_suffixes: &["lucene"],
-        backtest: BacktestSupport::Pending(Fidelity::Estimated),
+        backtest: BacktestSupport::Available(Fidelity::Estimated),
     },
     Platform {
         id: "elastic",
@@ -415,7 +418,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["esql", "eql", "lucene", "kuery"],
         offline_languages: &["esql", "eql", "kuery", "lucene"],
         query_file_suffixes: &["esql", "eql", "kuery", "lucene"],
-        backtest: BacktestSupport::Pending(Fidelity::Native),
+        backtest: BacktestSupport::Available(Fidelity::Native),
     },
     Platform {
         id: "sysdig",
@@ -474,7 +477,7 @@ pub exec const PLATFORMS: &[Platform]
         // dialect"): Elastic's checks and Graylog's own.
         offline_languages: &["lucene"],
         query_file_suffixes: &["lucene"],
-        backtest: BacktestSupport::Pending(Fidelity::Replayed),
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "exabeam",
@@ -497,7 +500,7 @@ pub exec const PLATFORMS: &[Platform]
         // `system: exabeam` hunt, profile `search` (exabeam-1.0).
         offline_languages: &["exabeam"],
         query_file_suffixes: &["exabeam"],
-        backtest: BacktestSupport::Pending(Fidelity::Replayed),
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "google_secops",
@@ -520,7 +523,7 @@ pub exec const PLATFORMS: &[Platform]
         // The offline YARA-L check arrives with the engine import (E1).
         offline_languages: &["yaral"],
         query_file_suffixes: &["yaral", "yl2"],
-        backtest: BacktestSupport::Pending(Fidelity::Native),
+        backtest: BacktestSupport::Available(Fidelity::Native),
     },
     Platform {
         id: "datadog",
@@ -540,7 +543,7 @@ pub exec const PLATFORMS: &[Platform]
         // `system: datadog` hunt, profile `search` (RFC §6.1).
         offline_languages: &["datadog"],
         query_file_suffixes: &["datadog"],
-        backtest: BacktestSupport::Pending(Fidelity::Estimated),
+        backtest: BacktestSupport::Available(Fidelity::Estimated),
     },
 ]
 }
@@ -842,9 +845,20 @@ impl BacktestSupport {
     }
 
     /// Whether a backtester has shipped: only [`BacktestSupport::Available`].
-    /// A `Pending` platform reads `no` in the capability matrix.
+    /// A `Pending` platform reads `no (target: <fidelity>)` in the capability
+    /// matrix, a platform with nothing to replay plain `no`.
     pub const fn is_available(self) -> bool {
         matches!(self, Self::Available(_))
+    }
+
+    /// The state as `--json` and the docs' tables spell it: `unsupported`,
+    /// `pending` (a target fidelity, no backtester shipped) or `available`.
+    pub const fn state(self) -> &'static str {
+        match self {
+            Self::Unsupported => "unsupported",
+            Self::Pending(_) => "pending",
+            Self::Available(_) => "available",
+        }
     }
 }
 
@@ -1396,27 +1410,39 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_support_names_its_state_and_its_fidelity() {
+        use super::{BacktestSupport as B, Fidelity as F};
+        assert_eq!(B::Unsupported.state(), "unsupported");
+        assert_eq!(B::Pending(F::Native).state(), "pending");
+        assert_eq!(B::Available(F::Estimated).state(), "available");
+        assert_eq!(B::Unsupported.fidelity(), None);
+        assert_eq!(B::Pending(F::Replayed).fidelity(), Some(F::Replayed));
+        assert_eq!(B::Available(F::Native).fidelity(), Some(F::Native));
+    }
+
     /// The capability column: the three platforms with nothing to replay are
-    /// `Unsupported`, the other eleven target the fidelity of
-    /// `specs/backtest.md` (Platforms), and none has shipped yet.
+    /// `Unsupported`, the other eleven have shipped at the fidelity of
+    /// `specs/backtest.md` (Platforms).
     #[test]
     fn the_backtest_column_is_the_specs_target_fidelity() {
         use super::{BacktestSupport as B, Fidelity as F};
         let targets = [
-            ("sentinel", B::Pending(F::Replayed)),
-            ("microsoft_defender", B::Pending(F::Replayed)),
-            ("splunk", B::Pending(F::Replayed)),
-            ("sentinel_one", B::Pending(F::Estimated)),
-            ("crowdstrike", B::Pending(F::Replayed)),
+            ("sentinel", B::Available(F::Replayed)),
+            ("microsoft_defender", B::Available(F::Replayed)),
+            ("splunk", B::Available(F::Replayed)),
+            ("sentinel_one", B::Available(F::Estimated)),
+            ("crowdstrike", B::Available(F::Replayed)),
             ("harfanglab", B::Unsupported),
-            ("carbon_black_cloud", B::Pending(F::Estimated)),
-            ("elastic", B::Pending(F::Native)),
+            ("carbon_black_cloud", B::Available(F::Estimated)),
+            ("elastic", B::Available(F::Native)),
             ("sysdig", B::Unsupported),
             ("bitdefender", B::Unsupported),
-            ("graylog", B::Pending(F::Replayed)),
-            ("exabeam", B::Pending(F::Replayed)),
-            ("google_secops", B::Pending(F::Native)),
-            ("datadog", B::Pending(F::Estimated)),
+            ("graylog", B::Available(F::Replayed)),
+            ("exabeam", B::Available(F::Replayed)),
+            ("google_secops", B::Available(F::Native)),
+            ("datadog", B::Available(F::Estimated)),
         ];
         assert_eq!(targets.len(), super::COUNT);
         for (id, expected) in targets {
@@ -1427,11 +1453,11 @@ mod tests {
             .filter(|platform| platform.backtest == B::Unsupported)
             .count();
         assert_eq!(unsupported, 3);
-        assert!(
-            super::PLATFORMS
-                .iter()
-                .all(|platform| !platform.backtest.is_available())
-        );
+        let available = super::PLATFORMS
+            .iter()
+            .filter(|platform| platform.backtest.is_available())
+            .count();
+        assert_eq!(available, 11);
     }
 
     #[test]

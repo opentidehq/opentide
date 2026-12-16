@@ -237,7 +237,7 @@ opentide writes UTF-8 on every stream (the Windows console through its wide API)
 | `platform`, `tenant` | str | Where it was measured |
 | `status` | str | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data` or `within`: the first that applies |
 | `level` | str | `off`, `info`, `warning` or `error`: what the result does to the check. Only `error` exits `1` |
-| `reason` | str or null | Why a `skipped` result was skipped: `unchanged` or `retired` |
+| `reason` | str or null | Why a `skipped` result was skipped: `unchanged`, `retired` or `not_counted` |
 | `fidelity` | str or null | `native`, `replayed` or `estimated`; `null` for a result nothing was measured for |
 | `plan` | str or null | `native`, `folded`, `per_run` or `estimate` |
 | `window` | object | The effective window, as above |
@@ -248,8 +248,8 @@ opentide writes UTF-8 on every stream (the Windows console through its wide API)
 | `daily` | list[int] | Alerts per day, first day first |
 | `interval` | object or null | A sampled result: `daily_mean` and `daily_peak`, each `{low, high}`, the 90% interval |
 | `source_events` | int or null | Events in the rule's source over the window |
-| `lower_bound` | list[str] | Why the count may be too low: `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted`. Empty when it is exact |
-| `notes` | list[str] | What else a reader should know: `clipped`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` |
+| `lower_bound` | list[str] | Why the count may be too low: `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted`. Empty when it is exact. Under a `<`, `<=`, `==` or `!=` trigger a cut read can also be too high: the result is then `incomplete` and the count is no bound |
+| `notes` | list[str] | What else a reader should know: `clipped`, `retention_unknown`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` |
 | `queries_sent` | int | Queries sent to the tenant for it |
 | `base` | object or null | The base version's `daily_mean` and `daily_peak`, when it was measured |
 | `budget` | object | The limits it was held to: `daily_mean`, `daily_peak`, `max_increase` (`null` when not checked), `breach`, `unmeasured`, `estimated_breach`, `grandfather`, and `from`, the source of each key: `[budget]`, `override <name>`, `exception <name>` or `as breach` |
@@ -259,6 +259,20 @@ opentide writes UTF-8 on every stream (the Windows console through its wide API)
 | `cause` | str | An `unreachable` result only: why, and the variables to set. Never a secret and never what the platform answered |
 
 A report holds counts, never rows. See [Output](./backtest.md#output) for the table, Markdown and SARIF.
+
+### The backtest plan
+
+`opentide backtest --plan --format json` prints `mode: "plan"`, `selection`, `window` and `entries`, one per rule on each tenant it reaches (with `unrouted` for the rules that reach none). An entry's `disposition` is `measure`, `unsupported`, `retired` or `invalid`, and a `measure` entry has a `schedule`, the `alert_model` it extracts to, `retention`, `source`, the `unverified` behaviours and `not_counted`. The `schedule` object has these keys, in this order:
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `every` | str or null | The period of an interval schedule, as `backtest.toml` writes durations; `null` for a cron, a recurrence and a streaming schedule |
+| `cron` | str or null | A cron schedule's expression, as the block states it (Splunk, Graylog); `null` otherwise |
+| `rrule` | str or null | A recurrence rule, as the block states it (Datadog `schedule.rrule`); `null` otherwise |
+| `zone` | str or null | The time zone a `cron` or an `rrule` is read in (`UTC` for a Splunk cron); `null` otherwise |
+| `lookback`, `delay` | str | How far back a run reads, and how long before the run the read ends |
+| `clock` | str | `event` or `ingest` |
+| `streaming` | bool | Whether the rule has no runs |
 
 ## The command tree
 

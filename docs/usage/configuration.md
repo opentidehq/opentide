@@ -18,6 +18,8 @@ flowchart LR
   client --> parent["4 · Parent instance<br/>(nested workspaces)"]
 ```
 
+The parent instance is the `.opentide/configurations/` folder directly above your workspace's folder (`../.opentide/configurations/`). When there is one, its files are layered last, so on a key both set, the parent wins; a workspace whose parent folder has no `.opentide/configurations/` reads layers 1 to 3 alone. An invalid file in the parent stops a command as one of your own does, and names the parent's path. Every command reads it, `--repo` included. A folder `GIT_CEILING_DIRECTORIES` lists is never read as a parent.
+
 You only ever edit **layer 3** — your workspace. You override just the keys you care about; everything else falls through to the package defaults.
 
 ```
@@ -112,7 +114,7 @@ azure_client_secret = "$AZURE_RO_CLIENT_SECRET"
 
 - **The keys are the platform's own credential keys**, such as `api_token`, `api_key`, `client_secret` or `azure_client_secret`, each a `$NAME` or `${NAME}` placeholder. A literal value is refused (`backtest_invalid_value`), and the message names the key, never the value. A key that is not a credential (`url`, `workspace_id`) is `backtest_unknown_key`: those stay the `setup`'s.
 - **The table supplies the credential; it is not merged with the `setup`'s.** On Sentinel and Microsoft Defender it holds the whole credential for its `auth` mode (the table's own `auth`, else the `setup`'s): a client id and a client secret, or a client id and one OpenID Connect token source. The `setup`'s secret, token and audience are never used for a backtest, so a deploy token cannot sign in a read-only run. An incomplete credential is an error naming the missing key, and so is a table that sets only a client or tenant id. CrowdStrike and Exabeam take `client_id` and `client_secret` together, and Datadog `api_key` and `app_key` together; elsewhere the one secret key is replaced. The settings (URLs, workspace ids, region) stay the `setup`'s. A tenant with no table, or an empty one, uses its `setup` credentials.
-- **A read-only credential is recommended, not required.** With one, CI holds no write scope. A native plan that needs more than read, Elastic's rule preview and Datadog's historical jobs, falls back to a replay or an estimate, and the result says so (`native_fallback`).
+- **A read-only credential is recommended, not required, and is never assumed.** With one, CI holds no write scope. Elastic's rule preview is tried with whichever credential the backtest has: a tenant that refuses it for privilege (HTTP 403) is replayed instead, and the result's fidelity says so; a rule with no replay (on Elastic, Kibana KQL and EQL sequences) is `unsupported`, with the reason; a credential the tenant does not accept (HTTP 401) is `unreachable`. Datadog's historical job creates an object, so it runs only with `native_jobs`.
 - **`native_jobs`** (Datadog only, default `false`) lets a backtest run a Datadog historical job, the one write a backtest may make. It needs a credential that may write, so it has no effect beside a read-only one. On any other platform it is `backtest_unknown_key`, naming the platform; a value that is not a boolean is `backtest_invalid_value`.
 - **An unset variable** is reported by name: a backtest of that tenant does not run and lists the variables to set.
 
@@ -553,7 +555,9 @@ The editor (`opentide lsp start`) reports what `opentide validate` reports; the 
 
 ## Backtest budget
 
-`backtest.toml` is the SOC's alert budget: how many alerts a day a rule may raise, over which window, and which rules and tenants get their own limits. `opentide validate` checks the file; the `opentide backtest` command that measures a changed rule against it is not released yet, so a budget you write now is checked, not yet enforced. The bundled default measures and reports, and fails nothing. Turning the gate on is one key:
+For what a budget is, how overrides and exceptions combine, and how to adopt the gate, read [Alert budgets and backtesting](./concepts/alert-budgets.md); this section is the reference.
+
+`backtest.toml` is the SOC's alert budget: how many alerts a day a rule may raise, over which window, and which rules and tenants get their own limits. `opentide validate` checks the file, and [`opentide backtest`](../cli/backtest.md) measures a changed rule against it. The bundled default measures and reports, and fails nothing. Turning the gate on is one key:
 
 ```toml
 # .opentide/configurations/backtest.toml

@@ -1840,7 +1840,7 @@ mod tests {
         let status = |status| held_rule(status, None, "1").unwrap_err();
         assert_eq!(status(401).class, AuditFailure::Authentication);
         assert_eq!(status(403).class, AuditFailure::Authentication);
-        assert_eq!(status(429).class, AuditFailure::Refused);
+        assert_eq!(status(429).class, AuditFailure::Unavailable);
         assert_eq!(status(503).class, AuditFailure::Unavailable);
     }
 

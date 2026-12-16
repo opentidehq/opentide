@@ -59,6 +59,7 @@ LowerBound = Literal["truncated", "aborted", "partial", "timed_out", "quota_exha
 #: What else a reader should know.
 Note = Literal[
     "clipped",
+    "retention_unknown",
     "sampled",
     "streaming",
     "retention_limit",
@@ -124,6 +125,10 @@ class BacktestResult:
     breaches: list[str]
     #: The whole document, as ``opentide backtest --format json`` prints it.
     document: dict[str, Any] = field(repr=False, default_factory=dict)
+    #: The names of the jobs that may remain on the tenant (a Datadog historical
+    #: job whose delete failed): delete them there, or they run on. Never in
+    #: :attr:`document`, which carries the note ``job_may_remain``.
+    jobs: list[str] = field(default_factory=list)
 
     @property
     def is_lower_bound(self) -> bool:
@@ -161,8 +166,9 @@ def _peak(data: Mapping[str, Any] | None) -> Peak | None:
     return None if data is None else Peak(date=data["date"], alerts=int(data["alerts"]))
 
 
-def parse_result(data: dict[str, Any]) -> BacktestResult:
-    """The typed result of *data*, a result document."""
+def parse_result(data: dict[str, Any], *, jobs: list[str] | None = None) -> BacktestResult:
+    """The typed result of *data*, a result document, and the *jobs* that may
+    remain on the tenant."""
     return BacktestResult(
         status=data["status"],
         level=data["level"],
@@ -181,6 +187,7 @@ def parse_result(data: dict[str, Any]) -> BacktestResult:
         queries_sent=int(data["queries_sent"]),
         breaches=list(data["breaches"]),
         document=data,
+        jobs=list(jobs or []),
     )
 
 
@@ -199,9 +206,29 @@ def parse_plan(data: dict[str, Any]) -> BacktestPlan:
     )
 
 
+def _refuse_a_path(text: str) -> None:
+    """A one-line ``str`` that names a file is a path given as text: refused with
+    the way to pass it, not read as YAML (a scalar, so the rule "has no block")."""
+    if "\n" in text or len(text) > 4096:
+        return
+    try:
+        is_file = Path(text).is_file()
+    except (OSError, ValueError):
+        return
+    if is_file:
+        from opentide.sdk import OpentideError
+
+        raise OpentideError(
+            "usage_invalid_value",
+            f"rule: a str is YAML text, and {text!r} is a file: "
+            f"pass pathlib.Path({text!r}) to read it",
+        )
+
+
 def rule_source(rule: RuleLike) -> tuple[str, str | None]:
     """*rule* as the YAML text the core reads, and the file it came from."""
     if isinstance(rule, str):
+        _refuse_a_path(rule)
         return rule, None
     if isinstance(rule, Mapping):
         return json.dumps(rule), None

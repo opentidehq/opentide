@@ -27,6 +27,20 @@ const START_RANGE: NotModelled =
     NotModelled::new("schedule::runs (a start outside the years 1 to 9999)");
 const TOO_MANY: NotModelled = NotModelled::new("schedule::runs (more than 1,000,000 runs)");
 
+/// Fails when `fires` holds more than `cap` distinct instants. Only a list
+/// longer than the cap is sorted and de-duplicated (the same instant twice is
+/// one run), so a list within it comes back as it was.
+fn capped(fires: &mut Vec<i64>, cap: usize) -> Result<(), NotModelled> {
+    if fires.len() > cap {
+        fires.sort_unstable();
+        fires.dedup();
+        if fires.len() > cap {
+            return Err(TOO_MANY);
+        }
+    }
+    Ok(())
+}
+
 /// `wall`, a time on a clock, as seconds since 1970-01-01T00:00 on that clock
 /// (not an instant: no `Timestamp` holds it).
 fn wall_seconds(wall: jiff::civil::DateTime) -> Result<i64, NotModelled> {
@@ -109,6 +123,11 @@ pub enum Schedule {
         active: Option<Active>,
         /// Runs only at the times of these recurrences (Exabeam `schedule`).
         mask: Option<Mask>,
+        /// Whether a run reads its end instant too, `[t - lookback, t]`
+        /// (Elastic: Kibana's range filter is `lte`, `specs/backtest.md` 1.11).
+        /// The read span is then `[.., t + 1 ms)`, which at the millisecond
+        /// resolution of the platform's timestamps is `t` included.
+        end_inclusive: bool,
     },
     /// Runs at each fire time of a cron expression in the block's time zone.
     Cron {
@@ -164,7 +183,24 @@ pub struct Run {
     pub read_to: Timestamp,
 }
 
+/// How much later the read span of a run that reads its end instant ends: one
+/// millisecond, the resolution of the platform's timestamps, so that an event
+/// at exactly the end is read and nothing after it is.
+const END_INSTANT: Duration = Duration::from_millis(1);
+
 impl Run {
+    /// This run, reading its end instant too: `[read_from, read_to]` as
+    /// Elastic's `lte` range reads it, which at a millisecond resolution is
+    /// `[read_from, read_to + 1 ms)`.
+    #[must_use]
+    pub fn with_end_inclusive(mut self) -> Self {
+        self.read_to = self
+            .read_to
+            .checked_add(END_INSTANT)
+            .unwrap_or(self.read_to);
+        self
+    }
+
     /// The run at `t` of a schedule with `lookback` and `delay`.
     pub fn at(t: Timestamp, lookback: Duration, delay: Duration) -> Self {
         Self {
@@ -214,7 +250,17 @@ impl Schedule {
             clock,
             active: None,
             mask: None,
+            end_inclusive: false,
         }
+    }
+
+    /// This schedule with every run reading its end instant too.
+    #[must_use]
+    pub fn with_end_inclusive(mut self) -> Self {
+        if let Self::Interval { end_inclusive, .. } = &mut self {
+            *end_inclusive = true;
+        }
+        self
     }
 
     /// The runs whose time falls in `window`, in order of run time, each with
@@ -311,6 +357,7 @@ impl Schedule {
             delay,
             active,
             mask,
+            end_inclusive,
             ..
         } = self
         else {
@@ -366,7 +413,12 @@ impl Schedule {
             };
             let local = mask_zone.local(at.as_second());
             if masks.is_empty() || masks.iter().any(|mask| mask.keeps(local)) {
-                runs.push(Run::at(at, *lookback, *delay));
+                let run = Run::at(at, *lookback, *delay);
+                runs.push(if *end_inclusive {
+                    run.with_end_inclusive()
+                } else {
+                    run
+                });
             }
             t += every_ns;
         }
@@ -378,6 +430,20 @@ impl Schedule {
         match self {
             Self::Interval { every, .. } => Some(*every),
             Self::Cron { .. } | Self::Recurrence { .. } | Self::Streaming { .. } => None,
+        }
+    }
+
+    /// What a cron or recurrence schedule runs at: its kind (`cron` or
+    /// `rrule`), the expression as the block states it, and the zone it is read
+    /// in. `None` for an interval and a streaming schedule, which have an
+    /// [`every`](Self::every) or no runs.
+    pub fn pattern(&self) -> Option<(&'static str, &str, &str)> {
+        match self {
+            Self::Cron {
+                expression, zone, ..
+            } => Some(("cron", expression, zone)),
+            Self::Recurrence { rrule, zone, .. } => Some(("rrule", rrule, zone)),
+            Self::Interval { .. } | Self::Streaming { .. } => None,
         }
     }
 
@@ -480,6 +546,44 @@ pub fn duration_text(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cron_and_a_recurrence_name_their_pattern_and_zone_and_have_no_every() {
+        let cron = Schedule::Cron {
+            expression: "*/15 * * * *".into(),
+            zone: "UTC".into(),
+            lookback: Duration::from_mins(15),
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(cron.pattern(), Some(("cron", "*/15 * * * *", "UTC")));
+        assert_eq!(cron.every(), None);
+        let recurrence = Schedule::Recurrence {
+            rrule: "FREQ=DAILY".into(),
+            zone: "Europe/Brussels".into(),
+            start: None,
+            lookback: Duration::from_hours(24),
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(
+            recurrence.pattern(),
+            Some(("rrule", "FREQ=DAILY", "Europe/Brussels"))
+        );
+        assert_eq!(recurrence.every(), None);
+        let interval = Schedule::interval(
+            Duration::from_hours(1),
+            Duration::from_hours(1),
+            Duration::ZERO,
+            Clock::Event,
+        );
+        assert_eq!(interval.pattern(), None);
+        let streaming = Schedule::Streaming {
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        assert_eq!(streaming.pattern(), None);
+    }
 
     /// A time on a zone's clock, as a `Recurrence` start is.
     fn civil(text: &str) -> jiff::civil::DateTime {
@@ -612,6 +716,7 @@ mod tests {
                 expressions: vec!["FREQ=DAILY;BYHOUR=9".into()],
                 zone: "UTC".into(),
             }),
+            end_inclusive: false,
         };
         assert_eq!(schedule.every(), Some(4 * MINUTE));
         assert_ne!(
@@ -848,6 +953,7 @@ mod tests {
                 to: Some(ts("2026-12-01T05:00:00Z")),
             }),
             mask: None,
+            end_inclusive: false,
         };
         let window = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
         assert_eq!(
@@ -868,6 +974,7 @@ mod tests {
                 to: to.map(ts),
             }),
             mask: None,
+            end_inclusive: false,
         };
         let window = win("2026-12-01T00:00:00Z", "2026-12-01T04:00:00Z");
         assert_eq!(
@@ -929,6 +1036,7 @@ mod tests {
                 expressions: expressions.iter().map(|e| (*e).to_owned()).collect(),
                 zone: "UTC".into(),
             }),
+            end_inclusive: false,
         }
     }
 
@@ -1099,6 +1207,7 @@ mod tests {
                 expressions: vec!["day 08:00Z-17:00Z".into()],
                 zone: "Mars/Phobos".into(),
             }),
+            end_inclusive: false,
         };
         assert_eq!(
             not_modelled(&zoned, &window),
@@ -2373,6 +2482,7 @@ mod tests {
                 expressions: vec!["day 09:00Z-09:08Z".into()],
                 zone: zone.into(),
             }),
+            end_inclusive: false,
         };
         let spring = win("2027-03-27T00:00:00Z", "2027-03-29T00:00:00Z");
         assert_eq!(
@@ -3012,6 +3122,19 @@ mod tests {
              Europe/Paris's clock change on 2027-10-31 03:00, when the clock goes back; use \
              INTERVAL=1 or a cron schedule)"
         );
+        // the same for a SECONDLY rule, named as it is
+        assert_eq!(
+            refusal(
+                "FREQ=SECONDLY;INTERVAL=2",
+                "Europe/Paris",
+                "2027-10-01T00:00:00",
+                "2027-10-30T00:00:00Z",
+                "2027-11-02T00:00:00Z"
+            ),
+            "schedule::runs (a SECONDLY recurrence with INTERVAL=2 cannot place its runs across \
+             Europe/Paris's clock change on 2027-10-31 03:00, when the clock goes back; use \
+             INTERVAL=1 or a cron schedule)"
+        );
         // from a start after the last change in range, it runs
         for rule in [
             "FREQ=HOURLY;INTERVAL=2",
@@ -3340,5 +3463,79 @@ mod tests {
             checked, ZONE_NAMES,
             "the catalogue changed: pin the new count"
         );
+    }
+
+    #[test]
+    fn an_hourly_rule_fires_at_the_minute_and_second_it_names() {
+        // 15 minutes and 30 seconds past each hour: neither is zero or one
+        let rule = rule_of(
+            "FREQ=HOURLY;BYMINUTE=15;BYSECOND=30",
+            Some("2026-12-01T00:00:00"),
+        );
+        assert_eq!(
+            times(
+                &rule,
+                &win("2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"),
+                Duration::ZERO
+            ),
+            [
+                "2026-12-01T00:15:30Z",
+                "2026-12-01T01:15:30Z",
+                "2026-12-01T02:15:30Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_daily_run_in_a_zone_fourteen_hours_ahead_of_utc_is_not_lost_at_the_edges() {
+        // Kiritimati is UTC+14: 00:30 on the 2nd is 10:30 on the 1st in UTC, hours
+        // before the day it belongs to starts in UTC.
+        let rule = zoned_rule(
+            "FREQ=DAILY;BYHOUR=0;BYMINUTE=30",
+            "Pacific/Kiritimati",
+            "2026-11-28T00:00:00",
+        );
+        assert_eq!(
+            times(
+                &rule,
+                &win("2026-12-01T00:00:00Z", "2026-12-01T12:00:00Z"),
+                Duration::ZERO
+            ),
+            ["2026-12-01T10:30:00Z"]
+        );
+        // and a run just before the window's end, 13 hours ahead of its local day
+        assert_eq!(
+            times(
+                &rule,
+                &win("2026-12-01T10:30:00Z", "2026-12-01T10:30:01Z"),
+                Duration::ZERO
+            ),
+            ["2026-12-01T10:30:00Z"]
+        );
+        assert!(
+            times(
+                &rule,
+                &win("2026-12-01T10:30:01Z", "2026-12-02T10:30:00Z"),
+                Duration::ZERO
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_cap_counts_distinct_instants_and_stops_above_it() {
+        // at the cap, or under it, nothing is checked or changed
+        let mut fires = vec![3, 1, 2];
+        assert!(capped(&mut fires, 3).is_ok());
+        assert_eq!(fires, [3, 1, 2]);
+        // above it by repeats alone, the distinct instants are exactly the cap: ok
+        let mut fires = vec![2, 1, 2, 1];
+        assert!(capped(&mut fires, 2).is_ok());
+        assert_eq!(fires, [1, 2]);
+        // above it with one distinct instant too many: refused
+        let mut fires = vec![2, 1, 3, 1];
+        assert_eq!(capped(&mut fires, 2), Err(TOO_MANY));
+        let mut fires = vec![1, 2, 3];
+        assert_eq!(capped(&mut fires, 2), Err(TOO_MANY));
     }
 }
