@@ -1,0 +1,12 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 200,
+  "body": {
+    "totalRows": 1,
+    "rows": [
+      {
+        "opentide_count": 1840233
+      }
+    ]
+  }
+}

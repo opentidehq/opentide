@@ -155,14 +155,14 @@ pub enum QueryValidation {
 pub struct SentinelOne;
 
 /// The tenant's `url`, `api_token`, `account_id` and `site_id`.
-struct Setup {
-    url: String,
-    token: Secret,
-    account_id: String,
-    site_id: Option<String>,
+pub(crate) struct Setup {
+    pub(crate) url: String,
+    pub(crate) token: Secret,
+    pub(crate) account_id: String,
+    pub(crate) site_id: Option<String>,
 }
 
-fn setup(cx: TenantContext<'_>) -> Result<Setup, ConnectorError> {
+pub(crate) fn setup(cx: TenantContext<'_>) -> Result<Setup, ConnectorError> {
     let url = cx.tenant.secret("url")?.expose().to_owned();
     let token = cx.tenant.secret("api_token")?.clone();
     let account_id = cx.tenant.secret("account_id")?.expose().to_owned();
@@ -1404,6 +1404,10 @@ impl Platform for SentinelOne {
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&crate::backtest::sentinel_one::BACKTEST)
+    }
 }
 
 #[cfg(test)]
@@ -1413,6 +1417,29 @@ mod tests {
 
     fn json(text: &str) -> Json {
         Json::parse(text).unwrap()
+    }
+
+    /// A float is a whole number held exactly only below 2^53: the last
+    /// float under it is, 2^53 itself (which 2^53 + 1 rounds to) is not.
+    #[test]
+    fn a_float_is_whole_only_below_two_to_the_53() {
+        assert_eq!(
+            whole(&Json::Float(9_007_199_254_740_991.0)),
+            Some(9_007_199_254_740_991)
+        );
+        assert_eq!(whole(&Json::Float(9_007_199_254_740_992.0)), None);
+        assert_eq!(whole(&Json::Float(-9_007_199_254_740_992.0)), None);
+        assert_eq!(whole(&Json::Float(-3.0)), Some(-3));
+        assert_eq!(whole(&Json::Float(0.5)), None);
+        assert_eq!(whole(&Json::Float(f64::INFINITY)), None);
+        assert!(!same_value(
+            &Json::Float(9_007_199_254_740_992.0),
+            &Json::Int(9_007_199_254_740_992)
+        ));
+        assert!(same_value(
+            &Json::Float(9_007_199_254_740_991.0),
+            &Json::Int(9_007_199_254_740_991)
+        ));
     }
 
     /// What a deploy of a correlation rule to a site sends.
@@ -1813,7 +1840,7 @@ mod tests {
         let status = |status| held_rule(status, None, "1").unwrap_err();
         assert_eq!(status(401).class, AuditFailure::Authentication);
         assert_eq!(status(403).class, AuditFailure::Authentication);
-        assert_eq!(status(429).class, AuditFailure::Refused);
+        assert_eq!(status(429).class, AuditFailure::Unavailable);
         assert_eq!(status(503).class, AuditFailure::Unavailable);
     }
 

@@ -1,0 +1,22 @@
+{
+  "synthetic": "synthetic: shaped from Datadog's documented Logs Aggregate and index-configuration answers, not recorded from a tenant; Datadog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "indexes": [
+      {
+        "name": "main",
+        "num_retention_days": 15,
+        "num_flex_logs_retention_days": 0
+      },
+      {
+        "name": "audit",
+        "num_retention_days": 30,
+        "num_flex_logs_retention_days": 365
+      },
+      {
+        "name": "debug",
+        "num_retention_days": 3
+      }
+    ]
+  }
+}

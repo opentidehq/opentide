@@ -22,7 +22,9 @@
 //! | [`budget_types`] | [`ResolvedBudget`], [`Source`], [`RuleFacts`] | 00 |
 //! | [`extract`] | a block's schedule and alert model, one file per platform | 04a to 04c |
 //! | [`simulate`] | rows to alerts; `signal` and `correlate` | 05a, 05b |
+//! | [`sample`] | a sample of runs extrapolated to the window, with its 90% interval | 08 |
 //! | [`budget`] | `resolve` | 02 |
+//! | [`catalogue`] | `validate`'s catalogue checks of `backtest.toml` | 02 |
 //! | [`gate`] | `grade`, `exit_code` | 03 |
 
 /// An enum of names: the variants, [`name`](#method.name) (the spelling
@@ -98,10 +100,13 @@ macro_rules! serialize_as_json {
 pub mod alert_model;
 pub mod budget;
 pub mod budget_types;
+pub mod catalogue;
 pub mod extract;
 pub mod gate;
+pub mod keys;
 pub mod observation;
 pub mod result;
+pub mod sample;
 pub mod schedule;
 pub mod simulate;
 pub mod window;
@@ -121,24 +126,47 @@ pub use result::{
 };
 pub use schedule::{Active, Clock, Mask, Run, Runs, Schedule, ScheduleSummary};
 pub use simulate::{SimError, Simulated};
-pub use window::{Window, WindowError};
+pub use window::{Window, WindowError, WindowSpec};
 
 /// What a function that a later issue fills answers until it is filled: a
 /// typed "not modelled yet", never a panic.
 ///
 /// `what` names the function (`extract::sentinel`, `gate::grade`), so a caller
 /// and a test can tell which stub spoke.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{what} is not modelled yet (backtest epic #3632)")]
 pub struct NotModelled {
     /// The function that is not filled in.
-    pub what: &'static str,
+    pub what: std::borrow::Cow<'static, str>,
+    /// A refusal, not a part that is not filled in: a schedule the backtest
+    /// will not place (backtest 1.7), which a host reports as `unsupported`
+    /// with `what` as its text.
+    refused: bool,
 }
 
 impl NotModelled {
     /// The answer of the function named `what`.
     pub const fn new(what: &'static str) -> Self {
-        Self { what }
+        Self {
+            what: std::borrow::Cow::Borrowed(what),
+            refused: false,
+        }
+    }
+
+    /// The refusal of a case the backtest does not model, named in `what` (a
+    /// zone, a date): it is `unsupported` for the rule, never a part to fill in
+    /// (see [`NotModelled::is_refusal`]).
+    pub const fn refusal(what: String) -> Self {
+        Self {
+            what: std::borrow::Cow::Owned(what),
+            refused: true,
+        }
+    }
+
+    /// Whether this is a refusal of a case, reported as `unsupported`, and not a
+    /// part that is not filled in yet.
+    pub const fn is_refusal(&self) -> bool {
+        self.refused
     }
 }
 

@@ -1158,10 +1158,11 @@ fn pipeline_variables(
     platforms: &[String],
     sharing: bool,
     warnings: &mut Vec<String>,
-) -> (IndexMap<String, Vec<String>>, Vec<String>) {
+) -> PipelineVariables {
     // Every enabled platform's tenants: the jobs that reach a tenant map
     // these from the CI secret store, whatever names they chose.
     let mut credentials = IndexMap::new();
+    let mut backtest = IndexMap::new();
     for platform in platforms {
         let file = root
             .join(".opentide/configurations/platforms")
@@ -1188,6 +1189,7 @@ fn pipeline_variables(
                 ));
             }
         }
+        backtest.insert(platform.clone(), backtest_variables(platform, &text));
         credentials.insert(platform.clone(), names);
     }
     // The destinations `share push` reaches: the share job maps their
@@ -1205,7 +1207,61 @@ fn pipeline_variables(
     } else {
         Vec::new()
     };
-    (credentials, sharing_credentials)
+    PipelineVariables {
+        credentials,
+        backtest,
+        sharing: sharing_credentials,
+    }
+}
+
+/// The variables a backtest of `platform`'s tenants needs: each tenant's
+/// `setup` with its `[tenants.backtest]` credential in place of the one it
+/// replaces (the connectors' merge), so a read-only credential is mapped and
+/// the deploy one is not; a tenant with no table, or a table that does not
+/// merge (`opentide validate` says why), keeps its `setup`'s.
+fn backtest_variables(platform: &str, text: &str) -> Vec<String> {
+    let object = |value: Option<&toml::Value>| {
+        value
+            .and_then(|value| opentide_core::json::Json::from_serialize(value).ok())
+            .and_then(|json| json.as_object().cloned())
+    };
+    let mut names: Vec<String> = Vec::new();
+    for tenant in ci::tenants_of(text) {
+        let Some(setup) = object(tenant.get("setup")) else {
+            continue;
+        };
+        let name = tenant
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default();
+        let merged = match object(tenant.get("backtest")) {
+            Some(table) => {
+                opentide_connectors::tenant::backtest_setup(platform, name, &setup, &table)
+                    .map_or_else(|_| setup.clone(), |(merged, _)| merged)
+            }
+            None => setup,
+        };
+        names.extend(
+            merged
+                .values()
+                .filter_map(opentide_core::json::Json::as_str)
+                .filter_map(opentide_workspace::info::env_reference)
+                .map(str::to_owned),
+        );
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// What the pipeline's jobs map from the CI secret store.
+struct PipelineVariables {
+    /// Each platform's tenants' `setup` variables.
+    credentials: IndexMap<String, Vec<String>>,
+    /// Each platform's tenants' backtest variables ([`backtest_variables`]).
+    backtest: IndexMap<String, Vec<String>>,
+    /// `sharing.toml`'s destinations'.
+    sharing: Vec<String>,
 }
 
 /// What a run did, or would do.
@@ -1321,8 +1377,11 @@ pub(crate) fn prepare(
     }
     ignored_flag_warnings(args, &mut warnings);
     let branch = pipeline_branch(args, root, cx, &mut warnings);
-    let (credentials, sharing_credentials) =
-        pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings);
+    let PipelineVariables {
+        credentials,
+        backtest: backtest_credentials,
+        sharing: sharing_credentials,
+    } = pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings);
     let mut options = ci::Options {
         provider: args.provider,
         platforms: platforms.clone(),
@@ -1338,6 +1397,7 @@ pub(crate) fn prepare(
         rules_folder: rules_folder(root, cx),
         credentials,
         sharing_credentials,
+        backtest_credentials,
         variable_groups: Vec::new(),
         app_token: false,
         prune: true,
@@ -2170,5 +2230,86 @@ name: mine
             refused.outcome.message
         );
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    /// A removal that is already done is not an error; one that cannot be
+    /// done is.
+    #[test]
+    fn a_removal_already_done_is_fine_and_one_that_fails_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("gone.yml"), "x").unwrap();
+        std::fs::create_dir(root.join("a-directory")).unwrap();
+        let run = |removals: &[&str]| Run {
+            files: Vec::new(),
+            removals: removals.iter().map(|path| (*path).to_owned()).collect(),
+            warnings: Vec::new(),
+            platforms: Vec::new(),
+            branch: "main".into(),
+            pipeline: String::new(),
+        };
+        assert!(write_ci_files(root, &run(&["gone.yml"])).is_ok());
+        assert!(!root.join("gone.yml").exists());
+        // Already removed: still fine.
+        assert!(write_ci_files(root, &run(&["gone.yml", "never-was.yml"])).is_ok());
+        // `remove_file` on a directory fails with something else.
+        let failed = write_ci_files(root, &run(&["a-directory"])).unwrap_err();
+        assert!(
+            failed.outcome.message.contains("a-directory"),
+            "{}",
+            failed.outcome.message
+        );
+    }
+
+    /// `--stdout` writes nothing, so the run plans no removal either: a
+    /// generated drift file is listed for removal only when files are written.
+    #[test]
+    fn a_stdout_run_plans_no_removal_of_the_generated_drift_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = Provider::GitHub.drift_path().unwrap();
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(
+            root.join(path),
+            "# Generated by opentide \u{2014} regenerate with `opentide setup ci github`\n",
+        )
+        .unwrap();
+        let options = ci::Options {
+            provider: Provider::GitHub,
+            platforms: Vec::new(),
+            staging: true,
+            inflight: true,
+            sharing: false,
+            lint_changed: false,
+            explorer_pages: false,
+            python_version: "3.12".into(),
+            opentide_version: "0.0.0".into(),
+            default_branch: "main".into(),
+            docs_output: "docs".into(),
+            rules_folder: String::new(),
+            credentials: IndexMap::new(),
+            sharing_credentials: Vec::new(),
+            variable_groups: Vec::new(),
+            app_token: false,
+            prune: true,
+            drift: false,
+            drift_options: ci::DriftOptions::default(),
+            backtest: false,
+            backtest_platforms: Vec::new(),
+            backtest_credentials: IndexMap::new(),
+            user_region: None,
+        };
+        let mut args = backtest_args(None);
+        let stage = stage::Stage::new();
+        assert_eq!(
+            drift_file_removal(&stage, &args, root, &options).unwrap(),
+            vec![path.to_owned()]
+        );
+        args.stdout = true;
+        assert!(
+            drift_file_removal(&stage, &args, root, &options)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

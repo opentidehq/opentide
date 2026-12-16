@@ -7,7 +7,7 @@
   "alert.severity": "5",
   "alert.suppress": "0",
   "alert.track": "0",
-  "alert_type": "number of events",
+  "alert_type": "always",
   "cron_schedule": "9 13 */1 * *",
   "description": "Repeated failed sign-ins.\n\nopentide rule 0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b",
   "disabled": "0",

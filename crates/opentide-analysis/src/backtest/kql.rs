@@ -146,14 +146,18 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                 queries += 1;
                 RowWise
             }
+            // A control command parses only alone, and the text that holds one has no query; the
+            // arm stays so that a grammar that lets one stand beside a query cannot make it
+            // row-wise.
             K::CONTROL_COMMAND => Unknown,
             K::LET_STATEMENT => let_shape(&node),
             K::TABULAR_SOURCE if is_scalar_reference(&node, &scalars) => RowWise,
             K::TABULAR_SOURCE => source_shape(&node, &bound),
             K::TABULAR_EXPRESSION => {
                 // A query's own expression is read through its source and operators; any other
-                // is a query inside an expression (`x in (T | project x)`, `(T | where y)`),
-                // but for the name of a constant `let` (`x in (list)`).
+                // is a query inside an expression (`x in (T | project x)`, `(T | where y)`,
+                // the body of a `toscalar` or a `materialize`), but for the name of a constant
+                // `let` (`x in (list)`).
                 if node
                     .parent()
                     .is_some_and(|p| matches!(p.kind(), K::QUERY | K::LET_STATEMENT))
@@ -166,6 +170,10 @@ fn shape_of(root: &SyntaxNode) -> QueryShape {
                     Aggregating
                 }
             }
+            // A subquery (of `mv-apply`, `fork`, `facet`, `partition`, ...) and the body of a
+            // `toscalar` or a `materialize` run a query of their own: not row-wise. Each is read
+            // through its operator or the arm above today; the arm stays so that a grammar that
+            // lets one stand somewhere new cannot fall through to `_ => RowWise`.
             K::SUBQUERY | K::TOSCALAR_EXPR | K::MATERIALIZE_EXPRESSION => Aggregating,
             K::FUNCTION_CALL => call_shape(&node, &bound),
             kind if is_operator(&node, kind) => operator_shape(&node),
@@ -546,8 +554,10 @@ fn stands_alone(call: &SyntaxNode) -> bool {
 /// `None` when the query reads no table (`print`, `datatable`); when a name holds a wildcard (`*`,
 /// `Sign*`, as in `search *` or `union Sign*`), which a quoted name would read as a table literally so
 /// called and count as empty (including a wildcard leg that the shape does not list); when it also
-/// reads a table of another database, a stored function or `table(...)`, whose sources a count of
-/// the listed ones would miss; when a name cannot be written back (a quote, a backslash or a newline
+/// reads a table of another database, a stored function, `table(...)`, `external_table(...)`,
+/// `materialized_view(...)`, a `let` function (or an alias of one) called with an argument (which
+/// may be a table), an `as` alias in any case, a piped `find`, or a subquery of `partition` or
+/// `mv-apply`, whose sources a count of the listed ones would miss; when a name cannot be written back (a quote, a backslash or a newline
 /// in it); and when the text does not parse.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
@@ -583,12 +593,39 @@ fn reads_unlisted_source(root: &SyntaxNode) -> bool {
     let bound = let_names(root);
     root.descendants().any(|node| match node.kind() {
         K::TABLE_PATTERN | K::QUALIFIED_TABLE => true,
+        // `T | as t1 | union t1`: the shape lists `t1` as a table, and it is a name the query binds.
+        // `T | find in (U) where ...`: the tables `find` reads are not in the shape.
+        K::AS_OPERATOR | K::FIND_OPERATOR => true,
+        // An operator the parser does not know, in any case (`AS t1`), or the source of a subquery of
+        // `partition by ... ( U | ... )` and `mv-apply ... on ( U | ... )`, which reads as one: its
+        // tables are not in the shape.
+        K::UNKNOWN_OPERATOR => true,
         K::FUNCTION_CALL => {
-            hidden_body(&node, &bound) || function_name(&node).as_deref() == Some("table")
+            hidden_body(&node, &bound)
+                || function_name(&node).is_some_and(|name| {
+                    SOURCE_FUNCTIONS
+                        .iter()
+                        .any(|source| source.eq_ignore_ascii_case(&name))
+                        // `let f = (t:(a:int)) { t | where a == 1 }; f(U)`, or `let g = f; g(U)`: an
+                        // argument of a call of a name the query binds may be a table, which the
+                        // shape does not list.
+                        || (node.children().next().is_some() && bound.contains(&name))
+                })
         }
         _ => false,
     })
 }
+
+/// The functions that read a table the shape does not list: by name, from another source, or from a
+/// stored definition.
+const SOURCE_FUNCTIONS: &[&str] = &[
+    "cluster",
+    "database",
+    "external_table",
+    "externaldata",
+    "materialized_view",
+    "table",
+];
 
 /// `name` as a query writes a table: in brackets and quotes, which is valid for any name. `None`
 /// for a name that is a wildcard, or that cannot be written back.
@@ -877,6 +914,22 @@ mod tests {
     }
 
     #[test]
+    fn a_toscalar_a_materialize_and_a_subquery_are_aggregating_whatever_they_hold() {
+        assert_eq!(shape("T | where a == toscalar(5)"), Aggregating);
+        assert_eq!(shape("T | where a == toscalar(U)"), Aggregating);
+        assert_eq!(shape("T | where a == toscalar(U | project a)"), Aggregating);
+        assert_eq!(shape("materialize(T)"), Aggregating);
+        assert_eq!(
+            shape("materialize(T | project a) | where a == 1"),
+            Aggregating
+        );
+        assert_eq!(shape("T | mv-apply x = a on (project x)"), Aggregating);
+        assert_eq!(shape("T | fork (project a) (project b)"), Aggregating);
+        assert_eq!(shape("T | facet by a with (project b)"), Aggregating);
+        assert_eq!(shape("T | partition by a (project b)"), Aggregating);
+    }
+
+    #[test]
     fn a_function_as_the_source_is_aggregating() {
         assert_eq!(shape("f() | where a == 1"), Aggregating);
         assert_eq!(shape("table(\"T\") | where a == 1"), Aggregating);
@@ -950,6 +1003,14 @@ mod tests {
     }
 
     #[test]
+    fn a_let_that_binds_a_query_is_not_told_even_when_nothing_reads_it() {
+        // The `let` is what is not row-wise, not only a use of its name as a source.
+        assert_eq!(shape("let t = T | where a == 1; U | project a"), Unknown);
+        assert_eq!(shape("let t = T; U | project a"), Unknown);
+        assert_eq!(shape("let t = T | where a == 1 | project a; U"), Unknown);
+    }
+
+    #[test]
     fn a_let_that_binds_a_parenthesised_query_is_aggregating() {
         assert_eq!(
             shape("let t = (T | where a == 1); t | project a"),
@@ -1001,6 +1062,16 @@ mod tests {
     #[test]
     fn an_aggregating_operator_outweighs_one_not_told() {
         assert_eq!(shape("T | frobnicate a | summarize count()"), Aggregating);
+    }
+
+    #[test]
+    fn a_control_command_beside_a_query_does_not_parse() {
+        // A control command parses only alone, so it is never a part of a query's tree and the
+        // text that holds one has no query: not told, by `tree`, not by a rule of its own.
+        for text in ["T | where a == 1 .show tables", "T;\n.show tables"] {
+            assert!(opentide_kql::inspect::syntax_tree(text).is_none(), "{text}");
+            assert_eq!(shape(text), Unknown, "{text}");
+        }
     }
 
     #[test]
@@ -1147,6 +1218,16 @@ mod tests {
         // The parentheses are a query of their own where the list is not of a let's constant.
         assert_eq!(shape("let l = 5; T | where a in (l | take 1)"), Aggregating);
         assert_eq!(shape("let l = 5; (l) | where a == 1"), Aggregating);
+        // A query of the let's name in the list, not the name alone: its own `where` has one
+        // operator more than a reference has, and the list is no excuse.
+        assert_eq!(
+            shape("let l = 5; T | where a in (l | where x == 1)"),
+            Aggregating
+        );
+        assert_eq!(
+            shape("let l = 5; T | where a in (l | project x)"),
+            Aggregating
+        );
         assert_eq!(shape("let l = 5; T | where a in (l)"), RowWise);
     }
 
@@ -1556,5 +1637,83 @@ mod tests {
         assert_eq!(sources("// nothing"), None);
         assert_eq!(sources("T | where (a"), None);
         assert_eq!(sources("let x = 1;"), None);
+    }
+
+    #[test]
+    fn a_let_function_called_with_an_argument_may_read_a_table_the_shape_does_not_list() {
+        for text in [
+            "let f = (t:(a:int)) { t | where a == 1 }; f(U) | union T",
+            "let f = (t:(a:int)) { t | where a == 1 }; T | join (f(U)) on a",
+            "let f = (n:int) { T | where a == n }; union T, f(1)",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
+        // A function with no argument reads the tables its body shows, which the shape lists.
+        assert_eq!(
+            sources("let f = () { T | where a == 1 }; f() | union U"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
+        );
+        // A `let` that is not a function does not make a call one.
+        assert_eq!(
+            sources("let n = 5; T | where a == n"),
+            found(&["T"], "['T']\n| count")
+        );
+    }
+
+    #[test]
+    fn an_as_alias_is_not_a_table_and_a_piped_find_reads_tables_the_shape_does_not_list() {
+        for text in [
+            "T | as t1 | union t1",
+            "T | as t1 | where a == 1",
+            "T | join (U | as u1 | where a == 1) on a",
+            "T | find in (U) where x == 1",
+            "T | where a == 1 | find in (U, V) where x == 1",
+            "T | AS t1 | union t1",
+            "T | As t1 | union t1",
+            "T | aS t1 | where a == 1",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
+    }
+
+    #[test]
+    fn a_source_that_is_read_by_name_or_inside_a_subquery_the_shape_does_not_list_names_none() {
+        for text in [
+            "T | where a == 1 | union external_table(\"x\")",
+            "T | union materialized_view(\"x\")",
+            "T | join kind=inner (external_table(\"x\")) on k",
+            "T | join (MATERIALIZED_VIEW(\"x\")) on k",
+            "T | partition by a ( U | where b == 1 )",
+            "T | mv-apply x = a on ( U | where y == x )",
+            "let f = (t:(a:int)) { t | where a == 1 }; let g = f; g(U) | union T",
+            "let f = (t:(a:int)) { t | where a == 1 }; let g = f; let h = g; h(U) | union T",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
+        // The shapes they are mistaken for stay: a partition with braces lists its tables, an alias
+        // of a function called with no argument reads what its body shows.
+        assert_eq!(
+            sources("T | partition by a { U | where b == 1 }"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
+        );
+        assert_eq!(
+            sources("let f = () { T | where a == 1 }; let g = f; g() | union U"),
+            found(&["T", "U"], "union ['T'], ['U']\n| count")
+        );
+    }
+
+    #[test]
+    fn every_function_that_reads_a_source_by_name_is_in_the_list() {
+        for name in [
+            "cluster",
+            "database",
+            "external_table",
+            "externaldata",
+            "materialized_view",
+            "table",
+        ] {
+            assert!(SOURCE_FUNCTIONS.contains(&name), "{name}");
+        }
+        assert_eq!(SOURCE_FUNCTIONS.len(), 6);
     }
 }

@@ -255,6 +255,40 @@ fn is_secret(profile: &Profile, at: &[Segment]) -> bool {
         .any(|secret| path::covers_text(secret, at))
 }
 
+/// The `secrets` patterns of *platform*'s drift profile: the paths under
+/// which nothing is printed.
+#[must_use]
+pub fn secrets_of(platform: &str) -> &'static [&'static str] {
+    match platform {
+        "sentinel" => crate::sentinel::DRIFT.secrets,
+        "microsoft_defender" => crate::microsoft_defender::DRIFT.secrets,
+        "splunk" => crate::splunk::DRIFT.secrets,
+        "sentinel_one" => crate::sentinel_one::DRIFT.secrets,
+        "harfanglab" => crate::harfanglab::DRIFT.secrets,
+        "carbon_black_cloud" => crate::carbon_black::DRIFT.secrets,
+        "elastic" => crate::elastic::DRIFT.secrets,
+        "sysdig" => crate::sysdig::DRIFT.secrets,
+        "graylog" => crate::graylog::DRIFT.secrets,
+        "exabeam" => crate::exabeam::DRIFT.secrets,
+        "google_secops" => crate::google_secops::audit::DRIFT.secrets,
+        "datadog" => crate::datadog::DRIFT.secrets,
+        _ => &[],
+    }
+}
+
+/// Whether *path* (a difference's path) of *platform* is one its profile
+/// marks `secrets`, or lies under one: a path that does not read is taken as
+/// one, since nothing is known of what it names.
+#[must_use]
+pub fn is_secret_path(platform: &str, path: &str) -> bool {
+    let Some(segments) = path::split(path) else {
+        return true;
+    };
+    secrets_of(platform).iter().any(|pattern| {
+        path::parse_pattern(pattern).is_none_or(|pattern| path::covers(&pattern, &segments))
+    })
+}
+
 /// What replaces a secret value, and an identifier a report must not print.
 pub const REDACTED: &str = "<redacted>";
 
@@ -660,6 +694,20 @@ mod tests {
         };
         assert!(diff(&sent, &held, &patching).is_empty());
         assert_eq!(diff(&sent, &held, &Profile::default()).len(), 1);
+    }
+
+    #[test]
+    fn a_profile_without_durations_of_its_own_reads_no_seconds() {
+        assert_eq!(no_seconds("PT1H"), None);
+        assert_eq!(no_seconds("3600"), None);
+        let profile = Profile {
+            durations: &["every"],
+            ..Profile::default()
+        };
+        let sent = json(r#"{"every": "PT1H"}"#);
+        let held = json(r#"{"every": "PT01H00M00S"}"#);
+        assert_eq!(diff(&sent, &held, &profile).len(), 1);
+        assert!(diff(&sent, &sent, &profile).is_empty());
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! `'...'` stays literal, a multi-line string stays multi-line). A list of
 //! strings keeps the items that stay, with their comments, in their places.
 
-use toml_edit::{Array, DocumentMut, Item, Value};
+use toml_edit::{Array, Decor, DocumentMut, Item, Value};
 
 /// One step of a path into a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,6 +275,22 @@ fn commented(old: &Array) -> bool {
         || has(old.decor().suffix())
 }
 
+/// How the items after the first lay out: as the second does; with only one
+/// item to go by, as the first, but set off by a space as a list is.
+fn rest_layout(old: &Array, first: Option<&Decor>) -> Option<Decor> {
+    old.get(1).map(|item| item.decor().clone()).or_else(|| {
+        first.cloned().map(|mut decor| {
+            if decor
+                .prefix()
+                .is_none_or(|prefix| prefix.as_str() == Some(""))
+            {
+                decor.set_prefix(" ");
+            }
+            decor
+        })
+    })
+}
+
 /// `texts` as an array, in the layout of `old`. Without comments in the
 /// array, the items that stay keep their place and a new item takes the layout
 /// of its neighbours. With comments, a comment belongs to the place it is
@@ -288,10 +304,7 @@ fn strings_like(old: &Array, texts: &[String]) -> Option<Array> {
         held.push((item.as_str()?, item));
     }
     let first = old.get(0).map(|item| item.decor().clone());
-    let rest = old
-        .get(1)
-        .map(|item| item.decor().clone())
-        .or_else(|| first.clone());
+    let rest = rest_layout(old, first.as_ref());
     let layout = |place: usize| {
         if place == 0 {
             first.clone()
@@ -370,10 +383,8 @@ fn strings_like(old: &Array, texts: &[String]) -> Option<Array> {
                 array.push_formatted(value);
             } else {
                 let mut value = Value::from(text.as_str());
-                match layout(place) {
-                    Some(layout) => *value.decor_mut() = layout,
-                    None if place > 0 => value.decor_mut().set_prefix(" "),
-                    None => {}
+                if let Some(layout) = layout(place) {
+                    *value.decor_mut() = layout;
                 }
                 array.push_formatted(value);
             }
@@ -416,6 +427,15 @@ mod tests {
         assert_eq!(
             apply(before, &[text(&at("macros", 0, "condition"), "a and c")]).unwrap(),
             after
+        );
+    }
+
+    #[test]
+    fn items_added_to_a_one_item_list_are_set_off_by_a_space() {
+        let before = "[[lists]]\nname = \"l\"\nitems = [\"a\"]\n";
+        assert_eq!(
+            apply(before, &[texts(&at("lists", 0, "items"), &["a", "b", "c"])]).unwrap(),
+            "[[lists]]\nname = \"l\"\nitems = [\"a\", \"b\", \"c\"]\n"
         );
     }
 
@@ -700,5 +720,47 @@ mod tests {
             );
             assert_eq!(apply(before, &[]).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn an_empty_commented_array_given_no_items_stays_as_it_is() {
+        let before = "items = [ # none yet\n]\n";
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &[])]).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_comment_after_the_last_item_makes_the_array_one_that_cannot_shrink() {
+        // The comment sits only after the last comma, before `]`.
+        let before = "items = [\n  \"a\",\n  \"b\",\n  # the rest\n]\n";
+        assert!(matches!(
+            apply(before, &[texts(&[Seg::key("items")], &["a"])]),
+            Err(Error::Kind(_))
+        ));
+        // Items are replaced place by place and the comment stays.
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &["x", "y"])]).unwrap(),
+            "items = [\n  \"x\",\n  \"y\",\n  # the rest\n]\n"
+        );
+    }
+
+    #[test]
+    fn a_list_item_that_stays_keeps_its_quoting_and_a_repeated_one_is_kept_once_each() {
+        let before = "items = ['a', 'b', 'a']\n";
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &["a", "c", "a"])]).unwrap(),
+            "items = ['a', \"c\", 'a']\n"
+        );
+        // One held `a` serves one `a` only: the second is a new item.
+        assert_eq!(
+            apply(
+                "items = ['a']\n",
+                &[texts(&[Seg::key("items")], &["a", "a"])]
+            )
+            .unwrap(),
+            "items = ['a', \"a\"]\n"
+        );
     }
 }

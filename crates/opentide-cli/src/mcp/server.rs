@@ -60,6 +60,18 @@ impl Manifest {
     }
 }
 
+/// The tools the server lists: the manifest's, and `backtest_rule` while a
+/// platform's backtest is available (`advertised`). If none were, the tool
+/// would answer `operation_unsupported` and not be listed, so no client plans
+/// around it.
+fn listed_tools(manifest: &ListToolsResult, advertised: bool) -> ListToolsResult {
+    let mut listed = manifest.clone();
+    if advertised && let Ok(tool) = from_value(super::backtest::definition()) {
+        listed.tools.push(tool);
+    }
+    listed
+}
+
 fn from_value<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {
     serde_json::from_value(value)
 }
@@ -390,7 +402,10 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
-        std::future::ready(Ok(self.manifest.tools.clone()))
+        std::future::ready(Ok(listed_tools(
+            &self.manifest.tools,
+            super::backtest::advertised(),
+        )))
     }
 
     async fn call_tool(
@@ -619,6 +634,36 @@ mod tests {
         );
         assert!(!manifest.resources.resources.is_empty());
         assert!(!manifest.templates.resource_templates.is_empty());
+    }
+
+    #[test]
+    fn backtest_rule_is_listed_only_while_a_backtest_is_available() {
+        let manifest = Manifest::load("1.2.3");
+        let names = |advertised: bool| -> Vec<String> {
+            listed_tools(&manifest.tools, advertised)
+                .tools
+                .iter()
+                .map(|tool| tool.name.to_string())
+                .collect()
+        };
+        assert_eq!(names(false).len(), 11);
+        assert!(!names(false).contains(&"backtest_rule".to_owned()));
+        let listed = names(true);
+        assert_eq!(listed.len(), 12);
+        assert_eq!(listed.last().map(String::as_str), Some("backtest_rule"));
+        // The registry says a backtest has shipped: the server lists the tool.
+        assert!(super::super::backtest::advertised());
+        assert_eq!(
+            listed_tools(&manifest.tools, super::super::backtest::advertised())
+                .tools
+                .len(),
+            12
+        );
+        // The definition reads, and is the tool's own.
+        let definition = super::super::backtest::definition();
+        assert_eq!(definition["name"], super::super::backtest::TOOL);
+        assert_eq!(definition["inputSchema"]["type"], "object");
+        assert_eq!(definition["annotations"]["openWorldHint"], true);
     }
 
     #[test]

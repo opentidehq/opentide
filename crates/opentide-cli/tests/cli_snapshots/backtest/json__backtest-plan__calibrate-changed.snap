@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-plan/calibrate-changed
+---
+args: opentide --json backtest --calibrate --changed
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "backtest",
+  "duration_ms": 0,
+  "error": "--calibrate cannot be combined with --changed: it reads the deployed rules, not a change",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--calibrate",
+    "code": "usage_error",
+    "crash_log": null,
+    "message": "--calibrate cannot be combined with --changed: it reads the deployed rules, not a change",
+    "suggestion": null
+  },
+  "message": "--calibrate cannot be combined with --changed: it reads the deployed rules, not a change",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

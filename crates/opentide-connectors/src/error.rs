@@ -114,7 +114,8 @@ pub enum ConnectorError {
         message: String,
     },
     /// The tenant answered and refused: a query it cannot run, a rule it
-    /// will not take, a credential it does not accept. The
+    /// will not take. A credential it does not accept is
+    /// [`ConnectorError::Authentication`], not this. The
     /// message names the tenant; *detail* is the tenant's own words.
     #[error("{message}")]
     Refused {
@@ -141,6 +142,34 @@ pub enum ConnectorError {
         message: String,
         /// What the tenant answered, when it is worth logging.
         detail: Option<String>,
+    },
+    /// The tenant refused a request for what the credential may do (HTTP
+    /// `403`: the credential is known, a privilege is missing). Unlike
+    /// [`ConnectorError::Authentication`] (`401`, a credential the tenant does
+    /// not accept) a backtest falls back from a plan that needs the privilege
+    /// to one that does not.
+    #[error("{message}")]
+    Forbidden {
+        /// The platform's identifier.
+        platform: String,
+        /// The tenant's name.
+        tenant: String,
+        /// What the client says, in fixed words.
+        message: String,
+        /// What the tenant answered, when it is worth logging.
+        detail: Option<String>,
+    },
+    /// The backtester itself has no way to measure this rule on this tenant
+    /// (a language it cannot replay): nothing the tenant did, and nothing a
+    /// request answered for it.
+    #[error("{message}")]
+    Unsupported {
+        /// The platform's identifier.
+        platform: String,
+        /// The tenant's name.
+        tenant: String,
+        /// Why, in fixed words.
+        message: String,
     },
     /// An asynchronous search outlived its timeout and was stopped
     /// (a query that timed out, not a tenant that is down).
@@ -246,6 +275,25 @@ impl ConnectorError {
             tenant: tenant.to_owned(),
             message: message.into(),
             detail: None,
+        }
+    }
+
+    /// A privilege the credential lacks (HTTP `403`).
+    pub fn forbidden(platform: &str, tenant: &str, message: impl Into<String>) -> Self {
+        Self::Forbidden {
+            platform: platform.to_owned(),
+            tenant: tenant.to_owned(),
+            message: message.into(),
+            detail: None,
+        }
+    }
+
+    /// A rule the backtester has no way to measure here.
+    pub fn unsupported(platform: &str, tenant: &str, message: impl Into<String>) -> Self {
+        Self::Unsupported {
+            platform: platform.to_owned(),
+            tenant: tenant.to_owned(),
+            message: message.into(),
         }
     }
 

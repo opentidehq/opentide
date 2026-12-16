@@ -65,7 +65,7 @@ exit: 1
       "tenant": "soc"
     }
   ],
-  "message": "Deployment failed · 1 created, 1 updated, 1 deleted, 1 failed, 0 not attempted · <SECONDS>",
+  "message": "Deployment failed · 1 created, 1 updated, 1 skipped, 1 failed, 0 not attempted · <SECONDS>",
   "next_actions": [],
   "ok": false,
   "plan": {
@@ -116,9 +116,9 @@ exit: 1
       "id": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0005",
       "name": "Elastic retire rule",
       "platform": "elastic",
-      "reason": null,
+      "reason": "already gone from the tenant",
       "seconds": 0.0,
-      "status": "deployed",
+      "status": "skipped",
       "tenant": "soc"
     }
   ],
@@ -130,13 +130,13 @@ exit: 1
   ],
   "summary": {
     "create": 1,
-    "delete": 1,
+    "delete": 0,
     "disable": 0,
     "failed": 1,
     "not_attempted": 0,
     "platforms": 1,
     "seconds": 0.0,
-    "skipped": 0,
+    "skipped": 1,
     "tenants": 1,
     "unchanged": 0,
     "update": 1,

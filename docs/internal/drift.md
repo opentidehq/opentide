@@ -245,7 +245,7 @@ issue step runs for exit 1 with the report written, and closes the issue only on
 |---|---|---|---|
 | `sentinel` ✅ | ARM `GET …/alertRules/{uuid}` | none (the uuid is the name) | durations in seconds; `arm_default`; ordered lists |
 | `microsoft_defender` ✅ | Graph beta `GET /security/rules/detectionRules/{id}` | `opentide-` id prefix | `status: autoDisabled` is a drift of its own (`microsoft_defender::changes`); tactics as sets; a `404` naming the rule is `missing`, any other is the route's |
-| `splunk` ✅ | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; `SavedSearch::unchanged` (`holds` of `wanted`) reads `disabled` even when not sent, and ignores the send-time cron minute; `wanted` restores a documented typed setting the block stops setting (`TYPED_DEFAULTS`, #3610); the typed settings with no documented default stay the tenant's (specifications `specs/drift.md` 1.3, *The unchanged check*) |
+| `splunk` ✅ | `GET saved/searches/<name>` (Atom) | description line `opentide rule <uuid>` | booleans `1/true`; `SavedSearch::unchanged` (`holds` of `wanted`) reads `disabled` even when not sent, and ignores the send-time cron minute; `wanted` restores every setting the compile can emit that the block stops setting (`TYPED_DEFAULTS`: the schedule, the trigger condition, `actions` and each action's switch, the documented typed settings; #3610); an action's parameters (inherited from `alert_actions.conf`) are the tenant's, or, for an action the request turns on, what `GET alerts/alert_actions/<name>` answers (`Splunk::inherited_for`, #3610), to what Splunk holds when nothing sets it (read from Splunk Enterprise 10.6.1.1); `actions` is compared as a set; `advanced` keys stay the tenant's (specifications `specs/drift.md` 1.3, *The unchanged check*) |
 | `sentinel_one` ✅ (not yet qualified) | `GET /web/api/v2.1/cloud-detection/rules?ids=` | none | ids about 1.9e18: never parse them as floats; an empty `data` is `missing`, even when expected disabled; `coolOffSetting` or `coolOffSettings` is unverified ([#3599](https://github.com/opentidehq/opentide/issues/3599)) |
 | `crowdstrike` ✅ (not yet qualified) | `GET /correlation-rules/entities/rules/v1?ids=` | `comment` prefix | PATCH strips nulls, so stale tactics and techniques stay (a deploy bug) |
 | `harfanglab` (read-back landed, not yet qualified) | `SigmaRule/{uuid}/`, `YaraFile/{uuid}/`, both by uuid | none | verdict `harfanglab::unchanged`; the dry run's body is `[{method, url, body}]`, read by `harfanglab::expectation`; a `404` with a JSON `detail` is `missing`, any other `404` is the route's |
@@ -322,6 +322,26 @@ apply(&WriteBack, &dyn WriteFs, &Validated)             -> Result<Applied, Apply
   the caller, so a proof cannot be minted without running it. On failure `broke` names the findings that fail
   validation alone; when the workspace failed before the write-back (`baseline_failed`) no finding is blamed.
   The command maps `!valid` to `drift_fix_invalid`.
+* **The command (`commands/drift_fix_repository.rs`).** `drift fix` plans one write-back over every finding
+  that resolves toward the repository (`Audit.held` through `drift::Finding.held` is the `held`), gates it with
+  `apply_to_copy` (`query_check`, `platform_configurations` and the drift policy check), and maps each finding's
+  `WriteBack::outcome` to its row: `Resolved` is `planned` (`applied` after `apply`), `NotExpressible` is
+  `not_expressible` with the first refused field's code as `reason_code` (the first in the order of the
+  finding's differences) and a `reason` that names every refused field and only counts one whose difference
+  prints as `<redacted>`, `Reported` is `reported` with the engine's code. Every engine code is a `reason_code`
+  of a `not_expressible` row; the engine's `conflict` (two findings, one field) is a code, never the row's
+  `result: conflict`. A gate failure makes each fix the refused write-back would have written `not_attempted`
+  (`write_back_invalid`; it wins over `not_expressible` for a partly expressible finding, whose reason still names its
+  refused fields and whose `files` still list what would have been written), names the gate's diagnostic codes
+  (codes only) in the reason of the findings in `Verdict.broke`, and keeps the run `drift_fix_invalid` (a `failed`
+  row would outrank it). A deploy sends exactly the Falco entries its own plan sends with a rule
+  (`deploy_definitions::entries_sent_with_rule`, the code a narrowed run chooses them by), on its one tenant. `apply` is `--yes`, before any
+  deploy: a failure is `failed` (`workspace_changed`, `write_failed`, `write_refused`) and the deploys are
+  `not_attempted` (`write_back_failed`; `write_back_invalid` for a gate failure). A deploy then starts only if
+  each object it sends besides its own is `in_sync`, `inflight`, sent by a deploy that starts, or written back
+  whole: the Falco entries its own plan sends with a Sysdig rule on its tenant; else `not_attempted`
+  with `definition_unresolved` or `not_compared` (`--kind` left the Falco entries it sends out, or an object
+  could not be read).
 * `Verdict.proof` is a `Validated` token, `Some` exactly when the gate passed, issued for this write-back
   (a fingerprint of its files); `apply` takes it and refuses (`NotValidated`) any other, so a caller
   cannot write what did not pass.

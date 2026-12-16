@@ -31,6 +31,8 @@ There is no soft-failure exit code. Warnings are listed under `warnings` in JSON
 
 [`opentide drift`](./drift.md#exit-codes) exits `1` with `drift_found` when a tenant is out of step with the repository (`--allow-drift` exits `0`), and with `drift_incomplete` when nothing drifted but some objects could not be read. Exit `1` is always a finished comparison: a run that could not compare (a configuration that does not load, a failed plan, a report that could not be written) exits `2`. [`opentide drift fix`](./drift.md#opentide-drift-fix) runs that comparison, then exits `1` with `drift_fix_failed` (a deploy failed), `drift_incomplete` (an object was not read) or `drift_unresolved` (a finding had no direction or is only reported), in that order of precedence; a dry run that planned every finding exits `0` with status `planned`.
 
+`opentide backtest` exits `1` only for a result at level `error`: with the bundled configuration nothing is, and `breach = "error"` in `backtest.toml` turns the gate on. A usage error, a `backtest.toml` that fails validation (the failure's code is the file's own, `backtest_unknown_key` and so on) and a checkout `--changed` cannot read exit `2`, never `0`. A tenant whose credentials are unset or refused is `unreachable`, at the `unmeasured` level, not exit `2`. See [`opentide backtest`](./backtest.md#exit-codes).
+
 `migrate vocab-scope` exits `2` (`needs_human_decision`) when values are defined under several stages and need a person to choose; `--force` makes that a success.
 
 ## How warnings vs errors work

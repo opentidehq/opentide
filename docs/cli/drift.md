@@ -24,7 +24,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 | Option | Purpose |
 |--------|---------|
 | `--platform` | Only this platform. Repeatable: several platforms are compared together, and one given twice counts once. Omitted: every enabled platform |
-| `--tenant` | Only this tenant. Repeatable |
+| `--tenant` | Only this tenant. Repeatable. A name no platform in scope configures is a usage error (`usage_invalid_value`, exit `2`) that names the configured tenants and the closest one, not a run that compares nothing |
 | `--strategy` | Only the tenants that accept this strategy, `PREVIEW` or `RELEASE`, as `deploy` filters them (`all` is both). Repeatable. Omitted: both. The nightly job passes `RELEASE` unless `setup ci --drift-strategy` says otherwise, so a staging tenant holding a pull request's preview is not read as drift by default |
 | `--kind` | Only this object kind. Repeatable. `rule`, and Sysdig's `sysdig_falco_definition`, `sysdig_policy_membership` and `sysdig_policy_name`, are registered; any other value is a usage error (exit `2`) that lists the registered ones |
 | `--format` | `text` (the default), `markdown` or `json`. `markdown` and `json` print the report as the whole of stdout, or write it to `--output` |
@@ -70,7 +70,7 @@ A drifted rule lists each field that differs: its path (keys joined by `.`, an i
 | `sentinel_one` | ✅ `GET /web/api/v2.1/cloud-detection/rules?ids=`, not yet qualified | `unchanged`: the `{data, filter}` body a deploy sends against the rule the list answers for the id (read as text, never a float): every member the deploy writes must match and every other member the tenant holds, except those SentinelOne writes itself, is a difference; the rule's scope must be the one the filter names, or a narrower scope's parents. A rule the list omits is `missing`, even when expected disabled. A cool-off held as `coolOffSettings` (the plural) is `drifted` until [#3599](https://github.com/opentidehq/opentide/issues/3599) settles the member's name |
 | `bitdefender` | ✅ `getCustomRulesList` with `type: 1` (without it the list is the exclusions), paged, scanned for the id deployment state records; one listing per tenant per run, not one per rule; not yet qualified | `unchanged`: the `updateCustomRule` a deploy would send, whole: a sent member must be held as sent, and a `description`, `tags`, `targets` or `settings` member the block no longer sets must be empty on the tenant, because an update keeps what it is not sent; `enableAutomaticActions`, which GravityZone writes itself, is ignored. A rule absent from a complete listing is `missing`, except when expected disabled: GravityZone's disable creates nothing for a rule it does not find, so held disabled or absent is `in_sync`. A listing that fails on any page reads `unreadable` (or `not_reached` for a refused key), never `missing` |
 | `harfanglab` | ✅ not yet qualified: `GET` of `SigmaRule/{uuid}/` or `YaraFile/{uuid}/`, by the rule's kind | `unchanged`: every member the body sends equals the one held, and no member a deploy can write (`enabled`, `source_id`, ...) that the body leaves out holds a value. A YARA file is expected as its dry-run body has it, so an `enabled` or `block_on_agent` it holds is reported until the platform spec says it is the tenant's |
-| `splunk` | ✅ `GET saved/searches/<name>`, the read a deploy makes before it writes; a rule that should be gone is read as the saved searches that carry its UUID | `SavedSearch::unchanged`: only the settings the deploy sends are compared (the rest of the saved search is the tenant's, an `advanced` key the block no longer sets included), a boolean is `1` or `0` however it is written, a search disabled by hand is a difference at `disabled`, and in `current` scheduling the minute (and hour) the send writes into `cron_schedule` matches any value while the rest of the schedule is compared. A documented typed setting the block stops setting (`alert.expires`, `alert.suppress*`, `alert.digest_mode`, `alert.severity`, `alert_condition`, `dispatch.*_time`) must hold its Splunk default, and the next deploy writes it back; `cron_schedule`, `is_scheduled`, `alert_type`, `alert_comparator`, `alert_threshold`, `actions` and the Enterprise Security `action.*` settings have no documented default here and stay the tenant's |
+| `splunk` | ✅ `GET saved/searches/<name>`, the read a deploy makes before it writes; a rule that should be gone is read as the saved searches that carry its UUID | `SavedSearch::unchanged`: only the settings the deploy sends are compared (the rest of the saved search is the tenant's, an `advanced` key the block no longer sets included), a boolean is `1` or `0` however it is written (and a text setting such as a description or a title sent as `t`, `true` or `yes` is held as `1`, `f`, `false` or `no` as `0`, any case, because Splunk stores those words so; `y`, `on` and the rest stay as sent), a search disabled by hand is a difference at `disabled`, and in `current` scheduling the minute (and hour) the send writes into `cron_schedule` matches any value while the rest of the schedule is compared. A setting the block stops setting that the compile can emit (`alert.expires`, `alert.suppress*`, `alert.digest_mode`, `alert.severity`, `alert_condition`, `dispatch.*_time`, the schedule `cron_schedule` and `is_scheduled`, the trigger condition `alert_type`, `alert_comparator` and `alert_threshold`, `actions`, each action's `action.<name>` switch and `action.correlationsearch.enabled`) must hold what Splunk holds when nothing sets it (empty, off, or `always`), and the next deploy writes it back. An action's parameters (`action.<name>.param.*`, `action.email.*`, the correlation search's label and annotations) are inherited from the tenant's `alert_actions.conf`, which an organisation customises, so an omitted one is the tenant's while the deploy leaves the action off. When the deploy turns the action on (`notable`, `risk`, `email`) and the block omits a parameter, drift reads the tenant's own default once per run (`GET alerts/alert_actions/<name>`) and the saved search must hold it; where the tenant does not answer, or for a recipient (`action.email.to`, which Splunk refuses to clear) and the correlation search's settings, it stays the tenant's. The other settings of the saved search, an `advanced` key the block no longer sets included, stay the tenant's. `actions` is compared as a set, as Splunk answers it sorted. The defaults were read from Splunk Enterprise 10.6.1.1 |
 | `carbon_black_cloud` | ✅ The rule's watchlist report: `GET .../watchlists`, the watchlist's `report_ids`, then `GET .../reports/<id>`, each read once for the run. The watchlist and report the rule goes to come from the rule compiled for its tenant, not from the dry run's two writes, which name neither. **Not yet qualified**: its parity fixtures are synthetic, not recorded from a tenant | `unchanged`: the report a deploy would `PUT` back, compared with its timestamp, empty members and the order of IOCs and tags aside. A rule whose status is `DISABLED` or `REMOVED` is gone when its report is deleted or its IOC taken out of it, so it is in sync only when absent and `lingering` while held. A rule that compiles to no report, or whose watchlist names a variable, is `unreadable` |
 | `exabeam` | `GET /correlation-rules/v2/rules/{id}` by the id deployment state keeps, paced to 100 requests a minute with every other Exabeam request. **Not yet qualified:** the platform spec does not state the read-back yet, so its `drift` capability stays `no`. | `unchanged`: a `PUT` replaces the rule, so every member held must be one the body sends, empty or `false`, or one Exabeam writes itself (`id`, `type`, `author`, `lastModifier`, `createdAt`, `updatedAt`, `lastTriggeredAt`, `timesTriggered`, `timesSuppressed`); a rule Exabeam stopped (`autoDisabled: true`) is `drifted` at `autoDisabled` unless it is expected disabled; a rule expected disabled is in sync held disabled or absent. A `404` whose error body names the rule's id is `missing`; any other `404` (one that names nothing included), a `401` or a `403` is `not_reached` |
 | `sysdig` | ✅ `GET /api/secure/rules/{id}` by the id deployment state records, not yet qualified; a rule to disable also reads the tenant's one `GET /api/v2/policies` listing | `unchanged`: the check the deploy skips an unchanged `PUT` by (name, description, tags as a set, `details.*` as sysdig-1.1 normalises them, exceptions and the engine version always compared), with the members Sysdig writes itself ignored. A rule to disable must also be held by none of the policies deployment state records for it, since a disable leaves them all; a rule it no longer finds is in sync, and a tuning, whose disable deletes it, is expected absent. A `404` is `missing` only when its answer names the rule id |
@@ -106,7 +106,7 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 | `0` | `skipped` | | Nothing could be compared: every expectation is `unsupported` |
 | `1` | `issues` | `drift_found` | At least one object drifted, is missing, lingers or was not deployed. `--allow-drift` makes it exit `0` with `status: issues` (and `failure` `null`, as for every exit `0`), when every object was compared |
 | `1` | `failed` | `drift_incomplete` | No drift, but some objects could not be read. With `--allow-drift`, also when drift was found: a run that could not read a tenant is never a pass |
-| `2` | `failed` | `usage_*` | A usage error, such as `--format html` or `--kind macro` |
+| `2` | `failed` | `usage_*` | A usage error, such as `--format html`, `--kind macro` or `--tenant` naming no configured tenant |
 | `2` | `failed` | `drift_policy_invalid` | `.opentide/configurations/drift.toml` does not read, or two of its rules overlap |
 | `2` | `failed` | the cause's own code | A run that kept the comparison from running or its report from being written: the configuration does not load, the plan fails, `output_not_written` |
 
@@ -167,7 +167,13 @@ opentide --json drift fix --to tenant --only tenant --format markdown --output o
 
 A finding's direction is `--to` when given, else the drift policy (`.opentide/configurations/drift.toml`), else none. A finding with no direction is only listed, so without `--to` and without a policy `drift fix` changes nothing and exits `1` with `drift_unresolved`. A finding whose differences resolve to both directions is a `conflict`: nothing is fixed for it, because a run never writes one object both to the tenant and to the repository. A direction a kind does not support (`tenant` for `sysdig_policy_name`, whose name opentide never changes on a tenant) leaves its findings unresolved.
 
-> The write-back to the repository is not part of this release. Until it lands, a finding resolved toward the repository (by `--to repository` or by the policy) is `planned` in a dry run: `--yes` refuses a run that resolves anything that way, with a usage error and before anything is sent.
+### Toward the repository
+
+A fix toward the repository edits the workspace so that the next deploy would send what the tenant holds. Only fields with a reverse mapping are written: a rule's query or condition and severity (into the platform block of the rule, or the rule's shared field where the platform compiles from it; an Elastic rule's `risk_score` too, into the block's `risk`), a Sysdig Falco macro's condition or list's items (into the entry of `platforms/sysdig.toml` for the tenant), a membership's policy ids (into the block's `policies`) and a policy's name (its `name` label). An Elastic rule's severity and risk score are separate fields when its block sets `risk`: the severity goes to the block's `severity` (its `default` when that is a table) or to `response.alert_severity`, and the score to `risk` (or `risk.score`); a held `low` is written as `Low`, which compiles back to it. When the block sets no `risk`, Kibana's score is derived from the alert level, so a changed severity is written only when the tenant's score is the one the level derives (`Informational` 1, `Low` 21, `Medium` 47, `High` 73, `Critical` 99), and one write reproduces both; any other pair, or a score changed alone, is `derived_field`, since write-back never adds a `risk` key. Comments, key order, quoting, indentation and a block scalar's header (`|`, `|-`, `|+`, `>`) are kept (a block scalar whose text is unchanged apart from its trailing line breaks is not touched, and a changed one keeps its indicator where the text still reads back exactly), and a rule file's `metadata.modified` becomes the day of the fix and `metadata.version` rises by one step.
+
+The whole write-back is planned once, applied to a copy of the workspace, and `opentide validate` must pass on it: if it does not, nothing is written, and the run exits `1` with `drift_fix_invalid` and names the findings that broke it: each fix it would have written is `not_attempted` with `write_back_invalid` (a partly expressible finding too, whose `reason` still names its refused fields and whose `files` list what would have been written), the blamed findings' `reason` carries the diagnostics' codes, and no deploy of the run starts. A value the repository cannot hold is `not_expressible` and never written; its `reason_code` says why (`compiled_from_parts`, `derived_field`, `shared_block`, `version_dependent`, `enabled_state`, ...) and its `reason` names every refused field, except that a field at a path that holds a secret is counted, not named. A finding with some fields written and some refused is `not_expressible` too, and lists in `files` what it writes. Findings that write one field with different values are all `not_expressible` with `two_findings_one_field` (`shared_block` when they are different tenants' values of one block), whatever their order, and none writes that field. `--delete` removes the block of a `missing` rule only when deployment state records that opentide deployed it.
+
+The write-back is applied first. When it is not applied (the gate refused it, or a write failed), no deploy of the run starts: each fix toward a tenant is `not_attempted` with a `reason_code` (`write_back_invalid`, `write_back_failed`). A deploy also does not start while it would send an object besides its own that the run does not settle (a Falco entry the deploy's own plan sends with a Sysdig rule): that object must be in sync, in flight, deployed by this run, or written back whole. Otherwise the fix is `not_attempted` with `definition_unresolved` (the object is excluded, has no direction, conflicts, is not expressible or is only reported) or `not_compared` (`--kind` left its kind out, or it could not be read), and the tenant keeps what it holds. This applies under `--only tenant` too, and a dry run marks the same fixes.
 
 ### Toward the tenant
 
@@ -189,14 +195,75 @@ A state that is only reported has `result: reported` and makes the run `drift_un
 | `0` | `passed` | | Every finding was resolved, or nothing drifted. With `--to report`: every finding is listed and none is fixed |
 | `0` | `planned` | | A dry run in which every finding has a planned action: the plan is printed, nothing is written |
 | `0` | `skipped` | | The comparison compared nothing |
-| `1` | `issues` | `drift_unresolved` | Some findings had no direction, conflicted, held a value the repository cannot express, or are in a state 1.0 only reports. Everything else was resolved or planned |
-| `1` | `failed` | `drift_fix_failed` | A deploy failed. What landed is reported, and the rest is left as it was |
-| `1` | `failed` | `drift_fix_invalid` | The write-back would fail `opentide validate`. Nothing was written to the workspace. Reserved for the write-back |
+| `1` | `issues` | `drift_unresolved` | Some findings had no direction, conflicted, held a value the repository cannot express, are in a state 1.0 only reports, or had a deploy that did not start (`not_attempted`). Everything else was resolved or planned |
+| `1` | `failed` | `drift_fix_failed` | A deploy or a write-back failed. What landed is reported, and the rest is left as it was |
+| `1` | `failed` | `drift_fix_invalid` | The write-back would fail `opentide validate`. Nothing was written to the workspace, and no deploy started |
 | `1` | `failed` | `drift_incomplete` | Some objects could not be read, so they were neither compared nor fixed. `--to report` never passes such a run |
-| `2` | `failed` | `usage_*`, `drift_policy_invalid` | A usage error (`--yes` with a finding resolved toward the repository, while no write-back exists), or a policy that does not read |
+| `2` | `failed` | `usage_*`, `drift_policy_invalid` | A usage error, or a policy that does not read |
 | `2` | `failed` | the cause's own code | The comparison could not run, or the report could not be written |
 
 When more than one applies, the first of `drift_fix_failed`, `drift_fix_invalid`, `drift_incomplete`, `drift_unresolved` wins.
+
+### Reason codes
+
+`reason_code` is one of these, for a fix that is `not_expressible`, `reported`, `failed` or `not_attempted`:
+
+| Code | Meaning |
+|------|---------|
+| `bad_date` | the date the plan was given does not read |
+| `bad_key` | the finding's key is not the form its kind has |
+| `baseline_failed` | the rule does not compile for the tenant as it stands, so the edit cannot be compared with it |
+| `compiled_from_parts` | the platform compiles the field from parts of the block, or assembles it, so it is not a 1:1 field |
+| `config_unreadable` | the platform's configuration, or a modifier of it, cannot be read or applied |
+| `two_findings_one_field` | findings write one field with different values, so none of them is written |
+| `definition_key_unknown` | a Falco definition's key was not understood, so it cannot be deployed |
+| `definition_unresolved` | the deploy would send an object that this run does not resolve (excluded, no direction, conflict, not expressible, reported, or not written) |
+| `delete_not_given` | removing an object's block from the repository needs `--delete` |
+| `deploy_failed` | the deploy refused or failed to send the object |
+| `deploy_sent_nothing` | the deploy sent nothing for the object |
+| `derived_field` | writing the field also changes another compiled field the tenant is not reported to differ in; or an Elastic block with no `risk` whose tenant holds a severity and risk score that no alert level derives together, or a score alone |
+| `duplicate_entry` | the entry is in the file more than once |
+| `edit_failed` | the file cannot be edited in place (an anchor, a mixed line ending, a text it cannot hold) |
+| `enabled_state` | whether a rule is enabled follows its status, which choosing is a person's decision |
+| `field_unset` | neither the block nor a shared field sets it, and an unset key is not added |
+| `forward_normalises` | the forward mapping would not send the text as held, so it would not compile back to it |
+| `full_run_needed` | a lingering Falco definition is deleted only by a full run, which `drift fix` does not start |
+| `label_unset` | the policy's table has no `name` label, and an unset key is not added |
+| `lingering` | the object lingers: keeping it means choosing a status, a person's decision |
+| `membership_by_type` | the policy was chosen by type: the block sets no `policies` |
+| `missing` | the object is absent on the tenant and removing its block needs `--delete` |
+| `no_block` | the rule has no block for the platform |
+| `no_change` | the repository already holds the value |
+| `no_entry` | the file has no such entry |
+| `no_field_identified` | the comparison found no field that differs |
+| `no_file` | the file the object lives in is not there |
+| `no_object` | the repository has no such object |
+| `no_policy` | the tenant has no such policy table |
+| `no_reverse_mapping` | no 1:1 mapping writes this field back to the repository |
+| `no_tenant` | the tenant is not configured |
+| `interrupted` | the run was interrupted before this deploy started |
+| `not_compared` | the deploy would send an object that was not compared: `--kind` left its kind out, or it could not be read |
+| `not_deployed` | never deployed: a create would leave a second copy |
+| `not_held` | the tenant holds no value at the path |
+| `not_own_entry` | the held entry belongs to another rule |
+| `not_recorded` | deployment state does not record the object, so it is not proved to be opentide's |
+| `outside_schema` | the held value is outside what the block's schema takes |
+| `platform_disabled` | the platform disabled the rule itself, which must not become `enabled: false` |
+| `policy_required` | writing the membership would empty the block's policies |
+| `round_trip` | compiling the written text does not give what the tenant holds |
+| `shared_block` | the block or its level is read by other tenants or rules, which would change too |
+| `shared_entry` | the entry names several tenants and is not split |
+| `shared_field` | the platform compiles the field from a rule-level field that other blocks read too |
+| `status_is_a_decision` | keeping a lingering object means choosing a status, which is a person's decision |
+| `stopped_after_failure` | an earlier tenant's deploy failed, so this one was not attempted |
+| `unplanned` | no step of the plan took the finding up |
+| `unsettled` | an edit it needed was dropped with another finding's |
+| `version_dependent` | the held value's meaning depends on the server version, which the read-back does not carry |
+| `workspace_changed` | a file changed between the plan and the write, so nothing was written |
+| `write_back_failed` | the write-back failed to land, so no deploy of the run started |
+| `write_back_invalid` | the write-back would fail `opentide validate`, so nothing was written and no deploy of the run started |
+| `write_failed` | a file could not be written (what was written before it was put back) |
+| `write_refused` | the write-back was refused before anything was written |
 
 ### JSON
 
@@ -224,10 +291,11 @@ The `--json` document holds the comparison's `summary`, `platforms` and `finding
 | `kind`, `uuid` or `key`, `platform`, `tenant`, `state` | The finding's own. A rule carries its `uuid`; another kind its `key` |
 | `direction` | `tenant`, `repository` or `null` |
 | `action` | `deploy`, `delete`, `write_back` or `report` |
-| `result` | `planned`, `applied`, `failed`, `not_expressible`, `no_direction`, `conflict`, `reported` or `excluded`. `no_direction`, `conflict`, `not_expressible` and `reported` make the run `drift_unresolved`, except under `--to report` |
+| `result` | `planned`, `applied`, `failed`, `not_expressible`, `no_direction`, `conflict`, `reported`, `not_attempted` or `excluded`. `no_direction`, `conflict`, `not_expressible`, `reported` and `not_attempted` make the run `drift_unresolved`, except under `--to report` |
 | `deploy` | For a tenant fix: the deploy's own result rows for the objects it sent |
-| `files` | For a write-back: the files it would change and the paths in each |
-| `reason` | Why a fix failed or is only reported |
+| `files` | For a write-back: the files it changed (in a dry run, would change) and the paths in each |
+| `reason_code` | For `not_expressible`, `reported`, `failed` and `not_attempted`: a stable `snake_case` identifier of why, which consumers group on. When several fields of one finding are refused, the code of the first in the order of its `differences`. Otherwise absent |
+| `reason` | Beside `reason_code`: a sentence for a person, never the vendor's response text, a request's URL or a path or value the profile marks as a secret. Otherwise absent |
 
 The Markdown report adds a table of the fixes, and ends by saying whether anything was written to a tenant.
 

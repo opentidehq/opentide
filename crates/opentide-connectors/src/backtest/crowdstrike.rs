@@ -100,7 +100,7 @@ use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-use super::sentinel::chunks;
+use super::kql::chunks;
 use super::{
     Backtester, Bin, Bins, BinsRequest, Clock, Limits, NativeAlerts, NativeRequest, Rows,
     RowsRequest, SourceEvents, SourceRequest,
@@ -159,13 +159,15 @@ pub const MAX_JOB: Duration = Duration::from_secs(600);
 /// How much longer than [`MAX_JOB`] an exchange is held before it is given up
 /// (the margin of [`REQUEST_TIMEOUT`]).
 pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
-/// How long one exchange may take in all: the request's own timeout, which
-/// widens the transport's total deadline but **cannot lengthen its per-read
-/// limit** (the tenant's connect plus read timeout, which covers the wait for
-/// the answer's head). A poll answers at once, so this only matters for a slow
-/// single answer; the executor's `Limits.request_timeout` will apply it to the
-/// client (`backtest_connection`), and then a slower answer is waited for.
+/// How long the client waits for one answer: [`Limits::request_timeout`]. The
+/// executor builds the tenant's transport with a read timeout of at least this
+/// ([`backtest_connection`](crate::backtest_connection)), so a slow single
+/// answer is waited for; no request sets a timeout of its own, which could not
+/// lengthen the transport's per-read limit.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(630);
+/// A year in hours: the deadline of a job timeout too long to add to the clock.
+const YEAR_HOURS: u64 = 8_760;
+
 /// The wait before the first poll, doubled up to [`MAX_POLL_DELAY`].
 pub const FIRST_POLL_DELAY: Duration = Duration::from_millis(500);
 /// The longest wait between two polls.
@@ -240,7 +242,6 @@ pub struct CrowdstrikeBacktest {
     tokens: Arc<TokenCache>,
     endpoints: Endpoints,
     pace: Pace,
-    timeout: Duration,
     job: Duration,
     polling: (Duration, Duration),
 }
@@ -251,7 +252,6 @@ impl Default for CrowdstrikeBacktest {
             tokens: Arc::default(),
             endpoints: Endpoints::default(),
             pace: Pace::default(),
-            timeout: REQUEST_TIMEOUT,
             job: MAX_JOB,
             polling: (FIRST_POLL_DELAY, MAX_POLL_DELAY),
         }
@@ -279,14 +279,6 @@ impl CrowdstrikeBacktest {
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
         self.pace = pace;
-        self
-    }
-
-    /// The same backtester giving up on a request after `timeout`
-    /// ([`REQUEST_TIMEOUT`] by default).
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
         self
     }
 
@@ -368,8 +360,7 @@ impl CrowdstrikeBacktest {
             .request(call.method.clone(), call.url)
             .header("accept", "application/json")
             .secret_header("Authorization", format!("Bearer {}", token.expose()))
-            .header("Content-Type", "application/json")
-            .timeout(self.timeout);
+            .header("Content-Type", "application/json");
         if call.kind == Kind::Start {
             // Starting a job changes nothing the tenant keeps.
             builder = builder.read_only();
@@ -552,7 +543,7 @@ impl CrowdstrikeBacktest {
         let tenant = cx.tenant.label.tenant.clone();
         let deadline = tokio::time::Instant::now()
             .checked_add(self.job)
-            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_hours(24 * 365));
+            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_hours(YEAR_HOURS));
         let mut delay = self.polling.0;
         let mut seen = Vec::new();
         loop {
@@ -1045,12 +1036,14 @@ impl Backtester for CrowdstrikeBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: u32::try_from(STARTS as u64 * 60 / PACE_WINDOW.as_secs()).ok(),
+            request_timeout: REQUEST_TIMEOUT,
         }
     }
 
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
             let now = Timestamp::now();
@@ -1145,8 +1138,23 @@ impl Backtester for CrowdstrikeBacktest {
 mod tests {
     use super::*;
 
+    /// A tenant's pacer key is its own: two tenants never share a pacer's
+    /// window, the same tenant always finds its own, and the key is a digest
+    /// (the pacer holds no name).
+    #[test]
+    fn a_tenants_pacer_key_is_its_own_and_stable() {
+        assert_eq!(key_of("prod"), key_of("prod"));
+        assert_ne!(key_of("prod"), key_of("lab"));
+        assert_ne!(key_of("lab"), key_of(""));
+        // Neither of the constants a stubbed key would be.
+        for tenant in ["prod", "lab", "", "eu-1"] {
+            assert!(![0, 1].contains(&key_of(tenant)), "{tenant}");
+        }
+    }
+
     fn rows(text: &str, columns: &[&str]) -> RowsRequest {
         RowsRequest {
+            scope: Vec::new(),
             text: text.into(),
             language: LanguageId::Cql,
             span: TimeWindow {
@@ -1257,6 +1265,7 @@ mod tests {
     #[test]
     fn bins_are_a_bucket_of_every_by_the_columns() {
         let request = BinsRequest {
+            scope: Vec::new(),
             text: "x=1".into(),
             language: LanguageId::Cql,
             span: rows("x", &[]).span,

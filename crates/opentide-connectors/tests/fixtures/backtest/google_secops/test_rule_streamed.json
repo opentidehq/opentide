@@ -1,0 +1,34 @@
+{
+  "synthetic": "synthetic: shaped from the documented legacy:legacyRunTestRule and udmSearch answers (a streamed array of messages), not recorded from a tenant; Google SecOps' `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": [
+    {
+      "detections": [
+        {
+          "id": "de_0001",
+          "detectionTime": "2026-12-01T10:00:00Z"
+        }
+      ],
+      "progressPercent": 30
+    },
+    {
+      "progressPercent": 60
+    },
+    {
+      "detections": [
+        {
+          "id": "de_0002",
+          "detectionTime": "2026-12-01T11:00:00Z"
+        },
+        {
+          "id": "de_0003",
+          "detectionTime": "2026-12-01T12:00:00Z"
+        }
+      ],
+      "progressPercent": 100,
+      "warnings": [
+        ""
+      ]
+    }
+  ]
+}

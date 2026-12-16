@@ -1705,3 +1705,52 @@ fn the_schema_says_a_condition_and_a_budget_key_are_needed() {
     }
     assert!(schema["$defs"]["BudgetTable"].get("anyOf").is_none());
 }
+
+// --- the value types' schemas ----------------------------------------------------------------
+
+#[test]
+fn the_value_types_name_their_schemas_and_inline_them() {
+    use opentide_schema::configuration::backtest::{ConditionList, ExpiryDate, NonBlank};
+    use schemars::JsonSchema;
+
+    assert_eq!(NonBlank::schema_name(), "NonBlankString");
+    assert!(NonBlank::inline_schema());
+    assert_eq!(ExpiryDate::schema_name(), "BacktestDate");
+    assert!(ExpiryDate::inline_schema());
+    assert_eq!(ConditionList::schema_name(), "BacktestConditionList");
+    assert!(ConditionList::inline_schema());
+}
+
+#[test]
+fn the_value_types_schemas_are_inlined_where_they_are_used() {
+    let schema = configuration_schema("backtest.toml").unwrap();
+    let exception = &schema["$defs"]["ExceptionEntry"]["properties"];
+    assert_eq!(exception["expires"]["type"], "string");
+    assert_eq!(exception["expires"]["format"], "date");
+    for key in ["name", "reason", "owner"] {
+        assert_eq!(exception[key]["type"], "string", "{key}");
+        assert_eq!(exception[key]["pattern"], "\\S", "{key}");
+    }
+    let conditions = &schema["$defs"]["ConditionsTable"]["properties"];
+    for key in ["platforms", "tenants", "severity", "status", "flags"] {
+        assert_eq!(conditions[key]["type"], json!(["array", "null"]), "{key}");
+        assert_eq!(conditions[key]["items"]["type"], "string", "{key}");
+        assert_eq!(conditions[key]["minItems"], 1, "{key}");
+    }
+    // Inlined: no definition of their own.
+    for name in ["NonBlankString", "BacktestDate", "BacktestConditionList"] {
+        assert!(schema["$defs"].get(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_layer_with_no_fault_is_folded_in_and_one_with_a_fault_is_not() {
+    let config = config(&["[backtest]\nmax_queries_per_rule = 7\n"]);
+    assert_eq!(config.backtest.max_queries_per_rule, 7);
+    let read = read(&[
+        "[backtest]\nmax_queries_per_rule = 7\n",
+        "[budget]\nunknown_key = 1\n",
+    ]);
+    assert_eq!(read.config, None);
+    assert_eq!(codes_of(&read), ["backtest_unknown_key"]);
+}

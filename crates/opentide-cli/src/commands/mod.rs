@@ -26,6 +26,7 @@ pub(crate) mod doctor_gitlab;
 pub mod doctor_network;
 pub mod drift;
 pub mod drift_fix;
+pub mod drift_fix_repository;
 pub(crate) mod explain;
 pub mod extract;
 pub(crate) mod findings;
@@ -382,8 +383,9 @@ pub(crate) fn ceilings(env: &Env) -> Vec<PathBuf> {
 /// Where a run's workspace is: the repository (`--repo`, else
 /// `OPENTIDE_REPO_ROOT`, else the nearest workspace root) as it prints it,
 /// and the options that open it: `OPENTIDE_REPO_ROOT` is the repository, and
-/// `OPENTIDE_TIDE_WORKSPACE` the repository too unless the environment names
-/// one and `--repo` is not given.
+/// `OPENTIDE_TIDE_WORKSPACE` names the workspace only when the environment
+/// sets it and `--repo` is not given; otherwise the repository is the
+/// workspace and a parent instance's configuration is layered on top of it.
 pub(crate) fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOptions) {
     let from_env = |name: &str| env.get(name).filter(|value| !value.is_empty());
     let given = repo.or_else(|| from_env("OPENTIDE_REPO_ROOT"));
@@ -395,8 +397,13 @@ pub(crate) fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, R
             .into_owned(),
     };
     let repo_path = PathBuf::from(&shown);
-    let tide_workspace = if repo.is_some() || from_env("OPENTIDE_TIDE_WORKSPACE").is_none() {
-        Some(repo_path.clone())
+    // Only a variable that names the workspace, with no `--repo` to replace
+    // it, places a tide workspace: that is the one case whose configuration
+    // skips the parent instance (#1614). Every other run is an ordinary
+    // workspace, so the configuration layers the parent's, as the
+    // specification says (#3683).
+    let tide_workspace = if repo.is_some() {
+        None
     } else {
         from_env("OPENTIDE_TIDE_WORKSPACE").map(PathBuf::from)
     };
@@ -471,6 +478,16 @@ pub(crate) fn no_workspace(
 /// help: it has no syntax to fix. Any other problem is `command_failed`, as
 /// before.
 pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace, Box<Report>> {
+    open_for_fs(command, options, Arc::new(OsFs))
+}
+
+/// [`open_for`] over `fs`: the disk, or a view of it (`opentide backtest
+/// --changed` reads the configuration from the base commit).
+pub(crate) fn open_for_fs(
+    command: &str,
+    options: RootOptions,
+    fs: Arc<dyn opentide_workspace::FileSystem>,
+) -> Result<Workspace, Box<Report>> {
     use opentide_schema::configuration::resolve::ResolveError;
     use opentide_workspace::ConfigError;
     let root = options
@@ -478,10 +495,7 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
         .as_deref()
         .map(|repo| options.absolute(repo))
         .unwrap_or_default();
-    let error = match Workspace::open(
-        Arc::new(OsFs),
-        opentide_workspace::Options { roots: options },
-    ) {
+    let error = match Workspace::open(fs, opentide_workspace::Options { roots: options }) {
         Ok(workspace) => return Ok(workspace),
         Err(error) => error,
     };

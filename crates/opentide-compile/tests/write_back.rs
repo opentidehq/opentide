@@ -370,6 +370,14 @@ fn a_text_the_rule_does_not_compile_back_to_is_refused() {
     let write_back = plan(&ws, &[finding], &options());
     assert!(write_back.files().is_empty());
     assert_eq!(write_back.not_expressible[0].code, "no_reverse_mapping");
+    // The reason says why, and does not claim the field is the platform's
+    // own: a field the block sets can have no 1:1 mapping too.
+    let reason = &write_back.not_expressible[0].reason;
+    assert!(
+        reason.contains("only the fields with a 1:1 mapping"),
+        "{reason}"
+    );
+    assert!(!reason.contains("platform's own"), "{reason}");
 }
 
 #[test]
@@ -400,25 +408,64 @@ fn a_drifted_rule_that_names_no_field_is_not_expressible() {
 }
 
 #[test]
-fn two_findings_that_write_one_field_differently_conflict() {
+fn two_findings_that_write_one_field_differently_write_neither_in_any_order() {
     let (ws, _) = workspace();
-    let a = sentinel(
-        r#"{"properties":{"query":"A | take 1"}}"#,
-        &["properties.query"],
+    let held = |query: &str| {
+        sentinel(
+            &format!(r#"{{"properties":{{"query":"{query} | take 1"}}}}"#),
+            &["properties.query"],
+        )
+    };
+    // The same value twice and another once: all three are contested.
+    for order in [["A", "B", "A"], ["B", "A", "A"], ["A", "A", "B"]] {
+        let findings: Vec<_> = order.iter().map(|q| held(q)).collect();
+        let write_back = plan(&ws, &findings, &options());
+        let mut refused: Vec<usize> = write_back
+            .not_expressible
+            .iter()
+            .map(|n| n.finding)
+            .collect();
+        refused.sort_unstable();
+        assert_eq!(refused, [0, 1, 2], "{order:?}");
+        assert!(
+            write_back
+                .not_expressible
+                .iter()
+                .all(|n| n.code == "two_findings_one_field"),
+            "{order:?}"
+        );
+        assert!(write_back.files().is_empty(), "{order:?}");
+    }
+    // Two findings with one value are still one edit.
+    let write_back = plan(&ws, &[held("A"), held("A")], &options());
+    assert!(write_back.not_expressible.is_empty());
+    assert_eq!(write_back.files()[0].findings, [0, 1]);
+}
+
+#[test]
+fn a_finding_in_two_contested_groups_has_one_entry_naming_both() {
+    let (ws, _) = workspace();
+    let both = |query: &str, severity: &str| {
+        sentinel(
+            &format!(r#"{{"properties":{{"query":"{query} | take 1","severity":"{severity}"}}}}"#),
+            &["properties.query", "properties.severity"],
+        )
+    };
+    let write_back = plan(
+        &ws,
+        &[both("A", "High"), both("B", "Low"), both("A", "High")],
+        &options(),
     );
-    let b = sentinel(
-        r#"{"properties":{"query":"B | take 1"}}"#,
-        &["properties.query"],
+    let mut per_finding = [0usize; 3];
+    for entry in &write_back.not_expressible {
+        per_finding[entry.finding] += 1;
+    }
+    assert_eq!(per_finding, [1, 1, 1], "{:?}", write_back.not_expressible);
+    let reason = &write_back.not_expressible[0].reason;
+    assert!(
+        reason.matches("different values").count() >= 2,
+        "names every contested field: {reason}"
     );
-    let same = sentinel(
-        r#"{"properties":{"query":"A | take 1"}}"#,
-        &["properties.query"],
-    );
-    let write_back = plan(&ws, &[a.clone(), b, same], &options());
-    assert_eq!(write_back.not_expressible.len(), 1);
-    assert_eq!(write_back.not_expressible[0].finding, 1);
-    assert_eq!(write_back.not_expressible[0].code, "conflict");
-    assert_eq!(write_back.files()[0].findings, [0, 2]);
 }
 
 #[test]
@@ -1578,10 +1625,12 @@ fn a_write_that_fails_puts_back_the_files_written_before_it() {
         "{error:?}"
     );
     let message = error.to_string();
-    assert!(
-        message.contains("disk full") && message.contains("put back"),
-        "{message}"
-    );
+    assert!(message.contains("put back"), "{message}");
+    // The workspace's own path and the OS's text are not in it: the file is
+    // named by its place in the workspace, the failure by its kind.
+    assert!(!message.contains("/ws/"), "{message}");
+    assert!(!message.contains("disk full"), "{message}");
+    assert!(message.contains("other error"), "{message}");
     for file in write_back.files() {
         assert_eq!(
             String::from_utf8(fs.read(&file.path).unwrap()).unwrap(),
@@ -1630,7 +1679,11 @@ fn a_failed_restore_does_not_stop_the_others_and_is_named() {
     let opentide_compile::write_back::ApplyError::Io { not_restored, .. } = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(not_restored, &[write_back.files()[0].path.clone()]);
+    let first = write_back.files()[0].path.clone();
+    assert_eq!(
+        not_restored,
+        &[first.strip_prefix("/ws").unwrap().to_path_buf()]
+    );
     assert!(
         error.to_string().contains("could not be put back"),
         "{error}"
@@ -2426,5 +2479,208 @@ fn the_gate_runs_the_drift_policy_check_it_is_given() {
             .any(|diagnostic| diagnostic.code == "drift_policy_invalid"),
         "{:?}",
         verdict.diagnostics
+    );
+}
+
+// Elastic's `severity` and `risk_score`: Kibana keeps them independent, and
+// the compiler derives the score from the alert level unless the block sets
+// `risk`.
+
+const ELASTIC: &str = "/ws/objects/rules/rule-0009-elastic-kql.yaml";
+const ELASTIC_STATUS: &str = "    status: STAGING\n";
+
+/// The Elastic rule of the corpus with `block` lines added after its status,
+/// and its plan for a tenant holding `held`, differing at `paths`.
+fn elastic_level_plan(
+    block: &str,
+    held: &str,
+    paths: &[&str],
+) -> (opentide_compile::write_back::WriteBack, String) {
+    let replaced = format!("{ELASTIC_STATUS}{block}");
+    let edits: Vec<(&str, &str, &str)> = if block.is_empty() {
+        Vec::new()
+    } else {
+        vec![(ELASTIC, ELASTIC_STATUS, replaced.as_str())]
+    };
+    let (ws, _) = workspace_with(&edits, &[]);
+    let finding = rule("elastic", ELASTIC_UUID, State::Drifted, json(held), paths);
+    let plan = plan(&ws, &[finding], &options());
+    let text = plan
+        .files()
+        .first()
+        .map(|file| file.after.clone())
+        .unwrap_or_default();
+    (plan, text)
+}
+
+fn field_codes(plan: &opentide_compile::write_back::WriteBack) -> Vec<(Option<&str>, &str)> {
+    plan.not_expressible
+        .iter()
+        .map(|entry| (entry.field.as_deref(), entry.code))
+        .collect()
+}
+
+#[test]
+fn a_block_that_sets_risk_writes_the_severity_and_the_risk_score_each() {
+    // Both are 1:1 fields: the level to `response.alert_severity`, the score to `risk`.
+    let (plan, text) = elastic_level_plan(
+        "    risk: 50\n",
+        r#"{"severity":"critical","risk_score":80}"#,
+        &["severity", "risk_score"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("alert_severity: Critical"), "{text}");
+    assert!(text.contains("    risk: 80\n"), "{text}");
+}
+
+#[test]
+fn a_block_that_sets_risk_writes_a_severity_alone() {
+    let (plan, text) = elastic_level_plan(
+        "    risk: 50\n",
+        r#"{"severity":"medium","risk_score":50}"#,
+        &["severity"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("alert_severity: Medium"), "{text}");
+    assert!(text.contains("    risk: 50\n"), "{text}");
+}
+
+#[test]
+fn a_held_low_is_written_as_low_when_the_block_sets_risk() {
+    // `Informational` and `Low` both compile to `low`.
+    let (plan, text) = elastic_level_plan(
+        "    risk: 50\n",
+        r#"{"severity":"low","risk_score":50}"#,
+        &["severity"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("alert_severity: Low"), "{text}");
+}
+
+#[test]
+fn a_risk_score_the_block_holds_as_a_table_is_written_to_its_score() {
+    let (plan, text) = elastic_level_plan(
+        "    risk:\n      score: 30\n      mapping:\n        - field: event.risk_score\n",
+        r#"{"severity":"high","risk_score":64}"#,
+        &["risk_score"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("      score: 64\n"), "{text}");
+    assert!(text.contains("- field: event.risk_score"), "{text}");
+}
+
+#[test]
+fn a_severity_the_block_holds_as_a_table_is_written_to_its_default() {
+    let (plan, text) = elastic_level_plan(
+        "    risk: 50\n    severity:\n      default: Low\n      mapping:\n        - severity: high\n          value: admin\n          field: user.name\n",
+        r#"{"severity":"medium","risk_score":50}"#,
+        &["severity"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("      default: Medium\n"), "{text}");
+    assert!(text.contains("          value: admin\n"), "{text}");
+}
+
+#[test]
+fn a_severity_the_block_holds_as_a_name_is_written_over_it() {
+    let (plan, text) = elastic_level_plan(
+        "    risk: 50\n    severity: Low\n",
+        r#"{"severity":"critical","risk_score":50}"#,
+        &["severity"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("    severity: Critical\n"), "{text}");
+    assert!(
+        text.contains("alert_severity: High"),
+        "the shared level stays: {text}"
+    );
+}
+
+#[test]
+fn without_risk_a_severity_is_written_when_the_score_is_the_one_it_derives() {
+    // The tenant holds critical with its derived 99: one write reproduces both.
+    let (plan, text) = elastic_level_plan(
+        "",
+        r#"{"severity":"critical","risk_score":99}"#,
+        &["severity", "risk_score"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("alert_severity: Critical"), "{text}");
+    assert!(!text.contains("risk:"), "no `risk` key is added: {text}");
+}
+
+#[test]
+fn without_risk_a_held_low_with_the_score_1_is_informational() {
+    let (plan, text) = elastic_level_plan(
+        "",
+        r#"{"severity":"low","risk_score":1}"#,
+        &["severity", "risk_score"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("alert_severity: Informational"), "{text}");
+    let (plan, text) = elastic_level_plan(
+        "",
+        r#"{"severity":"low","risk_score":21}"#,
+        &["severity", "risk_score"],
+    );
+    assert_eq!(field_codes(&plan), [], "{:?}", plan.not_expressible);
+    assert!(text.contains("alert_severity: Low"), "{text}");
+}
+
+#[test]
+fn without_risk_a_score_the_new_severity_does_not_derive_is_not_written() {
+    // Critical would derive 99, and the tenant holds 73: no level gives both.
+    let (plan, _) = elastic_level_plan(
+        "",
+        r#"{"severity":"critical","risk_score":73}"#,
+        &["severity", "risk_score"],
+    );
+    assert!(plan.files().is_empty());
+    assert_eq!(
+        field_codes(&plan),
+        [
+            (Some("severity"), "derived_field"),
+            (Some("risk_score"), "derived_field")
+        ]
+    );
+    let reason = &plan.not_expressible[0].reason;
+    assert!(reason.contains("derives 99"), "{reason}");
+    assert!(reason.contains("risk_score 73"), "{reason}");
+    // A severity alone, with the score of the old level, is the same refusal.
+    let (plan, _) = elastic_level_plan(
+        "",
+        r#"{"severity":"critical","risk_score":73}"#,
+        &["severity"],
+    );
+    assert!(plan.files().is_empty());
+    assert_eq!(field_codes(&plan), [(Some("severity"), "derived_field")]);
+}
+
+#[test]
+fn without_risk_a_score_alone_is_not_written() {
+    let (plan, _) = elastic_level_plan(
+        "",
+        r#"{"severity":"high","risk_score":90}"#,
+        &["risk_score"],
+    );
+    assert!(plan.files().is_empty());
+    assert_eq!(field_codes(&plan), [(Some("risk_score"), "derived_field")]);
+    assert!(plan.not_expressible[0].reason.contains("never does"));
+}
+
+#[test]
+fn a_severity_no_level_derives_is_not_written_without_risk() {
+    let (plan, _) = elastic_level_plan(
+        "",
+        r#"{"severity":"unknown","risk_score":10}"#,
+        &["severity", "risk_score"],
+    );
+    assert!(plan.files().is_empty());
+    assert_eq!(
+        field_codes(&plan),
+        [
+            (Some("severity"), "derived_field"),
+            (Some("risk_score"), "derived_field")
+        ]
     );
 }

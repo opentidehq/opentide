@@ -187,9 +187,25 @@ pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
         offsets: &offsets,
     };
     let mut splices: Vec<Splice> = Vec::new();
+    // The ops that change something: a block scalar the text holds as it is,
+    // apart from its trailing line breaks, is left byte for byte (its `|`,
+    // `|-` or `|+` included), not rewritten for a break that says nothing.
+    let mut effective: Vec<&Op> = Vec::new();
     for op in ops {
         let path = dotted(op.path());
         let (key, node) = walk(root, op.path()).ok_or_else(|| Error::NotFound(path.clone()))?;
+        if let Op::Set {
+            value: Value::Text(text) | Value::Scalar(text),
+            ..
+        } = op
+            && matches!(cx.style(node), Ok((Style::Block, _, _)))
+            && to_json(node)
+                .as_str()
+                .is_some_and(|held| held.trim_end_matches('\n') == text.trim_end_matches('\n'))
+        {
+            continue;
+        }
+        effective.push(op);
         match op {
             Op::Set { value, .. } => cx.set(key, node, value, &path, &mut splices)?,
             Op::Remove { .. } => {
@@ -219,16 +235,16 @@ pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
         at = splice.end;
     }
     out.push_str(after(source, at));
-    verify(&document, &out, ops)?;
+    verify(&document, &out, &effective)?;
     Ok(out)
 }
 
 /// The result must read back as the original with the ops applied.
-fn verify(before: &Document, after: &str, ops: &[Op]) -> Result<(), Error> {
+fn verify(before: &Document, after: &str, ops: &[&Op]) -> Result<(), Error> {
     let loaded = node::load(after).map_err(|error| Error::Unreadable(error.to_string()))?;
     let mut expected = before.root_node().map_or(serde_json::Value::Null, to_json);
     for op in ops {
-        match op {
+        match *op {
             Op::Set { path, value } => {
                 let Some(slot) = json_at(&mut expected, path) else {
                     return Err(Error::Changed);
@@ -417,7 +433,7 @@ impl Cx<'_> {
                 match (text.contains('\n'), column) {
                     (true, Some(column)) if alone => {
                         let indent = column + 2;
-                        render_block(text, "|", 2, indent, "")
+                        render_block(text, "|", 2, indent, "", None)
                             .unwrap_or_else(|| node::double_quoted(text))
                     }
                     _ => inline_text(text, style),
@@ -472,7 +488,21 @@ impl Cx<'_> {
         } else {
             "|"
         };
-        let body = match render_block(text, marker, indent - parent, indent, rest) {
+        // A `|+` block stays `|+` when the text ends with exactly the breaks
+        // it would read back with: its last line's and the blank lines that
+        // follow it, which belong to its value. Anything else is said by the
+        // text's own end (`|` or `|-`): the read-back is exact.
+        let breaks = text.len() - text.trim_end_matches('\n').len();
+        let keep = Chomp::of(before(header, token)) == Chomp::Keep
+            && breaks == 1 + self.blank_lines_after(content_end);
+        let kept_text;
+        let (text, kept) = if keep {
+            kept_text = format!("{}\n", text.trim_end_matches('\n'));
+            (kept_text.as_str(), Some(Chomp::Keep))
+        } else {
+            (text.as_str(), None)
+        };
+        let body = match render_block(text, marker, indent - parent, indent, rest, kept) {
             Some(block) => block,
             // A block cannot hold the text: the value is quoted on the key's
             // line, and the comment stays after it.
@@ -484,6 +514,27 @@ impl Cx<'_> {
             text: body,
             path: path.to_owned(),
         })
+    }
+
+    /// How many blank lines follow the line that ends at `end` (before its
+    /// break), up to the next line with text or the end of the file.
+    fn blank_lines_after(&self, end: usize) -> usize {
+        let len = self.source.len();
+        let mut count = 0;
+        let mut cursor = end;
+        while cursor < len {
+            let line_start = cursor + 1;
+            if line_start >= len {
+                break;
+            }
+            let line_end = self.line_end(line_start);
+            if !part(self.source, line_start, line_end).trim().is_empty() || line_end >= len {
+                break;
+            }
+            count += 1;
+            cursor = line_end;
+        }
+        count
     }
 
     /// The end (before its break) of the last non-blank line after
@@ -501,9 +552,6 @@ impl Cx<'_> {
         let mut cursor = header_end;
         while cursor < len {
             let line_start = cursor + 1;
-            if line_start > len {
-                break;
-            }
             let line_end = self.line_end(line_start);
             let line = part(self.source, line_start, line_end);
             cursor = line_end;
@@ -708,6 +756,31 @@ fn single_quoted(text: &str) -> Option<String> {
     Some(format!("'{}'", text.replace('\'', "''")))
 }
 
+/// The chomping indicator of a block scalar's header: what the end of its
+/// last line holds (`|-` strips every break, `|` keeps one, `|+` keeps all).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chomp {
+    /// `-`.
+    Strip,
+    /// No indicator.
+    Clip,
+    /// `+`.
+    Keep,
+}
+
+impl Chomp {
+    /// The indicator a block scalar's header token (`|`, `>-`, `|2+`) carries.
+    fn of(token: &str) -> Self {
+        if token.contains('-') {
+            Self::Strip
+        } else if token.contains('+') {
+            Self::Keep
+        } else {
+            Self::Clip
+        }
+    }
+}
+
 /// `text` as a block scalar: the header (`|` or `>`, an indentation
 /// indicator of `indicator` when the first line starts with a blank, a chomping
 /// indicator, then `rest`, the header's trailing comment) and its lines, each
@@ -721,6 +794,7 @@ fn render_block(
     indicator: usize,
     indent: usize,
     rest: &str,
+    kept: Option<Chomp>,
 ) -> Option<String> {
     if text.is_empty() {
         return None;
@@ -733,12 +807,18 @@ fn render_block(
         return None;
     }
     let body = text.strip_suffix('\n').unwrap_or(text);
-    let chomp = if body.len() == text.len() {
-        "-"
-    } else if body.is_empty() || body.ends_with('\n') {
+    let ends_with_break = body.len() != text.len();
+    if ends_with_break && (body.is_empty() || body.ends_with('\n')) {
         return None;
-    } else {
-        ""
+    }
+    // The text says how it ends: a break clips (`|`), none strips (`|-`), and
+    // a block the source kept (`|+`) stays kept while the text still ends
+    // with a break. The read-back is exact, so no indicator the text cannot
+    // be read back through is kept.
+    let chomp = match (kept, ends_with_break) {
+        (Some(Chomp::Keep), true) => "+",
+        (_, true) => "",
+        (_, false) => "-",
     };
     if body
         .split('\n')
@@ -1180,6 +1260,76 @@ configurations:
         );
     }
 
+    /// A block scalar the text holds as it is, apart from its trailing line
+    /// breaks, is left byte for byte, whatever its indicator: no `|` becomes
+    /// `|-` for a break that says nothing, and no comment, blank line or key
+    /// around it moves.
+    #[test]
+    fn a_block_scalar_the_text_holds_as_it_is_stays_byte_for_byte() {
+        // (header, the lines under it, what it reads as)
+        for (header, lines, held) in [
+            ("|", "    one\n    two\n", "one\ntwo\n"),
+            ("|-", "    one\n    two\n", "one\ntwo"),
+            ("|+", "    one\n    two\n\n", "one\ntwo\n\n"),
+            (">", "    one\n", "one\n"),
+            (">-", "    one\n", "one"),
+            (">+", "    one\n\n", "one\n\n"),
+            ("|2", "    one\n    two\n", "one\ntwo\n"),
+        ] {
+            let source = format!("a:\n  q: {header} # note\n{lines}  r: 1\n# tail\n");
+            let bare = held.trim_end_matches('\n');
+            for new in [held.to_owned(), bare.to_owned(), format!("{bare}\n")] {
+                assert_eq!(
+                    edit(&source, &[text("a.q", &new)]),
+                    source,
+                    "{header} held as {held:?}, written {new:?}"
+                );
+            }
+        }
+    }
+
+    /// A value that does change takes the end its text says: a text that
+    /// ends with a break is clipped (`|`), one that does not is stripped
+    /// (`|-`): the read-back is exact. A `|+` block stays `|+` when the text
+    /// ends with the breaks it reads back with (its last line's and the blank
+    /// lines after it).
+    #[test]
+    fn a_changed_block_scalar_keeps_its_indicator_where_the_read_back_is_exact() {
+        let keep = "a:\n  q: |+\n    one\n\n  r: 1\n";
+        assert_eq!(
+            edit(keep, &[text("a.q", "new\nlines\n\n")]),
+            "a:\n  q: |+\n    new\n    lines\n\n  r: 1\n"
+        );
+        // One break less than the blank line asks for: clipped.
+        assert_eq!(
+            edit(keep, &[text("a.q", "new\n")]),
+            "a:\n  q: |\n    new\n\n  r: 1\n"
+        );
+        let keep_last = "a:\n  q: |+\n    one\n";
+        assert_eq!(
+            edit(keep_last, &[text("a.q", "new\n")]),
+            "a:\n  q: |+\n    new\n"
+        );
+        let clip = "a:\n  q: |\n    one\n  r: 1\n";
+        assert_eq!(
+            edit(clip, &[text("a.q", "new\n")]),
+            "a:\n  q: |\n    new\n  r: 1\n"
+        );
+        assert_eq!(
+            edit(clip, &[text("a.q", "new")]),
+            "a:\n  q: |-\n    new\n  r: 1\n"
+        );
+        let strip = "a:\n  q: |-\n    one\n  r: 1\n";
+        assert_eq!(
+            edit(strip, &[text("a.q", "new")]),
+            "a:\n  q: |-\n    new\n  r: 1\n"
+        );
+        assert_eq!(
+            edit(strip, &[text("a.q", "new\n")]),
+            "a:\n  q: |\n    new\n  r: 1\n"
+        );
+    }
+
     #[test]
     fn an_empty_text_is_written_quoted() {
         assert_eq!(edit("q: x\n", &[text("q", "")]), "q: \"\"\n");
@@ -1239,9 +1389,15 @@ configurations:
             Err(Error::Unreadable(_))
         ));
         let wrong = [set("zzz", Value::Text("x".into()))];
-        assert_eq!(verify(&document, "a: 1\n", &wrong), Err(Error::Changed));
+        assert_eq!(
+            verify(&document, "a: 1\n", &wrong.iter().collect::<Vec<_>>()),
+            Err(Error::Changed)
+        );
         let wrong = [Op::Remove { path: vec![] }];
-        assert_eq!(verify(&document, "a: 1\n", &wrong), Err(Error::Changed));
+        assert_eq!(
+            verify(&document, "a: 1\n", &wrong.iter().collect::<Vec<_>>()),
+            Err(Error::Changed)
+        );
     }
 
     #[test]
@@ -1256,27 +1412,27 @@ configurations:
     #[test]
     fn a_block_header_follows_the_text() {
         assert_eq!(
-            render_block("a\nb\n", "|", 2, 4, ""),
+            render_block("a\nb\n", "|", 2, 4, "", None),
             Some("|\n    a\n    b".to_owned())
         );
         assert_eq!(
-            render_block("a", "|", 2, 4, " # c"),
+            render_block("a", "|", 2, 4, " # c", None),
             Some("|- # c\n    a".to_owned())
         );
         assert_eq!(
-            render_block("\ta", "|", 2, 4, ""),
+            render_block("\ta", "|", 2, 4, "", None),
             Some("|2-\n    \ta".to_owned())
         );
-        assert_eq!(render_block("a\nb", ">", 2, 4, ""), None);
-        assert_eq!(render_block(" a", ">", 2, 4, ""), None);
-        assert_eq!(render_block("\n", "|", 2, 4, ""), None);
-        assert_eq!(render_block("a\n\n", "|", 2, 4, ""), None);
-        assert_eq!(render_block("a\r\nb", "|", 2, 4, ""), None);
-        assert_eq!(render_block("a\n \nb", "|", 2, 4, ""), None);
-        assert_eq!(render_block("a\u{feff}", "|", 2, 4, ""), None);
-        assert_eq!(render_block("a\u{85}", "|", 2, 4, ""), None);
-        assert_eq!(render_block("a\u{2029}", "|", 2, 4, ""), None);
-        assert_eq!(render_block("a\nb\u{1}", "|", 2, 4, ""), None);
+        assert_eq!(render_block("a\nb", ">", 2, 4, "", None), None);
+        assert_eq!(render_block(" a", ">", 2, 4, "", None), None);
+        assert_eq!(render_block("\n", "|", 2, 4, "", None), None);
+        assert_eq!(render_block("a\n\n", "|", 2, 4, "", None), None);
+        assert_eq!(render_block("a\r\nb", "|", 2, 4, "", None), None);
+        assert_eq!(render_block("a\n \nb", "|", 2, 4, "", None), None);
+        assert_eq!(render_block("a\u{feff}", "|", 2, 4, "", None), None);
+        assert_eq!(render_block("a\u{85}", "|", 2, 4, "", None), None);
+        assert_eq!(render_block("a\u{2029}", "|", 2, 4, "", None), None);
+        assert_eq!(render_block("a\nb\u{1}", "|", 2, 4, "", None), None);
     }
 
     #[test]
@@ -1475,5 +1631,25 @@ configurations:
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_indentation_indicator_counts_from_the_keys_column() {
+        // The key is at column 2 and the indicator says 3: the content sits at
+        // column 5, whatever the product of the two would be.
+        let before = "a:\n  b: |3\n       old\n  c: 1\n";
+        let after = "a:\n  b: |\n     new\n  c: 1\n";
+        assert_eq!(edit(before, &[text("a.b", "new\n")]), after);
+    }
+
+    #[test]
+    fn an_empty_block_takes_its_content_two_columns_in_from_the_key() {
+        // No content line gives an indent: it is the key's column plus two.
+        let before = "a:\n  b:\n    c: |\n    d: 1\n";
+        let after = "a:\n  b:\n    c: |\n      new\n    d: 1\n";
+        assert_eq!(edit(before, &[text("a.b.c", "new\n")]), after);
+        let before = "a:\n  b:\n    c: |\n    d: 1\n";
+        let after = "a:\n  b:\n    c: |-\n      new\n    d: 1\n";
+        assert_eq!(edit(before, &[text("a.b.c", "new")]), after);
     }
 }

@@ -21,10 +21,14 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`backtest_empty_conditions`](#backtest_empty_conditions) | An `[[overrides]]` entry of `backtest.toml` has empty `conditions`, or an empty list in them, or sets no budget key. |
 | [`backtest_exception_expired`](#backtest_exception_expired) | An `[[exceptions]]` entry's `expires` is before today (UTC): the exception no longer applies. |
 | [`backtest_exception_incomplete`](#backtest_exception_incomplete) | An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key. |
+| [`backtest_exception_overlap`](#backtest_exception_overlap) | Two `[[exceptions]]` entries for one rule both list a tenant, or both list none. |
+| [`backtest_exception_stale`](#backtest_exception_stale) | An `[[exceptions]]` entry names a rule the catalogue does not have, or a tenant the rule does not deploy to. |
 | [`backtest_exception_too_long`](#backtest_exception_too_long) | An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC). |
 | [`backtest_invalid_value`](#backtest_invalid_value) | A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is of the wrong type, out of range, or a literal secret; or a `backtest.toml` that is not valid TOML. |
 | [`backtest_missing_key`](#backtest_missing_key) | An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`. |
+| [`backtest_peak_below_mean`](#backtest_peak_below_mean) | A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has `daily_peak` below `daily_mean`. |
 | [`backtest_unknown_key`](#backtest_unknown_key) | A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take. |
+| [`backtest_unknown_selector`](#backtest_unknown_selector) | A `[[overrides]]` entry's `conditions` names a platform, tenant, status or severity that does not exist. |
 | [`bitdefender_action_scope`](#bitdefender_action_scope) | An automatic action is not allowed for the rule's kind or target. |
 | [`bitdefender_actions_unsupported`](#bitdefender_actions_unsupported) | The block sets `actions`, and the tenant's subscription has no automatic actions. |
 | [`bitdefender_contains_no_wildcard`](#bitdefender_contains_no_wildcard) | A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written. |
@@ -816,6 +820,63 @@ expires = 2027-01-15
 
 Add the missing `reason`, `owner` or `expires`, or the budget key the exception sets. An exception without `name` or `rule` is `backtest_missing_key`.
 
+## backtest_exception_overlap
+
+Two `[[exceptions]]` entries for one rule both list a tenant, or both list none.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the later entry. Overlap is checked whatever the expiry dates. An exception for every tenant and one that lists tenants do not overlap: the one that lists the tenant applies, and, if it has expired, the one for every tenant does.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-4004"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod", "sentinel-dev"]
+daily_mean = 6
+daily_peak = 30
+reason = "First."
+owner = "soc-detection"
+expires = 2027-01-15
+
+[[exceptions]]
+name = "DET-4005"             # sentinel-prod is listed by both
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 7
+daily_peak = 30
+reason = "Second."
+owner = "soc-detection"
+expires = 2027-01-15
+```
+
+### How to fix
+
+Keep one exception for the rule and tenant, or give each a disjoint `tenants` list.
+
+## backtest_exception_stale
+
+An `[[exceptions]]` entry names a rule the catalogue does not have, or a tenant the rule does not deploy to.
+
+Severity: warning. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the entry (or at the listed tenant). A rule is measured only where its release would deploy it, so an exception on a rule whose status does not deploy (a `DEVELOPMENT` rule, say) is stale too until the rule is promoted. The exception applies to nothing, so a change that deletes the rule, or drops the tenant from its routing, is never blocked by the exception that names it.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-5002"
+rule = "00000000-0000-4000-8000-000000000000"
+daily_mean = 6
+daily_peak = 30
+reason = "The rule was deleted."
+owner = "soc-detection"
+expires = 2027-01-15
+```
+
+### How to fix
+
+Delete the exception, or correct the rule's UUID or the tenant's name.
+
 ## backtest_exception_too_long
 
 An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC).
@@ -845,7 +906,7 @@ A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is
 
 Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the value.
 
-**In `backtest.toml`**: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank. A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
+**In `backtest.toml`**: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are finite numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank. A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
 
 **In `[tenants.backtest]`**: `native_jobs` is `true` or `false`; every credential is a `$NAME` or `${NAME}` placeholder naming an environment variable. The message names the key and never the value, since these are credentials.
 
@@ -890,6 +951,30 @@ daily_peak = 10
 
 Add the missing key: a unique `name`, and for an override the `conditions` it applies to; for an exception the `rule`'s UUID. An exception that lacks `reason`, `owner` or `expires` is `backtest_exception_incomplete`.
 
+## backtest_peak_below_mean
+
+A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has `daily_peak` below `daily_mean`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the `daily_mean` of the override or exception that set the larger mean (or of `[budget]`). A busiest day cannot average less than the mean, so `daily_peak` must be at least `daily_mean` once every override and exception is applied. The check resolves the budget of every rule and tenant of the catalogue, so it catches an override that raises only the mean, and an exception whose mean is above the bundled `daily_peak` of 25 when it sets no peak of its own. The message names the rule and the tenant it was found for, and where the mean and the peak came from.
+
+### Example
+
+```toml
+# The bundled daily_peak = 25 stays under this exception's mean.
+[[exceptions]]
+name = "DET-4001"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+reason = "Noisy by design."
+owner = "soc-detection"
+expires = 2027-01-15
+```
+
+### How to fix
+
+Set `daily_peak` beside `daily_mean` in the same override or exception, to at least the mean (the busiest day is usually well above it).
+
 ## backtest_unknown_key
 
 A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take.
@@ -922,6 +1007,26 @@ backtest_unknown_key: native_jobs is Datadog-only: sentinel has no historical jo
 ### How to fix
 
 In `backtest.toml`, use the key the table has: `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach` or `grandfather` in `[budget]`, an override or an exception; `docs/usage/configuration.md` lists every key. In `[tenants.backtest]`, remove the key: a setting such as `url` stays in the tenant's `[tenants.setup]`, and `native_jobs` belongs to a Datadog tenant only.
+
+## backtest_unknown_selector
+
+A `[[overrides]]` entry's `conditions` names a platform, tenant, status or severity that does not exist.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the value. Platforms are checked against the built-in platforms, tenants against the tenants of the platform files, statuses against `deployment.toml`'s `[[statuses]]`, and severities against `Informational`, `Low`, `Medium`, `High` and `Critical`, in exactly that case. `flags` are free text and are not checked. A selector that matches nothing would leave the override silently unused, and `backtest` refuses to run on a file that fails.
+
+### Example
+
+```toml
+[[overrides]]
+name = "lowercase-severity"
+conditions = { severity = ["high"] }
+daily_mean = 2
+daily_peak = 10
+```
+
+### How to fix
+
+Spell the value as the catalogue does: `"High"`, a tenant name from `platforms/<platform>.toml`, a status from `deployment.toml`, a platform id from `opentide info`.
 
 ## bitdefender_action_scope
 
@@ -8743,12 +8848,12 @@ Reinstall opentide with the command it prints, in a clean environment (`uv tool 
 
 Which platforms the workspace enables.
 
-Reported by `opentide doctor`. Warns when none is: rules validate but nothing deploys.
+Reported by `opentide doctor`, each platform with its `backtest` capability: `no, target <fidelity>` while a backtest is planned but none has shipped, plain `no` where no backtest exists, the fidelity itself once one has shipped. Warns when none is enabled: rules validate but nothing deploys.
 
 ### Example
 
 ```text illustrative
-✓ Enabled: sentinel · platforms_enabled
+✓ Enabled: sentinel (backtest no, target replayed) · platforms_enabled
 ```
 
 ### How to fix

@@ -13,10 +13,13 @@ use std::sync::{Arc, Mutex};
 
 use opentide_cli::commands::deploy_send::Lines;
 use opentide_cli::commands::drift::Args as DriftArgs;
-use opentide_cli::commands::drift::Finding;
+use opentide_cli::commands::drift::{Expected, Finding};
 use opentide_cli::commands::drift_fix::{
-    Args, Context, Direction, NoPolicy, NoWriteBack, Policy, Resolved, To, WriteBack,
-    WriteBackPlan, WrittenFile, run_with,
+    Args, Context, Direction, NoPolicy, Policy, Resolved, To, outcome, resolve, run_with,
+    run_with_fs,
+};
+use opentide_cli::commands::drift_fix_repository::{
+    Sent as Falco, allow_list, apply_write_back, stage,
 };
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
@@ -25,7 +28,7 @@ use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use opentide_connectors::connector::{
     Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, DeployError, DeployOutcome,
-    DeployRequest, Deployer, Operation, Platform, TenantContext, deploying,
+    DeployRequest, Deployer, Held, Operation, Platform, TenantContext, deploying,
 };
 use opentide_connectors::drift::{Difference, Kind};
 use opentide_connectors::{ConnectorError, Registry};
@@ -42,6 +45,14 @@ struct Scripted {
     sent: Sent,
     fail: Option<&'static str>,
     unreadable: bool,
+    /// The query the disabled rule's tenant holds, which differs at
+    /// `queries[0].query`, instead of the two fields of `changed`.
+    query: Option<&'static str>,
+    /// The lingering rule's tenant holds it with a difference: a tenant fix.
+    c_drifts: bool,
+    /// Ctrl-C comes once the third read has been answered.
+    interrupt: Option<Arc<std::sync::atomic::AtomicBool>>,
+    answered: std::sync::atomic::AtomicUsize,
 }
 
 impl Scripted {
@@ -52,6 +63,10 @@ impl Scripted {
                 sent: Arc::clone(&sent),
                 fail: None,
                 unreadable: false,
+                query: None,
+                c_drifts: false,
+                interrupt: None,
+                answered: std::sync::atomic::AtomicUsize::new(0),
             },
             sent,
         )
@@ -73,14 +88,46 @@ impl Auditor for Scripted {
         _: TenantContext<'a>,
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        if let Some(flag) = &self.interrupt
+            && self
+                .answered
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1
+                >= 3
+        {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         let audit = if self.unreadable {
             Err(AuditError::answered(403))
         } else {
             match request.rule_id.as_str() {
                 // Disabled by hand on eu: two fields differ.
-                "abc-123-eu" => Ok(Audit::without_held(
+                "abc-123-eu" => match self.query {
+                    Some(query) => Ok(Audit::without_held(
+                        AuditState::Drifted,
+                        vec![Difference {
+                            path: "queries[0].query".into(),
+                            kind: Kind::Changed,
+                            expected: Some(Json::str("source:cloudtrail")),
+                            observed: Some(Json::str(query)),
+                        }],
+                    )
+                    .with_held(Json::object([(
+                        "queries",
+                        Json::Array(vec![Json::object([("query", Json::str(query))])]),
+                    )]))),
+                    None => Ok(Audit::without_held(
+                        AuditState::Drifted,
+                        vec![changed("isEnabled"), changed("message")],
+                    )
+                    .with_held(Json::object([
+                        ("isEnabled", Json::Bool(true)),
+                        ("message", Json::str("held message")),
+                    ]))),
+                },
+                "abc-456-eu" if self.c_drifts => Ok(Audit::without_held(
                     AuditState::Drifted,
-                    vec![changed("isEnabled"), changed("message")],
+                    vec![changed("message")],
                 )),
                 "abc-456-eu" => Ok(Audit::without_held(AuditState::InSync, Vec::new())),
                 // Still on us although its status deletes it.
@@ -194,9 +241,8 @@ fn fix(
     args: &Args,
     registry: &Registry,
     policy: &dyn Policy,
-    writer: &dyn WriteBack,
 ) -> opentide_cli::commands::Report {
-    fix_with(ws, args, registry, Some(policy), writer)
+    fix_with(ws, args, registry, Some(policy))
 }
 
 /// [`fix`] with the policy of the workspace's `drift.toml` (`None`).
@@ -205,7 +251,6 @@ fn fix_with(
     args: &Args,
     registry: &Registry,
     policy: Option<&dyn Policy>,
-    writer: &dyn WriteBack,
 ) -> opentide_cli::commands::Report {
     let env = env();
     let never = || false;
@@ -233,12 +278,51 @@ fn fix_with(
             interrupted: &never,
             now: jiff::Timestamp::from_second(0).unwrap(),
             lines,
-            json: true,
             debug: false,
         },
         registry,
         policy,
-        writer,
+    )
+}
+
+/// [`fix`] with Ctrl-C pressed once the scripted tenant has answered its reads.
+fn fix_interrupted(
+    ws: &Path,
+    args: &Args,
+    mut platform: Scripted,
+) -> opentide_cli::commands::Report {
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    platform.interrupt = Some(Arc::clone(&flag));
+    let env = env();
+    let pressed = || flag.load(std::sync::atomic::Ordering::SeqCst);
+    let repo = ws.to_string_lossy().into_owned();
+    let lines = Lines {
+        sink: Arc::new(Mutex::new(std::io::sink())),
+        console: Console {
+            colour: Colour::None,
+            width: None,
+        },
+        silent: true,
+        quiet: true,
+        progress: false,
+        terminal: false,
+        live: None,
+    };
+    run_with(
+        args,
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &pressed,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            lines,
+            debug: false,
+        },
+        &registry(platform),
+        Some(&NoPolicy),
     )
 }
 
@@ -302,7 +386,6 @@ fn a_dry_run_toward_the_tenant_plans_each_drifted_object_and_sends_nothing() {
         &args(to_tenant()),
         &registry(platform),
         &NoPolicy,
-        &NoWriteBack,
     );
     assert_eq!(report.outcome.status, Status::Other("planned".into()));
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
@@ -313,6 +396,11 @@ fn a_dry_run_toward_the_tenant_plans_each_drifted_object_and_sends_nothing() {
             row("eu", DISABLED, "tenant", "deploy", "planned"),
             row("us", REMOVED, "tenant", "delete", "planned"),
         ]
+    );
+    // The plural of `fix` is `fixes`.
+    assert_eq!(
+        report.outcome.message,
+        "2 fixes planned; nothing was written (pass --yes to apply)"
     );
     assert!(sent.lock().unwrap().is_empty(), "a dry run sends nothing");
     // The comparison's own document is there, with the direction of each
@@ -332,13 +420,7 @@ fn yes_sends_exactly_the_drifted_objects_of_each_tenant_through_the_deploy() {
     let (platform, sent) = Scripted::new();
     let mut yes = args(to_tenant());
     yes.yes = true;
-    let report = fix(
-        ws.path(),
-        &yes,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &yes, &registry(platform), &NoPolicy);
     assert_eq!(
         report.outcome.status,
         Status::Passed,
@@ -362,6 +444,10 @@ fn yes_sends_exactly_the_drifted_objects_of_each_tenant_through_the_deploy() {
             row("us", REMOVED, "tenant", "delete", "applied"),
         ]
     );
+    assert_eq!(
+        report.outcome.message,
+        "2 fixes applied, 0 findings left out"
+    );
     // A tenant fix carries the deploy's own rows.
     let deploy = at(&report.outcome.data["fixes"], "0/deploy/0");
     assert_eq!(at(deploy, "status"), &Json::str("deployed"));
@@ -376,13 +462,7 @@ fn a_failed_deploy_fails_the_run_and_leaves_the_tenants_after_it_alone() {
     platform.fail = Some("eu");
     let mut yes = args(to_tenant());
     yes.yes = true;
-    let report = fix(
-        ws.path(),
-        &yes,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &yes, &registry(platform), &NoPolicy);
     assert_eq!(report.outcome.status, Status::Failed);
     assert_eq!(report.outcome.exit_code, ExitCode::Failure);
     assert_eq!(code(&report), Some("drift_fix_failed"));
@@ -390,13 +470,18 @@ fn a_failed_deploy_fails_the_run_and_leaves_the_tenants_after_it_alone() {
         fixes(&report),
         vec![
             row("eu", DISABLED, "tenant", "deploy", "failed"),
-            row("us", REMOVED, "tenant", "delete", "failed"),
+            row("us", REMOVED, "tenant", "delete", "not_attempted"),
         ]
     );
     let rows = &report.outcome.data["fixes"];
+    // A deploy that never started is not a failure: it says why.
     assert_eq!(
         at(rows, "1/reason"),
         &Json::str("not attempted after a failure")
+    );
+    assert_eq!(
+        at(rows, "1/reason_code"),
+        &Json::str("stopped_after_failure")
     );
     assert!(
         at(rows, "0/reason").as_str().unwrap().contains("HTTP 400"),
@@ -412,13 +497,7 @@ fn without_a_direction_nothing_is_fixed_and_every_finding_is_unresolved() {
     let (platform, sent) = Scripted::new();
     let mut yes = args(None);
     yes.yes = true;
-    let report = fix(
-        ws.path(),
-        &yes,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &yes, &registry(platform), &NoPolicy);
     assert_eq!(report.outcome.status, Status::Issues);
     assert_eq!(report.outcome.exit_code, ExitCode::Failure);
     assert_eq!(code(&report), Some("drift_unresolved"));
@@ -438,13 +517,7 @@ fn to_report_lists_without_fixing_and_does_not_exit_one() {
     let (platform, sent) = Scripted::new();
     let mut yes = args(Some(To::Report));
     yes.yes = true;
-    let report = fix(
-        ws.path(),
-        &yes,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &yes, &registry(platform), &NoPolicy);
     assert_eq!(report.outcome.status, Status::Passed);
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
     assert_eq!(
@@ -464,13 +537,7 @@ fn an_unreadable_object_makes_the_run_incomplete_before_anything_unresolved() {
     platform.unreadable = true;
     let mut yes = args(None);
     yes.yes = true;
-    let report = fix(
-        ws.path(),
-        &yes,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &yes, &registry(platform), &NoPolicy);
     assert_eq!(code(&report), Some("drift_incomplete"));
     assert_eq!(report.outcome.exit_code, ExitCode::Failure);
     assert!(fixes(&report).is_empty(), "nothing read, nothing resolved");
@@ -483,7 +550,6 @@ fn an_unreadable_object_makes_the_run_incomplete_before_anything_unresolved() {
         &args(Some(To::Report)),
         &registry(platform),
         &NoPolicy,
-        &NoWriteBack,
     );
     assert_eq!(code(&report), Some("drift_incomplete"));
 }
@@ -491,104 +557,209 @@ fn an_unreadable_object_makes_the_run_incomplete_before_anything_unresolved() {
 #[test]
 fn a_run_that_compares_nothing_is_skipped() {
     let ws = workspace();
-    let report = fix(
-        ws.path(),
-        &args(to_tenant()),
-        &Registry::new(),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &args(to_tenant()), &Registry::new(), &NoPolicy);
     assert_eq!(report.outcome.status, Status::Skipped);
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
 }
 
-/// A write-back engine that is there, to see what the run asks of it.
-struct Engine {
-    asked: Mutex<Vec<(String, bool)>>,
+/// The workspace with Datadog's one tenant `eu` (a block that serves one
+/// tenant is written whole) and a message the disabled rule's block sets.
+fn single_tenant_workspace() -> tempfile::TempDir {
+    let dir = workspace();
+    let path = dir
+        .path()
+        .join(".opentide/configurations/platforms/datadog.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let eu = text.split("[[tenants]]\nname = \"us\"").next().unwrap();
+    std::fs::write(&path, eu).unwrap();
+    // A message the block sets: without one Datadog derives it from the
+    // query, so editing the query would change it too.
+    let rule = dir.path().join(DISABLED_FILE);
+    let text = std::fs::read_to_string(&rule).unwrap();
+    std::fs::write(
+        &rule,
+        text.replace(
+            "    status: DISABLED\n",
+            "    status: DISABLED\n    message: A fixed message\n",
+        ),
+    )
+    .unwrap();
+    dir
 }
 
-impl WriteBack for Engine {
-    fn available(&self) -> bool {
-        true
-    }
+const DISABLED_FILE: &str = "objects/rules/datadog-b-disabled.yaml";
 
-    fn plan(&self, finding: &Finding, delete: bool) -> WriteBackPlan {
-        self.asked
-            .lock()
+#[test]
+fn a_field_the_repository_cannot_hold_is_not_expressible_with_its_code_and_names_every_field() {
+    let ws = workspace();
+    let (platform, sent) = Scripted::new();
+    let mut yes = args(to_repository());
+    yes.compare.tenants = vec!["eu".into()];
+    yes.yes = true;
+    let report = fix(ws.path(), &yes, &registry(platform), &NoPolicy);
+    // Both differences are the tenant's own state and the message the
+    // repository does not hold: neither is written, and the run is unresolved.
+    assert_eq!(report.outcome.status, Status::Issues);
+    assert_eq!(code(&report), Some("drift_unresolved"));
+    let row = at(&report.outcome.data["fixes"], "0");
+    assert_eq!(at(row, "direction"), &Json::str("repository"));
+    assert_eq!(at(row, "action"), &Json::str("write_back"));
+    assert_eq!(at(row, "result"), &Json::str("not_expressible"));
+    assert_eq!(at(row, "reason_code"), &Json::str("enabled_state"));
+    let reason = at(row, "reason").as_str().unwrap();
+    // `message` is at a path Datadog's profile marks secret: counted, never
+    // named, and nothing of the tenant's text is echoed.
+    assert!(reason.contains("`isEnabled`"), "{reason}");
+    assert!(
+        !reason.contains("`message`") && !reason.contains("held message"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("1 field at a path that holds a secret"),
+        "{reason}"
+    );
+    assert_eq!(at(row, "files"), &Json::Array(Vec::new()));
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_dry_run_plans_the_write_back_and_writes_nothing_and_yes_writes_it_first() {
+    let ws = single_tenant_workspace();
+    let file = ws.path().join(DISABLED_FILE);
+    let before = std::fs::read_to_string(&file).unwrap();
+    let (mut platform, sent) = Scripted::new();
+    platform.query = Some("source:cloudtrail @evt.name:Other");
+    let mut dry = args(to_repository());
+    dry.compare.tenants = vec!["eu".into()];
+    let report = fix(ws.path(), &dry, &registry(platform), &NoPolicy);
+    assert_eq!(
+        report.outcome.status,
+        Status::Other("planned".into()),
+        "{:?}",
+        report.outcome.failure
+    );
+    assert_eq!(
+        fixes(&report),
+        vec![row("eu", DISABLED, "repository", "write_back", "planned")]
+    );
+    let files = at(&report.outcome.data["fixes"], "0/files");
+    assert_eq!(at(files, "0/path"), &Json::str(DISABLED_FILE));
+    assert!(
+        at(files, "0/paths")
+            .as_array()
             .unwrap()
-            .push((finding.expected.uuid.clone(), delete));
-        WriteBackPlan {
-            result: Resolved::Planned,
-            files: vec![WrittenFile {
-                path: "objects/rules/datadog-b-disabled.yaml".into(),
-                paths: vec!["configurations.datadog.query".into()],
-            }],
+            .contains(&Json::str("configurations.datadog.queries[0].query"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        before,
+        "a dry run writes nothing"
+    );
+    // --yes writes the file, and bumps the object.
+    let (mut platform, sent_yes) = Scripted::new();
+    platform.query = Some("source:cloudtrail @evt.name:Other");
+    let mut yes = dry.clone();
+    yes.yes = true;
+    let report = fix(ws.path(), &yes, &registry(platform), &NoPolicy);
+    assert_eq!(
+        report.outcome.status,
+        Status::Passed,
+        "{:?}",
+        report.outcome.failure
+    );
+    assert_eq!(
+        fixes(&report),
+        vec![row("eu", DISABLED, "repository", "write_back", "applied")]
+    );
+    assert_eq!(report.outcome.message, "1 fix applied, 0 findings left out");
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        after.contains("query: source:cloudtrail @evt.name:Other"),
+        "{after}"
+    );
+    assert!(
+        after.contains("version: 2") && after.contains("modified: 1970-01-01"),
+        "{after}"
+    );
+    assert!(sent.lock().unwrap().is_empty() && sent_yes.lock().unwrap().is_empty());
+}
+
+/// A policy that sends the query to the repository and everything else
+/// (a finding with no difference named) to the tenant.
+struct QueryHome;
+
+impl Policy for QueryHome {
+    fn direction(&self, _: &str, _: &str, _: &str, path: Option<&str>) -> Option<Direction> {
+        match path {
+            Some("queries[0].query") => Some(Direction::Repository),
+            _ => Some(Direction::Tenant),
         }
     }
 }
 
 #[test]
-fn toward_the_repository_a_dry_run_plans_a_write_back_and_yes_is_refused_before_any_write() {
-    let ws = workspace();
-    let (platform, sent) = Scripted::new();
-    let mut dry = args(to_repository());
-    dry.compare.tenants = vec!["eu".into()];
-    let report = fix(
-        ws.path(),
-        &dry,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
-    assert_eq!(report.outcome.status, Status::Other("planned".into()));
-    assert_eq!(
-        fixes(&report),
-        vec![row("eu", DISABLED, "repository", "write_back", "planned")]
-    );
-    assert_eq!(
-        at(&report.outcome.data["fixes"], "0/files"),
-        &Json::Array(Vec::new())
-    );
-    // With --yes: a usage error, exit 2, nothing sent.
-    let (platform, sent2) = Scripted::new();
-    let mut yes = dry.clone();
-    yes.yes = true;
-    let report = fix(
-        ws.path(),
-        &yes,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
-    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
-    assert_eq!(code(&report), Some("usage_error"));
-    let message = &report.outcome.failure.as_ref().unwrap().message;
-    assert!(message.contains("not available yet"), "{message}");
-    assert!(sent.lock().unwrap().is_empty() && sent2.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_write_back_engine_that_is_there_plans_the_files_and_the_run_asks_it_once_per_finding() {
-    let ws = workspace();
-    let (platform, _) = Scripted::new();
-    let engine = Engine {
-        asked: Mutex::new(Vec::new()),
-    };
-    let mut dry = args(to_repository());
-    dry.compare.tenants = vec!["eu".into()];
-    let report = fix(ws.path(), &dry, &registry(platform), &NoPolicy, &engine);
-    assert_eq!(
-        at(&report.outcome.data["fixes"], "0/files/0/path"),
-        &Json::str("objects/rules/datadog-b-disabled.yaml")
-    );
-    assert_eq!(
-        at(&report.outcome.data["fixes"], "0/files/0/paths/0"),
-        &Json::str("configurations.datadog.query")
-    );
-    assert_eq!(
-        *engine.asked.lock().unwrap(),
-        vec![(DISABLED.to_owned(), false)]
-    );
+fn a_write_back_the_gate_refuses_is_drift_fix_invalid_and_no_deploy_starts() {
+    let ws = single_tenant_workspace();
+    let file = ws.path().join(DISABLED_FILE);
+    let before = std::fs::read_to_string(&file).unwrap();
+    for yes in [false, true] {
+        let (mut platform, sent) = Scripted::new();
+        // A query the engine's parser refuses: the text round-trips, and
+        // `opentide validate` fails on it.
+        platform.query = Some("source:cloudtrail @a:(( OR");
+        // A second drifted object resolves to the tenant: its deploy is held.
+        platform.c_drifts = true;
+        let mut run = args(None);
+        run.compare.tenants = vec!["eu".into()];
+        run.yes = yes;
+        let report = fix(ws.path(), &run, &registry(platform), &QueryHome);
+        assert_eq!(
+            code(&report),
+            Some("drift_fix_invalid"),
+            "yes={yes}: {:?}",
+            report.outcome.failure
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(report.outcome.status, Status::Failed);
+        // The write-back the gate refused is `not_attempted`, as is the tenant
+        // fix that follows it; the run's code stays `drift_fix_invalid`.
+        let rows = report.outcome.data["fixes"].as_array().unwrap();
+        let write = rows
+            .iter()
+            .find(|row| at(row, "action") == &Json::str("write_back"))
+            .unwrap();
+        assert_eq!(at(write, "result"), &Json::str("not_attempted"));
+        assert_eq!(at(write, "reason_code"), &Json::str("write_back_invalid"));
+        let why = at(write, "reason").as_str().unwrap();
+        assert!(why.contains("would fail `opentide validate`"), "{why}");
+        // What it would have written is still listed.
+        assert_eq!(at(write, "files/0/path"), &Json::str(DISABLED_FILE));
+        let message = &report.outcome.failure.as_ref().unwrap().message;
+        assert!(message.contains("It breaks validation"), "{message}");
+        assert!(
+            message.contains("Datadog disabled on one tenant"),
+            "{message}"
+        );
+        let deploys: Vec<&Json> = rows
+            .iter()
+            .filter(|row| at(row, "action") != &Json::str("write_back"))
+            .collect();
+        assert!(!deploys.is_empty(), "a deploy is held back: {rows:?}");
+        for deploy in deploys {
+            assert_eq!(
+                at(deploy, "result"),
+                &Json::str("not_attempted"),
+                "{deploy:?}"
+            );
+            assert_eq!(at(deploy, "reason_code"), &Json::str("write_back_invalid"));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            before,
+            "nothing is written"
+        );
+        assert!(sent.lock().unwrap().is_empty(), "no deploy started");
+    }
 }
 
 /// A policy of fixed answers, by path.
@@ -622,7 +793,7 @@ fn differences_that_resolve_to_both_directions_are_a_conflict_and_nothing_is_fix
     let mut yes = args(None);
     yes.yes = true;
     yes.compare.tenants = vec!["eu".into()];
-    let report = fix(ws.path(), &yes, &registry(platform), &policy, &NoWriteBack);
+    let report = fix(ws.path(), &yes, &registry(platform), &policy);
     assert_eq!(
         fixes(&report),
         vec![row("eu", DISABLED, "-", "report", "conflict")]
@@ -646,7 +817,7 @@ fn a_difference_the_policy_reports_is_ignored_when_the_others_agree() {
     let mut yes = args(None);
     yes.yes = true;
     yes.compare.tenants = vec!["eu".into()];
-    let report = fix(ws.path(), &yes, &registry(platform), &policy, &NoWriteBack);
+    let report = fix(ws.path(), &yes, &registry(platform), &policy);
     assert_eq!(
         fixes(&report),
         vec![row("eu", DISABLED, "tenant", "deploy", "applied")]
@@ -672,7 +843,7 @@ fn to_wins_over_the_policy() {
     let mut yes = args(to_tenant());
     yes.yes = true;
     yes.compare.tenants = vec!["eu".into()];
-    let report = fix(ws.path(), &yes, &registry(platform), &policy, &NoWriteBack);
+    let report = fix(ws.path(), &yes, &registry(platform), &policy);
     assert_eq!(
         fixes(&report),
         vec![row("eu", DISABLED, "tenant", "deploy", "applied")]
@@ -698,13 +869,7 @@ fn only_leaves_the_other_direction_out_without_making_the_run_unresolved() {
     let mut yes = args(None);
     yes.only = Some(Direction::Tenant);
     yes.yes = true;
-    let report = fix(
-        ws.path(),
-        &yes,
-        &registry(platform),
-        &ByTenant,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &yes, &registry(platform), &ByTenant);
     assert_eq!(
         fixes(&report),
         vec![
@@ -725,13 +890,7 @@ fn the_markdown_report_says_what_was_written() {
     let mut dry = args(to_tenant());
     dry.compare.format = Some("markdown".into());
     dry.compare.output = Some("fix.md".into());
-    let report = fix(
-        ws.path(),
-        &dry,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &dry, &registry(platform), &NoPolicy);
     assert_eq!(report.outcome.exit_code, ExitCode::Success);
     let text = std::fs::read_to_string(ws.path().join("fix.md")).unwrap();
     assert!(text.starts_with("<!-- opentide-drift -->\n"), "{text}");
@@ -767,13 +926,7 @@ fn drift_fix_resolves_each_finding_as_the_workspaces_policy_says() {
          tenant = \"us\"\ndirection = \"repository\"\n",
     );
     let (platform, sent) = Scripted::new();
-    let report = fix_with(
-        ws.path(),
-        &args(None),
-        &registry(platform),
-        None,
-        &NoWriteBack,
-    );
+    let report = fix_with(ws.path(), &args(None), &registry(platform), None);
     // eu toward the tenant, us toward the repository: no `--to`.
     assert_eq!(
         fixes(&report),
@@ -787,13 +940,7 @@ fn drift_fix_resolves_each_finding_as_the_workspaces_policy_says() {
     // And the file is absent: every finding has no direction, as it was.
     let bare = workspace();
     let (platform, _) = Scripted::new();
-    let report = fix_with(
-        bare.path(),
-        &args(None),
-        &registry(platform),
-        None,
-        &NoWriteBack,
-    );
+    let report = fix_with(bare.path(), &args(None), &registry(platform), None);
     assert!(
         fixes(&report)
             .iter()
@@ -812,7 +959,7 @@ fn a_field_rule_of_the_policy_gives_a_difference_its_own_direction() {
     let (platform, _) = Scripted::new();
     let mut only_eu = args(None);
     only_eu.compare.tenants = vec!["eu".into()];
-    let report = fix_with(ws.path(), &only_eu, &registry(platform), None, &NoWriteBack);
+    let report = fix_with(ws.path(), &only_eu, &registry(platform), None);
     let differences = at(&report.outcome.data["findings"], "0/differences");
     assert_eq!(at(differences, "0/direction"), &Json::str("tenant"));
     assert_eq!(at(differences, "1/direction"), &Json::str("repository"));
@@ -828,13 +975,7 @@ fn to_still_wins_over_the_workspaces_policy() {
     let ws = workspace();
     policy_file(ws.path(), "default = \"repository\"\n");
     let (platform, _) = Scripted::new();
-    let report = fix_with(
-        ws.path(),
-        &args(to_tenant()),
-        &registry(platform),
-        None,
-        &NoWriteBack,
-    );
+    let report = fix_with(ws.path(), &args(to_tenant()), &registry(platform), None);
     assert!(fixes(&report).iter().all(|fix| fix[2] == "tenant"));
 }
 
@@ -843,13 +984,7 @@ fn the_default_of_the_policy_reaches_every_finding_no_rule_matches() {
     let ws = workspace();
     policy_file(ws.path(), "default = \"tenant\"\n");
     let (platform, _) = Scripted::new();
-    let report = fix_with(
-        ws.path(),
-        &args(None),
-        &registry(platform),
-        None,
-        &NoWriteBack,
-    );
+    let report = fix_with(ws.path(), &args(None), &registry(platform), None);
     // Rules take the default.
     assert!(fixes(&report).iter().all(|fix| fix[2] == "tenant"));
 }
@@ -894,13 +1029,7 @@ fn only_with_to_report_is_a_usage_error() {
     let (platform, sent) = Scripted::new();
     let mut with_only = args(Some(To::Report));
     with_only.only = Some(Direction::Tenant);
-    let report = fix(
-        ws.path(),
-        &with_only,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &with_only, &registry(platform), &NoPolicy);
     assert_eq!(code(&report), Some("usage_error"));
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert!(sent.lock().unwrap().is_empty());
@@ -908,13 +1037,7 @@ fn only_with_to_report_is_a_usage_error() {
     let (platform, _) = Scripted::new();
     let mut fine = args(to_tenant());
     fine.only = Some(Direction::Tenant);
-    let report = fix(
-        ws.path(),
-        &fine,
-        &registry(platform),
-        &NoPolicy,
-        &NoWriteBack,
-    );
+    let report = fix(ws.path(), &fine, &registry(platform), &NoPolicy);
     assert_eq!(code(&report), None);
 }
 
@@ -924,16 +1047,666 @@ fn an_invalid_policy_stops_a_run_with_to_as_well() {
     policy_file(ws.path(), "mode = 1\n");
     for to in [to_tenant(), to_repository(), Some(To::Report), None] {
         let (platform, sent) = Scripted::new();
-        let report = fix_with(
-            ws.path(),
-            &args(to),
-            &registry(platform),
-            None,
-            &NoWriteBack,
-        );
+        let report = fix_with(ws.path(), &args(to), &registry(platform), None);
         assert_eq!(code(&report), Some("drift_policy_invalid"), "{to:?}");
         assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{to:?}");
         // Nothing was read or sent for it.
         assert!(sent.lock().unwrap().is_empty(), "{to:?}");
+    }
+}
+
+/// A rule of the `datadog` platform on `eu`, as drift reports it.
+fn eu_finding(
+    uuid: &str,
+    state: &'static str,
+    differences: Vec<Difference>,
+    held: Option<Json>,
+) -> Finding {
+    tenant_finding("eu", uuid, state, differences, held)
+}
+
+fn tenant_finding(
+    tenant: &str,
+    uuid: &str,
+    state: &'static str,
+    differences: Vec<Difference>,
+    held: Option<Json>,
+) -> Finding {
+    Finding {
+        expected: Expected {
+            platform: "datadog".into(),
+            tenant: tenant.into(),
+            uuid: uuid.into(),
+            name: "r".into(),
+            status: String::new(),
+            action: "update".into(),
+            body: Json::Null,
+            compiled: None,
+            kind: "rule",
+            key: None,
+            policies: None,
+        },
+        remote_id: Some("abc".into()),
+        state,
+        differences,
+        reason: None,
+        info: Vec::new(),
+        inflight: None,
+        held: held.map(Held::new),
+    }
+}
+
+#[test]
+fn a_write_back_that_fails_to_land_is_failed_and_holds_every_deploy_back() {
+    let ws = single_tenant_workspace();
+    let file = ws.path().join(DISABLED_FILE);
+    let query = "source:cloudtrail @evt.name:Other";
+    let findings = vec![
+        eu_finding(
+            DISABLED,
+            "drifted",
+            vec![Difference {
+                path: "queries[0].query".into(),
+                kind: Kind::Changed,
+                expected: None,
+                observed: None,
+            }],
+            Some(Json::object([(
+                "queries",
+                Json::Array(vec![Json::object([("query", Json::str(query))])]),
+            )])),
+        ),
+        eu_finding(REMOVED, "lingering", Vec::new(), None),
+    ];
+    let mut run = args(None);
+    run.yes = true;
+    let mut fixes = resolve(&findings, &run, &QueryHome);
+    let env = env();
+    let never = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let cx = Context {
+        repo: Some(&repo),
+        env: &env,
+        cwd: ws.path(),
+        proxy: None,
+        version: "9.9.9",
+        interrupted: &never,
+        now: jiff::Timestamp::from_second(0).unwrap(),
+        lines: Lines {
+            sink: Arc::new(Mutex::new(std::io::sink())),
+            console: Console {
+                colour: Colour::None,
+                width: None,
+            },
+            silent: true,
+            quiet: true,
+            progress: false,
+            terminal: false,
+            live: None,
+        },
+        debug: false,
+    };
+    let mut staged = stage(&run, &cx, &QueryHome, &findings, &mut fixes).unwrap();
+    assert!(staged.invalid.is_none());
+    // Someone edits the rule between the plan and the write.
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{text}# edited meanwhile\n")).unwrap();
+    apply_write_back(&mut staged, &mut fixes, &opentide_workspace::OsFs);
+    allow_list(&run, &findings, &mut fixes, &staged, &Falco::default());
+    let write = &fixes[0];
+    assert_eq!(write.result, Resolved::Failed);
+    assert_eq!(write.reason_code.as_deref(), Some("workspace_changed"));
+    assert!(write.files.is_empty(), "only what was written is listed");
+    // The deploy of the other finding does not start, and is not `failed`.
+    assert_eq!(fixes[1].result, Resolved::NotAttempted);
+    assert_eq!(fixes[1].reason_code.as_deref(), Some("write_back_failed"));
+    // The run's code is the write-back's own.
+    let (_, _, failure, _) = outcome(&run, &findings, &fixes, staged.invalid.as_deref());
+    assert_eq!(failure.unwrap().code, "drift_fix_failed");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .ends_with("# edited meanwhile\n")
+    );
+}
+
+#[test]
+fn a_partly_expressible_finding_the_gate_refuses_is_not_attempted_and_names_what_was_refused() {
+    let ws = single_tenant_workspace();
+    let diff = |path: &str| Difference {
+        path: path.into(),
+        kind: Kind::Changed,
+        expected: None,
+        observed: None,
+    };
+    let findings = vec![eu_finding(
+        DISABLED,
+        "drifted",
+        vec![diff("queries[0].query"), diff("isEnabled")],
+        Some(Json::object([
+            (
+                "queries",
+                Json::Array(vec![Json::object([(
+                    "query",
+                    Json::str("source:cloudtrail @a:(( OR"),
+                )])]),
+            ),
+            ("isEnabled", Json::Bool(true)),
+        ])),
+    )];
+    let run = args(to_repository());
+    let mut fixes = resolve(&findings, &run, &NoPolicy);
+    let env = env();
+    let never = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let cx = Context {
+        repo: Some(&repo),
+        env: &env,
+        cwd: ws.path(),
+        proxy: None,
+        version: "9.9.9",
+        interrupted: &never,
+        now: jiff::Timestamp::from_second(0).unwrap(),
+        lines: Lines {
+            sink: Arc::new(Mutex::new(std::io::sink())),
+            console: Console {
+                colour: Colour::None,
+                width: None,
+            },
+            silent: true,
+            quiet: true,
+            progress: false,
+            terminal: false,
+            live: None,
+        },
+        debug: false,
+    };
+    let staged = stage(&run, &cx, &NoPolicy, &findings, &mut fixes).unwrap();
+    assert!(staged.invalid.is_some());
+    let fix = &fixes[0];
+    // `not_attempted` wins over `not_expressible`; the refused field is still
+    // named, and the files it would have written are listed.
+    assert_eq!(fix.result, Resolved::NotAttempted);
+    assert_eq!(fix.reason_code.as_deref(), Some("write_back_invalid"));
+    assert!(fix.reason.as_deref().unwrap().contains("`isEnabled`"));
+    assert_eq!(fix.files[0].path, DISABLED_FILE);
+}
+
+#[test]
+fn ctrl_c_before_a_deploy_starts_is_not_attempted_and_the_run_is_unresolved_not_failed() {
+    let ws = workspace();
+    let (platform, sent) = Scripted::new();
+    let mut yes = args(to_tenant());
+    yes.yes = true;
+    let report = fix_interrupted(ws.path(), &yes, platform);
+    let rows = &report.outcome.data["fixes"];
+    for index in ["0", "1"] {
+        assert_eq!(
+            at(rows, &format!("{index}/result")),
+            &Json::str("not_attempted")
+        );
+        assert_eq!(
+            at(rows, &format!("{index}/reason_code")),
+            &Json::str("interrupted")
+        );
+    }
+    assert_eq!(code(&report), Some("drift_unresolved"));
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+/// The disk, except that a write fails: a write-back that does not land.
+struct FailingDisk;
+
+impl opentide_workspace::FileSystem for FailingDisk {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        opentide_workspace::OsFs.read(path)
+    }
+    fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+        opentide_workspace::OsFs.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+        opentide_workspace::OsFs.read_dir(path)
+    }
+    fn resolve(&self, path: &Path) -> std::path::PathBuf {
+        opentide_workspace::OsFs.resolve(path)
+    }
+}
+
+impl opentide_workspace::WriteFs for FailingDisk {
+    fn replace(&self, _: &Path, _: &[u8], _: &[u8]) -> Result<(), opentide_workspace::WriteError> {
+        Err(opentide_workspace::WriteError::Io(std::io::Error::other(
+            "disk full",
+        )))
+    }
+    fn rename_file(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.rename_file(from, to)
+    }
+    fn same_file(&self, a: &Path, b: &Path) -> bool {
+        opentide_workspace::OsFs.same_file(a, b)
+    }
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        opentide_workspace::OsFs.write_durable(path, bytes)
+    }
+    fn remove_durable(&self, path: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.remove_durable(path)
+    }
+}
+
+/// `run_with_fs` over the single-tenant workspace: the disabled rule's query
+/// goes to the repository, and the lingering rule's tenant fix deploys.
+fn mixed_run(
+    ws: &Path,
+    platform: Scripted,
+    fs: &dyn opentide_workspace::WriteFs,
+) -> opentide_cli::commands::Report {
+    let env = env();
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    let mut yes = args(None);
+    yes.yes = true;
+    run_with_fs(
+        &yes,
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            lines: Lines {
+                sink: Arc::new(Mutex::new(std::io::sink())),
+                console: Console {
+                    colour: Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: true,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        },
+        &registry(platform),
+        Some(&QueryHome),
+        fs,
+    )
+}
+
+#[test]
+fn the_write_back_comes_first_and_one_that_fails_to_land_holds_every_deploy_back() {
+    let ws = single_tenant_workspace();
+    let file = ws.path().join(DISABLED_FILE);
+    let before = std::fs::read_to_string(&file).unwrap();
+    // The write fails: the tenant fix that follows it never starts, and the
+    // scripted tenant receives nothing.
+    let (mut platform, sent) = Scripted::new();
+    platform.query = Some("source:cloudtrail @evt.name:Other");
+    platform.c_drifts = true;
+    let report = mixed_run(ws.path(), platform, &FailingDisk);
+    let rows = report.outcome.data["fixes"].as_array().unwrap();
+    let write = rows
+        .iter()
+        .find(|row| at(row, "action") == &Json::str("write_back"))
+        .unwrap();
+    assert_eq!(at(write, "result"), &Json::str("failed"));
+    assert_eq!(at(write, "reason_code"), &Json::str("write_failed"));
+    let deploy = rows
+        .iter()
+        .find(|row| at(row, "action") != &Json::str("write_back"))
+        .unwrap();
+    assert_eq!(
+        at(deploy, "result"),
+        &Json::str("not_attempted"),
+        "{rows:?}"
+    );
+    assert_eq!(at(deploy, "reason_code"), &Json::str("write_back_failed"));
+    assert_eq!(code(&report), Some("drift_fix_failed"));
+    assert!(sent.lock().unwrap().is_empty(), "no deploy started");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    // The same run on the disk: written, then deployed.
+    let (mut platform, sent) = Scripted::new();
+    platform.query = Some("source:cloudtrail @evt.name:Other");
+    platform.c_drifts = true;
+    let report = mixed_run(ws.path(), platform, &opentide_workspace::OsFs);
+    assert_eq!(code(&report), None, "{:?}", report.outcome.failure);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("@evt.name:Other")
+    );
+    assert_eq!(sent.lock().unwrap().len(), 1, "the deploy started");
+}
+
+/// The steps of a run on *findings* by hand: resolve, stage the write-back
+/// and, when *yes*, apply it through *fs*.
+fn staged_run(
+    ws: &Path,
+    findings: &[Finding],
+    yes: bool,
+    policy: &dyn Policy,
+    fs: &dyn opentide_workspace::WriteFs,
+) -> (
+    Vec<opentide_cli::commands::drift_fix::Fix>,
+    opentide_cli::commands::drift_fix_repository::Staged,
+) {
+    let mut run = args(None);
+    run.yes = yes;
+    let mut fixes = resolve(findings, &run, policy);
+    let env = env();
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    let cx = Context {
+        repo: Some(&repo),
+        env: &env,
+        cwd: ws,
+        proxy: None,
+        version: "9.9.9",
+        interrupted: &never,
+        now: jiff::Timestamp::from_second(0).unwrap(),
+        lines: Lines {
+            sink: Arc::new(Mutex::new(std::io::sink())),
+            console: Console {
+                colour: Colour::None,
+                width: None,
+            },
+            silent: true,
+            quiet: true,
+            progress: false,
+            terminal: false,
+            live: None,
+        },
+        debug: false,
+    };
+    let mut staged = stage(&run, &cx, policy, findings, &mut fixes).unwrap();
+    if yes {
+        apply_write_back(&mut staged, &mut fixes, fs);
+    }
+    (fixes, staged)
+}
+
+fn diff(path: &str) -> Difference {
+    Difference {
+        path: path.into(),
+        kind: Kind::Changed,
+        expected: None,
+        observed: None,
+    }
+}
+
+/// Two tenants of one block, both held at `cases[0].condition` as `a > 9` and
+/// at the query as two different texts.
+fn two_tenant_findings() -> Vec<Finding> {
+    ["a > 8", "a > 9"]
+        .into_iter()
+        .zip(["eu", "us"])
+        .map(|(condition, tenant)| {
+            tenant_finding(
+                tenant,
+                DISABLED,
+                "drifted",
+                vec![diff("cases[0].condition")],
+                Some(Json::object([(
+                    "cases",
+                    Json::Array(vec![Json::object([("condition", Json::str(condition))])]),
+                )])),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn two_findings_writing_one_field_differently_are_both_not_expressible_in_either_order() {
+    let ws = single_tenant_workspace();
+    let mut findings = two_tenant_findings();
+    findings[1].expected.tenant = "eu".into();
+    // Both also agree on the query, which each still writes.
+    for finding in &mut findings {
+        finding.differences.push(diff("queries[0].query"));
+        finding.held = Some(Held::new(Json::object([
+            (
+                "queries",
+                Json::Array(vec![Json::object([(
+                    "query",
+                    Json::str("source:cloudtrail @evt.name:Other"),
+                )])]),
+            ),
+            (
+                "cases",
+                finding
+                    .held
+                    .as_ref()
+                    .and_then(|held| held.json().get("cases"))
+                    .cloned()
+                    .unwrap_or(Json::Null),
+            ),
+        ])));
+    }
+    let (fixes, _) = staged_run(
+        ws.path(),
+        &findings,
+        false,
+        &QueryAndConditionHome,
+        &opentide_workspace::OsFs,
+    );
+    // Neither finding writes the field they disagree on, in either order.
+    for fixes in [
+        &fixes,
+        &staged_run(
+            ws.path(),
+            &findings.iter().rev().cloned().collect::<Vec<_>>(),
+            false,
+            &QueryAndConditionHome,
+            &opentide_workspace::OsFs,
+        )
+        .0,
+    ] {
+        for fix in fixes {
+            assert_eq!(fix.result, Resolved::NotExpressible, "{fix:?}");
+            assert_eq!(fix.reason_code.as_deref(), Some("two_findings_one_field"));
+            // Partly expressible: the query is still written.
+            assert_eq!(fix.files.len(), 1, "{fix:?}");
+            let paths = &fix.files[0].paths;
+            assert!(
+                paths.iter().any(|p| p.ends_with("queries[0].query")),
+                "{paths:?}"
+            );
+            assert!(
+                !paths.iter().any(|p| p.ends_with("cases[0].condition")),
+                "{paths:?}"
+            );
+        }
+    }
+    // Two tenants of one block holding different values: neither is written.
+    let ws = workspace();
+    let (fixes, _) = staged_run(
+        ws.path(),
+        &two_tenant_findings(),
+        false,
+        &QueryAndConditionHome,
+        &opentide_workspace::OsFs,
+    );
+    for fix in &fixes {
+        assert_eq!(fix.result, Resolved::NotExpressible, "{fix:?}");
+        assert!(
+            matches!(fix.reason_code.as_deref(), Some("shared_block")),
+            "{fix:?}"
+        );
+        assert!(fix.files.is_empty());
+    }
+}
+
+/// Sends every difference to the repository.
+struct QueryAndConditionHome;
+
+impl Policy for QueryAndConditionHome {
+    fn direction(&self, _: &str, _: &str, _: &str, _: Option<&str>) -> Option<Direction> {
+        Some(Direction::Repository)
+    }
+}
+
+#[test]
+fn a_failed_write_wins_over_not_expressible_and_a_partly_expressible_finding_lists_its_files() {
+    let ws = single_tenant_workspace();
+    let finding = eu_finding(
+        DISABLED,
+        "drifted",
+        vec![diff("queries[0].query"), diff("isEnabled")],
+        Some(Json::object([
+            (
+                "queries",
+                Json::Array(vec![Json::object([(
+                    "query",
+                    Json::str("source:cloudtrail @evt.name:Other"),
+                )])]),
+            ),
+            ("isEnabled", Json::Bool(true)),
+        ])),
+    );
+    // Planned: the query is written, `isEnabled` never is; the finding is
+    // `not_expressible` and lists what it writes.
+    let (fixes, _) = staged_run(
+        ws.path(),
+        std::slice::from_ref(&finding),
+        false,
+        &QueryAndConditionHome,
+        &opentide_workspace::OsFs,
+    );
+    assert_eq!(fixes[0].result, Resolved::NotExpressible);
+    assert_eq!(fixes[0].reason_code.as_deref(), Some("enabled_state"));
+    assert_eq!(fixes[0].files[0].path, DISABLED_FILE);
+    // The write fails: `failed` wins, with the failure's own code, and
+    // nothing is listed as written.
+    let (fixes, _) = staged_run(
+        ws.path(),
+        &[finding],
+        true,
+        &QueryAndConditionHome,
+        &FailingDisk,
+    );
+    assert_eq!(fixes[0].result, Resolved::Failed);
+    assert_eq!(fixes[0].reason_code.as_deref(), Some("write_failed"));
+    assert!(fixes[0].files.is_empty());
+}
+
+/// The disk, except that the second write fails and so does every put back:
+/// the file written first keeps the new text.
+struct SecondWriteFails(std::sync::atomic::AtomicUsize);
+
+impl opentide_workspace::FileSystem for SecondWriteFails {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        opentide_workspace::OsFs.read(path)
+    }
+    fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+        opentide_workspace::OsFs.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+        opentide_workspace::OsFs.read_dir(path)
+    }
+    fn resolve(&self, path: &Path) -> std::path::PathBuf {
+        opentide_workspace::OsFs.resolve(path)
+    }
+}
+
+impl opentide_workspace::WriteFs for SecondWriteFails {
+    fn replace(
+        &self,
+        path: &Path,
+        before: &[u8],
+        after: &[u8],
+    ) -> Result<(), opentide_workspace::WriteError> {
+        if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return opentide_workspace::OsFs.replace(path, before, after);
+        }
+        Err(opentide_workspace::WriteError::Io(std::io::Error::other(
+            format!("no space left on {}", path.display()),
+        )))
+    }
+    fn rename_file(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.rename_file(from, to)
+    }
+    fn same_file(&self, a: &Path, b: &Path) -> bool {
+        opentide_workspace::OsFs.same_file(a, b)
+    }
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        opentide_workspace::OsFs.write_durable(path, bytes)
+    }
+    fn remove_durable(&self, path: &Path) -> std::io::Result<()> {
+        opentide_workspace::OsFs.remove_durable(path)
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_put_back_stays_in_the_row_and_the_reason_names_no_path() {
+    let ws = single_tenant_workspace();
+    let removed = ws.path().join("objects/rules/datadog-c-removed.yaml");
+    let text = std::fs::read_to_string(&removed).unwrap();
+    std::fs::write(
+        &removed,
+        text.replace("    status: ", "    message: A fixed message\n    status: "),
+    )
+    .unwrap();
+    let query = |text: &str| {
+        Some(Json::object([(
+            "queries",
+            Json::Array(vec![Json::object([("query", Json::str(text))])]),
+        )]))
+    };
+    let findings = vec![
+        eu_finding(
+            DISABLED,
+            "drifted",
+            vec![diff("queries[0].query")],
+            query("source:cloudtrail @evt.name:One"),
+        ),
+        eu_finding(
+            REMOVED,
+            "drifted",
+            vec![diff("queries[0].query")],
+            query("source:cloudtrail @evt.name:Two"),
+        ),
+    ];
+    let disk = SecondWriteFails(std::sync::atomic::AtomicUsize::new(0));
+    let (fixes, _) = staged_run(ws.path(), &findings, true, &QueryHome, &disk);
+    for fix in &fixes {
+        assert_eq!(fix.result, Resolved::Failed, "{fix:?}");
+        assert_eq!(fix.reason_code.as_deref(), Some("write_failed"));
+        let reason = fix.reason.as_deref().unwrap();
+        // The workspace's own path and the OS's text are not repeated.
+        let root = ws.path().to_string_lossy();
+        assert!(!reason.contains(root.as_ref()), "{reason}");
+        assert!(!reason.contains("no space left"), "{reason}");
+    }
+    // The first file was written and could not be put back: it holds the new
+    // text, and its row says so. The second never changed.
+    assert_eq!(fixes[0].files.len(), 1, "{:?}", fixes[0]);
+    assert_eq!(fixes[0].files[0].path, DISABLED_FILE);
+    assert!(fixes[1].files.is_empty(), "{:?}", fixes[1]);
+    let first = std::fs::read_to_string(ws.path().join(DISABLED_FILE)).unwrap();
+    assert!(first.contains("evt.name:One"), "{first}");
+}
+
+/// `drift fix` refuses a `--tenant` no platform in scope configures, as
+/// `drift` does: it would otherwise fix nothing and exit 0.
+#[test]
+fn a_tenant_no_platform_in_scope_configures_is_a_usage_error() {
+    let ws = workspace();
+    for to in [to_tenant(), to_repository()] {
+        let (platform, sent) = Scripted::new();
+        let args = Args {
+            compare: DriftArgs {
+                tenants: vec!["usa".to_owned()],
+                ..DriftArgs::default()
+            },
+            ..args(to)
+        };
+        let report = fix(ws.path(), &args, &registry(platform), &NoPolicy);
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        let failure = report.outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "usage_invalid_value");
+        assert_eq!(failure.argument.as_deref(), Some("--tenant"));
+        assert_eq!(failure.suggestion.as_deref(), Some("us"));
+        assert!(sent.lock().unwrap().is_empty(), "nothing was sent");
     }
 }

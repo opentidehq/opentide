@@ -1,0 +1,62 @@
+# Each override sets only the keys it names (Which budget applies, step 2): the later entry sets daily_mean, the earlier one keeps daily_peak.
+
+
+[config.budget]
+breach = "error"
+
+[[config.overrides]]
+name = "precise-high"
+conditions = { severity = ["High"] }
+daily_mean = 2
+daily_peak = 10
+
+[[config.overrides]]
+name = "emea-mean"
+conditions = { tenants = ["splunk-soc-emea"] }
+daily_mean = 10
+
+[[case]]
+name = "mean from the later override, peak from the earlier"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-emea"
+[case.expect]
+daily_mean = 10
+daily_peak = 10
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override emea-mean"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "only the earlier override on us"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-us"
+[case.expect]
+daily_mean = 2
+daily_peak = 10
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override precise-high"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

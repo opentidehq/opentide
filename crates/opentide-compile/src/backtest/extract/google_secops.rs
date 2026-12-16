@@ -151,6 +151,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         unverified,
         not_counted,
         append_search: None,
+        scope: Vec::new(),
+        reads_tenant_default: false,
     })
 }
 
@@ -318,7 +320,8 @@ mod tests {
                 delay: 2 * HOUR,
                 clock: Clock::Event,
                 active: None,
-                mask: None
+                mask: None,
+                end_inclusive: false,
             }
         );
     }

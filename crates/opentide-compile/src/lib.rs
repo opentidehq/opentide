@@ -74,6 +74,7 @@ pub mod write_back;
 
 pub use json::Json;
 pub use rule::{CompileCode, CompileError, Rule};
+pub use rule_query::{RuleQuery, RuleQueryError, rule_queries};
 
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Index;

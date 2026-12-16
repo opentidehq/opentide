@@ -18,8 +18,10 @@ use opentide_compile::backtest::{Clock, Observation};
 use opentide_connectors::backtest::elastic::{
     MAX_ROWS, PREVIEW_TIMEOUT, calls_needed, invocations_per_call,
 };
+use opentide_connectors::backtest::exec::ExecError;
 use opentide_connectors::backtest::{
-    Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceEvents, SourceRequest,
+    Bin, BinsRequest, Invocation, NativeAlerts, NativeRequest, RowsRequest, SourceEvents,
+    SourceRequest, UnsupportedScope,
 };
 use opentide_connectors::connector::{TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
@@ -207,6 +209,19 @@ fn native_request(rule: Value, chunk: u32) -> NativeRequest {
     }
 }
 
+/// The alerts a native answer counted, over every day.
+fn total(got: &NativeAlerts) -> u64 {
+    got.counted.iter().map(|day| day.alerts).sum()
+}
+
+/// The days a native answer counted, as `(day, alerts)`.
+fn days(got: &NativeAlerts) -> Vec<(jiff::Timestamp, u64)> {
+    got.counted
+        .iter()
+        .map(|day| (day.day, day.alerts))
+        .collect()
+}
+
 /// Mounts a preview answered `preview` and its alerts answered `alerts`.
 async fn preview_with(stand: &Stand, preview: &str, alerts: &str) {
     stand.post(PREVIEW, preview).await;
@@ -236,13 +251,13 @@ async fn the_preview_is_sent_with_the_compiled_rule_the_end_and_the_run_count() 
 }
 
 #[tokio::test]
-async fn the_alerts_are_read_by_preview_id_within_the_calls_runs() {
+async fn the_alerts_are_counted_by_preview_id_within_the_calls_runs_per_utc_day() {
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_three").await;
     stand.native(&native_request(rule(), 0)).await.unwrap();
     let body = stand.body_of(ALERTS).await;
-    // Building blocks are read (they count toward the per-run cap), not
-    // filtered out.
+    // A count, no document: the rule's alerts in the call's half-open span.
+    assert_eq!(body["size"], 0);
     assert_eq!(
         body["query"]["bool"]["filter"],
         json!([
@@ -254,12 +269,34 @@ async fn the_alerts_are_read_by_preview_id_within_the_calls_runs() {
             }}},
         ])
     );
+    // Per UTC day. Building blocks stay in the query (they count toward the
+    // per-run cap) and a filter leaves them out of the day's count.
+    assert_eq!(
+        body["aggs"]["days"]["date_histogram"],
+        json!({"field": "@timestamp", "calendar_interval": "day", "time_zone": "UTC"})
+    );
     assert!(body["query"]["bool"].get("must_not").is_none());
-    assert_eq!(body["size"], 1001);
     assert_eq!(
         stand.received().await,
         [format!("POST {PREVIEW}"), format!("POST {ALERTS}")]
     );
+}
+
+/// The whole request, held as a file: a change to the search is a change to a
+/// golden that a person reads. It pins two choices that only the request shows:
+/// `shard_size` (the busiest run's count is exact on one shard, and on several
+/// while a call has fewer alert-raising runs than it), and `missing: "(none)"`
+/// (an alert with no execution id shares one bucket, so a false `truncated` at
+/// the cap is the worst it does: a lower bound said, never a cap hidden).
+#[tokio::test]
+async fn the_alerts_search_is_the_request_the_golden_holds() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    stand.native(&native_request(rule(), 0)).await.unwrap();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/backtest/elastic/request_alerts_search.json");
+    let expected: Value = serde_json::from_str(&std::fs::read_to_string(golden).unwrap()).unwrap();
+    assert_eq!(stand.body_of(ALERTS).await, expected);
 }
 
 /// The `invocationCount` of each preview call, in order.
@@ -343,9 +380,28 @@ async fn a_long_window_is_split_into_calls_and_each_boundary_resets_state() {
         got.state_resets,
         [at("2026-12-01T10:00:00Z"), at("2026-12-01T10:06:00Z")]
     );
-    // The alerts are the window's, each in the call whose runs they are: the
-    // clamp to each call's span keeps one of the 3 per call at most here.
-    assert_eq!(got.alerts.len(), 3);
+    // Each call counts its own half-open span, so the window's alerts are the
+    // sum of the calls' (the stand answers each with the same 3).
+    assert_eq!(got.counted.len(), 2);
+    assert_eq!(total(&got), 6);
+    let spans: Vec<Value> = stand
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == ALERTS)
+        .map(|request| {
+            serde_json::from_slice::<Value>(&request.body).unwrap()["query"]["bool"]["filter"][1]
+                ["range"]["@timestamp"]
+                .clone()
+        })
+        .collect();
+    // runs 0..=5 are read in [10:00, 10:06), runs 6..=29 in [10:06, 10:30)
+    assert_eq!(spans[0]["gte"], "2026-12-01T10:00:00.000Z");
+    assert_eq!(spans[0]["lt"], spans[1]["gte"]);
+    assert_eq!(spans[0]["lt"], "2026-12-01T10:06:00.000Z");
+    assert_eq!(spans[1]["lt"], "2026-12-01T10:30:00.000Z");
 }
 
 #[tokio::test]
@@ -363,8 +419,8 @@ async fn an_abort_in_the_second_call_keeps_the_first_calls_counts() {
     rule["interval"] = json!("1m");
     let got = stand.native(&native_request(rule, 0)).await.unwrap();
     assert!(got.aborted);
-    // 10:05 is in the first call's runs; 10:10 and 10:25 in the second's.
-    assert_eq!(got.alerts.len(), 3);
+    // Both calls were counted before the second said it was aborted.
+    assert_eq!(total(&got), 6);
     assert_eq!(run_counts(&stand).await, [6, 24]);
 }
 
@@ -381,22 +437,75 @@ async fn a_window_shorter_than_the_interval_is_one_run() {
 // ---- native: what it counts ----
 
 #[tokio::test]
-async fn the_alerts_of_a_preview_are_counted_at_their_timestamp() {
+async fn the_alerts_of_a_preview_are_counted_in_the_utc_day_they_were_raised() {
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    let times: Vec<_> = got.alerts.iter().map(|alert| alert.at).collect();
-    assert_eq!(
-        times,
-        [
-            at("2026-12-01T10:05:00Z"),
-            at("2026-12-01T10:10:00Z"),
-            at("2026-12-01T10:25:00.250Z"),
-        ]
-    );
-    assert!(got.alerts.iter().all(|alert| alert.key.is_empty()));
+    assert_eq!(days(&got), [(at("2026-12-01T00:00:00Z"), 3)]);
+    assert!(got.alerts.is_empty());
     assert!(!got.aborted && !got.truncated);
     assert!(got.state_resets.is_empty());
+}
+
+/// More than the 1,000 documents a search reads: counted complete, since a
+/// count has no document cap (#3703).
+#[tokio::test]
+async fn a_preview_of_more_than_a_thousand_alerts_is_counted_complete() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_over_a_thousand").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(days(&got), [(at("2026-12-01T00:00:00Z"), 1500)]);
+    // the busiest run raised 50, under the rule's cap of 100
+    assert!(!got.truncated);
+}
+
+/// An alert at 23:59:59.999 and one at 00:00:00.000 are in the two UTC days
+/// either side of midnight, which the histogram's keys name.
+#[tokio::test]
+async fn the_alerts_either_side_of_midnight_utc_are_in_two_days() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_day_boundary").await;
+    // one run a day: the window is one call, its search spans midnight
+    let mut daily = rule();
+    daily["interval"] = json!("1d");
+    let mut request = native_request(daily, 0);
+    request.window = window("2026-12-01T12:00:00Z", "2026-12-02T12:00:00Z");
+    let got = stand.native(&request).await.unwrap();
+    assert_eq!(
+        days(&got),
+        [
+            (at("2026-12-01T00:00:00Z"), 1),
+            (at("2026-12-02T00:00:00Z"), 1)
+        ]
+    );
+    // and the search buckets by UTC whatever the tenant's zone
+    assert_eq!(
+        stand.body_of(ALERTS).await["aggs"]["days"]["date_histogram"]["time_zone"],
+        "UTC"
+    );
+}
+
+/// A day with no alert is a quiet day, 0, never an unknown one: a bucket of 0, a
+/// day left out and no bucket at all are each a complete count.
+#[tokio::test]
+async fn an_empty_bucket_is_a_quiet_day_not_an_unknown_one() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_quiet_day").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(
+        days(&got),
+        [
+            (at("2026-12-01T00:00:00Z"), 0),
+            (at("2026-12-02T00:00:00Z"), 1)
+        ]
+    );
+    assert!(!got.truncated && !got.aborted);
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_empty_buckets").await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert!(got.counted.is_empty());
+    assert_eq!(total(&got), 0);
+    assert!(!got.truncated && !got.aborted);
 }
 
 #[tokio::test]
@@ -406,7 +515,7 @@ async fn a_rule_that_is_a_building_block_counts_nothing_and_sends_nothing() {
     let mut rule = rule();
     rule["building_block_type"] = json!("default");
     let got = stand.native(&native_request(rule, 0)).await.unwrap();
-    assert!(got.alerts.is_empty());
+    assert!(got.counted.is_empty());
     assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
@@ -417,25 +526,7 @@ async fn an_empty_building_block_type_is_not_a_building_block() {
     let mut rule = rule();
     rule["building_block_type"] = json!("");
     let got = stand.native(&native_request(rule, 0)).await.unwrap();
-    assert_eq!(got.alerts.len(), 3);
-}
-
-#[tokio::test]
-async fn two_alerts_with_one_id_are_one() {
-    let stand = Stand::new().await;
-    preview_with(&stand, "preview_ok", "alerts_same_id").await;
-    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    assert_eq!(got.alerts.len(), 1);
-}
-
-#[tokio::test]
-async fn two_alerts_with_no_id_are_two() {
-    // An ES|QL result without `_id` is not deduplicated across overlapping
-    // runs: the preview holds one alert per run, and each counts.
-    let stand = Stand::new().await;
-    preview_with(&stand, "preview_ok", "alerts_no_id").await;
-    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    assert_eq!(got.alerts.len(), 2);
+    assert_eq!(total(&got), 3);
 }
 
 #[tokio::test]
@@ -443,7 +534,7 @@ async fn a_preview_that_raised_nothing_on_a_tenant_with_no_preview_index_is_no_a
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_missing_index").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
-    assert_eq!(got.alerts, []);
+    assert!(got.counted.is_empty());
     assert!(!got.truncated);
 }
 
@@ -459,7 +550,7 @@ async fn another_404_is_a_refusal_not_no_alerts() {
 }
 
 #[tokio::test]
-async fn an_alert_with_no_readable_time_is_an_error_not_a_dropped_alert() {
+async fn a_day_with_no_readable_key_is_an_error_not_a_dropped_day() {
     let stand = Stand::new().await;
     preview_with(&stand, "preview_ok", "alerts_bad_time").await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
@@ -488,28 +579,109 @@ async fn an_aborted_preview_keeps_what_it_raised_and_says_aborted() {
     preview_with(&stand, "preview_aborted", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 1)).await.unwrap();
     assert!(got.aborted);
-    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(total(&got), 3);
     assert!(!got.truncated);
 }
 
 #[tokio::test]
-async fn a_run_at_the_rules_own_cap_is_truncated_and_one_below_it_is_not() {
-    // `alerts_one_run_two`: run-1 raised 2 alerts, run-2 raised 1.
-    for (cap, truncated) in [(1, true), (2, true), (3, false), (100, false)] {
+async fn a_run_at_the_rules_own_cap_is_complete_without_kibanas_warning_and_one_past_it_is_not() {
+    // `alerts_one_run_two`: run-1 raised 2 alerts, run-2 raised 1. A run at the
+    // cap raised what matched, and Kibana warned of nothing: complete (live:
+    // exactly 100 matches under a cap of 100 raise 100 alerts and no warning).
+    for (cap, truncated) in [(1, true), (2, false), (3, false), (100, false)] {
         let stand = Stand::new().await;
         preview_with(&stand, "preview_ok", "alerts_one_run_two").await;
         let mut rule = rule();
         rule["max_signals"] = json!(cap);
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
         assert_eq!(got.truncated, truncated, "cap {cap}");
-        assert_eq!(got.alerts.len(), 3, "cap {cap}");
+        assert_eq!(total(&got), 3, "cap {cap}");
     }
+}
+
+/// The answer of a preview's alerts search: `count` alerts on one day, in runs
+/// whose busiest raised `busiest`.
+fn counted_answer(count: u64, busiest: u64) -> Value {
+    json!({
+        "hits": {"hits": []},
+        "aggregations": {
+            "days": {"buckets": [{
+                "key": 1_796_083_200_000_i64,
+                "doc_count": count,
+                "counted": {"doc_count": count},
+            }]},
+            "busiest_run": {"buckets": [{"key": "run-1", "doc_count": busiest}]},
+        },
+    })
+}
+
+/// A search that did not count everything is not a count: a timeout, a failed
+/// shard and a skipped or failed remote cluster are each `Inconclusive`, never
+/// a complete count and never a count of 0 (the replay reads them the same way).
+#[tokio::test]
+async fn a_partial_search_of_the_alerts_is_inconclusive_never_a_complete_count() {
+    for (name, partial) in [
+        ("timed_out", json!({"timed_out": true})),
+        (
+            "failed shard",
+            json!({"_shards": {"total": 3, "failed": 1}}),
+        ),
+        (
+            "skipped cluster",
+            json!({"_clusters": {"total": 2, "skipped": 1, "failed": 0}}),
+        ),
+        (
+            "failed cluster",
+            json!({"_clusters": {"total": 2, "skipped": 0, "failed": 1}}),
+        ),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .post_body(
+                PREVIEW,
+                json!({"previewId": "p", "logs": [], "isAborted": false}),
+            )
+            .await;
+        let mut answer = counted_answer(5, 5);
+        answer
+            .as_object_mut()
+            .unwrap()
+            .extend(partial.as_object().unwrap().clone());
+        stand.post_body(ALERTS, answer).await;
+        let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+        let ConnectorError::Inconclusive { status, .. } = &error else {
+            panic!("{name}: {error:?}");
+        };
+        assert_eq!(*status, 200, "{name}");
+        assert_eq!(
+            error.to_string(),
+            "Elastic's search of the preview alerts on elastic-soc timed out or lost a shard, \
+             so its count is not known",
+            "{name}"
+        );
+    }
+    // and a search that says it counted everything is counted
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            PREVIEW,
+            json!({"previewId": "p", "logs": [], "isAborted": false}),
+        )
+        .await;
+    let mut answer = counted_answer(5, 5);
+    answer["timed_out"] = json!(false);
+    answer["_shards"] = json!({"total": 3, "failed": 0});
+    stand.post_body(ALERTS, answer).await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(total(&got), 5);
 }
 
 #[tokio::test]
 async fn a_rule_with_no_cap_has_kibanas_100() {
-    // 100 alerts in one run are at the default cap; 99 are one below it.
-    for (count, truncated) in [(99, false), (100, true)] {
+    // A run of 100 alerts is at the default cap and complete (Kibana's warning
+    // says otherwise: `the_maximum_alert_warning_is_truncated_and_keeps_the_alerts`);
+    // one past it cannot be, and is a lower bound.
+    for (busiest, truncated) in [(99, false), (100, false), (101, true)] {
         let stand = Stand::new().await;
         stand
             .post_body(
@@ -518,35 +690,21 @@ async fn a_rule_with_no_cap_has_kibanas_100() {
             )
             .await;
         stand
-            .post_body(ALERTS, json!({"hits": {"hits": hits(count, "run-1")}}))
+            .post_body(ALERTS, counted_answer(busiest, busiest))
             .await;
         let mut rule = rule();
         rule.as_object_mut().unwrap().remove("max_signals");
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
-        assert_eq!(got.truncated, truncated, "{count}");
-        assert_eq!(got.alerts.len(), count, "{count}");
+        assert_eq!(got.truncated, truncated, "{busiest}");
+        assert_eq!(total(&got), busiest, "{busiest}");
     }
 }
 
-fn hits(count: usize, run: &str) -> Vec<Value> {
-    (0..count)
-        .map(|i| {
-            json!({
-                "_id": format!("a{i}"),
-                "_source": {
-                    "@timestamp": "2026-12-01T10:05:00.000Z",
-                    "kibana.alert.rule.execution.uuid": run,
-                },
-            })
-        })
-        .collect()
-}
-
 #[tokio::test]
-async fn more_alerts_than_a_preview_reads_are_truncated_at_the_limit() {
-    // The limit is 1,000; the read asks for 1,001. Spread over runs so no
-    // run is at its own cap (cap 50 per run, one alert short).
-    for (count, truncated, kept) in [(999, false, 999), (1000, false, 1000), (1001, true, 1000)] {
+async fn a_noisy_preview_is_counted_complete_whatever_the_number_of_alerts() {
+    // There is no document cap on a count: a thousand alerts or more, spread
+    // over runs below the rule's own cap (11, ten to a run), are complete.
+    for count in [999_u64, 1000, 1001, 100_000] {
         let stand = Stand::new().await;
         stand
             .post_body(
@@ -554,25 +712,12 @@ async fn more_alerts_than_a_preview_reads_are_truncated_at_the_limit() {
                 json!({"previewId": "p", "logs": [], "isAborted": false}),
             )
             .await;
-        let spread: Vec<Value> = (0..count)
-            .map(|i| {
-                json!({
-                    "_id": format!("a{i}"),
-                    "_source": {
-                        "@timestamp": "2026-12-01T10:05:00.000Z",
-                        "kibana.alert.rule.execution.uuid": format!("run-{}", i / 10),
-                    },
-                })
-            })
-            .collect();
-        stand
-            .post_body(ALERTS, json!({"hits": {"hits": spread}}))
-            .await;
+        stand.post_body(ALERTS, counted_answer(count, 10)).await;
         let mut rule = rule();
         rule["max_signals"] = json!(11);
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
-        assert_eq!(got.truncated, truncated, "{count} alerts");
-        assert_eq!(got.alerts.len(), kept, "{count} alerts");
+        assert!(!got.truncated, "{count} alerts");
+        assert_eq!(total(&got), count, "{count} alerts");
     }
 }
 
@@ -630,12 +775,12 @@ fn assert_no_vendor_words(error: &ConnectorError) {
 }
 
 #[tokio::test]
-async fn a_refused_credential_is_authentication_and_says_only_the_status() {
+async fn a_credential_the_preview_forbids_is_forbidden_and_says_only_the_status() {
     let stand = Stand::new().await;
     stand.post(PREVIEW, "preview_forbidden").await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
+        matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
     assert_eq!(
@@ -691,14 +836,14 @@ async fn a_rule_the_preview_refuses_is_a_refusal_in_fixed_words() {
 }
 
 #[tokio::test]
-async fn a_credential_that_cannot_write_the_preview_index_is_authentication() {
+async fn a_credential_that_cannot_write_the_preview_index_is_forbidden() {
     // The preview answered 200 and its log carries the security exception:
-    // the read-only credential's case, which falls back to the replay.
+    // the case a backtest falls back to the replay from (spec 1.9).
     let stand = Stand::new().await;
     preview_with(&stand, "preview_privilege_error", "alerts_three").await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
+        matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
     assert_eq!(
@@ -757,10 +902,17 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
     stand
         .post("/logs-*,winlogbeat-*/_eql/search", "eql_events")
         .await;
+    get_view(&stand, "data_view_ok").await;
     stand.native(&native_request(rule(), 0)).await.unwrap();
     let backtester = elastic::Elastic;
     let backtester = backtester.backtester().unwrap();
     let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    // The one other read: a data view, by its id (`validate --live` sends it).
+    backtester
+        .scope(stand.cx(), &["#data_view:dv-1".to_owned()])
+        .await
+        .unwrap()
+        .unwrap();
     backtester
         .rows(stand.cx(), &rows_request(LanguageId::Lucene, "a:b", &[]))
         .await
@@ -783,6 +935,8 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .source_events(
             stand.cx(),
             &SourceRequest {
+                origin: opentide_connectors::backtest::SourceOrigin::Query,
+                scope: Vec::new(),
                 language: LanguageId::Lucene,
                 filter: SourceFilter::new(["logs-*", "winlogbeat-*"], "a:b"),
                 span,
@@ -791,7 +945,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
         .await
         .unwrap();
     let received = stand.received().await;
-    assert_eq!(received.len(), 6, "{received:?}");
+    assert_eq!(received.len(), 7, "{received:?}");
     for request in &received {
         for forbidden in [
             "_bulk",
@@ -816,7 +970,8 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
             "{request}"
         );
     }
-    // The only `POST` that is not a search or a count is the preview.
+    // The only request that is not a search or a count is the preview, and the
+    // read of the data view: a `GET`.
     let writes: Vec<_> = received
         .iter()
         .filter(|request| {
@@ -824,6 +979,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
                 .iter()
                 .any(|read| request.ends_with(read))
         })
+        .filter(|request| **request != format!("GET {VIEW_GET}"))
         .collect();
     assert_eq!(writes, [&format!("POST {PREVIEW}")]);
 }
@@ -832,6 +988,7 @@ async fn a_backtest_sends_only_the_preview_and_searches() {
 
 fn rows_request(language: LanguageId, text: &str, columns: &[&str]) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: text.to_owned(),
         language,
         span: window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -848,6 +1005,7 @@ fn bins_request(
     bin: Duration,
 ) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "process.name: cmd.exe".to_owned(),
         language,
         span,
@@ -904,7 +1062,10 @@ async fn lucene_rows_are_read_with_their_group_id_and_time() {
     assert_eq!(got.observations, [first, second]);
     assert!(!got.truncated && !got.partial);
     let body = stand.body_of(LOGS_SEARCH).await;
-    assert_eq!(body["size"], MAX_ROWS + 1);
+    // Elasticsearch refuses a `size` past `max_result_window` (10,000) with a
+    // `400`, which a live cluster answered every Lucene replay with.
+    assert_eq!(body["size"], MAX_ROWS);
+    assert_eq!(body["track_total_hits"], MAX_ROWS + 1);
     assert_eq!(
         body["query"]["bool"]["filter"],
         json!([
@@ -924,23 +1085,28 @@ async fn lucene_rows_are_read_with_their_group_id_and_time() {
 
 #[tokio::test]
 async fn rows_at_the_limit_are_not_truncated_and_one_past_it_are() {
-    for (count, truncated, kept) in [
+    // A search holds at most `MAX_ROWS` hits; its total, counted to one more,
+    // says whether there were more.
+    for (total, truncated, kept) in [
         (MAX_ROWS - 1, false, MAX_ROWS - 1),
         (MAX_ROWS, false, MAX_ROWS),
         (MAX_ROWS + 1, true, MAX_ROWS),
     ] {
         let stand = Stand::new().await;
-        let hits: Vec<Value> = (0..count)
+        let hits: Vec<Value> = (0..total.min(MAX_ROWS))
             .map(|i| json!({"_id": format!("d{i}"), "_source": {"@timestamp": "2026-12-01T10:00:00Z"}}))
             .collect();
         stand
-            .post_body(LOGS_SEARCH, json!({"hits": {"hits": hits}}))
+            .post_body(
+                LOGS_SEARCH,
+                json!({"hits": {"total": {"value": total, "relation": "eq"}, "hits": hits}}),
+            )
             .await;
         let got = rows(&stand, &rows_request(LanguageId::Lucene, "a:b", &[]))
             .await
             .unwrap();
-        assert_eq!(got.truncated, truncated, "{count}");
-        assert_eq!(got.observations.len() as u64, kept, "{count}");
+        assert_eq!(got.truncated, truncated, "{total}");
+        assert_eq!(got.observations.len() as u64, kept, "{total}");
     }
 }
 
@@ -1040,6 +1206,32 @@ async fn esql_rows_without_a_time_column_are_refused_not_guessed() {
 }
 
 #[tokio::test]
+async fn eql_events_at_the_limit_are_a_lower_bound_and_fewer_are_not() {
+    // An EQL answer's total is the events it returned: a full one is all the
+    // sign there is that more matched.
+    for (count, truncated) in [(MAX_ROWS - 1, false), (MAX_ROWS, true)] {
+        let stand = Stand::new().await;
+        let events: Vec<Value> = (0..count)
+            .map(|i| json!({"_id": format!("e{i}"), "_source": {"@timestamp": "2026-12-01T10:00:00Z"}}))
+            .collect();
+        stand
+            .post_body(
+                "/logs-*,winlogbeat-*/_eql/search",
+                json!({"hits": {"events": events}}),
+            )
+            .await;
+        let got = rows(
+            &stand,
+            &rows_request(LanguageId::Eql, "process where true", &[]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.truncated, truncated, "{count}");
+        assert_eq!(got.observations.len() as u64, count, "{count}");
+    }
+}
+
+#[tokio::test]
 async fn eql_events_are_rows_and_a_sequence_is_not() {
     let stand = Stand::new().await;
     stand
@@ -1054,6 +1246,13 @@ async fn eql_events_are_rows_and_a_sequence_is_not() {
     let mut event = Observation::new(at("2026-12-01T10:00:03Z")).with_group(["cmd.exe"]);
     event.id = Some("e1".into());
     assert_eq!(got.observations, [event]);
+    assert!(!got.truncated);
+    // What a live cluster accepts: `fields` (not `fetch_fields`, which it
+    // refuses as an unknown field) and a `size` within `max_result_window`.
+    let body = stand.body_of("/logs-*,winlogbeat-*/_eql/search").await;
+    assert_eq!(body["fields"], json!(["@timestamp", "process.name"]));
+    assert!(body.get("fetch_fields").is_none());
+    assert_eq!(body["size"], MAX_ROWS);
 
     let stand = Stand::new().await;
     stand
@@ -1296,6 +1495,8 @@ async fn source_events(
 
 fn source_request(language: LanguageId, sources: &[&str], count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
+        scope: Vec::new(),
         language,
         filter: SourceFilter::new(sources.iter().copied(), count_query),
         span: window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
@@ -1420,10 +1621,130 @@ async fn the_limits_and_retention_are_elastics() {
     assert_eq!(limits.native_chunk, Some(Duration::from_hours(24)));
     assert_eq!(limits.concurrency, 2);
     assert_eq!(limits.per_minute, None);
+    // The retention is read from the data: an index that holds no event has none.
     let stand = Stand::new().await;
-    assert_eq!(backtester.retention(stand.cx()).await.unwrap(), None);
+    stand
+        .post_body("/logs-*/_search", json!({"hits": {"hits": []}}))
+        .await;
+    stand
+        .post_body("/winlogbeat-*/_search", json!({"hits": {"hits": []}}))
+        .await;
+    assert_eq!(backtester.retention(stand.cx(), &[]).await.unwrap(), None);
+    assert!(backtester.retention_reads_sources());
 }
 
+// ---- where the data starts (retention) ----
+
+/// An answer whose one hit is `days` and 30 minutes old: rounded up to the hour,
+/// it is `days` and an hour.
+fn oldest(days: u64) -> Value {
+    let at = jiff::Timestamp::now() - Duration::from_secs(days * 86_400 + 30 * 60);
+    json!({"hits": {"hits": [{"_source": {"@timestamp": at.to_string()}}]}})
+}
+
+async fn data_age(stand: &Stand, sources: &[&str]) -> Result<Option<Duration>, ConnectorError> {
+    let sources: Vec<String> = sources.iter().map(|source| (*source).to_owned()).collect();
+    elastic::Elastic
+        .backtester()
+        .unwrap()
+        .retention(stand.cx(), &sources)
+        .await
+}
+
+#[tokio::test]
+async fn the_data_starts_where_the_youngest_patterns_oldest_event_is_rounded_up_to_the_hour() {
+    // In either order of the patterns.
+    for sources in [["old-*", "young-*"], ["young-*", "old-*"]] {
+        let stand = Stand::new().await;
+        stand.post_body("/old-*/_search", oldest(20)).await;
+        stand.post_body("/young-*/_search", oldest(5)).await;
+        let got = data_age(&stand, &sources).await.unwrap();
+        // The rule's data starts where the last pattern's does, and the hour above.
+        assert_eq!(got, Some(Duration::from_hours(5 * 24 + 1)), "{sources:?}");
+        // One size-1 search sorted ascending on `@timestamp` for each pattern, and
+        // nothing else is asked.
+        let mut asked = stand.received().await;
+        asked.sort();
+        assert_eq!(
+            asked,
+            ["POST /old-*/_search", "POST /young-*/_search"].map(str::to_owned)
+        );
+    }
+    let stand = Stand::new().await;
+    stand.post_body("/old-*/_search", oldest(20)).await;
+    let _ = data_age(&stand, &["old-*"]).await;
+    let body = stand.body_of("/old-*/_search").await;
+    assert_eq!(body["size"], 1);
+    assert_eq!(
+        body["sort"],
+        json!([{"@timestamp": {"order": "asc", "unmapped_type": "date"}}])
+    );
+    assert_eq!(body["_source"], json!(["@timestamp"]));
+    // Bounded by a horizon of 91 days back from now, and no further than now.
+    let range = &body["query"]["range"]["@timestamp"];
+    let gte: jiff::Timestamp = range["gte"].as_str().unwrap().parse().unwrap();
+    let lte: jiff::Timestamp = range["lte"].as_str().unwrap().parse().unwrap();
+    let horizon = lte.duration_since(gte).as_secs();
+    assert_eq!(horizon, 91 * 86_400, "{range}");
+}
+
+#[tokio::test]
+async fn a_pattern_with_no_event_does_not_move_the_start_and_a_rule_naming_none_reads_the_tenants_index()
+ {
+    let stand = Stand::new().await;
+    // The tenant's `index` list is `logs-*` and `winlogbeat-*`; one holds nothing.
+    stand.post_body("/logs-*/_search", oldest(9)).await;
+    stand
+        .post_body("/winlogbeat-*/_search", json!({"hits": {"hits": []}}))
+        .await;
+    let got = data_age(&stand, &[]).await.unwrap();
+    assert_eq!(got, Some(Duration::from_hours(9 * 24 + 1)));
+}
+
+#[tokio::test]
+async fn a_search_that_is_partial_refused_or_unreadable_leaves_the_data_start_unknown() {
+    // Never an error that halts the run (`execute` reads the retention as part of
+    // the run), and never a start guessed from another pattern's answer.
+    let answers: [(u16, Value); 5] = [
+        (200, json!({"timed_out": true, "hits": {"hits": []}})),
+        (200, json!({"_shards": {"failed": 1}, "hits": {"hits": []}})),
+        (200, json!({"nothing": "of a search"})),
+        (403, json!({"statusCode": 403, "message": "vendor-words"})),
+        (503, json!({"message": "vendor-words"})),
+    ];
+    for (status, body) in answers {
+        let stand = Stand::new().await;
+        stand.post_body("/ok-*/_search", oldest(5)).await;
+        Mock::given(method("POST"))
+            .and(path("/bad-*/_search"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&stand.server)
+            .await;
+        let got = data_age(&stand, &["ok-*", "bad-*"]).await;
+        assert!(matches!(got, Ok(None)), "{status}: {got:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_start_is_read_from_fields_or_from_an_epoch_and_a_future_start_is_unknown() {
+    let now = jiff::Timestamp::now();
+    let ago = |seconds: u64| now - Duration::from_secs(seconds);
+    let fields = |at: jiff::Timestamp| json!({"hits": {"hits": [{"fields": {"@timestamp": [at.to_string()]}}]}});
+    let millis = |at: jiff::Timestamp| json!({"hits": {"hits": [{"_source": {"@timestamp": at.as_millisecond()}}]}});
+    for (name, body, expected) in [
+        // `fields`, an array as Elasticsearch writes it, with no `_source`.
+        ("fields", fields(ago(2 * 86_400 + 1_800)), Some(2 * 24 + 1)),
+        // an epoch in milliseconds.
+        ("millis", millis(ago(3 * 86_400 + 1_800)), Some(3 * 24 + 1)),
+        // a start after now cannot be where the data begins.
+        ("future", millis(now + Duration::from_secs(3_600)), None),
+    ] {
+        let stand = Stand::new().await;
+        stand.post_body("/p-*/_search", body).await;
+        let got = data_age(&stand, &["p-*"]).await.unwrap();
+        assert_eq!(got, expected.map(Duration::from_hours), "{name}");
+    }
+}
 // ---- native: a preview's logs, all of them ----
 
 #[tokio::test]
@@ -1466,7 +1787,7 @@ async fn the_maximum_alert_warning_is_truncated_and_keeps_the_alerts() {
     preview_with(&stand, "preview_warning_max_alerts", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
     assert!(got.truncated);
-    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(total(&got), 3);
 }
 
 #[tokio::test]
@@ -1475,7 +1796,7 @@ async fn blank_warnings_are_nothing_and_a_warning_that_is_not_text_is_one() {
     preview_with(&stand, "preview_warning_blank", "alerts_three").await;
     let got = stand.native(&native_request(rule(), 0)).await.unwrap();
     assert!(!got.truncated);
-    assert_eq!(got.alerts.len(), 3);
+    assert_eq!(total(&got), 3);
 
     let stand = Stand::new().await;
     stand
@@ -1538,7 +1859,7 @@ async fn a_privilege_error_in_a_later_log_wins_over_a_rule_error_in_an_earlier_o
         .await;
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
+        matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
 }
@@ -1561,14 +1882,15 @@ async fn a_machine_learning_rule_is_refused_and_sends_nothing() {
 
 #[tokio::test]
 async fn an_eql_sequences_building_blocks_count_toward_the_cap_and_not_as_alerts() {
-    // Three documents in one run, two of them building blocks.
-    for (cap, truncated) in [(3, true), (4, false)] {
+    // Three documents in one run, two of them building blocks: past a cap of 2,
+    // and not past a cap of 3.
+    for (cap, truncated) in [(2, true), (3, false), (4, false)] {
         let stand = Stand::new().await;
         preview_with(&stand, "preview_ok", "alerts_sequence_building_blocks").await;
         let mut rule = rule();
         rule["max_signals"] = json!(cap);
         let got = stand.native(&native_request(rule, 0)).await.unwrap();
-        assert_eq!(got.alerts.len(), 1, "cap {cap}");
+        assert_eq!(total(&got), 1, "cap {cap}");
         assert_eq!(got.truncated, truncated, "cap {cap}");
     }
 }
@@ -1603,14 +1925,10 @@ async fn an_alert_on_the_boundary_of_two_adjacent_chunks_counts_once_and_none_is
         .native(&chunk("2026-12-01T10:07:00Z", "2026-12-01T10:14:00Z", 1))
         .await
         .unwrap();
-    assert_eq!(
-        a.alerts.iter().map(|alert| alert.at).collect::<Vec<_>>(),
-        [at("2026-12-01T10:06:59.999Z")]
-    );
-    assert_eq!(
-        b.alerts.iter().map(|alert| alert.at).collect::<Vec<_>>(),
-        [at("2026-12-01T10:07:00Z")]
-    );
+    // Each side is counted once, in the call whose runs it is: the search's own
+    // half-open range keeps an alert at the boundary to one of them.
+    assert_eq!(days(&a), [(at("2026-12-01T00:00:00Z"), 1)]);
+    assert_eq!(days(&b), [(at("2026-12-01T00:00:00Z"), 1)]);
     // Each asked for its own half-open range, and ended its grid on its last run.
     let range = |body: &Value| body["query"]["bool"]["filter"][1]["range"]["@timestamp"].clone();
     assert_eq!(
@@ -1725,14 +2043,21 @@ async fn a_gateway_that_cuts_a_long_preview_is_inconclusive_not_a_dead_tenant() 
 }
 
 #[test]
-fn a_backtest_tenant_waits_longer_than_kibana_runs_a_preview() {
-    // The transport gives every call the tenant's read timeout, so the
-    // settings a backtest connects with must exceed the preview's 60 s.
-    let settings = opentide_connectors::backtest::elastic::http_settings();
-    assert_eq!(settings.timeout, Duration::from_secs(75));
-    assert!(settings.timeout > PREVIEW_TIMEOUT);
+fn elastics_backtester_lets_a_request_wait_longer_than_kibana_runs_a_preview() {
+    // The transport gives every call the tenant's read timeout, so a backtest
+    // connection (`backtest_connection`, which reads this) must exceed the
+    // preview's 60 s.
+    let registry = opentide_connectors::builtin();
+    let limits = registry
+        .get("elastic")
+        .unwrap()
+        .backtester()
+        .unwrap()
+        .limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(75));
+    assert!(limits.request_timeout > PREVIEW_TIMEOUT);
     assert_eq!(
-        settings.timeout,
+        limits.request_timeout,
         opentide_connectors::backtest::elastic::PREVIEW_WAIT
     );
 }
@@ -1856,4 +2181,970 @@ async fn an_ingest_clock_is_refused_for_rows_and_bins() {
         "Elastic rules read `@timestamp`, not the ingest time (elastic 'elastic-soc')"
     );
     assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+// ---- the rule's own index (#3719) ----
+
+fn scoped(patterns: &[&str]) -> Vec<String> {
+    patterns
+        .iter()
+        .map(|pattern| (*pattern).to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_index_a_block_names_is_the_one_queried_not_the_tenants() {
+    // The tenant's index is `logs-*,winlogbeat-*`: nothing is mounted there, so
+    // a read of it is a 404 and a failure.
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &["host.name"]);
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    assert_eq!(rows(&stand, &request).await.unwrap().observations.len(), 2);
+    assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_search"]);
+
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_bins").await;
+    let mut request = bins_request(
+        LanguageId::Lucene,
+        &[],
+        span_of_an_hour(),
+        Duration::from_mins(5),
+    );
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    bins(&stand, &request).await.unwrap();
+    assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_search"]);
+
+    // The scope is read beside the filter's sources.
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_count", "count_lucene").await;
+    let mut request = source_request(LanguageId::Lucene, &["logs-*"], "a:b");
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    elastic::Elastic
+        .backtester()
+        .unwrap()
+        .source_events(stand.cx(), &request)
+        .await
+        .unwrap();
+    assert_eq!(stand.received().await, ["POST /sysmon-*,audit-*/_count"]);
+}
+
+#[tokio::test]
+async fn a_rules_index_is_counted_whatever_language_its_query_is_in() {
+    assert!(elastic::Elastic.backtester().unwrap().counts_scope_source());
+    // Kibana KQL and EQL name no source in the query: the block's index is
+    // counted, with the span alone. A count query they carry is Kibana KQL or
+    // EQL, which `query_string` would read as Lucene, so it is not sent.
+    for language in [LanguageId::Kuery, LanguageId::Eql] {
+        let stand = Stand::new().await;
+        stand.post("/sysmon-*,audit-*/_count", "count_lucene").await;
+        let mut request = source_request(language, &[], "event.code: 4688");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["sysmon-*", "audit-*"]);
+        let got = source_events(&stand, &request).await.unwrap();
+        assert_eq!(got.events, 1_840_233, "{language:?}");
+        assert_eq!(
+            stand.received().await,
+            ["POST /sysmon-*,audit-*/_count"],
+            "{language:?}"
+        );
+        let body = stand.body_of("/sysmon-*,audit-*/_count").await;
+        let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+        assert_eq!(filter.len(), 1, "{language:?}: the span alone");
+        let range = &filter[0]["range"]["@timestamp"];
+        assert!(
+            range["gte"]
+                .as_str()
+                .unwrap()
+                .starts_with("2026-12-01T10:00:00")
+        );
+        assert!(
+            range["lt"]
+                .as_str()
+                .unwrap()
+                .starts_with("2026-12-01T11:00:00")
+        );
+    }
+    // A Lucene rule's own source filter is kept beside the span.
+    let stand = Stand::new().await;
+    stand.post("/sysmon-*,audit-*/_count", "count_lucene").await;
+    let mut request = source_request(LanguageId::Lucene, &[], "event.code: 4688");
+    request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+    request.scope = scoped(&["sysmon-*", "audit-*"]);
+    source_events(&stand, &request).await.unwrap();
+    let body = stand.body_of("/sysmon-*,audit-*/_count").await;
+    let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+    assert_eq!(filter.len(), 2);
+    assert_eq!(filter[1]["query_string"]["query"], "event.code: 4688");
+}
+
+#[tokio::test]
+async fn a_scope_count_needs_both_the_scope_origin_and_a_scope() {
+    // Query origin with a scope (a Kibana KQL count by its query), and Scope
+    // origin with none: neither is a count of the block's index.
+    for (origin, scope) in [
+        (
+            opentide_connectors::backtest::SourceOrigin::Query,
+            scoped(&["sysmon-*"]),
+        ),
+        (
+            opentide_connectors::backtest::SourceOrigin::Scope,
+            Vec::new(),
+        ),
+    ] {
+        let stand = Stand::new().await;
+        let mut request = source_request(LanguageId::Kuery, &[], "");
+        request.origin = origin;
+        request.scope = scope;
+        assert!(source_events(&stand, &request).await.is_err(), "{origin:?}");
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{origin:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_count_that_skipped_or_lost_a_remote_cluster_is_partial_so_a_zero_is_not_no_data() {
+    for (clusters, partial) in [
+        (
+            json!({"total": 2, "successful": 1, "skipped": 1, "failed": 0}),
+            true,
+        ),
+        (
+            json!({"total": 2, "successful": 1, "skipped": 0, "failed": 1}),
+            true,
+        ),
+        (
+            json!({"total": 2, "successful": 2, "skipped": 0, "failed": 0}),
+            false,
+        ),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .post_body(
+                "/remote:logs-*/_count",
+                json!({"count": 0, "_shards": {"total": 3, "failed": 0}, "_clusters": clusters}),
+            )
+            .await;
+        let mut request = source_request(LanguageId::Lucene, &[], "");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["remote:logs-*"]);
+        let got = source_events(&stand, &request).await.unwrap();
+        assert_eq!(got, SourceEvents { events: 0, partial }, "{clusters}");
+    }
+}
+
+fn default_request(language: LanguageId) -> SourceRequest {
+    // As the planner sends it: no scope, and no filter.
+    let mut request = source_request(language, &[], "");
+    request.origin = opentide_connectors::backtest::SourceOrigin::TenantDefault;
+    request
+}
+
+fn refused(error: &ConnectorError) -> bool {
+    matches!(error, ConnectorError::Unsupported { .. })
+}
+
+#[tokio::test]
+async fn a_rule_that_reads_the_tenants_default_index_is_counted_over_it_whatever_its_language() {
+    // The tenant's `index` list, as deploy falls back on it: `logs-*` and
+    // `winlogbeat-*`, with the span alone.
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let stand = Stand::new().await;
+        stand
+            .post("/logs-*,winlogbeat-*/_count", "count_lucene")
+            .await;
+        let got = source_events(&stand, &default_request(language))
+            .await
+            .unwrap();
+        assert_eq!(got.events, 1_840_233, "{language:?}");
+        assert_eq!(
+            stand.received().await,
+            ["POST /logs-*,winlogbeat-*/_count"],
+            "{language:?}"
+        );
+        let body = stand.body_of("/logs-*,winlogbeat-*/_count").await;
+        let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+        assert_eq!(filter.len(), 1, "{language:?}: the span alone");
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_that_sets_no_index_leaves_the_default_count_unanswered_and_unsent() {
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let stand = Stand::with_index("").await;
+        let error = source_events(&stand, &default_request(language))
+            .await
+            .unwrap_err();
+        assert!(refused(&error), "{language:?}: {error:?}");
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{language:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_es_ql_default_count_is_refused_and_so_is_a_default_that_carries_a_scope() {
+    let stand = Stand::new().await;
+    let error = source_events(&stand, &default_request(LanguageId::Esql))
+        .await
+        .unwrap_err();
+    assert!(refused(&error), "{error:?}");
+    // A default request that carries a scope is not the tenant's default, in
+    // any language.
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let mut request = default_request(language);
+        request.scope = scoped(&["sysmon-*"]);
+        let error = source_events(&stand, &request).await.unwrap_err();
+        assert!(refused(&error), "{language:?}: {error:?}");
+    }
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_es_ql_scope_count_is_refused_and_nothing_is_sent() {
+    // ES|QL names its index in its FROM: a block's scope has no query to run.
+    let stand = Stand::new().await;
+    let mut request = source_request(LanguageId::Esql, &[], "");
+    request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+    request.scope = scoped(&["sysmon-*"]);
+    assert!(source_events(&stand, &request).await.is_err());
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_scope_count_of_a_rule_on_a_data_view_is_refused_and_nothing_is_sent() {
+    // The view's indices are Kibana's: the presence stays unknown, never 0.
+    for language in [LanguageId::Kuery, LanguageId::Eql, LanguageId::Lucene] {
+        let stand = Stand::new().await;
+        let mut request = source_request(language, &[], "");
+        request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
+        request.scope = scoped(&["#data_view:dv-1"]);
+        assert!(
+            source_events(&stand, &request).await.is_err(),
+            "{language:?}"
+        );
+        assert_eq!(stand.received().await, Vec::<String>::new(), "{language:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_query_count_of_a_kibana_kql_rule_is_still_refused() {
+    // ES|QL names its index in its FROM, never in the block's scope.
+    let stand = Stand::new().await;
+    let mut request = source_request(LanguageId::Kuery, &[], "");
+    request.origin = opentide_connectors::backtest::SourceOrigin::Query;
+    request.scope = Vec::new();
+    assert!(source_events(&stand, &request).await.is_err());
+    assert_eq!(stand.received().await, Vec::<String>::new());
+}
+
+fn span_of_an_hour() -> TimeWindow {
+    window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
+}
+
+#[tokio::test]
+async fn a_request_that_still_carries_the_data_view_marker_is_refused_unsent_as_a_guard() {
+    let stand = Stand::new().await;
+    let words = "the rule reads a data view, whose indices are Kibana's and cannot be read, so it \
+                 cannot be replayed (elastic 'elastic-soc')";
+    let marker = scoped(&["#data_view:dv-1"]);
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &[]);
+    request.scope = marker.clone();
+    let error = rows(&stand, &request).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Unsupported { .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.to_string(), words);
+    let mut request = bins_request(
+        LanguageId::Lucene,
+        &[],
+        span_of_an_hour(),
+        Duration::from_mins(5),
+    );
+    request.scope = marker.clone();
+    assert_eq!(bins(&stand, &request).await.unwrap_err().to_string(), words);
+    let mut request = source_request(LanguageId::Lucene, &["logs-*"], "a:b");
+    request.scope = marker;
+    let error = elastic::Elastic
+        .backtester()
+        .unwrap()
+        .source_events(stand.cx(), &request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), words);
+    assert!(stand.received().await.is_empty());
+}
+
+/// The native preview runs the rule as deployed, data view and all: it has no
+/// scope to refuse.
+#[tokio::test]
+async fn a_rule_on_a_data_view_is_previewed_natively() {
+    let stand = Stand::new().await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    let mut view = rule();
+    view["data_view_id"] = json!("dv-1");
+    let got = stand.native(&native_request(view, 0)).await.unwrap();
+    assert_eq!(total(&got), 3);
+}
+
+// ---- a data view: `Backtester::scope` ----
+
+const VIEW_GET: &str = "/api/data_views/data_view/dv-1";
+
+async fn resolved(
+    stand: &Stand,
+    scope: &[&str],
+) -> Result<Result<Vec<String>, UnsupportedScope>, ConnectorError> {
+    let scope: Vec<String> = scope.iter().map(|entry| (*entry).to_owned()).collect();
+    elastic::Elastic
+        .backtester()
+        .unwrap()
+        .scope(stand.cx(), &scope)
+        .await
+}
+
+async fn get_view(stand: &Stand, name: &str) {
+    Mock::given(method("GET"))
+        .and(path(VIEW_GET))
+        .respond_with(answer(name))
+        .mount(&stand.server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_view_without_runtime_fields_is_replayed_over_its_title() {
+    for name in ["data_view_ok", "data_view_no_runtime_map"] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let got = resolved(&stand, &["#data_view:dv-1"])
+            .await
+            .unwrap()
+            .unwrap();
+        let want: &[&str] = if name == "data_view_ok" {
+            &["sysmon-*", "audit-*"]
+        } else {
+            &["sysmon-*"]
+        };
+        assert_eq!(got, want, "{name}");
+        // The one request: the read of the view, by its id, a `GET`.
+        assert_eq!(
+            stand.received().await,
+            [format!("GET {VIEW_GET}")],
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_title_is_what_the_replay_searches() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    let patterns = resolved(&stand, &["#data_view:dv-1"])
+        .await
+        .unwrap()
+        .unwrap();
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &["host.name"]);
+    request.scope = patterns;
+    assert_eq!(rows(&stand, &request).await.unwrap().observations.len(), 2);
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("GET {VIEW_GET}"),
+            "POST /sysmon-*,audit-*/_search".to_owned()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_view_with_runtime_fields_is_unsupported_and_nothing_is_searched() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_runtime_fields").await;
+    assert_eq!(
+        resolved(&stand, &["#data_view:dv-1"]).await.unwrap(),
+        Err(UnsupportedScope::DataViewRuntimeFields)
+    );
+    assert_eq!(stand.received().await, [format!("GET {VIEW_GET}")]);
+}
+
+#[tokio::test]
+async fn a_view_refused_or_not_a_view_is_unsupported_and_read_once() {
+    for name in [
+        "data_view_forbidden",
+        "data_view_not_found",
+        "data_view_bad_request",
+        "data_view_no_title",
+        "data_view_not_a_view",
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        assert_eq!(
+            resolved(&stand, &["#data_view:dv-1"]).await.unwrap(),
+            Err(UnsupportedScope::DataViewUnreadable),
+            "{name}"
+        );
+        assert_eq!(stand.received().await.len(), 1, "{name}");
+    }
+}
+
+/// A rate limit, a gateway answer and a server error did not answer: they are
+/// the errors a search's would be, and the transport does not resend the read
+/// (the executor's pacer owns the resends), so each is one `GET`.
+#[tokio::test]
+async fn a_view_the_tenant_did_not_answer_is_sent_once_and_is_an_inconclusive_error() {
+    for (name, status) in [
+        ("data_view_rate_limited", 429),
+        ("data_view_unavailable", 503),
+        ("data_view_bad_gateway", 502),
+        ("data_view_request_timeout", 408),
+        ("data_view_gateway_timeout", 504),
+        ("data_view_server_error", 500),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+        assert!(
+            matches!(&error, ConnectorError::Inconclusive { status: found, .. } if *found == status),
+            "{name}: {error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("Elastic answered the data view read on elastic-soc with HTTP {status}"),
+            "{name}"
+        );
+        assert!(!format!("{error:?}").contains(VENDOR_WORDS), "{name}");
+        assert_eq!(stand.received().await.len(), 1, "{name}: sent again");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_key_is_a_credential_not_an_unsupported_rule() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_unauthorized").await;
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Elastic refused the credential for the data view read on elastic-soc (HTTP 401)"
+    );
+    assert!(!format!("{error:?}").contains(VENDOR_WORDS));
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_view_that_is_not_answered_in_time_is_the_reads_timeout_sent_once() {
+    let stand = Stand::timed(1).await;
+    Mock::given(method("GET"))
+        .and(path(VIEW_GET))
+        .respond_with(answer("data_view_ok").set_delay(Duration::from_secs(4)))
+        .mount(&stand.server)
+        .await;
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Timeout { .. }), "{error:?}");
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_run_passes_through_resolving_a_view_and_sends_nothing() {
+    let stand = Stand::new().await;
+    stand.cancel.cancel();
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_unset_credential_is_the_tenants_error_not_an_unsupported_view() {
+    let stand = Stand::unset().await;
+    let error = resolved(&stand, &["#data_view:dv-1"]).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::MissingCredential { .. }),
+        "{error:?}"
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn patterns_the_block_names_are_resolved_to_themselves_and_send_nothing() {
+    let stand = Stand::new().await;
+    assert_eq!(
+        resolved(&stand, &["sysmon-*", "audit-*"])
+            .await
+            .unwrap()
+            .unwrap(),
+        ["sysmon-*", "audit-*"]
+    );
+    assert_eq!(
+        resolved(&stand, &[]).await.unwrap().unwrap(),
+        Vec::<String>::new()
+    );
+    assert!(stand.received().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_views_answer_never_reaches_a_result() {
+    // The vendor's words of a refused read are not in any result.
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_forbidden").await;
+    let unsupported = resolved(&stand, &["#data_view:dv-1"])
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(!format!("{unsupported:?} {unsupported}").contains(VENDOR_WORDS));
+}
+
+// ---- through the executor: the status of a data-view rule on a replay plan ----
+
+fn replay_plan() -> opentide_connectors::backtest::plan::Plan {
+    use opentide_compile::backtest::{Fidelity, PlanKind, Window};
+    use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
+    let effective = Window::ending_before(at("2026-12-04T01:00:00Z"), 14);
+    let mut request = rows_request(LanguageId::Lucene, "a:b", &[]);
+    request.scope = vec!["#data_view:dv-1".to_owned()];
+    Plan {
+        kind: PlanKind::Folded,
+        fidelity: Fidelity::Replayed,
+        phases: vec![Phase {
+            anchor: Duration::ZERO,
+            runs: Vec::new(),
+            population: 0,
+            population_by_day: Vec::new(),
+            folded_runs: Vec::new(),
+        }],
+        queries: vec![PlannedQuery {
+            request: PlannedRequest::Rows(request),
+            label: None,
+            run: None,
+        }],
+        required: TimeWindow {
+            start: effective.from,
+            end: effective.to,
+        },
+        notes: Vec::new(),
+        fallback: None,
+        runs: 0,
+        effective,
+        retention_needed: Duration::ZERO,
+        retention: None,
+        chunks: Vec::new(),
+        sample: None,
+        self_check: Vec::new(),
+        incomplete: false,
+        warnings: Vec::new(),
+    }
+}
+
+async fn run_replay(stand: &Stand) -> Result<opentide_compile::backtest::Measurement, ExecError> {
+    use opentide_compile::backtest::Window;
+    run_replay_over(stand, Window::ending_before(at("2026-12-04T01:00:00Z"), 14)).await
+}
+
+async fn run_replay_over(
+    stand: &Stand,
+    window: opentide_compile::backtest::Window,
+) -> Result<opentide_compile::backtest::Measurement, ExecError> {
+    use opentide_compile::backtest::{AlertModel, Extracted, Schedule};
+    use opentide_connectors::backtest::cache::NoCache;
+    use opentide_connectors::backtest::exec::{ExecInput, execute};
+    let extracted = Extracted {
+        schedule: Schedule::Streaming {
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        },
+        model: AlertModel::default(),
+        retention: None,
+        source_note: None,
+        unverified: Vec::new(),
+        not_counted: None,
+        append_search: None,
+        scope: vec!["#data_view:dv-1".to_owned()],
+        reads_tenant_default: false,
+    };
+    let plan = replay_plan();
+    let input = ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &NoCache,
+        samples: 0,
+    };
+    execute(&elastic::Elastic, stand.cx(), &plan, input).await
+}
+
+/// A data start that cannot be read is `retention_unknown`, and the rule is
+/// still measured, through the executor as through the command (as Graylog's is).
+#[tokio::test]
+async fn a_refused_or_partial_data_start_is_retention_unknown_and_the_rule_is_measured() {
+    use opentide_compile::backtest::{Note, Window};
+    for (status, body) in [
+        (403, json!({"statusCode": 403, "message": "vendor-words"})),
+        (200, json!({"timed_out": true, "hits": {"hits": []}})),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, "data_view_ok").await;
+        stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+        Mock::given(method("POST"))
+            .and(path("/logs-*/_search"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&stand.server)
+            .await;
+        let measured = run_replay_over(&stand, Window::ending_before(jiff::Timestamp::now(), 14))
+            .await
+            .unwrap();
+        assert!(
+            measured.notes.contains(&Note::RetentionUnknown),
+            "{status}: {:?}",
+            measured.notes
+        );
+        assert!(!measured.notes.contains(&Note::Clipped), "{status}");
+        assert_eq!(measured.window.days(), 14, "{status}");
+    }
+}
+
+/// A credential the tenant does not accept on the data-start search halts the
+/// tenant: `unreachable`, `credentials`, never `retention_unknown` with the rule
+/// measured as if the credential were fine.
+#[tokio::test]
+async fn an_unaccepted_credential_on_the_data_start_halts_the_tenant() {
+    use opentide_compile::backtest::Window;
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    Mock::given(method("POST"))
+        .and(path("/logs-*/_search"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": "vendor-words"})))
+        .mount(&stand.server)
+        .await;
+    let error = run_replay_over(&stand, Window::ending_before(jiff::Timestamp::now(), 14))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::Authentication { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+    // The data-start search was sent once and its 401 was the answer of the run
+    // (not `retention_unknown`); the rule's search goes beside it, as the source
+    // count's does, and nothing is sent again after the halt.
+    let received = stand.received().await;
+    let starts = received
+        .iter()
+        .filter(|request| request.ends_with("/logs-*/_search"))
+        .count();
+    assert_eq!(starts, 1, "{received:?}");
+}
+
+/// The window is clipped to where the data starts: the youngest of the tenant's
+/// index patterns' oldest events, through the executor, with the note `clipped`.
+/// (The plan here is built by hand with no source of its own, so the rule reads
+/// the tenant's `index` list: a rule's own scope and a data view are the
+/// command's, `retention_names` of `measure.rs`.)
+#[tokio::test]
+async fn a_window_longer_than_the_data_is_clipped_and_says_so() {
+    use opentide_compile::backtest::{Note, Window};
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    // The plan names no source of its own, so the tenant's `index` list is where
+    // the data is asked about: one pattern holds data from 20 days ago, the other
+    // from 3 days and 30 minutes ago.
+    stand.post_body("/logs-*/_search", oldest(20)).await;
+    stand.post_body("/winlogbeat-*/_search", oldest(3)).await;
+    let measured = run_replay_over(&stand, Window::ending_before(jiff::Timestamp::now(), 14))
+        .await
+        .unwrap();
+    assert!(
+        measured.notes.contains(&Note::Clipped),
+        "{:?}",
+        measured.notes
+    );
+    assert!(
+        measured.window.days() <= 4,
+        "the window is not clipped to the data: {:?}",
+        measured.window
+    );
+    assert!(
+        !measured.notes.contains(&Note::RetentionUnknown),
+        "{:?}",
+        measured.notes
+    );
+}
+
+/// A data-view rule that cannot be replayed is `unsupported` whatever the read
+/// of the view answers, and nothing is searched: under a read-only credential
+/// (which Kibana may refuse the view) it must never be `unreachable`.
+#[tokio::test]
+async fn a_data_view_rule_on_a_replay_plan_is_unsupported_through_the_executor() {
+    for (name, why) in [
+        ("data_view_forbidden", UnsupportedScope::DataViewUnreadable),
+        ("data_view_not_found", UnsupportedScope::DataViewUnreadable),
+        (
+            "data_view_runtime_fields",
+            UnsupportedScope::DataViewRuntimeFields,
+        ),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let error = run_replay(&stand).await.unwrap_err();
+        assert!(
+            matches!(&error, ExecError::Unsupported(found) if *found == why),
+            "{name}: {error:?}"
+        );
+        assert_eq!(error.reason(), why.as_str(), "{name}");
+        assert!(!error.to_string().contains(VENDOR_WORDS));
+        assert_eq!(
+            stand.received().await,
+            [format!("GET {VIEW_GET}")],
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_data_view_without_runtime_fields_is_searched_over_its_title_through_the_executor() {
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_ok").await;
+    stand.post("/sysmon-*,audit-*/_search", "lucene_rows").await;
+    run_replay(&stand).await.unwrap();
+    // Beside the view and the replay's search, the executor asks where the
+    // tenant's data starts (`logs-*`, its default `index`; this stand does not
+    // answer it, so the retention stays unknown and the rule is measured all the
+    // same).
+    let mut asked = stand.received().await;
+    asked.sort();
+    assert_eq!(
+        asked,
+        [
+            format!("GET {VIEW_GET}"),
+            "POST /logs-*/_search".to_owned(),
+            "POST /sysmon-*,audit-*/_search".to_owned()
+        ]
+    );
+}
+
+/// The read of the view that did not answer is mapped as a search that did not:
+/// a rate limit is the quota and a gateway answer a timeout, each an
+/// `incomplete` measurement with nothing searched, and one `GET`; a refused key
+/// is the credential (`unreachable`, `credentials`), never an unsupported rule.
+#[tokio::test]
+async fn a_view_the_tenant_did_not_answer_ends_the_execution_as_a_search_would() {
+    use opentide_compile::backtest::LowerBound;
+    for (name, bound) in [
+        ("data_view_rate_limited", LowerBound::QuotaExhausted),
+        ("data_view_unavailable", LowerBound::TimedOut),
+        ("data_view_bad_gateway", LowerBound::TimedOut),
+    ] {
+        let stand = Stand::new().await;
+        get_view(&stand, name).await;
+        let measured = run_replay(&stand).await.unwrap();
+        assert!(
+            measured.lower_bound.contains(&bound),
+            "{name}: {measured:?}"
+        );
+        assert_eq!(measured.queries_sent, 0, "{name}");
+        assert_eq!(
+            stand.received().await,
+            [format!("GET {VIEW_GET}")],
+            "{name}"
+        );
+    }
+    // A server error on the view is the tenant's, not a fact about the rule.
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_server_error").await;
+    let error = run_replay(&stand).await.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::Inconclusive { status: 500, .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "server_error");
+    assert_eq!(stand.received().await, [format!("GET {VIEW_GET}")]);
+    let stand = Stand::new().await;
+    get_view(&stand, "data_view_unauthorized").await;
+    let error = run_replay(&stand).await.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExecError::Connector(ConnectorError::Authentication { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "credentials");
+    assert_eq!(stand.received().await, [format!("GET {VIEW_GET}")]);
+}
+
+// ---- the alert store (`--calibrate`) ----
+
+fn alert_window() -> TimeWindow {
+    TimeWindow {
+        start: at("2026-12-15T00:00:00Z"),
+        end: at("2026-12-16T00:00:00Z"),
+    }
+}
+
+async fn real_count(stand: &Stand, rule_id: &str) -> Result<u64, ConnectorError> {
+    elastic::Elastic
+        .alert_store()
+        .unwrap()
+        .count(stand.cx(), rule_id, &alert_window())
+        .await
+}
+
+/// The real alerts are the tenant's own detection alerts of the rule, by its
+/// `rule_id`, over the window's `@timestamp`: one `_count`, with the
+/// `[tenants.backtest]` credential, on the space's index.
+#[tokio::test]
+async fn the_alert_store_counts_a_rules_alerts_in_the_spaces_index_over_the_window() {
+    let stand = Stand::with_index("space = \"soc\"\n").await;
+    Mock::given(method("POST"))
+        .and(path("/.alerts-security.alerts-soc/_count"))
+        .and(header("authorization", "ApiKey elastic-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 120,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+        })))
+        .mount(&stand.server)
+        .await;
+    assert_eq!(real_count(&stand, "rule-uuid").await.unwrap(), 120);
+    assert_eq!(
+        stand.received().await,
+        ["POST /.alerts-security.alerts-soc/_count"]
+    );
+    let body = stand.body_of("/.alerts-security.alerts-soc/_count").await;
+    assert_eq!(
+        body.pointer("/query/bool/filter/0/term/kibana.alert.rule.rule_id"),
+        Some(&json!("rule-uuid"))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/gte"),
+        Some(&json!("2026-12-15T00:00:00.000Z"))
+    );
+    // The window is half open: the next day's first instant is not in it.
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/lt"),
+        Some(&json!("2026-12-16T00:00:00.000Z"))
+    );
+}
+
+#[tokio::test]
+async fn the_default_space_reads_the_default_alerts_index() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            "/.alerts-security.alerts-default/_count",
+            json!({"count": 0}),
+        )
+        .await;
+    assert_eq!(real_count(&stand, "rule-uuid").await.unwrap(), 0);
+}
+
+/// The variant an error is, by name.
+fn kind(error: &ConnectorError) -> &'static str {
+    match error {
+        ConnectorError::Forbidden { .. } => "forbidden",
+        ConnectorError::Unsupported { .. } => "unsupported",
+        ConnectorError::Authentication { .. } => "authentication",
+        ConnectorError::Inconclusive { .. } => "inconclusive",
+        ConnectorError::Refused { .. } => "refused",
+        ConnectorError::Timeout { .. } => "timeout",
+        ConnectorError::Gateway { .. } => "gateway",
+        _ => "other",
+    }
+}
+
+/// A credential that may not read the alerts index is no store this credential
+/// can count in (`Forbidden`); a missing index is no store (`Unsupported`); a
+/// credential the tenant does not accept is the credential's (`Authentication`);
+/// a count that may be partial or a tenant that did not answer is `Inconclusive`,
+/// an answer that cannot be read is `Refused`: never a zero. None carries the
+/// tenant's words, and each is one request, never resent.
+#[tokio::test]
+async fn the_alert_stores_failures_are_each_their_own_class_and_never_a_zero() {
+    let missing = json!({"error": {"type": "index_not_found_exception", "reason": "vendor-words"}});
+    let words = json!({"error": "vendor-words"});
+    let lost_shard =
+        json!({"count": 7, "_shards": {"total": 2, "successful": 1, "skipped": 0, "failed": 1}});
+    for (status, body, expected) in [
+        (
+            403,
+            json!({"error": {"type": "security_exception", "reason": "vendor-words"}}),
+            "forbidden",
+        ),
+        (401, words.clone(), "authentication"),
+        (404, missing, "unsupported"),
+        (404, words.clone(), "refused"),
+        (400, words.clone(), "refused"),
+        (500, words.clone(), "inconclusive"),
+        (408, words.clone(), "inconclusive"),
+        (429, words.clone(), "inconclusive"),
+        (502, words.clone(), "inconclusive"),
+        (503, words.clone(), "inconclusive"),
+        (504, words.clone(), "inconclusive"),
+        (200, lost_shard, "inconclusive"),
+        (200, json!({"unexpected": true}), "refused"),
+    ] {
+        let stand = Stand::new().await;
+        Mock::given(method("POST"))
+            .and(path("/.alerts-security.alerts-default/_count"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
+            .mount(&stand.server)
+            .await;
+        let error = real_count(&stand, "rule-uuid").await.unwrap_err();
+        assert_eq!(kind(&error), expected, "{status} {body}: {error:?}");
+        assert!(
+            !error.to_string().contains("vendor-words"),
+            "{status}: {error}"
+        );
+        assert_eq!(stand.received().await.len(), 1, "{status}: sent once");
+    }
+}
+
+/// A tenant that does not answer within the client's timeout is `Timeout`, sent
+/// once.
+#[tokio::test]
+async fn an_alert_store_that_does_not_answer_in_time_is_a_timeout_not_a_zero() {
+    let stand = Stand::timed(1).await;
+    Mock::given(method("POST"))
+        .and(path("/.alerts-security.alerts-default/_count"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(4))
+                .set_body_json(json!({"count": 0})),
+        )
+        .mount(&stand.server)
+        .await;
+    let error = real_count(&stand, "rule-uuid").await.unwrap_err();
+    assert_eq!(kind(&error), "timeout", "{error:?}");
+    assert_eq!(stand.received().await.len(), 1);
+}
+
+/// The query holds what the backtest's own count holds: the rule's `rule_id`,
+/// the window's half-open `@timestamp`, and no building-block alert.
+#[tokio::test]
+async fn the_alert_store_leaves_out_building_block_alerts_as_the_backtests_count_does() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            "/.alerts-security.alerts-default/_count",
+            json!({"count": 4}),
+        )
+        .await;
+    assert_eq!(real_count(&stand, "rule-uuid").await.unwrap(), 4);
+    let body = stand
+        .body_of("/.alerts-security.alerts-default/_count")
+        .await;
+    assert_eq!(
+        body.pointer("/query/bool/must_not"),
+        Some(&json!([{"exists": {"field": "kibana.alert.building_block_type"}}]))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/0"),
+        Some(&json!({"term": {"kibana.alert.rule.rule_id": "rule-uuid"}}))
+    );
 }

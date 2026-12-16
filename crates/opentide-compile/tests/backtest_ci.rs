@@ -12,7 +12,8 @@ use std::process::Command;
 use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
-    Options, Provider, backtest, backtest_command, backtest_platforms, backtest_report, render,
+    Options, Provider, backtest, backtest_command, backtest_platforms, backtest_report,
+    backtest_secret_names, header_secret_names, platform_secret_names, render, secret_names,
 };
 
 fn options(provider: Provider, platforms: &[&str], available: &[&str]) -> Options {
@@ -44,6 +45,7 @@ fn options(provider: Provider, platforms: &[&str], available: &[&str]) -> Option
         drift_options: opentide_compile::ci::DriftOptions::default(),
         backtest: true,
         backtest_platforms: available.iter().map(|name| (*name).to_owned()).collect(),
+        backtest_credentials: IndexMap::new(),
         user_region: None,
     }
 }
@@ -108,26 +110,50 @@ fn the_command_and_report_are_the_specs() {
     );
 }
 
-/// No platform's capability is `Available` yet: the registry names none, so a
-/// generated pipeline has no step until #3667 flips one.
+/// The platforms that can backtest are the registry's `Available` ones, in
+/// the table's order: eleven, and never HarfangLab, Sysdig or Bitdefender.
 #[test]
-fn no_platform_can_backtest_yet() {
-    assert!(backtest_platforms().is_empty());
+fn the_platforms_that_can_backtest_are_the_registrys_available_ones() {
+    let listed = backtest_platforms();
+    assert_eq!(
+        listed,
+        [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "carbon_black_cloud",
+            "elastic",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog",
+        ]
+    );
+    for none in ["harfanglab", "sysdig", "bitdefender"] {
+        assert!(!listed.contains(&none), "{none}");
+    }
 }
 
+/// With the registry's own list, a pipeline has a step for each enabled
+/// platform that can backtest and none for Sysdig, on every provider; the
+/// header records the flag; `--no-backtest` writes none and records nothing.
 #[test]
-fn with_no_platform_available_every_pipeline_is_the_one_written_before() {
+fn the_registrys_list_gives_a_step_per_enabled_platform_that_can_backtest() {
+    let available = backtest_platforms();
     for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
-        let platforms = ["sentinel", "splunk", "elastic"];
-        let before = {
-            let mut options = options(provider, &platforms, &[]);
-            options.backtest = false;
-            render(&options).unwrap()
-        };
-        let on = render(&options(provider, &platforms, &[])).unwrap();
-        assert_eq!(on, before, "{provider:?}");
-        assert!(!on.contains("backtest"), "{on}");
-        assert!(!backtest(&on));
+        let platforms = ["sentinel", "sysdig", "elastic"];
+        let on = render(&options(provider, &platforms, &available)).unwrap();
+        assert!(on.contains(&backtest_command("sentinel")), "{provider:?}");
+        assert!(on.contains(&backtest_command("elastic")), "{provider:?}");
+        assert!(!on.contains(&backtest_command("sysdig")), "{provider:?}");
+        assert!(backtest(&on), "{provider:?}");
+        let mut off = options(provider, &platforms, &available);
+        off.backtest = false;
+        let off = render(&off).unwrap();
+        assert!(!off.contains("opentide backtest"), "{provider:?}");
+        assert!(!backtest(&off), "{provider:?}");
     }
 }
 
@@ -703,4 +729,45 @@ fn a_gitlab_note_that_cannot_be_posted_never_fails_the_job() {
             assert_eq!(code, opentide_code, "{opentide_code} {python_code}");
         }
     }
+}
+
+/// The backtest step maps the tenants' backtest credential where the platform
+/// has one and the `setup`'s where it has none; the deploy keeps the `setup`'s
+/// and the header lists both.
+#[test]
+fn the_backtest_credential_is_the_steps_and_the_header_s_and_not_the_deploys() {
+    let mut with = options(
+        Provider::GitHub,
+        &["sentinel", "splunk"],
+        &["sentinel", "splunk"],
+    );
+    with.backtest_credentials.insert(
+        "sentinel".to_owned(),
+        vec!["AZURE_RO_SECRET".to_owned(), "AZURE_RO_ID".to_owned()],
+    );
+    assert_eq!(
+        backtest_secret_names(&with, "sentinel"),
+        ["AZURE_RO_ID", "AZURE_RO_SECRET"]
+    );
+    // No entry: the platform's own variables, as the deploy maps them.
+    assert_eq!(backtest_secret_names(&with, "splunk"), ["SPLUNK_TOKEN"]);
+    assert_eq!(
+        backtest_secret_names(&with, "splunk"),
+        platform_secret_names(&with, "splunk")
+    );
+    // The deploy does not map the backtest credential; the header lists it.
+    assert_eq!(secret_names(&with), ["AZURE_CLIENT_SECRET", "SPLUNK_TOKEN"]);
+    assert_eq!(
+        header_secret_names(&with),
+        [
+            "AZURE_CLIENT_SECRET",
+            "AZURE_RO_ID",
+            "AZURE_RO_SECRET",
+            "SPLUNK_TOKEN"
+        ]
+    );
+    // A platform with no step contributes no backtest variable to the header.
+    let mut none = with.clone();
+    none.backtest_platforms.clear();
+    assert_eq!(header_secret_names(&none), secret_names(&none));
 }

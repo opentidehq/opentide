@@ -1,0 +1,19 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [],
+    "fields": [
+      {
+        "name": "count"
+      }
+    ],
+    "results": [
+      {
+        "count": "1840233"
+      }
+    ],
+    "highlighted": {}
+  }
+}

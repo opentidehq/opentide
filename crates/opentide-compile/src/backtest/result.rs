@@ -63,6 +63,9 @@ string_enum! {
     pub enum Note {
         /// The effective window is shorter than `window`.
         Clipped => "clipped",
+        /// The platform's retention was asked for and could not be read, so the
+        /// window is not clipped.
+        RetentionUnknown => "retention_unknown",
         /// Runs were sampled under the cost bound.
         Sampled => "sampled",
         /// A streaming rule approximated by a search and client-side grouping.
@@ -83,6 +86,9 @@ string_enum! {
         /// The change touches `.opentide/configurations/`, which was read from
         /// the base.
         ConfigChanged => "config_changed",
+        /// A job the backtest created (`native_jobs`) could not be confirmed
+        /// gone; its name is on stderr, never in the report (backtest 1.4).
+        JobMayRemain => "job_may_remain",
     }
 }
 
@@ -107,6 +113,11 @@ string_enum! {
         Unchanged => "unchanged",
         /// The change retires the rule.
         Retired => "retired",
+        /// All the rule's output is what a budget does not count (Graylog
+        /// `alert: false`, an Elastic `building_block` rule, a Google SecOps
+        /// rule with alerting off, an Exabeam rule whose outcome is none or
+        /// that is in test mode): nothing is sent, nothing is gated.
+        NotCounted => "not_counted",
     }
 }
 
@@ -201,6 +212,13 @@ pub struct Measurement {
     pub source_events: Option<u64>,
     /// Why the count may be too low; empty when it is exact.
     pub lower_bound: Vec<LowerBound>,
+    /// Whether a cut read is no bound for this rule: its trigger is `<`, `<=`,
+    /// `==` or `!=`, so fewer rows can add an alert as well as drop one. With
+    /// a [`Measurement::lower_bound`] reason the count is then no bound at all
+    /// ([`Measurement::is_lower_bound`] is `false`, [`Measurement::is_cut`] is
+    /// `true`).
+    #[serde(default)]
+    pub non_monotone: bool,
     /// What else a reader should know.
     pub notes: Vec<Note>,
     /// The 90% intervals of a sampled result.
@@ -219,6 +237,31 @@ pub struct Measurement {
     /// Whether the platform would have disabled the rule (a verified
     /// guardrail was crossed). Not printed: it decides the status.
     pub would_deactivate: bool,
+    /// The busiest day over every anchor of a `--phases N` replay, when it is
+    /// not the busiest day of [`Measurement::daily`] (which is the anchor with
+    /// the highest mean): the spec gates on the highest `daily_peak` over the
+    /// anchors. `None` for a single anchor.
+    #[serde(default)]
+    pub phase_peak: Option<Peak>,
+    /// The noisiest grouping keys, the most alerts first, when the run asked
+    /// for them (`--samples N`) and the measurement could tell: never an empty
+    /// list standing for "no values" (a native or sampled measurement has no
+    /// keys, and an alert model with no group column has none). The cache
+    /// keeps them with `samples_asked`.
+    #[serde(default)]
+    pub samples: Vec<Sample>,
+    /// How many keys the run that took this measurement asked for: `0` when
+    /// it asked for none. A cached measurement answers a request for at most
+    /// this many, or for any number when it held fewer keys than that (the
+    /// list was complete); a request for more is otherwise a miss, never an
+    /// empty list.
+    #[serde(default)]
+    pub samples_asked: u32,
+    /// Whether the alert model groups its alerts by a column: without one a
+    /// measurement has no keys to give, and a grouped one that raised no alert
+    /// has an empty list for it.
+    #[serde(default)]
+    pub grouped: bool,
 }
 
 impl Measurement {
@@ -229,6 +272,7 @@ impl Measurement {
             daily: Daily::default(),
             source_events: None,
             lower_bound: Vec::new(),
+            non_monotone: false,
             notes: Vec::new(),
             interval: None,
             queries_sent: 0,
@@ -237,6 +281,10 @@ impl Measurement {
             window,
             schedule_summary: None,
             would_deactivate: false,
+            phase_peak: None,
+            samples: Vec::new(),
+            samples_asked: 0,
+            grouped: false,
         }
     }
 
@@ -256,8 +304,17 @@ impl Measurement {
 
     /// The busiest UTC day, the earliest when several tie; `None` when no day
     /// was measured. Derived from [`Measurement::daily`] and the window's first
-    /// day, so it cannot disagree with them.
+    /// day, so it cannot disagree with them, unless a `--phases N` replay found
+    /// a busier day at another anchor ([`Measurement::phase_peak`]).
     pub fn peak(&self) -> Option<Peak> {
+        if let Some(peak) = self.phase_peak {
+            return Some(peak);
+        }
+        self.daily_peak_of_this_anchor()
+    }
+
+    /// The busiest day of [`Measurement::daily`] alone.
+    pub fn daily_peak_of_this_anchor(&self) -> Option<Peak> {
         let (index, alerts) = self
             .daily
             .as_slice()
@@ -274,9 +331,24 @@ impl Measurement {
         })
     }
 
-    /// Whether the count may be too low: any lower-bound reason.
+    /// Whether the count is a lower bound: a read was cut short and the rule's
+    /// trigger can only be met by more rows, so more data can only add alerts.
     pub fn is_lower_bound(&self) -> bool {
+        self.is_cut() && !self.non_monotone
+    }
+
+    /// Whether a read was cut short (any lower-bound reason). Under a `<`,
+    /// `<=`, `==` or `!=` trigger the count is then no bound at all
+    /// ([`Measurement::non_monotone`]).
+    pub fn is_cut(&self) -> bool {
         !self.lower_bound.is_empty()
+    }
+
+    /// Whether the count is a cut read of a rule whose trigger a cut can
+    /// also satisfy: neither a figure nor a bound, so nothing is checked
+    /// against it.
+    pub fn is_no_bound(&self) -> bool {
+        self.is_cut() && self.non_monotone
     }
 }
 
@@ -351,7 +423,7 @@ impl Sample {
 }
 
 /// One grouping key of `--samples`, and the alerts it raised.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Sample {
     /// The key: the values of [`AlertModel::columns`](super::AlertModel::columns).
     pub key: Vec<String>,
@@ -540,6 +612,7 @@ mod tests {
             names_of(Note::ALL, Note::name),
             [
                 "clipped",
+                "retention_unknown",
                 "sampled",
                 "streaming",
                 "retention_limit",
@@ -548,7 +621,8 @@ mod tests {
                 "state_reset",
                 "exception_pending",
                 "exception_expired",
-                "config_changed"
+                "config_changed",
+                "job_may_remain"
             ]
         );
     }
@@ -565,7 +639,7 @@ mod tests {
     fn skip_reasons_and_breaches_have_the_specs_names() {
         assert_eq!(
             names_of(SkipReason::ALL, SkipReason::name),
-            ["unchanged", "retired"]
+            ["unchanged", "retired", "not_counted"]
         );
         assert_eq!(
             names_of(Breach::ALL, Breach::name),
@@ -837,6 +911,28 @@ mod tests {
         assert!(!measurement.is_lower_bound());
         measurement.lower_bound.push(LowerBound::Partial);
         assert!(measurement.is_lower_bound());
+        assert!(measurement.is_cut());
+        assert!(!measurement.is_no_bound());
+    }
+
+    #[test]
+    fn a_cut_read_of_a_non_monotone_rule_is_cut_but_neither_a_bound_nor_exact() {
+        let mut measurement = Measurement::empty(window());
+        measurement.non_monotone = true;
+        assert!(!measurement.is_cut() && !measurement.is_lower_bound());
+        assert!(!measurement.is_no_bound(), "nothing was cut");
+        measurement.lower_bound.push(LowerBound::TimedOut);
+        assert!(measurement.is_cut());
+        assert!(!measurement.is_lower_bound());
+        assert!(measurement.is_no_bound());
+    }
+
+    #[test]
+    fn a_cached_measurement_from_before_the_flag_reads_as_monotone() {
+        let mut stored = serde_json::to_value(Measurement::empty(window())).unwrap();
+        stored.as_object_mut().unwrap().remove("non_monotone");
+        let read: Measurement = serde_json::from_value(stored).unwrap();
+        assert!(!read.non_monotone);
     }
 
     #[test]

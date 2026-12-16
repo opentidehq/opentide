@@ -80,6 +80,11 @@ pub struct Field {
     /// path has at its own `[]` (the first to the first, and so on). Empty:
     /// the block has no such field and only the shared one is written.
     pub block: &'static [&'static str],
+    /// Where else in the block the field may live, tried in order after
+    /// `block`, for a field the block writes in more than one form (Elastic's
+    /// `severity`, a name or a table with a `default`). A `block` path that
+    /// holds a table or a list is never written over: the next form is.
+    pub alt: &'static [&'static [&'static str]],
     /// Where in the rule it writes instead when the block does not set the
     /// field and the platform compiles from this shared one.
     pub shared: Option<&'static [&'static str]>,
@@ -125,6 +130,7 @@ pub(crate) const fn text_field(
         held,
         compiled,
         block,
+        alt: &[],
         shared: None,
         shared_shape: None,
         parts: &[],
@@ -257,19 +263,94 @@ const SPLUNK: &[Field] = &[
     },
 ];
 
-const ELASTIC: &[Field] = &[Field {
-    forbid: Some((
-        Forbid::TrimEnd,
-        "Elastic trims the end of the block's query on the way out",
-    )),
-    ..text_field(
-        "query",
-        "elastic::compile",
-        &["query"],
-        &["payload.query", "query"],
-        &["query"],
-    )
-}];
+/// Kibana's `severity` for each alert level. `Informational` and `Low` both
+/// compile to `low` (with the risk scores 1 and 21), so a held `low` is
+/// written as `Low`, which compiles back to it.
+const ELASTIC_SEVERITY: &[(&str, &str)] = &[
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("critical", "Critical"),
+];
+
+/// Every alert level the block's `severity` takes, for a level the planner
+/// derives from a held severity and risk score together ([`elastic_level`]).
+pub const ELASTIC_LEVELS: &[&str] = &["Informational", "Low", "Medium", "High", "Critical"];
+
+/// Kibana's `severity` and default `risk_score` of each alert level, as the
+/// compiler derives them (`elastic::compile`'s `SEVERITY_TABLE`).
+const ELASTIC_DERIVED: &[(&str, &str, i64)] = &[
+    ("Informational", "low", 1),
+    ("Low", "low", 21),
+    ("Medium", "medium", 47),
+    ("High", "high", 73),
+    ("Critical", "critical", 99),
+];
+
+/// The alert level whose derived `severity` and `risk_score` are the held
+/// ones, when there is one: the level a block that sets no `risk` writes to
+/// reproduce both.
+#[must_use]
+pub fn elastic_level(severity: &str, risk_score: i64) -> Option<&'static str> {
+    ELASTIC_DERIVED
+        .iter()
+        .find(|(_, name, risk)| *name == severity && *risk == risk_score)
+        .map(|(level, ..)| *level)
+}
+
+/// The risk score Kibana derives for the level a held `severity` names
+/// (`Low` for `low`), for a reason that names it.
+#[must_use]
+pub fn elastic_derived_risk(severity: &str) -> Option<i64> {
+    ELASTIC_DERIVED
+        .iter()
+        .filter(|(_, name, _)| *name == severity)
+        .map(|(_, _, risk)| *risk)
+        .next_back()
+}
+
+const ELASTIC: &[Field] = &[
+    Field {
+        forbid: Some((
+            Forbid::TrimEnd,
+            "Elastic trims the end of the block's query on the way out",
+        )),
+        ..text_field(
+            "query",
+            "elastic::compile",
+            &["query"],
+            &["payload.query", "query"],
+            &["query"],
+        )
+    },
+    Field {
+        alt: &[&["severity", "default"]],
+        shared: Some(SHARED_SEVERITY),
+        shape: Shape::Table(ELASTIC_SEVERITY),
+        ..text_field(
+            "severity",
+            "elastic::alert_level",
+            &["severity"],
+            &["payload.severity", "severity"],
+            &["severity"],
+        )
+    },
+    Field {
+        alt: &[&["risk", "score"]],
+        shape: Shape::Int(0, 100),
+        unset: Some((
+            "derived_field",
+            "the block sets no `risk`, so Kibana's `risk_score` is derived from the alert level, and write-back never adds a key",
+        )),
+        ..text_field(
+            "risk_score",
+            "elastic::risk_score_of",
+            &["risk_score"],
+            &["payload.risk_score", "risk_score"],
+            &["risk"],
+        )
+    },
+];
 
 const DEFENDER: &[Field] = &[
     Field {
@@ -564,18 +645,6 @@ const SYSDIG: &[Field] = &[Field {
 /// and reason: the platform compiles it from parts, or from one alert level
 /// that also feeds another field.
 const REFUSED: &[(&str, &str, &str, &str)] = &[
-    (
-        "elastic",
-        "severity",
-        "derived_field",
-        "Kibana's `severity` and `risk_score` are both derived from one alert level (the block's `severity` or `response.alert_severity`), with `low` standing for two names: writing one changes the other, and neither is a 1:1 field",
-    ),
-    (
-        "elastic",
-        "risk_score",
-        "derived_field",
-        "`risk_score` is derived from the alert level unless the block sets `risk`; it is not a 1:1 field",
-    ),
     (
         "google_secops",
         "text",
@@ -1015,20 +1084,15 @@ impl Field {
             (Shape::Name(names), Json::Str(held)) => names
                 .iter()
                 .find(|name| **name == held)
-                .map_or_else(|| Err(outside(&format!("`{held}`"))), |name| text(name)),
-            (Shape::Table(table), Json::Str(held)) => {
-                table.iter().find(|(from, _)| from == held).map_or_else(
-                    || Err(outside(&format!("`{held}`"))),
-                    |(_, name)| text(name),
-                )
-            }
+                .map_or_else(|| Err(outside("a name")), |name| text(name)),
+            (Shape::Table(table), Json::Str(held)) => table
+                .iter()
+                .find(|(from, _)| from == held)
+                .map_or_else(|| Err(outside("a name")), |(_, name)| text(name)),
             (Shape::FoldedTable(table), Json::Str(held)) => table
                 .iter()
                 .find(|(from, _)| from.eq_ignore_ascii_case(held.trim()))
-                .map_or_else(
-                    || Err(outside(&format!("`{held}`"))),
-                    |(_, name)| text(name),
-                ),
+                .map_or_else(|| Err(outside("a name")), |(_, name)| text(name)),
             (Shape::Number(table), _) if whole_number.is_some() => {
                 let number = whole_number.unwrap_or_default();
                 table
@@ -1117,7 +1181,7 @@ mod tests {
         for (platform, fields) in [
             ("sentinel", 2),
             ("splunk", 2),
-            ("elastic", 1),
+            ("elastic", 3),
             ("microsoft_defender", 2),
             ("crowdstrike", 2),
             ("sentinel_one", 3),
@@ -1315,8 +1379,10 @@ mod tests {
     #[test]
     fn a_derived_or_assembled_field_has_its_own_refusal() {
         let code = |platform: &str, path: &str| refused(platform, path).map(|(code, _)| code);
-        assert_eq!(code("elastic", "severity"), Some("derived_field"));
-        assert_eq!(code("elastic", "risk_score"), Some("derived_field"));
+        // Elastic's `severity` and `risk_score` have mappings now: the planner
+        // decides each rule (a block that sets `risk`, or one that does not).
+        assert_eq!(code("elastic", "severity"), None);
+        assert_eq!(code("elastic", "risk_score"), None);
         assert_eq!(code("google_secops", "text"), Some("compiled_from_parts"));
         assert_eq!(
             code("exabeam", "sequencesConfig.sequences[2].condition.value"),
@@ -1330,7 +1396,7 @@ mod tests {
         assert_eq!(code("sentinel", "severity"), None);
         assert_eq!(code("elastic", "severity_x"), None);
         assert_eq!(code("elastic", ""), None);
-        assert!(refused("elastic", "severity").unwrap().1.len() > 40);
+        assert!(refused("google_secops", "text").unwrap().1.len() > 40);
     }
 
     #[test]
@@ -1492,5 +1558,62 @@ mod tests {
             "outside_schema"
         );
         assert!(priority.text(&Json::Str("war ning".into())).is_err());
+    }
+
+    #[test]
+    fn a_refusal_never_echoes_the_held_text() {
+        let held = Json::Str("s3cr3t-tenant-text-that-is-long-enough-to-be-cut-by-nobody".into());
+        for field in [&SENTINEL[1], &DEFENDER[1], &SYSDIG[0]] {
+            let refusal = field.text(&held).unwrap_err();
+            assert_eq!(refusal.code, "outside_schema");
+            assert!(!refusal.reason.contains("s3cr3t"), "{}", refusal.reason);
+        }
+    }
+
+    #[test]
+    fn an_index_holds_digits_only() {
+        // `usize` parsing alone would read `+1` as 1.
+        assert_eq!(split("a[+1]", false), None);
+        assert_eq!(split("a[+1]", true), None);
+        assert_eq!(split("a[x]", false), None);
+        assert_eq!(split("a[1x]", false), None);
+        assert_eq!(
+            split("a[12]", false),
+            Some(vec![Seg::Key("a".into()), Seg::Index(12)])
+        );
+    }
+
+    #[test]
+    fn the_refused_table_is_listed_whole() {
+        let entries: Vec<_> = refused_entries().collect();
+        assert_eq!(entries.len(), REFUSED.len());
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            entries[0],
+            (
+                "google_secops",
+                "text",
+                "the YARA-L rule is assembled from the block's `events`, `condition` and the other sections plus generated `meta`; its text is not split back into them"
+            )
+        );
+        let paths: Vec<(&str, &str)> = entries.iter().map(|(p, path, _)| (*p, *path)).collect();
+        assert_eq!(
+            paths,
+            [
+                ("google_secops", "text"),
+                ("exabeam", "sequencesConfig.sequences[].condition"),
+                ("bitdefender", "settings.criteriaList"),
+            ]
+        );
+        for (platform, path, reason) in entries {
+            assert!(split(path, true).is_some(), "{path}");
+            assert!(reason.len() > 20, "{platform} {path}");
+            if !path.contains("[]") {
+                assert_eq!(
+                    refused(platform, path).map(|(_, why)| why),
+                    Some(reason.to_owned())
+                );
+            }
+        }
     }
 }

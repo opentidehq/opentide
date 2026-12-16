@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "TIMED_OUT",
+      "queryId": "q-1"
+    }
+  }
+}

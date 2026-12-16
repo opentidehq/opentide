@@ -134,7 +134,8 @@ fn elastic_deploy_sends_the_documented_requests() {
             "02 Updated",
             "03 Recreated",
             "04 refusing_to_modify_prebuilt_rule None: refusing to modify prebuilt rule",
-            "05 Deleted",
+            // The delete of a rule the tenant does not hold (404) deleted nothing.
+            "05 Gone",
             "06 Created",
             "07 Created",
             "08 Created",
@@ -525,7 +526,7 @@ fn elastic_deploys_through_the_platform_with_the_documented_requests() {
             "02 elastic_rule_updated []",
             "03 elastic_rule_recreated []",
             "04 rule refusing_to_modify_prebuilt_rule",
-            "05 elastic_rule_deleted []",
+            "05 rule_gone []",
             "06 elastic_rule_created []",
             "07 elastic_rule_created []",
             "08 elastic_rule_created []",
@@ -583,6 +584,54 @@ fn a_bare_payload_skips_the_checks_and_says_so() {
     let mut expected = rule.payload.as_object().unwrap().clone();
     expected.insert("enabled".into(), Json::Bool(false));
     assert_eq!(sent, Json::Object(expected));
+}
+
+/// A delete of a rule the tenant does not hold is gone already (`RULE_GONE`,
+/// which the sender skips, "already gone from the tenant"), but only when
+/// the `404` is Kibana's own "rule not found": any other `404` (a space that
+/// does not exist, a proxy page, an empty answer) is the route's, and fails
+/// the rule.
+#[test]
+fn a_delete_is_gone_only_for_kibanas_rule_not_found() {
+    use wiremock::matchers::{method, path};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let delete = |status: u16, body: &str| {
+        let server = runtime.block_on(wiremock::MockServer::start());
+        runtime.block_on(
+            wiremock::Mock::given(method("DELETE"))
+                .and(path("/api/detection_engine/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string(body))
+                .mount(&server),
+        );
+        let (tenant, http) = stand_tenant(&server.uri());
+        let cx = opentide_connectors::connector::TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let request = DeployRequest::new("rule-1".to_owned(), Operation::Delete, Vec::new());
+        runtime.block_on(Elastic.deploy(cx, &request))
+    };
+    let done = delete(
+        404,
+        r#"{"message":"rule_id: \"rule-1\" not found","status_code":404}"#,
+    )
+    .unwrap();
+    assert!(done.gone());
+    assert!(!done.unchanged());
+    assert_eq!(done.remote_id, None);
+    assert!(!delete(200, "{}").unwrap().gone());
+    for body in [
+        r#"{"statusCode":404,"error":"Not Found","message":"Not Found"}"#,
+        "<html>no such page</html>",
+        "",
+    ] {
+        assert!(
+            delete(404, body).is_err(),
+            "a route 404 ({body:?}) is an error"
+        );
+    }
 }
 
 /// A tenant on `server` (Kibana and Elasticsearch both), `index` `logs-*`.

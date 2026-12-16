@@ -11,7 +11,7 @@
 //! = "Real Time"` deploys `rt` windows: streaming, which is estimated.
 //!
 //! The alert model is `trigger.condition`, `comparator` and `threshold` per run,
-//! `trigger.type = once` for one notable per run (else one per result),
+//! `trigger.type = once` (or unset) for one notable per run (else one per result),
 //! `trigger.throttling` per group, and `trigger.custom_condition` carried as
 //! the search to append ([`Extracted::append_search`]).
 //!
@@ -119,13 +119,21 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         scheduled(&fields, tenant, &mut unverified)?
     };
 
-    let (model, append_search) = alert_model(&fields, &mut unverified)?;
-    if fields.trigger_type.is_none() {
-        unverified.push(
-            "trigger.type is not set: a notable is modelled for every result, as the spec states \
-             for any type but once, though Splunk's own default is once per search"
-                .to_owned(),
-        );
+    let (mut model, append_search) = alert_model(&fields, &mut unverified)?;
+    if schedule.is_streaming() {
+        // A real-time search has no runs, and the simulator walks a streaming
+        // rule only when its unit is per event: with any other unit it has
+        // nothing to walk and counts no alert, so a real-time rule over its
+        // budget would read `within` with 0 alerts.
+        model.unit = Unit::PerEvent;
+        if model.trigger.is_some() || append_search.is_some() {
+            unverified.push(
+                "a real-time search's trigger condition counts results in its rolling window, \
+                 which has no runs to count in: it is not applied, so every matching event is \
+                 an alert, which can only count more"
+                    .to_owned(),
+            );
+        }
     }
 
     Ok(Extracted {
@@ -136,6 +144,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         unverified,
         not_counted: None,
         append_search,
+        scope: Vec::new(),
+        reads_tenant_default: false,
     })
 }
 
@@ -350,9 +360,12 @@ fn alert_model(
     fields: &Fields<'_>,
     unverified: &mut Vec<String>,
 ) -> Result<(AlertModel, Option<String>), Unsupported> {
+    // `once` is one notable per run that returns a result; so is an unset type,
+    // because a deploy that sets none leaves Splunk's `alert.digest_mode` at its
+    // default of 1 (specs/backtest.md 1.10). Any other type is one per result.
     let unit = if fields
         .trigger_type
-        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("once"))
+        .is_none_or(|kind| kind.trim().eq_ignore_ascii_case("once"))
     {
         Unit::PerRun
     } else {
@@ -635,6 +648,70 @@ mod tests {
         let got = run(&block(r#"{"type":"Real Time"}"#, r#"{"type":"once"}"#)).unwrap();
         assert_eq!(got.unverified.len(), 1);
         assert!(got.unverified[0].starts_with("a real-time search has no runs"));
+    }
+
+    #[test]
+    fn a_real_time_search_is_one_alert_per_event_whatever_its_trigger_type() {
+        // The simulator walks a streaming rule only per event: any other unit
+        // counted no alert at all for a real-time search (a false `within`).
+        for trigger in [r"{}", r#"{"type":"once"}"#, r#"{"type":"always"}"#] {
+            let got = run(&block(r#"{"type":"Real Time"}"#, trigger)).unwrap();
+            assert_eq!(got.model.unit, Unit::PerEvent, "{trigger}");
+            assert!(got.schedule.is_streaming(), "{trigger}");
+        }
+        // An rt time modifier is real time too.
+        let got = run(&block(
+            r#"{"timerange":{"earliest":"rt-5m","latest":"rt"}}"#,
+            r"{}",
+        ))
+        .unwrap();
+        assert_eq!(got.model.unit, Unit::PerEvent);
+        // A scheduled search keeps its own unit.
+        let scheduled = block(
+            r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#,
+            r#"{"type":"once"}"#,
+        );
+        assert_eq!(run(&scheduled).unwrap().model.unit, Unit::PerRun);
+    }
+
+    #[test]
+    fn a_real_time_trigger_is_not_applied_and_says_so() {
+        let counted =
+            r#"{"condition":"number of events","comparator":"greater than","threshold":5}"#;
+        let got = run(&block(r#"{"type":"Real Time"}"#, counted)).unwrap();
+        assert!(
+            got.unverified
+                .iter()
+                .any(|line| line.starts_with("a real-time search's trigger condition")),
+            "{:?}",
+            got.unverified
+        );
+        // Throttling is kept: the simulator applies a suppression per event.
+        let throttled = r#"{"throttling":{"fields":["host"],"duration":"1h"}}"#;
+        let got = run(&block(r#"{"type":"Real Time"}"#, throttled)).unwrap();
+        assert!(got.model.suppression.is_some());
+        assert_eq!(got.unverified.len(), 1, "{:?}", got.unverified);
+        // No trigger, nothing to say beyond the estimate.
+        let got = run(&block(r#"{"type":"Real Time"}"#, r"{}")).unwrap();
+        assert!(
+            got.unverified
+                .iter()
+                .all(|line| !line.contains("trigger condition")),
+            "{:?}",
+            got.unverified
+        );
+        // A scheduled search applies its trigger: nothing is said.
+        let scheduled = block(
+            r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#,
+            counted,
+        );
+        assert!(
+            run(&scheduled)
+                .unwrap()
+                .unverified
+                .iter()
+                .all(|line| !line.contains("trigger condition"))
+        );
     }
 
     #[test]
@@ -1012,28 +1089,27 @@ mod tests {
                 "{kind}"
             );
         }
-        assert_eq!(model("{}").unit, Unit::PerResult);
+        // An unset type is once per search too: a deploy sets no `alert.digest_mode`
+        // and Splunk's default is 1 (specs/backtest.md 1.10).
+        assert_eq!(model("{}").unit, Unit::PerRun);
+        assert_eq!(model(r#"{"type":null}"#).unit, Unit::PerRun);
     }
 
     #[test]
-    fn an_unset_type_is_unverified_and_a_set_one_is_not() {
-        let unset = run(&block(
-            r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#,
-            "{}",
-        ))
-        .unwrap();
-        assert_eq!(unset.unverified.len(), 1);
-        assert!(unset.unverified[0].starts_with("trigger.type is not set"));
-        let set = run(&block(
-            r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#,
-            r#"{"type":"for_each"}"#,
-        ))
-        .unwrap();
+    fn an_unset_type_is_one_notable_per_run_and_says_nothing_is_unverified() {
+        let scheduling = r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#;
+        let unset = run(&block(scheduling, "{}")).unwrap();
+        assert_eq!(unset.model.unit, Unit::PerRun);
         assert!(
-            !set.unverified
+            !unset
+                .unverified
                 .iter()
-                .any(|note| note.starts_with("trigger.type"))
+                .any(|note| note.starts_with("trigger.type")),
+            "{:?}",
+            unset.unverified
         );
+        let each = run(&block(scheduling, r#"{"type":"for_each"}"#)).unwrap();
+        assert_eq!(each.model.unit, Unit::PerResult);
     }
 
     #[test]

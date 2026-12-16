@@ -1,0 +1,36 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 200,
+  "body": {
+    "totalRows": 4,
+    "rows": [
+      {
+        "approxLogTime": "2026-12-01T10:00:01Z",
+        "user": 1.5,
+        "src_ip": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "approxLogTime": "2026-12-01T10:00:02Z",
+        "user": 2.5,
+        "src_ip": {
+          "k": 1
+        }
+      },
+      {
+        "approxLogTime": "2026-12-01T10:00:03Z",
+        "user": null
+      },
+      {
+        "approxLogTime": "2026-12-01T10:00:04Z",
+        "user": true,
+        "src_ip": [
+          "a",
+          "b"
+        ]
+      }
+    ]
+  }
+}

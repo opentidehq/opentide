@@ -1,0 +1,10 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "RUNNING",
+      "progress": 10,
+      "queryId": "q-1"
+    }
+  }
+}

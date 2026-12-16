@@ -1,0 +1,13 @@
+{
+  "synthetic": "synthetic: shaped from Datadog's documented historical-job API (beta), not recorded from a tenant; `jobStatus` values, the unit of `from`/`to` and the job limits are not in its documentation; Datadog's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "data": {
+      "id": "job-1",
+      "type": "historicalDetectionsJob",
+      "attributes": {
+        "jobName": "opentide backtest: x"
+      }
+    }
+  }
+}

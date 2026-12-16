@@ -521,7 +521,8 @@ const PYTHON_IGNORES: [&str; 7] = [
 ];
 
 /// The files opentide writes that a repository must not commit.
-const OPENTIDE_IGNORES: [&str; 3] = [
+const OPENTIDE_IGNORES: [&str; 4] = [
+    ".opentide/cache/",
     ".opentide/exports/*.export.json",
     ".opentide/states/sharing.jsonl",
     "opentide-reports/",

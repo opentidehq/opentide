@@ -1,0 +1,99 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-plan-datadog/plan-recurrence
+---
+args: opentide --json backtest --all --plan
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "backtest",
+  "duration_ms": 0,
+  "entries": [
+    {
+      "alert_model": {
+        "cap": null,
+        "correlation": null,
+        "dedup": {
+          "OpenSignal": {
+            "keep_alive": {
+              "nanos": 0,
+              "secs": 86400
+            },
+            "max_duration": {
+              "nanos": 0,
+              "secs": 86400
+            }
+          }
+        },
+        "group_by": [
+          "@usr.name"
+        ],
+        "guardrail": null,
+        "suppression": null,
+        "trigger": {
+          "comparator": "gt",
+          "threshold": 5
+        },
+        "unit": "per_group"
+      },
+      "change": "present",
+      "disposition": "measure",
+      "not_counted": null,
+      "platform": "datadog",
+      "reached_as": "RELEASE",
+      "reason": null,
+      "retention": null,
+      "rule": {
+        "name": "Datadog rule on a recurrence",
+        "path": "objects/rules/datadog-recurrence.yaml",
+        "uuid": "00000000-0000-4000-8052-000000000001"
+      },
+      "schedule": {
+        "clock": "event",
+        "cron": null,
+        "delay": "0m",
+        "every": null,
+        "lookback": "1d",
+        "rrule": "FREQ=DAILY;INTERVAL=1",
+        "streaming": false,
+        "zone": "Europe/Brussels"
+      },
+      "source": "the queries read: a from logs",
+      "status": "PRODUCTION",
+      "strategy": "RELEASE",
+      "tenant": "soc",
+      "unverified": [
+        "the schedule is read on the clock of Europe/Brussels, daylight saving time included: a rule that fires every hour, minute or second (with no BYHOUR) runs at every real instant of a matching local time (a repeated one twice, a skipped one never), and a fixed local hour runs once: later by the length of the gap when the clock skips it, at its first occurrence when it repeats it; schedule.start is a time on that clock; Datadog states none of this (unverified)",
+        "signal.group_by is not set: Datadog's default is no signal grouping, but the model keeps a signal open for each of the queries' groups [\"@usr.name\"], which can only count more signals"
+      ]
+    }
+  ],
+  "exit_code": 0,
+  "failure": null,
+  "inert": [],
+  "message": "Completed successfully",
+  "mode": "plan",
+  "next_actions": [],
+  "ok": true,
+  "schema_version": 1,
+  "selection": "all",
+  "selection_warnings": [],
+  "status": "completed",
+  "summary": {
+    "inert": 0,
+    "invalid": 0,
+    "measure": 1,
+    "retired": 0,
+    "unrouted": 0,
+    "unsupported": 0
+  },
+  "unrouted": [],
+  "window": {
+    "days": 14,
+    "from": "0000-00-00T00:00:00Z",
+    "to": "0000-00-00T00:00:00Z"
+  }
+}
+
+━━━ stderr · empty
