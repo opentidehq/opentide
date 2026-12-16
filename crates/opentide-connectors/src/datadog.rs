@@ -556,6 +556,10 @@ pub struct Reply {
     pub answer: Answer,
     /// `X-RateLimit-Reset`: the seconds until the rate-limit window resets.
     pub reset: Option<String>,
+    /// An earlier send of the same request was answered by a gateway
+    /// (`502` to `504`) and the request was sent again: the earlier copy may
+    /// have reached Datadog and done its work (#3911).
+    pub resent: bool,
 }
 
 /// The wait an `X-RateLimit-Reset` asks for: whole seconds, as Datadog's
@@ -682,11 +686,15 @@ impl<'a> Session<'a> {
         // every wait is at most `MAX_RATE_LIMIT_WAIT`.
         let mut sends = RetryPolicy::standard().resends(retried_on_failure);
         let mut last = None;
+        // Whether a gateway answered an earlier send: a `429` or a
+        // connection never made was not taken, a gateway's answer may hide
+        // a request that was.
+        let mut gateway_answered = false;
         loop {
             match sends.next(last.take()) {
                 Step::Send { .. } => {
                     let builder = self.builder(method, path, &url, bytes.as_deref(), timeout);
-                    let reply = match self.fetch(builder).await {
+                    let mut reply = match self.fetch(builder).await {
                         Ok(reply) => reply,
                         Err(error @ ConnectorError::Unreachable { .. }) if retried_on_failure => {
                             last = Some((Ended::NotSent, Err(error)));
@@ -694,6 +702,7 @@ impl<'a> Session<'a> {
                         }
                         Err(error) => return Err(error.into()),
                     };
+                    reply.resent = gateway_answered;
                     let status = reply.answer.status;
                     let ended = if status == 429 {
                         let reset = reply.reset.as_deref().and_then(rate_limit_reset);
@@ -712,6 +721,7 @@ impl<'a> Session<'a> {
                             },
                         }
                     } else if retried_on_failure && matches!(status, 502..=504) {
+                        gateway_answered = true;
                         Ended::Answer {
                             status,
                             retry_after: None,
@@ -809,6 +819,7 @@ impl<'a> Session<'a> {
         Ok(Reply {
             answer: Answer::new(status, content_type, body, elapsed, &credentials),
             reset,
+            resent: false,
         })
     }
 
@@ -912,14 +923,16 @@ impl<'a> Session<'a> {
     }
 
     /// `DELETE /security_monitoring/rules/{id}`: `true` when it deleted the
-    /// rule, `false` when it was already gone (`404`).
+    /// rule, `false` when it was already gone (`404`). A `404` to a `DELETE`
+    /// sent again after a gateway's answer is the earlier copy's work: the
+    /// rule was deleted (#3911).
     pub async fn delete_rule(&self, rule_id: &str) -> Result<bool, Failure> {
         let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
         let reply = self
             .request(&crate::transport::Method::DELETE, &path, None, None)
             .await?;
         match reply.answer.status {
-            404 => Ok(false),
+            404 => Ok(reply.resent),
             200..=299 => Ok(true),
             _ => Err(api_error(&format!("DELETE {path}"), &reply.answer).into()),
         }

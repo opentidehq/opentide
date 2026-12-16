@@ -370,11 +370,29 @@ impl CarbonBlack {
                 seg(&cx.tenant.label, &org.key)?
             ),
         };
-        let (watchlist, report_ids, report) = run.lookup().await?;
+        let (watchlist, report_ids, report, holder) = run.lookup().await?;
         // A value, not a struct: an update adds it to the report's own list.
         let ioc = ioc_of(plan);
         let Some(existing) = report else {
             if !plan.deployment {
+                // No report of the rule's title, but one holds its IOC: the
+                // rule was renamed in the commit that retires it. The IOC is
+                // retired from that report, as from a shared one (#3912).
+                if let Some(held) = holder {
+                    let shared = ReportDeploy {
+                        report: held
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        ..plan.clone()
+                    };
+                    let renamed = ReportRun {
+                        plan: &shared,
+                        ..run
+                    };
+                    return renamed.change(held, ioc).await;
+                }
                 return Ok(ReportChange::Absent);
             }
             return run.create(watchlist, report_ids, &ioc).await;
@@ -826,11 +844,20 @@ struct ReportRun<'a> {
 }
 
 impl ReportRun<'_> {
-    /// The plan's watchlist, the ids of its reports and the plan's report
-    /// among them, if it is.
+    /// The plan's watchlist, the ids of its reports, the plan's report among
+    /// them, if it is, and the first other report that holds the rule's IOC
+    /// (an `iocs_v2` entry whose `id` is the rule's uuid), if one does.
     async fn lookup(
         &self,
-    ) -> Result<(Map<String, Value>, Vec<String>, Option<Map<String, Value>>), ConnectorError> {
+    ) -> Result<
+        (
+            Map<String, Value>,
+            Vec<String>,
+            Option<Map<String, Value>>,
+            Option<Map<String, Value>>,
+        ),
+        ConnectorError,
+    > {
         let (cx, org, plan) = (self.cx, self.org, self.plan);
         let listed = CarbonBlack::get(cx, org, &self.watchlists_path).await?;
         let mut watchlist: Option<Map<String, Value>> = None;
@@ -859,6 +886,7 @@ impl ReportRun<'_> {
             ));
         };
         let mut report: Option<Map<String, Value>> = None;
+        let mut holder: Option<Map<String, Value>> = None;
         let report_ids: Vec<String> = watchlist
             .get("report_ids")
             .and_then(Value::as_array)
@@ -874,13 +902,16 @@ impl ReportRun<'_> {
                 &format!("{}/{}", self.reports_path, seg(&cx.tenant.label, id)?),
             )
             .await?;
-            if found.get("title").and_then(Value::as_str) == Some(plan.report.as_str())
-                && let Some(object) = found.as_object()
-            {
+            let Some(object) = found.as_object() else {
+                continue;
+            };
+            if found.get("title").and_then(Value::as_str) == Some(plan.report.as_str()) {
                 report = Some(object.clone());
+            } else if holder.is_none() && holds_ioc(object, &plan.uuid) {
+                holder = Some(object.clone());
             }
         }
-        Ok((watchlist, report_ids, report))
+        Ok((watchlist, report_ids, report, holder))
     }
 
     /// A `PUT` of *body* to *path*, the refusal raised.
@@ -1002,6 +1033,17 @@ impl ReportRun<'_> {
             }
         }
     }
+}
+
+/// Whether *report* holds the IOC of the rule *uuid* in its `iocs_v2`.
+fn holds_ioc(report: &Map<String, Value>, uuid: &str) -> bool {
+    report
+        .get("iocs_v2")
+        .and_then(Value::as_array)
+        .is_some_and(|iocs| {
+            iocs.iter()
+                .any(|ioc| ioc.get("id").and_then(Value::as_str) == Some(uuid))
+        })
 }
 
 /// What a deploy does to a report it found (`next_report`).

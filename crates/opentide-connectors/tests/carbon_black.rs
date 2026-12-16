@@ -486,6 +486,44 @@ fn carbon_black_a_delete_whose_ioc_a_shared_report_lacks_is_gone() {
     }
 }
 
+/// A rule renamed in the commit that retires it finds no report of its new
+/// title, but its IOC is still in the report of its old one: the IOC is
+/// retired from that report (#3912), not reported gone. A shared report
+/// keeps its other IOCs (`PUT`, interactions 12 to 15); a report the IOC was
+/// alone in is deleted (interactions 16 to 19).
+#[test]
+fn carbon_black_a_rule_renamed_as_it_is_retired_retires_its_ioc_from_its_old_report() {
+    let inputs = fixture("carbon_black");
+    let Json::Int(now) = inputs.get("now").unwrap() else {
+        panic!("now is a number")
+    };
+    let steps = items(inputs.get("deploy").unwrap());
+    for (step, interactions, change) in [
+        (&steps[3], 12..16, ReportChange::IocRemoved),
+        (&steps[4], 16..20, ReportChange::Deleted),
+    ] {
+        let mut renamed = plan(step, *now);
+        assert!(!renamed.deployment);
+        renamed.name = "Renamed — not yet a report".into();
+        renamed.report = renamed.name.clone();
+        let recorded = support::cassette("carbon_black/deploy");
+        let tenant = start(opentide_cassette::Cassette::new(
+            &recorded.scenario,
+            recorded.recorded_from.clone(),
+            recorded.interactions[interactions.clone()].to_vec(),
+        ));
+        let done = block_on(async {
+            CarbonBlack::default()
+                .deploy_report(tenant.cx(), &renamed)
+                .await
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(tenant.verify(), Vec::new(), "{interactions:?}");
+        assert_eq!(done, change, "{interactions:?}");
+    }
+}
+
 /// The rule's own report as the tenant holds it, answered by lookup
 /// (interaction 6), edited by *edit*; the deploy that follows.
 fn second_step_over(edit: impl FnOnce(&mut serde_json::Value)) -> (Replayed, ReportChange) {
