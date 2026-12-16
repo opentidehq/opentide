@@ -5,7 +5,8 @@
 //! - `findings`: an empty-stage warning covers a `|` that follows a stage; a
 //!   leading-`NOT` warning covers `NOT`; a wildcard warning covers a `*`; and each
 //!   top-level `join` or `append` stage is told it truncates (Splunk's subsearch
-//!   limit).
+//!   limit). And a plain base search that starts with `NOT`, or with a leading
+//!   wildcard and nothing that narrows it, is told so.
 //! - `hover`: an answer names something in bold.
 //! - `signature`: the signature help of a command, when it has one, carries the
 //!   description its hover gives.
@@ -15,6 +16,8 @@
 //!   `=>`, `=<`, `!~`), a value and no field (`==1`) is no syntax error: Splunk
 //!   accepts it (and it never matches: `spl_search_operator`).
 //! - `mvexpand`: `mvexpand x` and `mvexpand(x)` read alike.
+//! - `unknown`: a command opentide does not know reads its arguments as search
+//!   words (`now()` is one): they highlight as after `search`.
 //! - `declared`: with sourcetype `fuzz_declared` declared for Splunk
 //!   (`visibility.toml`), each plain `sourcetype=X` and `sourcetype IN (X, ...)`
 //!   of a plain base search (its first word a `field=value` term) with another
@@ -40,6 +43,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         ("spl_quote", quote_fault(text)),
         ("spl_search", search_fault(text, diagnostics)),
         ("spl_mvexpand", mvexpand_fault(text)),
+        ("spl_unknown", unknown_fault(text, diagnostics)),
         ("spl_declared", declared_fault(text)),
     ];
     for (code, fault) in faults {
@@ -112,6 +116,9 @@ fn findings_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Optio
     if !parses {
         return None;
     }
+    if let Some(fault) = said_fault(text, diagnostics) {
+        return Some(fault);
+    }
     let told: Vec<&str> = diagnostics
         .iter()
         .filter(|d| d.code == codes::SPL_SUBSEARCH_TRUNCATION)
@@ -125,6 +132,31 @@ fn findings_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Optio
         }
     }
     None
+}
+
+/// The positive half of `findings`: a base search that starts with `NOT` is told so, and
+/// one that nothing narrows (no `index`, `sourcetype`, `source`, `host`, `TERM()` or
+/// macro) and starts with a leading wildcard (`*foo`) is told it scans.
+fn said_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+    let base = text.split('|').next()?.trim();
+    let first = base.split_whitespace().next()?;
+    let has = |code: &str| diagnostics.iter().any(|d| d.code == code);
+    if first == "NOT" && base.len() > 4 && !has(codes::SPL_LEADING_NOT) {
+        return Some("a base search that starts with NOT is not told so".to_owned());
+    }
+    let lower = base.to_ascii_lowercase();
+    let narrowed = ["index", "sourcetype", "source", "host", "term("]
+        .iter()
+        .any(|w| lower.contains(w))
+        || base.contains(['`', '"', '[', '(']);
+    let leading = first.len() > 1
+        && first.starts_with('*')
+        && first
+            .get(1..)
+            .is_some_and(|w| w.chars().all(|c| c.is_ascii_alphanumeric()));
+    (!narrowed && leading && !has(codes::SPL_WILDCARD)).then(|| {
+        format!("the leading wildcard `{first}` of a search nothing narrows is not told it scans")
+    })
 }
 
 /// `hover`: an answer, at the start of each of the first tokens, names something in bold.
@@ -252,6 +284,39 @@ fn mvexpand_fault(text: &str) -> Option<String> {
         .then(|| format!("`mvexpand({field})` says {again:?}, `mvexpand {field}` {plain:?}"))
 }
 
+/// The captures of the tokens of `text` from byte `from` on, each with its start less
+/// `from`.
+fn captures_after(text: &str, from: usize) -> Vec<(usize, String)> {
+    opentide_spl::analyze(text)
+        .tokens
+        .into_iter()
+        .filter(|t| t.span.start >= from)
+        .map(|t| (t.span.start - from, t.capture))
+        .collect()
+}
+
+/// `unknown`: the last stage `| cmd args` of a command opentide does not know, its
+/// arguments with a call (`now()`), highlights its arguments as `| search args` does.
+fn unknown_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+    let (head, stage) = text.rsplit_once(" | ")?;
+    let (command, args) = stage.split_once(' ')?;
+    let unknown = diagnostics
+        .iter()
+        .any(|d| d.code == codes::SPL_UNKNOWN_COMMAND && covered(text, d).starts_with(command));
+    if !unknown || !args.contains("()") || args.contains(['"', '\'', '`', '[', '|']) {
+        return None;
+    }
+    let searched = format!("{head} | search {args}");
+    let at = text.len() - args.len();
+    let (read, alone) = (
+        captures_after(text, at),
+        captures_after(&searched, searched.len() - args.len()),
+    );
+    (read != alone).then(|| {
+        format!("`{command}`'s arguments highlight {read:?}, and after `search` {alone:?}")
+    })
+}
+
 /// The sourcetypes a plain base search reads, by `sourcetype=X` and `sourcetype IN (X,
 /// ...)`, not negated: `None` for a text of another shape.
 fn sourcetypes(text: &str) -> Option<Vec<&str>> {
@@ -340,7 +405,7 @@ mod tests {
     }
 
     /// The texts of the seeds this module adds to `seeds/spl`.
-    pub(super) const SEEDS: [&str; 12] = [
+    pub(super) const SEEDS: [&str; 13] = [
         "index=a | stats count | ",
         "index=a | join x [search b]",
         "NOT a=1",
@@ -353,6 +418,7 @@ mod tests {
         "==1",
         "index=a | mvexpand b",
         "sourcetype=fuzz_declared sourcetype=b sourcetype IN (c, fuzz_declared) | head 1",
+        "index=a | foo now()",
     ];
 
     #[test]
@@ -395,6 +461,14 @@ mod tests {
             stages("a | b [c | d] | e"),
             Some(vec!["a", "b [c | d]", "e"])
         );
+        // The positive half: NOT and a leading wildcard are said.
+        assert!(said_fault("NOT a=1", &[]).is_some());
+        assert!(said_fault("*foo | head 1", &[]).is_some());
+        assert_eq!(said_fault("index=a *foo", &[]), None, "narrowed");
+        assert_eq!(said_fault("a=1 NOT b=2", &[]), None);
+        assert_eq!(said_fault("NOT a=1", &analysis("NOT a=1").0), None);
+        let wild = "*foo | head 1";
+        assert_eq!(said_fault(wild, &analysis(wild).0), None);
     }
 
     #[test]
@@ -424,6 +498,18 @@ mod tests {
         assert!(search_fault("==1", &[error.clone()]).is_some());
         assert_eq!(search_fault("a==1", &[error]), None);
         assert_eq!(mvexpand_fault(SEEDS[10]), None);
+    }
+
+    #[test]
+    fn an_unknown_command_reads_search_words() {
+        let text = "index=a | foo now()";
+        let (diagnostics, _) = analysis(text);
+        assert_eq!(unknown_fault(text, &diagnostics), None);
+        assert_eq!(
+            unknown_fault("index=a | stats now()", &[]),
+            None,
+            "a known command"
+        );
     }
 
     #[test]
