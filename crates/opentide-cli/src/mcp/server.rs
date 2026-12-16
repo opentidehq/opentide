@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 use super::{resources, tools};
 use crate::app::Interrupt;
 use crate::env::Env;
+use crate::redact::{Redactor, workspace_redactor};
 
 /// What the server says of itself: `data/mcp/manifest.json`, edited by hand.
 const MANIFEST: &str = include_str!("../../data/mcp/manifest.json");
@@ -167,6 +168,86 @@ impl State {
             }),
             interrupt,
         }
+    }
+
+    /// The folders the server reads its workspace from, as a run lists them
+    /// (`Run::workspaces`): `--repo`, the variables that name one, the
+    /// working directory; a relative one against that directory.
+    fn workspaces(&self) -> Vec<PathBuf> {
+        let cwd = self.cwd.clone().or_else(|| std::env::current_dir().ok());
+        let resolve = |path: &str| match &cwd {
+            Some(cwd) => cwd.join(path),
+            None => PathBuf::from(path),
+        };
+        let mut out: Vec<PathBuf> = self.repo.as_deref().map(resolve).into_iter().collect();
+        for name in ["OPENTIDE_TIDE_WORKSPACE", "OPENTIDE_REPO_ROOT"] {
+            if let Some(value) = self.env.get(name).filter(|value| !value.is_empty()) {
+                out.push(resolve(value));
+            }
+        }
+        out.extend(cwd);
+        out
+    }
+
+    /// What no answer may hold: the secrets of the server's variables and of
+    /// its workspaces' configuration, read again for each answer (the server
+    /// is long-lived, and a platform file can gain a credential meanwhile).
+    fn redactor(&self) -> Redactor {
+        workspace_redactor(&self.workspaces(), &self.env)
+    }
+
+    /// The `tools/call` result of `name`, its secrets masked.
+    fn call(
+        &self,
+        name: &str,
+        arguments: &serde_json::Map<String, Value>,
+        interrupt: Option<&Interrupt>,
+    ) -> Value {
+        let result = tools::call(name, arguments, &self.context(interrupt));
+        masked(result, &self.redactor())
+    }
+
+    /// The `resources/read` answer for `uri`, its secrets masked.
+    fn read(&self, uri: &str, interrupt: Option<&Interrupt>) -> Answer {
+        let redactor = self.redactor();
+        match resources::read(uri, &self.context(interrupt)) {
+            Answer::Result(result) => Answer::Result(masked(result, &redactor)),
+            Answer::Error(error) => Answer::Error(masked(error, &redactor)),
+        }
+    }
+}
+
+/// *value* with each secret of *redactor* masked in every string and key.
+///
+/// An answer repeats what the client sent (an unknown UUID, a URI, its
+/// percent escapes decoded) beside what the workspace holds; when that holds
+/// the value of a credential the server was given, the answer must not print
+/// it back, as the command line's usage errors do not (#2996, #3707). Only
+/// the secrets themselves are masked: a rule or a query that merely looks
+/// like a credential is the catalogue's text, which the client asked for.
+/// A string is masked before it is written as JSON, so an escaped secret is
+/// still found. The text of a `content` part is a JSON document already: a
+/// secret with a `"` or a `\` is escaped in it as `{:?}` escapes it, and the
+/// redactor masks that form too.
+fn masked(value: Value, redactor: &Redactor) -> Value {
+    if redactor.secrets.is_empty() {
+        return value;
+    }
+    match value {
+        Value::String(text) => Value::String(redactor.mask_secrets(&text)),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| masked(item, redactor))
+                .collect(),
+        ),
+        Value::Object(members) => Value::Object(
+            members
+                .into_iter()
+                .map(|(key, item)| (redactor.mask_secrets(&key), masked(item, redactor)))
+                .collect(),
+        ),
+        other => other,
     }
 }
 
@@ -356,12 +437,12 @@ impl Server {
 
     /// The answer to `tools/call`.
     pub fn call(&self, name: &str, arguments: &serde_json::Map<String, Value>) -> Answer {
-        Answer::Result(tools::call(name, arguments, &self.state.context(None)))
+        Answer::Result(self.state.call(name, arguments, None))
     }
 
     /// The answer to `resources/read`.
     pub fn read(&self, uri: &str) -> Answer {
-        resources::read(uri, &self.state.context(None))
+        self.state.read(uri, None)
     }
 }
 
@@ -416,7 +497,7 @@ impl ServerHandler for Server {
         let arguments = request.arguments.unwrap_or_default();
         let result = self
             .apart(&context.ct, move |state, interrupt| {
-                tools::call(&request.name, &arguments, &state.context(Some(interrupt)))
+                state.call(&request.name, &arguments, Some(interrupt))
             })
             .await?;
         from_value::<CallToolResult>(complete(result))
@@ -447,7 +528,7 @@ impl ServerHandler for Server {
     ) -> Result<ReadResourceResponse, ErrorData> {
         let answer = self
             .apart(&context.ct, move |state, interrupt| {
-                resources::read(&request.uri, &state.context(Some(interrupt)))
+                state.read(&request.uri, Some(interrupt))
             })
             .await?;
         match answer {
@@ -855,5 +936,76 @@ mod tests {
         let Answer::Result(_) = server.read("opentide://vocabularies") else {
             panic!("a bundled resource needs no workspace");
         };
+    }
+
+    /// #3707: each string and key is masked where it holds a secret, an
+    /// escaped one too; numbers, booleans, null and the rest of each string
+    /// are kept.
+    #[test]
+    fn an_answer_is_masked_in_every_string_and_key_and_nothing_else() {
+        let redactor = Redactor::new(
+            ["S3cret-v4lue".to_owned(), "qu\"ote-token".to_owned()],
+            Vec::<String>::new(),
+        );
+        let answer = json!({
+            "text": "Objective S3cret-v4lue not found",
+            "content": [{"type": "text", "text": "{\"error\": \"qu\\\"ote-token\"}"}],
+            "S3cret-v4lue": [1, true, null, "aS3cret-v4lueS3cret-v4lueb"],
+            "kept": "S3cret-v4lu",
+        });
+        assert_eq!(
+            masked(answer, &redactor),
+            json!({
+                "text": "Objective *** not found",
+                "content": [{"type": "text", "text": "{\"error\": \"***\"}"}],
+                "***": [1, true, null, "a******b"],
+                "kept": "S3cret-v4lu",
+            })
+        );
+        // No secret: the answer as it was, `***` and all.
+        let plain = json!({"a": ["S3cret-v4lue", "***", 2]});
+        assert_eq!(masked(plain.clone(), &Redactor::default()), plain);
+    }
+
+    /// The server reads its secrets from the folders a run would (`--repo`,
+    /// both variables, the working directory), each relative one against
+    /// the working directory; an empty variable names none.
+    #[test]
+    fn the_secrets_are_read_from_the_folders_a_run_reads() {
+        let state = |env: Env, cwd: Option<&str>, repo: Option<&str>| State {
+            env,
+            cwd: cwd.map(PathBuf::from),
+            repo: repo.map(str::to_owned),
+            version: "1".to_owned(),
+            workspace_problem: None,
+        };
+        let both = state(
+            Env::from_pairs([
+                ("OPENTIDE_REPO_ROOT", "/root"),
+                ("OPENTIDE_TIDE_WORKSPACE", "tide"),
+            ]),
+            Some("/cwd"),
+            Some("repo"),
+        );
+        assert_eq!(
+            both.workspaces(),
+            ["/cwd/repo", "/cwd/tide", "/root", "/cwd"].map(PathBuf::from)
+        );
+        let empty = state(
+            Env::from_pairs([
+                ("OPENTIDE_REPO_ROOT", ""),
+                ("OPENTIDE_TIDE_WORKSPACE", "/tide"),
+            ]),
+            Some("/cwd"),
+            Some("/repo"),
+        );
+        assert_eq!(
+            empty.workspaces(),
+            ["/repo", "/tide", "/cwd"].map(PathBuf::from)
+        );
+        // No working directory given: the process's.
+        let here = std::env::current_dir().unwrap();
+        let none = state(Env::from_pairs::<&str, &str>([]), None, Some("repo"));
+        assert_eq!(none.workspaces(), [here.join("repo"), here]);
     }
 }
