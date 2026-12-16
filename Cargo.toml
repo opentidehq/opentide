@@ -248,7 +248,7 @@ similar = "3.2"
 # and the tests' scratch workspaces.
 tempfile = "3"
 # Directory walks with sorted siblings and loop-safe link following.
-walkdir = "2.5"
+walkdir = "3.1"
 # Shell words: commands and arguments split and quoted as a POSIX shell does.
 shlex = "2.0"
 # Log events (the connectors' requests, the CLI's log layer) and their
