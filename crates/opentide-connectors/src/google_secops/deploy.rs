@@ -777,7 +777,7 @@ async fn confirm_gone(
 /// gone from the instance already: its id forgotten with [`RULE_MISSING`],
 /// which a DELETION raises only on Google's "no such rule" (`404` with
 /// `NOT_FOUND` in Google's error envelope) that the instance's rule list
-/// confirms ([`confirm_gone`]). Nothing was deleted (#3849). A DISABLEMENT
+/// confirms ([`Client::rule_listed`]). Nothing was deleted (#3849). A DISABLEMENT
 /// forgets a lost rule the same way, and is not a deletion.
 pub fn deletion_found_gone(outcome: &RuleOutcome) -> bool {
     outcome.state == IdChange::Forget

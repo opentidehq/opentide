@@ -1360,9 +1360,9 @@ pub struct RuleOutcome {
     /// policy 7 ('Name')`): with a failure, a partial deploy
     /// ([`DEPLOY_PARTIAL`]).
     pub landed: Vec<String>,
-    /// A delete found the rule gone from Sysdig already, confirmed by the
-    /// tenant's own rule lookup, and wrote nothing ([`confirmed_gone`],
-    /// #3849): its deploy is [`RULE_GONE`](crate::connector::RULE_GONE).
+    /// A delete found the rule gone from Sysdig already (its read answered
+    /// `404` and the rule-name lookup lists no rule of its id) and wrote
+    /// nothing (#3849): its deploy is [`RULE_GONE`](crate::connector::RULE_GONE).
     pub gone: bool,
 }
 
