@@ -12,10 +12,12 @@
 //! Only the generators whose clean draws all parse are held: Kibana KQL's (none
 //! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
 //! syntax error), Datadog's (none of 4,000 fixed-seed clean draws, nor of the
-//! nightly's corpus, has one), and Lucene's in each dialect (none of 11,236
+//! nightly's corpus, has one), Lucene's in each dialect (none of 11,236
 //! clean draws of 12,000 a dialect, once a range bound no longer wrote an
-//! escaped space, which Lucene's `RANGE_GOOP` ends at). KQL's, SPL's and EQL's
-//! write some that do not parse without a flaw, and ES|QL's a few (3 in
+//! escaped space, which Lucene's `RANGE_GOOP` ends at) and EQL's (none of
+//! 54,387, once a sequence written `with maxspan` before `by`, the builder's
+//! mistake the generator makes on purpose, counts as drawn wrong). KQL's and
+//! SPL's write some that do not parse without a flaw, and ES|QL's a few (3 in
 //! 18,084), so a check there would fail on the generator. YARA's are held to
 //! more (below).
 //!
@@ -38,7 +40,7 @@ use opentide_core::{Severity, codes};
 
 use super::Setting;
 use crate::generate::query::combine::Flaw;
-use crate::generate::query::{datadog, kuery, lucene, yara};
+use crate::generate::query::{datadog, eql, kuery, lucene, yara};
 use crate::known;
 use crate::oracles;
 
@@ -49,6 +51,7 @@ pub fn exercise(language: LanguageId, setting: &Setting, bytes: &[u8], query: &s
     let (again, slipped) = match language {
         LanguageId::Kuery => kuery::drawn(u),
         LanguageId::Datadog => datadog::drawn(u),
+        LanguageId::Eql => eql::drawn(u),
         LanguageId::Lucene => lucene_drawn(bytes, query),
         LanguageId::Yara => {
             let drawn = yara::drawn_for(u, setting.platform);
@@ -226,6 +229,15 @@ mod tests {
         let slipped = bytes(true);
         let (query, _) = kuery::drawn(&mut Unstructured::new(&slipped));
         assert_eq!(failure(LanguageId::Kuery, &slipped, &query), None);
+        // EQL's clean draws are held too.
+        let clean = (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| !eql::drawn(&mut Unstructured::new(bytes)).1)
+            .expect("bytes");
+        let (query, _) = eql::drawn(&mut Unstructured::new(&clean));
+        assert_eq!(failure(LanguageId::Eql, &clean, &query), None);
+        let message = failure(LanguageId::Eql, &clean, "process where (").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
         // A language with no promise held passes anything.
         assert_eq!(failure(LanguageId::Kql, &clean, "T | where ("), None);
     }

@@ -63,21 +63,33 @@ const UNITS: &[&str] = &["ms", "s", "m", "h", "d"];
 
 /// A query drawn from `u`.
 pub fn query(u: &mut Unstructured<'_>) -> String {
+    drawn(u).0
+}
+
+/// A query drawn from `u`, and whether it was drawn something wrong: a flaw, or the
+/// builder's mistake of `with maxspan` before `by`. One drawn neither is a query
+/// Elasticsearch's grammar accepts, and the `eql` target holds it to that.
+pub fn drawn(u: &mut Unstructured<'_>) -> (String, bool) {
     let mut draw = Draw::new(u);
     let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
-    Eql {
+    let flawed = flaws.pending();
+    let mut eql = Eql {
         d: draw,
         depth: Depth::new(2),
         flaws,
+        mistaken: false,
         cat: catalog::eql(),
-    }
-    .query()
+    };
+    let text = eql.query();
+    (text, flawed || eql.mistaken)
 }
 
 struct Eql<'u, 'a> {
     d: Draw<'u, 'a>,
     depth: Depth,
     flaws: Flaws,
+    /// Whether a sequence's head was written in reverse (`with maxspan` before `by`).
+    mistaken: bool,
     cat: &'static catalog::Eql,
 }
 
@@ -419,6 +431,8 @@ impl Eql<'_, '_> {
         }
         if self.d.chance(1, 25) {
             head.reverse();
+            // Of one part, still in order: counted all the same.
+            self.mistaken = true;
         }
         let mut out = "sequence".to_owned();
         for part in head {
@@ -490,6 +504,32 @@ mod tests {
     use arbitrary::Unstructured;
 
     use crate::generate::query::tests::buffers;
+
+    /// A draw says whether it was drawn wrong: a flaw (about one in eight) or `with
+    /// maxspan` before `by`; every draw that does not parse is one, and the clean ones
+    /// parse (`targets::lang::clean`).
+    #[test]
+    fn a_draw_says_whether_it_was_drawn_wrong() {
+        let (mut wrong, mut broken, mut reversed) = (0usize, 0usize, 0usize);
+        for bytes in buffers(3_000, 0x3604_0000_0002) {
+            let (text, flawed) = super::drawn(&mut Unstructured::new(&bytes));
+            assert_eq!(text, super::query(&mut Unstructured::new(&bytes)));
+            let parses = !opentide_eql::analyze(&text)
+                .diagnostics
+                .iter()
+                .any(|d| d.code.ends_with("_parse_error"));
+            assert!(flawed || parses, "a clean draw that does not parse: {text}");
+            wrong += usize::from(flawed);
+            broken += usize::from(!parses);
+            reversed +=
+                usize::from(text.starts_with("sequence with maxspan=") && text.contains(" by "));
+        }
+        assert!((250..=600).contains(&wrong), "{wrong} of 3,000 drawn wrong");
+        assert!(
+            broken > 0 && reversed > 0,
+            "{broken} broken, {reversed} reversed"
+        );
+    }
 
     /// Every alternative of every `choose!` of this file is written
     /// (`generate::choose`).
