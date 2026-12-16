@@ -2056,6 +2056,12 @@ mod tests {
             [codes::FALCO_TRANSFORMER]
         );
         assert!(codes("len(proc.name) > 3", "syscall").is_empty());
+        // The multivalue transformers on what each takes.
+        assert!(codes("getopt((proc.name, proc.pname), \"nt:\")[t] = x", "syscall").is_empty());
+        assert_eq!(
+            codes("getopt(proc.args)[t] = x", "syscall"),
+            [codes::FALCO_TRANSFORMER]
+        );
         assert_eq!(
             codes("proc.name pmatch val(proc.pname)", "syscall"),
             [codes::FALCO_RHS_FIELD]

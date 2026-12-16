@@ -15,6 +15,7 @@ use super::Setting;
 mod datadog;
 mod exabeam;
 mod lucene;
+mod yaral;
 
 /// The checks of `language`'s module on the analysis of `text` in the default
 /// setting (`response`), and on what the drawn `setting` answers.
@@ -23,6 +24,7 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Datadog => datadog::exercise(text, &response.diagnostics, setting),
         LanguageId::Lucene => lucene::exercise(text, &response.tokens),
         LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
+        LanguageId::Yaral => yaral::exercise(text, &response.diagnostics),
         _ => {}
     }
 }
