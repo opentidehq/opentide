@@ -7,12 +7,14 @@
 //!   ends or by walking its tokens (`inspect::ranges_disagree`): what the crate's
 //!   corpus tests hold of the corpus, held of every input.
 //! - `typo`: in `T | where X <comparison> ...`, a name one edit from a column of
-//!   `T` (as the catalogue has them, every one) and not one itself is an unknown
-//!   column; and when hover says `X` is a column (of a table or an ASIM schema),
-//!   `X` less a letter is.
+//!   `T` (an Azure Monitor table or an ASIM parser, as the catalogue has them,
+//!   every one) and not one itself is an unknown column; and when `X` is such a
+//!   column, `X` less a letter is.
 //! - `datatable`: after `datatable(a: t, ...)[...]`, a name it does not declare
-//!   is an unknown column.
+//!   is an unknown column, and one it declares is not.
 //! - `distinct`: after `distinct A`, another plain name is an unknown column.
+//! - `summarized`: after `summarize X = ... by K`, a name neither `X` nor `K` is
+//!   an unknown column.
 //! - `made`: a `where` that reads a column the operator right before it makes
 //!   (`extend`, `project`, `summarize`, `distinct` `X = ...`, and `summarize ...
 //!   by tostring(X)`) is not told to come first: it cannot (#109).
@@ -48,6 +50,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         ("kql_typo", held(typo_fault)),
         ("kql_datatable", held(datatable_fault)),
         ("kql_distinct", held(distinct_fault)),
+        ("kql_summarized", held(summarized_fault)),
         ("kql_made", held(made_fault)),
         ("kql_narrowed", held(narrowed_fault)),
         ("kql_arg_max", held(arg_max_fault)),
@@ -135,16 +138,17 @@ fn table_columns(table: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Whether hover at byte `at` of `text` says a column is there (of a table or an ASIM
-/// schema).
-fn is_column_at(text: &str, at: usize) -> bool {
-    opentide_kql::hover(text, at, opentide_kql::Dialect::Sentinel)
-        .is_some_and(|h| h.lines().next().is_some_and(|l| l.contains("** column")))
+/// The columns of the ASIM schema the parser `parser` returns, from the catalogue.
+fn asim_columns(parser: &str) -> BTreeSet<String> {
+    opentide_kql::catalog::asim()
+        .schema_of(parser)
+        .map(|(_, schema)| schema.columns.iter().map(|c| c.name.clone()).collect())
+        .unwrap_or_default()
 }
 
-/// `typo`: in `T | where X ...`, `X` one edit from a column `T`'s hover lists and not one
-/// is an unknown column; and when hover says `X` is a column, `X` less its last letter
-/// but one (not a column) is.
+/// `typo`: in `T | where X ...`, `X` one edit from a column of `T` (an Azure Monitor table
+/// or an ASIM parser, as the catalogue has them) and not one is an unknown column; and when
+/// `X` is such a column, `X` less its last letter but one (not a column) is.
 fn typo_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let parts = stages(text)?;
     let [table, filter] = parts.as_slice() else {
@@ -154,7 +158,8 @@ fn typo_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     if !is_name(table) {
         return None;
     }
-    let columns = table_columns(table);
+    let mut columns = table_columns(table);
+    columns.extend(asim_columns(table));
     let near = opentide_core::suggest::closest_within(name, columns.iter().map(String::as_str), 1)
         .filter(|_| !columns.contains(name));
     if let Some(near) = near {
@@ -166,20 +171,19 @@ fn typo_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
             format!("`{name}` is one edit from `{table}`'s `{near}`, and no unknown column")
         });
     }
-    let at = text.find(&format!(" {name} "))? + 1;
-    // A column of this table, or of the ASIM schema it is: not one the open schema of
-    // an unknown table lends its name.
-    let of_it = opentide_kql::hover(text, at, opentide_kql::Dialect::Sentinel)
-        .is_some_and(|h| h.contains(&format!("`{table}`")) || h.contains("of the ASIM"));
-    if name.len() < 4 || !is_column_at(text, at) || !of_it {
+    if name.len() < 4 || !columns.contains(name) {
         return None;
     }
     let cut = name.len() - 2;
     let typo = format!("{}{}", name.get(..cut)?, name.get(cut + 1..)?);
-    let derived = text.replacen(&format!(" {name} "), &format!(" {typo} "), 1);
-    if is_column_at(&derived, at) {
+    let folded = opentide_core::suggest::fold(&typo);
+    if columns
+        .iter()
+        .any(|c| opentide_core::suggest::fold(c) == folded)
+    {
         return None;
     }
+    let derived = text.replacen(&format!(" {name} "), &format!(" {typo} "), 1);
     let found = opentide_kql::analyze(&derived, opentide_kql::Dialect::Sentinel).diagnostics;
     (!syntax_error(&found) && !unknown(&found, &typo))
         .then(|| format!("`{typo}`, one edit from the column `{name}`, is no unknown column"))
@@ -201,11 +205,39 @@ fn datatable_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
         return None;
     }
     let name = where_name(filter.trim())?;
-    (!declared.contains(&name) && !unknown(diagnostics, name))
-        .then(|| format!("`{name}` is no column of the datatable, and is not said to be"))
+    match (declared.contains(&name), unknown(diagnostics, name)) {
+        (false, false) => Some(format!(
+            "`{name}` is no column of the datatable, and is not said to be"
+        )),
+        (true, true) => Some(format!(
+            "`{name}`, a column the datatable declares, is said to be none"
+        )),
+        _ => None,
+    }
 }
 
-/// `distinct`: `T | distinct A | where B ...`, `B` another plain name.
+/// `summarized`: `T | summarize X = ..., ... by K, ... | where B ...`, `T` a table the
+/// catalogue has, `B` none of the
+/// names, is an unknown column: summarize keeps only what it names.
+fn summarized_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+    let parts = stages(text)?;
+    let [table, middle, filter] = parts.as_slice() else {
+        return None;
+    };
+    let (aggregates, by) = middle.strip_prefix("summarize ")?.split_once(" by ")?;
+    let made = assigned(aggregates);
+    let keys = top_items(by);
+    let plain = made.len() == top_items(aggregates).len() && keys.iter().all(|k| is_name(k.trim()));
+    let name = where_name(filter)?;
+    let named = made.contains(&name) || keys.iter().any(|k| k.trim() == name);
+    // Of a table the catalogue has: after one it does not, the engine says no more.
+    let documented = is_name(table) && !table_columns(table).is_empty();
+    (documented && plain && !named && !unknown(diagnostics, name))
+        .then(|| format!("`{name}` after `{middle}` is not said to be no column"))
+}
+
+/// `distinct`: `T | distinct A | where B ...`, `T` a table the catalogue has, `B` another
+/// plain name.
 fn distinct_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let parts = stages(text)?;
     let [table, middle, filter] = parts.as_slice() else {
@@ -213,7 +245,9 @@ fn distinct_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     };
     let (op, kept) = operator(middle);
     let name = where_name(filter)?;
+    // Of a table the catalogue has: after one it does not, the engine says no more.
     (is_name(table)
+        && !table_columns(table).is_empty()
         && op == "distinct"
         && is_name(kept)
         && kept != name
@@ -398,7 +432,7 @@ mod tests {
     }
 
     /// The texts of the seeds this module adds to `seeds/kql`.
-    pub(super) const SEEDS: [&str; 13] = [
+    pub(super) const SEEDS: [&str; 15] = [
         "SecurityEvent | where Acount == 1",
         "_Im_NetworkSession | where SrcIpAddr == 1",
         "datatable(a:string)[\"x\"] | where b == \"y\"",
@@ -412,6 +446,8 @@ mod tests {
         "SecurityEvent | summarize arg_max(TimeGenerated, *) by Account | where Account1 == 1",
         "SecurityEvent | where Account : \"x\" matches regex \"y\"",
         "SecurityEvent | project Account",
+        "datatable(a:string)[\"x\"] | where a == \"y\"",
+        "SecurityEvent | summarize c = count() by Account | where b > 1",
     ];
 
     #[test]
@@ -433,6 +469,8 @@ mod tests {
             "datatable(a:string)[\"x\"] | where true",
             "SecurityEvent | distinct Account | where true",
             "Foo_CL | distinct a | where false",
+            "Foo_CL | distinct a | where b > 1",
+            "Foo_CL | summarize c = count() by a | where b > 1",
             "SecurityEvent | where Account : \"x\\\" has y\"",
         ] {
             let found = opentide_kql::analyze(text, opentide_kql::Dialect::Sentinel);
@@ -511,7 +549,8 @@ mod tests {
         );
         // A real column: its typo, derived, is an unknown column.
         let text = SEEDS[1];
-        assert!(is_column_at(text, 27), "SrcIpAddr is an ASIM field");
+        assert!(asim_columns("_Im_NetworkSession").contains("SrcIpAddr"));
+        assert!(asim_columns("SecurityEvent").is_empty());
         assert_eq!(typo_fault(text, &analysis(text)), None);
         assert_eq!(
             typo_fault("Foo_CL | where Account == 1", &none),
@@ -525,9 +564,35 @@ mod tests {
             datatable_fault("datatable(a:string)[\"x\"] | where a == 1", &none),
             None
         );
+        let text = SEEDS[13];
+        assert_eq!(datatable_fault(text, &analysis(text)), None);
+        let said = [finding(codes::KQL_UNKNOWN_COLUMN, "'a' is not a column")];
+        assert!(
+            datatable_fault(text, &said).is_some(),
+            "a declared column told none"
+        );
+        let text = SEEDS[14];
+        assert_eq!(summarized_fault(text, &analysis(text)), None);
+        assert!(summarized_fault(text, &none).is_some());
+        for named in [
+            "SecurityEvent | summarize c = count() by Account | where c > 1",
+            "SecurityEvent | summarize c = count() by Account | where Account > 1",
+            "SecurityEvent | summarize count() by Account | where b > 1",
+            "SecurityEvent | summarize c = count() by tostring(Account) | where b > 1",
+            "SecurityEvent | summarize c = count() | where b > 1",
+            "Foo_CL | summarize c = count() by a | where b > 1",
+        ] {
+            assert_eq!(summarized_fault(named, &none), None, "{named}");
+        }
         let text = SEEDS[3];
         assert_eq!(distinct_fault(text, &analysis(text)), None);
         assert!(distinct_fault(text, &none).is_some());
+        let unknown_table = "Foo_CL | distinct a | where b > 1";
+        assert_eq!(
+            distinct_fault(unknown_table, &none),
+            None,
+            "a table not in the catalogue"
+        );
         let told = [finding(
             codes::KQL_WHERE_NOT_FIRST,
             "`where` is not the first operator",
