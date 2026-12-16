@@ -3,25 +3,30 @@
 //! an engine that answers nothing or answers wrong:
 //!
 //! - `hover`: an answer names, in bold, a word the query has (a command of two
-//!   words by its first); one about a function is given only at a name a `(`
-//!   follows.
+//!   words by its first; a function by its name or the alias written, `to_dbl`
+//!   for `TO_DOUBLE`); one about a function is given only at a name a `(`
+//!   follows, comments between allowed.
 //! - `completion`: after a query that parses (and has no block comment, which
 //!   may still be open) and a new `|`, the commands are offered.
 //! - `suggestion`: no finding suggests an empty text; an unknown command or
 //!   function within one edit of one the completions offer (not the same name in
 //!   another case: a command the stack lacks) is given a suggestion.
-//! - `like`: a pattern finding is about a string after `LIKE` or `RLIKE`, not the
-//!   operand before; and `x LIKE "<a \ not before *, ? or \>"` is one
-//!   (Elasticsearch fails to compile such a pattern on every release).
+//! - `like`: in a text with no comment and no `?` parameter, a pattern finding is
+//!   about a string after `LIKE` or `RLIKE`, not the operand before; and in one
+//!   that also parses and names no unknown command, `x LIKE "<a \ not before *, ?
+//!   or \>"` is one (Elasticsearch fails to compile such a pattern on every
+//!   release).
 //! - `metadata`: `FROM index | WHERE ...`, which aggregates nothing, is told it
 //!   lacks `METADATA _id` (the Elastic Security advisory).
-//! - `ecs`: `ecs_diagnostics`: `FROM i | WHERE f LIKE "p"` (or `RLIKE`), `f` a
-//!   field ECS maps as no string, is a mismatch.
+//! - `ecs`: `ecs_diagnostics`: `FROM i | WHERE f LIKE "p"` (or `RLIKE`) that
+//!   parses, `f` a field ECS maps as no string, is a mismatch.
 //! - `columns`: `output_columns` of a query that ends in `KEEP` of plain names is
-//!   those names; of `ROW` names `| ENRICH p ON a WITH` names, the row's and the
-//!   enrich's.
-//! - `depth`: a run of more than 300 `(` nests the expression that deep, and is
-//!   said to.
+//!   those names, as written (ES|QL's names are case-sensitive); of `ROW` names
+//!   `| ENRICH p ON a WITH` names, each name defined in turn: a name defined again
+//!   leaves its place and goes last, as Elasticsearch merges output attributes.
+//! - `depth`: in a text that parses and names no unknown command, a run of more
+//!   than 300 `(` nests the expression that deep, and is said to (the parser's
+//!   limit, 1,100, is a syntax error).
 
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, codes};
@@ -43,17 +48,19 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
                 .flatten(),
         ),
         ("esql_suggestion", suggestion_fault(diagnostics)),
-        ("esql_like", like_fault(text, diagnostics)),
+        ("esql_like", like_fault(text, diagnostics, parses)),
         ("esql_metadata", metadata_fault(text, diagnostics)),
         (
             "esql_ecs",
-            ecs_fault(text, &opentide_esql::ecs_diagnostics(text)),
+            parses
+                .then(|| ecs_fault(text, &opentide_esql::ecs_diagnostics(text)))
+                .flatten(),
         ),
         (
             "esql_columns",
             columns_fault(text, opentide_esql::output_columns(text).as_deref()),
         ),
-        ("esql_depth", depth_fault(text, diagnostics)),
+        ("esql_depth", depth_fault(text, diagnostics, parses)),
     ];
     for (code, fault) in faults {
         if let Some(fault) = fault {
@@ -83,27 +90,60 @@ fn hover_answer_fault(text: &str, offset: usize, answer: &str) -> Option<String>
     };
     // A command of two words (`LOOKUP JOIN`) is named by its first.
     let word = name.split_whitespace().next().unwrap_or(name);
-    if !text
-        .to_ascii_lowercase()
-        .contains(&word.to_ascii_lowercase())
+    let rest = text.get(offset..).unwrap_or_default();
+    let end = rest.find(|c: char| !is_name(c)).unwrap_or(rest.len());
+    let at = rest.get(..end).unwrap_or_default();
+    // A function is named by its row: `to_dbl` is `TO_DOUBLE`'s alias.
+    let alias = opentide_esql::Catalog::cached()
+        .function(at)
+        .is_some_and(|f| f.name.eq_ignore_ascii_case(word));
+    if !alias
+        && !text
+            .to_ascii_lowercase()
+            .contains(&word.to_ascii_lowercase())
     {
         return Some(format!(
             "the answer names `{name}`, which the query does not have"
         ));
     }
     if first.ends_with("function)") {
-        let end = text
-            .get(offset..)
-            .and_then(|rest| rest.find(|c: char| !is_name(c)))
-            .map_or(text.len(), |n| offset + n);
-        let next = text.get(end..).unwrap_or_default().trim_start();
-        if !next.starts_with('(') {
+        let next = rest.get(end..).and_then(past_trivia);
+        if next.is_some_and(|next| !next.starts_with('(')) {
             return Some(format!(
                 "a function's answer at byte {offset}, where no `(` follows"
             ));
         }
     }
     None
+}
+
+/// `text` past its leading white space and comments (`// ...` to the line's end, and
+/// `/* ... */`, which nest); `None` when a block comment does not close.
+fn past_trivia(mut text: &str) -> Option<&str> {
+    loop {
+        text = text.trim_start();
+        if let Some(rest) = text.strip_prefix("//") {
+            text = rest
+                .find('\n')
+                .map_or("", |n| rest.get(n..).unwrap_or_default());
+        } else if let Some(mut rest) = text.strip_prefix("/*") {
+            let mut depth = 1usize;
+            while depth > 0 {
+                let open = rest.find("/*");
+                let close = rest.find("*/")?;
+                if open.is_some_and(|o| o < close) {
+                    depth += 1;
+                    rest = rest.get(open? + 2..)?;
+                } else {
+                    depth -= 1;
+                    rest = rest.get(close + 2..)?;
+                }
+            }
+            text = rest;
+        } else {
+            return Some(text);
+        }
+    }
 }
 
 /// `hover`: [`hover_answer_fault`] at the start of each of the first tokens.
@@ -209,9 +249,14 @@ fn bad_like_escape(pattern: &str) -> bool {
     false
 }
 
-/// `like`: each pattern finding follows `LIKE` or `RLIKE`; and the one literal after
-/// `LIKE` in a text with one, whose value escapes something else, is a finding.
-fn like_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+/// `like`: in a text with no comment or `?` parameter to read past, each pattern finding
+/// follows `LIKE` or `RLIKE`; and in one that also parses and names no unknown command
+/// (whose words are no expression), the one literal after `LIKE` in a text with one,
+/// whose value escapes something else, is a finding.
+fn like_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Option<String> {
+    if text.contains("//") || text.contains("/*") || text.contains('?') {
+        return None;
+    }
     let lines = LineIndex::new(text);
     let patterns: Vec<&Diagnostic> = diagnostics
         .iter()
@@ -240,6 +285,12 @@ fn like_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
                     .collect::<String>()
             ));
         }
+    }
+    let unknown = diagnostics
+        .iter()
+        .any(|d| d.code == codes::ESQL_UNKNOWN_COMMAND);
+    if !parses || unknown {
+        return None;
     }
     let lower = text.to_ascii_lowercase();
     if lower.matches(" like ").count() == 1
@@ -317,12 +368,29 @@ fn plain_names(list: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The columns `ROW a = 1, b = 2 | ENRICH p ON a WITH c, d = e` has: the row's, then
-/// each enrich name the row does not have; `None` for a text of another shape.
+/// `text` split at the first `keyword`, matched ignoring case as ES|QL's keywords are,
+/// both sides as written.
+fn split_keyword<'t>(text: &'t str, keyword: &str) -> Option<(&'t str, &'t str)> {
+    // ASCII lower case keeps every byte where it was.
+    let at = text.to_ascii_lowercase().find(keyword)?;
+    Some((text.get(..at)?, text.get(at + keyword.len()..)?))
+}
+
+/// Defines `name` in `columns`: a name defined again leaves its place and goes last.
+fn define(columns: &mut Vec<String>, name: String) {
+    columns.retain(|c| *c != name);
+    columns.push(name);
+}
+
+/// The columns `ROW a = 1, b = 2 | ENRICH p ON a WITH c, d = e` has: each name of the
+/// row, then of the enrich, defined in turn; `None` for a text of another shape.
 fn enriched(text: &str) -> Option<Vec<String>> {
-    let lower = text.trim().to_ascii_lowercase();
-    let rest = lower.strip_prefix("row ")?;
-    let (row, enrich) = rest.split_once(" | enrich ")?;
+    let text = text.trim();
+    let (before, rest) = split_keyword(text, "row ")?;
+    if !before.is_empty() {
+        return None;
+    }
+    let (row, enrich) = split_keyword(rest, " | enrich ")?;
     let mut columns = Vec::new();
     for item in row.split(',') {
         let (name, value) = item.split_once('=')?;
@@ -330,15 +398,15 @@ fn enriched(text: &str) -> Option<Vec<String>> {
         if value.is_empty() || !value.chars().all(|c| c.is_ascii_digit()) {
             return None;
         }
-        columns.extend(plain_names(name)?);
+        for name in plain_names(name)? {
+            define(&mut columns, name);
+        }
     }
-    let (_, with) = enrich.split_once(" with ")?;
+    let (_, with) = split_keyword(enrich, " with ")?;
     for item in with.split(',') {
         let name = item.split_once('=').map_or(item, |(new, _)| new);
         for name in plain_names(name)? {
-            if !columns.contains(&name) {
-                columns.push(name);
-            }
+            define(&mut columns, name);
         }
     }
     Some(columns)
@@ -356,9 +424,9 @@ fn columns_fault(text: &str, output: Option<&[String]>) -> Option<String> {
     if text.contains(['"', '`', '(', '/']) {
         return None;
     }
-    let lower = text.to_ascii_lowercase();
-    let (_, last) = lower.rsplit_once("| keep ")?;
-    let names = plain_names(last)?;
+    // The last `| KEEP`, matched ignoring case; the names as written.
+    let at = text.to_ascii_lowercase().rfind("| keep ")?;
+    let names = plain_names(text.get(at + "| keep ".len()..)?)?;
     let distinct = names
         .iter()
         .enumerate()
@@ -391,10 +459,14 @@ fn paren_run(text: &str) -> usize {
     best
 }
 
-/// `depth`: more than 300 `(` in a run is a depth finding of at least that depth.
-fn depth_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+/// `depth`: in a text that parses and names no unknown command (whose words are no
+/// expression), more than 300 `(` in a run is a depth finding of at least that depth.
+fn depth_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Option<String> {
     let run = paren_run(text);
-    if run <= 300 {
+    let unknown = diagnostics
+        .iter()
+        .any(|d| d.code == codes::ESQL_UNKNOWN_COMMAND);
+    if run <= 300 || !parses || unknown {
         return None;
     }
     let said = diagnostics
@@ -485,6 +557,60 @@ mod tests {
         assert_eq!(hover_answer_fault("| lookup x", 2, lookup), None);
         let (_, tokens) = analysis(text);
         assert_eq!(hover_fault(text, &tokens), None);
+        // A function by an alias: its row's name.
+        let alias = "ROW a = to_dbl(1)";
+        let double = "**TO_DOUBLE** (scalar function)";
+        assert_eq!(hover_answer_fault(alias, 8, double), None);
+        assert!(
+            hover_answer_fault(alias, 4, double).is_some(),
+            "not at the alias"
+        );
+        assert_eq!(hover_fault(alias, &analysis(alias).1), None);
+        // A comment between the name and its `(`.
+        let commented = "ROW a = abs /* c /* d */ */ (1) // e";
+        let abs = "**ABS** (scalar function)";
+        assert_eq!(hover_answer_fault(commented, 8, abs), None);
+        assert_eq!(hover_fault(commented, &analysis(commented).1), None);
+        let line = "ROW a = abs // c\n(1)";
+        assert_eq!(hover_answer_fault(line, 8, abs), None);
+        let after = "ROW a = abs /* c */ + 1";
+        assert!(
+            hover_answer_fault(after, 8, abs).is_some(),
+            "no `(` past the comment"
+        );
+        assert_eq!(past_trivia(" /* a */ x"), Some("x"));
+        assert_eq!(past_trivia("/* a /* b */ c */x"), Some("x"));
+        assert_eq!(past_trivia("// a\n x"), Some("x"));
+        assert_eq!(past_trivia("// a"), Some(""));
+        assert_eq!(past_trivia("/* a /* b */"), None, "open");
+    }
+
+    /// The texts the review found failing a correct engine: each passes every check.
+    #[test]
+    fn valid_texts_fail_no_check() {
+        let mut texts: Vec<String> = [
+            "FROM a | KEEP X, Y",
+            "ROW A = 1 | ENRICH p ON A WITH B",
+            "ROW a = 1, b = 2 | ENRICH p ON a WITH a",
+            "ROW a = 1, a = 2 | ENRICH p ON a WITH b",
+            "ROW a = to_dbl(1)",
+            "ROW a = abs /* c */ (1)",
+            "ROW a = 1 // x like \"b\\\\q\"",
+            "FROM a | no_such_x like \"b\\\\q\"",
+            "ROW a = \"x\" | WHERE a LIKE /* c */ \"b\\\\q\"",
+            "ROW a = \"x\" | WHERE a LIKE (?p, \"b\\\\q\")",
+            "FROM logs-* | WHERE source.ip LIKE \"a\"b\"",
+            "FROM | | WHERE source.ip LIKE \"x\"",
+        ]
+        .iter()
+        .map(|t| (*t).to_owned())
+        .collect();
+        texts.push(format!("ROW a = {}1{}", "(".repeat(1200), ")".repeat(1200)));
+        texts.push(format!("FROM a | no_such_x {}", "(".repeat(320)));
+        for text in &texts {
+            let (diagnostics, tokens) = analysis(text);
+            exercise(text, &diagnostics, &tokens);
+        }
     }
 
     #[test]
@@ -530,19 +656,45 @@ mod tests {
         let text = "ROW a = \"x\" | WHERE a LIKE \"b\\\\q\"";
         let (diagnostics, _) = analysis(text);
         assert!(diagnostics.iter().any(|d| d.code == codes::ESQL_PATTERN));
-        assert_eq!(like_fault(text, &diagnostics), None);
+        assert_eq!(like_fault(text, &diagnostics, true), None);
         assert!(
-            like_fault(text, &[]).is_some(),
+            like_fault(text, &[], true).is_some(),
             "a bad escape and no finding"
+        );
+        assert_eq!(
+            like_fault(text, &[], false),
+            None,
+            "a text that does not parse"
+        );
+        let unknown = finding(text, 0, 3, codes::ESQL_UNKNOWN_COMMAND, "unknown");
+        assert_eq!(
+            like_fault(text, &[unknown], true),
+            None,
+            "an unknown command"
         );
         // A finding over the operand, before the operator.
         let text = "ROW a = \"x\\\\q\" | WHERE \"x\\\\q\" LIKE \"b\"";
-        assert_eq!(like_fault(text, &analysis(text).0), None);
+        assert_eq!(like_fault(text, &analysis(text).0, true), None);
         let operand = finding(text, 23, 29, codes::ESQL_PATTERN, "LIKE escapes only");
-        assert!(like_fault(text, &[operand]).is_some());
+        assert!(like_fault(text, std::slice::from_ref(&operand), true).is_some());
+        assert!(
+            like_fault(text, &[operand], false).is_some(),
+            "held whether or not the text parses"
+        );
         // A list's patterns follow each other.
         let text = "ROW a = \"x\" | WHERE a LIKE (\"b\", \"c\\\\q\")";
-        assert_eq!(like_fault(text, &analysis(text).0), None);
+        assert_eq!(like_fault(text, &analysis(text).0, true), None);
+        // What precedes a finding is read past no comment and no parameter.
+        let commented = "ROW a = \"x\" | WHERE a LIKE /* c */ \"b\\\\q\"";
+        let at = commented.rfind('"').expect("a quote") - 5;
+        let after = finding(
+            commented,
+            at,
+            at + 6,
+            codes::ESQL_PATTERN,
+            "LIKE escapes only",
+        );
+        assert_eq!(like_fault(commented, &[after], true), None);
         assert_eq!(string_value("\"a\\\\b\"").as_deref(), Some("a\\b"));
         assert_eq!(string_value("\"a\\nb\""), None);
         assert!(bad_like_escape("a\\q") && !bad_like_escape("a\\*\\?\\\\"));
@@ -599,10 +751,43 @@ mod tests {
             None
         );
         assert!(columns_fault(enrich, None).is_some());
+        let v = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+        // A name defined again goes last, as the engine's `define` and
+        // Elasticsearch's merge of output attributes have it.
         assert_eq!(
             enriched("ROW a = 1, b = 2 | ENRICH p ON a WITH c = d, a"),
-            Some(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()])
+            v(&["b", "c", "a"])
         );
+        for (text, columns) in [
+            ("ROW a = 1, b = 2 | ENRICH p ON a WITH a", v(&["b", "a"])),
+            ("ROW a = 1, a = 2 | ENRICH p ON a WITH b", v(&["a", "b"])),
+            ("ROW A = 1 | ENRICH p ON A WITH B", v(&["A", "B"])),
+            ("row a = 1 | enrich p on a with b", v(&["a", "b"])),
+        ] {
+            assert_eq!(enriched(text), columns, "{text}");
+            assert_eq!(
+                opentide_esql::output_columns(text),
+                columns,
+                "the engine: {text}"
+            );
+            assert_eq!(
+                columns_fault(text, opentide_esql::output_columns(text).as_deref()),
+                None,
+                "{text}"
+            );
+        }
+        assert_eq!(enriched("FROM a | ROW a = 1 | ENRICH p ON a WITH b"), None);
+        // Names as written: ES|QL's are case-sensitive.
+        let upper = "FROM a | KEEP X, Y";
+        assert_eq!(opentide_esql::output_columns(upper), v(&["X", "Y"]));
+        assert_eq!(
+            columns_fault(upper, opentide_esql::output_columns(upper).as_deref()),
+            None
+        );
+        let lower = ["x".to_owned(), "y".to_owned()];
+        assert!(columns_fault(upper, Some(&lower)).is_some());
+        assert_eq!(split_keyword("a | Keep b", "| keep "), Some(("a ", "b")));
+        assert_eq!(split_keyword("a", "| keep "), None);
         assert_eq!(enriched("ROW a = \"x\" | ENRICH p ON a WITH b"), None);
         assert_eq!(
             plain_names("a, b"),
@@ -615,8 +800,19 @@ mod tests {
     fn a_deep_run_of_parentheses_is_said_to_be_deep() {
         let deep = format!("ROW a = {}1{}", "(".repeat(320), ")".repeat(320));
         assert_eq!(paren_run(&deep), 320);
-        assert_eq!(depth_fault(&deep, &analysis(&deep).0), None);
-        assert!(depth_fault(&deep, &[]).is_some());
+        assert_eq!(depth_fault(&deep, &analysis(&deep).0, true), None);
+        assert!(depth_fault(&deep, &[], true).is_some());
+        assert_eq!(
+            depth_fault(&deep, &[], false),
+            None,
+            "a text that does not parse"
+        );
+        let unknown = finding(&deep, 0, 3, codes::ESQL_UNKNOWN_COMMAND, "unknown");
+        assert_eq!(
+            depth_fault(&deep, &[unknown], true),
+            None,
+            "an unknown command"
+        );
         let shallow = finding(
             &deep,
             0,
@@ -624,7 +820,7 @@ mod tests {
             codes::ESQL_EXPRESSION_DEPTH,
             "expressions nest 160 deep",
         );
-        assert!(depth_fault(&deep, &[shallow]).is_some());
+        assert!(depth_fault(&deep, &[shallow], true).is_some());
         assert_eq!(paren_run("f( (a) )"), 2);
         assert_eq!(paren_run("\"((\""), 0);
     }

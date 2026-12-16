@@ -1081,6 +1081,9 @@ fn highlight_and_fillnull_take_patterns_inside_a_subquery() {
         "FROM a, (FROM b | FILLNULL \"x\" ON c.*) | KEEP d",
         "EXPLAIN (FROM a | HIGHLIGHT x == 1 ON *x)",
         "EXPLAIN (FROM a | HIGHLIGHT length(x) > 1 ON *x WITH { \"k\": 1 })",
+        // A FORK branch is a frame of its own too.
+        "FROM a | FORK (WHERE x > 1 | HIGHLIGHT ON *x) (WHERE y > 1)",
+        "FROM a | FORK (WHERE x > 1) (FILLNULL 0 ON *, b.*)",
     ] {
         assert_eq!(parse_errors(q), Vec::<String>::new(), "{q}");
     }
@@ -1091,6 +1094,10 @@ fn highlight_and_fillnull_take_patterns_inside_a_subquery() {
     assert!(top[0].contains("`on` is an ES|QL keyword here"), "{top:?}");
     assert_eq!(
         parse_errors("EXPLAIN (FROM a | HIGHLIGHT (on > 1) ON b)"),
+        top
+    );
+    assert_eq!(
+        parse_errors("FROM a | FORK (WHERE x > 1 | HIGHLIGHT (on > 1) ON b) (WHERE y > 1)"),
         top
     );
 }
