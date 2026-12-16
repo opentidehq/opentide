@@ -154,6 +154,9 @@ class Mutant:
     function: str
     description: str
     diff: str = ""
+    #: The last line of what the mutant replaces (a whole body spans the function's);
+    #: 0 when the listing gives none, read as `line`.
+    end_line: int = 0
 
     @classmethod
     def from_json(cls, entry: Mapping[str, Any]) -> Mutant:
@@ -169,6 +172,7 @@ class Mutant:
             function=str(function.get("function_name", "")),
             description=match["description"],
             diff=str(entry.get("diff", "")),
+            end_line=int(entry.get("span", {}).get("end", {}).get("line") or 0),
         )
 
 
@@ -258,6 +262,9 @@ def read_durations(path: Path) -> tuple[dict[str, float], float]:
 
 # --- Code the Linux test build does not compile --------------------------------
 
+#: A build's `cfg` names, each with its values (None: a name with none, as `unix`).
+Cfgs = Mapping[str, set[str] | None]
+
 #: The `cfg` names and values true in the nightly's test build (x86_64 Linux,
 #: glibc, the dev profile, `cfg(test)`: cargo-mutants runs the unit tests, so code
 #: under `cfg(any(target_os = "wasi", test))` is tested). Anything else is false;
@@ -282,8 +289,9 @@ _TOKEN = re.compile(
 )
 
 
-def evaluate_cfg(predicate: str, features: set[str]) -> bool:
-    """Whether a `cfg(...)` predicate holds on the runner with `features` on."""
+def evaluate_cfg(predicate: str, features: set[str], cfgs: Cfgs = LINUX) -> bool:
+    """Whether a `cfg(...)` predicate holds on the runner with `features` on, in a build
+    whose `cfg` names and values are `cfgs` (the nightly's test build by default)."""
     tokens: list[str] = []
     position = 0
     text = predicate.strip()
@@ -317,9 +325,9 @@ def evaluate_cfg(predicate: str, features: set[str]) -> bool:
             index += 2
             if word == "feature":
                 return value in features
-            known = LINUX.get(word)
+            known = cfgs.get(word)
             return known is not None and value in known
-        return word in LINUX and LINUX[word] is None
+        return word in cfgs and cfgs[word] is None
 
     result = expression()
     if index != len(tokens):
@@ -446,8 +454,8 @@ def _code_before(text: str, end: int) -> bool:
     return False
 
 
-def gated_lines(source: str, features: set[str]) -> list[tuple[int, int]]:
-    """The line ranges (1-based, inclusive) under a `cfg` the runner's test build drops."""
+def gated_lines(source: str, features: set[str], cfgs: Cfgs = LINUX) -> list[tuple[int, int]]:
+    """The line ranges (1-based, inclusive) under a `cfg` the build of `cfgs` drops."""
     ranges: list[tuple[int, int]] = []
     for match in _CFG.finditer(source):
         # Only an attribute at the start of its line: not one in a comment or a string.
@@ -457,7 +465,7 @@ def gated_lines(source: str, features: set[str]) -> list[tuple[int, int]]:
         open_paren = match.end() - 1
         close = _closing(source, open_paren)
         try:
-            holds = evaluate_cfg(source[open_paren + 1 : close - 1], features)
+            holds = evaluate_cfg(source[open_paren + 1 : close - 1], features, cfgs)
         except (ValueError, IndexError):
             continue
         if holds:
@@ -492,17 +500,23 @@ def default_features(metadata: Mapping[str, Any]) -> dict[str, set[str]]:
 
 
 def _gated_in(
-    path: Path, features: set[str], cache: dict[Path, tuple[str, list[tuple[int, int]]]]
+    path: Path,
+    features: set[str],
+    cache: dict[Path, tuple[str, list[tuple[int, int]]]],
+    cfgs: Cfgs = LINUX,
 ) -> tuple[str, list[tuple[int, int]]]:
-    """A file's text and its gated line ranges, read once."""
+    """A file's text and its gated line ranges, read once (a cache holds one `cfgs`)."""
     if path not in cache:
         source = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-        cache[path] = (source, gated_lines(source, features))
+        cache[path] = (source, gated_lines(source, features, cfgs))
     return cache[path]
 
 
 def _module_gated(
-    path: Path, features: set[str], cache: dict[Path, tuple[str, list[tuple[int, int]]]]
+    path: Path,
+    features: set[str],
+    cache: dict[Path, tuple[str, list[tuple[int, int]]]],
+    cfgs: Cfgs = LINUX,
 ) -> bool:
     """Whether a `mod` declaration of the file, or of a module around it, is gated.
 
@@ -521,7 +535,7 @@ def _module_gated(
                       folder / "main.rs"]  # fmt: skip
         parent = None
         for candidate in candidates:
-            source, ranges = _gated_in(candidate, features, cache)
+            source, ranges = _gated_in(candidate, features, cache, cfgs)
             match = declaration.search(source)
             if match is None:
                 continue
@@ -541,16 +555,23 @@ def is_gated(
     root: Path,
     features: Mapping[str, set[str]],
     cache: dict[Path, tuple[str, list[tuple[int, int]]]] | None = None,
+    cfgs: Cfgs = LINUX,
 ) -> bool:
     """Whether the mutant's line is code the runner's build of its package leaves out:
-    under a false `cfg` in its file, or in a module declared under one."""
+    under a false `cfg` in its file, or in a module declared under one. `cfgs` is that
+    build's (the nightly's test build by default); a cache serves one `cfgs` only.
+
+    The whole of what the mutant replaces must be gated: a body replaced whole starts
+    at its first statement, which may be the only gated one (`#[cfg(test)] if .. { }`
+    before the code every build runs)."""
     cache = {} if cache is None else cache
     on = features.get(mutant.package, set())
     path = root / mutant.file
-    _, ranges = _gated_in(path, on, cache)
-    if any(start <= mutant.line <= end for start, end in ranges):
+    _, ranges = _gated_in(path, on, cache, cfgs)
+    last = max(mutant.end_line, mutant.line)
+    if any(start <= mutant.line and last <= end for start, end in ranges):
         return True
-    return _module_gated(path, on, cache)
+    return _module_gated(path, on, cache, cfgs)
 
 
 # --- Plan ------------------------------------------------------------------------

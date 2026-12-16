@@ -793,7 +793,7 @@ macro_rules! language {
                     let bytes = u.peek_bytes(u.len()).unwrap_or_default();
                     let query = ($generator)(u, &setting);
                     exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
-                    clean::exercise(LanguageId::$glanguage, bytes, &query, &setting);
+                    clean::exercise(LanguageId::$glanguage, &setting, bytes, &query);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
                 }

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -192,9 +193,9 @@ def _build_wheel(uv: str, dist: Path, shared: Path) -> Path:
 
     ``OPENTIDE_TEST_WHEELHOUSE`` names a folder holding one opentide wheel
     already built (CI's build job builds it once for every Python job): that
-    wheel is used, and nothing is compiled. Otherwise ``uv build`` builds it,
-    with the ``develop`` profile (pyproject.toml's ``[tool.uv]``), which ``uv
-    sync`` already compiled, so cargo reuses that build instead of a release one.
+    wheel is used, and nothing is compiled. Otherwise ``uv build`` builds it
+    (:func:`_wheel_build_command`), in the profile cargo already compiled, so
+    cargo reuses that build instead of a release one.
 
     One test run builds the wheel once, in *shared* (``wheel_cache``), under a
     lock its xdist workers share, rather than once per worker.
@@ -219,11 +220,7 @@ def _build_wheel(uv: str, dist: Path, shared: Path) -> Path:
     try:
         wheels = list(shared.glob("opentide-*.whl"))
         if not wheels:
-            build = _run(
-                [uv, "build", "--wheel", "--out-dir", str(shared)],
-                cwd=str(ROOT),
-                timeout=900,
-            )
+            build = _run(_wheel_build_command(uv, shared), cwd=str(ROOT), timeout=900)
             assert build.returncode == 0, build.stdout + build.stderr
             wheels = list(shared.glob("opentide-*.whl"))
     finally:
@@ -231,6 +228,27 @@ def _build_wheel(uv: str, dist: Path, shared: Path) -> Path:
     assert len(wheels) == 1, f"expected one wheel in {shared}: {wheels}"
     dist.mkdir(parents=True, exist_ok=True)
     return Path(shutil.copy2(wheels[0], dist))
+
+
+def _wheel_build_command(uv: str, out: Path) -> list[str]:
+    """``uv build`` of opentide's wheel into *out*, in a cargo profile already compiled.
+
+    ``uv build`` does not apply ``[tool.uv]``'s ``config-settings-package``,
+    which ``uv sync`` does: left alone, it runs maturin in ``[tool.maturin]``'s
+    ``release`` profile, a whole build with fat LTO and one codegen unit. Under
+    cargo-llvm-cov (coverage.yml's instrumented tests; ``show-env`` exports
+    ``CARGO_LLVM_COV``) that build was instrumented too, and outlasted its
+    900 s (nightly 49794371484). ``build-args`` names the profile instead: the
+    one ``uv sync`` compiled (``[tool.uv]``'s), or under cargo-llvm-cov ``dev``,
+    which ``maturin develop --profile dev`` compiled with the same
+    instrumentation. Either way cargo finds the module built and maturin packs it.
+    """
+    if os.environ.get("CARGO_LLVM_COV"):
+        build_args = "--profile dev"
+    else:
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        build_args = pyproject["tool"]["uv"]["config-settings-package"]["opentide"]["build-args"]
+    return [uv, "build", "--wheel", "-C", f"build-args={build_args}", "--out-dir", str(out)]
 
 
 def _install(uv: str, env_dir: Path, spec: str) -> Path:
@@ -509,5 +527,77 @@ def test_a_wheelhouse_wheel_is_used_without_building(
     (wheelhouse / "opentide-1.0.0-cp311-abi3-linux_x86_64.whl").write_bytes(b"wheel")
     monkeypatch.setenv("OPENTIDE_TEST_WHEELHOUSE", str(wheelhouse))
     wheel = _build_wheel("uv", tmp_path / "dist", tmp_path / "shared")
+    assert wheel == tmp_path / "dist" / "opentide-1.0.0-cp311-abi3-linux_x86_64.whl"
+    assert wheel.read_bytes() == b"wheel"
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_outside_coverage_the_wheel_packs_the_profile_uv_sync_compiled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    """With no cargo-llvm-cov (or an empty mark), the wheel is ``uv sync``'s `develop` build.
+
+    Not ``[tool.maturin]``'s ``release``, which ``uv build`` builds when no
+    ``build-args`` names another: ``[tool.uv]``'s setting does not reach it.
+    """
+    if value is None:
+        monkeypatch.delenv("CARGO_LLVM_COV", raising=False)
+    else:
+        monkeypatch.setenv("CARGO_LLVM_COV", value)
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    synced = pyproject["tool"]["uv"]["config-settings-package"]["opentide"]["build-args"]
+    assert synced == "--profile develop"
+    assert pyproject["tool"]["maturin"]["profile"] == "release"
+    out = tmp_path / "out"
+    assert _wheel_build_command("/bin/uv", out) == [
+        "/bin/uv",
+        "build",
+        "--wheel",
+        "-C",
+        "build-args=--profile develop",
+        "--out-dir",
+        str(out),
+    ]
+
+
+def test_under_coverage_the_wheel_packs_the_instrumented_dev_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under cargo-llvm-cov the wheel is the `dev` build `maturin develop` compiled instrumented."""
+    monkeypatch.setenv("CARGO_LLVM_COV", "1")
+    out = tmp_path / "out"
+    assert _wheel_build_command("/bin/uv", out) == [
+        "/bin/uv",
+        "build",
+        "--wheel",
+        "-C",
+        "build-args=--profile dev",
+        "--out-dir",
+        str(out),
+    ]
+
+
+def test_under_coverage_the_shared_build_runs_that_command_in_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_build_wheel` runs that command, in the checkout, within the build's 900 s."""
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, kwargs))
+        out = Path(cmd[cmd.index("--out-dir") + 1])
+        (out / "opentide-1.0.0-cp311-abi3-linux_x86_64.whl").write_bytes(b"wheel")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(sys.modules[__name__], "_run", fake_run)
+    monkeypatch.delenv("OPENTIDE_TEST_WHEELHOUSE", raising=False)
+    monkeypatch.setenv("CARGO_LLVM_COV", "1")
+    shared = tmp_path / "shared"
+    wheel = _build_wheel("/bin/uv", tmp_path / "dist", shared)
+
+    build = ["/bin/uv", "build", "--wheel", "-C", "build-args=--profile dev"]
+    assert calls == [
+        ([*build, "--out-dir", str(shared)], {"cwd": str(ROOT), "timeout": 900}),
+    ]
     assert wheel == tmp_path / "dist" / "opentide-1.0.0-cp311-abi3-linux_x86_64.whl"
     assert wheel.read_bytes() == b"wheel"
