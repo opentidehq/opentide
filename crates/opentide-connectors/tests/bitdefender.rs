@@ -1176,7 +1176,8 @@ fn the_platform_deploys_from_create_params() {
     assert!(gone.gone());
     assert_eq!(
         gone.events,
-        [DeployEvent::new(opentide_connectors::connector::RULE_GONE)]
+        [DeployEvent::new(opentide_connectors::connector::RULE_GONE)
+            .with_field("rule_id", FIRST_ID)]
     );
 }
 

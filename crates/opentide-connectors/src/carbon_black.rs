@@ -1301,8 +1301,13 @@ impl Deployer for CarbonBlack {
             };
             // A delete whose report the watchlist does not hold wrote
             // nothing: the rule is gone already, which the sender skips
-            // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849).
+            // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849). So is a
+            // delete that left a shared report unchanged: `next_report`
+            // finds its IOC already out of it.
             let event = match change {
+                ReportChange::Unchanged if request.operation == Operation::Delete => {
+                    Some(crate::connector::RULE_GONE)
+                }
                 ReportChange::Unchanged => Some(RULE_UNCHANGED),
                 ReportChange::Absent if request.operation == Operation::Delete => {
                     Some(crate::connector::RULE_GONE)

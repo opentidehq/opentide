@@ -46,7 +46,7 @@ use serde::Deserialize;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, CodedError, DeployError, DeployEvent,
     DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, Platform,
-    TenantContext,
+    RULE_GONE, TenantContext,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -1031,7 +1031,7 @@ impl Deployer for Bitdefender {
                 // A delete of a rule GravityZone does not have deleted
                 // nothing: the sender skips it ([`RULE_GONE`]).
                 IdChange::Forget if outcome.gone => {
-                    vec![DeployEvent::new(crate::connector::RULE_GONE)]
+                    vec![DeployEvent::new(RULE_GONE).with_field("rule_id", &request.rule_id)]
                 }
                 IdChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
                 IdChange::Keep => Vec::new(),

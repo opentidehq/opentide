@@ -435,6 +435,57 @@ fn carbon_black_a_delete_whose_report_the_watchlist_lacks_is_gone() {
     }
 }
 
+/// A retirement of a rule whose IOC a shared report no longer holds (the
+/// fourth step, once its `PUT` took the IOC out: interactions 16 to 18) reads
+/// the watchlist and its reports and writes nothing. A delete is gone already
+/// (`RULE_GONE`, #3849), not `unchanged`; a disable is `unchanged`.
+#[test]
+fn carbon_black_a_delete_whose_ioc_a_shared_report_lacks_is_gone() {
+    use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+    let inputs = fixture("carbon_black");
+    let step = plan(&items(inputs.get("deploy").unwrap())[3], 0);
+    assert_ne!(step.report, step.name, "the step's report is a shared one");
+    let body = serde_json::json!({
+        "uuid": step.uuid,
+        "name": step.name,
+        "description": step.description,
+        "query": step.query,
+        "tags": step.tags,
+        "severity": step.severity,
+        "watchlist": step.watchlist,
+        "report": step.report,
+    });
+    for (operation, event) in [
+        (Operation::Delete, "rule_gone"),
+        (Operation::Disable, "rule_unchanged"),
+    ] {
+        let recorded = support::cassette("carbon_black/deploy");
+        let tenant = start(opentide_cassette::Cassette::new(
+            &recorded.scenario,
+            recorded.recorded_from.clone(),
+            recorded.interactions[16..19].to_vec(),
+        ));
+        let request = DeployRequest::new(
+            step.uuid.clone(),
+            operation,
+            serde_json::to_vec(&body).unwrap(),
+        );
+        let done = block_on(async { CarbonBlack::default().deploy(tenant.cx(), &request).await })
+            .unwrap()
+            .unwrap();
+        assert_eq!(tenant.verify(), Vec::new(), "{operation:?}");
+        assert_eq!(
+            done.events,
+            [opentide_connectors::connector::DeployEvent::new(event)
+                .with_field("report", step.report.clone())],
+            "{operation:?}"
+        );
+        assert_eq!(done.gone(), operation == Operation::Delete);
+        assert_eq!(done.unchanged(), operation == Operation::Disable);
+        assert!(done.warnings.is_empty());
+    }
+}
+
 /// The rule's own report as the tenant holds it, answered by lookup
 /// (interaction 6), edited by *edit*; the deploy that follows.
 fn second_step_over(edit: impl FnOnce(&mut serde_json::Value)) -> (Replayed, ReportChange) {

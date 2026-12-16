@@ -286,10 +286,15 @@ async fn update_and_disable_send_the_whole_body_and_keep_the_binding() {
 
 #[tokio::test]
 async fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
-    for (status, done) in [
-        (204, "exabeam_rule_deleted"),
-        // Exabeam has no such rule: nothing was deleted (#3849).
-        (404, opentide_connectors::connector::RULE_GONE),
+    for (status, done, said) in [
+        (204, "exabeam_rule_deleted", &[][..]),
+        // Exabeam has no such rule: nothing was deleted (#3849), and the
+        // `404`, which a route answers too, is said.
+        (
+            404,
+            opentide_connectors::connector::RULE_GONE,
+            &["exabeam_rule_missing"][..],
+        ),
     ] {
         let stand = Stand::start().await;
         stand.token().await;
@@ -305,6 +310,7 @@ async fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
         assert_eq!(outcome.state, IdChange::Forget, "{status}");
         assert!(outcome.failure.is_none());
         assert_eq!(outcome.done, Some((done, FIRST_ID.to_owned())), "{status}");
+        assert_eq!(warnings(&outcome), said, "{status}");
     }
 }
 

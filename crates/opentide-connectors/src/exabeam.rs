@@ -1122,11 +1122,12 @@ async fn run(
         Action::Delete(rule_id) => {
             // A `404`: Exabeam has no such rule, so nothing was deleted; the
             // sender skips it ([`RULE_GONE`](crate::connector::RULE_GONE),
-            // #3849).
+            // #3849). A route's `404` reads the same, so it is said too.
             let mut done = "exabeam_rule_deleted";
             match session.delete_rule(rule_id).await {
                 Ok(()) => {}
                 Err(Failure::Api(error)) if error.not_found() => {
+                    outcome.warnings.push(missing());
                     done = crate::connector::RULE_GONE;
                 }
                 Err(Failure::Api(error)) => {
@@ -1322,10 +1323,7 @@ async fn recreate(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     if rule.disable {
-        outcome.warnings.push(Event::new(
-            "exabeam_rule_missing",
-            "the recorded rule no longer exists on the tenant; its id is removed",
-        ));
+        outcome.warnings.push(missing());
         outcome.state = IdChange::Forget;
         return Ok(());
     }
@@ -1338,6 +1336,15 @@ async fn recreate(
         return Ok(());
     }
     create(session, rule, outcome).await
+}
+
+/// `exabeam_rule_missing`: the bound rule answered `404` to a DISABLEMENT's
+/// `PUT` or a DELETION's `DELETE`, and its id is forgotten.
+fn missing() -> Event {
+    Event::new(
+        "exabeam_rule_missing",
+        "the recorded rule no longer exists on the tenant; its id is removed",
+    )
 }
 
 // ---------------------------------------------------------------------------
