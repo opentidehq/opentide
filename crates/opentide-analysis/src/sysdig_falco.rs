@@ -684,6 +684,66 @@ mod tests {
         assert_eq!(found[0].diagnostic.severity, Severity::Warning);
     }
 
+    /// The state file makes the snapshot's base (id 1) this entry's own only
+    /// through a record that is a base of the same kind, name and id: a
+    /// record that differs in any one of them leaves the name taken.
+    #[test]
+    fn only_a_recorded_base_of_the_same_kind_name_and_id_is_the_entrys_own() {
+        use opentide_core::sysdig::RecordedEntry;
+        let base = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "evt.type = execve",
+            false,
+            &["eu3"],
+        );
+        let found = |kind: DefinitionKind, name: &str, append: bool, id: i64| {
+            let mut names = (*entries_snapshot("eu3", "hook", &[])["eu3"]).clone();
+            names.recorded = vec![RecordedEntry {
+                kind,
+                name: name.to_owned(),
+                append,
+                id,
+            }];
+            let snapshots: Tenants = [("eu3".to_owned(), Arc::new(names))].into_iter().collect();
+            falco_entry_diagnostics(&workspace(vec![base.clone()]), Some(&snapshots))
+                .iter()
+                .map(|f| f.diagnostic.code.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found(DefinitionKind::Macro, "hook", false, 1),
+            Vec::<String>::new()
+        );
+        let taken = ["sysdig_falco_name_taken"];
+        assert_eq!(found(DefinitionKind::Macro, "hook", false, 9), taken);
+        assert_eq!(found(DefinitionKind::Macro, "hook", true, 1), taken);
+        assert_eq!(found(DefinitionKind::List, "hook", false, 1), taken);
+        assert_eq!(found(DefinitionKind::Macro, "other", false, 1), taken);
+    }
+
+    /// An append with no base anywhere is parsed after the placeholder
+    /// `(never_true)`, a macro the parse is given: the one finding is the
+    /// missing base, never an unknown macro the user did not write.
+    #[test]
+    fn an_append_with_no_base_is_parsed_after_a_placeholder_that_is_known() {
+        let append = entry(
+            DefinitionKind::Macro,
+            "hook",
+            "and proc.name = x",
+            true,
+            &["eu3"],
+        );
+        let found = falco_entry_diagnostics(&workspace(vec![append.clone()]), None);
+        assert_eq!(codes_of(&found), [("sysdig_falco_base_missing", "name")]);
+        assert_eq!(found[0].diagnostic.severity, Severity::Warning);
+        // On a tenant whose snapshot lacks it, likewise, as an error.
+        let snapshots = snapshot_of("eu3", &[]);
+        let found = falco_entry_diagnostics(&workspace(vec![append]), Some(&snapshots));
+        assert_eq!(codes_of(&found), [("sysdig_falco_base_missing", "name")]);
+        assert_eq!(found[0].diagnostic.severity, Severity::Error);
+    }
+
     /// An append's base text: the file's base of the same kind and name
     /// that deploys to one of its tenants, else a snapshot's, else (only for
     /// a tenant with no snapshot) the bundled default's.
