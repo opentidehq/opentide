@@ -1137,6 +1137,13 @@ async fn a_504_is_a_cut_call_and_is_never_sent_again() {
         .unwrap_err();
     expect_inconclusive(&error, 504);
     assert_eq!(stand.runs().await.len(), 1);
+    // The server's own deadline cut the call: said as a cut, never as an
+    // answer of the API's.
+    assert_eq!(
+        error.to_string(),
+        "Google SecOps cut the test rule (HTTP 504 or the client's timeout) on secops-eu, \
+         so its count may be incomplete"
+    );
 }
 
 #[tokio::test]

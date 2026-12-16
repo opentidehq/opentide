@@ -469,14 +469,12 @@ pub(crate) mod tests {
 
     #[test]
     fn an_unreachable_gitlab_is_an_error_that_does_not_quote_the_token() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!(
-            "http://127.0.0.1:{}/api/v4/projects/7/resource_groups/opentide-production",
-            listener.local_addr().unwrap().port()
-        );
-        drop(listener);
+        // Port 1: nothing listens there, and no server of a test running at
+        // the same time can take it, as a port bound and released can be
+        // (#3749).
+        let url = "http://127.0.0.1:1/api/v4/projects/7/resource_groups/opentide-production";
         let environment = Environment::from_pairs([("NO_PROXY", "127.0.0.1")]);
-        let error = fetch(&url, "glpat-secret", &environment, None).unwrap_err();
+        let error = fetch(url, "glpat-secret", &environment, None).unwrap_err();
         assert!(!error.contains("glpat-secret"), "{error}");
     }
 }

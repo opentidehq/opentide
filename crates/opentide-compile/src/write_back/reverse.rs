@@ -329,13 +329,11 @@ const ELASTIC: &[Field] = &[
             &["severity"],
         )
     },
+    // A block that sets no `risk` never reaches the field's own target:
+    // `elastic_level` plans (or refuses) both fields as one alert level.
     Field {
         alt: &[&["risk", "score"]],
         shape: Shape::Int(0, 100),
-        unset: Some((
-            "derived_field",
-            "the block sets no `risk`, so Kibana's `risk_score` is derived from the alert level, and write-back never adds a key",
-        )),
         ..text_field(
             "risk_score",
             "elastic::risk_score_of",
@@ -1448,6 +1446,23 @@ mod tests {
             SENTINEL[1].shared_text(&Json::Str("Low".into())),
             Ok(Value::Text("Low".into()))
         );
+    }
+
+    #[test]
+    fn a_sysdig_priority_reads_as_its_upper_case_name_with_info_for_informational() {
+        let canon = SYSDIG[0].canon.expect("Sysdig's priority has a reading");
+        let text = |held: &str| canon(&Json::Str(held.into()));
+        assert_eq!(text("info"), Json::Str("INFORMATIONAL".into()));
+        assert_eq!(text(" Info "), Json::Str("INFORMATIONAL".into()));
+        assert_eq!(text("informational"), Json::Str("INFORMATIONAL".into()));
+        assert_eq!(text("INFORMATIONAL"), Json::Str("INFORMATIONAL".into()));
+        assert_eq!(text(" warning\t"), Json::Str("WARNING".into()));
+        assert_eq!(text("Error"), Json::Str("ERROR".into()));
+        // Only `INFO` is another name: a text that holds it is not it.
+        assert_eq!(text("infos"), Json::Str("INFOS".into()));
+        // What is not text is left as it is.
+        assert_eq!(canon(&Json::Int(3)), Json::Int(3));
+        assert_eq!(canon(&Json::Null), Json::Null);
     }
 
     #[test]

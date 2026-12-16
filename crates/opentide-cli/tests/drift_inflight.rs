@@ -647,6 +647,35 @@ fn a_second_plan_that_fails_is_a_warning_and_the_committed_verdicts() {
     assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
 }
 
+/// A shard whose object fails the model check is left out of the overlay: the
+/// run says so, plans no second time with it, and compares the rule with its
+/// committed object (`a-eu` holds the shard's version, so it is drifted).
+#[test]
+fn a_shard_that_fails_the_model_check_is_skipped_and_the_rule_compared_alone() {
+    let ws = workspace(&[]);
+    edit(
+        ws.path(),
+        &shard_file(A),
+        "\"description\": \"A Datadog rule in development.\"",
+        "\"description\": 5",
+    );
+    let held = with(committed(), "a-eu", A_SHARD);
+    let found = run(ws.path(), &held, &Args::default());
+    let [warning] = &found.report.warnings[..] else {
+        panic!("{:?}", found.report.warnings);
+    };
+    assert!(
+        warning.starts_with(&format!(
+            "inflight preview {} skipped: {A} \"{A_SHARD}\"",
+            shard_file(A)
+        )),
+        "{warning}"
+    );
+    assert_eq!(found.state("eu", A), "drifted");
+    assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
+    assert_eq!(found.reads("eu", "a-eu"), 1);
+}
+
 #[test]
 fn a_failed_read_of_the_shards_side_keeps_the_committed_verdict() {
     let ws = workspace(&[]);
