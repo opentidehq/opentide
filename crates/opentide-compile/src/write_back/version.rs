@@ -27,13 +27,11 @@ pub fn next_int(version: i64) -> Option<i64> {
 }
 
 /// Whether `day` is a calendar date, `YYYY-MM-DD`: what `metadata.modified`
-/// holds.
+/// holds. jiff also reads the basic form (`YYYYMMDD`, 8 bytes), a six-digit
+/// signed year (11 or more) and a date with a time or an annotation after it
+/// (11 or more): of what it reads, only `YYYY-MM-DD` is 10 bytes long.
 pub fn is_date(day: &str) -> bool {
-    let bytes = day.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return false;
-    }
-    day.parse::<jiff::civil::Date>().is_ok()
+    day.len() == 10 && day.parse::<jiff::civil::Date>().is_ok()
 }
 
 #[cfg(test)]
@@ -84,5 +82,23 @@ mod tests {
         assert!(!is_date("26-12-13"));
         assert!(!is_date("2026/12/13"));
         assert!(!is_date(""));
+    }
+
+    #[test]
+    fn a_date_jiff_reads_in_another_form_is_not_a_day() {
+        // each of these is a date to jiff
+        for text in [
+            "20261213",
+            "+0020261213",
+            "2026-12-13T00",
+            "20261213T00",
+            "20261213[u]",
+        ] {
+            assert!(text.parse::<jiff::civil::Date>().is_ok(), "{text}");
+            assert!(!is_date(text), "{text}");
+        }
+        // ten bytes, but not a date: the separators in the wrong places
+        assert!(!is_date("2026-1213-"));
+        assert!(!is_date("202612-13-"));
     }
 }

@@ -1258,6 +1258,58 @@ mod tests {
             not_modelled(&every(Duration::from_micros(86_399)), &exact),
             "schedule::runs (more than 1,000,000 runs)"
         );
+        // one run more than the most: the day and one period after it
+        let over = win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00.0864Z");
+        assert_eq!(
+            not_modelled(&every(Duration::from_micros(86_400)), &over),
+            "schedule::runs (more than 1,000,000 runs)"
+        );
+    }
+
+    #[test]
+    fn a_daily_or_weekly_time_more_than_fourteen_hours_from_utc_is_found_at_either_end() {
+        // Juneau kept its local mean time, +15:02:19, until 1867: midnight of
+        // the 11th is 08:57:41 UTC on the 10th, before a window that ends at 09:30
+        let juneau = win("1850-06-10T00:00:00Z", "1850-06-10T09:30:00Z");
+        for rrule in ["FREQ=DAILY", "FREQ=WEEKLY"] {
+            assert_eq!(
+                times(
+                    &zoned_rule(rrule, "America/Juneau", "1850-06-04T00:00:00"),
+                    &juneau,
+                    Duration::ZERO
+                ),
+                vec!["1850-06-10T08:57:41Z"],
+                "{rrule}"
+            );
+        }
+        // Manila's, -15:56:08, until 1845: 23:00 on the 9th is 14:56:08 UTC on
+        // the 10th, after a window that starts at 14:00
+        let manila = win("1844-06-10T14:00:00Z", "1844-06-11T00:00:00Z");
+        for rrule in ["FREQ=DAILY", "FREQ=WEEKLY"] {
+            assert_eq!(
+                times(
+                    &zoned_rule(rrule, "Asia/Manila", "1844-06-02T23:00:00"),
+                    &manila,
+                    Duration::ZERO
+                ),
+                vec!["1844-06-10T14:56:08Z"],
+                "{rrule}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_shorter_than_the_period_holds_its_one_run() {
+        let window = win("2026-12-01T00:30:00Z", "2026-12-01T00:40:00Z");
+        assert_eq!(
+            times(&every(HOUR), &window, 35 * MINUTE),
+            vec!["2026-12-01T00:35:00Z"]
+        );
+        // and two when the second falls just inside the end
+        assert_eq!(
+            times(&every(5 * MINUTE), &window, 4 * MINUTE),
+            vec!["2026-12-01T00:34:00Z", "2026-12-01T00:39:00Z"]
+        );
     }
 
     #[test]
@@ -1634,6 +1686,14 @@ mod tests {
             "0 0 * * 5L",
             "0 0 0 ? * 2#1/2",
             "0 0 0 5L * ?",
+            // `L`, `L-n` and `W` are Quartz's, of the day of month, and never with a step
+            "0 0 L * *",
+            "0 0 L-2 * *",
+            "0 0 15W * *",
+            "0 0 L * * ?",
+            "0 0 0 ? * L-2",
+            "0 0 0 L/2 * ?",
+            "0 0 0 15W/2 * ?",
         ] {
             assert_eq!(
                 not_modelled(&cron_of(expression), &window),
@@ -2766,6 +2826,18 @@ mod tests {
         assert_eq!(minutes.len(), 60);
         assert_eq!(minutes[0], "2027-03-28T01:00:00Z");
         assert_eq!(minutes[59], "2027-03-28T01:59:00Z");
+        // a shifted minute at the window's end is out, the one before it in
+        let cut = times(
+            &zoned_rule(
+                "FREQ=MINUTELY;BYHOUR=2",
+                "Europe/Paris",
+                "2027-03-01T00:00:00",
+            ),
+            &win("2027-03-28T00:00:00Z", "2027-03-28T01:30:00Z"),
+            Duration::ZERO,
+        );
+        assert_eq!(cut.len(), 30);
+        assert_eq!(cut[29], "2027-03-28T01:29:00Z");
         // a minute the rule names in the skipped hour is shifted, and no other
         assert_eq!(
             times(

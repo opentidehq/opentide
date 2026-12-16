@@ -1116,6 +1116,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_whole_number_is_an_integer_a_float_without_a_fraction_or_digits() {
+        assert_eq!(whole(&Json::Int(-7)), Some(-7));
+        assert_eq!(whole(&Json::Float(42.0)), Some(42));
+        assert_eq!(whole(&Json::Float(-42.0)), Some(-42));
+        assert_eq!(whole(&Json::Float(2.5)), None);
+        assert_eq!(whole(&Json::Str("120".into())), Some(120));
+        for text in ["", "-1", " 1", "1.0", "99999999999999999999"] {
+            assert_eq!(whole(&Json::Str(text.into())), None, "{text:?}");
+        }
+        assert_eq!(whole(&Json::UInt(u64::MAX)), None);
+        assert_eq!(whole(&Json::Bool(true)), None);
+    }
+
+    #[test]
+    fn a_float_is_whole_only_below_nine_thousand_million_million() {
+        assert_eq!(
+            whole(&Json::Float(8_999_999_999_999_999.0)),
+            Some(8_999_999_999_999_999)
+        );
+        assert_eq!(
+            whole(&Json::Float(-8_999_999_999_999_999.0)),
+            Some(-8_999_999_999_999_999)
+        );
+        assert_eq!(whole(&Json::Float(9.0e15)), None);
+        assert_eq!(whole(&Json::Float(-9.0e15)), None);
+    }
+    #[test]
     fn a_pattern_matches_the_path_it_names() {
         assert!(matches("properties.query", "properties.query"));
         assert!(!matches("properties.query", "properties.queryFrequency"));
