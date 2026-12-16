@@ -44,3 +44,52 @@ fn intersections_within_the_budget_keep_their_verdicts() {
         assert_eq!(check_counted(body, Stack::Es9).0, verdict, "{body}");
     }
 }
+
+/// #3797: the body of the `query_at` input that timed out (2 s) on a Graylog
+/// search, as the Lucene check reads it (Graylog's scan masks `?RQRRl`, a PCRE
+/// construct, to dots). Lucene 10's literal reading intersects a 16,809-state
+/// automaton with a 15-state one: the product, 73,917 states and 1.9 million
+/// transitions, came in under `WORK_BUDGET`, and removing its 196 dead states
+/// then rebuilt the rest, 3.9 million units past the budget and more than half
+/// the time of the check, before `guard` gave no verdict for it.
+const DEAD_STATES_BODY: &str = "(......|||lRR}|++++++++++++,s-+++9+|,s-+++9+@@@AP@@++|\u{6}\u{7f}?^||-||||||||||ai?+)+++9+@@@@@@@++++&IIIIII@c@@@@\u{1}\u{0}**";
+
+/// The work of 9.x's other reading of [`DEAD_STATES_BODY`], its quantifier
+/// runs collapsed, which is too complex: so the literal reading is built too.
+const COLLAPSED_READING: u64 = 2_039_620;
+
+#[test]
+fn an_intersection_stops_before_removing_dead_states_past_the_budget() {
+    let (verdict, work) = check_counted(DEAD_STATES_BODY, Stack::Es9);
+    assert_eq!(verdict, Verdict::Unchecked);
+    // It spent 13,379,463 units: the literal reading 11,339,843 of them.
+    assert_eq!(
+        work,
+        COLLAPSED_READING + AT_THE_BUDGET,
+        "spent {work} units"
+    );
+}
+
+#[test]
+fn the_dead_states_body_keeps_its_findings() {
+    // 8.19 refuses it within the budget, as it did; 9.x gives no verdict, as
+    // it did: one warning, the same.
+    assert_eq!(
+        check_counted(DEAD_STATES_BODY, Stack::Es8),
+        (Verdict::TooComplex, 4_420_782)
+    );
+    let problems = elasticsearch_problems(DEAD_STATES_BODY);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].severity, opentide_core::Severity::Warning);
+    assert!(!problems[0].syntax);
+    assert_eq!(problems[0].at, None);
+    assert!(
+        problems[0].message.starts_with(
+            "Elasticsearch 8.19 cannot compile this regular expression (determinizing it"
+        ) && problems[0]
+            .message
+            .contains("it is too large for opentide to check against 9.x's"),
+        "{}",
+        problems[0].message
+    );
+}
