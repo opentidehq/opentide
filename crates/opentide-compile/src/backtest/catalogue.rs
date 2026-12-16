@@ -614,6 +614,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn each_selector_kind_says_what_it_takes() {
+        let conditions = Conditions {
+            platforms: strings(&["nope"]),
+            tenants: strings(&["nope"]),
+            severity: strings(&["nope"]),
+            status: strings(&["nope"]),
+            flags: None,
+        };
+        let file = config(vec![override_with("o", conditions)], vec![]);
+        let messages: Vec<String> = found(&file, "backtest_unknown_selector")
+            .into_iter()
+            .map(|finding| finding.message)
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "Override \"o\" has `platforms` \"nope\", which is not a platform.",
+                "Override \"o\" has `tenants` \"nope\", which is not a tenant of the configuration.",
+                "Override \"o\" has `severity` \"nope\", which is not a severity (Informational, Low, Medium, High or Critical, exact case).",
+                "Override \"o\" has `status` \"nope\", which is not a status of deployment.toml.",
+            ]
+        );
+    }
+
     // --- backtest_exception_overlap --------------------------------------------------------
 
     fn overlap(first: Exception, second: Exception) -> Vec<BacktestFinding> {
@@ -712,6 +737,7 @@ mod tests {
         let reported = found(&file, "backtest_exception_stale");
         assert_eq!(reported.len(), 1);
         assert_eq!(reported[0].severity, Severity::Warning);
+        assert_eq!(reported[0].entry, Some((Array::Exceptions, "X".to_owned())));
         assert_eq!(reported[0].path, Vec::<String>::new());
         assert!(reported[0].message.contains("not in the catalogue"));
     }
