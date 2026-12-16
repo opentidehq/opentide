@@ -20,7 +20,8 @@
 //! platform it was drawn for, but Bitdefender's ASCII check on a file drawn to
 //! have a character outside ASCII ([`yara::Drawn::non_ascii`]) and the profile's
 //! refusal of the YARA-X-only syntax a file is drawn to slip in
-//! ([`yara::Drawn::yara_x`], which then has that error); and a file with a flaw
+//! ([`yara::Drawn::yara_x`], which then has that error unless it also has a
+//! flaw); and a file with a flaw
 //! has an error of that flaw ([`yara_flaw_codes`]). Of 10,000 draws for each
 //! platform, every flawless one is clean and every flawed one has its error. So
 //! a check that refuses what is valid, or that no longer finds the flaw, fails
@@ -100,7 +101,9 @@ fn yara_fault(
     non_ascii: bool,
     yara_x: bool,
 ) -> Option<String> {
-    if yara_x && !errors.contains(&codes::YARA_X_ONLY_SYNTAX) {
+    // A flaw may break the rule the slip is in (an empty hex string is a syntax
+    // error, and the checks of a rule that does not parse are skipped).
+    if yara_x && flaw.is_none() && !errors.contains(&codes::YARA_X_ONLY_SYNTAX) {
         return Some(format!(
             "a file drawn with YARA-X-only syntax for a profile that refuses it has no `{}`, but {errors:?}",
             codes::YARA_X_ONLY_SYNTAX
@@ -221,6 +224,16 @@ mod tests {
         assert_eq!(slip(&[codes::YARA_X_ONLY_SYNTAX]), None);
         assert!(slip(&[]).is_some());
         assert!(slip(&[codes::YARA_X_ONLY_SYNTAX, codes::YARA_TYPE]).is_some());
+        // A flawed slip is held to its flaw's error alone.
+        assert_eq!(
+            yara_fault(
+                &[codes::YARA_HEX_STRING],
+                Some(Flaw::EmptyList),
+                false,
+                true
+            ),
+            None
+        );
         for (flaw, code) in [
             (Flaw::MissingArgument, codes::YARA_INCLUDE),
             (Flaw::UnknownName, codes::YARA_UNKNOWN_MODULE),
