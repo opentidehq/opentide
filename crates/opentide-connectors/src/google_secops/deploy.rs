@@ -742,8 +742,8 @@ fn retired_gone(outcome: &mut RuleOutcome) {
 
 /// Whether the *outcome* of a DELETION ([`Action::Delete`]) found the rule
 /// gone from the instance already: its id forgotten with [`RULE_MISSING`],
-/// which a DELETION raises only on Google's "no such rule"
-/// ([`rule_not_found`]). Nothing was deleted (#3849). A DISABLEMENT forgets
+/// which a DELETION raises only on Google's "no such rule" (`404` with
+/// `NOT_FOUND` in Google's error envelope). Nothing was deleted (#3849). A DISABLEMENT forgets
 /// a lost rule the same way, and is not a deletion.
 pub fn deletion_found_gone(outcome: &RuleOutcome) -> bool {
     outcome.state == IdChange::Forget
