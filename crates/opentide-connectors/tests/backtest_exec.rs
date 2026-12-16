@@ -23,7 +23,8 @@ use opentide_compile::backtest::{
 };
 use opentide_connectors::backtest::cache::{Cache, MemoryCache, NoCache};
 use opentide_connectors::backtest::exec::{
-    ExecError, ExecInput, RetentionUnknown, Simulator, execute_known, execute_with, read_retention,
+    ExecError, ExecInput, RetentionUnknown, Simulator, cached, execute_known, execute_with,
+    read_retention,
 };
 use opentide_connectors::backtest::plan::{Phase, Plan, PlannedQuery, PlannedRequest, Warning};
 use opentide_connectors::backtest::{
@@ -367,6 +368,20 @@ fn runs_whose_spans_overlap_do_not_double_count_the_rows_both_read() {
     assert_eq!(measured.alerts, 2);
 }
 
+/// A span is half-open: a row that two adjacent chunks both returned is taken
+/// once when the earlier chunk's span covers it, and summed, as rows only one
+/// span covers are, when it is the instant that span ends at (the first chunk
+/// returned it past its own end).
+#[test]
+fn a_row_at_the_end_of_an_earlier_chunk_is_not_read_by_it() {
+    let mut fake = Fake::new(limits(5, None, 500_000));
+    fake.rows = Box::new(|_, _| Ok(ok_rows(&["2026-11-26T23:59:59Z", "2026-11-27T00:00:00Z"])));
+    let rig = Rig::new("chunk-end");
+    let measured = run_all(&fake, &rig, &two_chunks(), None, &NoCache).unwrap();
+    assert_eq!(measured.daily.as_slice()[6..8], [1, 2]);
+    assert_eq!(measured.alerts, 3);
+}
+
 #[test]
 fn an_estimate_is_one_search_with_the_streaming_note() {
     let fake = fake_of(THREE_DAYS);
@@ -401,7 +416,15 @@ fn counts_of_a_count_query_become_rows_per_bin() {
         })
     });
     let rig = Rig::new("bins");
-    let bins = plan(
+    let measured = run_all(&fake, &rig, &bins_plan(), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 4);
+    assert_eq!(measured.daily.as_slice()[2], 4);
+    assert_eq!(fake.calls(), (0, 1, 0, 0));
+}
+
+/// An estimate that counts the window in bins of five minutes.
+fn bins_plan() -> Plan {
+    plan(
         PlanKind::Estimate,
         Fidelity::Estimated,
         vec![PlannedQuery {
@@ -421,11 +444,47 @@ fn counts_of_a_count_query_become_rows_per_bin() {
             label: None,
             run: None,
         }],
-    );
-    let measured = run_all(&fake, &rig, &bins, None, &NoCache).unwrap();
-    assert_eq!(measured.alerts, 4);
-    assert_eq!(measured.daily.as_slice()[2], 4);
-    assert_eq!(fake.calls(), (0, 1, 0, 0));
+    )
+}
+
+/// A count answer is cut when it holds as many bins as the platform's row cap
+/// (one fewer is whole), or when the backtester says it was truncated.
+#[test]
+fn a_count_answer_at_the_row_cap_or_said_truncated_is_truncated() {
+    for (held, said, cut) in [(2u32, false, false), (3, false, true), (1, true, true)] {
+        let mut fake = Fake::new(limits(5, None, 3));
+        fake.bins = Box::new(move |_, _| {
+            Ok(Bins {
+                bins: (0..held)
+                    .map(|bin| Bin {
+                        start: ts("2026-11-22T00:00:00Z")
+                            .checked_add(Duration::from_mins(5 * u64::from(bin)))
+                            .unwrap(),
+                        count: 1,
+                        group: Vec::new(),
+                    })
+                    .collect(),
+                truncated: said,
+                ..Bins::default()
+            })
+        });
+        let rig = Rig::new(&format!("bins-cap-{held}-{said}"));
+        let measured = run_all(&fake, &rig, &bins_plan(), None, &NoCache).unwrap();
+        assert_eq!(
+            measured.alerts,
+            u64::from(held),
+            "{held} bins, truncated {said}"
+        );
+        assert_eq!(
+            measured.lower_bound,
+            if cut {
+                vec![LowerBound::Truncated]
+            } else {
+                vec![]
+            },
+            "{held} bins under a cap of 3, truncated {said}"
+        );
+    }
 }
 
 fn native_plan(chunks: u32) -> Plan {
@@ -1398,6 +1457,40 @@ fn a_measurement_is_cached_and_a_second_execution_sends_nothing() {
     assert_eq!(second.alerts, first.alerts);
 }
 
+/// What the command looks up before it asks the tenant anything: the kept
+/// measurement, as if nothing were sent; a miss, or one kept for fewer
+/// samples than asked, is none.
+#[test]
+fn a_kept_measurement_is_found_without_a_request_and_a_miss_is_none() {
+    let fake = fake_of(THREE_DAYS);
+    let cache = MemoryCache::new();
+    let rig = Rig::new("cache-lookup");
+    let folded = folded_one(14);
+    let extracted = extracted();
+    let window = window();
+    let input = |samples| ExecInput {
+        extracted: &extracted,
+        window: &window,
+        budget: None,
+        cache: &cache,
+        samples,
+    };
+    assert_eq!(cached(&fake, rig.cx(), &folded, &input(0)), None);
+    let first = run_all(&fake, &rig, &folded, None, &cache).unwrap();
+    assert_eq!(first.queries_sent, 1);
+    assert_eq!(first.alerts, 3);
+    let kept = cached(&fake, rig.cx(), &folded, &input(0)).unwrap();
+    assert_eq!(
+        kept,
+        Measurement {
+            queries_sent: 0,
+            ..first
+        }
+    );
+    assert_eq!(cached(&fake, rig.cx(), &folded, &input(2)), None);
+    assert_eq!(fake.total(), 1);
+}
+
 /// The plan holds how far back its data starts *from now* (`retention_needed`,
 /// and the same figure in a retention warning), which differs between two runs
 /// of one UTC day. It is not what the measurement depends on, so it must not
@@ -1740,6 +1833,29 @@ fn a_mismatch_with_a_fallback_measures_the_rule_run_by_run() {
         "the folded replay, its three checks, the fallback's two"
     );
     assert_eq!(measured.lower_bound, []);
+}
+
+/// The fallback measures the rule for it, so what it measured is kept once,
+/// under the rule's own key, and found by the next run; never under the
+/// fallback's plan as well.
+#[test]
+fn a_fallbacks_measurement_is_kept_under_the_rules_key_alone() {
+    let rig = Rig::new("fallback-cached");
+    let fake = disagreeing_fake();
+    let cache = MemoryCache::new();
+    let checked = with_fallback(two_run_fallback());
+    let first = run_with(&fake, &rig, &checked, None, &cache, &at_run_time).unwrap();
+    assert_eq!(first.notes, [Note::SelfCheckMismatch]);
+    assert_eq!(cache.len(), 1);
+    let again = run_with(&fake, &rig, &checked, None, &cache, &at_run_time).unwrap();
+    assert_eq!(fake.total(), 6, "the second run sent nothing");
+    assert_eq!(
+        again,
+        Measurement {
+            queries_sent: 0,
+            ..first
+        }
+    );
 }
 
 #[test]

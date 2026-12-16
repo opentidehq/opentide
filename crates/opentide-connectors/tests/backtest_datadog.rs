@@ -560,6 +560,22 @@ async fn the_cursor_is_followed_and_the_pages_are_joined() {
     assert_eq!(bodies[1]["page"], json!({ "cursor": "cursor-2" }));
 }
 
+/// A chunk reads at most a thousand pages (`MAX_PAGES`): the last one that still
+/// names a cursor makes the bins `truncated`, and no page after it is asked for.
+#[tokio::test]
+async fn a_chunk_stops_at_the_page_cap_and_is_truncated() {
+    let stand = Stand::new().await;
+    // Every page names the next.
+    stand.post("bins_page_1").await;
+    let bins = stand
+        .bins(&grouped("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(stand.bodies().await.len(), 1_000);
+    assert!(bins.truncated);
+    assert!(!bins.partial);
+}
+
 #[tokio::test]
 async fn a_row_is_a_minute_of_a_group_with_the_columns_in_order() {
     let stand = Stand::new().await;
