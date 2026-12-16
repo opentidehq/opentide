@@ -555,7 +555,7 @@ enum Expect {
 }
 
 /// Each search and what it reads, in the groups of the test below.
-const SPLUNK_RISK_CASES: [(&str, Expect); 101] = [
+const SPLUNK_RISK_CASES: [(&str, Expect); 107] = [
     // The risk index and data model, read from the tree.
     ("index=risk | stats count", Expect::Risk),
     ("index = risk | stats count", Expect::Risk),
@@ -715,6 +715,14 @@ const SPLUNK_RISK_CASES: [(&str, Expect); 101] = [
         "index=main [ | inputlookup idx | fields index ]",
         Expect::Unresolved,
     ),
+    // Outside a subsearch, `fields index` and `table index` build nothing.
+    ("index=main | fields index", Expect::Replayed),
+    ("index=main | table index", Expect::Replayed),
+    // A number is a literal name, not a token.
+    ("index=123 | stats count", Expect::Replayed),
+    ("index IN (123, main)", Expect::Replayed),
+    ("| metadata type=hosts index=123", Expect::Replayed),
+    ("| metadata type=hosts index=$idx$", Expect::Unresolved),
     // A search that does not parse is read as text: the safe side.
     ("index=risk | stats count by (", Expect::Risk),
     (

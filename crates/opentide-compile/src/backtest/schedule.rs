@@ -1629,6 +1629,11 @@ mod tests {
             "0 0 0 ? * 2#6",
             "0 0 0 ? * 2#0",
             "0 0 0 ? * XL",
+            // `#` and `nL` are Quartz's, of the day of week, and never with a step
+            "0 0 * * 1#2",
+            "0 0 * * 5L",
+            "0 0 0 ? * 2#1/2",
+            "0 0 0 5L * ?",
         ] {
             assert_eq!(
                 not_modelled(&cron_of(expression), &window),
@@ -2761,6 +2766,19 @@ mod tests {
         assert_eq!(minutes.len(), 60);
         assert_eq!(minutes[0], "2027-03-28T01:00:00Z");
         assert_eq!(minutes[59], "2027-03-28T01:59:00Z");
+        // a minute the rule names in the skipped hour is shifted, and no other
+        assert_eq!(
+            times(
+                &zoned_rule(
+                    "FREQ=MINUTELY;BYHOUR=2;BYMINUTE=30",
+                    "Europe/Paris",
+                    "2027-03-01T00:00:00",
+                ),
+                &win("2027-03-28T00:00:00Z", "2027-03-28T03:00:00Z"),
+                Duration::ZERO,
+            ),
+            vec!["2027-03-28T01:30:00Z"]
+        );
     }
 
     #[test]
