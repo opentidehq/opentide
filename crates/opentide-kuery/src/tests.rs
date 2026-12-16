@@ -688,6 +688,25 @@ fn parse_errors_say_what_is_wrong() {
     assert!(codes_of("message:cannot ").contains(&codes::KUERY_PARSE_ERROR.to_string()));
 }
 
+/// #3604: a brace ends a clause as a bracket does: `1}or b` is no value Kibana reads as
+/// one (`}` is one of its special characters), so the message names none.
+#[test]
+fn an_implicit_and_names_no_value_across_a_brace() {
+    let message = |src: &str| {
+        find(src, codes::KUERY_PARSE_ERROR)
+            .unwrap_or_else(|| panic!("{src}"))
+            .message
+    };
+    for src in ["(a:1}or b:2)", "(a:1 or}b:2) c:3", "a:1}b c:2"] {
+        let said = message(src);
+        assert!(!said.contains("no implicit"), "{src}: {said}");
+        assert!(said.contains("near `}"), "{src}: {said}");
+    }
+    // Inside braces, two values with no `and` are still named.
+    assert!(message("x:{y:1 z:2}").contains("no implicit `and`; `1 z`"));
+    assert!(message("a:1 b:2").contains("no implicit `and`; `1 b`"));
+}
+
 #[test]
 fn recovery_fragments_get_no_advice() {
     // Kibana reads nothing past the first error: one syntax error, no
