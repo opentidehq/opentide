@@ -7,7 +7,7 @@
 //!   ends or by walking its tokens (`inspect::ranges_disagree`): what the crate's
 //!   corpus tests hold of the corpus, held of every input.
 //! - `typo`: in `T | where X <comparison> ...`, a name one edit from a column of
-//!   `T` (as its schema has them, every one) and not one itself is an unknown
+//!   `T` (as the catalogue has them, every one) and not one itself is an unknown
 //!   column; and when hover says `X` is a column (of a table or an ASIM schema),
 //!   `X` less a letter is.
 //! - `datatable`: after `datatable(a: t, ...)[...]`, a name it does not declare
@@ -125,13 +125,13 @@ fn unknown(diagnostics: &[Diagnostic], name: &str) -> bool {
         .any(|d| d.code == codes::KQL_UNKNOWN_COLUMN && d.message.starts_with(&format!("'{name}'")))
 }
 
-/// The columns of the table `table`, every one, as the schema reads them from the
-/// catalogue (hover lists only the first 24).
+/// The columns of the Azure Monitor table `table`, every one, from the catalogue (hover
+/// lists only the first 24, and the schema is what the checks hold).
 fn table_columns(table: &str) -> BTreeSet<String> {
-    opentide_kql::columns(table, opentide_kql::Dialect::Sentinel)
-        .pipelines
-        .first()
-        .map(|p| p.source.columns.iter().map(|c| c.name.clone()).collect())
+    opentide_kql::catalog::azure_monitor()
+        .get(table)
+        .and_then(|t| t.columns.as_ref())
+        .map(|columns| columns.iter().map(|c| c.name.to_string()).collect())
         .unwrap_or_default()
 }
 
