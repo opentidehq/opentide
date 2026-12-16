@@ -11,12 +11,12 @@
 //!
 //! Only the generators whose clean draws all parse are held: Kibana KQL's (none
 //! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
-//! syntax error). Datadog's (none of 4,000 fixed-seed clean draws, nor of the
+//! syntax error), Datadog's (none of 4,000 fixed-seed clean draws, nor of the
 //! nightly's corpus, has one), and Lucene's in each dialect (none of 11,236
 //! clean draws of 12,000 a dialect, once a range bound no longer wrote an
-//! escaped space, which Lucene's `RANGE_GOOP` ends at). KQL's, SPL's and EQL's write some that do not parse without a
-//! flaw, and ES|QL's a few (3 in 18,084), so a check there would fail on the
-//! generator.
+//! escaped space, which Lucene's `RANGE_GOOP` ends at). KQL's, SPL's and EQL's
+//! write some that do not parse without a flaw, and ES|QL's a few (3 in
+//! 18,084), so a check there would fail on the generator.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
