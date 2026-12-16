@@ -26,6 +26,9 @@ struct Names {
     functions: Vec<String>,
     /// The aggregates among them.
     aggregates: Vec<String>,
+    /// The functions, and the aggregates, that need an argument
+    /// ([`needs_an_argument`]): where a missing one is a flaw.
+    needing: (Vec<String>, Vec<String>),
     /// Field names, as written (`@timestamp`, `#repo`, `Vendor.id`).
     fields: Vec<String>,
     /// `event_simpleName` values.
@@ -42,6 +45,16 @@ fn plain(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
         && !body.ends_with('.')
+}
+
+/// Whether a call of `function` with no argument lacks one: a parameter it
+/// requires, with no default, that is not deprecated (the catalog's reading of
+/// CrowdStrike's tables).
+fn needs_an_argument(function: &opentide_cql::catalog::Function) -> bool {
+    function
+        .parameters
+        .iter()
+        .any(|p| p.required && p.default.is_none() && !p.deprecated)
 }
 
 fn names() -> &'static Names {
@@ -65,6 +78,22 @@ fn names() -> &'static Names {
                 .filter(|f| f.aggregate)
                 .map(|f| f.name.clone())
                 .collect(),
+            needing: catalog
+                .functions
+                .iter()
+                .filter(callable)
+                .filter(|f| needs_an_argument(f))
+                .map(|f| (f.name.clone(), f.aggregate))
+                .fold(
+                    (Vec::new(), Vec::new()),
+                    |(mut all, mut aggregates), (name, aggregate)| {
+                        if aggregate {
+                            aggregates.push(name.clone());
+                        }
+                        all.push(name);
+                        (all, aggregates)
+                    },
+                ),
             fields: catalog
                 .fields
                 .iter()
@@ -84,15 +113,22 @@ fn names() -> &'static Names {
 
 /// A query drawn from `u`.
 pub fn query(u: &mut Unstructured<'_>) -> String {
+    drawn(u).0
+}
+
+/// [`query`], and its [`Flaw`] when the flaw drawn found a place.
+pub fn drawn(u: &mut Unstructured<'_>) -> (String, Option<Flaw>) {
     let mut draw = Draw::new(u);
     let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
-    Cql {
+    let flaw = flaws.flaw();
+    let mut cql = Cql {
         d: draw,
         depth: Depth::new(2),
         flaws,
         cat: names(),
-    }
-    .query()
+    };
+    let text = cql.query();
+    (text, flaw.filter(|_| !cql.flaws.pending()))
 }
 
 struct Cql<'u, 'a> {
@@ -293,6 +329,7 @@ impl Cql<'_, '_> {
             2 => format!("*{}*", self.word()),
             1 => self.regex(),
             1 => format!("?{}", self.word()),
+            1 => format!("?{{{}={}}}", self.word(), self.word()),
             else 1 => format!("?{{{}={}}}", self.word(), self.string()),
         )
     }
@@ -329,6 +366,20 @@ impl Cql<'_, '_> {
             .unwrap_or_else(|| (if aggregate { "count" } else { "head" }).to_owned())
     }
 
+    /// A function (an aggregate) that needs an argument: a call of it with
+    /// none is the flaw `cql_missing_parameter` names.
+    fn needing(&mut self, aggregate: bool) -> String {
+        let pool = if aggregate {
+            &self.cat.needing.1
+        } else {
+            &self.cat.needing.0
+        };
+        let at = self.d.below(pool.len());
+        pool.get(at)
+            .cloned()
+            .unwrap_or_else(|| (if aggregate { "percentile" } else { "groupBy" }).to_owned())
+    }
+
     fn argument(&mut self) -> String {
         let value = choose!(self.d;
             4 => self.field(),
@@ -348,12 +399,17 @@ impl Cql<'_, '_> {
     }
 
     fn call(&mut self, aggregate: bool) -> String {
+        self.call_of(aggregate, true)
+    }
+
+    /// A call; `flawable`: where a call with no argument lacks one (not after
+    /// `field =~`, whose field is the call's).
+    fn call_of(&mut self, aggregate: bool, flawable: bool) -> String {
+        if flawable && self.flaws.take(Flaw::MissingArgument) {
+            return format!("{}()", self.needing(aggregate));
+        }
         let name = self.function_name(aggregate);
-        let count = if self.flaws.take(Flaw::MissingArgument) {
-            0
-        } else {
-            *weighted(&mut self.d, &[(3, 0usize), (4, 1), (3, 2), (1, 3)])
-        };
+        let count = *weighted(&mut self.d, &[(3, 0usize), (4, 1), (3, 2), (1, 3)]);
         let args: Vec<String> = (0..count).map(|_| self.argument()).collect();
         format!("{name}({})", args.join(", "))
     }
@@ -378,7 +434,8 @@ impl Cql<'_, '_> {
         } else {
             self.filter_stage()
         };
-        format!("{{ {inner} }}")
+        // On a line of its own: a stage's `// comment` would hold it.
+        format!("{{ {inner}\n}}")
     }
 
     fn expression(&mut self) -> String {
@@ -422,7 +479,7 @@ impl Cql<'_, '_> {
     fn field_shorthand(&mut self) -> String {
         let field = self.field();
         let negated = if self.d.chance(1, 4) { "!" } else { "" };
-        let call = self.call(false);
+        let call = self.call_of(false, false);
         format!("{field} =~ {negated}{call}")
     }
 
@@ -445,12 +502,22 @@ impl Cql<'_, '_> {
         format!("{field} match {{ {} }}", branches.join(" "))
     }
 
+    /// What a saved query's argument takes: a word, a string or a number (no
+    /// regex, no parameter).
+    fn saved_value(&mut self) -> String {
+        choose!(self.d;
+            2 => self.word(),
+            2 => self.string(),
+            else 1 => self.d.below(100_000).to_string(),
+        )
+    }
+
     fn saved_query(&mut self) -> String {
         let word = self.word();
         if self.d.flip() {
             format!("${word}()")
         } else {
-            let (name, value) = (self.word(), self.value());
+            let (name, value) = (self.word(), self.saved_value());
             format!("${word}({name}={value})")
         }
     }
@@ -507,7 +574,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("cql.rs"),
-            0x3568_fe2d_c927_58af,
+            0xaa8f_7d44_eeaa_43f8,
             |written| {
                 for bytes in buffers(1_500, 0x3164_0000_0005) {
                     written.add(&super::query(&mut Unstructured::new(&bytes)));
@@ -515,6 +582,8 @@ mod tests {
             },
         );
     }
+
+    use opentide_cql::catalog::{Catalog, Parameter};
 
     use super::{Cql, Depth, Flaws, names, plain};
     use crate::generate::Draw;
@@ -537,6 +606,57 @@ mod tests {
         for name in ["", "1a", "@1", "#", "-a", "a-b", "a.", "a b", "é"] {
             assert!(!plain(name), "{name}");
         }
+    }
+
+    /// A parameter with the three facts [`super::needs_an_argument`] reads.
+    fn parameter(required: bool, default: Option<&str>, deprecated: bool) -> Parameter {
+        Parameter {
+            name: "p".to_owned(),
+            ty: "string".to_owned(),
+            required,
+            unnamed: false,
+            multi: false,
+            query: false,
+            default: default.map(str::to_owned),
+            values: Vec::new(),
+            values_open: false,
+            deprecated_values: Vec::new(),
+            min: None,
+            max: None,
+            aliases: Vec::new(),
+            deprecated,
+            deprecated_since: None,
+        }
+    }
+
+    /// Whether a call with no argument of a function with `parameters` lacks
+    /// one. The catalog has no required, deprecated parameter without a
+    /// default, so the census cannot tell `!p.deprecated` from its absence:
+    /// each fact is pinned both ways here, on crafted parameters.
+    #[test]
+    fn a_function_needs_an_argument_for_a_required_live_parameter_with_no_default() {
+        let needs = |parameters: Vec<Parameter>| {
+            let mut function = Catalog::cached().functions[0].clone();
+            function.parameters = parameters;
+            super::needs_an_argument(&function)
+        };
+        assert!(needs(vec![parameter(true, None, false)]));
+        // Each fact turned the other way.
+        assert!(!needs(vec![parameter(false, None, false)]));
+        assert!(!needs(vec![parameter(true, Some("1"), false)]));
+        assert!(!needs(vec![parameter(true, None, true)]));
+        assert!(!needs(Vec::new()));
+        // Any one parameter that needs it is enough, wherever it is.
+        assert!(needs(vec![
+            parameter(true, None, true),
+            parameter(false, None, false),
+            parameter(true, None, false),
+        ]));
+        assert!(!needs(vec![
+            parameter(true, None, true),
+            parameter(false, None, false),
+            parameter(true, Some("x"), false),
+        ]));
     }
 
     /// What `f` writes over a range of draws, with no flaw.
