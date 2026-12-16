@@ -89,9 +89,9 @@ opentide commands
 ```
 
 ```text output-of="opentide commands"
-validate         Validate objects and queries
-  query          Check rule queries offline, or on the tenants (--live)
-query            Run a read-only query on platform tenants and show rows
+validate               Validate objects and queries
+  query                Check rule queries offline, or on the tenants (--live)
+query                  Run a read-only query on platform tenants and show rows
 ```
 
 ## Exit codes
