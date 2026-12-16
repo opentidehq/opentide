@@ -1932,10 +1932,10 @@ fn what_left_the_file_goes_in_sysdigs_step_alone() {
     assert_eq!(tenant.ids("macro"), Vec::<i64>::new(), "the append went");
 }
 
-/// Pins the real run's current behaviour: a run narrowed to rules that sends
-/// none to Sysdig counts no entries pending, so it skips the platform for want
-/// of rules and does not report the broken `sysdig.toml`. A dry run of the
-/// same command currently disagrees and refuses on the file (#3915).
+/// A run narrowed to rules that sends none to Sysdig has no entries to send
+/// and does not read `sysdig.toml` (#3915): a broken file is not what it
+/// reports, and the dry run says what the real run does. With `--platform
+/// sysdig` both skip the platform for want of rules.
 #[test]
 fn a_narrowed_run_with_no_sysdig_rule_does_not_read_a_broken_file_as_entries() {
     let tenant = Tenant::new();
@@ -1949,26 +1949,117 @@ fn a_narrowed_run_with_no_sysdig_rule_does_not_read_a_broken_file_as_entries() {
         ],
     );
     add_datadog(ws.path());
-    let (code, out, err) = cli(
-        ws.path(),
-        &[
-            "--json",
-            "deploy",
+    for dry in [false, true] {
+        let mut argv = vec!["--json", "deploy"];
+        if dry {
+            argv.push("--dry-run");
+        }
+        argv.extend([
             "--platform",
             "sysdig",
             "--strategy",
             "RELEASE",
             "--uuid",
             DATADOG_RULE,
+        ]);
+        let (code, out, err) = cli(ws.path(), &argv);
+        assert_eq!(code, 0, "dry run {dry}: {out}\n{err}");
+        let document = Json::parse(&out).unwrap();
+        assert_eq!(text(&document, "status"), "skipped", "dry run {dry}: {out}");
+        assert_eq!(
+            text(&document, "message"),
+            "No rules to deploy for this platform",
+            "dry run {dry}"
+        );
+        assert!(!out.contains("falco_definition_name"), "{out}");
+    }
+    assert!(sent(&rt, &server).is_empty(), "nothing is sent");
+}
+
+/// Without `--platform`, a run narrowed to a Datadog rule plans and sends
+/// that rule alone, the dry run as the real run: a broken `sysdig.toml`, which
+/// no rule of the run reaches, refuses neither (#3915).
+#[test]
+fn a_broken_file_does_not_refuse_a_run_narrowed_to_another_platforms_rule() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        BROKEN_FILE,
+        &[
+            ("a-datadog.yaml", datadog_rule()),
+            ("shell.yaml", tuning_rule("PRODUCTION")),
         ],
     );
-    assert_eq!(code, 0, "{out}\n{err}");
-    let document = Json::parse(&out).unwrap();
-    assert_eq!(text(&document, "status"), "skipped", "{out}");
-    assert_eq!(
-        text(&document, "message"),
-        "No rules to deploy for this platform"
+    add_datadog(ws.path());
+    let argv = [
+        "--json",
+        "deploy",
+        "--strategy",
+        "RELEASE",
+        "--uuid",
+        DATADOG_RULE,
+    ];
+    // The real run gets as far as the Datadog tenant, whose keys are unset.
+    let (code, out, err) = cli(ws.path(), &argv);
+    assert!(!out.contains("falco_definition_name"), "{out}\n{err}");
+    let run = Json::parse(&out).unwrap();
+    let platforms: Vec<&str> = rows(&run, "results")
+        .iter()
+        .map(|row| text(row, "platform"))
+        .collect();
+    assert_eq!(platforms, ["datadog"], "{out}");
+    assert_eq!(code, 1, "the Datadog tenant has no keys: {out}");
+    let (code, out, err) = cli(
+        ws.path(),
+        &[&argv[..2], &["--dry-run"], &argv[2..]].concat(),
     );
-    assert!(!out.contains("falco_definition_name"), "{out}");
+    assert_eq!(code, 0, "{out}\n{err}");
+    let plan = Json::parse(&out).unwrap();
+    assert_eq!(text(&plan, "status"), "completed", "{out}");
+    let changes = rows(&plan, "changes");
+    assert_eq!(changes.len(), 1, "{out}");
+    assert_eq!(text(changes[0], "uuid"), DATADOG_RULE, "{out}");
+    assert_eq!(text(changes[0], "platform"), "datadog", "{out}");
+    assert!(sent(&rt, &server).is_empty(), "nothing is sent");
+}
+
+/// A full run for another platform does not read `sysdig.toml` either, the
+/// dry run as the real run: a broken file refuses neither.
+#[test]
+fn a_broken_file_does_not_refuse_a_full_run_for_another_platform() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        BROKEN_FILE,
+        &[
+            ("a-datadog.yaml", datadog_rule()),
+            ("shell.yaml", tuning_rule("PRODUCTION")),
+        ],
+    );
+    add_datadog(ws.path());
+    let argv = [
+        "--json",
+        "deploy",
+        "--platform",
+        "datadog",
+        "--strategy",
+        "RELEASE",
+        "--all",
+    ];
+    // The real run gets as far as the Datadog tenant, whose keys are unset.
+    let (code, out, err) = cli(ws.path(), &argv);
+    assert!(!out.contains("falco_definition_name"), "{out}\n{err}");
+    assert_eq!(code, 1, "the Datadog tenant has no keys: {out}");
+    let (code, out, err) = cli(
+        ws.path(),
+        &[&argv[..2], &["--dry-run"], &argv[2..]].concat(),
+    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    let plan = Json::parse(&out).unwrap();
+    let changes = rows(&plan, "changes");
+    assert_eq!(changes.len(), 1, "{out}");
+    assert_eq!(text(changes[0], "uuid"), DATADOG_RULE, "{out}");
     assert!(sent(&rt, &server).is_empty(), "nothing is sent");
 }
