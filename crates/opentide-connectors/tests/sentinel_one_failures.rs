@@ -167,13 +167,20 @@ fn the_deployer_creates_replaces_and_deletes_by_the_recorded_id() {
         Some("9001")
     );
     let api = server("DELETE", RULES_PATH, ResponseTemplate::new(200));
+    wait(
+        Mock::given(method("GET"))
+            .and(path(RULES_PATH))
+            .respond_with(listed(json!([])))
+            .mount(&api),
+    );
     assert_eq!(deploy(&api, Operation::Delete, "9001", b"").unwrap(), None);
-    let deletes = wait(api.received_requests()).unwrap();
-    let [delete] = deletes.as_slice() else {
-        panic!("{deletes:?}")
+    let sent = wait(api.received_requests()).unwrap();
+    let [delete, read] = sent.as_slice() else {
+        panic!("{sent:?}")
     };
     let filter: serde_json::Value = serde_json::from_slice(&delete.body).unwrap();
     assert_eq!(filter["filter"]["ids"], json!([9001]), "{filter}");
+    assert_eq!(read.url.query(), Some("ids=9001"));
     // Nothing is sent for an id that is not a number or a body that is not JSON.
     let api = server("DELETE", RULES_PATH, ResponseTemplate::new(200));
     let error = deploy(&api, Operation::Delete, "ru-1", b"").unwrap_err();
@@ -213,28 +220,28 @@ fn listed(data: serde_json::Value) -> ResponseTemplate {
 /// A request as (method, query).
 type Sent = Vec<(String, Option<String>)>;
 
-/// The delete of rule 9001 through the deployer, its `DELETE` answered
-/// *delete* and the read of the rule *read*: the outcome, and the requests
-/// sent.
-fn delete_answered(
-    delete: ResponseTemplate,
-    read: ResponseTemplate,
+/// The delete of rule 9001 through the deployer, its `DELETE`s answered
+/// *deletes* and the reads of the rule *reads*, each answer once and in
+/// order: the outcome, and the requests sent.
+fn delete_answered_in_turn(
+    deletes: Vec<ResponseTemplate>,
+    reads: Vec<ResponseTemplate>,
 ) -> (
     Result<opentide_connectors::connector::DeployOutcome, DeployError>,
     Sent,
 ) {
     let api = wait(async {
         let api = MockServer::start().await;
-        Mock::given(method("DELETE"))
-            .and(path(RULES_PATH))
-            .respond_with(delete)
-            .mount(&api)
-            .await;
-        Mock::given(method("GET"))
-            .and(path(RULES_PATH))
-            .respond_with(read)
-            .mount(&api)
-            .await;
+        for (verb, answers) in [("DELETE", deletes), ("GET", reads)] {
+            for answer in answers {
+                Mock::given(method(verb))
+                    .and(path(RULES_PATH))
+                    .respond_with(answer)
+                    .up_to_n_times(1)
+                    .mount(&api)
+                    .await;
+            }
+        }
         api
     });
     let request = DeployRequest::new("9001".to_owned(), Operation::Delete, Vec::new());
@@ -252,12 +259,32 @@ fn delete_answered(
     (done, sent)
 }
 
-/// The requests of a delete that read the rule after its `DELETE`.
-fn deleted_then_read() -> Sent {
-    vec![
+/// The delete of rule 9001 through the deployer, its `DELETE` answered
+/// *delete* and the read of the rule *read*: the outcome, and the requests
+/// sent.
+fn delete_answered(
+    delete: ResponseTemplate,
+    read: ResponseTemplate,
+) -> (
+    Result<opentide_connectors::connector::DeployOutcome, DeployError>,
+    Sent,
+) {
+    delete_answered_in_turn(vec![delete], vec![read])
+}
+
+/// The requests of a delete that read the rule after each of its *passes*
+/// `DELETE`s.
+fn deleted_then_read(passes: usize) -> Sent {
+    let pass = [
         ("DELETE".to_owned(), None),
         ("GET".to_owned(), Some("ids=9001".to_owned())),
-    ]
+    ];
+    std::iter::repeat_n(pass, passes).flatten().collect()
+}
+
+/// The console's `200` to a `DELETE` that matched one rule.
+fn affected_1() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"data": {"affected": 1}}))
 }
 
 /// A REMOVED rule the console no longer holds (#3849): its `DELETE` answers
@@ -285,7 +312,7 @@ fn a_delete_of_a_rule_the_read_confirms_gone_is_gone() {
             [("rule_gone", vec![("rule_id".to_owned(), "9001".to_owned())])]
         );
         assert_eq!(done.remote_id, None);
-        assert_eq!(sent, deleted_then_read());
+        assert_eq!(sent, deleted_then_read(1));
     }
     // A rule of another id listed is not this one.
     let (done, _) = delete_answered(not_found_400(), listed(json!([{"id": "90010"}])));
@@ -293,10 +320,12 @@ fn a_delete_of_a_rule_the_read_confirms_gone_is_gone() {
 }
 
 /// A `DELETE` that matched the rule (`affected` of `1` or more, or an
-/// answer that does not say) deleted it: nothing is read. Any other refusal
-/// fails the rule with its code, and reads nothing either.
+/// answer that does not say) is read back too, since the console counts a
+/// rule it only disabled (#3849); a read that does not list the rule makes
+/// it deleted, not gone. Any other refusal fails the rule with its code,
+/// and reads nothing.
 #[test]
-fn a_delete_the_console_took_or_refused_reads_nothing() {
+fn a_delete_the_console_took_is_read_back_and_one_it_refused_is_not() {
     for body in [
         json!({"data": {"affected": 1}}),
         json!({"data": {"affected": 2}}),
@@ -311,7 +340,8 @@ fn a_delete_the_console_took_or_refused_reads_nothing() {
         let done = done.unwrap();
         assert!(!done.gone(), "{body}");
         assert!(done.events.is_empty(), "{body}");
-        assert_eq!(sent, [("DELETE".to_owned(), None)], "{body}");
+        assert_eq!(done.remote_id, None);
+        assert_eq!(sent, deleted_then_read(1), "{body}");
     }
     for (status, code, scope) in [
         (401, "sentinel_one_unauthorized", DeployScope::Tenant),
@@ -325,6 +355,132 @@ fn a_delete_the_console_took_or_refused_reads_nothing() {
         reason(&done.unwrap_err(), code, scope, Some(status));
         assert_eq!(sent, [("DELETE".to_owned(), None)], "{status}");
     }
+}
+
+/// A rule the console still lists after a `200` `DELETE` (one it only
+/// disabled, #3849) is deleted again and read again: once a read omits it,
+/// it is deleted, whatever the later `DELETE` answered (`200`, or `400`
+/// "Could not find rule with id", or `affected` `0`, since the earlier pass
+/// matched it).
+#[test]
+fn a_rule_the_console_still_lists_after_a_delete_is_deleted_again() {
+    let disabled = || listed(json!([{"id": "9001", "status": "Disabled"}]));
+    for second in [
+        affected_1(),
+        not_found_400(),
+        ResponseTemplate::new(200).set_body_json(json!({"data": {"affected": 0}})),
+    ] {
+        let (done, sent) = delete_answered_in_turn(
+            vec![affected_1(), second],
+            vec![disabled(), listed(json!([]))],
+        );
+        let done = done.unwrap();
+        assert!(!done.gone());
+        assert!(done.events.is_empty());
+        assert_eq!(sent, deleted_then_read(2));
+    }
+    // Listed after the first and the second pass, gone after the third.
+    let (done, sent) = delete_answered_in_turn(
+        vec![affected_1(), affected_1(), affected_1()],
+        vec![disabled(), disabled(), listed(json!([]))],
+    );
+    assert!(!done.unwrap().gone());
+    assert_eq!(sent, deleted_then_read(3));
+}
+
+/// A rule the console still lists after three `200` `DELETE`s fails, and
+/// keeps its id (#3849); so does one whose read after a `200` does not show
+/// it gone, and one whose second `DELETE` the console refuses (that
+/// refusal's code, nothing more read). A later pass's `400` while the read
+/// still lists the rule fails with that `400` and what the read showed.
+#[test]
+fn a_delete_the_console_does_not_finish_fails() {
+    let active = || listed(json!([{"id": "9001", "status": "Active"}]));
+    let (done, sent) = delete_answered_in_turn(
+        vec![affected_1(), affected_1(), affected_1(), affected_1()],
+        vec![active(), active(), active(), listed(json!([]))],
+    );
+    let error = done.unwrap_err();
+    assert_eq!(
+        reason(
+            &error,
+            "sentinel_one_request_failed",
+            DeployScope::Rule,
+            Some(200)
+        ),
+        "Unforeseen error with code [200]: the delete answered {\"data\":{\"affected\":1}}; \
+         the console still lists the rule (Active) after 3 deletes"
+    );
+    assert_eq!(sent, deleted_then_read(3));
+
+    for (read, shown) in [
+        (
+            ResponseTemplate::new(500),
+            "reading the rule back answered HTTP 500, which does not show it gone",
+        ),
+        (
+            ResponseTemplate::new(404).set_body_json(json!({"errors": [{"detail": "9001"}]})),
+            "reading the rule back answered HTTP 404, which does not show it gone",
+        ),
+        (
+            ResponseTemplate::new(200).set_body_string("<html>gateway</html>"),
+            "reading the rule back answered HTTP 200 without a readable list of rules",
+        ),
+    ] {
+        let (done, sent) = delete_answered(affected_1(), read);
+        let error = done.unwrap_err();
+        assert_eq!(
+            reason(
+                &error,
+                "sentinel_one_request_failed",
+                DeployScope::Rule,
+                Some(200)
+            ),
+            format!(
+                "Unforeseen error with code [200]: the delete answered \
+                 {{\"data\":{{\"affected\":1}}}}; {shown}"
+            )
+        );
+        assert_eq!(sent, deleted_then_read(1), "{shown}");
+    }
+
+    let (done, sent) = delete_answered_in_turn(
+        vec![
+            affected_1(),
+            ResponseTemplate::new(500).set_body_json(json!({"errors": [{"code": 5}]})),
+        ],
+        vec![active(), listed(json!([]))],
+    );
+    reason(
+        &done.unwrap_err(),
+        "sentinel_one_request_failed",
+        DeployScope::Rule,
+        Some(500),
+    );
+    let mut expected = deleted_then_read(1);
+    expected.push(("DELETE".to_owned(), None));
+    assert_eq!(sent, expected);
+
+    let (done, sent) = delete_answered_in_turn(
+        vec![affected_1(), not_found_400()],
+        vec![active(), active()],
+    );
+    let error = done.unwrap_err();
+    reason(
+        &error,
+        "sentinel_one_rule_invalid",
+        DeployScope::Rule,
+        Some(400),
+    );
+    assert!(
+        error
+            .failure
+            .field("detail")
+            .unwrap()
+            .ends_with("; the console still lists the rule (Active)"),
+        "{error:?}"
+    );
+    assert_eq!(sent, deleted_then_read(2));
 }
 
 /// A read that does not confirm the rule gone fails the rule with the
@@ -341,6 +497,10 @@ fn a_delete_the_read_does_not_confirm_gone_fails() {
         (
             listed(json!([{"id": "9001", "name": "held"}])),
             "the console still lists the rule".to_owned(),
+        ),
+        (
+            listed(json!([{"id": "9001", "status": "Active"}])),
+            "the console still lists the rule (Active)".to_owned(),
         ),
         (
             ResponseTemplate::new(404).set_body_json(json!({"errors": [{"detail": "9001"}]})),
@@ -375,7 +535,7 @@ fn a_delete_the_read_does_not_confirm_gone_fails() {
                 .as_str()
             )
         );
-        assert_eq!(sent, deleted_then_read(), "{shown}");
+        assert_eq!(sent, deleted_then_read(1), "{shown}");
     }
     // A `404` keeps its own code; a `200` that matched no rule fails as
     // unforeseen, with the console's answer.

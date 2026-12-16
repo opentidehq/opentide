@@ -226,12 +226,15 @@ fn read_of(
     read
 }
 
+/// The reads of a rule after its `DELETE`, each its status and body.
+type Reads<'a> = &'a [(u16, &'a str)];
+
 /// The delete of `cs-rule-missing` through the deployer: the cassette's
-/// sign-in and its `DELETE` answered `delete_status`, then, unless that is
-/// `200`, the read of the rule answered `status` with `body`.
+/// sign-in and its `DELETE` answered `delete_status`, then each read of the
+/// rule of *reads*, answered `status` with `body`.
 fn delete_missing(
     delete_status: u16,
-    read: Option<(u16, &str)>,
+    reads: Reads<'_>,
 ) -> (
     Result<opentide_connectors::connector::DeployOutcome, ConnectorError>,
     cassette_support::Replay,
@@ -241,8 +244,8 @@ fn delete_missing(
     assert_eq!(delete.request.method, "DELETE");
     delete.response.status = delete_status;
     let mut interactions = vec![full.interactions[0].clone(), delete.clone()];
-    if let Some((status, body)) = read {
-        interactions.push(read_of(&delete, status, body));
+    for (status, body) in reads {
+        interactions.push(read_of(&delete, *status, body));
     }
     let replay = cassette_support::replay_cassette(
         opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions),
@@ -274,25 +277,26 @@ fn delete_missing(
 /// A REMOVED rule CrowdStrike no longer holds (#3849): its `DELETE`
 /// answers `404` (`409` while a delete runs), which a route answers too, so
 /// the rule is read back; a `200` read that does not hold it (CrowdStrike's
-/// `404` error in `errors`, no item, or the item being deleted) confirms it
-/// gone: the deploy is [`RULE_GONE`](opentide_connectors::connector::RULE_GONE),
-/// not a delete, and nothing more is sent.
+/// `404` error in `errors`, or no item) confirms it gone: the deploy is
+/// [`RULE_GONE`](opentide_connectors::connector::RULE_GONE), not a delete,
+/// and nothing more is sent. A rule the read lists `deleting` is read again
+/// until a read omits it.
 #[test]
 fn crowdstrike_a_delete_of_a_rule_the_read_confirms_gone_is_gone() {
-    for (delete, body) in [
-        (
-            404,
-            r#"{"meta":{},"resources":[],"errors":[{"code":404,"message":"rule not found"}]}"#,
-        ),
-        (404, r#"{"meta":{},"resources":[],"errors":[]}"#),
-        (
-            409,
-            r#"{"meta":{},"resources":[{"id":"v3","rule_id":"cs-rule-missing","status":"deleting"}],"errors":[]}"#,
-        ),
-    ] {
-        let (done, replay) = delete_missing(delete, Some((200, body)));
+    let omitted =
+        r#"{"meta":{},"resources":[],"errors":[{"code":404,"message":"rule not found"}]}"#;
+    let deleting = r#"{"meta":{},"resources":[{"id":"v3","rule_id":"cs-rule-missing","status":"deleting"}],"errors":[]}"#;
+    let cases: [(u16, Reads<'_>); 5] = [
+        (404, &[(200, omitted)]),
+        (404, &[(200, r#"{"meta":{},"resources":[],"errors":[]}"#)]),
+        (409, &[(200, omitted)]),
+        (409, &[(200, deleting), (200, omitted)]),
+        (404, &[(200, deleting), (200, deleting), (200, omitted)]),
+    ];
+    for (delete, reads) in cases {
+        let (done, replay) = delete_missing(delete, reads);
         let done = done.unwrap();
-        assert!(done.gone(), "{body}");
+        assert!(done.gone(), "{delete} {reads:?}");
         let events: Vec<_> = done
             .events
             .iter()
@@ -304,24 +308,25 @@ fn crowdstrike_a_delete_of_a_rule_the_read_confirms_gone_is_gone() {
                 "rule_gone",
                 vec![("rule_id".to_owned(), "cs-rule-missing".to_owned())]
             )],
-            "{body}"
+            "{reads:?}"
         );
         assert_eq!(done.remote_id, None);
-        // The sign-in, the `DELETE`, the read: nothing else.
-        assert_eq!(replay.proxy.verify(), Vec::new(), "{body}");
+        // The sign-in, the `DELETE`, the reads: nothing else.
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{reads:?}");
     }
 }
 
 /// A read that does not confirm the rule gone fails the rule with the
 /// `DELETE`'s refusal and what the read showed (#3849): the rule still held
-/// (by its `rule_id`), a read answered otherwise than 2xx (a `404` naming the
-/// rule too), a 2xx that is not CrowdStrike's envelope. Another refusal of
-/// the `DELETE` (`400`, `403`) reads nothing.
+/// (by its `rule_id`), still `deleting` after three reads, a read answered
+/// otherwise than 2xx (a `404` naming the rule too), a 2xx that is not
+/// CrowdStrike's envelope. Another refusal of the `DELETE` (`400`, `403`)
+/// reads nothing.
 #[test]
 fn crowdstrike_a_delete_the_read_does_not_confirm_gone_fails() {
-    let refused = |delete, read| {
-        let (done, replay) = delete_missing(delete, read);
-        assert_eq!(replay.proxy.verify(), Vec::new(), "{read:?}");
+    let refused = |delete, reads: Reads<'_>| {
+        let (done, replay) = delete_missing(delete, reads);
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{reads:?}");
         let error = done.unwrap_err();
         let (message, detail) = refusal(&error);
         assert_eq!(
@@ -335,37 +340,57 @@ fn crowdstrike_a_delete_the_read_does_not_confirm_gone_fails() {
     };
     let hint = "Verify API permission, and check if the rule was not already removed from the \
                 console";
-    for (delete, body, shown) in [
+    let deleting = r#"{"meta":{},"resources":[{"id":"v3","rule_id":"cs-rule-missing","status":"deleting"}],"errors":[]}"#;
+    let active = r#"{"meta":{},"resources":[{"id":"v2","rule_id":"cs-rule-missing","status":"active"}],"errors":[]}"#;
+    let cases: [(u16, Reads<'_>, &str); 7] = [
+        (404, &[(200, active)], "the tenant still lists the rule"),
         (
-            404,
-            r#"{"meta":{},"resources":[{"id":"v2","rule_id":"cs-rule-missing","status":"active"}],"errors":[]}"#,
+            409,
+            &[(
+                200,
+                r#"{"meta":{},"resources":[{"id":"cs-rule-missing"}],"errors":[]}"#,
+            )],
             "the tenant still lists the rule",
         ),
         (
             409,
-            r#"{"meta":{},"resources":[{"id":"cs-rule-missing"}],"errors":[]}"#,
+            &[(200, deleting), (200, deleting), (200, deleting)],
+            "the tenant still lists the rule (deleting) after 3 reads",
+        ),
+        (
+            404,
+            &[(200, deleting), (200, active)],
             "the tenant still lists the rule",
         ),
         (
+            409,
+            &[(200, deleting), (500, NOT_SERVED)],
+            "reading the rule back answered HTTP 500, which does not show it gone",
+        ),
+        (
             404,
-            r#"{"meta":{},"resources":[],"errors":[{"code":500,"message":"busy"}]}"#,
+            &[(
+                200,
+                r#"{"meta":{},"resources":[],"errors":[{"code":500,"message":"busy"}]}"#,
+            )],
             "reading the rule back answered HTTP 200 without a readable list of rules",
         ),
         (
             404,
-            "<html>gateway</html>",
+            &[(200, "<html>gateway</html>")],
             "reading the rule back answered HTTP 200 without a readable list of rules",
         ),
-    ] {
+    ];
+    for (delete, reads, shown) in cases {
         assert_eq!(
-            refused(delete, Some((200, body))),
+            refused(delete, reads),
             format!("{hint}; {shown}"),
-            "{body}"
+            "{reads:?}"
         );
     }
     for status in [404, 403, 500] {
         assert_eq!(
-            refused(404, Some((status, NOT_SERVED))),
+            refused(404, &[(status, NOT_SERVED)]),
             format!(
                 "{hint}; reading the rule back answered HTTP {status}, which does not show it \
                  gone"
@@ -373,7 +398,7 @@ fn crowdstrike_a_delete_the_read_does_not_confirm_gone_fails() {
         );
     }
     for delete in [400, 403, 500] {
-        assert_eq!(refused(delete, None), hint, "{delete}");
+        assert_eq!(refused(delete, &[]), hint, "{delete}");
     }
 }
 

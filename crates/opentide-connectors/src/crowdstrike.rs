@@ -34,9 +34,9 @@ use tokio_util::sync::CancellationToken;
 use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployEvent, DeployOutcome,
-    DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner,
-    Row, TenantContext, columns_of, flatten, probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployEvent,
+    DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
+    QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten, probe_verdict,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -550,30 +550,62 @@ fn not_found_error(error: &Json) -> bool {
 /// in the background, and a rule being deleted refuses a `DELETE` (`409`).
 const DELETING: &str = "deleting";
 
+/// How long a deploy waits before it reads again a rule the tenant lists as
+/// being deleted ([`Session::delete_detection_rule`]); doubled for each
+/// read after.
+const DELETING_PAUSE: Duration = Duration::from_millis(500);
+
+/// Why the read of a rule after its delete does not confirm it gone
+/// ([`confirms_gone`], #3849).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotGone {
+    /// The tenant still lists the rule with `status` `deleting`: its
+    /// background delete has not finished, and may still fail.
+    Deleting,
+    /// The tenant still lists the rule, in another status.
+    Held,
+    /// The read answered otherwise: what it showed.
+    Unread(String),
+}
+
+impl std::fmt::Display for NotGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Deleting => f.write_str("the tenant still lists the rule (deleting)"),
+            Self::Held => f.write_str("the tenant still lists the rule"),
+            Self::Unread(shown) => f.write_str(shown),
+        }
+    }
+}
+
 /// Whether the read of *rule_id* (`GET ?ids=`) that answered `status` with
 /// `body` confirms the rule gone (#3849): a 2xx that lists no item for it
-/// ([`held_rule`]: none, or only errors of code `404`), or lists it with
-/// `status` `deleting`. Only a 2xx confirms: it proves the route, the token
-/// and the cloud right, where a `404` may be a route's, whatever its words.
+/// ([`held_rule`]: none, or only errors of code `404`). Only a 2xx confirms:
+/// it proves the route, the token and the cloud right, where a `404` may be
+/// a route's, whatever its words. A rule listed `deleting` is still held:
+/// its background delete may fail, as CrowdStrike's Terraform provider
+/// reads it (it waits while a rule is `deleting`).
 ///
 /// # Errors
 ///
-/// What the read showed instead, for the failure's detail: the rule still
-/// held, an answer that is not a 2xx, or a 2xx that is not CrowdStrike's
-/// envelope.
-pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<(), String> {
+/// What the read showed instead, for the failure's detail: the rule being
+/// deleted ([`NotGone::Deleting`]) or otherwise held, an answer that is not
+/// a 2xx, or a 2xx that is not CrowdStrike's envelope.
+pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<(), NotGone> {
     if !(200..300).contains(&status) {
-        return Err(format!(
+        return Err(NotGone::Unread(format!(
             "reading the rule back answered HTTP {status}, which does not show it gone"
-        ));
+        )));
     }
     match held_rule(status, body, rule_id) {
         Ok(None) => Ok(()),
-        Ok(Some(held)) if held.get("status").and_then(Json::as_str) == Some(DELETING) => Ok(()),
-        Ok(Some(_)) => Err("the tenant still lists the rule".to_owned()),
-        Err(_) => Err(format!(
+        Ok(Some(held)) if held.get("status").and_then(Json::as_str) == Some(DELETING) => {
+            Err(NotGone::Deleting)
+        }
+        Ok(Some(_)) => Err(NotGone::Held),
+        Err(_) => Err(NotGone::Unread(format!(
             "reading the rule back answered HTTP {status} without a readable list of rules"
-        )),
+        ))),
     }
 }
 
@@ -851,8 +883,10 @@ impl<'a> Session<'a> {
     /// `404` (CrowdStrike's for a rule it does not hold, and a route's) or
     /// `409` (a rule being deleted) is followed by a read of the rule
     /// (`GET ?ids=`, as drift reads it): only a read that confirms it gone
-    /// ([`confirms_gone`]) makes it gone; else the `DELETE`'s refusal fails
-    /// the rule, with what the read showed (#3849).
+    /// ([`confirms_gone`]) makes it gone. A rule the read lists `deleting` is
+    /// read again, after a pause, [`DELETE_PASSES`] reads in all; else the
+    /// `DELETE`'s refusal fails the rule, with what the last read showed
+    /// (#3849).
     pub async fn delete_detection_rule(&self, rule_id: &str) -> Result<bool, ConnectorError> {
         let url = self.ids_url(rule_id);
         let answer = self
@@ -865,13 +899,29 @@ impl<'a> Session<'a> {
                           from the console"
             .to_owned();
         if matches!(answer.status, 404 | 409) {
-            let read = self
-                .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
-                .await?;
-            match confirms_gone(read.status, read.json().as_ref(), rule_id) {
-                Ok(()) => return Ok(true),
-                Err(shown) => detail = format!("{detail}; {shown}"),
-            }
+            let mut pause = DELETING_PAUSE;
+            let mut reads = 1;
+            let shown = loop {
+                let read = self
+                    .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
+                    .await?;
+                match confirms_gone(read.status, read.json().as_ref(), rule_id) {
+                    Ok(()) => return Ok(true),
+                    Err(NotGone::Deleting) if reads < DELETE_PASSES => {}
+                    Err(NotGone::Deleting) => {
+                        break format!("{} after {DELETE_PASSES} reads", NotGone::Deleting);
+                    }
+                    Err(shown) => break shown.to_string(),
+                }
+                tokio::select! {
+                    biased;
+                    () = self.cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
+                    () = tokio::time::sleep(pause) => {}
+                }
+                pause *= 2;
+                reads += 1;
+            };
+            detail = format!("{detail}; {shown}");
         }
         Err(refused(
             self.cx,
@@ -1389,9 +1439,9 @@ mod tests {
     }
 
     /// Only a 2xx confirms a rule gone (#3849): one that lists no item for
-    /// it, or its item being deleted. A `404`, even one naming the rule, any
-    /// other status, the rule held, and a body that is not the envelope do
-    /// not, and say so.
+    /// it. A rule listed `deleting` is still held, told apart from one in
+    /// another status; a `404`, even one naming the rule, any other status,
+    /// and a body that is not the envelope do not confirm it, and say so.
     #[test]
     fn a_rule_is_confirmed_gone_only_by_a_2xx_that_does_not_hold_it() {
         let gone = |status, text: &str| confirms_gone(status, Some(&parsed(text)), "r1");
@@ -1402,21 +1452,22 @@ mod tests {
                 r#"{"resources":[],"errors":[{"code":404,"message":"x"}]}"#,
             ),
             (299, r#"{"resources":[{"id":"r2"}]}"#),
-            (200, r#"{"resources":[{"id":"r1","status":"deleting"}]}"#),
-            (
-                200,
-                r#"{"resources":[{"id":"v2","rule_id":"r1","status":"deleting"}]}"#,
-            ),
         ] {
             assert_eq!(gone(status, text), Ok(()), "{status} {text}");
+        }
+        for text in [
+            r#"{"resources":[{"id":"r1","status":"deleting"}]}"#,
+            r#"{"resources":[{"id":"v2","rule_id":"r1","status":"deleting"}]}"#,
+        ] {
+            assert_eq!(gone(200, text), Err(NotGone::Deleting), "{text}");
         }
         let named = r#"{"resources":[],"errors":[{"code":404,"message":"rule r1 not found"}]}"#;
         for status in [199, 300, 404, 409, 500] {
             assert_eq!(
                 gone(status, named),
-                Err(format!(
+                Err(NotGone::Unread(format!(
                     "reading the rule back answered HTTP {status}, which does not show it gone"
-                )),
+                ))),
                 "{status}"
             );
         }
@@ -1425,21 +1476,28 @@ mod tests {
             r#"{"resources":[{"id":"r1","status":"Deleting"}]}"#,
             r#"{"resources":[{"id":"r1"}]}"#,
         ] {
-            assert_eq!(
-                gone(200, text),
-                Err("the tenant still lists the rule".to_owned()),
-                "{text}"
-            );
+            assert_eq!(gone(200, text), Err(NotGone::Held), "{text}");
         }
-        let unreadable = Err(
+        let unreadable = Err(NotGone::Unread(
             "reading the rule back answered HTTP 200 without a readable list of rules".to_owned(),
-        );
+        ));
         assert_eq!(gone(200, r#"{"errors":[]}"#), unreadable);
         assert_eq!(
             gone(200, r#"{"resources":[],"errors":[{"code":403}]}"#),
             unreadable
         );
         assert_eq!(confirms_gone(200, None, "r1"), unreadable);
+    }
+
+    /// What a read that does not confirm a rule gone says.
+    #[test]
+    fn a_read_that_does_not_confirm_gone_says_what_it_showed() {
+        assert_eq!(
+            NotGone::Deleting.to_string(),
+            "the tenant still lists the rule (deleting)"
+        );
+        assert_eq!(NotGone::Held.to_string(), "the tenant still lists the rule");
+        assert_eq!(NotGone::Unread("x y".into()).to_string(), "x y");
     }
 
     fn audit_request(body: &str, expect: crate::connector::Expect, disabled: bool) -> AuditRequest {
