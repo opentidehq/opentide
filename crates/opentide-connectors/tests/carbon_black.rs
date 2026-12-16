@@ -1226,23 +1226,7 @@ fn first_rule_over(
         opentide_connectors::connector::DeployError,
     >,
 ) {
-    use opentide_connectors::connector::Deployer;
-    let recorded = support::cassette("carbon_black/deploy");
-    let tenant = start(opentide_cassette::Cassette::new(
-        &recorded.scenario,
-        recorded.recorded_from.clone(),
-        interactions,
-    ));
-    let inputs = fixture("carbon_black");
-    let step = plan(&items(inputs.get("deploy").unwrap())[1], 0);
-    let now = jiff::Timestamp::from_second(1_793_088_000).unwrap();
-    let outcome = block_on(async {
-        CarbonBlack::default()
-            .deploy(tenant.cx(), &request_of(&step, now))
-            .await
-    })
-    .unwrap();
-    (tenant, outcome)
+    step_over(1, interactions)
 }
 
 fn codes(warnings: &[opentide_connectors::connector::DeployWarning]) -> Vec<(&str, &str)> {
@@ -1337,6 +1321,112 @@ fn carbon_black_a_refused_take_out_fails_the_rule_and_the_others_go_on() {
         [("report_auto_deleted", "Fourth rule")]
     );
     assert!(partial.events.is_empty(), "{partial:?}");
+}
+
+/// The deploy of the fixture's step `index` through the Deployer, over
+/// `interactions`.
+fn step_over(
+    index: usize,
+    interactions: Vec<Interaction>,
+) -> (
+    Replayed,
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+) {
+    use opentide_connectors::connector::Deployer;
+    let recorded = support::cassette("carbon_black/deploy");
+    let tenant = start(opentide_cassette::Cassette::new(
+        &recorded.scenario,
+        recorded.recorded_from.clone(),
+        interactions,
+    ));
+    let inputs = fixture("carbon_black");
+    let step = plan(&items(inputs.get("deploy").unwrap())[index], 0);
+    let now = jiff::Timestamp::from_second(1_793_088_000).unwrap();
+    let outcome = block_on(async {
+        CarbonBlack::default()
+            .deploy(tenant.cx(), &request_of(&step, now))
+            .await
+    })
+    .unwrap();
+    (tenant, outcome)
+}
+
+/// The one other report that holds the first rule's IOC, with another IOC,
+/// and the `PUT` that would take it out, which the tenant refuses.
+fn refused_take_out() -> (serde_json::Value, Interaction) {
+    let other = serde_json::json!({"id": "ioc-other", "match_type": "query", "values": ["x"]});
+    let held = other_report(
+        "report-other",
+        "Another rule",
+        serde_json::json!([other, first_rules_ioc()]),
+    );
+    let mut put = put_back(&held, serde_json::json!([other]), 400);
+    put.response.body = Body::Text(r#"{"message": "bad"}"#.into());
+    (held, put)
+}
+
+/// #3619, #3849: a delete whose own report the watchlist lacks, but whose
+/// IOC another report still holds and the tenant refused to take out, is not
+/// gone already: the rule fails, with no partial outcome, so no `rule_gone`
+/// (nothing else was cleaned, so only the failed take-out tells it apart).
+#[test]
+fn carbon_black_a_delete_whose_take_out_is_refused_is_not_gone() {
+    let (held, put) = refused_take_out();
+    let mut interactions = lookup_of(&["report-other"], &[&held]);
+    interactions.push(put);
+    let inputs = fixture("carbon_black");
+    assert!(!plan(&items(inputs.get("deploy").unwrap())[4], 0).deployment);
+    let (tenant, outcome) = step_over(4, interactions);
+    let failed = outcome.unwrap_err();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(failed.failure.code, "tenant_refused");
+    let reports = "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/reports";
+    assert_eq!(
+        failed.failure.message,
+        format!(
+            "Carbon Black found absent the rule's report \"Carbon Black Lucene Rule\", but could \
+             not take the rule's IOC out of 1 other report(s), which still alert for it: \
+             \"Another rule\" (id report-other): Carbon Black Cloud answered HTTP 400 Bad Request \
+             to PUT {reports}/report-other: {{\"message\": \"bad\"}}. Deploy again to retry"
+        )
+    );
+    // Nothing was written or said: no partial outcome, so no `rule_gone`.
+    assert!(failed.partial.is_none(), "{:?}", failed.partial);
+}
+
+/// #3619: a rule whose own report is as sent, but whose IOC another report
+/// still holds and the tenant refused to take out, is not unchanged: the rule
+/// fails, and its partial outcome has no `rule_unchanged` (nothing else was
+/// cleaned, so only the failed take-out tells it apart).
+#[test]
+fn carbon_black_an_unchanged_report_whose_take_out_is_refused_is_not_unchanged() {
+    let (held, put) = refused_take_out();
+    let mut interactions = lookup_of(
+        &["report-other", "report-1"],
+        &[&held, &first_rules_report()],
+    );
+    interactions.push(put);
+    let (tenant, outcome) = step_over(1, interactions);
+    let failed = outcome.unwrap_err();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(failed.failure.code, "tenant_refused");
+    let reports = "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/reports";
+    assert_eq!(
+        failed.failure.message,
+        format!(
+            "Carbon Black left unchanged the rule's report \"Carbon Black Lucene Rule\", but could \
+             not take the rule's IOC out of 1 other report(s), which still alert for it: \
+             \"Another rule\" (id report-other): Carbon Black Cloud answered HTTP 400 Bad Request \
+             to PUT {reports}/report-other: {{\"message\": \"bad\"}}. Deploy again to retry"
+        )
+    );
+    let partial = failed.partial.as_deref().unwrap();
+    assert!(partial.events.is_empty(), "{partial:?}");
+    assert!(!partial.unchanged());
+    assert!(partial.warnings.is_empty(), "{partial:?}");
 }
 
 /// #3619: of two reports titled with the rule's name, the last is the rule's;
