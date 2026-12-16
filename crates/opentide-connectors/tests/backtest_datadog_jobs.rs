@@ -177,14 +177,11 @@ impl Stand {
     }
 
     /// A tenant whose API address nothing listens on: every connection is
-    /// refused. It is registered.
+    /// refused. It is registered. Port 1, which no server of a test running
+    /// at the same time can take (below every ephemeral range), as a port
+    /// bound and released can be (#3749).
     async fn dead() -> Self {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let stand = Self::at(true, Some(format!("http://127.0.0.1:{port}"))).await;
+        let stand = Self::at(true, Some("http://127.0.0.1:1".to_owned())).await;
         stand.backtest.configure(&stand.tenant, &OPTED_IN);
         stand
     }
