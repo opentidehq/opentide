@@ -618,11 +618,69 @@ mod stray_tests {
     use super::*;
     use rustls::pki_types::pem::PemObject as _;
 
-    /// The case's own cassette: one sign-in, then seven rule reads.
+    /// A cassette of the case's shape (`deploy-tenants/dry-run-defender-read`):
+    /// one Entra sign-in, then seven Graph rule reads, written here so that
+    /// re-recording the command line's case leaves this crate's tests alone.
     fn defender_read() -> Cassette {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/cassettes/golden/dry-run-defender-read.json");
-        Cassette::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+        use crate::cassette::{Body, Interaction, Request, Response};
+        let tenant = "00000000-0000-4000-8000-00000000de1d";
+        let sign_in = Interaction {
+            request: Request {
+                method: "POST".into(),
+                url: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"),
+                headers: vec![(
+                    "content-type".into(),
+                    "application/x-www-form-urlencoded".into(),
+                )],
+                body: Body::Text(
+                    "grant_type=client_credentials&client_id=00000000-0000-4000-8000-00000000c11d\
+                     &client_secret=REDACTED&scope=https%3A%2F%2Fgraph.microsoft.com%2F.default"
+                        .into(),
+                ),
+            },
+            response: Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: Body::Text(
+                    r#"{"token_type":"Bearer","expires_in":3599,"access_token":"REDACTED"}"#.into(),
+                ),
+            },
+        };
+        let read = |rule: &str, status: u16| Interaction {
+            request: Request {
+                method: "GET".into(),
+                url: format!(
+                    "https://graph.microsoft.com/beta/security/rules/detectionRules/\
+                     opentide-00000000-0000-4000-8047-0000000000{rule}"
+                ),
+                headers: vec![
+                    ("authorization".into(), "Bearer REDACTED".into()),
+                    ("content-type".into(), "application/json".into()),
+                ],
+                body: Body::Text(String::new()),
+            },
+            response: Response {
+                status,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: Body::Text("{}".into()),
+            },
+        };
+        let reads = [
+            ("d1", 404),
+            ("d2", 200),
+            ("d3", 404),
+            ("d4", 404),
+            ("d6", 200),
+            ("d7", 404),
+            ("d8", 200),
+        ];
+        Cassette::new(
+            "dry-run-defender-read",
+            vec![],
+            std::iter::once(sign_in)
+                .chain(reads.into_iter().map(|(rule, status)| read(rule, status)))
+                .collect(),
+        )
     }
 
     /// A client as a connector is one: every request through *proxy*,

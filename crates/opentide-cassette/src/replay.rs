@@ -200,6 +200,14 @@ struct Sequence {
 impl Respond for Sequence {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
         if !forwarded(request, self.origin.as_deref()) {
+            // Named on stderr (nextest keeps it with the test's output), so a
+            // recurrence of #3749 says where the stray came: its method and
+            // path, never a header or body.
+            eprintln!(
+                "opentide-cassette: ignored a request that did not come through the proxy: {} {}",
+                request.method,
+                request.url.path()
+            );
             return ResponseTemplate::new(MISMATCH_STATUS)
                 .set_body_string("not a request of this replay's proxy");
         }
