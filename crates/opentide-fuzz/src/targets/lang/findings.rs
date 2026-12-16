@@ -6,16 +6,18 @@
 //! about a word the text does not have. Each module here holds one language's
 //! findings and answers to the text they cover, in the direction a working
 //! engine never breaks, on any input; each check has a test that feeds it a
-//! broken answer. Kibana KQL's own are `super::kuery`'s.
+//! broken answer. Kibana KQL's own are `super::kuery`'s. YARA's also tie its
+//! editing requests to each other and to `yara-x-parser`'s tree (#3602).
 
 use opentide_analysis::{AnalyzeResponse, HighlightToken, LanguageId};
 
-use super::Setting;
+use super::{EXTRA_MAX_INPUT, Setting};
 
 mod datadog;
 mod eql;
 mod exabeam;
 mod lucene;
+mod yara;
 mod yaral;
 
 /// The checks of `language`'s module on the analysis of `text` in the default
@@ -27,6 +29,11 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Lucene => lucene::exercise(text, &response.tokens),
         LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
         LanguageId::Yaral => yaral::exercise(text, &response.diagnostics),
+        // Each name of a larger text costs a parse a request: such a text is a
+        // corpus file the sampled lines hold.
+        LanguageId::Yara if text.len() <= EXTRA_MAX_INPUT => {
+            yara::exercise(text, &response.diagnostics, &response.tokens);
+        }
         _ => {}
     }
 }

@@ -213,6 +213,16 @@ run the replay once on the unmutated tree first, or every mutant counts as caugh
 issue is answered like a `mutants` one (section 5), by growing what the replay holds: a seed in
 `crates/opentide-fuzz/seeds/<target>/`, an oracle in the target, or a generator that reaches the code.
 
+**The sample leaves out what no target can call** (#3604): code under a `cfg` the replay's build
+drops (the crate is built as a plain dependency, so a `#[cfg(test)]` statement inside a function
+is out and `#[cfg(not(test))]` code is in), and `UNREACHED` in `weekly_fuzz.py`, a file and its
+functions with the reason each: `opentide-parse`'s `conformance.rs` and the `debug_*` helpers only
+the crates' tests and the corpus gate call. A row of such code is answered "Gone (not sampled any
+more: <reason>)". An entry is for code no target reaches, never for a survivor the replay misses:
+before adding one, look for every caller outside a test, in the crate too (the tests check other
+crates' callers only). A helper a target calls stays (the `gate` check's `debug_kinds`, each
+`debug_lex`, `debug_tree` under Kibana KQL's `debug_parse`).
+
 ## 5. Answering a `mutants` issue
 
 The issue's table lists each survivor with a link to its line at the night's commit, a command to
