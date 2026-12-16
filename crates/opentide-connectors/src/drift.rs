@@ -34,6 +34,7 @@ pub mod path;
 pub mod policy;
 
 use opentide_compile::Json;
+use opentide_schema::platforms::PlatformId;
 use path::Segment;
 
 /// What kind of difference a field has.
@@ -256,23 +257,33 @@ fn is_secret(profile: &Profile, at: &[Segment]) -> bool {
 }
 
 /// The `secrets` patterns of *platform*'s drift profile: the paths under
-/// which nothing is printed.
+/// which nothing is printed. None for a platform without a profile of its
+/// own (CrowdStrike, Bitdefender) or a plugin's.
 #[must_use]
 pub fn secrets_of(platform: &str) -> &'static [&'static str] {
+    PlatformId::parse(platform)
+        .and_then(profile_of)
+        .map_or(&[], |profile| profile.secrets)
+}
+
+/// The drift profile of a built-in platform, `None` for one whose read-back
+/// compares with [`Profile::default`] (CrowdStrike, Bitdefender): a platform
+/// added to the registry fails to compile here until it says which.
+fn profile_of(platform: PlatformId) -> Option<&'static Profile> {
     match platform {
-        "sentinel" => crate::sentinel::DRIFT.secrets,
-        "microsoft_defender" => crate::microsoft_defender::DRIFT.secrets,
-        "splunk" => crate::splunk::DRIFT.secrets,
-        "sentinel_one" => crate::sentinel_one::DRIFT.secrets,
-        "harfanglab" => crate::harfanglab::DRIFT.secrets,
-        "carbon_black_cloud" => crate::carbon_black::DRIFT.secrets,
-        "elastic" => crate::elastic::DRIFT.secrets,
-        "sysdig" => crate::sysdig::DRIFT.secrets,
-        "graylog" => crate::graylog::DRIFT.secrets,
-        "exabeam" => crate::exabeam::DRIFT.secrets,
-        "google_secops" => crate::google_secops::audit::DRIFT.secrets,
-        "datadog" => crate::datadog::DRIFT.secrets,
-        _ => &[],
+        PlatformId::Sentinel => Some(&crate::sentinel::DRIFT),
+        PlatformId::MicrosoftDefender => Some(&crate::microsoft_defender::DRIFT),
+        PlatformId::Splunk => Some(&crate::splunk::DRIFT),
+        PlatformId::SentinelOne => Some(&crate::sentinel_one::DRIFT),
+        PlatformId::Harfanglab => Some(&crate::harfanglab::DRIFT),
+        PlatformId::CarbonBlackCloud => Some(&crate::carbon_black::DRIFT),
+        PlatformId::Elastic => Some(&crate::elastic::DRIFT),
+        PlatformId::Sysdig => Some(&crate::sysdig::DRIFT),
+        PlatformId::Graylog => Some(&crate::graylog::DRIFT),
+        PlatformId::Exabeam => Some(&crate::exabeam::DRIFT),
+        PlatformId::GoogleSecops => Some(&crate::google_secops::audit::DRIFT),
+        PlatformId::Datadog => Some(&crate::datadog::DRIFT),
+        PlatformId::Crowdstrike | PlatformId::Bitdefender => None,
     }
 }
 
@@ -1062,5 +1073,49 @@ mod tests {
                 ("a.b".to_owned(), Some(Json::Str("other".into()))),
             ]
         );
+    }
+
+    /// Each platform's `secrets` are its own profile's; a platform whose
+    /// profile has none, one with no profile of its own and a plugin's have
+    /// none.
+    #[test]
+    fn the_secrets_of_a_platform_are_its_own_profiles() {
+        assert_eq!(
+            secrets_of("elastic"),
+            ["actions[].params", "response_actions[].params"]
+        );
+        assert_eq!(secrets_of("datadog"), ["message"]);
+        assert_eq!(secrets_of("exabeam"), ["sequencesConfig.outcomes.email"]);
+        let none: &[&str] = &[];
+        for platform in [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "harfanglab",
+            "carbon_black_cloud",
+            "sysdig",
+            "graylog",
+            "google_secops",
+            "crowdstrike",
+            "bitdefender",
+            "a_plugin",
+            "Elastic",
+        ] {
+            assert_eq!(secrets_of(platform), none, "{platform}");
+        }
+    }
+
+    /// A path under one of the platform's `secrets` is a secret, one beside
+    /// it is not, and a path that does not read is taken for one.
+    #[test]
+    fn a_secret_path_is_one_under_the_platforms_secrets_or_one_that_does_not_read() {
+        assert!(is_secret_path("elastic", "actions[0].params"));
+        assert!(is_secret_path("elastic", "actions[2].params.body"));
+        assert!(!is_secret_path("elastic", "actions[0].group"));
+        assert!(!is_secret_path("sentinel", "actions[0].params"));
+        assert!(is_secret_path("datadog", "message"));
+        assert!(!is_secret_path("datadog", "name"));
+        assert!(is_secret_path("sentinel", "a["));
     }
 }

@@ -110,15 +110,12 @@ impl Stand {
     }
 
     /// A tenant whose API address nothing listens on: every connection is
-    /// refused. (The stand-in server is up but never asked.)
+    /// refused. (The stand-in server is up but never asked.) Port 1, which no
+    /// server of a test running at the same time can take (below every
+    /// ephemeral range), as a port bound and released can be (#3749).
     async fn unreachable() -> Self {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let server = MockServer::start().await;
-        Self::at(server, &format!("http://127.0.0.1:{port}"))
+        Self::at(server, "http://127.0.0.1:1")
     }
 
     fn at(server: MockServer, uri: &str) -> Self {

@@ -653,11 +653,11 @@ fn a_plugin_launch_without_a_workspace_says_how_to_name_one() {
 fn a_native_server_ignores_opentide_fetch() {
     let dir = tempfile::tempdir().unwrap();
     let ws = corpus(dir.path());
-    // Nothing listens here: the connection is refused.
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    // Nothing listens here: the connection is refused. Port 1, which no
+    // server of a test running at the same time can take (below every
+    // ephemeral range); a port bound and released can be, and the retried
+    // `POST /_query` then reaches that server (#3749).
+    let closed = "http://127.0.0.1:1";
     let platforms = ws.join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
     std::fs::write(

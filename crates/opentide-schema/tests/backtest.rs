@@ -18,13 +18,15 @@ use std::time::Duration;
 
 use jiff::civil::{Date, date};
 use opentide_schema::configuration::backtest::{
-    BUDGET_KEYS, BacktestConfig, Budget, Conditions, Level, Read, Settings, parse_duration,
-    read_layers,
+    BUDGET_KEYS, BacktestConfig, BacktestConfiguration, Budget, Conditions, ExceptionDays, Level,
+    MaxQueries, Read, Settings, Timeout, parse_duration, read_layers,
 };
 use opentide_schema::configuration::checks::{self, Layers};
 use opentide_schema::configuration::resolve::{Folder, Instance, resolve};
 use opentide_schema::configuration::{Severity, bundled, codes, toml as config_toml};
+use opentide_schema::from_node::Context;
 use opentide_schema::generate::configuration::{configuration_router, configuration_schema};
+use opentide_schema::{ErrorKind, FromNode, ValueRule};
 use serde_json::json;
 
 /// An override's name, mean and severity condition.
@@ -170,7 +172,10 @@ fn an_error_fixture_has_no_config_and_the_expired_warning_keeps_it() {
         .iter()
         .find(|(name, _)| name == "invalid/unknown_key.toml")
         .unwrap();
-    assert_eq!(read(&[text]).config, None);
+    let failed = read(&[text]);
+    assert_eq!(failed.config, None);
+    assert!(failed.failed());
+    assert!(!read(&[]).failed());
     let warning = fixtures("warning");
     let (_, text) = warning
         .iter()
@@ -409,6 +414,68 @@ fn max_exception_days_is_1_to_365() {
             "{bad}"
         );
     }
+}
+
+/// The error kinds of `[backtest]`'s whole numbers, as the model reports them
+/// to any reader of its `FromNode` conversion: `below_minimum` under the
+/// least value, `invalid_value` over the greatest or past `u32`.
+#[test]
+fn a_whole_number_under_its_minimum_is_below_minimum_and_over_its_maximum_invalid() {
+    let kinds = |line: &str| {
+        let document = config_toml::parse(&format!("[backtest]\n{line}\n")).unwrap();
+        let mut cx = Context::new();
+        let model = BacktestConfiguration::from_node(document.node(), &mut cx);
+        let kinds: Vec<ErrorKind> = cx.into_errors().iter().map(|error| error.kind).collect();
+        (model.is_some(), kinds)
+    };
+    let below = ErrorKind::InvalidValue(ValueRule::BelowMinimum);
+    let invalid = ErrorKind::InvalidValue(ValueRule::Invalid);
+    for (line, kind) in [
+        ("max_queries_per_rule = 0", below),
+        ("max_queries_per_rule = -1", below),
+        ("max_queries_per_rule = 4294967296", invalid),
+        ("max_exception_days = 0", below),
+        ("max_exception_days = -2", below),
+        ("max_exception_days = 366", invalid),
+        ("max_exception_days = 4294967297", invalid),
+    ] {
+        assert_eq!(kinds(line), (false, vec![kind]), "{line}");
+    }
+    for line in [
+        "max_queries_per_rule = 1",
+        "max_exception_days = 1",
+        "max_exception_days = 365",
+    ] {
+        assert_eq!(kinds(line), (true, vec![]), "{line}");
+    }
+}
+
+/// A `[backtest]` table written back: `timeout` in the largest unit that
+/// divides it, so `"120m"` is `"2h"` and `"2880m"` is `"2d"`.
+#[test]
+fn a_timeout_is_written_in_the_largest_unit_that_divides_it() {
+    let written = |text: &str| {
+        let document = config_toml::parse(&format!("[backtest]\ntimeout = {text}\n")).unwrap();
+        let mut cx = Context::new();
+        let model = BacktestConfiguration::from_node(document.node(), &mut cx).unwrap();
+        assert_eq!(cx.into_errors(), [], "{text}");
+        serde_json::to_value(&model).unwrap()["backtest"]["timeout"].clone()
+    };
+    for (text, shown) in [
+        ("\"90m\"", "90m"),
+        ("\"3h\"", "3h"),
+        ("\"180m\"", "3h"),
+        ("\"2d\"", "2d"),
+        ("\"48h\"", "2d"),
+        ("\"2880m\"", "2d"),
+        ("\"1500m\"", "25h"),
+    ] {
+        assert_eq!(written(text), json!(shown), "{text}");
+    }
+    assert_eq!(
+        serde_json::to_value(Timeout(Duration::from_hours(7 * 24))).unwrap(),
+        json!("7d")
+    );
 }
 
 #[test]
@@ -1719,6 +1786,11 @@ fn the_value_types_name_their_schemas_and_inline_them() {
     assert!(ExpiryDate::inline_schema());
     assert_eq!(ConditionList::schema_name(), "BacktestConditionList");
     assert!(ConditionList::inline_schema());
+    // One name per range: two ranges never share a definition.
+    assert_eq!(MaxQueries::schema_name(), "BacktestInteger_1_4294967295");
+    assert!(MaxQueries::inline_schema());
+    assert_eq!(ExceptionDays::schema_name(), "BacktestInteger_1_365");
+    assert!(ExceptionDays::inline_schema());
 }
 
 #[test]

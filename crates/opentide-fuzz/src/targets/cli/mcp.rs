@@ -249,7 +249,7 @@ pub fn exercise(operations: &[Operation], credential: &str) -> usize {
             }
             Operation::Read(uri) => {
                 let answer = server.read(uri);
-                check_read(uri, &answer);
+                check_read(uri, credential, &answer);
                 no_credential(credential, &answer);
             }
         }
@@ -340,14 +340,19 @@ fn reaches_no_tenant(what: &str, name: &str, arguments: &Map<String, Value>, res
     );
 }
 
-fn check_read(uri: &str, answer: &Answer) {
+/// A read answers one item, of the URI read, or an error that is not the
+/// internal one. A URI that holds the planted `credential` is answered with
+/// it masked (#3707), so its item names another: [`no_credential`] holds it.
+fn check_read(uri: &str, credential: &str, answer: &Answer) {
     let what = format!("read {uri}");
     not_internal(&what, answer);
     if let Answer::Result(result) = answer {
         let contents = result["contents"].as_array();
         assert!(contents.is_some_and(|c| c.len() == 1), "{what}: {result}");
         for item in contents.into_iter().flatten() {
-            assert_eq!(item["uri"], uri, "{what}: {result}");
+            if !uri.contains(credential) {
+                assert_eq!(item["uri"], uri, "{what}: {result}");
+            }
             let text = item["text"].as_str();
             assert!(text.is_some(), "{what}: {result}");
             if item["mimeType"] == "application/json" {
@@ -554,35 +559,48 @@ mod tests {
         assert!(!reaches("run_query", &real, json!({"isError": false})));
     }
 
+    /// The credential of the reads' checks.
+    const PLANTED: &str = "planted-credential-4";
+
     #[test]
     fn a_read_answers_one_item_of_its_own_uri_and_json_is_json() {
         let item = |uri: &str, mime: &str, text: Value| {
             Answer::Result(json!({"contents": [{"uri": uri, "mimeType": mime, "text": text}]}))
         };
-        check_read("u", &item("u", "application/json", json!("{\"a\":1}")));
-        check_read("u", &item("u", "text/plain", json!("not json")));
         check_read(
             "u",
+            PLANTED,
+            &item("u", "application/json", json!("{\"a\":1}")),
+        );
+        check_read("u", PLANTED, &item("u", "text/plain", json!("not json")));
+        check_read(
+            "u",
+            PLANTED,
             &Answer::Error(json!({"code": -32002, "message": "no"})),
         );
         assert!(fails(|| check_read(
             "u",
+            PLANTED,
             &item("v", "text/plain", json!("x"))
         )));
         assert!(fails(|| check_read(
             "u",
+            PLANTED,
             &item("u", "text/plain", json!(1))
         )));
         assert!(fails(|| check_read(
             "u",
+            PLANTED,
             &item("u", "application/json", json!("{"))
         )));
         assert!(fails(|| check_read(
             "u",
+            PLANTED,
             &Answer::Result(json!({"contents": []}))
         )));
         assert!(fails(|| check_read(
             "u",
+            PLANTED,
             &Answer::Result(json!({"contents": [
                 {"uri": "u", "mimeType": "text/plain", "text": "a"},
                 {"uri": "u", "mimeType": "text/plain", "text": "b"}
@@ -590,7 +608,22 @@ mod tests {
         )));
         assert!(fails(|| check_read(
             "u",
+            PLANTED,
             &Answer::Error(json!({"code": -32603, "message": "m"}))
+        )));
+        // A URI that holds the credential is answered masked (#3707): its
+        // item's `uri` is not the one read, and `no_credential` holds it.
+        let holding = format!("opentide://rules/{PLANTED}");
+        check_read(
+            &holding,
+            PLANTED,
+            &item("opentide://rules/***", "text/plain", json!("x")),
+        );
+        // Only then: another credential, and the item must name the URI.
+        assert!(fails(move || check_read(
+            &holding,
+            "another-credential-5",
+            &item("opentide://rules/***", "text/plain", json!("x"))
         )));
     }
 

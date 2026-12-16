@@ -694,6 +694,221 @@ fn carbon_black_refuses_a_created_report_without_an_id() {
     }
 }
 
+/// The first step's create (interactions 0 to 3: the watchlists, the other
+/// rule's report, the `POST`, the watchlist's `PUT`), the `PUT` answered
+/// *status* with *body*, then the `DELETE` of the new report
+/// (`reports/report-1`, as the fifth step recorded it) answered with
+/// *deleted* when it is given.
+fn refused_put(
+    status: u16,
+    body: &str,
+    deleted: Option<(u16, &str)>,
+) -> opentide_cassette::Cassette {
+    let recorded = support::cassette("carbon_black/deploy");
+    let mut interactions = recorded.interactions[..4].to_vec();
+    assert_eq!(interactions[3].request.method, "PUT");
+    interactions[3].response.status = status;
+    interactions[3].response.body = Body::Text(body.to_owned());
+    if let Some((status, body)) = deleted {
+        let mut delete = recorded.interactions[19].clone();
+        assert_eq!(delete.request.method, "DELETE");
+        assert!(delete.request.url.ends_with("/reports/report-1"));
+        delete.response.status = status;
+        delete.response.body = Body::Text(body.to_owned());
+        interactions.push(delete);
+    }
+    opentide_cassette::Cassette::new(
+        &recorded.scenario,
+        recorded.recorded_from.clone(),
+        interactions,
+    )
+}
+
+/// The first step of `client.py`: a new report.
+fn first_step() -> ReportDeploy {
+    let inputs = fixture("carbon_black");
+    let Json::Int(now) = inputs.get("now").unwrap() else {
+        panic!("now is a number")
+    };
+    plan(&items(inputs.get("deploy").unwrap())[0], *now)
+}
+
+/// The methods and paths a tenant was sent, the origin left out.
+fn sent(tenant: &Replayed) -> Vec<String> {
+    tenant
+        .proxy
+        .requests()
+        .iter()
+        .map(|request| {
+            let path = request
+                .url
+                .split_once("/threathunter/watchlistmgr/v3/orgs/ORGKEY01")
+                .map_or(request.url.as_str(), |(_, path)| path);
+            format!("{} {path}", request.method)
+        })
+        .collect()
+}
+
+const WATCHLIST_PUT: &str =
+    "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/watchlists/wl-1";
+const REPORT_1: &str =
+    "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/reports/report-1";
+
+/// #3682: a report the watchlist refuses is deleted again, and the failure
+/// names it. The next deploy creates the report once: the tenant never
+/// holds two, one of them unwatched.
+#[test]
+fn carbon_black_a_report_the_watchlist_refuses_is_deleted_again() {
+    let mut cassette = refused_put(400, r#"{"message": "bad report_ids"}"#, Some((204, "")));
+    // The next deploy, which the watchlist takes.
+    let recorded = support::cassette("carbon_black/deploy");
+    cassette
+        .interactions
+        .extend(recorded.interactions[..4].iter().cloned());
+    let tenant = start(cassette);
+    let step = first_step();
+    let (first, second) = block_on(async {
+        let connector = CarbonBlack::default();
+        let first = connector.deploy_report(tenant.cx(), &step).await;
+        let second = connector.deploy_report(tenant.cx(), &step).await;
+        (first, second)
+    })
+    .unwrap();
+    match first {
+        Err(error @ ConnectorError::Refused { .. }) => assert_eq!(
+            error.text(),
+            format!(
+                "Carbon Black created the report \"Carbon Black Lucene Rule\" but could not add \
+                 it to the watchlist opentide, so the report was deleted again: Carbon Black \
+                 Cloud answered HTTP 400 Bad Request to PUT {WATCHLIST_PUT}: \
+                 {{\"message\": \"bad report_ids\"}}"
+            )
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(second.unwrap(), ReportChange::Created);
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(
+        sent(&tenant),
+        [
+            "GET /watchlists",
+            "GET /reports/report-other",
+            "POST /reports",
+            "PUT /watchlists/wl-1",
+            "DELETE /reports/report-1",
+            "GET /watchlists",
+            "GET /reports/report-other",
+            "POST /reports",
+            "PUT /watchlists/wl-1",
+        ]
+    );
+}
+
+/// #3682: a report the watchlist refuses and that cannot be deleted either
+/// is left behind, unwatched, and no deploy would find it again: the
+/// failure names its id, the one place it is said.
+#[test]
+fn carbon_black_a_report_left_unwatched_is_named_by_its_id() {
+    let tenant = start(refused_put(
+        400,
+        "",
+        Some((500, r#"{"message": "try later"}"#)),
+    ));
+    let outcome = block_on(async {
+        CarbonBlack::default()
+            .deploy_report(tenant.cx(), &first_step())
+            .await
+    })
+    .unwrap();
+    match outcome {
+        Err(error @ ConnectorError::Refused { .. }) => assert_eq!(
+            error.text(),
+            format!(
+                "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but \
+                 could not add it to the watchlist opentide, nor delete it (Carbon Black Cloud \
+                 answered HTTP 500 Internal Server Error to DELETE {REPORT_1}: \
+                 {{\"message\": \"try later\"}}): delete the report report-1 in the console \
+                 before retriggering deployment: Carbon Black Cloud answered HTTP 400 Bad \
+                 Request to PUT {WATCHLIST_PUT}"
+            )
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(sent(&tenant).len(), 5);
+}
+
+/// #3682: a token refused between the create and the watchlist's update is
+/// still the tenant's failure (every later call fails alike), and it names
+/// the report it left behind.
+#[test]
+fn carbon_black_a_token_refused_after_the_create_names_the_report_left() {
+    use opentide_connectors::connector::DeployScope;
+    let tenant = start(refused_put(401, "", Some((401, ""))));
+    let outcome = block_on(async {
+        CarbonBlack::default()
+            .deploy_report(tenant.cx(), &first_step())
+            .await
+    })
+    .unwrap();
+    let error = outcome.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Authentication { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.text(),
+        format!(
+            "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but could \
+             not add it to the watchlist opentide, nor delete it (Carbon Black Cloud answered \
+             HTTP 401 Unauthorized to DELETE {REPORT_1} (check the API ID and key)): delete the \
+             report report-1 in the console before retriggering deployment: Carbon Black Cloud \
+             answered HTTP 401 Unauthorized to PUT {WATCHLIST_PUT} (check the API ID and key)"
+        )
+    );
+    assert_eq!(
+        opentide_connectors::connector::DeployError::from(error).scope,
+        DeployScope::Tenant
+    );
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(sent(&tenant).len(), 5);
+}
+
+/// #3682: a watchlist whose id cannot be a path's segment is refused before
+/// the report is created: nothing is left on the tenant.
+#[test]
+fn carbon_black_a_watchlist_without_an_id_creates_no_report() {
+    let recorded = support::cassette("carbon_black/deploy");
+    let mut interactions = recorded.interactions[..2].to_vec();
+    let Body::Text(answer) = &mut interactions[0].response.body else {
+        panic!("the watchlists' answer is text");
+    };
+    let mut listed: serde_json::Value = serde_json::from_str(answer).unwrap();
+    assert_eq!(listed["results"][0]["name"], "opentide");
+    listed["results"][0]["id"] = serde_json::json!("");
+    *answer = listed.to_string();
+    let tenant = start(opentide_cassette::Cassette::new(
+        &recorded.scenario,
+        recorded.recorded_from.clone(),
+        interactions,
+    ));
+    let outcome = block_on(async {
+        CarbonBlack::default()
+            .deploy_report(tenant.cx(), &first_step())
+            .await
+    })
+    .unwrap();
+    assert!(
+        matches!(outcome, Err(ConnectorError::Refused { .. })),
+        "{outcome:?}"
+    );
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(
+        sent(&tenant),
+        ["GET /watchlists", "GET /reports/report-other"]
+    );
+}
+
 /// #2662: the organisation key is one segment of the path it is asked for
 /// by: `a/b?c#d` asked for `/orgs/a/b`, with a query, another endpoint.
 #[test]

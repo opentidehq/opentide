@@ -154,10 +154,10 @@ fn the_finding_names_the_file_and_the_cause() {
         finding["message"],
         "drift.toml: default must be report, tenant or repository, not \"both\""
     );
+    // The file's own path, in the OS's form (`\` on Windows): compared by
+    // its components.
     assert!(
-        finding["file_path"]
-            .as_str()
-            .unwrap()
+        std::path::Path::new(finding["file_path"].as_str().unwrap())
             .ends_with(".opentide/configurations/drift.toml"),
         "{finding}"
     );

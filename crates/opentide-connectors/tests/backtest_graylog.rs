@@ -1978,6 +1978,19 @@ async fn the_retention_is_the_age_of_the_oldest_message_of_the_rules_streams() {
         (&json!("timestamp"), &json!("asc"), &json!(0), &json!(1))
     );
     assert_eq!(body["timerange"]["type"], "absolute");
+    // The start of the data is looked for over the longest window, 91 days,
+    // to the last millisecond before now.
+    let stamp = |key: &str| {
+        body["timerange"][key]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+    };
+    assert_eq!(
+        stamp("to").duration_since(stamp("from")),
+        jiff::SignedDuration::from_hours(91 * 24) - jiff::SignedDuration::from_millis(1)
+    );
     assert!(backtester(Caps::default()).retention_reads_sources());
 }
 

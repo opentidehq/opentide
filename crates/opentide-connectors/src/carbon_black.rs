@@ -932,6 +932,13 @@ impl ReportRun<'_> {
 
     /// The report does not exist: create it with the IOC and add it to the
     /// watchlist.
+    ///
+    /// A report the watchlist does not list is one no later deploy finds
+    /// (`lookup` reads the watchlist's `report_ids`), so it would be created
+    /// again and the first left behind, unwatched (#3682). The watchlist's
+    /// path is therefore worked out before anything is created, and a
+    /// watchlist that refuses the new report has it deleted again
+    /// ([`ReportRun::unwatched`]).
     async fn create(
         &self,
         mut watchlist: Map<String, Value>,
@@ -939,6 +946,16 @@ impl ReportRun<'_> {
         ioc: &Value,
     ) -> Result<ReportChange, ConnectorError> {
         let (cx, plan) = (self.cx, self.plan);
+        let watchlist_id = watchlist
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let watchlist_path = format!(
+            "{}/{}",
+            self.watchlists_path,
+            seg(&cx.tenant.label, &watchlist_id)?
+        );
         let body = NewReport {
             description: &plan.description,
             iocs_v2: [ioc],
@@ -980,19 +997,54 @@ impl ReportRun<'_> {
             ));
         };
         let mut ids: Vec<Value> = report_ids.into_iter().map(Value::String).collect();
-        ids.push(Value::String(id));
+        ids.push(Value::String(id.clone()));
         watchlist.insert("report_ids".into(), Value::Array(ids));
-        let id = watchlist
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        self.put(
-            &format!("{}/{}", self.watchlists_path, seg(&cx.tenant.label, &id)?),
-            &Value::Object(watchlist),
-        )
-        .await?;
+        if let Err(error) = self.put(&watchlist_path, &Value::Object(watchlist)).await {
+            return Err(self.unwatched(&id, error).await);
+        }
         Ok(ReportChange::Created)
+    }
+
+    /// The report *id* was created but the watchlist did not take it
+    /// (*error*): the report is deleted again, so that the tenant is left as
+    /// the deploy found it and the next deploy creates it once. The error
+    /// returned names the report; when the delete fails too, it names the
+    /// report's id, which nothing else holds: Carbon Black Cloud's deployment
+    /// state keeps no id.
+    async fn unwatched(&self, id: &str, error: ConnectorError) -> ConnectorError {
+        let (cx, plan) = (self.cx, self.plan);
+        let deleted = match seg(&cx.tenant.label, id) {
+            Ok(segment) => {
+                match CarbonBlack::call(
+                    cx,
+                    self.org,
+                    crate::transport::Method::DELETE,
+                    &format!("{}/{segment}", self.reports_path),
+                    NO_BODY,
+                )
+                .await
+                {
+                    Ok(Ok(_)) => Ok(()),
+                    Ok(Err(refused)) => Err(refused.text().to_owned()),
+                    Err(failed) => Err(failed.text()),
+                }
+            }
+            Err(refused) => Err(refused.text()),
+        };
+        let note = match deleted {
+            Ok(()) => format!(
+                "Carbon Black created the report {:?} but could not add it to the watchlist {}, \
+                 so the report was deleted again",
+                plan.report, plan.watchlist
+            ),
+            Err(why) => format!(
+                "Carbon Black created the report {:?} (id {id}) but could not add it to the \
+                 watchlist {}, nor delete it ({why}): delete the report {id} in the console \
+                 before retriggering deployment",
+                plan.report, plan.watchlist
+            ),
+        };
+        unwatched_error(&cx.tenant.label.tenant, error, note)
     }
 
     /// The report exists: retire the IOC from it, or put the IOC in it, as
@@ -1044,6 +1096,30 @@ fn holds_ioc(report: &Map<String, Value>, uuid: &str) -> bool {
             iocs.iter()
                 .any(|ioc| ioc.get("id").and_then(Value::as_str) == Some(uuid))
         })
+}
+
+/// *error*, the watchlist's refusal of the report a deploy just created on
+/// *tenant*, led by *note*, which says what became of the report. A refusal
+/// of the credentials stays one, its message led by the note: every later
+/// call fails alike, so it fails the tenant. Any other failure becomes the
+/// rule's refusal, the note its message and the failure's text its detail,
+/// so that the note (and the id of a report left behind) reaches the user
+/// whatever stopped the update, an interrupt or a lost connection included.
+fn unwatched_error(tenant: &str, error: ConnectorError, note: String) -> ConnectorError {
+    match error {
+        ConnectorError::Authentication {
+            platform,
+            tenant,
+            message,
+            detail,
+        } => ConnectorError::Authentication {
+            platform,
+            tenant,
+            message: format!("{note}: {message}"),
+            detail,
+        },
+        other => ConnectorError::refused(PLATFORM, tenant, note, Some(other.text())),
+    }
 }
 
 /// What a deploy does to a report it found (`next_report`).
@@ -2161,6 +2237,68 @@ mod tests {
             ["a", "b"]
         );
         assert!(ids(serde_json::json!({"report_ids": "a"})).is_err());
+    }
+
+    /// #3682: what stopped the watchlist's update is said after the note of
+    /// what became of the report. A refused token stays the tenant's
+    /// failure; any other failure, an interrupt included, is the rule's
+    /// refusal, so the note always reaches the user.
+    #[test]
+    fn a_report_the_watchlist_refused_is_said_whatever_stopped_the_update() {
+        let note = || "the note".to_owned();
+        match unwatched_error(
+            "t",
+            ConnectorError::Authentication {
+                platform: PLATFORM.into(),
+                tenant: "t".into(),
+                message: "401".into(),
+                detail: Some("logged".into()),
+            },
+            note(),
+        ) {
+            ConnectorError::Authentication {
+                platform,
+                tenant,
+                message,
+                detail,
+            } => {
+                assert_eq!((platform.as_str(), tenant.as_str()), (PLATFORM, "t"));
+                assert_eq!(message, "the note: 401");
+                assert_eq!(detail.as_deref(), Some("logged"));
+            }
+            other => panic!("{other:?}"),
+        }
+        for (error, said) in [
+            (
+                ConnectorError::refused(PLATFORM, "t", "400", Some("why".into())),
+                "400: why",
+            ),
+            (ConnectorError::Cancelled, "interrupted"),
+            (
+                ConnectorError::Timeout {
+                    platform: PLATFORM.into(),
+                    tenant: "t".into(),
+                    address: "https://cbc.invalid".into(),
+                    seconds: 7,
+                },
+                "carbon_black_cloud tenant 't' at https://cbc.invalid sent no complete answer \
+                 within 7s",
+            ),
+        ] {
+            match unwatched_error("other", error, note()) {
+                ConnectorError::Refused {
+                    platform,
+                    tenant,
+                    message,
+                    detail,
+                } => {
+                    assert_eq!((platform.as_str(), tenant.as_str()), (PLATFORM, "other"));
+                    assert_eq!(message, "the note");
+                    assert_eq!(detail.as_deref(), Some(said));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     /// The tenant's HTTP settings carry the timeout asked for and the

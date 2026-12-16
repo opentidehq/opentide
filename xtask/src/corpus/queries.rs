@@ -409,6 +409,42 @@ mod tests {
         }
     }
 
+    /// `rust_report` is the Rust `validate`'s report on a workspace on disk,
+    /// as `validate --json` writes it (its engine findings, its count of
+    /// queries checked), with the CrowdStrike queries and YARA rules it
+    /// checked; a command that is no checking `validate` is refused.
+    #[test]
+    fn rust_report_is_validates_report_with_the_queries_it_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+        std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+        std::fs::write(
+            dir.path().join("objects/rules/a.yaml"),
+            "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: \
+             rule::1.1\nconfigurations:\n  crowdstrike:\n    query: |\n      \
+             #event_simpleName=ProcessRollup2\n  sentinel:\n    query: |\n      \
+             SecurityEvent | wher x\n",
+        )
+        .unwrap();
+        let (report, crowdstrike, yara) =
+            rust_report(dir.path(), &["validate".to_owned()]).unwrap();
+        assert_eq!((crowdstrike, yara), (1, 0));
+        let (found, checked) = engine_findings(&report);
+        let codes: Vec<&str> = found
+            .iter()
+            .filter_map(|item| item["code"].as_str())
+            .collect();
+        assert_eq!(codes, ["kql_unknown_operator"]);
+        assert_eq!(checked, json!(2));
+        assert_eq!(report["stats"]["objects_checked"], json!(1));
+        let refused =
+            rust_report(dir.path(), &["validate".to_owned(), "--fix".to_owned()]).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "`validate --fix` is not a checking validate"
+        );
+    }
+
     /// `rust_lint` is the Rust `lint`'s queries check on a workspace on disk:
     /// a Datadog block's lower-case `and` is its warning, and nothing else.
     #[test]

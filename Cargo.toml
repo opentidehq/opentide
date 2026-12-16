@@ -189,7 +189,7 @@ saphyr = { version = "0.4.1", default-features = false }
 saphyr-parser = "0.4.1"
 # Writing a model as YAML (opentide-schema `node::to_yaml`): saphyr's serde
 # serializer, without its deserializer (and the parser fork it brings).
-serde-saphyr = { version = "2.1.1", default-features = false, features = ["serialize"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["serialize"] }
 # opentide-schema-derive, the `#[derive(FromNode)]` proc-macro.
 proc-macro2 = "1"
 quote = "1"
@@ -261,7 +261,7 @@ caseless = "0.2"
 # `application/x-www-form-urlencoded` bodies and query strings.
 form_urlencoded = "1.2"
 # JSON Schema validation (the CLI's schema tests, xtask's codegen check).
-jsonschema = { version = "0.64.1", default-features = false }
+jsonschema = { version = "0.65.0", default-features = false }
 # xtask only: `cargo xtask bench` reads each benchmarked process's peak RSS
 # from wait4(2), whose safe wrapper this is (the workspace forbids `unsafe`).
 wait4 = "0.2"

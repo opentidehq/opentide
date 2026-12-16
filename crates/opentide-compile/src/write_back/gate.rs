@@ -633,16 +633,19 @@ mod tests {
     #[test]
     fn blame_says_when_it_tried_only_some_of_the_candidates() {
         let (ws, _) = workspace(&[("/ws/x.yaml", b"a: 1\n".to_vec())]);
+        let blame_of = |many: usize| {
+            let mut plan = plan_of(vec![FileEdit {
+                findings: (0..many).collect(),
+                ..edit("/ws/x.yaml", "a: 1\n", "a: x\n")
+            }]);
+            plan.findings = many;
+            plan.tenants = vec!["t".to_owned(); many];
+            plan.intents = (0..many).map(|n| set(n, n, "a", "x")).collect();
+            let run = |_: &[FileEdit]| -> Result<Validation, String> { Err("closed".to_owned()) };
+            blame(&plan, &ws, &[], &run)
+        };
         let many = BLAME_LIMIT + 3;
-        let mut plan = plan_of(vec![FileEdit {
-            findings: (0..many).collect(),
-            ..edit("/ws/x.yaml", "a: 1\n", "a: x\n")
-        }]);
-        plan.findings = many;
-        plan.tenants = vec!["t".to_owned(); many];
-        plan.intents = (0..many).map(|n| set(n, n, "a", "x")).collect();
-        let run = |_: &[FileEdit]| -> Result<Validation, String> { Err("closed".to_owned()) };
-        let (broke, note) = blame(&plan, &ws, &[], &run);
+        let (broke, note) = blame_of(many);
         assert_eq!(
             broke.len(),
             BLAME_LIMIT,
@@ -653,6 +656,16 @@ mod tests {
             note.contains(&format!("first {BLAME_LIMIT} of {many}")),
             "{note}"
         );
+        // One over the limit is partial; exactly the limit is tried whole.
+        let (broke, note) = blame_of(BLAME_LIMIT + 1);
+        assert_eq!(broke, (0..BLAME_LIMIT).collect::<Vec<_>>());
+        assert_eq!(
+            note.as_deref(),
+            Some("only the first 32 of 33 candidate findings were tried one by one")
+        );
+        let (broke, note) = blame_of(BLAME_LIMIT);
+        assert_eq!(broke, (0..BLAME_LIMIT).collect::<Vec<_>>());
+        assert_eq!(note, None);
     }
 
     fn default_validation(ws: &Workspace) -> Validation {
