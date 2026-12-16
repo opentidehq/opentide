@@ -1,14 +1,15 @@
 # What each language's passes cost (`cargo xtask throughput`, ADR 0014):
 # parse alone and full analysis, over the short corpus and the external
 # public rules. `<pass>` is the bench binary's own instructions in the
-# counted pass (glibc and the loader left out), held within 3%;
-# `<pass>_allocations` its entries into the allocator in the counted
-# pass, held within a few calls. Two tables are not languages:
-# `[datasets]`, each embedded dataset's first use, and `[modifiers]`, a
-# deploy plan's modifiers (#3401). Written by
-# `cargo xtask throughput --record`, the highest of several runs. Record
-# again when a change lowers counts on purpose, or raises them on purpose
-# with the reason in its PR.
+# counted pass (glibc and the loader left out), held within 1% (3% on
+# another environment than the one below); `<pass>_allocations` its
+# entries into the allocator in the counted pass, held within a few
+# calls. Two tables are not languages: `[datasets]`, each embedded
+# dataset's first use, and `[modifiers]`, a deploy plan's modifiers
+# (#3401). Written by `cargo xtask throughput --record`, or by
+# `--record-from` a check's counts, the highest of several runs, never
+# by hand. Record again when a change lowers counts, or raises them on
+# purpose with the reason in its PR.
 # Recorded on: valgrind-3.22.0, glibc 2.39, x86_64
 
 [cql]
@@ -22,13 +23,13 @@ parse_external = 14963504
 parse_external_allocations = 9993
 
 [datadog]
-analyze_corpus = 826290
-analyze_corpus_allocations = 2991
-analyze_external = 76206945
-analyze_external_allocations = 216816
-parse_corpus = 446195
+analyze_corpus = 817625
+analyze_corpus_allocations = 2945
+analyze_external = 75537143
+analyze_external_allocations = 213321
+parse_corpus = 446200
 parse_corpus_allocations = 1341
-parse_external = 42796543
+parse_external = 42795782
 parse_external_allocations = 94831
 
 [datasets]
