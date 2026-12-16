@@ -1481,15 +1481,26 @@ impl Deployer for CarbonBlack {
                 };
                 DeployWarning::new(code, report.title.clone()).unraised()
             });
+            // A deploy that wrote nothing: the rule's report as sent
+            // (`RULE_UNCHANGED`), or a delete whose report the watchlist does
+            // not hold, the rule gone already, which the sender skips
+            // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849). A deploy
+            // that took the IOC out of another report, or failed to, wrote.
+            let quiet = elsewhere.is_empty() && left.is_empty();
+            let event = match change {
+                ReportChange::Unchanged if quiet => Some(RULE_UNCHANGED),
+                ReportChange::Absent if quiet && request.operation == Operation::Delete => {
+                    Some(crate::connector::RULE_GONE)
+                }
+                _ => None,
+            };
             let outcome = DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: (change == ReportChange::Unchanged
-                    && elsewhere.is_empty()
-                    && left.is_empty())
-                .then(|| DeployEvent::new(RULE_UNCHANGED).with_field("report", plan.name.clone()))
-                .into_iter()
-                .collect(),
+                events: event
+                    .map(|name| DeployEvent::new(name).with_field("report", plan.name.clone()))
+                    .into_iter()
+                    .collect(),
                 remote_id: matches!(
                     change,
                     ReportChange::Created | ReportChange::Updated | ReportChange::Unchanged

@@ -293,16 +293,14 @@ fn budget_text(result: &BacktestResult) -> String {
 fn with_headroom(value: f64, floor: u64) -> u64 {
     // The tiny allowance keeps `5 * 1.2`, a hair over 6 in binary, at 6.
     let padded = (value * HEADROOM - 1e-9).ceil();
+    // A float-to-integer `as` saturates: what is negative or NaN is 0. An
+    // infinity, which no count of alerts is, is 0 too rather than `u64::MAX`.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "a count of alerts: finite, non-negative and far below 2^53"
+        reason = "a count of alerts: finite, and `as` takes a negative one to 0"
     )]
-    let padded = if padded.is_finite() && padded > 0.0 {
-        padded as u64
-    } else {
-        0
-    };
+    let padded = if padded.is_finite() { padded as u64 } else { 0 };
     padded.max(floor)
 }
 
@@ -461,6 +459,16 @@ mod tests {
         assert_eq!(with_headroom(0.0, 0), 0);
         assert_eq!(with_headroom(97.0, 200), 200);
         assert_eq!(with_headroom(0.01, 0), 1);
+    }
+
+    /// What is no count of alerts (negative, NaN, infinite) has no headroom:
+    /// the floor alone.
+    #[test]
+    fn a_value_that_is_no_count_has_only_the_floor() {
+        for value in [-5.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(with_headroom(value, 0), 0, "{value}");
+            assert_eq!(with_headroom(value, 3), 3, "{value}");
+        }
     }
 
     #[test]

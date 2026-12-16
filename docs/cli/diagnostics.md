@@ -236,7 +236,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_reserved_alias`](#exabeam_reserved_alias) | An Exabeam AS name is one of the Search guide's reserved words. |
 | [`exabeam_rgx_extract_limit`](#exabeam_rgx_extract_limit) | An Exabeam query has more than three RGX_EXTRACT calls. |
 | [`exabeam_rule_auto_disabled`](#exabeam_rule_auto_disabled) | Exabeam has stopped the rule on its own. |
-| [`exabeam_rule_missing`](#exabeam_rule_missing) | A rule to disable was already gone from Exabeam, so its id was removed. |
+| [`exabeam_rule_missing`](#exabeam_rule_missing) | A rule to disable or delete was already gone from Exabeam, so its id was removed. |
 | [`exabeam_rule_recreated`](#exabeam_rule_recreated) | The recorded Exabeam rule was gone, so deploy created it again. |
 | [`exabeam_schedule`](#exabeam_schedule) | A `schedule` recurrence is not one Exabeam takes. |
 | [`exabeam_schedule_retained`](#exabeam_schedule_retained) | The Exabeam rule keeps a schedule the block no longer sets. |
@@ -4695,9 +4695,9 @@ Narrow the query or raise the threshold, check the context tables it reads, then
 
 ## exabeam_rule_missing
 
-A rule to disable was already gone from Exabeam, so its id was removed.
+A rule to disable or delete was already gone from Exabeam, so its id was removed.
 
-Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). Under `DISABLEMENT`, the `PUT` answered `404`. Deploy creates nothing and removes the binding from `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). Under `DISABLEMENT`, the `PUT` answered `404`; under `DELETION`, the `DELETE` did, and the rule's row is `skipped`, `already gone from the tenant`. Deploy creates nothing and removes the binding from `.opentide/states/deployment/`. A `404` from a wrong route (a tenant `url` that is not the API's) reads the same.
 
 ### Example
 
@@ -4707,7 +4707,7 @@ exabeam_rule_missing: the recorded rule no longer exists on the tenant; its id i
 
 ### How to fix
 
-Commit the updated deployment state. Nothing else is needed: the rule is not on the tenant.
+Commit the updated deployment state. Nothing else is needed: the rule is not on the tenant. If every rule of a tenant reports it, check that tenant's `url`.
 
 ## exabeam_rule_recreated
 

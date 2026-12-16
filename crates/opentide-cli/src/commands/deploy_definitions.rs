@@ -348,20 +348,29 @@ fn opened(
     }
 }
 
+/// Whether the run is narrowed and opens none of *tenants*: it has no entry
+/// to write, so it does not read the file, the dry run as the real run
+/// (#3915). A file that breaks a constraint stops the sends for Sysdig, and
+/// there are none.
+fn opens_no_tenant(search: &Search<'_>, tenants: &[Tenant], full: bool) -> bool {
+    !full
+        && !tenants
+            .iter()
+            .any(|tenant| tenant_opened(search, tenant, full))
+}
+
 /// The run's entries.
 pub(crate) fn plan(search: &Search<'_>) -> Run {
     let mut run = Run {
         retire: search.retire,
         ..Run::default()
     };
-    if search.platform.is_some_and(|only| only != PLATFORM) {
-        return run;
-    }
     let workspace = search.workspace;
     let config = &search.owned.config;
-    if !plan::enabled_with(config, &[])
-        .iter()
-        .any(|name| name == PLATFORM)
+    if search.platform.is_some_and(|only| only != PLATFORM)
+        || !plan::enabled_with(config, &[])
+            .iter()
+            .any(|name| name == PLATFORM)
     {
         return run;
     }
@@ -369,6 +378,10 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         .iter()
         .map(Tenant::from_config)
         .collect();
+    let full = search.runs.contains(&StatusStrategy::Release) && !search.selecting;
+    if opens_no_tenant(search, &tenants, full) {
+        return run;
+    }
     let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
     let root = workspace.root();
     let read = sysdig_falco::read(workspace.fs().as_ref(), root, &names);
@@ -376,7 +389,6 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     if !run.issues.is_empty() {
         return run;
     }
-    let full = search.runs.contains(&StatusStrategy::Release) && !search.selecting;
     run.file.clone_from(&read.entries);
     let mut items: Vec<Item> = Vec::new();
     for tenant in &tenants {

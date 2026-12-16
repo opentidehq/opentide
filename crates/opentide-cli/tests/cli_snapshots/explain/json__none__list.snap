@@ -906,7 +906,7 @@ exit: 0
     },
     {
       "code": "exabeam_rule_missing",
-      "meaning": "A rule to disable was already gone from Exabeam, so its id was removed."
+      "meaning": "A rule to disable or delete was already gone from Exabeam, so its id was removed."
     },
     {
       "code": "exabeam_rule_recreated",
