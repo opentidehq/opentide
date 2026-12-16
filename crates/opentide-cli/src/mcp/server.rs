@@ -227,8 +227,13 @@ impl State {
 /// like a credential is the catalogue's text, which the client asked for.
 /// A string is masked before it is written as JSON, so an escaped secret is
 /// still found. The text of a `content` part is a JSON document already: a
-/// secret with a `"` or a `\` is escaped in it as `{:?}` escapes it, and the
-/// redactor masks that form too.
+/// secret is escaped in it as JSON escapes it (a `"`, a `\`, a control
+/// character), and the redactor masks that form too (#3901).
+///
+/// Two keys of an object that mask to the same text (`S3cret` and `***`
+/// when `S3cret` is held) would be one key: the first in the object's key
+/// order is kept with its value, and the others are dropped (#3901). Which
+/// secret a key held is what the mask hides.
 fn masked(value: Value, redactor: &Redactor) -> Value {
     if redactor.secrets.is_empty() {
         return value;
@@ -241,12 +246,17 @@ fn masked(value: Value, redactor: &Redactor) -> Value {
                 .map(|item| masked(item, redactor))
                 .collect(),
         ),
-        Value::Object(members) => Value::Object(
-            members
-                .into_iter()
-                .map(|(key, item)| (redactor.mask_secrets(&key), masked(item, redactor)))
-                .collect(),
-        ),
+        Value::Object(members) => {
+            let mut kept = serde_json::Map::new();
+            for (key, item) in members {
+                if let serde_json::map::Entry::Vacant(entry) =
+                    kept.entry(redactor.mask_secrets(&key))
+                {
+                    entry.insert(masked(item, redactor));
+                }
+            }
+            Value::Object(kept)
+        }
         other => other,
     }
 }
@@ -965,6 +975,37 @@ mod tests {
         // No secret: the answer as it was, `***` and all.
         let plain = json!({"a": ["S3cret-v4lue", "***", 2]});
         assert_eq!(masked(plain.clone(), &Redactor::default()), plain);
+    }
+
+    /// #3901: keys that mask to one text are one key, the first in the
+    /// object's key order with its value; a secret in a JSON document the
+    /// answer carries as text is masked as JSON escapes it, a control
+    /// character too.
+    #[test]
+    fn keys_that_mask_alike_keep_the_first_and_escaped_secrets_are_masked() {
+        let redactor = Redactor::new(
+            [
+                "S3cret-v4lue".to_owned(),
+                "Other-s3cret".to_owned(),
+                "ctl\u{1}secret".to_owned(),
+            ],
+            Vec::<String>::new(),
+        );
+        // `***` sorts before any letter, `Other` before `S3cret`.
+        assert_eq!(
+            masked(json!({"S3cret-v4lue": 1, "Other-s3cret": 2}), &redactor),
+            json!({"***": 2})
+        );
+        assert_eq!(
+            masked(json!({"S3cret-v4lue": 1, "***": 3}), &redactor),
+            json!({"***": 3})
+        );
+        let document = json!({"error": "ctl\u{1}secret"}).to_string();
+        assert_eq!(document, "{\"error\":\"ctl\\u0001secret\"}");
+        assert_eq!(
+            masked(json!({"text": document}), &redactor),
+            json!({"text": "{\"error\":\"***\"}"})
+        );
     }
 
     /// The server reads its secrets from the folders a run would (`--repo`,

@@ -11,15 +11,15 @@
 //!   no literal, and neither is optional (`?a`, which the engine warns of).
 //! - `nested`: a block comment that runs past its first `*/` (Elasticsearch nests
 //!   them, other tools do not) is said to.
-//! - `keyword`: in a text that parses, each `where` the lexer reads is
+//! - `keyword`: in a text that parses, each `where` (case-sensitive) the lexer reads is
 //!   highlighted as a keyword.
 //! - `comment`: no finding lies inside a `//` comment, which holds no query.
 //! - `call`: in a text that parses, at a function the highlight names, hover
 //!   explains it exactly when signature help inside its parentheses gives its
 //!   signature.
-//! - `ecs`: `ecs_diagnostics`, which a Tide rule over ECS indices adds: a field
-//!   ECS maps as a string, in arithmetic with a number, is a mismatch about that
-//!   operator.
+//! - `ecs`: `ecs_diagnostics`, which a Tide rule over ECS indices adds: in a text
+//!   that parses, with one arithmetic operator, a field ECS maps as a string
+//!   beside it and a number is a mismatch about that operator.
 
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, Severity, codes};
@@ -47,7 +47,9 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         ),
         (
             "eql_ecs",
-            ecs_fault(text, &opentide_eql::ecs_diagnostics(text)),
+            parses
+                .then(|| ecs_fault(text, &opentide_eql::ecs_diagnostics(text)))
+                .flatten(),
         ),
     ];
     for (code, fault) in faults {
@@ -99,10 +101,10 @@ fn is_literal(side: &str) -> bool {
     };
     quoted('"')
         || quoted('\'')
-        || side.parse::<f64>().is_ok()
-        || ["true", "false", "null"]
-            .iter()
-            .any(|w| side.eq_ignore_ascii_case(w))
+        // A number starts with a digit or `.`: `inf` and `nan` are field names.
+        || (side.starts_with(|c: char| c.is_ascii_digit() || c == '.') && side.parse::<f64>().is_ok())
+        // EQL's keywords are case-sensitive: `TRUE` is a field.
+        || ["true", "false", "null"].contains(&side)
 }
 
 /// Whether `side` is one optional field and nothing else: `?a.b`.
@@ -171,10 +173,7 @@ fn nested_fault(
 fn keyword_fault(text: &str, tokens: &[HighlightToken]) -> Option<String> {
     for lexeme in opentide_eql::lexer::lex(text) {
         let range = std::ops::Range::<usize>::from(lexeme.range);
-        if !text
-            .get(range.clone())
-            .is_some_and(|w| w.eq_ignore_ascii_case("where"))
-        {
+        if text.get(range.clone()) != Some("where") {
             continue;
         }
         let capture = tokens
@@ -270,6 +269,15 @@ fn arithmetic_fields(text: &str) -> Vec<(&str, &str)> {
             })
     };
     let number = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit());
+    // One operator only: with two, the one beside a field need not be the one its
+    // level applies (`1 + a.b * 2`).
+    let operators = words
+        .iter()
+        .filter(|w| matches!(**w, "+" | "-" | "*" | "/" | "%"))
+        .count();
+    if operators != 1 {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for triple in words.windows(3) {
         let [a, op, b] = triple else { continue };
@@ -402,10 +410,20 @@ mod tests {
         let message = "Elasticsearch EQL cannot compare a field with another field (`==`); one side must be a constant";
         let wrong = finding(text, 14, 33, codes::EQL_FIELD_COMPARISON, message);
         assert!(comparison_fault(text, &[wrong]).is_some());
-        for literal in ["\"a\"", "'a'", " 1.5", "-2", "TRUE", "null"] {
+        for literal in ["\"a\"", "'a'", " 1.5", "-2", ".5", "true", "null"] {
             assert!(is_literal(literal), "{literal}");
         }
-        for side in ["a.b", "length(a)", "truth", "+\"\" - a.b", "\"a\" + \"b\""] {
+        for side in [
+            "a.b",
+            "length(a)",
+            "truth",
+            "+\"\" - a.b",
+            "\"a\" + \"b\"",
+            "inf",
+            "nan",
+            "Infinity",
+            "TRUE",
+        ] {
             assert!(!is_literal(side), "{side}");
         }
         // An optional side: the engine warns, and an error is wrong.
@@ -440,6 +458,9 @@ mod tests {
     fn where_is_a_keyword() {
         let (_, tokens) = analysis(SEEDS[1]);
         assert_eq!(keyword_fault(SEEDS[1], &tokens), None);
+        // `Where` is a name: EQL's keywords are case-sensitive.
+        let named = "Where where true";
+        assert_eq!(keyword_fault(named, &analysis(named).1), None);
         assert!(keyword_fault(SEEDS[1], &[]).is_some());
         let mut plain = tokens.clone();
         for t in &mut plain {
@@ -488,6 +509,12 @@ mod tests {
     fn a_string_field_in_arithmetic_is_a_mismatch() {
         let text = SEEDS[4];
         assert_eq!(arithmetic_fields(text), [("process.name", "+")]);
+        // Two operators: which one a field's level applies is the tree's.
+        assert!(arithmetic_fields("process where 1 + process.name * 2 == 2").is_empty());
+        // A text that does not parse is not held (`ecs_diagnostics` gives it none).
+        let broken = "process where process.name + 1 == 2 )";
+        let (diagnostics, tokens) = analysis(broken);
+        exercise(broken, &diagnostics, &tokens);
         assert_eq!(
             arithmetic_fields("process where 2 * a.b > 1"),
             [("a.b", "*")]

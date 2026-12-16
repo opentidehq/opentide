@@ -84,3 +84,7 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+# The process's CPU clock (`clock_gettime(CLOCK_PROCESS_CPUTIME_ID)`) that times a run (#3796),
+# through a safe call: the crate's `unsafe` is its own, and it is already in the lock (the CLI,
+# the language server, tempfile).
+rustix = { workspace = true, features = ["time"] }

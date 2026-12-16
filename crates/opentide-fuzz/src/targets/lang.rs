@@ -12,14 +12,11 @@ use crate::input;
 use crate::oracles::{self, Cover, budgets};
 
 mod clean;
-mod eql;
-mod esql;
+mod findings;
 mod gate;
-mod kql;
 mod kuery;
 mod metamorphic;
 mod query_at;
-mod reading;
 mod requests;
 pub mod server;
 pub use requests::offsets;
@@ -357,7 +354,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         kuery::exercise(text, &response.diagnostics, &response.tokens);
         asked.kuery = true;
     }
-    reading::exercise(language, text, &response.diagnostics, &response.tokens);
+    findings::exercise(language, text, &response, setting);
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
