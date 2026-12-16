@@ -97,6 +97,9 @@ pub struct RuleOutcome {
     /// The tenant already held the rule as this deploy would write it
     /// ([`unchanged`]), so nothing was written.
     pub unchanged: bool,
+    /// A DELETION found the rule gone from the instance already (Google's
+    /// `NOT_FOUND`, [`rule_not_found`]), so nothing was deleted (#3849).
+    pub gone: bool,
 }
 
 impl RuleOutcome {
@@ -357,6 +360,7 @@ pub async fn deploy_rule(
         warnings: Vec::new(),
         failures: Vec::new(),
         unchanged: false,
+        gone: false,
     };
     let run = match &rule.action {
         Action::Delete(rule_id) => retire(&client, rule, rule_id, &mut outcome).await,
@@ -720,6 +724,26 @@ async fn gone(
     create(client, rule, outcome).await
 }
 
+/// Whether a DELETION's failed request is Google's "no such rule": `404`
+/// with `NOT_FOUND` in Google's error envelope. A `404` without it (a proxy's
+/// page, an endpoint that is not the Chronicle API) is the route's, and
+/// fails the rule. An instance or location that does not exist may answer
+/// `NOT_FOUND` too: no recorded answer tells it apart (#3849).
+pub fn rule_not_found(error: &ApiError) -> bool {
+    error.http_status == 404 && error.status == "NOT_FOUND"
+}
+
+/// The rule to retire is gone from the instance: forgotten, said with
+/// [`RULE_MISSING`], and nothing was deleted (#3849).
+fn retired_gone(outcome: &mut RuleOutcome) {
+    outcome.warn(
+        RULE_MISSING,
+        "the recorded rule no longer exists on the instance; its id is removed",
+    );
+    outcome.state = IdChange::Forget;
+    outcome.gone = true;
+}
+
 /// DELETION: archive the rule, or delete it without `force`.
 async fn retire(
     client: &Client<'_>,
@@ -743,10 +767,12 @@ async fn retire(
             );
             return archive(client, rule_id, outcome).await;
         }
-        if !error.not_found() {
+        if rule_not_found(&error) {
+            retired_gone(outcome);
+        } else {
             outcome.request_failed(&error);
-            return Ok(());
         }
+        return Ok(());
     }
     outcome.state = IdChange::Forget;
     Ok(())
@@ -771,12 +797,8 @@ async fn archive(
     };
     if let Err(failure) = steps.await {
         let error = api(failure)?;
-        if error.not_found() {
-            outcome.warn(
-                RULE_MISSING,
-                "the recorded rule no longer exists on the instance; its id is removed",
-            );
-            outcome.state = IdChange::Forget;
+        if rule_not_found(&error) {
+            retired_gone(outcome);
         } else {
             outcome.request_failed(&error);
         }

@@ -594,6 +594,12 @@ fn parts_of(
                     .iter()
                     .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
                     .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
+                    // A DELETION of a rule Google no longer has deleted
+                    // nothing: the sender skips it (#3849).
+                    .chain(outcome.gone.then(|| {
+                        DeployEvent::new(crate::connector::RULE_GONE)
+                            .with_field("rule_id", request.rule_id.as_str())
+                    }))
                     .collect(),
             );
     (done, recorded, outcome.failures)
