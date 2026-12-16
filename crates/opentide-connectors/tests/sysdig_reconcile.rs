@@ -669,39 +669,67 @@ fn a_delete_of_a_rule_sysdig_no_longer_has_writes_nothing_and_is_gone() {
     }
 }
 
-/// A delete of a rule Sysdig holds is no gone rule: its read answers it (or
-/// answers `404` while the lookup still lists the id), and it leaves its
-/// policies and is deleted.
+/// A delete of a rule Sysdig holds is no gone rule: its read answers it,
+/// and it leaves its policies and is deleted.
 #[test]
-fn a_delete_of_a_rule_the_lookup_lists_retires_it() {
-    for read in [None, Some(not_found())] {
-        let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.read.clone_from(&read));
-        let (outcomes, requests) = deploy(
-            &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
-        );
-        let outcome = &outcomes[0];
-        assert_eq!(outcome.failure, None);
-        assert_eq!(outcome.state, IdChange::Forget);
-        assert!(!outcome.gone);
-        assert_eq!(
-            outcome.landed,
-            [
-                "left policy 101 ('policy 101')".to_owned(),
-                "rule 42 deleted".to_owned()
-            ]
-        );
-        assert!(!stand.has_rule(42));
-        assert_eq!(stand.holding(NAME), Vec::<i64>::new());
-        let looked_up = requests
+fn a_delete_of_a_rule_the_read_answers_retires_it() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+    );
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert!(!outcome.gone);
+    assert_eq!(
+        outcome.landed,
+        [
+            "left policy 101 ('policy 101')".to_owned(),
+            "rule 42 deleted".to_owned()
+        ]
+    );
+    assert!(!stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+    assert!(
+        !requests
             .iter()
-            .any(|request| request == "GET /api/secure/rules/groups");
-        assert_eq!(looked_up, read.is_some(), "{requests:?}");
-        assert_eq!(
-            requests.last().map(String::as_str),
-            Some("DELETE /api/secure/rules/42")
-        );
-    }
+            .any(|request| request == "GET /api/secure/rules/groups"),
+        "{requests:?}"
+    );
+    assert_eq!(
+        requests.last().map(String::as_str),
+        Some("DELETE /api/secure/rules/42")
+    );
+}
+
+/// A read that answers `404` while the rule-name lookup still lists the id
+/// is the read path's, not an absent rule (#3849): the rule fails with
+/// nothing written and keeps its binding, since the `DELETE` on that same
+/// path would take its own `404` for done.
+#[test]
+fn a_delete_whose_read_says_404_but_the_lookup_lists_the_id_fails() {
+    let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.read = Some(not_found()));
+    let (outcomes, requests) = deploy(
+        &stand,
+        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+    );
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.state, IdChange::Keep);
+    assert!(!outcome.gone);
+    assert_eq!(outcome.landed, Vec::<String>::new());
+    let failure = outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.status, Some(404));
+    assert_eq!(
+        failure.message,
+        "read rule 42 answered 404, but the rule-name lookup still lists it"
+    );
+    assert_eq!(
+        requests,
+        ["GET /api/secure/rules/42", "GET /api/secure/rules/groups"]
+    );
+    assert!(stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), [101]);
 }
 
 /// A delete whose read or lookup does not confirm the rule gone fails it,

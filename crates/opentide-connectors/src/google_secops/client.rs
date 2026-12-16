@@ -459,6 +459,19 @@ impl<'a> Client<'a> {
         request: &Request,
         resend_unavailable: bool,
     ) -> Result<Json, Failure> {
+        Ok(match self.answer(request, resend_unavailable).await? {
+            Some(body @ Json::Object(_)) => body,
+            None | Some(_) => Json::Object(opentide_compile::json::Object::new()),
+        })
+    }
+
+    /// [`Client::request`], with the 2xx answer's body as Google wrote it:
+    /// `None` when it is empty, any JSON value as it is.
+    async fn answer(
+        &self,
+        request: &Request,
+        resend_unavailable: bool,
+    ) -> Result<Option<Json>, Failure> {
         let body = request
             .body
             .as_ref()
@@ -514,11 +527,10 @@ impl<'a> Client<'a> {
             return Err(Failure::Api(failed(status, message)));
         }
         if answer.body.is_empty() {
-            return Ok(Json::Object(opentide_compile::json::Object::new()));
+            return Ok(None);
         }
         match answer.json() {
-            Some(body @ Json::Object(_)) => Ok(body),
-            Some(_) => Ok(Json::Object(opentide_compile::json::Object::new())),
+            Some(body) => Ok(Some(body)),
             None => Err(Failure::Api(failed(
                 String::new(),
                 answer
@@ -670,11 +682,13 @@ impl<'a> Client<'a> {
     ///
     /// # Errors
     ///
-    /// As [`Client::request`]; a page that is not a list of named rules, a
-    /// page token that repeats, or more than [`LIST_PAGES`] pages, as an
-    /// [`ApiError`] of that page's `200`.
+    /// As [`Client::request`]; a page that is not a JSON object (an empty
+    /// body, a `204`, a list), a page that is not a list of named rules, a
+    /// page token seen before on this listing, or more than [`LIST_PAGES`]
+    /// pages, as an [`ApiError`] of that page's `200`.
     pub async fn rule_listed(&self, rule_id: &str) -> Result<bool, Failure> {
         let mut token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
         let unreadable = |why: &str| {
             Failure::Api(ApiError {
                 method: "GET".to_owned(),
@@ -695,7 +709,12 @@ impl<'a> Client<'a> {
                 query,
                 body: None,
             };
-            let page = self.request(&request, true).await?;
+            // Only a JSON object is a page: Google leaves `rules` out of
+            // an empty one (`{}`), but an empty body, a `204` or another
+            // JSON value is not the Chronicle API's list.
+            let Some(page @ Json::Object(_)) = self.answer(&request, true).await? else {
+                return Err(unreadable("a page is not a JSON object"));
+            };
             let rules = match page.get("rules") {
                 None => &[][..],
                 Some(Json::Array(rules)) => rules.as_slice(),
@@ -716,7 +735,7 @@ impl<'a> Client<'a> {
                 .map(str::to_owned);
             match next {
                 None => return Ok(false),
-                Some(next) if token.as_deref() == Some(next.as_str()) => {
+                Some(next) if !seen.insert(next.clone()) => {
                     return Err(unreadable("the next page token repeats"));
                 }
                 next => token = next,

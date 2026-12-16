@@ -956,6 +956,24 @@ fn a_deletion_the_rule_list_does_not_confirm_gone_fails() {
                 ResponseTemplate::new(200).set_body_string("<html>gateway</html>"),
                 failed("HTTP 200: HTTP 200 with an HTML page"),
             ),
+            // Only a JSON object is a page: an empty body, a `204` and JSON
+            // of another shape are not the Chronicle API's list.
+            (
+                ResponseTemplate::new(200).set_body_string(""),
+                unreadable("a page is not a JSON object"),
+            ),
+            (
+                ResponseTemplate::new(204),
+                unreadable("a page is not a JSON object"),
+            ),
+            (
+                answer(200, json!([])),
+                unreadable("a page is not a JSON object"),
+            ),
+            (
+                answer(200, json!(null)),
+                unreadable("a page is not a JSON object"),
+            ),
         ] {
             let mut deleting = rule(Action::Delete(ID.to_owned()));
             deleting.delete = true;
@@ -987,6 +1005,45 @@ fn a_deletion_the_rule_list_does_not_confirm_gone_fails() {
         assert_eq!(
             outcome.failures[0].message,
             unreadable("the next page token repeats")
+        );
+        assert_eq!(outcome.state, IdChange::Keep);
+        api.verify().await;
+    });
+}
+
+/// A page token seen before on the listing, not only the one just before,
+/// ends it unconfirmed (`A`, `B`, `A`): three pages read in all (each mock
+/// once), not the thousand of the bound; the rule fails and keeps its id.
+#[test]
+fn a_rule_list_whose_page_tokens_cycle_does_not_confirm_gone() {
+    runtime().block_on(async {
+        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        deleting.delete = true;
+        let api = server().await;
+        serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
+        serve(
+            &api,
+            on("GET", "/rules").and(query_param("pageToken", "A")),
+            listed(&[], Some("B")),
+            1,
+        )
+        .await;
+        serve(
+            &api,
+            on("GET", "/rules").and(query_param("pageToken", "B")),
+            listed(&[], Some("A")),
+            1,
+        )
+        .await;
+        list(&api, listed(&[], Some("A")), 1).await;
+        let outcome = deploy(&api, &deleting).await;
+        assert_eq!(
+            outcome.failures[0].message,
+            format!(
+                "NOT_FOUND: rule {ID} not found; listing the instance's rules to confirm it \
+                 gone failed (HTTP 200: the rule list cannot be read: the next page token \
+                 repeats)"
+            )
         );
         assert_eq!(outcome.state, IdChange::Keep);
         api.verify().await;

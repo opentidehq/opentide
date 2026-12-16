@@ -2182,12 +2182,16 @@ async fn retire(
 /// /api/secure/rules/groups?name=`) answers a 2xx list in which no rule has
 /// the id. Nothing is written either way. A 2xx read is the rule held; a
 /// rule whose name is not known cannot be looked up, and is not confirmed
-/// gone (its delete runs as before).
+/// gone (its delete runs as before). A `404` read while the lookup still
+/// lists the id points at the read's path, not at an absent rule, so the
+/// rule fails with nothing written: the `DELETE` on that same path would
+/// take its own `404` for done.
 ///
 /// # Errors
 ///
-/// The read's other answers, the lookup's failure, and a lookup that is not
-/// a list of rules each with an `id`: the rule's failure (nothing written).
+/// The read's other answers, the lookup's failure, a lookup that is not a
+/// list of rules each with an `id`, and a lookup that still lists the id:
+/// the rule's failure (nothing written).
 async fn confirmed_gone(client: &Client<'_>, rule_id: &str, name: &str) -> Result<bool, Failure> {
     if name.is_empty() {
         return Ok(false);
@@ -2222,7 +2226,13 @@ async fn confirmed_gone(client: &Client<'_>, rule_id: &str, name: &str) -> Resul
         let id = listed.get("id").map(Json::to_text).ok_or_else(unreadable)?;
         held |= id == rule_id;
     }
-    Ok(!held)
+    if held {
+        return Err(Failure::from(ApiError::request(
+            Some(404),
+            format!("read rule {rule_id} answered 404, but the rule-name lookup still lists it"),
+        )));
+    }
+    Ok(true)
 }
 
 /// The recorded rule is gone from Sysdig (404): create it again, as a

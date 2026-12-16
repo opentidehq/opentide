@@ -285,32 +285,133 @@ async fn update_and_disable_send_the_whole_body_and_keep_the_binding() {
 }
 
 #[tokio::test]
-async fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
-    for (status, done, said) in [
-        (204, "exabeam_rule_deleted", &[][..]),
-        // Exabeam has no such rule: nothing was deleted (#3849), and the
-        // `404`, which a route answers too, is said.
+async fn deletion_deletes_and_forgets_the_rule() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "DELETE",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(204),
+        )
+        .await;
+    let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
+    let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert!(outcome.failure.is_none());
+    assert_eq!(
+        outcome.done,
+        Some(("exabeam_rule_deleted", FIRST_ID.to_owned()))
+    );
+    assert!(warnings(&outcome).is_empty());
+    assert!(!stand.routes().await.contains(&format!("GET {RULES}")));
+}
+
+/// A deletion whose `DELETE` answers `404` and the tenant's rule list
+/// *list*: the outcome, and the listing's requests.
+async fn delete_404(list: ResponseTemplate) -> (RuleOutcome, Vec<Request>) {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "DELETE",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand.on("GET", RULES, list).await;
+    let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
+    let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+    let listings = stand
+        .requests()
+        .await
+        .into_iter()
+        .filter(|request| request.method.as_str() == "GET" && request.url.path() == RULES)
+        .collect();
+    (outcome, listings)
+}
+
+/// A `DELETE` answered `404`, which a route answers too, is confirmed
+/// against the tenant's rule list, unfiltered (a `--prune` delete has no
+/// name) and matched on `id` (#3849): a list without the id (bare or under
+/// `rules`) makes the rule gone, nothing deleted, and its id forgotten.
+#[tokio::test]
+async fn a_deletion_answered_404_the_rule_list_confirms_is_gone() {
+    for list in [
+        serde_json::json!([{"id": "other-rule", "name": "x"}]),
+        serde_json::json!([]),
+        serde_json::json!({"rules": [{"id": format!("{FIRST_ID}0")}]}),
+    ] {
+        let (outcome, listings) =
+            delete_404(ResponseTemplate::new(200).set_body_json(list.clone())).await;
+        assert_eq!(outcome.state, IdChange::Forget, "{list}");
+        assert!(outcome.failure.is_none(), "{list}");
+        assert_eq!(
+            outcome.done,
+            Some((
+                opentide_connectors::connector::RULE_GONE,
+                FIRST_ID.to_owned()
+            )),
+            "{list}"
+        );
+        assert_eq!(warnings(&outcome), ["exabeam_rule_missing"], "{list}");
+        assert_eq!(listings.len(), 1, "{list}");
+        assert_eq!(listings[0].url.query(), None, "{list}");
+    }
+}
+
+/// A `404` the rule list does not confirm fails the rule and keeps its id
+/// (#3849): the list still holds the id, the listing fails, or it is not a
+/// list of rules with their ids.
+#[tokio::test]
+async fn a_deletion_answered_404_the_rule_list_does_not_confirm_fails() {
+    let head = format!(
+        "DELETE {RULES}/{FIRST_ID}: HTTP 404, which a route answers too, so Exabeam rule \
+         {FIRST_ID} is not known gone: "
+    );
+    let failed =
+        |why: &str| format!("listing the tenant's rules to confirm it gone failed ({why})");
+    for (list, shown) in [
         (
-            404,
-            opentide_connectors::connector::RULE_GONE,
-            &["exabeam_rule_missing"][..],
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!([{"id": "other"}, {"id": FIRST_ID}])),
+            "the tenant's rule list still holds the rule".to_owned(),
+        ),
+        (
+            ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "boom"})),
+            failed(&format!("GET {RULES}: HTTP 500: boom")),
+        ),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"page": []})),
+            failed(&format!(
+                "GET {RULES}: HTTP 200: the answer is not a list of rules"
+            )),
+        ),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([{"name": "no id"}])),
+            failed(&format!(
+                "GET {RULES}: HTTP 200: the answer lists a rule that is not an object with an id"
+            )),
+        ),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!(["x"])),
+            failed(&format!(
+                "GET {RULES}: HTTP 200: the answer lists a rule that is not an object with an id"
+            )),
         ),
     ] {
-        let stand = Stand::start().await;
-        stand.token().await;
-        stand
-            .on(
-                "DELETE",
-                &format!("{RULES}/{FIRST_ID}"),
-                ResponseTemplate::new(status),
-            )
-            .await;
-        let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
-        let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
-        assert_eq!(outcome.state, IdChange::Forget, "{status}");
-        assert!(outcome.failure.is_none());
-        assert_eq!(outcome.done, Some((done, FIRST_ID.to_owned())), "{status}");
-        assert_eq!(warnings(&outcome), said, "{status}");
+        let (outcome, listings) = delete_404(list).await;
+        assert_eq!(outcome.state, IdChange::Keep, "{shown}");
+        assert_eq!(outcome.done, None, "{shown}");
+        assert!(warnings(&outcome).is_empty(), "{shown}");
+        let failure = outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "exabeam_request_failed", "{shown}");
+        assert_eq!(
+            failure.message,
+            format!("{head}{shown}; its id is kept"),
+            "{shown}"
+        );
+        assert_eq!(listings.len(), 1, "{shown}");
     }
 }
 

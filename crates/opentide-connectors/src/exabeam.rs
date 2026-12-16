@@ -676,19 +676,64 @@ impl<'a> Session<'a> {
     /// (`rules_named`).
     pub async fn rules_named(&self, name: &str) -> Result<Vec<Object>, Failure> {
         let action = format!("GET {RULES_PATH}?nameContains");
+        Ok(self
+            .listing(&action, &[("nameContains", name)])
+            .await?
+            .into_iter()
+            .filter_map(|rule| match rule {
+                Json::Object(rule) => Some(rule),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// `GET /correlation-rules/v2/rules`, unfiltered: every rule of the
+    /// tenant, under [`Self::rules_named`]'s shape checks, each an object
+    /// with an `id`, which a delete's `404` is confirmed against (#3849).
+    /// Whether Exabeam answers the listing without `nameContains` is not
+    /// verified on a live tenant: a refusal is the listing's failure.
+    ///
+    /// # Errors
+    ///
+    /// The listing's failure, a listing that is not a list of rules, and an
+    /// item that is not an object or has no `id`, as an [`ApiError`].
+    pub async fn all_rules(&self) -> Result<Vec<Object>, Failure> {
+        let action = format!("GET {RULES_PATH}");
+        let listed = self.listing(&action, &[]).await?;
+        let mut rules = Vec::with_capacity(listed.len());
+        for rule in listed {
+            match rule {
+                Json::Object(rule) if rule.contains_key("id") => rules.push(rule),
+                _ => {
+                    return Err(ApiError::new(
+                        action,
+                        200,
+                        "the answer lists a rule that is not an object with an id",
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(rules)
+    }
+
+    /// `GET /correlation-rules/v2/rules` with *query*: the listed items. The
+    /// API answers one array, with no paging; a wrapped list is read only
+    /// under a known key.
+    async fn listing(&self, action: &str, query: &[(&str, &str)]) -> Result<Vec<Json>, Failure> {
         let reply = self
             .request(
                 &crate::transport::Method::GET,
                 RULES_PATH,
-                &[("nameContains", name)],
+                query,
                 None,
                 None,
             )
             .await?;
         if reply.answer.status >= 300 {
-            return Err(api_error(&action, &reply).into());
+            return Err(api_error(action, &reply).into());
         }
-        let mut payload = reply.json(&action)?;
+        let mut payload = reply.json(action)?;
         if let Some(Json::Object(wrapper)) = &payload {
             // A wrapped list is read only under a known key: any other shape
             // is refused, never read as "no rule has this name".
@@ -709,13 +754,7 @@ impl<'a> Session<'a> {
             )
             .into());
         };
-        Ok(rules
-            .into_iter()
-            .filter_map(|rule| match rule {
-                Json::Object(rule) => Some(rule),
-                _ => None,
-            })
-            .collect())
+        Ok(rules)
     }
 
     async fn rule_call(
@@ -1120,13 +1159,17 @@ async fn run(
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
-            // A `404`: Exabeam has no such rule, so nothing was deleted; the
-            // sender skips it ([`RULE_GONE`](crate::connector::RULE_GONE),
-            // #3849). A route's `404` reads the same, so it is said too.
+            // A `404` that the tenant's rule list confirms: Exabeam has no
+            // such rule, so nothing was deleted; the sender skips it
+            // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849).
             let mut done = "exabeam_rule_deleted";
             match session.delete_rule(rule_id).await {
                 Ok(()) => {}
                 Err(Failure::Api(error)) if error.not_found() => {
+                    if let Some(failure) = unconfirmed_gone(session, rule_id, &error).await? {
+                        outcome.failure = Some(failure);
+                        return Ok(());
+                    }
                     outcome.warnings.push(missing());
                     done = crate::connector::RULE_GONE;
                 }
@@ -1340,6 +1383,47 @@ async fn recreate(
 
 /// `exabeam_rule_missing`: the bound rule answered `404` to a DISABLEMENT's
 /// `PUT` or a DELETION's `DELETE`, and its id is forgotten.
+/// Why a `DELETE` answered `404` (*error*) does not show the rule
+/// *rule_id* gone, or `None` when the tenant's unfiltered rule list
+/// ([`Session::all_rules`]) holds no rule of that id (#3849). A route
+/// answers `404` too, and a `--prune` delete has no body, so no name to look
+/// up: the list is matched on `id`. A list that holds the id, fails, or is
+/// not a list of rules fails the rule (`exabeam_request_failed`), and its id
+/// is kept.
+///
+/// # Errors
+///
+/// A listing the tenant refused or that got no answer: the tenant's
+/// failure.
+async fn unconfirmed_gone(
+    session: &Session<'_>,
+    rule_id: &str,
+    error: &ApiError,
+) -> Result<Option<Event>, Failure> {
+    let shown = match session.all_rules().await {
+        Ok(rules)
+            if !rules
+                .iter()
+                .any(|rule| rule.get("id").map(Json::to_text).as_deref() == Some(rule_id)) =>
+        {
+            return Ok(None);
+        }
+        Ok(_) => "the tenant's rule list still holds the rule".to_owned(),
+        Err(Failure::Api(listing)) => {
+            format!("listing the tenant's rules to confirm it gone failed ({listing})")
+        }
+        Err(other) => return Err(other),
+    };
+    Ok(Some(Event::new(
+        crate::tenant_codes::EXABEAM.request_failed,
+        format!(
+            "{}: HTTP 404, which a route answers too, so Exabeam rule {rule_id} is not known \
+             gone: {shown}; its id is kept",
+            error.action
+        ),
+    )))
+}
+
 fn missing() -> Event {
     Event::new(
         "exabeam_rule_missing",
