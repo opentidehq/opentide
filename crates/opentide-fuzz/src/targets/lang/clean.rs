@@ -23,10 +23,11 @@
 //! refusal of the YARA-X-only syntax a file is drawn to slip in
 //! ([`yara::Drawn::yara_x`], which then has that error unless it also has a
 //! flaw); and a file with a flaw
-//! has an error of that flaw ([`yara_flaw_codes`]). Of 10,000 draws for each
-//! platform, every flawless one is clean and every flawed one has its error. So
-//! a check that refuses what is valid, or that no longer finds the flaw, fails
-//! the replay.
+//! has an error of that flaw ([`yara_flaw_codes`]). Of 10,000 draws of random
+//! bytes for each platform (raw, HarfangLab, Bitdefender), every clean one has
+//! no error (9,330, 9,028, 8,740), every flawed one an error of its flaw (670,
+//! 676, 673), and every slip its one error (296 and 296). So a check that
+//! refuses what is valid, or that no longer finds the flaw, fails the replay.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;

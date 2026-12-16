@@ -26,6 +26,8 @@
 //! - `yara_slow`: a text string with two different ASCII letters side by side
 //!   is never slow: libyara's atom quality gives each letter 18 and each byte
 //!   seen once 2, so such a two-byte atom scores 40, over the warning's 38.
+//! - `yara_parens`: a finding about a condition's expression never cuts a pair
+//!   of its parentheses: one in parentheses is shown with them.
 //! - `yara_eof`: a syntax error is never placed in the blanks and comments
 //!   after the last token: the end of a text that stops too early is the end
 //!   of its last token.
@@ -161,6 +163,7 @@ fn tree_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<(&'static str, S
         return Some(("yara_eof", fault));
     }
     let ast = AST::from(text);
+    let pairs = paren_pairs(text);
     let labels = |at: usize| -> Vec<String> {
         assist::completions(text, at)
             .into_iter()
@@ -178,12 +181,76 @@ fn tree_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<(&'static str, S
                 return Some(("yara_complete", fault));
             }
         }
+        // The tree's span of a condition leaves out parentheses around its
+        // first operand: the condition is read from its keyword.
+        let condition = rule.condition.span();
+        let from = text
+            .get(..condition.start())
+            .and_then(|head| head.rfind("condition"))
+            .unwrap_or(condition.start());
+        if let Some(fault) = cut_fault(&lines, (from, condition.end()), &pairs, diagnostics) {
+            return Some(("yara_parens", fault));
+        }
         for event in DFSIter::new(&rule.condition) {
             if let DFSEvent::Enter(expr @ Expr::FieldAccess(_)) = event
                 && let Some(fault) = member_fault(text, expr, &|at| assist::hover(text, at))
             {
                 return Some(("yara_member", fault));
             }
+        }
+    }
+    None
+}
+
+/// Every `(`..`)` pair of `text`'s tokens (`yara-x-parser`'s), as the offsets
+/// of the two: a parenthesis in a string, a regexp or a comment is no token.
+fn paren_pairs(text: &str) -> Vec<(usize, usize)> {
+    let mut open = Vec::new();
+    let mut pairs = Vec::new();
+    for event in CST::from(text).iter() {
+        if let Event::Token { kind, span } = event {
+            match kind {
+                SyntaxKind::L_PAREN => open.push(span.start()),
+                SyntaxKind::R_PAREN => {
+                    if let Some(at) = open.pop() {
+                        pairs.push((at, span.start()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    pairs
+}
+
+/// A finding in the condition `condition` (other than a syntax error) whose
+/// range cuts a pair of parentheses of it: holds one of the two and not the
+/// other. A finding is about an expression, and an expression in parentheses
+/// is shown with them (`(1) + 1`, not `1) + 1`).
+fn cut_fault(
+    lines: &LineIndex,
+    condition: (usize, usize),
+    pairs: &[(usize, usize)],
+    diagnostics: &[Diagnostic],
+) -> Option<String> {
+    let inside = |at: usize| condition.0 <= at && at < condition.1;
+    for d in diagnostics {
+        if d.message.starts_with("YARA syntax error") {
+            continue;
+        }
+        let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
+        if !(inside(start) && end <= condition.1) {
+            continue;
+        }
+        let holds = |at: usize| start <= at && at < end;
+        if let Some((open, close)) = pairs
+            .iter()
+            .find(|&&(open, close)| inside(open) && inside(close) && holds(open) != holds(close))
+        {
+            return Some(format!(
+                "the finding {:?} at {start}..{end} cuts the parentheses at {open} and {close}",
+                d.message
+            ));
         }
     }
     None
@@ -509,6 +576,41 @@ mod tests {
         );
         assert!(complete_fault(text, at, patterns[1], &nothing).is_some());
         assert_eq!(complete_fault(text, at, patterns[1], &real), None);
+    }
+
+    /// A finding that cuts a pair of the condition's parentheses is reported;
+    /// one that holds both, or neither, and a syntax error, are not; and a
+    /// parenthesis in a string is no token.
+    #[test]
+    fn a_finding_that_cuts_parentheses_is_reported() {
+        let text = "rule a { condition: (1) + 1 and \")\" == \"(\" }";
+        let pairs = paren_pairs(text);
+        let open = text.find('(').unwrap();
+        assert_eq!(pairs, [(open, open + 2)], "the quoted ones are no tokens");
+        let lines = LineIndex::new(text);
+        let condition = (text.find("condition").unwrap(), text.len() - 2);
+        let at = |start: usize, end: usize, message: &str| {
+            Diagnostic::warning(
+                codes::YARA_SUSPICIOUS_EXPRESSION,
+                message,
+                lines.range(opentide_core::ByteSpan::new(start, end)),
+            )
+        };
+        let whole = at(open, open + 7, "m");
+        assert_eq!(cut_fault(&lines, condition, &pairs, &[whole]), None);
+        let inner = at(open + 1, open + 2, "m");
+        assert_eq!(cut_fault(&lines, condition, &pairs, &[inner]), None);
+        let cut = at(open + 1, open + 7, "m");
+        assert!(cut_fault(&lines, condition, &pairs, &[cut]).is_some());
+        let cut_left = at(open, open + 1, "m");
+        assert!(cut_fault(&lines, condition, &pairs, &[cut_left]).is_some());
+        let syntax = at(open + 1, open + 7, "YARA syntax error: x");
+        assert_eq!(cut_fault(&lines, condition, &pairs, &[syntax]), None);
+        // Outside the condition: not held.
+        assert_eq!(
+            cut_fault(&lines, (0, open), &pairs, &[at(open + 1, open + 7, "m")]),
+            None
+        );
     }
 
     /// A slow warning on a text string with a letter pair, and a syntax error
