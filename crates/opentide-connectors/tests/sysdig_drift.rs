@@ -409,7 +409,15 @@ fn a_policy_name_is_read_by_id_and_compared_with_its_label() {
             r#"{"id":101,"name":"runtime"}"#,
         )],
     );
-    assert_eq!(found.unwrap()[0].audit.state, AuditState::InSync);
+    let found = found.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].audit.state, AuditState::InSync);
+    // The report names the policy by its id, as text.
+    assert_eq!(
+        found[0].key,
+        Json::object([("policy_id", Json::str("101"))])
+    );
+    assert_eq!(found[0].remote_id.as_deref(), Some("101"));
     assert_eq!(seen.len(), 1, "{seen:?}");
     let (renamed, _) = audit_kind(
         &request,

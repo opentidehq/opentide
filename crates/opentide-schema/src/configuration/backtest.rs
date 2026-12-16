@@ -469,11 +469,12 @@ impl<const MIN: u32, const MAX: u32> FromNode for Bounded<MIN, MAX> {
         match u32::try_from(number) {
             Ok(number) if (MIN..=MAX).contains(&number) => Some(Self(number)),
             _ => {
+                // A number from `MIN` up that is not taken is over `MAX` (or past `u32`).
                 cx.error(
-                    if number < i64::from(MIN) {
-                        ErrorKind::InvalidValue(ValueRule::BelowMinimum)
-                    } else {
+                    if (i64::from(MIN)..).contains(&number) {
                         ErrorKind::InvalidValue(ValueRule::Invalid)
+                    } else {
+                        ErrorKind::InvalidValue(ValueRule::BelowMinimum)
                     },
                     format!("must be a whole number from {MIN} to {MAX}"),
                     node,

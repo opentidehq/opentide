@@ -824,10 +824,11 @@ fn network_tool_calls_run_on_the_one_runtime() {
     let _network = NETWORK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    // Port 1: nothing listens there, and no server of a test running at the
+    // same time can take it (below every ephemeral range). A port bound and
+    // released can be: the connector retries a refused connection, and its
+    // `POST /_query` reached another test's replay server (#3749).
+    let closed = "http://127.0.0.1:1";
     let scratch = tempfile::tempdir().unwrap();
     let ws = corpus(scratch.path());
     let platforms = ws.join(".opentide/configurations/platforms");

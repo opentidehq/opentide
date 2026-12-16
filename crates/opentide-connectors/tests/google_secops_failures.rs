@@ -646,6 +646,34 @@ fn the_deployer_trait_reports_a_rule_held_as_sent_as_unchanged() {
     });
 }
 
+/// Through the framework trait, a rule created logs its id and is never
+/// `unchanged`: only a rule held as sent is.
+#[test]
+fn the_deployer_trait_reports_a_created_rule_as_created_not_unchanged() {
+    let payload = serde_json::to_vec(&json!({"text": TEXT})).unwrap();
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, on("POST", VERIFY), verified(), 1).await;
+        let created = answer(200, json!({"name": format!("{RESOURCE}/rules/{ID}")}));
+        serve(&api, on("POST", "/rules"), created, 1).await;
+        serve(&api, on("PATCH", &deployment()), ok(), 1).await;
+        let create = DeployRequest::new(String::new(), Operation::Create, payload);
+        let done = with_tenant(&api, "", &HttpSettings::default(), async |cx, connector| {
+            connector.deploy(cx, &create).await.unwrap()
+        })
+        .await;
+        assert!(!done.unchanged(), "{done:?}");
+        let events: Vec<&str> = done
+            .events
+            .iter()
+            .map(|event| event.name.as_str())
+            .collect();
+        assert_eq!(events, ["google_secops_rule_created"]);
+        assert_eq!(done.remote_id.as_deref(), Some(ID));
+        api.verify().await;
+    });
+}
+
 #[test]
 fn a_disablement_disables_the_rule_even_when_its_new_text_does_not_compile() {
     runtime().block_on(async {

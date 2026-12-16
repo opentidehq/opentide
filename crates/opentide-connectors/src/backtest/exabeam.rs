@@ -686,7 +686,7 @@ impl<'a> Page<'a> {
     fn full(&self) -> bool {
         self.rows.len() >= PAGE
             || self.total.is_some_and(|total| {
-                usize::try_from(total).map_or(total > 0, |t| t > self.rows.len())
+                i64::try_from(self.rows.len()).is_ok_and(|returned| total > returned)
             })
     }
 }
@@ -1007,5 +1007,18 @@ mod tests {
         let mut all = rows(2);
         all.insert("totalRows".into(), Json::Int(2));
         assert!(!Page::of(&Json::Object(all), "t").unwrap().full());
+        // A total below the rows returned, or one that is not a count, says
+        // nothing more is there.
+        for total in [1, 0, -1, i64::MIN] {
+            let mut fewer = rows(2);
+            fewer.insert("totalRows".into(), Json::Int(total));
+            assert!(
+                !Page::of(&Json::Object(fewer), "t").unwrap().full(),
+                "totalRows {total}"
+            );
+        }
+        let mut far_more = rows(2);
+        far_more.insert("totalRows".into(), Json::Int(i64::MAX));
+        assert!(Page::of(&Json::Object(far_more), "t").unwrap().full());
     }
 }
