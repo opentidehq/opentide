@@ -4240,6 +4240,12 @@ fn a_block_scope_is_the_retention_source_and_the_tenants_default_is_not() {
     plan.queries
         .push(scoped(SourceOrigin::Scope, &[], nothing()));
     assert!(retention_sources(&plan).is_empty());
+    // A scope beside a query that names its own sources is not what it
+    // reads: no names, the whole tenant's.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Query, &["web"], nothing()));
+    assert!(retention_sources(&plan).is_empty());
     // A query's own names beat the block's scope.
     let mut plan = folded_one(14);
     plan.queries.push(scoped(

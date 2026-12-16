@@ -1430,6 +1430,33 @@ async fn grouped_lucene_bins_that_left_nothing_out_are_whole() {
     }
 }
 
+/// More bins than a search keeps are cut to it and truncated; exactly as
+/// many are whole.
+#[tokio::test]
+async fn lucene_bins_past_the_limit_are_truncated() {
+    for (count, truncated) in [(MAX_ROWS, false), (MAX_ROWS + 1, true)] {
+        let stand = Stand::new().await;
+        let buckets: Vec<Value> = (0..count)
+            .map(|i| json!({"key": 1_796_119_200_000_u64 + i * 300_000, "doc_count": 1}))
+            .collect();
+        stand
+            .post_body(
+                LOGS_SEARCH,
+                json!({"aggregations": {"bins": {"buckets": buckets}}}),
+            )
+            .await;
+        let span = window("2026-12-01T10:00:00Z", "2027-02-01T10:00:00Z");
+        let got = bins(
+            &stand,
+            &bins_request(LanguageId::Lucene, &[], span, Duration::from_secs(300)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.truncated, truncated, "{count}");
+        assert_eq!(got.bins.len() as u64, MAX_ROWS, "{count}");
+    }
+}
+
 #[tokio::test]
 async fn esql_bins_count_per_bucket_and_group() {
     let stand = Stand::new().await;

@@ -384,15 +384,10 @@ pub fn retention_sources(plan: &Plan) -> Vec<String> {
             // A platform that keeps data per stream or index named in the
             // block (Graylog's `streams`) is asked for those, as a query's own
             // names are; a rule that names none reads the tenant's default.
-            let block_scope = request.filter.retention.is_none()
-                && request.origin == SourceOrigin::Scope
-                && !request.scope.is_empty();
-            let Some(held) = request
-                .filter
-                .retention
-                .as_ref()
-                .or_else(|| block_scope.then_some(&request.scope))
-            else {
+            let Some(held) = request.filter.retention.as_ref().or_else(|| {
+                (request.origin == SourceOrigin::Scope && !request.scope.is_empty())
+                    .then_some(&request.scope)
+            }) else {
                 return Vec::new();
             };
             covered.push(query.label.as_deref());
@@ -1159,7 +1154,7 @@ fn replay(
     if let (Some(interval), Some(widest)) = (measured.interval.as_mut(), widest) {
         interval.daily_peak = widest;
     }
-    if phases.len() > 1 && peak != measured.daily_peak_of_this_anchor() {
+    if peak != measured.daily_peak_of_this_anchor() {
         measured.phase_peak = peak;
     }
     if sampled {
