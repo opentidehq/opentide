@@ -473,7 +473,7 @@ for the implementation.
    nothing, against 6.2's "never a pass". Kept for bootstrap; issue 13 states it in the CI docs.
 8. **Calibration finds a rule's real alerts** "by the vendor ids in `.opentide/states/deployment/`", but only 8
    of the 14 platforms keep a state file (`ExternalId` in `platforms.rs`). Sentinel, Defender, Splunk, Elastic
-   and Carbon Black address the remote rule by its UUID or a name derived from it. Issue 12 selects "deployed
+   and Carbon Black address the remote rule by its UUID or a name derived from it. Elastic's store (`.alerts-security.alerts-<space>`, by `kibana.alert.rule.rule_id`) is the first `AlertStore` implementation (#3874); the others have none. Issue 12 selects "deployed
    unchanged" from git history and takes the id from state or the UUID.
 9. **The conformance fixtures.** The specifications repository's `fixtures/backtest/` holds the **budget-file**
    set (valid, invalid, warning, resolution, status; with `catalogue.toml` and the reference

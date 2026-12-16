@@ -36,6 +36,7 @@ use opentide_compile::backtest::{BacktestResult, RuleRef, Status as GateStatus, 
 use opentide_compile::git::{self, FileHistory};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Owned, dry_run};
+use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
 use opentide_schema::configuration::backtest::BacktestConfig;
 use opentide_schema::platforms::{Fidelity, PlatformId};
@@ -444,6 +445,11 @@ async fn compared(
             real: Some(real),
             ..row_of(entry, result, Outcome::Calibrated, None)
         },
+        // A credential that may not read the store, or a tenant without one, is no
+        // store to count in: a fact about the setup, not a failure to reach it.
+        Err(ConnectorError::Forbidden { .. } | ConnectorError::Unsupported { .. }) => {
+            row_of(entry, result, Outcome::Unsupported, Some("no_alert_store"))
+        }
         Err(_) => row_of(
             entry,
             result,

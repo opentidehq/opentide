@@ -2978,3 +2978,115 @@ async fn a_view_the_tenant_did_not_answer_ends_the_execution_as_a_search_would()
     assert_eq!(error.reason(), "credentials");
     assert_eq!(stand.received().await, [format!("GET {VIEW_GET}")]);
 }
+
+// ---- the alert store (`--calibrate`) ----
+
+fn alert_window() -> TimeWindow {
+    TimeWindow {
+        start: at("2026-12-15T00:00:00Z"),
+        end: at("2026-12-16T00:00:00Z"),
+    }
+}
+
+async fn real_count(stand: &Stand, rule_id: &str) -> Result<u64, ConnectorError> {
+    elastic::Elastic
+        .alert_store()
+        .unwrap()
+        .count(stand.cx(), rule_id, &alert_window())
+        .await
+}
+
+/// The real alerts are the tenant's own detection alerts of the rule, by its
+/// `rule_id`, over the window's `@timestamp`: one `_count`, with the
+/// `[tenants.backtest]` credential, on the space's index.
+#[tokio::test]
+async fn the_alert_store_counts_a_rules_alerts_in_the_spaces_index_over_the_window() {
+    let stand = Stand::with_index("space = \"soc\"\n").await;
+    Mock::given(method("POST"))
+        .and(path("/.alerts-security.alerts-soc/_count"))
+        .and(header("authorization", "ApiKey elastic-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 120,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+        })))
+        .mount(&stand.server)
+        .await;
+    assert_eq!(real_count(&stand, "rule-uuid").await.unwrap(), 120);
+    assert_eq!(
+        stand.received().await,
+        ["POST /.alerts-security.alerts-soc/_count"]
+    );
+    let body = stand.body_of("/.alerts-security.alerts-soc/_count").await;
+    assert_eq!(
+        body.pointer("/query/bool/filter/0/term/kibana.alert.rule.rule_id"),
+        Some(&json!("rule-uuid"))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/gte"),
+        Some(&json!("2026-12-15T00:00:00.000Z"))
+    );
+    // The window is half open: the next day's first instant is not in it.
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/lt"),
+        Some(&json!("2026-12-16T00:00:00.000Z"))
+    );
+}
+
+#[tokio::test]
+async fn the_default_space_reads_the_default_alerts_index() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            "/.alerts-security.alerts-default/_count",
+            json!({"count": 0}),
+        )
+        .await;
+    assert_eq!(real_count(&stand, "rule-uuid").await.unwrap(), 0);
+}
+
+/// A credential that may not read the alerts index is no store this credential
+/// can count in; a credential the tenant does not accept is the credential's
+/// (`401`); a missing index (a Kibana that never raised an alert) is no store;
+/// none carries the tenant's words.
+#[tokio::test]
+async fn the_alert_stores_failures_are_the_credentials_or_no_store_and_never_a_zero() {
+    for (status, body) in [
+        (
+            403,
+            json!({"error": {"type": "security_exception", "reason": "vendor-words"}}),
+        ),
+        (401, json!({"error": "vendor-words"})),
+        (
+            404,
+            json!({"error": {"type": "index_not_found_exception", "reason": "vendor-words"}}),
+        ),
+        (500, json!({"error": "vendor-words"})),
+        (
+            200,
+            json!({"count": 7, "_shards": {"total": 2, "successful": 1, "skipped": 0, "failed": 1}}),
+        ),
+        (200, json!({"unexpected": true})),
+    ] {
+        let stand = Stand::new().await;
+        Mock::given(method("POST"))
+            .and(path("/.alerts-security.alerts-default/_count"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
+            .mount(&stand.server)
+            .await;
+        let error = real_count(&stand, "rule-uuid").await.unwrap_err();
+        assert!(
+            !error.to_string().contains("vendor-words"),
+            "{status}: {error}"
+        );
+        match (status, &error) {
+            (403, ConnectorError::Forbidden { .. })
+            | (404, ConnectorError::Unsupported { .. })
+            | (401, ConnectorError::Authentication { .. })
+            | (500 | 200, ConnectorError::Inconclusive { .. } | ConnectorError::Refused { .. }) => {
+            }
+            other => panic!("{other:?}"),
+        }
+        // One request, never resent.
+        assert_eq!(stand.received().await.len(), 1, "{status}");
+    }
+}

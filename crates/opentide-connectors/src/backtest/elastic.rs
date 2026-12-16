@@ -97,8 +97,8 @@ use opentide_core::LanguageId;
 use serde_json::{Value, json};
 
 use super::{
-    Backtester, Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts, NativeRequest,
-    Rows, RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
+    AlertStore, Backtester, Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts,
+    NativeRequest, Rows, RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
 };
 use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 
@@ -256,6 +256,79 @@ impl Backtester for Elastic {
     ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
         Box::pin(resolve_scope(cx, scope))
     }
+}
+
+/// Elastic's alert store is the detection alerts index of the tenant's space.
+impl AlertStore for Elastic {
+    fn count<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        rule_id: &'a str,
+        window: &'a TimeWindow,
+    ) -> BoxFuture<'a, Result<u64, ConnectorError>> {
+        Box::pin(real_alerts(cx, rule_id, window))
+    }
+}
+
+/// The alerts Kibana raised for the rule `rule_id` (the UUID a deploy gives it
+/// as its `rule_id`) over `window`, counted in `.alerts-security.alerts-<space>`
+/// by their `@timestamp`, as the preview's are. Closed and acknowledged alerts
+/// count: they were raised. Read with the tenant's `[tenants.backtest]`
+/// credential, one `_count`, sent once.
+///
+/// A `401` is the credential (`Authentication`); a `403`, which a credential
+/// without the `read` privilege on the alerts index gets, and an index that does
+/// not exist (a space that never raised an alert, or a Kibana that never
+/// created it) are the tenant having no alert store this credential can read
+/// ([`ConnectorError::Forbidden`], [`ConnectorError::Unsupported`]): the
+/// calibration says `no_alert_store`, never a count of 0.
+async fn real_alerts(
+    cx: TenantContext<'_>,
+    rule_id: &str,
+    window: &TimeWindow,
+) -> Result<u64, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let client = client(cx)?;
+    let index = format!(".alerts-security.alerts-{}", client.space);
+    let url = client.es(&format!("/{}/_count", seg(&cx.tenant.label, &index)?));
+    let body = json(json!({"query": {"bool": {"filter": [
+        {"term": {"kibana.alert.rule.rule_id": rule_id}},
+        span_filter(window),
+    ]}}}));
+    let answer = client
+        .call_for(
+            cx,
+            crate::transport::Method::POST,
+            &url,
+            Some(&body),
+            false,
+            None,
+            false,
+        )
+        .await?;
+    if answer.status == 404 && is_missing_index(&answer) {
+        return Err(unsupported(
+            tenant,
+            "the tenant has no alerts index for the space, so no alert store to count in",
+        ));
+    }
+    let value = read(&answer, tenant, "alert count")?;
+    // A count that lost a shard counted part of the alerts: not a count at all.
+    if request_partial(&value) {
+        return Err(ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            answer.status,
+            format!(
+                "Elastic's count of the alerts on {tenant} lost a shard, so its count is not known"
+            ),
+            None,
+        ));
+    }
+    value
+        .get("count")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| unreadable(tenant, "alert count"))
 }
 
 /// The index patterns a replay reads for `scope`: the patterns the block names
