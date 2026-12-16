@@ -29,7 +29,8 @@
 //! grammar decides it, not only to the parse:
 //!
 //! - `completion`: after a value and a space, `and` and `or` are offered; after
-//!   `:`, `<`, `>`, `=`, `(` or `{` (where a value or a query is due) they are not.
+//!   an unescaped `:`, `<`, `>`, `<=`, `>=`, `(` or `{` (where a value or a query
+//!   is due) they are not. (A lone `=` and an escaped `\:` are a value's bytes.)
 //! - `escape`: the `\t`, `\r` or `\n` warning's range is that escape.
 //! - `implicit`: the value an implicit `and` message says is read as one is an
 //!   unquoted literal: no unescaped `"`, `(`, `)`, `{`, `}`, `:`, `<` or `>`
@@ -160,7 +161,23 @@ fn keyword_fault(before: &str, keywords: &[&str]) -> Option<String> {
     let offered = keywords.contains(&"and") || keywords.contains(&"or");
     let trimmed = before.trim_end_matches(is_space);
     let last = trimmed.chars().next_back()?;
-    if matches!(last, ':' | '<' | '>' | '=' | '(' | '{') {
+    // An operator Kibana's lexer reads: `:`, `<`, `>`, `<=`, `>=`, `(` or `{`, not
+    // escaped (`\:` is a value's byte). A lone `=` is a value's character too.
+    let head = trimmed
+        .get(..trimmed.len() - last.len_utf8())
+        .unwrap_or_default();
+    let escaped = head.chars().rev().take_while(|c| *c == '\\').count() % 2 == 1;
+    let operator = match last {
+        ':' | '<' | '>' | '(' | '{' => !escaped,
+        '=' => {
+            head.ends_with(['<', '>']) && {
+                let before_op = head.get(..head.len() - 1).unwrap_or_default();
+                before_op.chars().rev().take_while(|c| *c == '\\').count() % 2 == 0
+            }
+        }
+        _ => false,
+    };
+    if operator {
         return offered.then(|| format!("`and` or `or` is offered after `{last}`"));
     }
     // A value, and a space after it: not inside a quote (no `"` before), not after a
@@ -932,12 +949,18 @@ mod reading {
         assert!(keyword_fault("a: (b) ", &[]).is_some(), "after a group");
         assert!(keyword_fault("a: b* ", &[]).is_some(), "after a wildcard");
         // After an operator or an opening bracket: offered fails.
-        for before in ["a: ", "a < ", "a >= ", "( ", "a:{ "] {
+        for before in ["a: ", "a < ", "a >= ", "a <= ", "( ", "a:{ "] {
             assert!(keyword_fault(before, &["and"]).is_some(), "{before:?}");
             assert!(keyword_fault(before, &["or"]).is_some(), "{before:?}");
             assert_eq!(keyword_fault(before, &["not"]), None, "{before:?}");
             assert_eq!(keyword_fault(before, &[]), None, "{before:?}");
         }
+        // A lone `=` and an escaped operator end a value: not held to "not offered".
+        for before in ["a: b= ", "a\\: ", "a\\( ", "a: b\\< "] {
+            assert_eq!(keyword_fault(before, &["and", "or"]), None, "{before:?}");
+        }
+        // An escaped backslash before the operator leaves it an operator.
+        assert!(keyword_fault("a\\\\: ", &["and"]).is_some());
         // Not held: no space yet, a keyword, a quote or an escape before, nothing before.
         for before in ["a: b", "a and ", "a: \"b ", "a\\: b ", "", " "] {
             assert_eq!(keyword_fault(before, &[]), None, "{before:?}");
