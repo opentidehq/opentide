@@ -41,9 +41,12 @@
 #                                 absolute budget. The first run after it records the new
 #                                 reference. All five go together
 #
-# Every run is also held to the last result of the base branch (--previous, BASE_BRANCH): more than
-# policy.regression above it fails. A difference within the noise floor never does. A last
-# result measured before the recorded reference (policy.reference_unix) is not compared with.
+# Every run is also held to the last results of the base branch on its CPU model (--previous,
+# BASE_BRANCH): more than policy.regression above the median of the last three comparable
+# ones, each command's time and RSS on their own (the last one alone while there are fewer),
+# fails (#3733: one fast runner's result never sets the reference alone). A difference within
+# the noise floor never does. A last result measured before the recorded reference
+# (policy.reference_unix) is not compared with.
 # To re-record the baseline: run the Benchmarks workflow on development, check the run's
 # runner and numbers, and copy its medians here in a change of its own that says why.
 
@@ -65,7 +68,7 @@ noise_floor_rss_mib = 2.0
 # keeps 10% on every CPU. CI (--require-reference) also fails a report with no CPU model.
 cross_cpu_regression = 0.20
 # The recorded reference: bench run 43748171977 (5732728, both engines green), its report's
-# created_unix. Each CPU model's newest green result is the reference, and one model's can
+# created_unix. Each CPU model's newest green results are the reference, and one model's can
 # be many merges old: in nightly 43794001108 the 8573C's was run 43468976703, before 0.28,
 # and five commands were +23-31% against it (with validate_clean, the 9V45's in
 # 43779975577: #1384). A red run never becomes the reference, so that model would stay

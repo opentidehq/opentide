@@ -178,21 +178,16 @@ enum Cmd {
 struct Frame {
     mode: Mode,
     cmd: Cmd,
-    /// The parentheses of the command's own operands open here (`HIGHLIGHT f(x)`): not
-    /// those of a subquery, which starts a frame of its own.
-    parens: u16,
 }
 
 const START_QUERY: Frame = Frame {
     mode: Mode::StartQuery,
     cmd: Cmd::Other,
-    parens: 0,
 };
 
 const START_COMMAND: Frame = Frame {
     mode: Mode::StartCommand,
     cmd: Cmd::Other,
-    parens: 0,
 };
 
 /// The mode and flavour of the operands of the command that starts with
@@ -200,13 +195,7 @@ const START_COMMAND: Frame = Frame {
 /// is the file's, where `SET` may precede it) or after a pipe; `None` for a
 /// command the grammar does not know there.
 fn mode_of(word: &str, query: bool, top: bool) -> Option<Frame> {
-    let frame = |mode, cmd| {
-        Some(Frame {
-            mode,
-            cmd,
-            parens: 0,
-        })
-    };
+    let frame = |mode, cmd| Some(Frame { mode, cmd });
     let expr = |cmd| frame(Mode::Expr, cmd);
     if query {
         return match word {
@@ -1317,7 +1306,6 @@ impl Modes<'_> {
                     None => self.set(Frame {
                         mode: Mode::Unknown,
                         cmd: Cmd::Other,
-                        parens: 0,
                     }),
                 }
             }
@@ -1332,7 +1320,6 @@ impl Modes<'_> {
                 self.set(Frame {
                     mode: Mode::Names,
                     cmd,
-                    parens: 0,
                 });
             }
             K::SOURCE_TEXT if cmd == Cmd::Join && self.seen > 1 && word("on") => {
@@ -1340,7 +1327,6 @@ impl Modes<'_> {
                 self.set(Frame {
                     mode: Mode::Expr,
                     cmd: Cmd::Other,
-                    parens: 0,
                 });
             }
             K::WORD => match mode {
@@ -1349,17 +1335,13 @@ impl Modes<'_> {
                     self.set(Frame {
                         mode: if join { Mode::Source } else { Mode::Expr },
                         cmd: if join { Cmd::Join } else { Cmd::Other },
-                        parens: 0,
                     });
                 }
                 Mode::Expr if matches!(cmd, Cmd::FillNull | Cmd::Highlight) && word("on") => {
-                    // At the command's own level: in a subquery too (#3604), not
-                    // inside its operands' parentheses.
-                    if self.frame.parens == 0 {
+                    if self.stack.is_empty() {
                         self.set(Frame {
                             mode: Mode::Names,
                             cmd,
-                            parens: 0,
                         });
                     }
                 }
@@ -1367,7 +1349,6 @@ impl Modes<'_> {
                     self.set(Frame {
                         mode: Mode::Expr,
                         cmd: Cmd::Other,
-                        parens: 0,
                     });
                 }
                 Mode::Expr => self.after_in = word("in"),
@@ -1408,8 +1389,6 @@ impl Modes<'_> {
         self.stack.push(self.frame);
         if query {
             self.set(START_QUERY);
-        } else {
-            self.frame.parens = self.frame.parens.saturating_add(1);
         }
     }
 }
