@@ -1,0 +1,101 @@
+//! What a generator promises of a query it drew with nothing wrong in it: that it
+//! parses (#3604).
+//!
+//! The other checks of a language target hold for an engine that rejects every
+//! query (a parse that loses `field: (a or b)`'s list still tiles its tokens and
+//! keeps its text). A generator writes the language, and draws, before the
+//! query, whether it has a slip (Kibana KQL: a dangling operator, an unclosed
+//! parenthesis or quote, a field with no value). One drawn none is a query the
+//! grammar accepts, so a syntax error in it is the parser's bug, or the
+//! generator's: either way a finding.
+//!
+//! Only the generators whose clean draws all parse are held: Kibana KQL's (none
+//! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
+//! syntax error). KQL's, SPL's and EQL's write some that do not parse without a
+//! flaw, and ES|QL's a few (3 in 18,084), so a check there would fail on the
+//! generator.
+
+use arbitrary::Unstructured;
+use opentide_analysis::LanguageId;
+
+use crate::generate::query::kuery;
+use crate::known;
+use crate::oracles;
+
+/// Holds the query a generating target drew from `bytes` (`query`) to what its
+/// generator promises.
+pub fn exercise(language: LanguageId, bytes: &[u8], query: &str) {
+    let slipped = match language {
+        LanguageId::Kuery => {
+            let (again, slipped) = kuery::drawn(&mut Unstructured::new(bytes));
+            if again != query {
+                known::fail(
+                    "clean_draw",
+                    &format!(
+                        "clean_draw: the bytes draw `{}` the second time and `{}` the first",
+                        again.escape_debug(),
+                        query.escape_debug()
+                    ),
+                );
+                return;
+            }
+            slipped
+        }
+        _ => return,
+    };
+    if !slipped {
+        oracles::reparses(language, query);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use super::*;
+
+    /// What `exercise` fails with, or `None`.
+    fn failure(language: LanguageId, bytes: &[u8], query: &str) -> Option<String> {
+        catch_unwind(AssertUnwindSafe(|| exercise(language, bytes, query)))
+            .err()
+            .map(|payload| {
+                payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .unwrap_or_default()
+            })
+    }
+
+    /// Bytes whose Kibana KQL draw is (`true`) or is not (`false`) drawn a slip.
+    fn bytes(slipped: bool) -> Vec<u8> {
+        (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| kuery::drawn(&mut Unstructured::new(bytes)).1 == slipped)
+            .expect("bytes")
+    }
+
+    /// A clean draw that parses passes, and one that does not is refused; a draw
+    /// with a slip is not held; and the query must be what the bytes draw.
+    #[test]
+    fn a_clean_draw_must_parse() {
+        let clean = bytes(false);
+        let (query, _) = kuery::drawn(&mut Unstructured::new(&clean));
+        assert_eq!(failure(LanguageId::Kuery, &clean, &query), None);
+        // The same bytes, said to have drawn a text that does not parse.
+        let message = failure(LanguageId::Kuery, &clean, "a: (b").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
+        // A clean draw that does not parse: the check is `reparses`, seen to fail on
+        // what the generator wrote when the parser rejects it.
+        let message = catch_unwind(|| oracles::reparses(LanguageId::Kuery, "a: (b"))
+            .err()
+            .and_then(|p| p.downcast_ref::<String>().cloned())
+            .expect("refused");
+        assert!(message.starts_with("[reparses]"), "{message}");
+        // A draw with a slip may not parse.
+        let slipped = bytes(true);
+        let (query, _) = kuery::drawn(&mut Unstructured::new(&slipped));
+        assert_eq!(failure(LanguageId::Kuery, &slipped, &query), None);
+        // A language with no promise held passes anything.
+        assert_eq!(failure(LanguageId::Kql, &clean, "T | where ("), None);
+    }
+}

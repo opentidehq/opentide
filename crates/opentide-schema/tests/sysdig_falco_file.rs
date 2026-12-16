@@ -92,3 +92,42 @@ fn the_models_findings_in_the_entries_are_left_to_their_reader() {
     let found = text_issues(SYSDIG, "macro = 1\n", &Layers::default());
     assert!(found.iter().any(|f| f.code == "unknown_key"), "{found:?}");
 }
+
+/// `T` read from `text`, which must convert without an error.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: text that does not convert fails the test"
+)]
+fn converted<T: opentide_schema::FromNode>(text: &str) -> T {
+    let tree = toml::parse(text).unwrap();
+    let mut cx = opentide_schema::from_node::Context::new();
+    let value = T::from_node(tree.node(), &mut cx);
+    assert_eq!(cx.into_errors(), [], "{text}");
+    value.unwrap()
+}
+
+/// A macro or a list without `enabled` is enabled, in the conversion and in
+/// the editor's schema; `enabled = false` is read as written.
+#[test]
+fn an_entry_without_enabled_is_enabled() {
+    use opentide_schema::configuration::models::{SysdigFalcoList, SysdigFalcoMacro};
+    use opentide_schema::generate::configuration::model_schema;
+
+    const MACRO: &str = "name = \"m\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n";
+    const LIST: &str = "name = \"l\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n";
+    assert!(converted::<SysdigFalcoMacro>(MACRO).enabled);
+    assert!(!converted::<SysdigFalcoMacro>(&format!("{MACRO}enabled = false\n")).enabled);
+    assert!(converted::<SysdigFalcoList>(LIST).enabled);
+    assert!(!converted::<SysdigFalcoList>(&format!("{LIST}enabled = false\n")).enabled);
+    for schema in [
+        model_schema::<SysdigFalcoMacro>(),
+        model_schema::<SysdigFalcoList>(),
+    ] {
+        let schema = serde_json::to_value(schema).unwrap();
+        assert_eq!(
+            schema["properties"]["enabled"]["default"],
+            serde_json::json!(true),
+            "{schema}"
+        );
+    }
+}

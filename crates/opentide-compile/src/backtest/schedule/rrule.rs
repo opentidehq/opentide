@@ -40,6 +40,17 @@ const MAX_PERIODS: usize = 10_000_000;
 /// The weekday names of a rule, Sunday as 0.
 const DAYS: [&str; 7] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
+/// Counts one more period of a walk: past [`MAX_PERIODS`] the rule is
+/// refused rather than walked on.
+fn count_period(periods: &mut usize) -> Result<(), NotModelled> {
+    *periods += 1;
+    if *periods > MAX_PERIODS {
+        Err(TOO_LONG)
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Freq {
     Secondly,
@@ -381,10 +392,7 @@ impl Rule {
             if time.saturating_sub(slack) >= to {
                 break;
             }
-            periods += 1;
-            if periods > MAX_PERIODS {
-                return Err(TOO_LONG);
-            }
+            count_period(&mut periods)?;
             for t in self.elapsed_period(zone, time, clock) {
                 if t >= lowest
                     && t < to
@@ -486,10 +494,7 @@ impl Rule {
         let mut fires = Vec::new();
         let mut periods = 0_usize;
         for hour in first..=last {
-            periods += 1;
-            if periods > MAX_PERIODS {
-                return Err(TOO_LONG);
-            }
+            count_period(&mut periods)?;
             let local = hour * 3_600;
             let of_day = u32::try_from(local.rem_euclid(DAY) / 3_600).unwrap_or(0);
             if !Self::allows(&self.by_hour, of_day)
@@ -569,10 +574,7 @@ impl Rule {
             if day.saturating_mul(DAY) - guard >= to {
                 break;
             }
-            periods += 1;
-            if periods > MAX_PERIODS {
-                return Err(TOO_LONG);
-            }
+            count_period(&mut periods)?;
             let days: Vec<i64> = if !weekly {
                 if Self::allows(&self.by_day, weekday(day)) {
                     vec![day]
@@ -644,6 +646,18 @@ mod tests {
 
     /// Seconds since the epoch of 2026-12-01T00:00, worked out from the calendar.
     const DEC_1: i64 = 1_796_083_200;
+
+    #[test]
+    fn a_walk_takes_ten_million_periods_and_refuses_the_next() {
+        let mut periods = 0;
+        assert_eq!(count_period(&mut periods), Ok(()));
+        assert_eq!(periods, 1);
+        let mut periods = MAX_PERIODS - 1;
+        assert_eq!(count_period(&mut periods), Ok(()));
+        assert_eq!(periods, MAX_PERIODS);
+        assert_eq!(count_period(&mut periods), Err(TOO_LONG));
+        assert_eq!(periods, MAX_PERIODS + 1);
+    }
 
     #[test]
     fn until_reads_a_date_as_that_day_and_a_date_time_as_its_exact_instant() {
