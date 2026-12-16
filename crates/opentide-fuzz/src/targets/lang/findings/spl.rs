@@ -392,7 +392,8 @@ fn unknown_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
 fn where_fault(text: &str) -> Option<String> {
     let (head, stage) = text.rsplit_once("| ")?;
     let mut words = stage.splitn(4, ' ');
-    let (command, name, clause, args) = (words.next()?, words.next()?, words.next()?, words.next()?);
+    let (command, name, clause, args) =
+        (words.next()?, words.next()?, words.next()?, words.next()?);
     let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !matches!(command, "tstats" | "inputlookup")
         || !plain
@@ -509,7 +510,9 @@ fn sourcetypes(text: &str) -> Option<Vec<Named<'_>>> {
                     let at = at + "sourcetype=".len();
                     out.push(Named { value, at, negated });
                 } else if word.to_ascii_lowercase().contains("sourcetype")
-                    || ["not", "in", ","].iter().any(|w| word.eq_ignore_ascii_case(w))
+                    || ["not", "in", ","]
+                        .iter()
+                        .any(|w| word.eq_ignore_ascii_case(w))
                 {
                     return None;
                 }
@@ -657,7 +660,11 @@ mod tests {
             "a broken text is not held"
         );
         let upper = "index=a | JOIN x [search b]";
-        assert_eq!(findings_fault(upper, &[], true), None, "not the lexer's join");
+        assert_eq!(
+            findings_fault(upper, &[], true),
+            None,
+            "not the lexer's join"
+        );
         assert_eq!(
             stages("a | b [c | d] | e"),
             Some(vec!["a", "b [c | d]", "e"])
@@ -672,7 +679,10 @@ mod tests {
         assert_eq!(trailing_fault(text, &analysis(text).0), None);
         assert!(trailing_fault(text, &[]).is_some(), "not told");
         let elsewhere = finding(text, 8, 9, codes::SPL_EMPTY_STAGE);
-        assert!(trailing_fault(text, &[elsewhere]).is_some(), "told at another `|`");
+        assert!(
+            trailing_fault(text, &[elsewhere]).is_some(),
+            "told at another `|`"
+        );
         let there = finding(text, at, at + 1, codes::SPL_EMPTY_STAGE);
         assert_eq!(trailing_fault(text, &[there]), None);
         assert_eq!(trailing_fault("index=a | stats count", &[]), None);
@@ -704,7 +714,7 @@ mod tests {
         assert_eq!(named_fault(text, &diagnostics, true), None);
         let name = text.rfind("Authentication.usr").expect("the name");
         let wrong = finding(text, name, text.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
-        assert!(named_fault(text, &[wrong.clone()], true).is_some());
+        assert!(named_fault(text, std::slice::from_ref(&wrong), true).is_some());
         assert_eq!(named_fault(text, &[wrong], false), None, "a broken text");
         let other = finding(text, name, text.len(), codes::SPL_WILDCARD);
         assert_eq!(named_fault(text, &[other], true), None, "another code");
@@ -714,11 +724,19 @@ mod tests {
         let alias = text.replace(" as ", " alias ");
         let at = name + 3;
         let field = finding(&alias, at, alias.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
-        assert_eq!(named_fault(&alias, &[field], true), None, "a word ending in as");
+        assert_eq!(
+            named_fault(&alias, &[field], true),
+            None,
+            "a word ending in as"
+        );
         let glued = text.replace(" as Authentication", " asAuthentication");
         let at = name - 1;
         let field = finding(&glued, at, glued.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
-        assert_eq!(named_fault(&glued, &[field], true), None, "no blank after as");
+        assert_eq!(
+            named_fault(&glued, &[field], true),
+            None,
+            "no blank after as"
+        );
     }
 
     #[test]
@@ -745,7 +763,7 @@ mod tests {
         );
         assert_eq!(search_fault("==1", &[]), None);
         let error = finding("==1", 0, 2, codes::SPL_PARSE_ERROR);
-        assert!(search_fault("==1", &[error.clone()]).is_some());
+        assert!(search_fault("==1", std::slice::from_ref(&error)).is_some());
         assert_eq!(search_fault("a==1", &[error]), None);
         assert_eq!(mvexpand_fault(SEEDS[10]), None);
     }
@@ -778,10 +796,26 @@ mod tests {
             None,
             "`| search foo(` does not parse"
         );
-        assert_eq!(where_fault("| stats count where foo()"), None, "another command");
-        assert_eq!(where_fault("| tstats count where a by b"), None, "a by clause");
-        assert_eq!(where_fault("| tstats a-b where a"), None, "not a plain name");
-        assert_eq!(where_fault("| tstats count WHERE a"), None, "not the lexer's where");
+        assert_eq!(
+            where_fault("| stats count where foo()"),
+            None,
+            "another command"
+        );
+        assert_eq!(
+            where_fault("| tstats count where a by b"),
+            None,
+            "a by clause"
+        );
+        assert_eq!(
+            where_fault("| tstats a-b where a"),
+            None,
+            "not a plain name"
+        );
+        assert_eq!(
+            where_fault("| tstats count WHERE a"),
+            None,
+            "not the lexer's where"
+        );
         assert_eq!(where_fault("| tstats count where a'b'"), None, "a quote");
     }
 
