@@ -385,7 +385,7 @@ fn the_drift_run_compares_release_tenants_by_default_and_quotes_what_narrows_it(
     for line in [
         "set -- --strategy RELEASE\n",
         "  for platform in $OPENTIDE_DRIFT_PLATFORM; do",
-        "    case \"$platform\" in *[!a-z0-9_]*) echo \"not a platform id: $platform\" >&2; exit 2 ;; esac",
+        "    case \"$platform\" in *[!abcdefghijklmnopqrstuvwxyz0123456789_]*) echo \"not a platform id: $platform\" >&2; exit 2 ;; esac",
         "if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi",
         "opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json",
     ] {
@@ -2064,6 +2064,10 @@ fn a_manual_platform_that_is_no_registry_id_is_refused_before_anything_runs() {
         "$(touch pwned)",
         "*",
         "sentinel Splunk",
+        // Upper case: a range `[a-z]` let these through macOS's `/bin/sh`
+        // (bash 3.2) under `en_US.UTF-8`, which collates `S` inside it.
+        "Sentinel",
+        "SPLUNK",
         "sentinel `id`",
         "../x",
         "a-b",
