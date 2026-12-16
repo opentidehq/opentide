@@ -3,10 +3,14 @@
 //! a shape read one plain shape that parses:
 //!
 //! - `findings`: an empty-stage warning covers a `|` that follows a stage; a
-//!   leading-`NOT` warning covers `NOT`; a wildcard warning covers a `*`; and each
-//!   top-level `join` or `append` stage is told it truncates (Splunk's subsearch
-//!   limit). And a plain base search that starts with `NOT`, or with a leading
+//!   leading-`NOT` warning covers `NOT`; a wildcard warning covers a `*`. And in a
+//!   text that parses, each top-level `join` or `append` stage is told it
+//!   truncates (Splunk's subsearch limit), a trailing `|` is told it is an empty
+//!   stage, and a plain base search that starts with `NOT`, or with a leading
 //!   wildcard and nothing that narrows it, is told so.
+//! - `named`: no CIM field finding covers the name an `as` gives
+//!   (`stats count as Authentication.usr`): a new field is no near miss of the
+//!   model's.
 //! - `hover`: an answer names something in bold.
 //! - `signature`: the signature help of a command, when it has one, carries the
 //!   description its hover gives.
@@ -18,11 +22,13 @@
 //! - `mvexpand`: `mvexpand x` and `mvexpand(x)` read alike.
 //! - `unknown`: a command opentide does not know reads its arguments as search
 //!   words (`now()` is one): they highlight as after `search`.
+//! - `where`: the `where` of `tstats` and `inputlookup` starts a search: what
+//!   follows it highlights as after `search`.
 //! - `declared`: with sourcetype `fuzz_declared` declared for Splunk
 //!   (`visibility.toml`), each plain `sourcetype=X` and `sourcetype IN (X, ...)`
 //!   of a plain base search (its first word a `field=value` term) with another
-//!   `X` is told it is not declared, and
-//!   `fuzz_declared` is not.
+//!   `X` is told it is not declared, and `fuzz_declared` is not; nor is one a
+//!   `NOT` takes out, on its term or on a group around it.
 
 use opentide_analysis::HighlightToken;
 use opentide_core::datasets::{DeclaredDatasets, scope_thread};
@@ -33,18 +39,24 @@ use crate::known;
 /// The sourcetype the `declared` check declares.
 const DECLARED: &str = "fuzz_declared";
 
+/// The white space the SPL lexer reads as blanks, and only it: a check that trims
+/// more (Unicode spaces) would read a word as two.
+const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
+
 /// The checks of the module's header on the analysis of `text`.
 pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken]) {
     let parses = !syntax_error(diagnostics);
     let faults = [
         ("spl_findings", findings_fault(text, diagnostics, parses)),
+        ("spl_named", named_fault(text, diagnostics, parses)),
         ("spl_hover", hover_fault(text, tokens)),
         ("spl_signature", signature_fault(text)),
         ("spl_quote", quote_fault(text)),
         ("spl_search", search_fault(text, diagnostics)),
         ("spl_mvexpand", mvexpand_fault(text)),
         ("spl_unknown", unknown_fault(text, diagnostics)),
-        ("spl_declared", declared_fault(text)),
+        ("spl_where", where_fault(text)),
+        ("spl_declared", declared_fault(text, parses)),
     ];
     for (code, fault) in faults {
         if let Some(fault) = fault {
@@ -59,6 +71,11 @@ fn syntax_error(diagnostics: &[Diagnostic]) -> bool {
     diagnostics.iter().any(|d| d.code == codes::SPL_PARSE_ERROR)
 }
 
+/// The byte offset a finding starts at.
+fn start(text: &str, d: &Diagnostic) -> usize {
+    LineIndex::new(text).offset(d.range.start)
+}
+
 /// The text a finding covers.
 fn covered<'t>(text: &'t str, d: &Diagnostic) -> &'t str {
     let lines = LineIndex::new(text);
@@ -67,9 +84,9 @@ fn covered<'t>(text: &'t str, d: &Diagnostic) -> &'t str {
 }
 
 /// The top-level stages of `text`: split at `|` outside brackets, when it has no quote,
-/// backtick or comment to read past; `None` otherwise.
+/// backtick, backslash or comment to read past; `None` otherwise.
 fn stages(text: &str) -> Option<Vec<&str>> {
-    if text.contains(['"', '\'', '`']) {
+    if text.contains(['"', '\'', '`', '\\']) {
         return None;
     }
     let mut out = Vec::new();
@@ -79,13 +96,13 @@ fn stages(text: &str) -> Option<Vec<&str>> {
             '[' | '(' => depth += 1,
             ']' | ')' => depth -= 1,
             '|' if depth == 0 => {
-                out.push(text.get(start..at)?.trim());
+                out.push(text.get(start..at)?.trim_matches(BLANKS));
                 start = at + 1;
             }
             _ => {}
         }
     }
-    out.push(text.get(start..)?.trim());
+    out.push(text.get(start..)?.trim_matches(BLANKS));
     Some(out)
 }
 
@@ -116,6 +133,9 @@ fn findings_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Optio
     if !parses {
         return None;
     }
+    if let Some(fault) = trailing_fault(text, diagnostics) {
+        return Some(fault);
+    }
     if let Some(fault) = said_fault(text, diagnostics) {
         return Some(fault);
     }
@@ -125,21 +145,36 @@ fn findings_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Optio
         .map(|d| covered(text, d))
         .collect();
     for stage in stages(text)?.iter().skip(1) {
-        let word = stage.split_whitespace().next().unwrap_or_default();
-        if matches!(word.to_ascii_lowercase().as_str(), "join" | "append") && !told.contains(&word)
-        {
+        let word = stage.split(BLANKS).next().unwrap_or_default();
+        // As the lexer names a command: in lower case.
+        if matches!(word, "join" | "append") && !told.contains(&word) {
             return Some(format!("the `{word}` stage is not told it truncates"));
         }
     }
     None
 }
 
+/// A text that parses and ends in a `|` (after blanks), with no quote, backtick or
+/// backslash that could make the `|` part of a word, is told the stage after it is empty,
+/// at that `|`.
+fn trailing_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+    let end = text.trim_end_matches(BLANKS);
+    let at = end.strip_suffix('|')?.len();
+    if text.contains(['"', '\'', '`', '\\']) {
+        return None;
+    }
+    let told = diagnostics
+        .iter()
+        .any(|d| d.code == codes::SPL_EMPTY_STAGE && start(text, d) == at);
+    (!told).then(|| format!("the trailing `|` at byte {at} is not told it is an empty stage"))
+}
+
 /// The positive half of `findings`: a base search that starts with `NOT` is told so, and
 /// one that nothing narrows (no `index`, `sourcetype`, `source`, `host`, `TERM()` or
 /// macro) and starts with a leading wildcard (`*foo`) is told it scans.
 fn said_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
-    let base = text.split('|').next()?.trim();
-    let first = base.split_whitespace().next()?;
+    let base = text.split('|').next()?.trim_matches(BLANKS);
+    let first = base.split(BLANKS).next()?;
     let has = |code: &str| diagnostics.iter().any(|d| d.code == code);
     if first == "NOT" && base.len() > 4 && !has(codes::SPL_LEADING_NOT) {
         return Some("a base search that starts with NOT is not told so".to_owned());
@@ -148,7 +183,7 @@ fn said_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let narrowed = ["index", "sourcetype", "source", "host", "term("]
         .iter()
         .any(|w| lower.contains(w))
-        || base.contains(['`', '"', '[', '(']);
+        || base.contains(['`', '"', '[', '(', '\\']);
     let leading = first.len() > 1
         && first.starts_with('*')
         && first
@@ -157,6 +192,29 @@ fn said_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     (!narrowed && leading && !has(codes::SPL_WILDCARD)).then(|| {
         format!("the leading wildcard `{first}` of a search nothing narrows is not told it scans")
     })
+}
+
+/// `named`: in a text that parses, a CIM field finding does not cover a name right after
+/// an `as` (written in lower case, a word of its own).
+fn named_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Option<String> {
+    if !parses {
+        return None;
+    }
+    diagnostics
+        .iter()
+        .filter(|d| d.code == codes::SPL_UNKNOWN_DATAMODEL_FIELD)
+        .find_map(|d| {
+            let before = text.get(..start(text, d))?;
+            let spaced = before.trim_end_matches(BLANKS);
+            let word = spaced.strip_suffix("as")?;
+            let alone = word.is_empty() || word.ends_with(BLANKS);
+            (spaced.len() < before.len() && alone).then(|| {
+                format!(
+                    "`{}`, the name an `as` gives, is told it is no field of the model",
+                    covered(text, d)
+                )
+            })
+        })
 }
 
 /// `hover`: an answer, at the start of each of the first tokens, names something in bold.
@@ -188,8 +246,8 @@ fn description(hover: &str) -> Option<&str> {
 fn signature_fault(text: &str) -> Option<String> {
     let at = text.find("| ")? + 2;
     let rest = text.get(at..)?;
-    let word = rest.split_whitespace().next()?;
-    if !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    let word = rest.split(BLANKS).next()?;
+    if word.is_empty() || !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return None;
     }
     let hover = opentide_spl::hover(text, at)?;
@@ -231,9 +289,9 @@ fn errors(text: &str) -> Vec<String> {
 /// `quote`: `<command> ... a'b'` and the same with a space before the quote.
 fn quote_fault(text: &str) -> Option<String> {
     let (_, stage) = text.rsplit_once("| ")?;
-    let command = stage.split_whitespace().next()?;
+    let command = stage.split(BLANKS).next()?;
     if !NAMES.contains(&command)
-        || text.contains(['"', '`', '['])
+        || text.contains(['"', '`', '[', '\\'])
         || text.matches('\'').count() != 2
     {
         return None;
@@ -295,6 +353,25 @@ fn captures_after(text: &str, from: usize) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// Whether `args`, the end of `text`, has the captures it has in `{head}search {args}`,
+/// when that parses: what `unknown` and `where` hold. `args` has no quote, backtick,
+/// bracket, pipe or backslash.
+fn searched_fault(text: &str, head: &str, args: &str) -> Option<String> {
+    if args.is_empty() || args.contains(['"', '\'', '`', '[', ']', '|', '\\']) {
+        return None;
+    }
+    let searched = format!("{head}search {args}");
+    if !errors(&searched).is_empty() {
+        return None;
+    }
+    let at = text.len().checked_sub(args.len())?;
+    let (read, alone) = (
+        captures_after(text, at),
+        captures_after(&searched, searched.len() - args.len()),
+    );
+    (read != alone).then(|| format!("they highlight {read:?}, and after `search` {alone:?}"))
+}
+
 /// `unknown`: the last stage `| cmd args` of a command opentide does not know, its
 /// arguments with a call (`now()`), highlights its arguments as `| search args` does.
 fn unknown_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
@@ -303,58 +380,151 @@ fn unknown_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let unknown = diagnostics
         .iter()
         .any(|d| d.code == codes::SPL_UNKNOWN_COMMAND && covered(text, d).starts_with(command));
-    if !unknown || !args.contains("()") || args.contains(['"', '\'', '`', '[', '|']) {
+    if !unknown || !args.contains("()") {
         return None;
     }
-    let searched = format!("{head} | search {args}");
-    let at = text.len() - args.len();
-    let (read, alone) = (
-        captures_after(text, at),
-        captures_after(&searched, searched.len() - args.len()),
-    );
-    (read != alone).then(|| {
-        format!("`{command}`'s arguments highlight {read:?}, and after `search` {alone:?}")
-    })
+    searched_fault(text, &format!("{head} | "), args)
+        .map(|fault| format!("`{command}`'s arguments: {fault}"))
 }
 
-/// The sourcetypes a plain base search reads, by `sourcetype=X` and `sourcetype IN (X,
-/// ...)`, not negated: `None` for a text of another shape.
-fn sourcetypes(text: &str) -> Option<Vec<&str>> {
-    let base = text.split('|').next()?.trim();
-    // A search, not a command named first (`delta x=1` runs no search): its first word
-    // is a `field=value` term.
-    let search = base
-        .split_whitespace()
-        .next()
-        .is_some_and(|w| w.contains('='));
-    if !search
-        || base.contains(['"', '\'', '`', '[', '!', '*'])
-        || base.to_ascii_lowercase().contains("not")
+/// `where`: the last stage `| tstats <aggregate> where args` or `| inputlookup <name>
+/// where args`, with no `by` clause, highlights `args` as `| search args` does.
+fn where_fault(text: &str) -> Option<String> {
+    let (head, stage) = text.rsplit_once("| ")?;
+    let mut words = stage.splitn(4, ' ');
+    let (command, name, clause, args) = (words.next()?, words.next()?, words.next()?, words.next()?);
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !matches!(command, "tstats" | "inputlookup")
+        || !plain
+        || clause != "where"
+        || args.split(BLANKS).any(|w| w.eq_ignore_ascii_case("by"))
     {
         return None;
     }
-    let mut out = Vec::new();
-    let mut rest = base;
-    while let Some(at) = rest.find("sourcetype") {
-        let after = rest.get(at + "sourcetype".len()..)?;
-        if let Some(value) = after.strip_prefix('=') {
-            let end = value
-                .find(|c: char| c.is_whitespace() || c == ')')
-                .unwrap_or(value.len());
-            out.push(value.get(..end)?);
-        } else if let Some(list) = after.strip_prefix(" IN (") {
-            let (items, _) = list.split_once(')')?;
-            out.extend(items.split(',').map(str::trim));
-        }
-        rest = after;
-    }
-    out.iter()
-        .all(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-        .then_some(out)
+    searched_fault(text, &format!("{head}| "), args)
+        .map(|fault| format!("after `{command}`'s `where`: {fault}"))
 }
 
-/// `declared`: the module header's last check.
-fn declared_fault(text: &str) -> Option<String> {
+/// One sourcetype a base search names: its value, where it starts, and whether a `NOT`
+/// takes it out.
+#[derive(Debug, PartialEq, Eq)]
+struct Named<'t> {
+    value: &'t str,
+    at: usize,
+    negated: bool,
+}
+
+/// The words of a plain base search, each with its offset: `(`, `)` and `,` alone, any
+/// other run of non-blank bytes one word.
+fn words(base: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut from = None;
+    for (at, c) in base.char_indices() {
+        let single = matches!(c, '(' | ')' | ',');
+        if (single || BLANKS.contains(&c))
+            && let Some(start) = from.take()
+        {
+            out.extend(base.get(start..at).map(|w| (start, w)));
+        }
+        if single {
+            out.extend(base.get(at..=at).map(|w| (at, w)));
+        } else if !BLANKS.contains(&c) && from.is_none() {
+            from = Some(at);
+        }
+    }
+    if let Some(start) = from {
+        out.extend(base.get(start..).map(|w| (start, w)));
+    }
+    out
+}
+
+/// Whether `value` is a plain sourcetype: letters, digits and `_`.
+fn plain_value(value: &str) -> bool {
+    !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The sourcetypes a plain base search reads, by `sourcetype=X` and `sourcetype IN (X,
+/// ...)`, `NOT` and groups: `None` for a text of another shape. A plain base search has
+/// letters, digits, `_`, `=`, `,`, brackets and blanks, its first word is a `field=value`
+/// term (`delta x=1` runs no search), its groups close, and each `NOT` (in upper case,
+/// as Splunk's operator is written) is followed by a term or a group.
+fn sourcetypes(text: &str) -> Option<Vec<Named<'_>>> {
+    let base = text.split('|').next()?;
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "_=,()".contains(c) || BLANKS.contains(&c);
+    let first = base.split(BLANKS).find(|w| !w.is_empty())?;
+    let term = first
+        .split_once('=')
+        .is_some_and(|(field, value)| plain_value(field) && plain_value(value));
+    if !base.chars().all(allowed) || !term {
+        return None;
+    }
+    let words = words(base);
+    let mut out = Vec::new();
+    // Whether each open group is negated, the query's own first.
+    let mut groups = vec![false];
+    let mut not = false;
+    let mut i = 0;
+    while let Some(&(at, word)) = words.get(i) {
+        i += 1;
+        let negated = not || *groups.last()?;
+        match word {
+            // `NOT NOT a` and a `NOT` before a `)` or a `,`: shapes the scan and Splunk
+            // may read apart.
+            "NOT" if not => return None,
+            "NOT" => {
+                not = true;
+                continue;
+            }
+            "(" => groups.push(negated),
+            ")" if not || groups.len() == 1 => return None,
+            ")" => {
+                groups.pop();
+            }
+            "sourcetype" => {
+                // `sourcetype IN (a, b)`.
+                let open = (words.get(i)?.1, words.get(i + 1)?.1);
+                if open != ("IN", "(") {
+                    return None;
+                }
+                i += 2;
+                loop {
+                    let &(at, value) = words.get(i)?;
+                    if !plain_value(value) {
+                        return None;
+                    }
+                    out.push(Named { value, at, negated });
+                    i += 2;
+                    match words.get(i - 1)?.1 {
+                        "," => {}
+                        ")" => break,
+                        _ => return None,
+                    }
+                }
+            }
+            _ => {
+                if let Some(value) = word.strip_prefix("sourcetype=") {
+                    if !plain_value(value) {
+                        return None;
+                    }
+                    let at = at + "sourcetype=".len();
+                    out.push(Named { value, at, negated });
+                } else if word.to_ascii_lowercase().contains("sourcetype")
+                    || ["not", "in", ","].iter().any(|w| word.eq_ignore_ascii_case(w))
+                {
+                    return None;
+                }
+            }
+        }
+        not = false;
+    }
+    (groups.len() == 1 && !not).then_some(out)
+}
+
+/// `declared`: the module header's last check, on a text that parses.
+fn declared_fault(text: &str, parses: bool) -> Option<String> {
+    if !parses {
+        return None;
+    }
     let read = sourcetypes(text)?;
     if read.is_empty() {
         return None;
@@ -366,23 +536,31 @@ fn declared_fault(text: &str) -> Option<String> {
         )])));
         opentide_spl::analyze(text).diagnostics
     };
-    let told: Vec<&str> = found
+    let told: Vec<usize> = found
         .iter()
         .filter(|d| d.code == codes::SPL_DATASET_NOT_DECLARED)
-        .map(|d| covered(text, d))
+        .map(|d| start(text, d))
         .collect();
-    for value in read {
-        let said = told.contains(&value);
-        if value == DECLARED && said {
-            return Some(format!("the declared `{value}` is told it is not declared"));
-        }
-        if value != DECLARED && !said {
-            return Some(format!(
-                "the sourcetype `{value}` is not told it is not declared"
-            ));
-        }
+    read.iter().find_map(|named| told_fault(named, &told))
+}
+
+/// What is wrong in `told`, the offsets of the not-declared findings, about `named`: a
+/// sourcetype other than the declared one, read and not taken out by a `NOT`, is told,
+/// and no other is.
+fn told_fault(named: &Named<'_>, told: &[usize]) -> Option<String> {
+    let Named { value, at, negated } = *named;
+    // Sourcetypes are matched ignoring case (`DatasetKind::Sourcetypes`).
+    let declared = value.eq_ignore_ascii_case(DECLARED);
+    match (told.contains(&at), negated, declared) {
+        (true, true, _) => Some(format!(
+            "the sourcetype `{value}` a NOT takes out is told it is not declared"
+        )),
+        (true, false, true) => Some(format!("the declared `{value}` is told it is not declared")),
+        (false, false, false) => Some(format!(
+            "the sourcetype `{value}` is not told it is not declared"
+        )),
+        _ => None,
     }
-    None
 }
 
 #[cfg(test)]
@@ -405,7 +583,7 @@ mod tests {
     }
 
     /// The texts of the seeds this module adds to `seeds/spl`.
-    pub(super) const SEEDS: [&str; 13] = [
+    const SEEDS: [&str; 21] = [
         "index=a | stats count | ",
         "index=a | join x [search b]",
         "NOT a=1",
@@ -419,11 +597,28 @@ mod tests {
         "index=a | mvexpand b",
         "sourcetype=fuzz_declared sourcetype=b sourcetype IN (c, fuzz_declared) | head 1",
         "index=a | foo now()",
+        "| from datamodel",
+        "index=a | table a'b'",
+        "| tstats count where foo()",
+        "| tstats count where TERM(a)",
+        "| inputlookup x where foo()",
+        "| tstats count from datamodel=Authentication by Authentication.user | stats count as Authentication.usr",
+        "index=a NOT sourcetype=b sourcetype=c",
+        "index=a NOT (sourcetype IN (b) sourcetype=c)",
     ];
 
+    /// The seed files hold these texts, behind the default mode and setting.
     #[test]
-    fn the_seeds_pass() {
-        for text in SEEDS.iter().chain(&["| from datamodel"]) {
+    fn the_seeds_are_the_files_and_pass() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("seeds/spl");
+        let files: Vec<Vec<u8>> = std::fs::read_dir(&dir)
+            .expect("seeds/spl")
+            .map(|e| std::fs::read(e.expect("an entry").path()).expect("a seed"))
+            .collect();
+        for text in SEEDS {
+            let mut bytes = vec![0u8; 4];
+            bytes.extend_from_slice(text.as_bytes());
+            assert!(files.contains(&bytes), "no seed file holds `{text}`");
             let (diagnostics, tokens) = analysis(text);
             exercise(text, &diagnostics, &tokens);
         }
@@ -435,7 +630,7 @@ mod tests {
         let (diagnostics, _) = analysis(text);
         assert_eq!(findings_fault(text, &diagnostics, true), None);
         let wrong = finding(text, 10, 15, codes::SPL_EMPTY_STAGE);
-        assert!(findings_fault(text, &[wrong], true).is_some());
+        assert!(findings_fault(text, &[wrong], false).is_some());
         let lone = finding("|", 0, 1, codes::SPL_EMPTY_STAGE);
         assert!(
             findings_fault("|", &[lone], false).is_some(),
@@ -449,6 +644,10 @@ mod tests {
         let text = SEEDS[3];
         assert_eq!(findings_fault(text, &analysis(text).0, true), None);
         assert!(findings_fault(text, &[finding(text, 7, 11, codes::SPL_WILDCARD)], true).is_some());
+    }
+
+    #[test]
+    fn a_join_stage_is_told_it_truncates() {
         let text = SEEDS[1];
         assert_eq!(findings_fault(text, &analysis(text).0, true), None);
         assert!(findings_fault(text, &[], true).is_some(), "join not told");
@@ -457,18 +656,69 @@ mod tests {
             None,
             "a broken text is not held"
         );
+        let upper = "index=a | JOIN x [search b]";
+        assert_eq!(findings_fault(upper, &[], true), None, "not the lexer's join");
         assert_eq!(
             stages("a | b [c | d] | e"),
             Some(vec!["a", "b [c | d]", "e"])
         );
-        // The positive half: NOT and a leading wildcard are said.
+        assert_eq!(stages("a | b \\| c"), None, "an escape is read past");
+    }
+
+    #[test]
+    fn a_trailing_pipe_is_told_an_empty_stage() {
+        let text = SEEDS[0];
+        let at = text.len() - 2;
+        assert_eq!(trailing_fault(text, &analysis(text).0), None);
+        assert!(trailing_fault(text, &[]).is_some(), "not told");
+        let elsewhere = finding(text, 8, 9, codes::SPL_EMPTY_STAGE);
+        assert!(trailing_fault(text, &[elsewhere]).is_some(), "told at another `|`");
+        let there = finding(text, at, at + 1, codes::SPL_EMPTY_STAGE);
+        assert_eq!(trailing_fault(text, &[there]), None);
+        assert_eq!(trailing_fault("index=a | stats count", &[]), None);
+        assert_eq!(trailing_fault("index=a \"|", &[]), None, "a quote");
+        assert_eq!(trailing_fault("index=a \\|", &[]), None, "an escape");
+        assert!(findings_fault(text, &[], true).is_some());
+        assert_eq!(findings_fault(text, &[], false), None, "a broken text");
+    }
+
+    #[test]
+    fn a_leading_not_and_a_leading_wildcard_are_said() {
         assert!(said_fault("NOT a=1", &[]).is_some());
         assert!(said_fault("*foo | head 1", &[]).is_some());
         assert_eq!(said_fault("index=a *foo", &[]), None, "narrowed");
+        assert_eq!(said_fault("*foo TERM(a)", &[]), None, "narrowed");
         assert_eq!(said_fault("a=1 NOT b=2", &[]), None);
+        assert_eq!(said_fault("not a=1", &[]), None, "not Splunk's NOT");
+        assert_eq!(said_fault("NOT\u{a0}a=1", &[]), None, "one word");
+        assert_eq!(said_fault("*f-o", &[]), None, "not a plain word");
         assert_eq!(said_fault("NOT a=1", &analysis("NOT a=1").0), None);
         let wild = "*foo | head 1";
         assert_eq!(said_fault(wild, &analysis(wild).0), None);
+    }
+
+    #[test]
+    fn the_name_an_as_gives_is_no_near_miss() {
+        let text = SEEDS[18];
+        let (diagnostics, _) = analysis(text);
+        assert_eq!(named_fault(text, &diagnostics, true), None);
+        let name = text.rfind("Authentication.usr").expect("the name");
+        let wrong = finding(text, name, text.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
+        assert!(named_fault(text, &[wrong.clone()], true).is_some());
+        assert_eq!(named_fault(text, &[wrong], false), None, "a broken text");
+        let other = finding(text, name, text.len(), codes::SPL_WILDCARD);
+        assert_eq!(named_fault(text, &[other], true), None, "another code");
+        let by = text.replace(" as ", " by ");
+        let field = finding(&by, name, by.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
+        assert_eq!(named_fault(&by, &[field], true), None, "after `by`");
+        let alias = text.replace(" as ", " alias ");
+        let at = name + 3;
+        let field = finding(&alias, at, alias.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
+        assert_eq!(named_fault(&alias, &[field], true), None, "a word ending in as");
+        let glued = text.replace(" as Authentication", " asAuthentication");
+        let at = name - 1;
+        let field = finding(&glued, at, glued.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
+        assert_eq!(named_fault(&glued, &[field], true), None, "no blank after as");
     }
 
     #[test]
@@ -485,7 +735,7 @@ mod tests {
 
     #[test]
     fn a_quote_ends_a_name_and_the_other_shapes_hold() {
-        for text in &SEEDS[6..9] {
+        for text in SEEDS[6..9].iter().chain(&[SEEDS[14]]) {
             assert_eq!(quote_fault(text), None, "{text}");
         }
         assert_eq!(
@@ -502,7 +752,7 @@ mod tests {
 
     #[test]
     fn an_unknown_command_reads_search_words() {
-        let text = "index=a | foo now()";
+        let text = SEEDS[12];
         let (diagnostics, _) = analysis(text);
         assert_eq!(unknown_fault(text, &diagnostics), None);
         assert_eq!(
@@ -510,22 +760,132 @@ mod tests {
             None,
             "a known command"
         );
+        // `eval` reads `now()` as a call, not as a search word.
+        let eval = "index=a | eval now()";
+        let told = finding(eval, 10, 14, codes::SPL_UNKNOWN_COMMAND);
+        assert!(unknown_fault(eval, &[told]).is_some());
+    }
+
+    #[test]
+    fn a_where_of_tstats_and_inputlookup_reads_a_search() {
+        for text in &SEEDS[15..18] {
+            assert_eq!(where_fault(text), None, "{text}");
+        }
+        // `stats` reads `foo()` as a call, not as a search word.
+        assert!(searched_fault("| stats foo()", "| ", "foo()").is_some());
+        assert_eq!(
+            searched_fault("| stats foo(", "| ", "foo("),
+            None,
+            "`| search foo(` does not parse"
+        );
+        assert_eq!(where_fault("| stats count where foo()"), None, "another command");
+        assert_eq!(where_fault("| tstats count where a by b"), None, "a by clause");
+        assert_eq!(where_fault("| tstats a-b where a"), None, "not a plain name");
+        assert_eq!(where_fault("| tstats count WHERE a"), None, "not the lexer's where");
+        assert_eq!(where_fault("| tstats count where a'b'"), None, "a quote");
+    }
+
+    #[test]
+    fn the_words_of_a_base_search() {
+        assert_eq!(
+            words("a=1 (b,c)  NOT"),
+            vec![
+                (0, "a=1"),
+                (4, "("),
+                (5, "b"),
+                (6, ","),
+                (7, "c"),
+                (8, ")"),
+                (11, "NOT")
+            ]
+        );
+        assert_eq!(words(""), Vec::<(usize, &str)>::new());
+    }
+
+    fn named(value: &str, at: usize, negated: bool) -> Named<'_> {
+        Named { value, at, negated }
+    }
+
+    #[test]
+    fn the_sourcetypes_a_base_search_reads() {
+        assert_eq!(
+            sourcetypes(SEEDS[11]),
+            Some(vec![
+                named("fuzz_declared", 11, false),
+                named("b", 36, false),
+                named("c", 53, false),
+                named("fuzz_declared", 56, false),
+            ])
+        );
+        assert_eq!(
+            sourcetypes(SEEDS[19]),
+            Some(vec![named("b", 23, true), named("c", 36, false)])
+        );
+        assert_eq!(
+            sourcetypes(SEEDS[20]),
+            Some(vec![named("b", 28, true), named("c", 42, true)])
+        );
+        assert_eq!(
+            sourcetypes("index=a (NOT sourcetype=b) sourcetype=c"),
+            Some(vec![named("b", 24, true), named("c", 38, false)])
+        );
+        assert_eq!(
+            sourcetypes("index=a NOT b sourcetype=c"),
+            Some(vec![named("c", 25, false)]),
+            "NOT takes the next term only"
+        );
+        assert_eq!(sourcetypes("index=a"), Some(vec![]));
+        for (text, why) in [
+            ("index=a not sourcetype=b", "not Splunk's NOT"),
+            ("index=a NOT NOT sourcetype=b", "NOT NOT"),
+            ("index=a NOT", "NOT at the end"),
+            ("index=a (NOT) sourcetype=b", "NOT before a `)`"),
+            ("index=a (sourcetype=b", "a group open"),
+            ("index=a sourcetype=b)", "a group not open"),
+            ("index=a sourcetype IN b", "no list"),
+            ("index=a sourcetype in (b)", "not IN as written"),
+            ("index=a sourcetype IN (b c)", "no comma"),
+            ("index=a sourcetype IN (b,", "a list open"),
+            ("index=a sourcetype=b-c", "not a plain value"),
+            ("index=a sourcetype IN (b-c)", "not a plain value"),
+            ("index=a sourcetype==b", "not `=`"),
+            ("index=a SourceType=b", "another spelling"),
+            ("index=a sourcetype = b", "a blank before `=`"),
+            ("index=a , b", "a comma"),
+            ("index=a sourcetype=\"b\"", "a quote"),
+            ("delta sourcetype=a", "a command named first"),
+            ("a- sourcetype=b", "not a term first"),
+        ] {
+            assert_eq!(sourcetypes(text), None, "{why}: {text}");
+        }
     }
 
     #[test]
     fn a_sourcetype_not_declared_is_told_so() {
-        let text = SEEDS[11];
-        assert_eq!(
-            sourcetypes(text),
-            Some(vec!["fuzz_declared", "b", "c", "fuzz_declared"])
-        );
-        assert_eq!(declared_fault(text), None);
-        assert_eq!(sourcetypes("NOT sourcetype=a"), None);
-        assert_eq!(sourcetypes("index=a"), Some(vec![]));
-        assert_eq!(
-            sourcetypes("delta sourcetype=a"),
-            None,
-            "a command named first"
-        );
+        for text in [SEEDS[11], SEEDS[19], SEEDS[20]] {
+            assert_eq!(declared_fault(text, true), None, "{text}");
+        }
+        assert_eq!(declared_fault("index=a", true), None, "none read");
+        assert_eq!(declared_fault(SEEDS[19], false), None, "a broken text");
+    }
+
+    /// Each half of `declared` fails on the answer it refuses.
+    #[test]
+    fn a_wrong_declaration_answer_is_refused() {
+        let other = named("b", 8, false);
+        assert_eq!(told_fault(&other, &[8]), None);
+        assert!(told_fault(&other, &[]).is_some(), "another not told");
+        assert!(told_fault(&other, &[9]).is_some(), "told elsewhere");
+        let negated = named("b", 8, true);
+        assert_eq!(told_fault(&negated, &[]), None);
+        assert!(told_fault(&negated, &[8]).is_some(), "a negated one told");
+        let declared = named(DECLARED, 8, false);
+        assert_eq!(told_fault(&declared, &[]), None);
+        assert!(told_fault(&declared, &[8]).is_some(), "the declared told");
+        let shouted = named("FUZZ_DECLARED", 8, false);
+        assert_eq!(told_fault(&shouted, &[]), None, "matched ignoring case");
+        let both = named(DECLARED, 8, true);
+        assert_eq!(told_fault(&both, &[]), None);
+        assert!(told_fault(&both, &[8]).is_some());
     }
 }
