@@ -361,6 +361,22 @@ mod tests {
             window("  match:\n    $e.principal.hostname over 30s before $e"),
             Some(MatchWindow::Written("30s".into()))
         );
+        // Each unit written as a word, singular or plural, in any case.
+        for (tail, written) in [
+            ("by 45 seconds", "45s"),
+            ("by 1 second", "1s"),
+            ("by 10 minutes", "10m"),
+            ("by 1 minute", "1m"),
+            ("by 15 MINUTES", "15m"),
+            ("by 3 hour", "3h"),
+            ("by 2 days", "2d"),
+        ] {
+            assert_eq!(
+                window(&format!("  match:\n    $e.principal.hostname {tail}")),
+                Some(MatchWindow::Written(written.into())),
+                "{tail}"
+            );
+        }
     }
 
     #[test]
