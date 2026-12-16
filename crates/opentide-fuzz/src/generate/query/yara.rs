@@ -144,10 +144,30 @@ fn collect(
 /// A rule file drawn from `u`, for the profile `dialect` names (`None`: a raw
 /// `.yar` file).
 pub fn rule(u: &mut Unstructured<'_>, dialect: Option<Dialect>) -> String {
+    drawn(u, dialect).text
+}
+
+/// A rule file and what the generator knows is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawn {
+    /// The file.
+    pub text: String,
+    /// Its [`Flaw`], when the flaw drawn found a place.
+    pub flaw: Option<Flaw>,
+    /// A Bitdefender file that may have a character outside ASCII, the one
+    /// error that profile adds.
+    pub non_ascii: bool,
+}
+
+/// [`rule`], with its [`Drawn::flaw`]: a file with no flaw has no error but,
+/// under [`Drawn::non_ascii`], Bitdefender's ASCII check (the `yara` target
+/// holds every draw to it).
+pub fn drawn(u: &mut Unstructured<'_>, dialect: Option<Dialect>) -> Drawn {
     let mut draw = Draw::new(u);
     let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
+    let drawn_flaw = flaws.flaw();
     let non_ascii = dialect == Some(Dialect::Bitdefender) && draw.chance(1, 30);
-    File {
+    let mut file = File {
         d: draw,
         flaws,
         dialect,
@@ -159,14 +179,24 @@ pub fn rule(u: &mut Unstructured<'_>, dialect: Option<Dialect>) -> String {
         loops: Vec::new(),
         depth: Depth::new(3),
         booleans: false,
+    };
+    let text = file.file();
+    Drawn {
+        text,
+        flaw: drawn_flaw.filter(|_| !file.flaws.pending()),
+        non_ascii,
     }
-    .file()
 }
 
 /// A rule file drawn from `u` for the platform a setting names (`harfanglab`,
 /// `bitdefender`, or none).
 pub fn rule_for(u: &mut Unstructured<'_>, platform: &str) -> String {
     rule(u, Dialect::for_platform(platform))
+}
+
+/// [`drawn`] for the platform a setting names.
+pub fn drawn_for(u: &mut Unstructured<'_>, platform: &str) -> Drawn {
+    drawn(u, Dialect::for_platform(platform))
 }
 
 /// A string of the rule being written.

@@ -16,6 +16,8 @@ mod metamorphic;
 mod query_at;
 mod requests;
 pub mod server;
+mod verdict;
+mod yara;
 pub use requests::offsets;
 
 /// Past this many bytes of text a language target keeps to what it asked before
@@ -350,6 +352,9 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     if language == LanguageId::Kuery {
         kuery::exercise(text, &response.diagnostics, &response.tokens);
         asked.kuery = true;
+    }
+    if language == LanguageId::Yara && text.len() <= EXTRA_MAX_INPUT {
+        yara::exercise(text, &response.tokens);
     }
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
@@ -784,8 +789,9 @@ macro_rules! language {
                 let drawn = generated(u);
                 let setting = draw(u, LanguageId::$glanguage);
                 if drawn {
-                    let query = ($generator)(u, &setting);
-                    exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
+                    let query = verdict::Drawn::from(($generator)(u, &setting));
+                    exercise_at(LanguageId::$glanguage, &query.text, &setting, Effort::Light);
+                    query.hold(LanguageId::$glanguage, &setting);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
                 }
@@ -815,7 +821,7 @@ macro_rules! language {
                     let drawn = generated(u);
                     let setting = draw(u, LanguageId::$glanguage);
                     let query = if drawn {
-                        ($generator)(u, &setting)
+                        verdict::Drawn::from(($generator)(u, &setting)).text
                     } else {
                         text(u).to_owned()
                     };
@@ -853,7 +859,7 @@ language! {
         falco: "falco" => Falco via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::falco::query(u),
         cql: "cql" => Cql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::cql::query(u),
         exabeam: "exabeam" => Exabeam via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::exabeam::query(u),
-        yara: "yara" => Yara via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::yara::rule_for(u, s.platform),
+        yara: "yara" => Yara via |u: &mut Unstructured<'_>, s: &Setting| crate::generate::query::yara::drawn_for(u, s.platform),
         yaral: "yaral" => Yaral via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::yaral::query(u),
     }
 }
