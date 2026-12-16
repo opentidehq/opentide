@@ -1395,6 +1395,9 @@ async fn the_retention_is_the_age_of_the_oldest_record() {
         "union withsource=opentide_table *\n| summarize opentide_oldest = min(TimeGenerated)"
     );
     assert_eq!(queries[0]["workspaces"], serde_json::Value::Null);
+    // One retention for the workspace, whatever the rule reads: asked once per
+    // tenant (the backtester's default).
+    assert!(!stand.backtester().retention_reads_sources());
 }
 
 #[tokio::test]
