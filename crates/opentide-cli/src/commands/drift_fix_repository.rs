@@ -1022,6 +1022,98 @@ mod tests {
         assert_eq!(fixes[0].result, Resolved::NotAttempted);
     }
 
+    /// A verdict that failed with *diagnostics*.
+    fn failed_with(diagnostics: Vec<opentide_workspace::Diagnostic>) -> Verdict {
+        Verdict {
+            valid: false,
+            diagnostics,
+            broke: vec![0],
+            error: None,
+            baseline_failed: false,
+            proof: None,
+            blame_note: None,
+        }
+    }
+
+    /// The codes a refused write-back names for a finding are those of the
+    /// diagnostics about its object or one of the files it writes, each once
+    /// and in order; another object's, another file's and a diagnostic about
+    /// no object are left out.
+    #[test]
+    fn the_codes_of_a_refused_write_back_are_those_of_its_object_and_files() {
+        use opentide_workspace::Diagnostic;
+        let files = [WrittenFile {
+            path: "objects/rules/a.yaml".to_owned(),
+            paths: vec!["name".to_owned()],
+        }];
+        let verdict = failed_with(vec![
+            Diagnostic::error("other_object", "m").object("other", "rule"),
+            Diagnostic::error("by_object", "m").object(RULE_A, "rule"),
+            Diagnostic::error("other_file", "m").file("/ws/objects/rules/b.yaml"),
+            Diagnostic::error("no_object", "m"),
+            Diagnostic::error("by_file", "m").file("/ws/objects/rules/a.yaml"),
+            Diagnostic::error("by_object", "m")
+                .object(RULE_A, "rule")
+                .file("/ws/objects/rules/a.yaml"),
+        ]);
+        let rule = finding(drift::RULE, "sysdig", "eu3", RULE_A, "drifted");
+        assert_eq!(
+            diagnostic_codes(&verdict, &rule, &files),
+            ["by_object", "by_file"]
+        );
+        // A finding of no object (a Falco entry) is never matched by the empty
+        // object of a diagnostic about none: only by its files (the last
+        // diagnostic names one, whatever its object).
+        let entry = finding(
+            sysdig_kinds::FALCO_DEFINITION,
+            "sysdig",
+            "eu3",
+            "",
+            "drifted",
+        );
+        assert_eq!(
+            diagnostic_codes(&verdict, &entry, &files),
+            ["by_file", "by_object"]
+        );
+        assert!(diagnostic_codes(&verdict, &entry, &[]).is_empty());
+    }
+
+    /// Another rule of the same tenant, and its memberships, are no object a
+    /// rule's deploy sends: their drift does not hold it back.
+    #[test]
+    fn another_rules_drift_on_the_tenant_does_not_hold_a_rule_deploy_back() {
+        const RULE_B: &str = "00000000-0000-4000-8000-00000000000b";
+        for kind in [drift::RULE, sysdig_kinds::POLICY_MEMBERSHIP] {
+            let findings = vec![
+                finding(drift::RULE, "sysdig", "eu3", RULE_A, "drifted"),
+                finding(kind, "sysdig", "eu3", RULE_B, "unreadable"),
+            ];
+            let mut fixes = vec![
+                fix(0, Action::Deploy, Resolved::Planned),
+                fix(1, Action::Report, Resolved::NoDirection),
+            ];
+            run(&Args::default(), &findings, &mut fixes, &sent(Some(&[])));
+            assert_eq!(fixes[0].result, Resolved::Planned, "{kind}");
+        }
+        // The rule's own membership is: unread, it holds the deploy back.
+        let findings = vec![
+            finding(drift::RULE, "sysdig", "eu3", RULE_A, "drifted"),
+            finding(
+                sysdig_kinds::POLICY_MEMBERSHIP,
+                "sysdig",
+                "eu3",
+                RULE_A,
+                "unreadable",
+            ),
+        ];
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(&Args::default(), &findings, &mut fixes, &sent(Some(&[])));
+        assert_eq!(
+            results(&fixes)[0],
+            (Resolved::NotAttempted, Some("not_compared"))
+        );
+    }
+
     #[test]
     fn after_a_failed_write_the_files_that_could_not_be_put_back_stay_listed() {
         let file = |path: &str| WrittenFile {
