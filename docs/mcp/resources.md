@@ -50,6 +50,8 @@ Missing objects return:
 { "error": "Rule <uuid> not found" }
 ```
 
+No answer, of a resource or of a tool, holds the value of a credential the server holds (a variable named like a secret, such as `OPENTIDE_API_TOKEN`, or a secret of the workspace's platform and sharing configuration): where one would, an echoed UUID or URI included, it reads `***`, and so does the `uri` of a read's item.
+
 ## Size and performance
 
 - Collection resources (`opentide://rules`, `opentide://threats`, `opentide://objectives`, `opentide://index`) dump every object and grow with the repo. On large catalogues they can be big — read a single-object URI, or use the `search` tool to narrow, before pulling a full collection into context.

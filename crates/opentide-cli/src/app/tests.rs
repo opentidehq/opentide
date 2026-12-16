@@ -737,6 +737,39 @@ fn the_version_answers_alone_as_dispatch_answers_it() {
     assert_eq!(version_only(&[], "9.9.9"), None);
 }
 
+/// The version is plain text even with `--json` (`docs/cli/global-options.md`)
+/// and answers before the rest of the line is checked: a word no command is,
+/// or a bundle of `V`s ending in a letter no flag is, after the flag. The
+/// `cli` fuzz target holds `--json` runs to this (#3706, #3795).
+#[test]
+fn the_version_answers_in_plain_text_under_json_whatever_follows_the_flag() {
+    for line in [
+        "--json --version",
+        "--json -V",
+        "-V nosuch --json",
+        "-VVVx --json",
+        "--json -V validate --nosuch",
+    ] {
+        let run = dispatched(line, &[], false);
+        assert_eq!(
+            (run.code, run.stdout.as_str(), run.stderr.as_str()),
+            (0, "opentide 9.9.9\n", ""),
+            "{line}"
+        );
+    }
+    // Without the flag, the same words are the usage error's document.
+    let refused = dispatched("nosuch --json", &[], false);
+    assert_eq!(refused.code, USAGE_EXIT_CODE);
+    assert!(
+        refused.stdout.starts_with('{')
+            && refused
+                .stdout
+                .contains("\"code\":\"usage_unknown_command\""),
+        "{}",
+        refused.stdout
+    );
+}
+
 #[test]
 fn framework_root_version_help_and_refusals() {
     let version = dispatched("--version", &[], false);

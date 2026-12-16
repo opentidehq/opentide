@@ -445,9 +445,7 @@ pub trait Backtester: Send + Sync {
     ///
     /// The command and the SDK call it right after `backtest_connection`, with
     /// the `Tenant` and the `Backtest` that returned.
-    fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
-        let _ = (tenant, settings);
-    }
+    fn configure(&self, _tenant: &crate::tenant::Tenant, _settings: &crate::tenant::Backtest) {}
 
     /// Waits, for a bounded time, for what the backtester left running on its
     /// own after a request of **this run** was dropped (a cancelled run or an
