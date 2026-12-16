@@ -2937,8 +2937,10 @@ target_s = 0.03
             rust_of("b", 0.70, 120.0, AFTER - 1),
             rust_of("c", 0.48, 79.0, AFTER - 2),
         ];
-        let outcome = check(&budgets(), &current, None);
+        // Within 10% of the median (0.49 s, 80 MiB), whatever the outlier.
+        let outcome = check_with(&budgets(), &current, &previous, true);
         assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.49 - 1.0));
         let slower = rust_at(0.55, 89.0, AFTER);
         let outcome = check_with(&budgets(), &slower, &previous, true);
         assert_eq!(
