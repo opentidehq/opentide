@@ -23,13 +23,13 @@ parse_external = 14963504
 parse_external_allocations = 9993
 
 [datadog]
-analyze_corpus = 826290
-analyze_corpus_allocations = 2991
-analyze_external = 76206945
-analyze_external_allocations = 216816
-parse_corpus = 446195
+analyze_corpus = 817625
+analyze_corpus_allocations = 2945
+analyze_external = 75537143
+analyze_external_allocations = 213321
+parse_corpus = 446200
 parse_corpus_allocations = 1341
-parse_external = 42796543
+parse_external = 42795782
 parse_external_allocations = 94831
 
 [datasets]
