@@ -258,7 +258,7 @@ fn is_secret(profile: &Profile, at: &[Segment]) -> bool {
 
 /// The `secrets` patterns of *platform*'s drift profile: the paths under
 /// which nothing is printed. None for a platform without a profile of its
-/// own ([`profile_of`]) or a plugin's.
+/// own (CrowdStrike, Bitdefender) or a plugin's.
 #[must_use]
 pub fn secrets_of(platform: &str) -> &'static [&'static str] {
     PlatformId::parse(platform)
