@@ -647,17 +647,23 @@ async fn a_window_that_fills_the_result_window_is_split_and_each_half_read() {
 #[tokio::test]
 async fn a_window_under_two_milliseconds_is_cut_a_millisecond_past_its_start() {
     let stand = Stand::new().await;
-    stand.serve_rows("rows_two").await;
+    // Two full first pages, then empty ones: a split that never narrows asks
+    // a third time, reads nothing and ends at once instead of looping.
+    Mock::given(method("POST"))
+        .and(path(MESSAGES))
+        .and(body_partial_json(json!({"from": 0})))
+        .respond_with(fixture("rows_two"))
+        .up_to_n_times(2)
+        .mount(&stand.server)
+        .await;
+    stand.serve(MESSAGES, "rows_empty").await;
     // 1.5 ms: its middle, to the millisecond, is its start. The cut is a
     // millisecond later, so each half is narrower and the split ends.
     let narrow = window("2026-12-01T10:01:00Z", "2026-12-01T10:01:00.0015Z");
-    let rows = tokio::time::timeout(
-        Duration::from_secs(10),
-        backtester(caps_of(2, 2)).rows(stand.cx(), &rows_request("x", &["source"], narrow)),
-    )
-    .await
-    .expect("the split ends")
-    .unwrap();
+    let rows = backtester(caps_of(2, 2))
+        .rows(stand.cx(), &rows_request("x", &["source"], narrow))
+        .await
+        .unwrap();
     assert_eq!(
         rows.observations,
         [Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"])]
