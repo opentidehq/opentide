@@ -1,6 +1,8 @@
 //! `opentide migrate carbon-black-report` (#3619): take the Carbon Black
 //! Cloud block's `report` key, removed in platform-carbon-black-cloud 1.4,
-//! out of every rule under `objects/`.
+//! out of every rule of the workspace's rule folder (`paths.toml`'s, else
+//! `objects/rules`), and out of every `[[modifiers]]` entry of
+//! `.opentide/configurations/platforms/carbon_black_cloud.toml`.
 //!
 //! Each rule is its own report now, titled with its `name`; a block that
 //! still sets `report` fails `carbon_black_report_removed`. The edit is
@@ -10,7 +12,9 @@
 
 use std::path::{Path, PathBuf};
 
+use opentide_schema::configuration::modifiers::OPERATIONS;
 use opentide_schema::objects::platform::carbon_black::REMOVED_REPORT_KEY;
+use opentide_workspace::{OsFs, root};
 
 use super::result::{ExitCode, Status};
 use super::{ISSUES_FOUND, Report, placement};
@@ -48,23 +52,74 @@ struct Migration {
     failed_files: Vec<(String, String)>,
 }
 
+/// The platform file whose `[[modifiers]]` may write the key, under the
+/// workspace.
+const PLATFORM_FILE: &str = ".opentide/configurations/platforms/carbon_black_cloud.toml";
+
 /// Runs the command in the workspace `repo`, `env` and `cwd` place.
 pub fn run(args: Args, repo: Option<&str>, env: &Env, cwd: &Path) -> Report {
     if let Some(refused) = super::no_workspace(COMMAND, repo, env, cwd) {
         return refused;
     }
-    let (shown, _) = placement(repo, env, cwd);
-    let root = cwd.join(&shown);
-    match migrate(&root, args.apply) {
+    let (_, options) = placement(repo, env, cwd);
+    let roots = root::resolve(&OsFs, &options);
+    // Where the rules are: `paths.toml`'s rule folder, else `objects/rules`.
+    let rules = opentide_workspace::config::load(&OsFs, &roots)
+        .ok()
+        .and_then(|config| config.folder("rule").map(Path::to_path_buf))
+        .unwrap_or_else(|| roots.workspace.join("objects").join("rules"));
+    match migrate(&roots.workspace, &rules, args.apply) {
         Ok(migration) => report(&migration, args),
         Err(message) => Report::error(COMMAND, message),
     }
 }
 
-/// Every rule file under `objects/`, in path order, edited where it sets the
-/// key; written only with `apply`.
-fn migrate(root: &Path, apply: bool) -> Result<Migration, String> {
-    let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(root.join("objects"))
+/// `text`, a platform file, without the key in any operation table of its
+/// `[[modifiers]]` (an operation left empty goes too), its other text, line
+/// endings included, as it is; `None` when no modifier writes it.
+fn strip_modifiers(text: &str) -> Result<Option<String>, String> {
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| format!("cannot parse: {}", error.message()))?;
+    let Some(modifiers) = document
+        .get_mut("modifiers")
+        .and_then(toml_edit::Item::as_array_of_tables_mut)
+    else {
+        return Ok(None);
+    };
+    let mut removed = false;
+    for modifier in modifiers.iter_mut() {
+        for operation in OPERATIONS {
+            let Some(edits) = modifier
+                .get_mut(operation)
+                .and_then(toml_edit::Item::as_table_like_mut)
+            else {
+                continue;
+            };
+            if edits.remove(REMOVED_REPORT_KEY).is_some() {
+                removed = true;
+                if edits.is_empty() {
+                    modifier.remove(operation);
+                }
+            }
+        }
+    }
+    // toml_edit writes LF: a CRLF file keeps its line endings.
+    Ok(removed.then(|| {
+        let written = document.to_string();
+        if text.contains("\r\n") {
+            written.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            written
+        }
+    }))
+}
+
+/// Every rule file under *rules*, in path order, edited where it sets the
+/// key, then the platform file of the workspace at *root*; written only with
+/// `apply`. Paths are shown relative to *root*.
+fn migrate(root: &Path, rules: &Path, apply: bool) -> Result<Migration, String> {
+    let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(rules)
         .min_depth(1)
         .into_iter()
         .filter_map(Result::ok)
@@ -96,17 +151,15 @@ fn migrate(root: &Path, apply: bool) -> Result<Migration, String> {
         if !text.contains(REMOVED_REPORT_KEY) {
             continue;
         }
-        match opentide_workspace::state::migrate::remove_block_keys(&text, &removed) {
-            Ok(None) => {}
-            Ok(Some(edited)) => {
-                if apply {
-                    opentide_workspace::fs::write_durable(&path, &edited)
-                        .map_err(|error| format!("{}: {error}", path.display()))?;
-                }
-                migration.changed_files.push(relative);
-            }
-            Err(reason) => migration.failed_files.push((relative, reason)),
-        }
+        let edited = opentide_workspace::state::migrate::remove_block_keys(&text, &removed);
+        migration.settle(&path, relative, edited, apply)?;
+    }
+    let platform = root.join(PLATFORM_FILE);
+    if let Ok(bytes) = opentide_workspace::read_bounded(&platform) {
+        let edited = String::from_utf8(bytes)
+            .map_err(|_| "not UTF-8".to_owned())
+            .and_then(|text| strip_modifiers(&text));
+        migration.settle(&platform, PLATFORM_FILE.to_owned(), edited, apply)?;
     }
     if !migration.changed_files.is_empty() {
         tracing::info!(
@@ -116,6 +169,31 @@ fn migrate(root: &Path, apply: bool) -> Result<Migration, String> {
         );
     }
     Ok(migration)
+}
+
+impl Migration {
+    /// The file at *path* (*relative*) edited to *edited*: written with
+    /// `apply`, listed as changed, or as failed with why.
+    fn settle(
+        &mut self,
+        path: &Path,
+        relative: String,
+        edited: Result<Option<String>, String>,
+        apply: bool,
+    ) -> Result<(), String> {
+        match edited {
+            Ok(None) => {}
+            Ok(Some(edited)) => {
+                if apply {
+                    opentide_workspace::fs::write_durable(path, &edited)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                }
+                self.changed_files.push(relative);
+            }
+            Err(reason) => self.failed_files.push((relative, reason)),
+        }
+        Ok(())
+    }
 }
 
 fn relative(path: &Path, root: &Path) -> String {
@@ -296,6 +374,82 @@ mod tests {
         );
         let kept = std::fs::read_to_string(dir.path().join("objects/rules/a.yaml")).unwrap();
         assert_eq!(kept, text);
+    }
+
+    /// The rule folder is `paths.toml`'s, wherever it is; a rule outside it
+    /// is no rule.
+    #[test]
+    fn the_rules_are_read_from_the_configured_rule_folder() {
+        let dir = workspace(&[
+            (
+                ".opentide/configurations/paths.toml",
+                "[paths.objects]\nrule = \"detections/\"\n",
+            ),
+            ("detections/carbon/a.yaml", RULE),
+            ("objects/rules/b.yaml", RULE),
+        ]);
+        let report = run_in(dir.path(), true);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success);
+        assert_eq!(
+            data(&report, "changed_files"),
+            &Json::Array(vec![Json::str("detections/carbon/a.yaml")])
+        );
+        let written = std::fs::read_to_string(dir.path().join("detections/carbon/a.yaml")).unwrap();
+        assert_eq!(written, MIGRATED);
+        let other = std::fs::read_to_string(dir.path().join("objects/rules/b.yaml")).unwrap();
+        assert_eq!(other, RULE);
+    }
+
+    const PLATFORM: &str = "# Carbon Black Cloud\r\n[[tenants]]\r\nname = \"prod\"\r\n\r\n\
+                            [[modifiers]]\r\nname = \"Staging é\"  # kept\r\n\
+                            [modifiers.conditions]\r\nstatus = [\"STAGING\"]\r\n\
+                            [modifiers.prefix]\r\nreport = \"[Staging] \"\r\n\r\n\
+                            [[modifiers]]\r\nname = \"Two\"\r\nset = { report = \"Shared\", tags \
+                            = [\"x\"] }\r\nfill = { report = \"y\" }\r\n";
+    const PLATFORM_MIGRATED: &str = "# Carbon Black Cloud\r\n[[tenants]]\r\nname = \"prod\"\r\n\r\n\
+                                     [[modifiers]]\r\nname = \"Staging é\"  # kept\r\n\
+                                     [modifiers.conditions]\r\nstatus = [\"STAGING\"]\r\n\r\n\
+                                     [[modifiers]]\r\nname = \"Two\"\r\nset = { tags = [\"x\"] \
+                                     }\r\n";
+
+    /// A modifier that writes the key loses it, and an operation it leaves
+    /// empty goes too; the file's other text is as it was.
+    #[test]
+    fn a_modifier_that_writes_the_key_loses_it() {
+        assert_eq!(
+            strip_modifiers(PLATFORM).unwrap().as_deref(),
+            Some(PLATFORM_MIGRATED)
+        );
+        assert_eq!(strip_modifiers(PLATFORM_MIGRATED).unwrap(), None);
+        assert_eq!(
+            strip_modifiers("[[tenants]]\nname = \"a\"\n").unwrap(),
+            None
+        );
+        assert_eq!(
+            strip_modifiers("[[modifiers]]\nunset = { watchlist = true }\n").unwrap(),
+            None
+        );
+        assert!(
+            strip_modifiers("[[modifiers]\n")
+                .unwrap_err()
+                .starts_with("cannot parse: ")
+        );
+        let dir = workspace(&[(PLATFORM_FILE, PLATFORM)]);
+        let dry = run_in(dir.path(), false);
+        assert_eq!(
+            data(&dry, "changed_files"),
+            &Json::Array(vec![Json::str(PLATFORM_FILE)])
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(PLATFORM_FILE)).unwrap(),
+            PLATFORM
+        );
+        let applied = run_in(dir.path(), true);
+        assert_eq!(applied.outcome.exit_code, ExitCode::Success);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(PLATFORM_FILE)).unwrap(),
+            PLATFORM_MIGRATED
+        );
     }
 
     #[test]

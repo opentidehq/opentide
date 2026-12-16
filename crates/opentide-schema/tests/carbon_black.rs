@@ -64,7 +64,7 @@ fn the_report_key_is_refused_and_superseded_by_its_own_code() {
 fn a_rules_report_is_its_trimmed_name_in_its_watchlist() {
     let rule = yaml(
         "name: '  Règle é😀  '\nconfigurations:\n  carbon_black_cloud:\n    status: DISABLED\n    \
-         query: q\n    watchlist: W\n    tenants: [a, 7, b]\n",
+         query: q\n    watchlist: W\n    tenants: [a, 7, b]\n    flags: [x]\n",
     );
     assert_eq!(
         report_target(rule.node()),
@@ -72,6 +72,8 @@ fn a_rules_report_is_its_trimmed_name_in_its_watchlist() {
             title: "Règle é😀".into(),
             watchlist: Some("W".into()),
             tenants: vec!["a".into(), "b".into()],
+            status: "DISABLED".into(),
+            flags: vec!["x".into()],
         })
     );
     let bare =
@@ -82,6 +84,8 @@ fn a_rules_report_is_its_trimmed_name_in_its_watchlist() {
             title: "n".into(),
             watchlist: None,
             tenants: Vec::new(),
+            status: String::new(),
+            flags: Vec::new(),
         })
     );
     for none in [
@@ -144,6 +148,8 @@ fn target(watchlist: Option<&str>, tenants: &[&str]) -> ReportTarget {
         title: "T".into(),
         watchlist: watchlist.map(str::to_owned),
         tenants: tenants.iter().map(|tenant| (*tenant).to_owned()).collect(),
+        status: "STAGING".into(),
+        flags: vec!["f".into()],
     }
 }
 
@@ -157,19 +163,97 @@ fn a_report_lands_on_each_tenant_it_reaches_in_its_watchlist() {
         tenant("n", false, None),
     ];
     assert_eq!(
-        target(None, &[]).landings(&tenants),
-        [(Some("a"), Some("A"))]
+        target(None, &[]).landings(&tenants, &[]),
+        [(Some("a"), Some("A".to_owned()))]
     );
     assert_eq!(
-        target(Some("W"), &[]).landings(&tenants),
-        [(Some("a"), Some("W")), (Some("n"), Some("W"))]
+        target(Some("W"), &[]).landings(&tenants, &[]),
+        [
+            (Some("a"), Some("W".to_owned())),
+            (Some("n"), Some("W".to_owned()))
+        ]
     );
     assert_eq!(
-        target(None, &["m", "n", "z"]).landings(&tenants),
-        [(Some("m"), Some("M"))]
+        target(None, &["m", "n", "z"]).landings(&tenants, &[]),
+        [(Some("m"), Some("M".to_owned()))]
     );
-    assert_eq!(target(None, &[]).landings(&[]), [(None, None)]);
-    assert_eq!(target(Some("W"), &["a"]).landings(&[]), [(None, Some("W"))]);
+    assert_eq!(target(None, &[]).landings(&[], &[]), [(None, None)]);
+    assert_eq!(
+        target(Some("W"), &["a"]).landings(&[], &[]),
+        [(None, Some("W".to_owned()))]
+    );
+}
+
+/// A modifier sets the block's watchlist per tenant: the report lands where
+/// the block the tenant receives says, only where the modifier's conditions
+/// hold (status, tenant, flags).
+#[test]
+fn a_modifier_moves_a_report_into_another_watchlist() {
+    use opentide_core::json::Json;
+    use opentide_schema::configuration::modifiers::{Scope, read};
+    use opentide_schema::platforms::PlatformId;
+    let modifiers = |text: &str| {
+        let (modifiers, findings) = read(
+            &Json::parse(text).unwrap(),
+            Scope {
+                platform: Some(PlatformId::CarbonBlackCloud),
+                statuses: None,
+                tenants: None,
+            },
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+        modifiers
+    };
+    let tenants = [tenant("a", false, Some("A")), tenant("b", false, Some("B"))];
+    let set = modifiers(
+        r#"[{"conditions": {"tenants": ["b"]}, "set": {"watchlist": "Moved"}},
+            {"conditions": {"status": ["PRODUCTION"]}, "set": {"watchlist": "Never"}},
+            {"conditions": {"tenants": ["a"], "flags": ["f"]}, "prefix": {"watchlist": "p-"}}]"#,
+    );
+    // A prefix on a watchlist the block does not name writes the prefix, as
+    // the deploy's block has it.
+    assert_eq!(
+        target(None, &[]).landings(&tenants, &set),
+        [
+            (Some("a"), Some("p-".to_owned())),
+            (Some("b"), Some("Moved".to_owned()))
+        ]
+    );
+    assert_eq!(
+        target(Some("W"), &[]).landings(&tenants, &set),
+        [
+            (Some("a"), Some("p-W".to_owned())),
+            (Some("b"), Some("Moved".to_owned()))
+        ]
+    );
+    let unset = modifiers(r#"[{"conditions": {"default": true}, "unset": {"watchlist": true}}]"#);
+    assert_eq!(
+        target(Some("W"), &[]).landings(&tenants, &unset),
+        [
+            (Some("a"), Some("A".to_owned())),
+            (Some("b"), Some("B".to_owned()))
+        ]
+    );
+    // Two rules of one name, one in W, one in the tenant's: apart, until a
+    // modifier moves the first into the tenant's watchlist on `b`.
+    let rule = |extra: &str| {
+        yaml(&format!(
+            "name: T\nconfigurations:\n  carbon_black_cloud:\n    status: STAGING\n    query: q\n{extra}"
+        ))
+    };
+    let (moved, stays) = (rule("    watchlist: W\n"), rule(""));
+    let reports = Reports::new([("m", moved.node()), ("s", stays.node())]);
+    let target_m = report_target(moved.node()).unwrap();
+    assert!(reports.collisions("m", &target_m, &tenants, &[]).is_empty());
+    let to_b = modifiers(r#"[{"conditions": {"tenants": ["b"]}, "set": {"watchlist": "B"}}]"#);
+    assert_eq!(
+        reports.collisions("m", &target_m, &tenants, &to_b),
+        [Collision {
+            other: "s".into(),
+            tenant: Some("b".into()),
+            watchlist: Some("B".into()),
+        }]
+    );
 }
 
 /// Two rules collide when their reports land in one place; each is told of
@@ -196,7 +280,7 @@ fn rules_of_one_title_collide_only_where_their_reports_land_together() {
     let tenants = [tenant("t1", false, Some("A")), tenant("m", true, Some("A"))];
     let others = |uuid: &str, node: &NodeRef, tenants: &[ConfiguredTenant]| -> Vec<String> {
         reports
-            .collisions(uuid, &report_target(node.node()).unwrap(), tenants)
+            .collisions(uuid, &report_target(node.node()).unwrap(), tenants, &[])
             .into_iter()
             .map(|collision| collision.other)
             .collect()
@@ -213,7 +297,7 @@ fn rules_of_one_title_collide_only_where_their_reports_land_together() {
     assert_eq!(others("a", &ra, &[]), ["e"]);
     assert_eq!(others("e", &re, &[]), ["a"]);
     assert!(others("b", &rb, &[]).is_empty());
-    let found = reports.collisions("a", &report_target(ra.node()).unwrap(), &tenants);
+    let found = reports.collisions("a", &report_target(ra.node()).unwrap(), &tenants, &[]);
     assert_eq!(
         found,
         [Collision {
@@ -227,7 +311,7 @@ fn rules_of_one_title_collide_only_where_their_reports_land_together() {
     let target_a = report_target(ra.node()).unwrap();
     assert_eq!(
         twice
-            .collisions("a", &target_a, &tenants)
+            .collisions("a", &target_a, &tenants, &[])
             .iter()
             .map(|collision| collision.other.as_str())
             .collect::<Vec<_>>(),

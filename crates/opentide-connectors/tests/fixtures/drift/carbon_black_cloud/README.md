@@ -43,8 +43,11 @@ is `drifted`.
 | `another_ioc_in_the_report` | the report holds another IOC after the rule's: a rule's report holds its IOC alone (#3619) | `drifted` |
 | `another_ioc_before_the_rules` | the same, before the rule's: IOC order is not drift | `drifted` |
 | `another_ioc_in_place_of_the_rules` | the report titled with the rule's name holds another IOC and not the rule's | `drifted` |
+| `shared_report_description_of_another_rule` | the rule's own report as a 1.3 shared report titled with its name left it: another rule's description, an extra tag and that rule's IOC beside its own, all three overwritten by a deploy | `drifted` |
 | `disabled_report_holds_another_ioc` | a disabled rule's report, holding another IOC too: the disable deletes it | `lingering` |
 
 Through opentide 1.3 a block's `report` could name a report other rules shared;
 the cases of such a report (`compiled/shared-report.json` and `shared_*`) went
-with the key (platform-carbon-black-cloud 1.4, #3619).
+with the key (platform-carbon-black-cloud 1.4, #3619), but for
+`shared_report_description_of_another_rule`, which now holds the report such a
+sharing left under the rule's own title.

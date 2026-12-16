@@ -12,9 +12,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
+use crate::configuration::modifiers::{Modifier, apply};
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
 use crate::tree::{Node, Value};
+use opentide_core::json::{Json, Object};
 
 platform_block! {
     /// Carbon Black Cloud watchlist report (`CarbonBlackConfig`).
@@ -93,6 +95,10 @@ pub struct ReportTarget {
     /// The block's `tenants`: the tenants it reaches, every tenant that is not
     /// manual when empty.
     pub tenants: Vec<String>,
+    /// The block's `status`, which a modifier's conditions read.
+    pub status: String,
+    /// The block's `flags`, which a modifier's conditions read.
+    pub flags: Vec<String>,
 }
 
 /// A configured Carbon Black Cloud tenant, as [`ReportTarget::landings`]
@@ -154,7 +160,7 @@ pub fn report_target(rule: Node<'_>) -> Option<ReportTarget> {
     if title.is_empty() {
         return None;
     }
-    let tenants = match block.get("tenants").map(Node::value) {
+    let texts = |key: &str| match block.get(key).map(Node::value) {
         Some(Value::Seq(items)) => items
             .iter()
             .filter_map(|item| item.as_str().map(str::to_owned))
@@ -164,22 +170,30 @@ pub fn report_target(rule: Node<'_>) -> Option<ReportTarget> {
     Some(ReportTarget {
         title,
         watchlist: named(block.get("watchlist")),
-        tenants,
+        tenants: texts("tenants"),
+        status: block
+            .get("status")
+            .and_then(|status| status.as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        flags: texts("flags"),
     })
 }
 
 impl ReportTarget {
     /// The `(tenant, watchlist)` pairs the report lands in: on each tenant the
     /// block reaches (one its `tenants` names, else each that is not manual),
-    /// the block's watchlist, else the tenant's; a tenant with neither takes
-    /// no report. With no tenant configured, the block's watchlist alone
+    /// the block's watchlist as the tenant receives it (after the *modifiers*
+    /// whose conditions hold there), else the tenant's; a tenant with neither
+    /// takes no report. With no tenant configured, the block's watchlist alone
     /// (`None` for the tenant's, whichever it will be).
     pub fn landings<'a>(
-        &'a self,
+        &self,
         tenants: &'a [ConfiguredTenant],
-    ) -> Vec<(Option<&'a str>, Option<&'a str>)> {
+        modifiers: &[Modifier],
+    ) -> Vec<(Option<&'a str>, Option<String>)> {
         if tenants.is_empty() {
-            return vec![(None, self.watchlist.as_deref())];
+            return vec![(None, self.watchlist.clone())];
         }
         tenants
             .iter()
@@ -191,10 +205,32 @@ impl ReportTarget {
                 }
             })
             .filter_map(|tenant| {
-                let watchlist = self.watchlist.as_deref().or(tenant.watchlist.as_deref())?;
+                let watchlist = self
+                    .sent_watchlist(&tenant.name, modifiers)
+                    .or_else(|| tenant.watchlist.clone())?;
                 Some((Some(tenant.name.as_str()), Some(watchlist)))
             })
             .collect()
+    }
+
+    /// The block's watchlist as *tenant* receives it: the *modifiers* whose
+    /// conditions hold there applied to it, in order; `None` when it names
+    /// none (not text, or empty).
+    fn sent_watchlist(&self, tenant: &str, modifiers: &[Modifier]) -> Option<String> {
+        let mut block = Object::new();
+        if let Some(watchlist) = &self.watchlist {
+            block.insert("watchlist".into(), Json::Str(watchlist.clone()));
+        }
+        for modifier in modifiers
+            .iter()
+            .filter(|modifier| modifier.guard.holds(&self.status, tenant, &self.flags))
+        {
+            apply(&mut block, &modifier.edits);
+        }
+        match block.get("watchlist") {
+            Some(Json::Str(watchlist)) if !watchlist.is_empty() => Some(watchlist.clone()),
+            _ => None,
+        }
     }
 }
 
@@ -233,15 +269,17 @@ impl Reports {
     }
 
     /// `carbon_black_report_collision`: the other rules whose report lands
-    /// where *uuid*'s does (*target*) on one of *tenants*, each once, sorted by
-    /// UUID, with the first place they share.
+    /// where *uuid*'s does (*target*) on one of *tenants*, after the platform's
+    /// *modifiers*, each once, sorted by UUID, with the first place they
+    /// share.
     pub fn collisions(
         &self,
         uuid: &str,
         target: &ReportTarget,
         tenants: &[ConfiguredTenant],
+        modifiers: &[Modifier],
     ) -> Vec<Collision> {
-        let mine = target.landings(tenants);
+        let mine = target.landings(tenants, modifiers);
         let mut found: Vec<Collision> = self
             .by_title
             .get(&target.title)
@@ -249,12 +287,12 @@ impl Reports {
             .flatten()
             .filter(|(other, _)| other != uuid)
             .filter_map(|(other, theirs)| {
-                let theirs = theirs.landings(tenants);
+                let theirs = theirs.landings(tenants, modifiers);
                 let (tenant, watchlist) = mine.iter().find(|landing| theirs.contains(landing))?;
                 Some(Collision {
                     other: other.clone(),
                     tenant: tenant.map(str::to_owned),
-                    watchlist: watchlist.map(str::to_owned),
+                    watchlist: watchlist.clone(),
                 })
             })
             .collect();

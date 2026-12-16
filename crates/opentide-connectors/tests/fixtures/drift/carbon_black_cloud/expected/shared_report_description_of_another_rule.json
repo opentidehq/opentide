@@ -1,0 +1,36 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "expected": "cmd.exe starting powershell.exe.",
+      "kind": "changed",
+      "observed": "Another rule's description.",
+      "path": "description"
+    },
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": {
+        "id": "22222222-3333-4444-8555-666666666666",
+        "match_type": "query",
+        "values": [
+          "process_name:other.exe"
+        ]
+      },
+      "path": "iocs_v2.22222222-3333-4444-8555-666666666666"
+    },
+    {
+      "expected": [
+        "PRODUCTION",
+        "t1059.001"
+      ],
+      "kind": "changed",
+      "observed": [
+        "PRODUCTION",
+        "t1059.001",
+        "t1218"
+      ],
+      "path": "tags"
+    }
+  ]
+}

@@ -150,6 +150,22 @@ pub struct Deployed {
     /// order: reports rules shared before platform-carbon-black-cloud 1.4,
     /// which would otherwise alert for the rule a second time.
     pub elsewhere: Vec<Elsewhere>,
+    /// The other reports that still hold the rule's IOC because taking it
+    /// out failed, in the watchlist's order. Every report is tried, whatever
+    /// the one before it answered; the rule's own report is written already.
+    pub left: Vec<Left>,
+}
+
+/// A report other than the rule's own that still holds the rule's IOC: the
+/// deploy could not take it out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    /// The report's title.
+    pub title: String,
+    /// The report's id.
+    pub id: String,
+    /// Why: the failure's text.
+    pub reason: String,
 }
 
 /// A report other than the rule's own that held the rule's IOC, and what the
@@ -406,12 +422,17 @@ impl CarbonBlack {
             None => ReportChange::Absent,
         };
         let mut cleaned = Vec::with_capacity(elsewhere.len());
+        let mut left = Vec::new();
         for report in elsewhere {
-            cleaned.push(run.take_out(report).await?);
+            match run.take_out(report).await {
+                Ok(done) => cleaned.push(done),
+                Err(failed) => left.push(failed),
+            }
         }
         Ok(Deployed {
             change,
             elsewhere: cleaned,
+            left,
         })
     }
 
@@ -956,7 +977,7 @@ impl ReportRun<'_> {
     /// Takes the rule's IOC out of *report*, a report other than the rule's
     /// own that holds it: the report is put back without it, or deleted when
     /// it held no other IOC.
-    async fn take_out(&self, mut report: Map<String, Value>) -> Result<Elsewhere, ConnectorError> {
+    async fn take_out(&self, mut report: Map<String, Value>) -> Result<Elsewhere, Left> {
         let (cx, plan) = (self.cx, self.plan);
         let title = report
             .get("title")
@@ -968,7 +989,16 @@ impl ReportRun<'_> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let path = format!("{}/{}", self.reports_path, seg(&cx.tenant.label, &id)?);
+        let left = |error: &ConnectorError| Left {
+            title: title.clone(),
+            id: id.clone(),
+            reason: error.text(),
+        };
+        let path = format!(
+            "{}/{}",
+            self.reports_path,
+            seg(&cx.tenant.label, &id).map_err(|error| left(&error))?
+        );
         let mut iocs: Vec<Value> = report
             .get("iocs_v2")
             .and_then(Value::as_array)
@@ -983,17 +1013,20 @@ impl ReportRun<'_> {
                 &path,
                 NO_BODY,
             )
-            .await?
+            .await
             {
-                Ok(_) => Ok(Elsewhere {
+                Ok(Ok(_)) => Ok(Elsewhere {
                     title,
                     deleted: true,
                 }),
-                Err(error) => Err(CarbonBlack::refused(cx, &error)),
+                Ok(Err(error)) => Err(left(&CarbonBlack::refused(cx, &error))),
+                Err(error) => Err(left(&error)),
             };
         }
-        touch(&mut report, plan.now, Some(iocs), &[]);
-        self.put(&path, &Value::Object(report)).await?;
+        stamp(&mut report, plan.now, iocs);
+        self.put(&path, &Value::Object(report))
+            .await
+            .map_err(|error| left(&error))?;
         Ok(Elsewhere {
             title,
             deleted: false,
@@ -1209,23 +1242,10 @@ enum Next {
     Replace(Value, ReportChange),
 }
 
-/// Adds *fields* to the report *existing* (those it has) and its timestamp
-/// (*now*), and *iocs* when given.
-fn touch(
-    existing: &mut Map<String, Value>,
-    now: i64,
-    iocs: Option<Vec<Value>>,
-    fields: &[(&str, Value)],
-) {
-    for (key, value) in fields {
-        if existing.contains_key(*key) {
-            existing.insert((*key).to_owned(), value.clone());
-        }
-    }
-    existing.insert("timestamp".into(), Value::from(now));
-    if let Some(iocs) = iocs {
-        existing.insert("iocs_v2".into(), Value::Array(iocs));
-    }
+/// *report* with its IOCs *iocs* and stamped *now*, the time of the deploy.
+fn stamp(report: &mut Map<String, Value>, now: i64, iocs: Vec<Value>) {
+    report.insert("timestamp".into(), Value::from(now));
+    report.insert("iocs_v2".into(), Value::Array(iocs));
 }
 
 /// What a deploy of *plan* does to *existing*, the report of its title the
@@ -1241,17 +1261,20 @@ fn next_report(existing: &Map<String, Value>, plan: &ReportDeploy, ioc: &Value) 
     if !plan.deployment {
         return Next::Delete;
     }
-    let fields = [
-        ("description", Value::String(plan.description.clone())),
-        (
-            "tags",
-            Value::Array(plan.tags.iter().cloned().map(Value::String).collect()),
-        ),
-        ("severity", Value::from(plan.severity)),
-    ];
     let held = Value::Object(existing.clone());
     let mut sent = existing.clone();
-    touch(&mut sent, plan.now, Some(vec![ioc.clone()]), &fields);
+    stamp(&mut sent, plan.now, vec![ioc.clone()]);
+    // Set whether the held report has them or not: a report made elsewhere,
+    // or answered without an empty member, still gets the rule's.
+    sent.insert(
+        "description".into(),
+        Value::String(plan.description.clone()),
+    );
+    sent.insert(
+        "tags".into(),
+        Value::Array(plan.tags.iter().cloned().map(Value::String).collect()),
+    );
+    sent.insert("severity".into(), Value::from(plan.severity));
     let sent = Value::Object(sent);
     if unchanged(&held, &sent) {
         return Next::Unchanged;
@@ -1442,7 +1465,11 @@ impl Deployer for CarbonBlack {
                 matches!(request.operation, Operation::Create | Operation::Update),
                 request.time().as_second(),
             );
-            let Deployed { change, elsewhere } = self.deploy_report(cx, &plan).await?;
+            let Deployed {
+                change,
+                elsewhere,
+                left,
+            } = self.deploy_report(cx, &plan).await?;
             let own = (change == ReportChange::Deleted).then(|| {
                 DeployWarning::new("report_deleted_with_rule", plan.name.clone()).unraised()
             });
@@ -1454,15 +1481,15 @@ impl Deployer for CarbonBlack {
                 };
                 DeployWarning::new(code, report.title.clone()).unraised()
             });
-            Ok(DeployOutcome {
+            let outcome = DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: (change == ReportChange::Unchanged && elsewhere.is_empty())
-                    .then(|| {
-                        DeployEvent::new(RULE_UNCHANGED).with_field("report", plan.name.clone())
-                    })
-                    .into_iter()
-                    .collect(),
+                events: (change == ReportChange::Unchanged
+                    && elsewhere.is_empty()
+                    && left.is_empty())
+                .then(|| DeployEvent::new(RULE_UNCHANGED).with_field("report", plan.name.clone()))
+                .into_iter()
+                .collect(),
                 remote_id: matches!(
                     change,
                     ReportChange::Created | ReportChange::Updated | ReportChange::Unchanged
@@ -1470,9 +1497,42 @@ impl Deployer for CarbonBlack {
                 .then(|| request.rule_id.clone()),
                 operation: request.operation,
                 warnings: own.into_iter().chain(others).collect(),
-            })
+            };
+            if left.is_empty() {
+                return Ok(outcome);
+            }
+            let error = ConnectorError::refused(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                left_message(&plan.name, change, &left),
+                None,
+            );
+            Err(crate::connector::DeployError::from(error).with_partial(outcome))
         })
     }
+}
+
+/// What a deploy says when the rule's report *title* was written (*change*)
+/// but its IOC is still in the other reports *left*: each by title and id,
+/// with why, so the rule alerts from each until a deploy takes it out.
+fn left_message(title: &str, change: ReportChange, left: &[Left]) -> String {
+    let done = match change {
+        ReportChange::Created => "created",
+        ReportChange::Updated => "updated",
+        ReportChange::Unchanged => "left unchanged",
+        ReportChange::Deleted => "deleted",
+        ReportChange::Absent => "found absent",
+    };
+    let reports: Vec<String> = left
+        .iter()
+        .map(|report| format!("{:?} (id {}): {}", report.title, report.id, report.reason))
+        .collect();
+    format!(
+        "Carbon Black {done} the rule's report {title:?}, but could not take the rule's IOC out \
+         of {} other report(s), which still alert for it: {}. Deploy again to retry",
+        left.len(),
+        reports.join("; ")
+    )
 }
 
 impl QueryRunner for CarbonBlack {
@@ -2770,6 +2830,15 @@ mod tests {
                 next_report(report, &retired, &ioc_of(&retired)),
                 Next::Delete
             );
+        }
+        // A report that lacks a member gets the rule's, never stays without.
+        for missing in ["description", "tags", "severity"] {
+            let mut lacking = same.clone();
+            lacking.remove(missing);
+            let Next::Replace(sent, _) = next_report(&lacking, &plan, &ioc_of(&plan)) else {
+                panic!("a report without {missing} is written");
+            };
+            assert_eq!(sent.get(missing), same.get(missing), "{missing}");
         }
     }
 

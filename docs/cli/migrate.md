@@ -46,9 +46,9 @@ Values are found by their path through the document, never by key name, so a Sen
 
 ## migrate carbon-black-report
 
-Removes the `report` key from every rule's `carbon_black_cloud` block. Since 1.4 each rule deploys as its own report, titled with its `name` and holding its IOC alone, so the block has no `report`; a block that still sets one fails `opentide validate` with [`carbon_black_report_removed`](./diagnostics.md#carbon_black_report_removed) ([Carbon Black Cloud reports](./deploy.md#carbon-black-cloud-reports)).
+Removes the `report` key from every rule's `carbon_black_cloud` block, in the workspace's rule folder (`paths.toml`'s, else `objects/rules`), and from every `[[modifiers]]` entry of `.opentide/configurations/platforms/carbon_black_cloud.toml` that writes it (an operation table left empty goes too). Since 1.4 each rule deploys as its own report, titled with its `name` and holding its IOC alone, so the block has no `report`; a block that still sets one fails `opentide validate` with [`carbon_black_report_removed`](./diagnostics.md#carbon_black_report_removed) ([Carbon Black Cloud reports](./deploy.md#carbon-black-cloud-reports)).
 
-The key's lines, and every line of its value, are deleted; nothing else is rewritten, so comments, key order and line endings survive. Every edited file is parsed again and must be the rule without the key; a file that does not match (a block written in flow style, `{query: …, report: …}`) is left unchanged and reported. A `report` key of another platform's block is left alone.
+In a rule, the key's lines, and every line of its value, are deleted; nothing else is rewritten, so comments, key order and line endings survive. In the platform file, the key is removed from its table and the rest of the file is kept as written. Every edited file is parsed again and must be the rule without the key; a file that does not match (a block written in flow style, `{query: …, report: …}`) is left unchanged and reported. A `report` key of another platform's block is left alone.
 
 ### Flags
 

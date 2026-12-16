@@ -3276,6 +3276,25 @@ mod validate {
             ),
             [U2]
         );
+        // A `[[modifiers]]` entry that writes it fails the configuration
+        // check with the same code, at the modifier's key.
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "B", "carbon_black_cloud", &block("")),
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            "[platform]\nenabled = true\n\n[[modifiers]]\nconditions = { default = true }\n\
+             prefix = { report = \"[Staging] \" }\n",
+        );
+        let configured = run(&fs, &Options::default());
+        let found = with_code(&configured, "carbon_black_report_removed");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].field_path.iter().rev().take(2).collect::<Vec<_>>(),
+            ["report", "prefix"]
+        );
+        assert!(configured.failed);
     }
 
     /// #3619: two rules of one name collide in one watchlist on a tenant both
@@ -3359,17 +3378,32 @@ mod validate {
             ),
             [U1, U3]
         );
-        // Renamed: no collision.
+        // A modifier that sends every block to one watchlist on `prod` puts
+        // the three rules in one report.
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\n[tenants.setup]\n\
+             watchlist = \"elsewhere\"\n\n[[modifiers]]\nconditions = { tenants = [\"prod\"] }\n\
+             set = { watchlist = \"one\" }\n",
+        );
+        assert_eq!(
+            on(
+                &run(&fs, &Options::default()),
+                "carbon_black_report_collision"
+            ),
+            [U1, U2, U3]
+        );
+        // Renamed: no collision for it.
         fs.write(
             "/ws/objects/rules/a.yaml",
             rule_with(U1, "Other", "carbon_black_cloud", &block("STAGING", "")),
         );
-        assert!(
+        assert_eq!(
             on(
                 &run(&fs, &Options::default()),
                 "carbon_black_report_collision"
-            )
-            .is_empty()
+            ),
+            [U2, U3]
         );
     }
 

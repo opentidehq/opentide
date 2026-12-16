@@ -10,7 +10,7 @@ mod support;
 
 use std::time::Duration;
 
-use opentide_cassette::cassette::Body;
+use opentide_cassette::cassette::{Body, Interaction};
 use opentide_compile::json::Json;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::carbon_black::{
@@ -151,6 +151,7 @@ fn carbon_black_deploy_sends_the_documented_requests() {
         Some(Deployed {
             change,
             elsewhere: Vec::new(),
+            left: Vec::new(),
         })
     };
     assert_eq!(
@@ -942,6 +943,7 @@ fn carbon_black_a_rule_leaves_the_report_it_shared_for_its_own() {
                 title: "Another rule".into(),
                 deleted: false,
             }],
+            left: Vec::new(),
         }
     );
     assert_eq!(
@@ -949,6 +951,7 @@ fn carbon_black_a_rule_leaves_the_report_it_shared_for_its_own() {
         Deployed {
             change: ReportChange::Unchanged,
             elsewhere: Vec::new(),
+            left: Vec::new(),
         }
     );
     assert_eq!(tenant.verify(), Vec::new());
@@ -1023,6 +1026,8 @@ fn carbon_black_a_shared_report_left_empty_is_deleted() {
         ("report_auto_deleted", "Another rule", false)
     );
     assert!(!outcome.unchanged(), "{outcome:?}");
+    // It deleted a report: neither unchanged nor gone.
+    assert!(outcome.events.is_empty(), "{outcome:?}");
     assert_eq!(outcome.remote_id, None);
 }
 
@@ -1080,6 +1085,278 @@ fn carbon_black_an_ioc_taken_out_of_a_shared_report_is_said() {
     assert!(!outcome.unchanged(), "{outcome:?}");
     assert!(outcome.events.is_empty(), "{outcome:?}");
     assert_eq!(outcome.remote_id.as_deref(), Some(step.uuid.as_str()));
+}
+
+/// The first rule's IOC, as a deploy writes it.
+fn first_rules_ioc() -> serde_json::Value {
+    serde_json::json!({
+        "id": "00000000-0000-4000-8003-000000000005",
+        "match_type": "query",
+        "values": ["process_name:cmd.exe"],
+    })
+}
+
+/// A report other than the first rule's own: `id`, titled `title`, holding
+/// `iocs`.
+fn other_report(id: &str, title: &str, iocs: serde_json::Value) -> serde_json::Value {
+    shared_report(|held| {
+        held["id"] = serde_json::json!(id);
+        held["title"] = serde_json::json!(title);
+        held["iocs_v2"] = iocs;
+    })
+}
+
+/// The watchlists answer, the watchlist `opentide` listing `ids`, then the
+/// `GET` of each report (`reports`, by id), in that order.
+fn lookup_of(ids: &[&str], reports: &[&serde_json::Value]) -> Vec<Interaction> {
+    let recorded = support::cassette("carbon_black/deploy");
+    let mut listing = recorded.interactions[8].clone();
+    let Body::Text(listed) = &listing.response.body else {
+        panic!("the watchlists' answer is text");
+    };
+    let mut listed: serde_json::Value = serde_json::from_str(listed).unwrap();
+    listed["results"][0]["report_ids"] = serde_json::json!(ids);
+    listing.response.body = Body::Text(listed.to_string());
+    let mut interactions = vec![listing];
+    for report in reports {
+        let mut read = recorded.interactions[13].clone();
+        let id = report["id"].as_str().unwrap();
+        read.request.url = read.request.url.replace("report-other", id);
+        read.response.body = Body::Text(report.to_string());
+        interactions.push(read);
+    }
+    interactions
+}
+
+/// The first rule's own report, unchanged (the update step's answer).
+fn first_rules_report() -> serde_json::Value {
+    let recorded = support::cassette("carbon_black/deploy");
+    let Body::Text(held) = &recorded.interactions[10].response.body else {
+        panic!("the report's answer is text");
+    };
+    serde_json::from_str(held).unwrap()
+}
+
+/// A `PUT` of `report` back without the first rule's IOC (`kept`), stamped
+/// `now`, answered `status`.
+fn put_back(report: &serde_json::Value, kept: serde_json::Value, status: u16) -> Interaction {
+    let recorded = support::cassette("carbon_black/deploy");
+    let mut sent = report.clone();
+    sent["iocs_v2"] = kept;
+    sent["timestamp"] = serde_json::json!(1_793_088_000);
+    let mut put = exchanged(
+        recorded.interactions[15].clone(),
+        Some(&sent),
+        &sent.to_string(),
+    );
+    let id = report["id"].as_str().unwrap();
+    put.request.url = put.request.url.replace("report-other", id);
+    put.response.status = status;
+    put
+}
+
+/// A `DELETE` of the report `id`, answered `status`.
+fn delete_of(id: &str, status: u16) -> Interaction {
+    let recorded = support::cassette("carbon_black/deploy");
+    let mut delete = recorded.interactions[19].clone();
+    delete.request.url = delete.request.url.replace("report-1", id);
+    delete.response.status = status;
+    if status != 204 {
+        delete.response.body = Body::Text(r#"{"message": "no"}"#.into());
+    }
+    delete
+}
+
+/// The update step of the first rule through the Deployer, over `interactions`.
+fn first_rule_over(
+    interactions: Vec<Interaction>,
+) -> (
+    Replayed,
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+) {
+    use opentide_connectors::connector::Deployer;
+    let recorded = support::cassette("carbon_black/deploy");
+    let tenant = start(opentide_cassette::Cassette::new(
+        &recorded.scenario,
+        recorded.recorded_from.clone(),
+        interactions,
+    ));
+    let inputs = fixture("carbon_black");
+    let step = plan(&items(inputs.get("deploy").unwrap())[1], 0);
+    let now = jiff::Timestamp::from_second(1_793_088_000).unwrap();
+    let outcome = block_on(async {
+        CarbonBlack::default()
+            .deploy(tenant.cx(), &request_of(&step, now))
+            .await
+    })
+    .unwrap();
+    (tenant, outcome)
+}
+
+fn codes(warnings: &[opentide_connectors::connector::DeployWarning]) -> Vec<(&str, &str)> {
+    warnings
+        .iter()
+        .map(|warning| (warning.code.as_str(), warning.message.as_str()))
+        .collect()
+}
+
+/// #3619: every other report that holds the rule's IOC is cleaned, in the
+/// watchlist's order, each said: one kept with another IOC, one deleted.
+#[test]
+fn carbon_black_every_report_that_held_the_ioc_is_cleaned_in_order() {
+    let ours = first_rules_ioc();
+    let other = serde_json::json!({"id": "ioc-other", "match_type": "query", "values": ["x"]});
+    let kept = other_report(
+        "report-other",
+        "Another rule",
+        serde_json::json!([other, ours]),
+    );
+    let emptied = other_report("report-x", "Third rule", serde_json::json!([ours]));
+    let mut interactions = lookup_of(
+        &["report-other", "report-x", "report-1"],
+        &[&kept, &emptied, &first_rules_report()],
+    );
+    interactions.push(put_back(&kept, serde_json::json!([other]), 200));
+    interactions.push(delete_of("report-x", 204));
+    let (tenant, outcome) = first_rule_over(interactions);
+    let outcome = outcome.unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(
+        codes(&outcome.warnings),
+        [
+            ("report_ioc_removed", "Another rule"),
+            ("report_auto_deleted", "Third rule"),
+        ]
+    );
+}
+
+/// #3619: a take-out the tenant refuses (a `PUT`, then a `DELETE`) does not
+/// stop the next one; the rule fails with one error that names each report
+/// left holding its IOC and says the rule's own report was written, and the
+/// take-outs that worked are still said.
+#[test]
+fn carbon_black_a_refused_take_out_fails_the_rule_and_the_others_go_on() {
+    let ours = first_rules_ioc();
+    let other = serde_json::json!({"id": "ioc-other", "match_type": "query", "values": ["x"]});
+    let refused_put = other_report(
+        "report-other",
+        "Another rule",
+        serde_json::json!([other, ours]),
+    );
+    let refused_delete = other_report("report-x", "Third rule", serde_json::json!([ours]));
+    let cleaned = other_report("report-y", "Fourth rule", serde_json::json!([ours]));
+    let mut interactions = lookup_of(
+        &["report-other", "report-x", "report-y", "report-1"],
+        &[
+            &refused_put,
+            &refused_delete,
+            &cleaned,
+            &first_rules_report(),
+        ],
+    );
+    let mut put = put_back(&refused_put, serde_json::json!([other]), 400);
+    put.response.body = Body::Text(r#"{"message": "bad"}"#.into());
+    interactions.push(put);
+    interactions.push(delete_of("report-x", 400));
+    interactions.push(delete_of("report-y", 204));
+    let (tenant, outcome) = first_rule_over(interactions);
+    let failed = outcome.unwrap_err();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(
+        failed.scope,
+        opentide_connectors::connector::DeployScope::Rule
+    );
+    assert_eq!(failed.failure.code, "tenant_refused");
+    let reports = "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/reports";
+    assert_eq!(
+        failed.failure.message,
+        format!(
+            "Carbon Black left unchanged the rule's report \"Carbon Black Lucene Rule\", but could \
+             not take the rule's IOC out of 2 other report(s), which still alert for it: \
+             \"Another rule\" (id report-other): Carbon Black Cloud answered HTTP 400 Bad Request \
+             to PUT {reports}/report-other: {{\"message\": \"bad\"}}; \"Third rule\" (id \
+             report-x): Carbon Black Cloud answered HTTP 400 Bad Request to DELETE \
+             {reports}/report-x: {{\"message\": \"no\"}}. Deploy again to retry"
+        )
+    );
+    let partial = failed.partial.as_deref().unwrap();
+    assert_eq!(
+        codes(&partial.warnings),
+        [("report_auto_deleted", "Fourth rule")]
+    );
+    assert!(partial.events.is_empty(), "{partial:?}");
+}
+
+/// #3619: of two reports titled with the rule's name, the last is the rule's;
+/// an earlier one that holds the rule's IOC is another report, and is
+/// cleaned (deleted here, its IOC being its last).
+#[test]
+fn carbon_black_an_earlier_report_of_the_rules_title_is_cleaned_and_the_last_kept() {
+    let own = first_rules_report();
+    let mut earlier = own.clone();
+    earlier["id"] = serde_json::json!("report-0");
+    let mut interactions = lookup_of(&["report-0", "report-1"], &[&earlier, &own]);
+    interactions.push(delete_of("report-0", 204));
+    let (tenant, outcome) = first_rule_over(interactions);
+    let outcome = outcome.unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(
+        codes(&outcome.warnings),
+        [("report_auto_deleted", "Carbon Black Lucene Rule")]
+    );
+}
+
+/// #3619: a retirement deletes the rule's own report, then a shared report
+/// whose last IOC was the rule's, each said in that order.
+#[test]
+fn carbon_black_a_retirement_deletes_its_report_then_the_one_it_shared() {
+    use opentide_connectors::connector::Deployer;
+    let shared = other_report(
+        "report-other",
+        "Another rule",
+        serde_json::json!([first_rules_ioc()]),
+    );
+    let mut interactions = lookup_of(
+        &["report-other", "report-1"],
+        &[&shared, &first_rules_report()],
+    );
+    interactions.push(delete_of("report-1", 204));
+    interactions.push(delete_of("report-other", 204));
+    let recorded = support::cassette("carbon_black/deploy");
+    let tenant = start(opentide_cassette::Cassette::new(
+        &recorded.scenario,
+        recorded.recorded_from.clone(),
+        interactions,
+    ));
+    let inputs = fixture("carbon_black");
+    let retired = plan(&items(inputs.get("deploy").unwrap())[4], 0);
+    assert!(!retired.deployment);
+    let now = jiff::Timestamp::from_second(1_793_088_000).unwrap();
+    let outcome = block_on(async {
+        CarbonBlack::default()
+            .deploy(tenant.cx(), &request_of(&retired, now))
+            .await
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(
+        codes(&outcome.warnings),
+        [
+            ("report_deleted_with_rule", "Carbon Black Lucene Rule"),
+            ("report_auto_deleted", "Another rule"),
+        ]
+    );
+}
+
+/// The connector deploys: its `Platform` hands out its `Deployer`.
+#[test]
+fn carbon_black_is_a_platform_that_deploys() {
+    use opentide_connectors::connector::Platform;
+    assert!(CarbonBlack::default().deployer().is_some());
 }
 
 /// #2662: the organisation key is one segment of the path it is asked for

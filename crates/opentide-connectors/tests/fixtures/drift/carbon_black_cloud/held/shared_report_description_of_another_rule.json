@@ -1,0 +1,34 @@
+{
+  "id": "report-1",
+  "timestamp": 1790000000,
+  "title": "Suspicious PowerShell",
+  "description": "Another rule's description.",
+  "severity": 8,
+  "link": null,
+  "tags": [
+    "PRODUCTION",
+    "t1059.001",
+    "t1218"
+  ],
+  "iocs_v2": [
+    {
+      "id": "22222222-3333-4444-8555-666666666666",
+      "match_type": "query",
+      "values": [
+        "process_name:other.exe"
+      ],
+      "field": null,
+      "link": null
+    },
+    {
+      "id": "11111111-2222-4333-8444-555555555555",
+      "match_type": "query",
+      "values": [
+        "process_name:powershell.exe AND parent_name:cmd.exe"
+      ],
+      "field": null,
+      "link": null
+    }
+  ],
+  "visibility": null
+}

@@ -168,6 +168,9 @@ impl Check {
                 "promotion_target_unknown",
                 "modifier_legacy_syntax",
                 "modifier_invalid",
+                // A `[[modifiers]]` entry of `platforms/carbon_black_cloud.toml`
+                // that writes the block's removed `report` (#3619).
+                opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 "config_parse",
                 "retired_configuration_file",
                 // The `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`,
@@ -966,9 +969,36 @@ fn title_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) ->
         .collect()
 }
 
+/// The `[[modifiers]]` of `platforms/carbon_black_cloud.toml` that load
+/// (`platforms` the resolved configuration's table), for the tenants
+/// `tenants`: a modifier may set the block's `watchlist` per tenant.
+fn carbon_black_modifiers(
+    platforms: Option<opentide_schema::tree::Node<'_>>,
+    tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
+) -> Vec<opentide_schema::configuration::modifiers::Modifier> {
+    use opentide_schema::configuration::modifiers::{Scope, read};
+    let Some(listed) = platforms
+        .and_then(|platforms| platforms.get("carbon_black_cloud"))
+        .and_then(|platform| platform.get("modifiers"))
+    else {
+        return Vec::new();
+    };
+    let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
+    read(
+        &opentide_core::json::Json::from_node(listed),
+        Scope {
+            platform: Some(opentide_schema::platforms::PlatformId::CarbonBlackCloud),
+            statuses: None,
+            tenants: Some(&names),
+        },
+    )
+    .0
+}
+
 /// `carbon_black_report_collision`: each rule in `work` whose Carbon Black
 /// Cloud report another rule deploys onto too (the same title, the same
-/// watchlist on a tenant both reach, `tenants` the configured ones), on its
+/// watchlist on a tenant both reach, `tenants` the configured ones, after the
+/// platform's `modifiers`), on its
 /// block. Each rule is its own report, found by its title, so two such rules
 /// would overwrite each other (#3619).
 fn report_collisions(
@@ -976,6 +1006,7 @@ fn report_collisions(
     groups: &NameGroups,
     work: &[Subject<'_>],
     tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
+    modifiers: &[opentide_schema::configuration::modifiers::Modifier],
 ) -> Vec<Diagnostic> {
     use opentide_schema::objects::platform::carbon_black::{collision_message, report_target};
     let Some(rules) = index.objects.get("rule") else {
@@ -986,9 +1017,10 @@ fn report_collisions(
         .filter_map(|subject| {
             cross_rule_steps(1);
             let target = report_target(rules.get(subject.uuid)?.root()?)?;
-            let collisions = groups
-                .carbon_black
-                .collisions(subject.uuid, &target, tenants);
+            let collisions =
+                groups
+                    .carbon_black
+                    .collisions(subject.uuid, &target, tenants, modifiers);
             if collisions.is_empty() {
                 return None;
             }
@@ -2485,10 +2517,11 @@ impl<'a> Run<'a> {
             warnings.extend(title_duplicates(index, groups, work));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
-            let tenants = opentide_schema::objects::platform::carbon_black::configured_tenants(
-                self.ws.configuration().resolved.get("platforms"),
-            );
-            issues.extend(report_collisions(index, groups, work, &tenants));
+            let platforms = self.ws.configuration().resolved.get("platforms");
+            let tenants =
+                opentide_schema::objects::platform::carbon_black::configured_tenants(platforms);
+            let modifiers = carbon_black_modifiers(platforms, &tenants);
+            issues.extend(report_collisions(index, groups, work, &tenants, &modifiers));
             issues.extend(datadog_rule_references(index, work));
         }
     }

@@ -521,6 +521,25 @@ impl Reader<'_> {
     ) {
         let mut file_path = self.path(&[operation]);
         file_path.extend(keys.iter().cloned());
+        if keys.len() == 1
+            && key == crate::objects::platform::carbon_black::REMOVED_REPORT_KEY
+            && shape.is_some_and(|shape| shape.platform == PlatformId::CarbonBlackCloud)
+        {
+            // The key the block had through platform-carbon-black-cloud 1.3
+            // (#3619): said as the rule's own block says it.
+            self.findings.push(Finding::new(
+                crate::objects::platform::carbon_black::REPORT_REMOVED,
+                Severity::Error,
+                file_path,
+                format!(
+                    "{}; a modifier cannot set it. {}",
+                    crate::objects::platform::carbon_black::REPORT_REMOVED_MESSAGE,
+                    crate::objects::platform::carbon_black::REPORT_REMOVED_SUGGESTION
+                ),
+                None,
+            ));
+            return;
+        }
         if keys.len() == 1 && PROTECTED_FIELDS.contains(&key) {
             self.error(
                 file_path,
