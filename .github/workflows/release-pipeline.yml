@@ -378,7 +378,7 @@ jobs:
           node-version: "22"
           package-manager-cache: false
       # The prebuilt release; its version must match the wasm-bindgen crate in Cargo.lock.
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: wasm-bindgen@0.2.130
       - run: bash scripts/engine/build-wasm.sh
@@ -463,7 +463,7 @@ jobs:
           package-manager-cache: false
       # Prebuilt and checksummed by install-action. cargo-cyclonedx 0.5.10 has
       # no prebuilt release there, so it is compiled (`cargo install`).
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-about@0.8.4
       - name: cargo-cyclonedx
