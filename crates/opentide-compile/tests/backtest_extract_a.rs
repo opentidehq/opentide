@@ -52,6 +52,7 @@ fn schedule(schedule: &Schedule) -> Value {
             clock,
             active,
             mask,
+            ..
         } => {
             assert_eq!((active, mask), (&None, &None), "no platform here has them");
             json!({
@@ -214,7 +215,7 @@ fn every_microsoft_defender_fixture_extracts_to_its_expected_file() {
 
 #[test]
 fn every_splunk_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("splunk", PlatformId::Splunk), 22);
+    assert_eq!(run_directory("splunk", PlatformId::Splunk), 23);
 }
 
 #[test]

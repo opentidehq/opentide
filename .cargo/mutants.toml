@@ -57,9 +57,36 @@ exclude_globs = [
 # - `chomped` (opentide-analysis, tide/yara.rs:137), `start > last` -> `>=`: `start` is
 #   a line start and `last` the source byte of the text's last byte, which sits on an
 #   indented content line, so a line start never equals it (#3488).
+#
+# The `x-goog-user-project` guard of `GoogleSecops::send_once` set to `true` is equivalent:
+# the arm before it takes `authorization` and the guard's own header is the quota project,
+# and the authorizer (`google_secops/auth.rs`) adds no third header, so a guard that takes
+# every remaining header sends what it sent (#3807). The mutant that sets it to `false`
+# is killed by `the_quota_project_is_sent_as_x_goog_user_project_when_the_credentials_have_one`.
+#
+# Two arms of `shape_of` (opentide-analysis, backtest/kql.rs) are equivalent and kept on purpose
+# (#3802): `K::CONTROL_COMMAND => Unknown` (a control command parses only alone, so the text has
+# no `QUERY` and `tree` rejects it first) and `K::SUBQUERY | K::TOSCALAR_EXPR |
+# K::MATERIALIZE_EXPRESSION => Aggregating` (a subquery sits in an operator that is aggregating,
+# the body of a `toscalar` or a `materialize` is a tabular expression that the arm above makes
+# aggregating). They are the classifier's fail-safe: a wrong `RowWise` means a folded replay and
+# wrong counts, so a grammar change that makes one reachable elsewhere must not fall through to
+# `_ => RowWise`. Deleting an arm changes nothing today, and the pinning tests
+# (`a_toscalar_a_materialize_and_a_subquery_are_aggregating_whatever_they_hold`,
+# `a_control_command_beside_a_query_does_not_parse`) hold the behaviour, not the arms.
+#
+# `read_layer`'s `clean` test (`found.severity == Severity::Error` to `!=`): the mutant folds a
+# layer that holds an error into the result instead of leaving it out, but `read_layers` returns
+# no `config` once any finding is an error, so the folded value is never seen. Node checks emit
+# only errors (the one warning, an expired exception, comes from `date_issues`, outside the
+# function). The filter stays as defence in depth for a future warning from `node_issues`.
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
     "opentide-fuzz-engine/src/engine\\.rs:205:\\d+: replace < with <= in gaps$",
     "opentide-analysis/src/tide/yara\\.rs:137:\\d+: replace > with >= in chomped$",
+    "google_secops\\.rs:\\d+:\\d+: replace match guard n\\.eq_ignore_ascii_case\\(\"x-goog-user-project\"\\) with true in GoogleSecops::send_once$",
+    "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::CONTROL_COMMAND in shape_of$",
+    "opentide-schema/src/configuration/backtest\\.rs:\\d+:\\d+: replace == with != in read_layer$",
+    "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::SUBQUERY \\| K::TOSCALAR_EXPR \\| K::MATERIALIZE_EXPRESSION in shape_of$",
 ]

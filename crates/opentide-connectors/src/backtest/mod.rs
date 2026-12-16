@@ -40,15 +40,31 @@ use opentide_core::LanguageId;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::error::ConnectorError;
 
+tokio::task_local! {
+    /// The `execute` call the work belongs to, so that what a dropped request
+    /// leaves running is waited for, and reported, by the run it came from.
+    pub(crate) static RUN: u64;
+}
+
+/// The next run's id (0 is the id outside any `execute`).
+pub(crate) static NEXT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The id of the run the caller is in: 0 outside an `execute`.
+pub(crate) fn run_id() -> u64 {
+    RUN.try_with(|id| *id).unwrap_or(0)
+}
+
 pub mod cache;
 pub mod exec;
 pub mod kql;
 pub mod plan;
+pub mod rule;
 pub mod slots;
 
 pub mod carbon_black;
 pub mod crowdstrike;
 pub mod datadog;
+pub mod datadog_jobs;
 pub mod elastic;
 pub mod exabeam;
 pub mod google_secops;
@@ -78,11 +94,22 @@ pub struct Limits {
     pub concurrency: u32,
     /// The most queries a minute; `None` when the vendor states none.
     pub per_minute: Option<u32>,
+    /// The longest one request to the vendor may wait for its answer (a
+    /// Sentinel query waits on the server up to ten minutes). The tenant's
+    /// transport must not cut a request sooner: build its client with
+    /// [`exec::read_timeout`] ([`crate::backtest_connection`] does), because a
+    /// request's own timeout cannot lengthen the client's read timeout.
+    pub request_timeout: Duration,
 }
 
 /// A row query: the observations whose time falls in `span`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowsRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The query, as the rule sends it (rebased where the plan needs).
     pub text: String,
     /// Its language.
@@ -115,6 +142,11 @@ pub struct Rows {
 /// A count query: the matching rows per `bin` of `span` (and per group).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinsRequest {
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The query, as the rule sends it.
     pub text: String,
     /// Its language.
@@ -155,9 +187,39 @@ pub struct Bins {
     pub partial: bool,
 }
 
+/// Where a [`SourceRequest`]'s source is named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceOrigin {
+    /// In the rule's query text: the request's `filter` names the sources.
+    /// Every backtester serves it.
+    #[default]
+    Query,
+    /// In the rule's block (Elastic's `index`, Graylog's `streams`): the
+    /// request's `scope` names them, and `filter` holds only what the query
+    /// adds (it may be empty). Only a backtester that reads `scope`
+    /// ([`Backtester::counts_scope_source`]) serves it; the executor does not
+    /// send it to another, and the presence stays unknown.
+    Scope,
+    /// Nowhere in the rule: it names no source and reads the tenant's default
+    /// (`Extracted::reads_tenant_default`: Graylog's default streams,
+    /// Elastic's `index` list). `scope` is empty, and the backtester resolves
+    /// the default as deploy does; a tenant that sets none leaves the count
+    /// unanswered. Served like [`SourceOrigin::Scope`], by a backtester that
+    /// says so ([`Backtester::counts_scope_source`]).
+    TenantDefault,
+}
+
 /// A count of the events of a rule's sources over a span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRequest {
+    /// Where the source is named: the rule's scope wins when the block names
+    /// one, as it does in deploy.
+    pub origin: SourceOrigin,
+    /// Where the rule says it reads, as [`Extracted::scope`](opentide_compile::backtest::Extracted::scope)
+    /// gives it (Elastic's `index` patterns, Graylog's `streams` aliases): read
+    /// when it is not empty, else the tenant's default, as deploy does. Every
+    /// other platform names its sources in the query text and ignores it.
+    pub scope: Vec<String>,
     /// The language of the rule's query.
     pub language: LanguageId,
     /// The sources and the query that counts them.
@@ -195,11 +257,24 @@ pub struct NativeRequest {
     pub invocation: Invocation,
 }
 
+/// The alerts a vendor counted in one UTC day, without listing them. A day with
+/// none is `0`, a quiet day, never an unknown one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayCount {
+    /// The day's first instant (00:00:00 UTC).
+    pub day: Timestamp,
+    /// The alerts counted in it.
+    pub alerts: u64,
+}
+
 /// What a native backtest answers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NativeAlerts {
-    /// The alerts the vendor's engine raised.
+    /// The alerts the vendor's engine raised, each at its own time.
     pub alerts: Vec<Alert>,
+    /// The alerts the vendor counted per UTC day without listing them (Elastic's
+    /// `date_histogram`), beside `alerts`: a count has no document cap.
+    pub counted: Vec<DayCount>,
     /// The preview stopped early (`lower_bound: aborted`).
     pub aborted: bool,
     /// A detection cap was hit (`lower_bound: truncated`).
@@ -209,20 +284,108 @@ pub struct NativeAlerts {
     pub state_resets: Vec<Timestamp>,
 }
 
+/// Why the sources a rule names cannot be replayed ([`Backtester::scope`]): the
+/// result is `unsupported` with this reason, never `unreachable`, and nothing is
+/// searched. Fixed words, never the vendor's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnsupportedScope {
+    /// The data view the rule reads could not be read (an error status, an
+    /// answer that is not a data view, no answer in time).
+    DataViewUnreadable,
+    /// The data view defines runtime fields, which a plain search of its
+    /// index pattern cannot reproduce.
+    DataViewRuntimeFields,
+}
+
+impl UnsupportedScope {
+    /// The fixed word a result reports as its `reason`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DataViewUnreadable => "data_view_unreadable",
+            Self::DataViewRuntimeFields => "data_view_runtime_fields",
+        }
+    }
+
+    /// The fixed text that says why.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::DataViewUnreadable => {
+                "the data view the rule reads could not be read, so its indices are not known \
+                 and the rule cannot be replayed"
+            }
+            Self::DataViewRuntimeFields => {
+                "the data view the rule reads defines runtime fields, which a search of its \
+                 index pattern cannot reproduce, so the rule cannot be replayed"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for UnsupportedScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
 /// A platform's read-only backtester: only search, preview and test endpoints
 /// (see the module docs). Every method sends to the tenant `cx` names and
 /// returns what the platform answered; none counts alerts, which is the
 /// simulator's work (and, for [`native`](Backtester::native), the vendor's).
+///
+/// # The contract with the executor
+///
+/// - **Resends stay under the backtester's own pace.** The executor paces
+///   each request once ([`Limits::per_minute`]) and bounds the requests in
+///   flight ([`Limits::concurrency`]); it does not count an attempt a
+///   backtester sends again. Sentinel and Elastic resend after a 429, 502,
+///   503, 408 or 401 under their own `Pace`, which holds the resend to the
+///   vendor's rate; a backtester that resends must do the same, or not at
+///   all.
+/// - **Failures are the connector's classes.** A credential the tenant does
+///   not accept is [`ConnectorError::Authentication`] (the tenant is
+///   `unreachable`); [`ConnectorError::Refused`] is a query the tenant will not
+///   run. A request that timed out ([`ConnectorError::Timeout`],
+///   [`ConnectorError::QueryTimedOut`], [`ConnectorError::Gateway`], a 408)
+///   or an answer that cannot be read ([`ConnectorError::Answer`]) is that
+///   query's alone; a 429 that persists is the quota.
+/// - **A request may wait [`Limits::request_timeout`].** The transport is
+///   built with [`exec::read_timeout`].
 pub trait Backtester: Send + Sync {
+    /// Whether [`source_events`](Backtester::source_events) can count the
+    /// events of the sources a rule's block names ([`SourceOrigin::Scope`]), or
+    /// of the tenant's default ([`SourceOrigin::TenantDefault`]).
+    /// A platform that names its sources in the query alone keeps `false`.
+    fn counts_scope_source(&self) -> bool {
+        false
+    }
+
     /// The bounds the planner keeps the backtest within.
     fn limits(&self) -> Limits;
 
     /// How long the tenant keeps the data a rule reads; `None` when it cannot
-    /// say.
+    /// say. `sources` are the tables, indexes, data views or streams the rule's
+    /// query reads ([`SourceFilter::sources`](opentide_analysis::backtest::SourceFilter::sources)),
+    /// empty when it names none the backtest can read. A platform that keeps
+    /// data per source and can read it (Splunk's indexes) answers for exactly
+    /// those, so a rule that reads only a long-retention source is not
+    /// `clipped` by a short one; every other ignores `sources`, and
+    /// [`retention_reads_sources`](Backtester::retention_reads_sources) says
+    /// `false`.
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>>;
+
+    /// Whether [`retention`](Backtester::retention) answers differently for
+    /// different `sources`. A caller that asks once per tenant (the command's
+    /// cache) asks once per set of sources when it does, and once per tenant
+    /// when it does not.
+    fn retention_reads_sources(&self) -> bool {
+        false
+    }
 
     /// The rows of a query over a span.
     fn rows<'a>(
@@ -246,6 +409,24 @@ pub trait Backtester: Send + Sync {
         request: &'a SourceRequest,
     ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>>;
 
+    /// The sources a replay of a rule reads, from the `scope` its block names
+    /// ([`Extracted::scope`](opentide_compile::backtest::Extracted::scope)):
+    /// the executor calls it once for each execution that is not native, before
+    /// any search, through the same pace, deadline and cancellation, and sends
+    /// the requests with what it returns. A platform that names its sources in
+    /// the query text, or whose scope is read as written, returns `scope`
+    /// unchanged (the default). An `Err(UnsupportedScope)` is a rule this
+    /// platform cannot replay: nothing is sent and the result is `unsupported`;
+    /// a [`ConnectorError`] is the tenant's (a credential, a cancelled run).
+    fn scope<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        let _ = cx;
+        Box::pin(async move { Ok(Ok(scope.to_vec())) })
+    }
+
     /// One chunk of the vendor's own replay (Elastic's rule preview, SecOps'
     /// test rule, Datadog's historical job under `native_jobs`).
     fn native<'a>(
@@ -253,6 +434,45 @@ pub trait Backtester: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a NativeRequest,
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>>;
+
+    /// Told, once the tenant is connected (`backtest_connection`), what its
+    /// `[tenants.backtest]` makes of the run (`settings`) and which tenant it
+    /// is (`tenant`): a backtester whose native plan writes (Datadog's job)
+    /// allows it for exactly that tenant when `settings` makes the plan
+    /// [`Native::Allowed`](crate::tenant::Native::Allowed), and **withdraws**
+    /// any earlier permission otherwise, so a process that connects again after
+    /// a configuration change fails closed. The default does nothing.
+    ///
+    /// The command and the SDK call it right after `backtest_connection`, with
+    /// the `Tenant` and the `Backtest` that returned.
+    fn configure(&self, tenant: &crate::tenant::Tenant, settings: &crate::tenant::Backtest) {
+        let _ = (tenant, settings);
+    }
+
+    /// Waits, for a bounded time, for what the backtester left running on its
+    /// own after a request of **this run** was dropped (a cancelled run or an
+    /// expired deadline does not stop a historical job's cleanup), and returns
+    /// what it could not clean up: the jobs that may remain on a tenant, each
+    /// named, for the run to report. The run awaits it before it returns, so a
+    /// run that ends on its own leaves no delete pending; another run's work
+    /// is not waited for, and a caller outside `execute` (run 0) shares one
+    /// list with every other. The wait is bounded, and a process that exits
+    /// before it ends (a second Ctrl-C, a hard exit) leaves a job on the
+    /// tenant: `datadog_jobs::pending_jobs` names it for the exit path to print.
+    ///
+    /// The backtest command keeps the process alive while this runs after a
+    /// first Ctrl-C (the settle bound, with a line saying jobs are being
+    /// cleaned up and that a second Ctrl-C abandons them), never drops the
+    /// run, and on a second Ctrl-C or when the wait ends names every
+    /// `datadog_jobs::pending_jobs()` on standard error before it exits. It
+    /// reads `ExecError::job_may_remain` as the note `job_may_remain` on an
+    /// `unreachable` result, through `reason()`, `cause()` and
+    /// `job_may_remain()`. The SDKs cancel one backtest through
+    /// `BacktestCancel` and await this, so an abort cleans up before the call
+    /// settles. The default has nothing to wait for or report.
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
 }
 
 /// The platform's own alert store, which `--calibrate` counts a deployed rule's
@@ -303,12 +523,14 @@ mod tests {
                 native_chunk: None,
                 concurrency: 5,
                 per_minute: Some(400),
+                request_timeout: Duration::from_mins(11),
             }
         }
 
         fn retention<'a>(
             &'a self,
             _cx: TenantContext<'a>,
+            _sources: &'a [String],
         ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
             Box::pin(async { Ok(Some(Duration::from_hours(720))) })
         }
@@ -427,9 +649,160 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pin per platform: the table grows with each platform's list"
+    )]
     fn the_denylists_are_the_platform_files_own() {
         let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(by_platform.len(), 11);
+        assert_eq!(
+            by_platform["graylog"],
+            [
+                "events/definitions",
+                "/execute",
+                "create_path",
+                "update_path",
+                "delete_path",
+                "events/notifications",
+                "api/streams",
+                "api/views",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
+        assert_eq!(
+            by_platform["google_secops"],
+            [
+                "retrohunts",
+                "legacyCreateRetrohunt",
+                "legacyUpdateAlert",
+                "/cases",
+                "/rules",
+                "legacyCreateOrUpdateRule",
+                "create_request",
+                "update_text_request",
+                "update_scope_request",
+                "deployment_request",
+                "archived_request",
+                "delete_request",
+                ".create(",
+                ".update_text(",
+                ".update_scope(",
+                ".update_deployment(",
+                ".set_archived(",
+                ".delete(",
+                "referenceLists",
+                "dataTables",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
+        assert_eq!(
+            by_platform["sentinel"],
+            [
+                "alertRules",
+                "Microsoft.SecurityInsights",
+                "incidents",
+                "bookmarks",
+                "management.azure.com",
+                "ARM_ENDPOINT",
+                "ARM_SCOPE",
+                "ALERT_RULES_API_VERSION",
+            ]
+        );
+        assert_eq!(
+            by_platform["splunk"],
+            [
+                "saved/searches",
+                "alerts/fired_alerts",
+                "notable_update",
+                "services/receivers",
+                "data/inputs",
+                "configs/conf-",
+                "storage/collections",
+                "/control",
+                "authorization/",
+                "authentication/",
+            ]
+        );
+        assert_eq!(
+            by_platform["carbon_black_cloud"],
+            [
+                "watchlistmgr",
+                "deploy_report",
+                "held_report",
+                "watchlist_evaluation",
+                "/alerts/",
+                "workflow",
+                "dismiss",
+            ]
+        );
+        assert_eq!(
+            by_platform["crowdstrike"],
+            [
+                "correlation-rules",
+                "create_detection_rule",
+                "update_detection_rule",
+                "delete_detection_rule",
+                "get_rules",
+                "/detects/",
+                "/incidents/",
+                "/alerts/",
+                "lookupfiles",
+                "/ngsiem-content/",
+            ]
+        );
+    }
+
+    #[test]
+    fn sentinel_one_names_its_write_endpoints_by_path() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["sentinel_one"],
+            [
+                "cloud-detection",
+                "RULES_PATH",
+                "create_update_rule",
+                "disable_rule",
+                "delete_rule",
+                "api/v2.1/threats",
+                "agents/actions",
+                "api/v2.1/exclusions",
+                "api/v2.1/restrictions",
+                "firewall-control",
+            ]
+        );
+    }
+
+    #[test]
+    fn exabeam_names_its_write_endpoints_and_helpers() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
+        assert_eq!(
+            by_platform["exabeam"],
+            [
+                "correlation-rules",
+                "RULES_PATH",
+                "create_rule",
+                "update_rule",
+                "delete_rule",
+                "deploy_rule",
+                "rule_call",
+                "/threat-center",
+                "/cases",
+                "/outcomes",
+                "Method::PUT",
+                "Method::DELETE",
+                "Method::PATCH",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_elastic_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(
             by_platform["elastic"],
             [
@@ -461,23 +834,30 @@ mod tests {
                 "_delete_by_query",
             ]
         );
+    }
+
+    #[test]
+    fn the_datadog_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(
-            by_platform["graylog"],
+            by_platform["datadog"],
             [
-                "events/definitions",
-                "/execute",
-                "create_path",
-                "update_path",
-                "delete_path",
-                "events/notifications",
-                "api/streams",
-                "api/views",
+                "security_monitoring",
+                "deploy_rule",
+                "RuleDeploy",
+                "RULES_PATH",
+                "VALIDATION_PATH",
+                "siem-historical-detections",
                 "Method::PUT",
                 "Method::DELETE",
                 "Method::PATCH",
             ]
         );
-        assert_eq!(by_platform["google_secops"], ["retrohunts"]);
+    }
+
+    #[test]
+    fn the_defender_denylist_is_its_own() {
+        let by_platform: std::collections::BTreeMap<_, _> = DENYLISTS.into_iter().collect();
         assert_eq!(
             by_platform["microsoft_defender"],
             [
@@ -505,40 +885,6 @@ mod tests {
                 "machineactions",
             ]
         );
-        assert_eq!(by_platform["datadog"], ["siem-historical-detections"]);
-        assert_eq!(
-            by_platform["sentinel"],
-            [
-                "alertRules",
-                "Microsoft.SecurityInsights",
-                "incidents",
-                "bookmarks",
-                "management.azure.com",
-                "ARM_ENDPOINT",
-                "ARM_SCOPE",
-                "ALERT_RULES_API_VERSION",
-            ]
-        );
-        assert_eq!(by_platform["splunk"], ["saved/searches"]);
-        assert_eq!(by_platform["carbon_black_cloud"], ["watchlistmgr"]);
-        assert_eq!(
-            by_platform["crowdstrike"],
-            [
-                "correlation-rules",
-                "create_detection_rule",
-                "update_detection_rule",
-                "delete_detection_rule",
-                "get_rules",
-                "/detects/",
-                "/incidents/",
-                "/alerts/",
-                "lookupfiles",
-                "/ngsiem-content/",
-            ]
-        );
-        for id in ["sentinel_one", "exabeam"] {
-            assert!(by_platform[id].is_empty(), "{id}");
-        }
     }
 
     /// The platforms of the table: eleven have a backtest, and the registry

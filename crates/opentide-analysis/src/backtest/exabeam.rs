@@ -29,8 +29,10 @@
 //! report a rule that is correctly quiet as `no_data`. In the language the source is `product` and
 //! `vendor` (the Common Information Model's fields for what produced the event); the other fields
 //! (`activity_type`, `outcome`, `src_ip`, ...) are the rule's. The filter is the `product` terms
-//! (else the `vendor` terms) of the first statement, joined by `AND` with the other of the two when
-//! it has both. Only a term that is a top-level conjunct counts (not one under `OR`, `NOT` or a
+//! (else the `vendor` terms) of the first filter of the first statement, joined by `AND` with the
+//! other of the two when it has both. A filter that follows a `GROUP-BY`, a `LIMIT`, an aggregate or a
+//! `SELECT DISTINCT` is on their output and not on the events, so it is not read; neither is a term
+//! whose field a column is aliased as (`SELECT a AS product WHERE product:x`). Only a term that is a top-level conjunct counts (not one under `OR`, `NOT` or a
 //! group, nor a comparison or range), and a value that is all wildcard is none. `None` when the
 //! statement has no such term or two of the primary field.
 //!
@@ -181,34 +183,41 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
 /// The fields that name what produced an event, in the order the source is taken from them.
 const SOURCE_FIELDS: [&str; 2] = ["product", "vendor"];
 
-/// The `product` and `vendor` terms of the first statement, and a query that counts their events.
+/// The `product` and `vendor` terms of the first filter of the first statement, and a query that
+/// counts their events.
+///
+/// Only the first filter counts, and only while nothing aggregates before it: a filter that follows a
+/// `GROUP-BY`, a `LIMIT`, an aggregate or a `SELECT DISTINCT` is a filter on the output of that part,
+/// not on the events. `None` when a column of the statement is aliased as a source field (`SELECT a AS
+/// product WHERE product:x`): the term then names the alias.
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
     let first = root.first_child()?;
-    let filters: Vec<SyntaxNode> = match first.kind() {
-        K::Filter => vec![first],
-        K::Statement => first
-            .children()
-            .flat_map(|part| match part.kind() {
-                K::Filter => vec![part],
-                K::WhereClause => part.children().filter(|c| c.kind() == K::Filter).collect(),
-                _ => Vec::new(),
-            })
-            .collect(),
+    let filter = match first.kind() {
+        K::Filter => first.clone(),
+        K::Statement => first_filter(&first)?,
         _ => return None,
     };
-    let mut terms: Vec<(&'static str, String, Vec<String>)> = Vec::new();
-    for filter in &filters {
-        let Some(expression) = filter.first_child() else {
-            continue;
-        };
-        let conjuncts: Vec<SyntaxNode> = match expression.kind() {
-            K::FieldTerm => vec![expression],
-            K::AndExpression => expression.children().collect(),
-            _ => Vec::new(),
-        };
-        terms.extend(conjuncts.iter().filter_map(source_term));
+    let aliased = first
+        .descendants()
+        .filter(|node| node.kind() == K::Alias)
+        .any(|alias| {
+            let name = alias.text().to_string();
+            SOURCE_FIELDS
+                .iter()
+                .any(|field| field.eq_ignore_ascii_case(&name))
+        });
+    if aliased {
+        return None;
     }
+    let expression = filter.first_child()?;
+    let conjuncts: Vec<SyntaxNode> = match expression.kind() {
+        K::FieldTerm => vec![expression],
+        K::AndExpression => expression.children().collect(),
+        _ => Vec::new(),
+    };
+    let terms: Vec<(&'static str, String, Vec<String>)> =
+        conjuncts.iter().filter_map(source_term).collect();
     let field = SOURCE_FIELDS
         .iter()
         .find(|field| terms.iter().any(|(name, _, _)| name == *field))?;
@@ -223,6 +232,29 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
         .collect::<Vec<_>>()
         .join(" AND ");
     Some(SourceFilter::new(values.clone(), query))
+}
+
+/// The first filter of `statement` (its implicit filter or the filter of its first `WHERE`), when
+/// no clause that groups, limits or aggregates comes before it.
+fn first_filter(statement: &SyntaxNode) -> Option<SyntaxNode> {
+    for part in statement.children() {
+        match part.kind() {
+            K::Filter => return Some(part),
+            K::WhereClause => return part.children().find(|child| child.kind() == K::Filter),
+            K::GroupByClause | K::LimitClause => return None,
+            K::SelectClause if aggregates(&part) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the `SELECT` clause `node` reads a group of events: `DISTINCT`, or an aggregate column.
+fn aggregates(node: &SyntaxNode) -> bool {
+    is_distinct(node)
+        || node
+            .descendants()
+            .any(|column| part(&column) == Some(Aggregating))
 }
 
 /// `product:"Okta"`, `vendor=(a, b)`: the source term `node` is, with its field, its text and the
@@ -274,6 +306,17 @@ fn source_term(node: &SyntaxNode) -> Option<(&'static str, String, Vec<String>)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_whose_tree_is_only_an_error_holds_no_query() {
+        // `/* c */` parses, to a tree of one `Error` node: it is no filter and no statement.
+        for text in ["/* c */", "/* a */ /* b */"] {
+            assert_eq!(classify(text), Unknown, "{text:?}");
+            assert!(time_relative(text), "{text:?}");
+            assert_eq!(rebase(text, at()), Err(NotRebasable::Malformed), "{text:?}");
+        }
+        assert_eq!(classify("a:b"), RowWise);
+    }
 
     fn at() -> Timestamp {
         "2026-12-04T01:00:00Z".parse().unwrap()
@@ -436,10 +479,19 @@ mod tests {
             found(&["Microsoft"], "vendor=Microsoft")
         );
         assert_eq!(
-            sources(
+            sources("SELECT user WHERE product:\"Okta\" AND outcome:\"failure\" ORDER-BY user"),
+            found(&["Okta"], "product:\"Okta\"")
+        );
+        assert_eq!(
+            sources("product:\"Okta\" AND outcome:\"failure\" GROUP-BY user"),
+            found(&["Okta"], "product:\"Okta\"")
+        );
+        // The same filter after an aggregate is on its output.
+        assert_eq!(
+            source_filter(
                 "SELECT COUNT(*) AS n WHERE product:\"Okta\" AND outcome:\"failure\" GROUP-BY user"
             ),
-            found(&["Okta"], "product:\"Okta\"")
+            None
         );
     }
 
@@ -469,14 +521,66 @@ mod tests {
     }
 
     #[test]
-    fn the_filters_of_the_statement_and_its_where_clauses_are_all_read() {
+    fn only_the_first_filter_of_the_first_statement_counts() {
         assert_eq!(
-            sources("a:1 WHERE product:Okta"),
+            sources("WHERE product:Okta"),
             found(&["Okta"], "product:Okta")
         );
         assert_eq!(
+            sources("FROM events WHERE product:Okta AND a:1"),
+            found(&["Okta"], "product:Okta")
+        );
+        // A later `WHERE` of a statement is not read, and nor is a filter in a later statement.
+        assert_eq!(sources("WHERE a:1 WHERE product:Okta"), None);
+        assert_eq!(sources("FROM events WHERE a:1 WHERE product:Okta"), None);
+        assert_eq!(sources("a:1 | product:Okta"), None);
+        // A filter that does not start with a clause keyword is one filter, with `WHERE` as a word
+        // in it: its terms are all conjuncts.
+        assert_eq!(
             sources("product:Okta WHERE vendor:Okta"),
             found(&["Okta"], "product:Okta AND vendor:Okta")
+        );
+    }
+
+    #[test]
+    fn a_filter_after_a_group_a_limit_or_an_aggregate_is_on_their_output_so_it_is_no_source() {
+        for text in [
+            "GROUP-BY c WHERE product:x",
+            "SELECT a GROUP-BY c WHERE product:x",
+            "SELECT a LIMIT 5 WHERE product:x",
+            "SELECT a ORDER-BY a LIMIT 5 WHERE product:x",
+            "SELECT COUNT(*) AS n WHERE product:x",
+            "SELECT SUM(bytes) WHERE product:x",
+            "SELECT DISTINCT a WHERE product:x",
+            "SELECT MAX(a) AS m GROUP-BY b WHERE product:x",
+        ] {
+            assert_eq!(source_filter(text), None, "`{text}`");
+        }
+        // A clause that does not aggregate before the filter does not stop it.
+        assert_eq!(
+            sources("SELECT a, RGX_EXTRACT(b, \"x\") AS c WHERE product:x"),
+            found(&["x"], "product:x")
+        );
+        assert_eq!(
+            sources("ORDER-BY a WHERE product:x"),
+            found(&["x"], "product:x")
+        );
+    }
+
+    #[test]
+    fn a_column_aliased_as_a_source_field_makes_the_term_name_the_alias() {
+        for text in [
+            "SELECT a AS product WHERE product:x",
+            "SELECT a AS vendor WHERE vendor:x",
+            "SELECT a AS PRODUCT WHERE product:x",
+            "WHERE product:x SELECT a AS product",
+        ] {
+            assert_eq!(source_filter(text), None, "`{text}`");
+        }
+        // An alias of another name is no reason.
+        assert_eq!(
+            sources("SELECT a AS product_x WHERE product:x"),
+            found(&["x"], "product:x")
         );
     }
 

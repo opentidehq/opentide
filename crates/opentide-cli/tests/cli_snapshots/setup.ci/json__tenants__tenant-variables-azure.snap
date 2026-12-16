@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: setup.ci/json/tenants/tenant-variables-azure
 ---
-args: opentide --json setup ci azure --default-branch main --yes
+args: opentide --json setup ci azure --default-branch main --no-backtest --yes
 exit: 0
 
 ━━━ stdout · json, 1 lines

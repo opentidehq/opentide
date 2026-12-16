@@ -22,6 +22,7 @@ mod carbon_black;
 mod crowdstrike;
 mod datadog;
 mod elastic;
+pub use elastic::DATA_VIEW_SCOPE_PREFIX;
 mod exabeam;
 mod google_secops;
 mod graylog;
@@ -58,6 +59,27 @@ pub struct Extracted {
     /// by the planner (#3644). Splunk's `trigger.custom_condition` is the one
     /// user today; `None` for a rule that has none.
     pub append_search: Option<String>,
+    /// Where the block says the rule reads, exactly as deploy sends it, and
+    /// empty when the block names none (the tenant's default applies, as in
+    /// deploy): Elastic's `index` patterns, Graylog's `streams` aliases. The
+    /// planner copies it to each request's `scope`. Every other platform names
+    /// its sources in the query text, so its `scope` is empty and its
+    /// backtester ignores a request's. Fill it only for a platform whose
+    /// backtester counts a scope (`Backtester::counts_scope_source`, now Elastic
+    /// and Graylog): the planner prefers a block's scope to the query's source
+    /// for the data-presence count, and a backtester that reads none is not sent
+    /// that count, so its presence would read unknown.
+    pub scope: Vec<String>,
+    /// Whether the rule reads the tenant's default sources: it names no
+    /// `scope` and its platform falls back on the tenant's setting (a Graylog
+    /// rule with no `streams` reads the tenant's default streams; an Elastic
+    /// KQL, EQL or Lucene rule with no `index` reads the tenant's `index`
+    /// list; an ES|QL rule names its sources in its `FROM`). Distinct from "no
+    /// scope known": the data-presence count over that default is a real
+    /// count, where a rule that does not read one has none. Set it only for a
+    /// platform whose backtester counts the default
+    /// (`Backtester::counts_scope_source`).
+    pub reads_tenant_default: bool,
 }
 
 /// Why a block has no schedule and alert model to extract.

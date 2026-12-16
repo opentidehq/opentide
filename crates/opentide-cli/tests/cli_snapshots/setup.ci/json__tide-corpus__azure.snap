@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: setup.ci/json/tide-corpus/azure
 ---
-args: opentide --json setup ci azure --default-branch development --yes
+args: opentide --json setup ci azure --default-branch development --no-backtest --yes
 exit: 0
 
 ━━━ stdout · json, 1 lines

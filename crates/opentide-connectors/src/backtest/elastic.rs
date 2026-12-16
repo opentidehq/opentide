@@ -11,7 +11,8 @@
 //! One call is `POST /api/detection_engine/rules/preview` with the compiled
 //! rule, `timeframeEnd` and `invocationCount`, then the alerts of that preview
 //! read from `.preview.alerts-security.alerts-<space>` by
-//! `kibana.alert.rule.uuid = previewId`. An alert counts at its `@timestamp`.
+//! `kibana.alert.rule.uuid = previewId`. An alert counts in the UTC day of its
+//! `@timestamp`.
 //!
 //! - **The grid.** The window holds a run at every `interval` from its start
 //!   (`n = ceil(length / interval)` runs). Kibana's preview runs at
@@ -39,22 +40,26 @@
 //!   spec A.13): the preview would not say whether the job is running.
 //! - **Lower bounds.** `isAborted` is `aborted` and stops the calls, keeping
 //!   what was counted. A run at the rule's `max_signals`, Kibana's own
-//!   "maximum alert limit" warning, or more than [`MAX_PREVIEW_ALERTS`] preview
-//!   documents is `truncated`: the count is a lower bound, never complete. Any
+//!   "maximum alert limit" warning is `truncated`: the count is a lower bound,
+//!   never complete. A noisy preview is not: a count has no document cap
+//!   (a `terms` aggregation of one bucket gives the busiest run's alerts for
+//!   the per-run cap). Any
 //!   other warning in a preview's log (an index pattern that matches nothing,
 //!   a shard failure) is [`ConnectorError::Inconclusive`] in fixed words, so a
 //!   count of 0 over a source that does not exist is not a complete 0.
 //!   `NativeAlerts` has no `partial` flag; see the PR for #3650.
-//! - **Deduplication.** An alert read twice (one `_id`) is one; an alert with
-//!   no `_id` is itself. Kibana writes an ES|QL alert's `_id` from the source
-//!   document's, so an ES|QL query that does not keep `_id` raises an alert per
-//!   run for the same document, and the preview reproduces it.
+//! - **Deduplication.** One preview index holds one document per `_id`, so a
+//!   count needs no deduplication. Kibana writes an ES|QL alert's `_id` from
+//!   the source document's, so an ES|QL query that does not keep `_id` raises
+//!   an alert per run for the same document, and the preview reproduces it.
 //!
 //! The preview is the one `POST` that writes, into the preview index; the
 //! credential needs the `.preview.alerts-security.alerts-<space>` index
 //! privilege, which a read-only credential lacks: its `403`, or the log error
-//! Kibana returns for the privilege, is [`ConnectorError::Authentication`], so
-//! the executor falls back to the replay below with fidelity `replayed`.
+//! Kibana returns for the privilege, is [`ConnectorError::Forbidden`], so the
+//! executor falls back to the replay below with fidelity `replayed` (or, for a
+//! rule that has none, [`ConnectorError::Unsupported`] is the result's reason).
+//! A `401` is [`ConnectorError::Authentication`]: nothing falls back from it.
 //! Kibana's log has no error code, so the log error is told by its text: it
 //! must say `security_exception` or `unauthorized` and name the preview index.
 //!
@@ -62,8 +67,12 @@
 //!
 //! [`Backtester::rows`], [`Backtester::bins`] and [`Backtester::source_events`]
 //! read Elasticsearch (`_search`, `_eql/search`, `_query`, `_count`) over the
-//! tenant's `index` list: Lucene and ES|QL (and EQL events for rows). Kibana
-//! KQL runs only inside Kibana, so it is not replayed. A search that answers
+//! rule's `index` patterns (`scope`), else the tenant's `index` list: Lucene
+//! and ES|QL (and EQL events for rows). A rule on a data view is resolved
+//! before any search ([`Backtester::scope`]): over the view's `title` when it
+//! defines no runtime fields, else `unsupported` (see `resolve_scope`); the
+//! native preview runs it as deployed. Kibana KQL runs only inside Kibana, so
+//! it is not replayed. A search that answers
 //! `is_partial`, `is_running`, `timed_out` or with a failed shard is `partial`.
 //! The transport does not retry these reads: the executor's pacer owns the
 //! retries of a 429 or a 5xx, so `Limits` bounds the real load.
@@ -79,22 +88,23 @@
 //! A failure's text is the error class and the HTTP status, fixed: the
 //! tenant's own words never reach a result (drift's rule).
 
-use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use opentide_compile::Json;
-use opentide_compile::backtest::{Alert, Clock, Observation};
+use opentide_compile::backtest::{Clock, Observation};
 use opentide_core::LanguageId;
 use serde_json::{Value, json};
 
 use super::{
-    Backtester, Bin, Bins, BinsRequest, Invocation, Limits, NativeAlerts, NativeRequest, Rows,
-    RowsRequest, SourceEvents, SourceRequest,
+    AlertStore, Backtester, Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts,
+    NativeRequest, Rows, RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
 };
+use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
+
 use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
-use crate::elastic::{Client, Elastic, MAX_PREVIEW_ALERTS, PLATFORM, client, utc_ms};
+use crate::elastic::{Client, Elastic, PLATFORM, client, utc_ms};
 use crate::error::{ConnectorError, is_inconclusive};
 use crate::segment::seg;
 
@@ -150,16 +160,6 @@ pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(60);
 /// answers `isAborted` after, and a margin for the answer to arrive.
 pub const PREVIEW_WAIT: Duration = Duration::from_secs(75);
 
-/// The client settings a backtest tenant is connected with: a read timeout of
-/// [`PREVIEW_WAIT`]. The transport applies the tenant's read timeout to every
-/// call (a request's own timeout cannot lengthen it), so a tenant connected
-/// with Elastic's usual 30 seconds would give up on a preview Kibana is still
-/// running. The caller of `backtest_connection` passes these.
-#[must_use]
-pub fn http_settings() -> crate::HttpSettings {
-    crate::elastic::http_settings(PREVIEW_WAIT)
-}
-
 /// The most rows one replay query holds: Elasticsearch's `max_result_window`,
 /// the largest `size` one search takes.
 pub const MAX_ROWS: u64 = 10_000;
@@ -184,6 +184,10 @@ const MAX_BUCKETS: u64 = 10_000;
 
 /// Elastic's backtester is [`Elastic`]'s.
 impl Backtester for Elastic {
+    fn counts_scope_source(&self) -> bool {
+        true
+    }
+
     fn limits(&self) -> Limits {
         Limits {
             max_span: Duration::from_hours(24),
@@ -192,16 +196,25 @@ impl Backtester for Elastic {
             // Below the cluster's search thread pool, which production shares.
             concurrency: 2,
             per_minute: None,
+            request_timeout: PREVIEW_WAIT,
         }
     }
 
     /// Elasticsearch keeps data per index lifecycle policy, which this
-    /// credential is not asked to read: not known.
+    /// credential is not asked to read. What the rule's sources hold is: the
+    /// oldest `@timestamp` of each index pattern, which is where the data
+    /// starts, and so where the effective window does.
     fn retention<'a>(
         &'a self,
-        _cx: TenantContext<'a>,
+        cx: TenantContext<'a>,
+        sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(async { Ok(None) })
+        Box::pin(data_age(cx, sources))
+    }
+
+    /// The patterns are the rule's own, asked once for each set of them.
+    fn retention_reads_sources(&self) -> bool {
+        true
     }
 
     fn rows<'a>(
@@ -235,6 +248,307 @@ impl Backtester for Elastic {
     ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
         Box::pin(native(cx, request))
     }
+
+    fn scope<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        scope: &'a [String],
+    ) -> BoxFuture<'a, Result<Result<Vec<String>, UnsupportedScope>, ConnectorError>> {
+        Box::pin(resolve_scope(cx, scope))
+    }
+}
+
+/// Elastic's alert store is the detection alerts index of the tenant's space.
+impl AlertStore for Elastic {
+    fn count<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        rule_id: &'a str,
+        window: &'a TimeWindow,
+    ) -> BoxFuture<'a, Result<u64, ConnectorError>> {
+        Box::pin(real_alerts(cx, rule_id, window))
+    }
+}
+
+/// The alerts Kibana raised for the rule `rule_id` (the UUID a deploy gives it
+/// as its `rule_id`) over `window`, counted in `.alerts-security.alerts-<space>`
+/// by their `@timestamp`, as the preview's are, without the building-block alerts the
+/// preview's count leaves out. Closed and acknowledged alerts count: they were raised. Read with the tenant's `[tenants.backtest]`
+/// credential, one `_count`, sent once.
+///
+/// A `401` is the credential (`Authentication`); a `403`, which a credential
+/// without the `read` privilege on the alerts index gets, and an index that does
+/// not exist (a space that never raised an alert, or a Kibana that never
+/// created it) are the tenant having no alert store this credential can read
+/// ([`ConnectorError::Forbidden`], [`ConnectorError::Unsupported`]): the
+/// calibration says `no_alert_store`, never a count of 0.
+async fn real_alerts(
+    cx: TenantContext<'_>,
+    rule_id: &str,
+    window: &TimeWindow,
+) -> Result<u64, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let client = client(cx)?;
+    let index = format!(".alerts-security.alerts-{}", client.space);
+    let url = client.es(&format!("/{}/_count", seg(&cx.tenant.label, &index)?));
+    // The backtest counts no building-block alert (`alerts_search`'s `counted`):
+    // the store does not either, so both sides measure the same thing.
+    let body = json(json!({"query": {"bool": {
+        "filter": [
+            {"term": {"kibana.alert.rule.rule_id": rule_id}},
+            span_filter(window),
+        ],
+        "must_not": [{"exists": {"field": "kibana.alert.building_block_type"}}],
+    }}}));
+    let answer = client
+        .call_for(
+            cx,
+            crate::transport::Method::POST,
+            &url,
+            Some(&body),
+            false,
+            None,
+            false,
+        )
+        .await?;
+    if answer.status == 404 && is_missing_index(&answer) {
+        return Err(unsupported(
+            tenant,
+            "the tenant has no alerts index for the space, so no alert store to count in",
+        ));
+    }
+    let value = read(&answer, tenant, "alert count")?;
+    // A count that lost a shard counted part of the alerts: not a count at all.
+    if request_partial(&value) {
+        return Err(ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            answer.status,
+            format!(
+                "Elastic's count of the alerts on {tenant} lost a shard, so its count is not known"
+            ),
+            None,
+        ));
+    }
+    value
+        .get("count")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| unreadable(tenant, "alert count"))
+}
+
+/// The index patterns a replay reads for `scope`: the patterns the block names
+/// as they are, and for a rule on a data view (the marker,
+/// [`DATA_VIEW_SCOPE_PREFIX`]) the view's `title`, which is its index pattern,
+/// read with the same `GET` `validate --live` sends. **Unverified for exotic
+/// views**: that the title is the whole of what a view reads (a view of an
+/// alias, a cross-cluster pattern, one whose indices Kibana filters).
+///
+/// A view with runtime fields cannot be replayed by a plain search, and a view
+/// that is refused (`403` or `404`, which a read-only credential may get) or is
+/// not a view is not known: both are [`UnsupportedScope`], so that a read-only
+/// credential does not fail the gate. A `401`, a credential that is not set, a
+/// tenant that cannot be reached and a cancelled run are the tenant's, and a
+/// rate limit, a gateway answer, a server error and no answer in time did not
+/// answer: they are errors the executor maps as it maps a search's (the quota,
+/// a timeout). The read is sent once: the transport does not resend it.
+async fn resolve_scope(
+    cx: TenantContext<'_>,
+    scope: &[String],
+) -> Result<Result<Vec<String>, UnsupportedScope>, ConnectorError> {
+    let Some(view) = scope
+        .iter()
+        .find_map(|entry| entry.strip_prefix(DATA_VIEW_SCOPE_PREFIX))
+    else {
+        return Ok(Ok(scope.to_vec()));
+    };
+    let client = client(cx)?;
+    // Sent once (`data_view_once`): a resend would not pass the executor's
+    // pacer. Any failure to get an answer is the tenant's or the read's as for
+    // a search (a cancelled run, a credential, a timeout), which the executor
+    // maps.
+    let answer = client.data_view_once(cx, view).await?;
+    match answer.status {
+        200 => {}
+        // A key that is wrong or revoked is a credential, as for every other
+        // read: not an unsupported rule.
+        401 => {
+            return Err(ConnectorError::authentication(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                format!(
+                    "Elastic refused the credential for the data view read on {} (HTTP 401)",
+                    cx.tenant.label.tenant
+                ),
+            ));
+        }
+        // A read-only credential Kibana does not let see the view (403), or a
+        // view that is not there (404), is a rule this replay cannot read the
+        // indices of.
+        403 | 404 => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
+        // A rate limit, a gateway, a server error: the read did not answer,
+        // which is not a verdict on the rule. The executor maps the class as it
+        // does for a search (a 429 is the quota, a gateway answer a timeout).
+        status if is_inconclusive(status) => {
+            return Err(ConnectorError::inconclusive(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                status,
+                format!(
+                    "Elastic answered the data view read on {} with HTTP {status}",
+                    cx.tenant.label.tenant
+                ),
+                None,
+            ));
+        }
+        _ => return Ok(Err(UnsupportedScope::DataViewUnreadable)),
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(&answer.body) else {
+        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    };
+    // Kibana answers `{"data_view": {...}}`; accept the view itself too.
+    let data = body
+        .get("data_view")
+        .filter(|data| data.is_object())
+        .unwrap_or(&body);
+    let runtime_fields = data
+        .get("runtimeFieldMap")
+        .and_then(Value::as_object)
+        .is_some_and(|fields| !fields.is_empty());
+    if runtime_fields {
+        return Ok(Err(UnsupportedScope::DataViewRuntimeFields));
+    }
+    let patterns: Vec<String> = data
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if patterns.is_empty() {
+        return Ok(Err(UnsupportedScope::DataViewUnreadable));
+    }
+    Ok(Ok(patterns))
+}
+
+// ---- where the data starts ----
+
+/// The hour the age of the data is rounded up to, so that two runs of one day
+/// agree on where the data starts.
+const AGE_STEP_SECS: u64 = 3600;
+
+/// How far back the search for where the data starts looks, as Graylog's does
+/// (`OLDEST_HORIZON`): the longest window is 90 days, so data older than this
+/// adds nothing, and the search stays cheap on an index that holds years.
+const START_HORIZON: Duration = Duration::from_hours(91 * 24);
+
+/// A hit's `@timestamp`: the `fields` the search asked for (the date as
+/// Elasticsearch formats it), else the `_source`, as text or as epoch
+/// milliseconds.
+fn hit_time(hit: &Value) -> Option<Timestamp> {
+    let value = hit
+        .pointer("/fields/@timestamp/0")
+        .or_else(|| {
+            hit.get("fields")
+                .and_then(|fields| fields.get("@timestamp"))
+        })
+        .filter(|value| !value.is_array())
+        .or_else(|| {
+            hit.get("_source")
+                .and_then(|source| field(source, "@timestamp"))
+        })?;
+    match value {
+        Value::String(text) => text.parse().ok(),
+        Value::Number(millis) => Timestamp::from_millisecond(millis.as_i64()?).ok(),
+        _ => None,
+    }
+}
+
+/// How far back the data of `sources` starts: the oldest `@timestamp` of each
+/// index pattern within [`START_HORIZON`] (a size-1 search sorted ascending),
+/// the youngest of those starts winning, rounded up to the hour. A rule that
+/// names no source reads the tenant's `index` list; a data view is its index
+/// pattern. `None`, the retention unknown (`retention_unknown`, and the rule
+/// is measured all the same), when no pattern holds an event, none can be
+/// named, a start is in the future, or a search is refused, cut, partial or
+/// unreadable.
+///
+/// # Errors
+///
+/// What stops the whole run: no answer at all (the tenant is unreachable), or a
+/// cancel.
+async fn data_age(
+    cx: TenantContext<'_>,
+    sources: &[String],
+) -> Result<Option<Duration>, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let named: Vec<String> = if sources.is_empty() {
+        cx.tenant.list("index").to_vec()
+    } else {
+        sources.to_vec()
+    };
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let Ok(patterns) = resolve_scope(cx, &named).await? else {
+        return Ok(None);
+    };
+    let client = client(cx)?;
+    let now = Timestamp::now();
+    let horizon = now.checked_sub(START_HORIZON).unwrap_or(now);
+    let mut starts = Vec::new();
+    for pattern in &patterns {
+        // A pattern that matches nothing is not an error here: it holds no data.
+        let answer = search(
+            &client,
+            cx,
+            pattern,
+            "_search?ignore_unavailable=true&allow_no_indices=true",
+            json!({
+                "size": 1,
+                "track_total_hits": false,
+                "_source": ["@timestamp"],
+                "fields": [{"field": "@timestamp", "format": "strict_date_optional_time"}],
+                "sort": [{"@timestamp": {"order": "asc", "unmapped_type": "date"}}],
+                "query": {"range": {"@timestamp": {
+                    "gte": utc_z(horizon),
+                    "lte": utc_z(now),
+                    "format": "strict_date_optional_time",
+                }}},
+            }),
+        )
+        .await?;
+        // A credential the tenant does not accept is the tenant's, not this
+        // search's: it halts the tenant at once, as every other request does.
+        // A refused (403), partial or unreadable answer says nothing of where
+        // the data starts: the retention is unknown, never a guess from the others.
+        let value = match read(&answer, tenant, "data start") {
+            Ok(value) => value,
+            Err(error @ ConnectorError::Authentication { .. }) => return Err(error),
+            Err(_) => return Ok(None),
+        };
+        if request_partial(&value) {
+            return Ok(None);
+        }
+        let Some(hits) = value.pointer("/hits/hits").and_then(Value::as_array) else {
+            return Ok(None);
+        };
+        if let Some(hit) = hits.first() {
+            let Some(start) = hit_time(hit).filter(|start| *start <= now) else {
+                return Ok(None);
+            };
+            starts.push(start);
+        }
+    }
+    // The data of the rule starts where the youngest pattern's does.
+    let Some(start) = starts.into_iter().max() else {
+        return Ok(None);
+    };
+    let age = u64::try_from(now.duration_since(start).as_secs()).unwrap_or(0);
+    Ok(Some(Duration::from_secs(
+        age.div_ceil(AGE_STEP_SECS).saturating_mul(AGE_STEP_SECS),
+    )))
 }
 
 // ---- chunks ----
@@ -304,7 +618,15 @@ fn max_signals(compiled: &Json) -> u64 {
 /// never the tenant's text.
 fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
     match status {
-        401 | 403 => ConnectorError::authentication(
+        // A credential the tenant does not accept: nothing falls back from it.
+        401 => ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            format!("Elastic refused the credential for the {what} on {tenant} (HTTP {status})"),
+        ),
+        // A credential it knows but that may not do this: a plan that needs less
+        // can still measure the rule (spec 1.9).
+        403 => ConnectorError::forbidden(
             PLATFORM,
             tenant,
             format!("Elastic refused the credential for the {what} on {tenant} (HTTP {status})"),
@@ -327,12 +649,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
 
 /// A refusal of the backtester's own, in fixed words.
 fn unsupported(tenant: &str, message: &str) -> ConnectorError {
-    ConnectorError::refused(
-        PLATFORM,
-        tenant,
-        format!("{message} (elastic '{tenant}')"),
-        None,
-    )
+    ConnectorError::unsupported(PLATFORM, tenant, format!("{message} (elastic '{tenant}')"))
 }
 
 /// An answer that is not the shape its API has.
@@ -463,7 +780,7 @@ async fn native(
         if done > 0 {
             out.state_resets.push(from);
         }
-        out.alerts.extend(read.alerts);
+        out.counted.extend(read.days);
         out.truncated |= read.truncated || found.max_alerts;
         if preview.get("isAborted").and_then(Value::as_bool) == Some(true) {
             out.aborted = true;
@@ -511,7 +828,7 @@ impl Logs {
     /// that makes the count a lower bound this type cannot say.
     fn error(&self, tenant: &str) -> Option<ConnectorError> {
         if self.privilege {
-            return Some(ConnectorError::authentication(
+            return Some(ConnectorError::forbidden(
                 PLATFORM,
                 tenant,
                 format!(
@@ -591,14 +908,28 @@ fn scan_logs(preview: &Value) -> Logs {
     found
 }
 
-/// The alerts of a preview, as read.
+/// The alerts of a preview, as counted.
 struct Read {
-    alerts: Vec<Alert>,
+    /// Per UTC day, the alerts that are not building blocks.
+    days: Vec<DayCount>,
+    /// Some run reached the rule's per-run cap.
     truncated: bool,
 }
 
-/// The alerts of preview `id` raised in `span` (`[start, end)`), from the
-/// preview index.
+/// The execution a run's alert belongs to, for an alert that names none: they
+/// share one, so a false `truncated` at the cap and never a missed one.
+const NO_EXECUTION: &str = "(none)";
+
+/// The alerts of preview `id` raised in `span` (`[start, end)`), counted per
+/// UTC day by Elasticsearch, from the preview index.
+///
+/// One search, no documents (`size: 0`): a `date_histogram` on `@timestamp`
+/// (`calendar_interval: day`, `time_zone: UTC`) whose `counted` filter leaves
+/// building-block alerts out, and a `terms` aggregation of one bucket on the
+/// execution id, whose count is the busiest run's: building blocks count
+/// toward a run's cap (as Kibana's `max_signals` counts them), so it is not
+/// filtered. A count has no document cap, so a noisy preview is counted
+/// complete; only a run at the cap is a lower bound.
 async fn read_alerts(
     client: &Client,
     cx: TenantContext<'_>,
@@ -609,23 +940,7 @@ async fn read_alerts(
     let tenant = cx.tenant.label.tenant.as_str();
     let index = format!(".preview.alerts-security.alerts-{}", client.space);
     let url = client.es(&format!("/{}/_search", seg(&cx.tenant.label, &index)?));
-    let wanted = MAX_PREVIEW_ALERTS + 1;
-    let body = json(json!({
-        "size": wanted,
-        "track_total_hits": false,
-        "_source": [
-            "@timestamp",
-            "kibana.alert.rule.execution.uuid",
-            "kibana.alert.building_block_type",
-        ],
-        // Building-block alerts are read: they count toward the rule's per-run
-        // cap, and are left out of the count in `count`.
-        "query": {"bool": {"filter": [
-            {"term": {"kibana.alert.rule.uuid": id}},
-            span_filter(span),
-        ]}},
-        "sort": [{"@timestamp": "asc"}, {"kibana.alert.uuid": "asc"}],
-    }));
+    let body = json(alerts_search(id, span));
     let answer = client
         .call_for(
             cx,
@@ -641,16 +956,59 @@ async fn read_alerts(
     // has no index: no alerts.
     if answer.status == 404 && is_missing_index(&answer) {
         return Ok(Read {
-            alerts: Vec::new(),
+            days: Vec::new(),
             truncated: false,
         });
     }
     let value = read(&answer, tenant, "preview alerts")?;
-    let hits = value
-        .pointer("/hits/hits")
-        .and_then(Value::as_array)
-        .ok_or_else(|| unreadable(tenant, "preview alerts"))?;
-    count(hits, wanted, per_run_cap, span, tenant)
+    // A search that timed out or lost a shard or a remote cluster counted part
+    // of the alerts: not a count at all, and `NativeAlerts` has no `partial`.
+    if request_partial(&value) {
+        return Err(ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            answer.status,
+            format!(
+                "Elastic's search of the preview alerts on {tenant} timed out or lost a shard, \
+                 so its count is not known"
+            ),
+            None,
+        ));
+    }
+    count(&value, per_run_cap, tenant)
+}
+
+/// The body of the preview alerts' search: see [`read_alerts`].
+fn alerts_search(id: &str, span: &TimeWindow) -> Value {
+    json!({
+        "size": 0,
+        "track_total_hits": false,
+        "query": {"bool": {"filter": [
+            {"term": {"kibana.alert.rule.uuid": id}},
+            span_filter(span),
+        ]}},
+        "aggs": {
+            "days": {
+                "date_histogram": {
+                    "field": "@timestamp",
+                    "calendar_interval": "day",
+                    "time_zone": "UTC",
+                },
+                "aggs": {"counted": {"filter": {"bool": {"must_not": [
+                    {"exists": {"field": "kibana.alert.building_block_type"}},
+                ]}}}},
+            },
+            "busiest_run": {"terms": {
+                "field": "kibana.alert.rule.execution.uuid",
+                "size": 1,
+                // every shard reports its 1,000 busiest runs, not only its
+                // first: the busiest run's count is exact on one shard, and on
+                // several while a call has fewer alert-raising runs than that
+                "shard_size": 1000,
+                "missing": NO_EXECUTION,
+            }},
+        },
+    })
 }
 
 /// Whether a `404` is the missing preview index (a `index_not_found_exception`).
@@ -665,59 +1023,71 @@ fn is_missing_index(answer: &Answer) -> bool {
         .unwrap_or(false)
 }
 
-/// The alerts of `hits`: one per `_id` (an alert with none is its own), a
-/// building block counted toward its run's cap and not as an alert, within
-/// `span` (`[start, end)`), at most
-/// `wanted - 1` hits; truncated when there were more, or when a run reached
-/// the cap. An alert with no `kibana.alert.rule.execution.uuid` falls in one
-/// run with every other such alert: a false `truncated` at the cap, never a
-/// missed one.
-fn count(
-    hits: &[Value],
-    wanted: usize,
-    per_run_cap: u64,
-    span: &TimeWindow,
-    tenant: &str,
-) -> Result<Read, ConnectorError> {
-    let cap = wanted - 1;
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut alerts = Vec::new();
-    let mut per_run: Vec<(String, u64)> = Vec::new();
-    for hit in hits.iter().take(cap) {
-        if let Some(id) = hit.get("_id").and_then(Value::as_str)
-            && !seen.insert(id)
-        {
-            continue;
-        }
-        let source = hit.get("_source").unwrap_or(&Value::Null);
-        let Some(at) = parse_time(field(source, "@timestamp")) else {
-            return Err(unreadable(tenant, "preview alerts"));
-        };
-        // The query asks for `[start, end)` already; an alert outside it is
-        // another call's, never this one's.
-        if at < span.start || at >= span.end {
-            continue;
-        }
-        let execution = text(field(source, "kibana.alert.rule.execution.uuid"));
-        match per_run.iter_mut().find(|(run, _)| *run == execution) {
-            Some((_, alerts)) => *alerts += 1,
-            None => per_run.push((execution, 1)),
-        }
-        if text(field(source, "kibana.alert.building_block_type")).is_empty() {
-            alerts.push(Alert::new(at));
-        }
+/// The days and the busiest run of `answer`: a bucket with no readable day or
+/// count is an error, never a dropped day; a day with none is `0`.
+fn count(answer: &Value, per_run_cap: u64, tenant: &str) -> Result<Read, ConnectorError> {
+    let unreadable = || unreadable(tenant, "preview alerts");
+    let buckets = |name: &str| {
+        answer
+            .pointer(&format!("/aggregations/{name}/buckets"))
+            .and_then(Value::as_array)
+            .ok_or_else(unreadable)
+    };
+    let mut days = Vec::new();
+    for bucket in buckets("days")? {
+        let day = bucket
+            .get("key")
+            .and_then(Value::as_i64)
+            .and_then(|millis| Timestamp::from_millisecond(millis).ok())
+            .ok_or_else(unreadable)?;
+        let alerts = bucket
+            .pointer("/counted/doc_count")
+            .and_then(Value::as_u64)
+            .ok_or_else(unreadable)?;
+        days.push(DayCount { day, alerts });
     }
-    let at_run_cap = per_run.iter().any(|(_, alerts)| *alerts >= per_run_cap);
+    // `size: 1`, most documents first: the one bucket is the busiest run's.
+    let busiest = buckets("busiest_run")?
+        .first()
+        .map_or(Some(0), |bucket| {
+            bucket.get("doc_count").and_then(Value::as_u64)
+        })
+        .ok_or_else(unreadable)?;
     Ok(Read {
-        alerts,
-        truncated: hits.len() > cap || at_run_cap,
+        days,
+        // A run at the cap is complete unless Kibana says it stopped there (its
+        // "maximum alert limit" warning, which `native` reads): exactly the cap's
+        // worth of matches raise exactly that many alerts and warn of nothing.
+        truncated: busiest > per_run_cap,
     })
 }
 
 // ---- the replay: what it reads ----
 
-/// The tenant's index list, as one comma-separated target.
-fn indices(cx: TenantContext<'_>, tenant: &str) -> Result<String, ConnectorError> {
+/// What a replay reads, as one comma-separated target: the index patterns the
+/// rule's block names (`scope`, as deploy sends them), else the tenant's
+/// `index` list, as deploy falls back.
+fn indices(
+    cx: TenantContext<'_>,
+    tenant: &str,
+    scope: &[String],
+) -> Result<String, ConnectorError> {
+    if scope
+        .iter()
+        .any(|entry| entry.starts_with(DATA_VIEW_SCOPE_PREFIX))
+    {
+        // A guard, not the path: the executor resolves the marker first
+        // (`resolve_scope`), so a request that still carries it was sent
+        // without that step, and fails closed.
+        return Err(unsupported(
+            tenant,
+            "the rule reads a data view, whose indices are Kibana's and cannot be read, so it \
+             cannot be replayed",
+        ));
+    }
+    if !scope.is_empty() {
+        return Ok(scope.join(","));
+    }
     let list = cx.tenant.list("index");
     if list.is_empty() {
         return Err(unsupported(
@@ -822,15 +1192,18 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
             tenant,
         );
     }
-    let indices = indices(cx, tenant)?;
+    let indices = indices(cx, tenant, &request.scope)?;
     let mut source = vec!["@timestamp".to_owned()];
     source.extend(request.columns.iter().cloned());
     if request.language == LanguageId::Eql {
+        // `size` may not pass Elasticsearch's `max_result_window` (`limit`
+        // itself), and the field list is `fields`: a live cluster answered
+        // `400` (`unknown field [fetch_fields]`) to every EQL replay.
         let body = json!({
             "query": request.text,
             "filter": span_filter(&request.span),
-            "size": limit + 1,
-            "fetch_fields": source,
+            "size": limit,
+            "fields": source,
         });
         let answer = search(&client, cx, &indices, "_eql/search", body).await?;
         let value = read(&answer, tenant, "EQL replay")?;
@@ -844,11 +1217,18 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
             .pointer("/hits/events")
             .and_then(Value::as_array)
             .ok_or_else(|| unreadable(tenant, "EQL replay"))?;
-        return observations(hits, request, limit, tenant, request_partial(&value));
+        // An EQL total is the events it returned, so a full answer is the
+        // only sign of a cut one: a count at the cap is a lower bound.
+        let mut rows = observations(hits, request, limit, tenant, request_partial(&value))?;
+        rows.truncated |= hits.len() >= limit;
+        return Ok(rows);
     }
+    // `size` may not pass Elasticsearch's `max_result_window` (10,000, `limit`
+    // itself): one more row to tell a full answer from a cut one is a `400`
+    // for every replay. The total, counted up to `limit + 1`, tells it.
     let body = json!({
-        "size": limit + 1,
-        "track_total_hits": false,
+        "size": limit,
+        "track_total_hits": limit + 1,
         "_source": source,
         "query": {"bool": {"filter": [
             span_filter(&request.span),
@@ -862,7 +1242,10 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
         .pointer("/hits/hits")
         .and_then(Value::as_array)
         .ok_or_else(|| unreadable(tenant, "Lucene replay"))?;
-    observations(hits, request, limit, tenant, request_partial(&value))
+    let mut rows = observations(hits, request, limit, tenant, request_partial(&value))?;
+    let total = value.pointer("/hits/total/value").and_then(Value::as_u64);
+    rows.truncated |= total.is_some_and(|total| total > u64::try_from(limit).unwrap_or(u64::MAX));
+    Ok(rows)
 }
 
 /// Whether a search answered with part of its shards or timed out.
@@ -874,6 +1257,14 @@ fn request_partial(value: &Value) -> bool {
             .pointer("/_shards/failed")
             .and_then(Value::as_u64)
             .is_some_and(|failed| failed > 0)
+        // A remote cluster that was skipped (`skip_unavailable`) or failed took
+        // its documents out of the answer, with no failed shard to say so.
+        || ["skipped", "failed"].iter().any(|key| {
+            value
+                .pointer(&format!("/_clusters/{key}"))
+                .and_then(Value::as_u64)
+                .is_some_and(|count| count > 0)
+        })
 }
 
 /// The rows of `hits`, at most `limit`.
@@ -994,7 +1385,7 @@ async fn bins(cx: TenantContext<'_>, request: &BinsRequest) -> Result<Bins, Conn
         let answer = esql(&client, cx, &query, &request.span).await?;
         return esql_bins(&read(&answer, tenant, "ES|QL count")?, request, tenant);
     }
-    let indices = indices(cx, tenant)?;
+    let indices = indices(cx, tenant, &request.scope)?;
     let histogram = json!({"date_histogram": {
         "field": "@timestamp",
         "fixed_interval": format!("{width}s"),
@@ -1128,13 +1519,62 @@ fn esql_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bins,
 
 // ---- source events ----
 
+/// The events of `target` over the request's span, narrowed by the request's
+/// count query when `with_query` (a Lucene query's source filter).
+async fn count_indices(
+    client: &Client,
+    cx: TenantContext<'_>,
+    tenant: &str,
+    target: &str,
+    request: &SourceRequest,
+    with_query: bool,
+) -> Result<SourceEvents, ConnectorError> {
+    let mut filter = vec![span_filter(&request.span)];
+    if with_query && !request.filter.count_query.trim().is_empty() {
+        filter.push(
+            json!({"query_string": {"query": request.filter.count_query, "analyze_wildcard": true}}),
+        );
+    }
+    let answer = search(
+        client,
+        cx,
+        target,
+        "_count",
+        json!({"query": {"bool": {"filter": filter}}}),
+    )
+    .await?;
+    let value = read(&answer, tenant, "source count")?;
+    let events = value
+        .get("count")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| unreadable(tenant, "source count"))?;
+    Ok(SourceEvents {
+        events,
+        partial: request_partial(&value),
+    })
+}
+
 async fn source_events(
     cx: TenantContext<'_>,
     request: &SourceRequest,
 ) -> Result<SourceEvents, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
+    // The tenant's default is the tenant's: a request that also names a scope
+    // is not one the planner makes.
+    if request.origin == SourceOrigin::TenantDefault && !request.scope.is_empty() {
+        return Err(unsupported(
+            tenant,
+            "a count of the tenant's default names no scope of its own",
+        ));
+    }
     let client = client(cx)?;
     match request.language {
+        // ES|QL names its index in its `FROM`, never in the block: a count of a
+        // block's scope has no query to run.
+        LanguageId::Esql if request.origin != SourceOrigin::Query => Err(unsupported(
+            tenant,
+            "an ES|QL rule has no scope to count: its FROM names its source",
+        )),
         LanguageId::Esql => {
             let query = format!(
                 "{}\n| STATS events = COUNT(*)",
@@ -1152,34 +1592,24 @@ async fn source_events(
             })
         }
         LanguageId::Lucene => {
-            let target = if request.filter.sources.is_empty() {
-                indices(cx, tenant)?
+            let target = if !request.scope.is_empty() {
+                indices(cx, tenant, &request.scope)?
+            } else if request.filter.sources.is_empty() {
+                indices(cx, tenant, &[])?
             } else {
                 request.filter.sources.join(",")
             };
-            let mut filter = vec![span_filter(&request.span)];
-            if !request.filter.count_query.trim().is_empty() {
-                filter.push(
-                    json!({"query_string": {"query": request.filter.count_query, "analyze_wildcard": true}}),
-                );
-            }
-            let answer = search(
-                &client,
-                cx,
-                &target,
-                "_count",
-                json!({"query": {"bool": {"filter": filter}}}),
-            )
-            .await?;
-            let value = read(&answer, tenant, "source count")?;
-            let events = value
-                .get("count")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| unreadable(tenant, "source count"))?;
-            Ok(SourceEvents {
-                events,
-                partial: request_partial(&value),
-            })
+            count_indices(&client, cx, tenant, &target, request, true).await
+        }
+        // The rule's own `index` is counted whatever language its query is
+        // in: only the span filters it (and a Lucene query's own source
+        // filter, above).
+        _ if (request.origin == SourceOrigin::Scope && !request.scope.is_empty())
+            || (request.origin == SourceOrigin::TenantDefault && request.scope.is_empty()) =>
+        {
+            // A data view's indices are Kibana's: refused, not counted.
+            let target = indices(cx, tenant, &request.scope)?;
+            count_indices(&client, cx, tenant, &target, request, false).await
         }
         other => {
             if other != LanguageId::Eql {

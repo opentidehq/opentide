@@ -70,6 +70,7 @@ fn schedule(schedule: &Schedule) -> Value {
             clock,
             active,
             mask,
+            ..
         } => json!({
             "kind": "interval",
             "every_seconds": secs(*every),
@@ -223,7 +224,7 @@ fn every_crowdstrike_fixture_extracts_to_its_expected_file() {
 
 #[test]
 fn every_graylog_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory("graylog", PlatformId::Graylog), 21);
+    assert_eq!(run_directory("graylog", PlatformId::Graylog), 23);
 }
 
 #[test]
@@ -277,7 +278,7 @@ fn every_url_source_is_the_vendors() {
 }
 
 /// Every fixture that does not extract, with the reason it says.
-const UNSUPPORTED: [(&str, &str); 24] = [
+const UNSUPPORTED: [(&str, &str); 26] = [
     ("crowdstrike/details_is_required", "details is required"),
     (
         "crowdstrike/frequency_that_is_not_a_duration_is_unsupported",
@@ -366,6 +367,16 @@ const UNSUPPORTED: [(&str, &str); 24] = [
     (
         "graylog/invalid_cron_is_unsupported",
         "schedule.cron \"*/5 * * * *\" is not a Quartz expression of 6 or 7 fields",
+    ),
+    (
+        "graylog/stream_categories_alone_are_unsupported",
+        "stream_categories [network] are searched by the deployed definition and are not read by \
+         the replay, so its count would not be the definition's",
+    ),
+    (
+        "graylog/streams_beside_categories_are_unsupported",
+        "stream_categories [network, dns] are searched by the deployed definition and are not \
+         read by the replay, so its count would not be the definition's",
     ),
     (
         "graylog/unknown_timezone_is_unsupported",

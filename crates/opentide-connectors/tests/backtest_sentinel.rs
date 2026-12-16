@@ -15,6 +15,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Observation;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::sentinel::{
     self, Clock, Endpoints, Pace, SentinelBacktest, bins_text, rows_text,
 };
@@ -26,7 +27,7 @@ use opentide_connectors::credentials::Mode;
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::token::TokenCache;
 use opentide_connectors::{
-    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant,
+    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant, backtest_connection,
 };
 use opentide_core::LanguageId;
 use tokio_util::sync::CancellationToken;
@@ -82,6 +83,17 @@ impl Stand {
     }
 
     async fn with_settings(settings: HttpSettings) -> Self {
+        Self::connect(settings, false).await
+    }
+
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(base: HttpSettings) -> Self {
+        Self::connect(base, true).await
+    }
+
+    async fn connect(settings: HttpSettings, through: bool) -> Self {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!("/{TENANT_ID}/oauth2/v2.0/token")))
@@ -98,9 +110,18 @@ impl Stand {
         ))
         .unwrap();
         let env = Environment::default().with("AZURE_CLIENT_SECRET", SECRET);
-        let tenant =
-            Tenant::from_setup("sentinel", "soc", &setup, &env, Mode::Required, &settings).unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) =
+                backtest_connection("sentinel", "soc", &setup, None, &env, &settings, None)
+                    .unwrap();
+            (tenant, http)
+        } else {
+            let tenant =
+                Tenant::from_setup("sentinel", "soc", &setup, &env, Mode::Required, &settings)
+                    .unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         Self {
             server,
             tenant,
@@ -151,6 +172,7 @@ impl Stand {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "SecurityEvent | where EventID == 4625".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -162,6 +184,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "SecurityEvent | where EventID == 4625".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -674,7 +697,7 @@ async fn an_unset_credential_is_a_setup_error_before_any_request() {
 }
 
 #[tokio::test]
-async fn a_forbidden_answer_is_refused_with_fixed_text_and_no_vendor_text() {
+async fn a_forbidden_answer_is_a_refused_credential_with_fixed_text_and_no_vendor_text() {
     let stand = Stand::new().await;
     stand.answer_with(403, &vendor_body()).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
@@ -685,13 +708,15 @@ async fn a_forbidden_answer_is_refused_with_fixed_text_and_no_vendor_text() {
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Log Analytics refused the backtest's query with HTTP 403 on soc"
+        "Log Analytics refused the credentials for soc with HTTP 403"
     );
     let shown = format!("{error:?}");
     for leak in [SECRET, "tok-1", "InsufficientAccessError", "ceo", "take 5"] {
         assert!(!shown.contains(leak), "{leak} in {shown}");
     }
-    assert!(matches!(error, ConnectorError::Refused { .. }));
+    assert!(matches!(error, ConnectorError::Authentication { .. }));
+    // sent once: a 403 is not a token to renew
+    assert_eq!(stand.queries().await.len(), 1);
 }
 
 #[tokio::test]
@@ -705,6 +730,10 @@ async fn a_bad_request_is_refused_not_inconclusive() {
         .await
         .unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Log Analytics refused the backtest's query with HTTP 400 on soc"
+    );
 }
 
 #[tokio::test]
@@ -888,11 +917,15 @@ async fn queries_in_flight_are_bounded_by_the_slots() {
 
 // --- the server's limits, the timeout, the 401 ---------------------------
 
-#[tokio::test]
-async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
-    // the tenant's read timeout is 1 s; the server answers after 1.5 s
-    let stand = Stand::with_settings(HttpSettings {
-        timeout: Duration::from_secs(1),
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout), and a workspace that answers
+/// `rows` after one second.
+async fn a_slow_answer(
+    connect: fn(HttpSettings) -> std::pin::Pin<Box<dyn std::future::Future<Output = Stand>>>,
+) -> Stand {
+    let stand = connect(HttpSettings {
+        timeout: Duration::from_millis(300),
+        retry: RetryPolicy::none(),
         ..HttpSettings::default()
     })
     .await;
@@ -901,10 +934,17 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("rows"))
-                .set_delay(Duration::from_millis(1500)),
+                .set_delay(Duration::from_secs(1)),
         )
         .mount(&stand.server)
         .await;
+    stand
+}
+
+#[tokio::test]
+async fn a_query_longer_than_the_tenants_timeout_is_waited_for_through_the_executors_connection() {
+    let stand =
+        a_slow_answer(|settings| Box::pin(Stand::through_backtest_connection(settings))).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     assert_eq!(rows.observations.len(), 3);
@@ -913,12 +953,37 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
 }
 
 #[tokio::test]
+async fn the_same_answer_on_a_connection_that_was_not_raised_is_cut_and_truncated() {
+    let stand = a_slow_answer(|settings| Box::pin(Stand::with_settings(settings))).await;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert!(rows.observations.is_empty());
+    assert!(rows.truncated);
+    assert_eq!(stand.queries().await.len(), 1);
+}
+
+#[test]
+fn the_backtesters_request_timeout_is_the_servers_wait_and_a_margin() {
+    let limits = SentinelBacktest::default().limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(630));
+    assert_eq!(
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(630),
+    );
+}
+
+#[tokio::test]
 async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
     let retry = RetryPolicy {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_settings(HttpSettings {
+        retry,
+        timeout: Duration::from_millis(300),
+        ..HttpSettings::default()
+    })
+    .await;
     Mock::given(method("POST"))
         .and(path(QUERY_PATH))
         .respond_with(
@@ -929,8 +994,7 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
         .mount(&stand.server)
         .await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester.rows(stand.cx(), &request).await.unwrap();
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
     assert_eq!(
         rows,
         opentide_connectors::backtest::Rows {
@@ -1168,7 +1232,7 @@ async fn a_429_on_a_source_count_and_on_the_retention_is_inconclusive() {
         matches!(source, ConnectorError::Inconclusive { status: 429, .. }),
         "{source:?}"
     );
-    let retention = backtester.retention(stand.cx()).await.unwrap_err();
+    let retention = backtester.retention(stand.cx(), &[]).await.unwrap_err();
     assert!(
         matches!(retention, ConnectorError::Inconclusive { status: 429, .. }),
         "{retention:?}"
@@ -1220,6 +1284,8 @@ async fn two_chunks_one_short_of_the_cap_are_not_truncated() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
+        scope: Vec::new(),
         language: LanguageId::Kql,
         filter: SourceFilter::new(["SecurityEvent"], count_query),
         span: span("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
@@ -1315,7 +1381,7 @@ async fn the_retention_is_the_age_of_the_oldest_record() {
     let before = Timestamp::now();
     let kept = stand
         .backtester()
-        .retention(stand.cx())
+        .retention(stand.cx(), &[])
         .await
         .unwrap()
         .unwrap();
@@ -1338,13 +1404,13 @@ async fn a_workspace_with_no_records_has_no_retention_to_report() {
     answer["tables"][0]["rows"] = serde_json::json!([[null]]);
     stand.answer_with(200, &answer).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
     let stand = Stand::new().await;
     stand.answer("empty").await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1355,7 +1421,7 @@ async fn a_partial_oldest_is_not_a_retention() {
     stand.answer("oldest_partial").await;
     // the oldest of the tables that finished would be a shorter retention
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1365,7 +1431,7 @@ async fn a_cut_oldest_is_not_a_retention_either() {
     let stand = Stand::new().await;
     stand.answer_with(504, &vendor_body()).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx()).await.unwrap(),
+        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
         None
     );
 }
@@ -1374,7 +1440,7 @@ async fn a_cut_oldest_is_not_a_retention_either() {
 async fn the_oldest_is_looked_for_in_two_years_up_to_now() {
     let stand = Stand::new().await;
     stand.answer("oldest").await;
-    stand.backtester().retention(stand.cx()).await.unwrap();
+    stand.backtester().retention(stand.cx(), &[]).await.unwrap();
     let queries = stand.queries().await;
     let timespan = queries[0]["timespan"].as_str().unwrap();
     let (start, end) = timespan.split_once('/').unwrap();

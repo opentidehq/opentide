@@ -56,6 +56,7 @@ fn schedule(schedule: &Schedule) -> Value {
             clock,
             active,
             mask,
+            ..
         } => {
             assert_eq!((active, mask), (&None, &None), "no platform here has them");
             json!({
@@ -270,7 +271,7 @@ fn every_carbon_black_fixture_extracts_to_its_expected_file() {
 
 #[test]
 fn every_unsupported_fixture_extracts_to_its_expected_file() {
-    assert_eq!(run_directory(MIXED, None), 13);
+    assert_eq!(run_directory(MIXED, None), 30);
 }
 
 /// The directories are exactly the ones this issue fills.
@@ -385,11 +386,11 @@ fn the_reasons_are_listed_in_the_internal_docs() {
     for reason in [
         unsupported::ELASTIC_MACHINE_LEARNING.to_owned(),
         unsupported::SPLUNK_RISK.to_owned(),
+        unsupported::SPLUNK_RISK_UNRESOLVED.to_owned(),
         unsupported::DATADOG_SIGNALS.to_owned(),
         unsupported::DATADOG_THIRD_PARTY.to_owned(),
         unsupported::DATADOG_ANOMALY.to_owned(),
         unsupported::DATADOG_IMPOSSIBLE_TRAVEL.to_owned(),
-        unsupported::DATADOG_SCHEDULE_ZONE.to_owned(),
         unsupported::SENTINEL_ONE_MATCH_COUNTS.to_owned(),
     ] {
         assert!(docs.contains(&reason), "{reason}");
@@ -422,7 +423,6 @@ fn the_unsupported_fixtures_say_exactly_why() {
         ("datadog/from_signals_is_unsupported", unsupported::DATADOG_SIGNALS.to_owned()),
         ("datadog/impossible_travel_is_unsupported", unsupported::DATADOG_IMPOSSIBLE_TRAVEL.to_owned()),
         ("datadog/scheduled_new_value_has_no_window", "a scheduled new_value rule has no detection.window to read".to_owned()),
-        ("datadog/scheduled_rrule_in_another_zone", unsupported::DATADOG_SCHEDULE_ZONE.to_owned()),
         ("datadog/scheduled_rrule_that_is_not_one", "schedule.rrule is not valid: a recurrence rule has a FREQ: SECONDLY, MINUTELY, HOURLY, DAILY, WEEKLY, MONTHLY, YEARLY".to_owned()),
         ("datadog/scheduled_window_zero_reads_nothing", "a scheduled rule with detection.window 0 reads no events".to_owned()),
         ("datadog/scheduled_zone_that_is_not_one", "schedule.timezone \"Mars/Phobos\" is not a time zone".to_owned()),
@@ -437,18 +437,32 @@ fn the_unsupported_fixtures_say_exactly_why() {
         ("sentinel_one/unknown_condition_type", "condition.type \"Behavioral\" is not Single Event or Correlation".to_owned()),
         ("unsupported/bitdefender_has_no_backtest", "bitdefender has no backtest".to_owned()),
         ("unsupported/harfanglab_has_no_backtest", "harfanglab has no backtest".to_owned()),
+        ("unsupported/splunk_index_ri_star_k_is_risk", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_index_star_isk_is_risk", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_wildcard_with_a_dotted_risk_field_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
+        ("unsupported/splunk_wildcard_with_a_calculated_score_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
+        ("unsupported/splunk_wildcard_with_a_stash_glob_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
+        ("unsupported/splunk_wildcard_with_a_stash_list_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
+        ("unsupported/splunk_quoted_macro_data_model_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
+        ("unsupported/splunk_data_model_with_blanks_around_equals_is_risk", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_index_built_by_eval_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
+        ("unsupported/splunk_index_from_a_subsearch_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
+        ("unsupported/splunk_risk_glob_reads_the_index", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_macro_with_a_name_is_unresolved", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
         ("unsupported/splunk_risk_after_multi_byte_text", unsupported::SPLUNK_RISK.to_owned()),
         ("unsupported/splunk_risk_data_model", unsupported::SPLUNK_RISK.to_owned()),
         ("unsupported/splunk_risk_data_model_with_a_space", unsupported::SPLUNK_RISK.to_owned()),
         ("unsupported/splunk_risk_index", unsupported::SPLUNK_RISK.to_owned()),
         ("unsupported/splunk_risk_index_in_a_list", unsupported::SPLUNK_RISK.to_owned()),
         ("unsupported/splunk_risk_index_with_spaces", unsupported::SPLUNK_RISK.to_owned()),
-        ("unsupported/splunk_risk_macro", unsupported::SPLUNK_RISK.to_owned()),
+        ("unsupported/splunk_risk_macro", unsupported::SPLUNK_RISK_UNRESOLVED.to_owned()),
         ("unsupported/sysdig_has_no_backtest", "sysdig has no backtest".to_owned()),
     ]
     .into_iter()
     .map(|(name, reason)| (name.to_owned(), reason))
     .collect();
+    let mut expected = expected;
+    expected.sort();
     assert_eq!(found, expected);
 }
 
@@ -528,45 +542,196 @@ fn only_the_learned_and_third_party_methods_are_unsupported() {
     }
 }
 
-/// A Splunk block that only mentions risk is not finding-based; each way of
-/// reading the risk index or its data model is.
-#[test]
-fn splunk_risk_is_read_at_a_word_boundary() {
-    let unsupported = [
-        "index=risk | stats count",
-        "index=\"risk\" | stats count",
-        "INDEX=RISK | stats count",
-        "| from datamodel:Risk.All_Risk | stats count",
+/// What each search says of the risk index: a literal read is
+/// [`unsupported::SPLUNK_RISK`], a read the tree cannot resolve is
+/// [`unsupported::SPLUNK_RISK_UNRESOLVED`], and the rest are replayed. The false
+/// alarms of the text match (a string, a comment) and the decided edges
+/// (`risk*`, `risky`, `index=*`) are each a case.
+#[derive(Clone, Copy)]
+enum Expect {
+    Risk,
+    Unresolved,
+    Replayed,
+}
+
+/// Each search and what it reads, in the groups of the test below.
+const SPLUNK_RISK_CASES: [(&str, Expect); 101] = [
+    // The risk index and data model, read from the tree.
+    ("index=risk | stats count", Expect::Risk),
+    ("index = risk | stats count", Expect::Risk),
+    ("INDEX  =  Risk", Expect::Risk),
+    ("index=\"risk\" | stats count", Expect::Risk),
+    ("search index=risk | stats count", Expect::Risk),
+    ("index=main | append [search index=risk]", Expect::Risk),
+    ("index IN (main, risk) | stats count", Expect::Risk),
+    ("index IN (\"risk\")", Expect::Risk),
+    ("| tstats count from datamodel=Risk.All_Risk", Expect::Risk),
+    ("| from datamodel:Risk.All_Risk | stats count", Expect::Risk),
+    (
         "| from datamodel:\"Risk.All_Risk\" | stats count",
-        "| tstats count from datamodel=Risk.All_Risk",
-        "index=main | append [search index=risk]",
-        "index=risk",
-        "index = risk | stats count",
-        "INDEX  =  Risk",
-        "index IN (main, risk) | stats count",
-        "index in (\"risk\")",
-        "| from datamodel Risk.All_Risk",
-        "| from datamodel : Risk.All_Risk",
-        "`get_risk_data` | stats count",
-        "é東京😀 index=risk",
-        "é東京😀\nindex = risk",
-    ];
-    let supported = [
-        "index=risky | stats count",
-        "index=risk_notes | stats count",
-        "index=risk-archive | stats count",
-        "index=myindex=risk | stats count",
-        "index=main risk=1 | stats count",
-        "| from datamodel:Riskless | stats count",
-        "index=main",
-        "index = risky | stats count",
-        "index IN (main, risky) | stats count",
-        "index IN (main)",
-        "éindex=risk | stats count",
-        "index=riské | stats count",
-        "datamodel Riskless",
-    ];
-    for query in unsupported {
+        Expect::Risk,
+    ),
+    ("| from datamodel Risk.All_Risk", Expect::Risk),
+    ("| datamodel Risk All_Risk search", Expect::Risk),
+    ("| metadata type=hosts index=risk", Expect::Risk),
+    ("é東京😀 index=risk", Expect::Risk),
+    ("é東京😀\nindex = risk", Expect::Risk),
+    // A glob that starts with `risk` reads it; the others are not read as risk.
+    ("index=risk* | stats count", Expect::Risk),
+    ("index=ris* | stats count", Expect::Risk),
+    ("index=* | stats count", Expect::Replayed),
+    // A name that only looks like it.
+    ("index=risky | stats count", Expect::Replayed),
+    ("index=risk_notes | stats count", Expect::Replayed),
+    ("index=risk-archive | stats count", Expect::Replayed),
+    ("index=riské | stats count", Expect::Replayed),
+    ("éindex=risk | stats count", Expect::Replayed),
+    ("index IN (main, risky) | stats count", Expect::Replayed),
+    ("index IN (main) | stats count", Expect::Replayed),
+    ("| datamodel Riskless", Expect::Replayed),
+    (
+        "| from datamodel:Network_Traffic.All_Traffic",
+        Expect::Replayed,
+    ),
+    ("index=main risk=1 | stats count", Expect::Replayed),
+    ("index=main | eval risk=1", Expect::Replayed),
+    // The false alarms of the text match are not reads: a string, a comment.
+    ("eval x=\"index=risk\" | stats count", Expect::Replayed),
+    (
+        "index=main | eval x=\"é index=risk 東京\"",
+        Expect::Replayed,
+    ),
+    ("```index=risk``` | stats count", Expect::Replayed),
+    (
+        "index=main ```index = risk``` | stats count",
+        Expect::Replayed,
+    ),
+    // A quoted glob is read as an unquoted one is.
+    ("index=\"risk*\" | stats count", Expect::Risk),
+    ("index IN (\"risk*\") | stats count", Expect::Risk),
+    ("index IN (main, \"risk*\") | stats count", Expect::Risk),
+    ("index=\"ris*\" | stats count", Expect::Risk),
+    ("index IN (main, \"ris*\") | stats count", Expect::Risk),
+    // A glob that can match `risk` is unresolved only beside risk events.
+    (
+        "index=* | stats sum(risk_score) by risk_object",
+        Expect::Unresolved,
+    ),
+    ("index=r* sourcetype=stash | stats count", Expect::Risk),
+    ("index=\"*k\" | where risk_message!=\"\"", Expect::Risk),
+    (
+        "index IN (main, *) risk_object=x | stats count",
+        Expect::Unresolved,
+    ),
+    ("index=?isk | stats count by risk_object_type", Expect::Risk),
+    (
+        "index=ris* sourcetype=\"stash\" | stats count",
+        Expect::Risk,
+    ),
+    ("index=* | stats count", Expect::Replayed),
+    ("index=r* | stats count", Expect::Risk),
+    ("index=* risk=1 | stats count", Expect::Replayed),
+    ("index=* sourcetype=stashed | stats count", Expect::Replayed),
+    ("index=ma* risk_object=x | stats count", Expect::Replayed),
+    ("index=risk? | stats count", Expect::Replayed),
+    // Any glob that matches `risk` and has a literal character is the risk
+    // index (the price: `index=r*` for `router` is refused).
+    ("index=\"ri*k\"", Expect::Risk),
+    ("index=ri?k", Expect::Risk),
+    ("index=?isk", Expect::Risk),
+    ("index=*isk", Expect::Risk),
+    ("index=ri*", Expect::Risk),
+    ("index IN (main, \"r*\")", Expect::Risk),
+    ("index=main", Expect::Replayed),
+    ("index=riskless", Expect::Replayed),
+    ("index=ri?? | stats count", Expect::Risk),
+    ("index=r??? | stats count", Expect::Risk),
+    ("index=r?? | stats count", Expect::Replayed),
+    // A bare wildcard has no literal character: the narrow net's. Risk-event
+    // fields by their last dotted segment or an `...risk_score` ending, and
+    // `sourcetype` globs and lists that match `stash`.
+    ("index=???? risk_object=x", Expect::Unresolved),
+    ("index=?? risk_object=x", Expect::Replayed),
+    ("index=???? | stats count", Expect::Replayed),
+    ("index=?? | stats count", Expect::Replayed),
+    ("index=* All_Risk.risk_score>1", Expect::Unresolved),
+    ("index=* calculated_risk_score>1", Expect::Unresolved),
+    (
+        "index=* | stats count by All_Risk.risk_object",
+        Expect::Unresolved,
+    ),
+    ("index=* sourcetype=stash*", Expect::Unresolved),
+    ("index=* sourcetype IN (stash)", Expect::Unresolved),
+    (
+        "index=* sourcetype IN (main, \"st?sh\")",
+        Expect::Unresolved,
+    ),
+    ("index=* sourcetype=*", Expect::Replayed),
+    ("index=* sourcetype=stashed", Expect::Replayed),
+    ("index=* sourcetype IN (main, other)", Expect::Replayed),
+    ("index=* risk_score_x>1", Expect::Replayed),
+    ("index=* foo.risk_score_x>1", Expect::Replayed),
+    ("index=* x.y>1", Expect::Replayed),
+    // A quoted macro as the data model, and blanks around `=`.
+    ("| tstats count from datamodel=\"`m`\"", Expect::Unresolved),
+    ("| from datamodel = Risk.All_Risk", Expect::Risk),
+    // A macro or a token that stands for the data model's name, each alone.
+    ("| from datamodel=`my_dm`", Expect::Unresolved),
+    ("| from datamodel=$dm$", Expect::Unresolved),
+    ("| datamodel `my_dm` All_Risk search", Expect::Unresolved),
+    ("| datamodel $dm$ All_Risk search", Expect::Unresolved),
+    ("| from datamodel= Risk.All_Risk", Expect::Risk),
+    (
+        "| from datamodel =Network_Traffic.All_Traffic",
+        Expect::Replayed,
+    ),
+    // `map search="..."` is a string the tree ignores: the Splunk
+    // backtester's writing guard refuses `map` at replay.
+    (
+        "index=main | map search=\"search index=risk\"",
+        Expect::Replayed,
+    ),
+    // What the tree cannot resolve is not replayed.
+    ("| tstats count from datamodel=`my_dm`", Expect::Unresolved),
+    ("| tstats count from datamodel=$dm$", Expect::Unresolved),
+    (
+        "| tstats count from datamodel=Risk.All_Risk where x=1",
+        Expect::Risk,
+    ),
+    (
+        "| tstats count from datamodel=Network_Traffic.All_Traffic",
+        Expect::Replayed,
+    ),
+    ("`get_risk_data` | stats count", Expect::Unresolved),
+    ("`risk_rule_base(1)` | stats count", Expect::Unresolved),
+    ("index=main | `RISK_filter`", Expect::Unresolved),
+    ("index=$idx$ | stats count", Expect::Unresolved),
+    ("index=`my_index` | stats count", Expect::Unresolved),
+    (
+        "index=main | eval index=\"risk\" | stats count",
+        Expect::Unresolved,
+    ),
+    (
+        "index=main [ | inputlookup idx | fields index ]",
+        Expect::Unresolved,
+    ),
+    // A search that does not parse is read as text: the safe side.
+    ("index=risk | stats count by (", Expect::Risk),
+    (
+        "index=[ | inputlookup idx | fields index ] | stats count",
+        Expect::Unresolved,
+    ),
+    ("`get_risk_data` | stats count by (", Expect::Unresolved),
+];
+
+#[test]
+fn splunk_risk_is_read_from_the_syntax_tree() {
+    for (query, expected) in SPLUNK_RISK_CASES {
+        let expected = match expected {
+            Expect::Risk => Some(unsupported::SPLUNK_RISK),
+            Expect::Unresolved => Some(unsupported::SPLUNK_RISK_UNRESOLVED),
+            Expect::Replayed => None,
+        };
         let block = Json::Object(
             [("query".to_owned(), Json::str(query))]
                 .into_iter()
@@ -574,19 +739,7 @@ fn splunk_risk_is_read_at_a_word_boundary() {
         );
         assert_eq!(
             unsupported::kind(PlatformId::Splunk, &block),
-            Some(Unsupported::Kind(unsupported::SPLUNK_RISK.to_owned())),
-            "{query}"
-        );
-    }
-    for query in supported {
-        let block = Json::Object(
-            [("query".to_owned(), Json::str(query))]
-                .into_iter()
-                .collect(),
-        );
-        assert_eq!(
-            unsupported::kind(PlatformId::Splunk, &block),
-            None,
+            expected.map(|reason| Unsupported::Kind(reason.to_owned())),
             "{query}"
         );
     }
@@ -654,55 +807,80 @@ fn the_platforms_without_a_backtest_answer_for_the_platform() {
     }
 }
 
-/// The learned methods are the ones [`unsupported::native_candidate`] names, and
-/// [`unsupported::kind`] answers the same reason for them: 11j and 11b go native
-/// for exactly these and otherwise report what `extract` reports.
+/// [`unsupported::kind`] and [`unsupported::native_candidate`] agree on every
+/// platform and every method or rule type they cover: the learned ones
+/// (Datadog `anomaly` and `impossible_travel`, Elastic `machine_learning`) are
+/// native candidates and `kind` answers the same reason for them; Datadog
+/// `third_party` is unsupported and no candidate; every other method and type,
+/// and every other platform, is neither.
 #[test]
-fn native_candidates_are_the_learned_methods_and_kind_agrees() {
-    let blocks = [
-        (
-            "type: machine_learning\n",
-            Some(unsupported::ELASTIC_MACHINE_LEARNING),
+fn native_candidates_and_kind_agree_on_every_platform_and_method() {
+    use opentide_schema::objects::platform::datadog::METHOD_KEYS;
+    // The model's own list of rule types, not a copy of it.
+    let schema = serde_json::to_value(schemars::schema_for!(
+        opentide_schema::objects::platform::elastic::RuleType
+    ))
+    .unwrap();
+    let elastic_types: Vec<String> = schema["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().to_owned())
+        .collect();
+    assert!(elastic_types.contains(&"machine_learning".to_owned()));
+    assert_eq!(
+        METHOD_KEYS.len(),
+        6,
+        "a method of the model is covered below"
+    );
+    let mut blocks: Vec<(String, PlatformId, Option<&str>, bool)> = Vec::new();
+    for (method, _) in METHOD_KEYS {
+        let native = match method {
+            "anomaly" => Some(unsupported::DATADOG_ANOMALY),
+            "impossible_travel" => Some(unsupported::DATADOG_IMPOSSIBLE_TRAVEL),
+            _ => None,
+        };
+        blocks.push((
+            format!("detection:\n  method: {method}\n"),
+            PlatformId::Datadog,
+            native,
+            method == "third_party",
+        ));
+    }
+    for kind in &elastic_types {
+        let native = (kind == "machine_learning").then_some(unsupported::ELASTIC_MACHINE_LEARNING);
+        blocks.push((
+            format!("type: {kind}\n"),
             PlatformId::Elastic,
-        ),
-        (
-            "detection:\n  method: anomaly\n",
-            Some(unsupported::DATADOG_ANOMALY),
-            PlatformId::Datadog,
-        ),
-        (
-            "detection:\n  method: impossible_travel\n",
-            Some(unsupported::DATADOG_IMPOSSIBLE_TRAVEL),
-            PlatformId::Datadog,
-        ),
-        (
-            "detection:\n  method: third_party\n",
-            None,
-            PlatformId::Datadog,
-        ),
-        (
-            "detection:\n  method: threshold\n",
-            None,
-            PlatformId::Datadog,
-        ),
-        ("queries:\n  - from: signals\n", None, PlatformId::Datadog),
-        ("type: query\n", None, PlatformId::Elastic),
-    ];
-    for (block, native, own) in blocks {
-        let block = yaml(block);
+            native,
+            false,
+        ));
+    }
+    blocks.push((
+        "queries:\n  - from: signals\n".to_owned(),
+        PlatformId::Datadog,
+        None,
+        true,
+    ));
+    blocks.push(("query: x\n".to_owned(), PlatformId::Splunk, None, false));
+    for (text, owner, native, unsupported_only) in &blocks {
+        let block = yaml(text);
         for platform in PlatformId::ALL {
-            let expected = if platform == own { native } else { None };
-            assert_eq!(
-                unsupported::native_candidate(platform, &block),
-                expected,
-                "{platform}"
-            );
-            if let Some(reason) = expected {
-                assert_eq!(
-                    unsupported::kind(platform, &block),
-                    Some(Unsupported::Kind(reason.to_owned())),
-                    "{platform}"
-                );
+            let candidate = unsupported::native_candidate(platform, &block);
+            let kind = unsupported::kind(platform, &block);
+            if platform == *owner {
+                assert_eq!(candidate, *native, "{platform}: {text}");
+                match (native, unsupported_only) {
+                    (Some(reason), _) => assert_eq!(
+                        kind,
+                        Some(Unsupported::Kind((*reason).to_owned())),
+                        "{platform}: {text}"
+                    ),
+                    (None, true) => assert!(kind.is_some(), "{platform}: {text}"),
+                    (None, false) => assert_eq!(kind, None, "{platform}: {text}"),
+                }
+            } else {
+                assert_eq!((candidate, &kind), (None, &None), "{platform}: {text}");
             }
         }
     }

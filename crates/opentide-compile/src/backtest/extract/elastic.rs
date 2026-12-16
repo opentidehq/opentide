@@ -62,7 +62,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     } else {
         Clock::Event
     };
-    let schedule = Schedule::interval(interval, window, Duration::ZERO, clock);
+    // Kibana's range filter is `lte`: a run reads its end instant too (spec 1.11).
+    let schedule = Schedule::interval(interval, window, Duration::ZERO, clock).with_end_inclusive();
 
     // A tenant whose `setup.suppression` is `false` deploys no
     // `alert_suppression` (`elastic::Setup::from_tenant`).
@@ -75,6 +76,10 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .and_then(Json::as_bool)
         .unwrap_or(false);
 
+    let scope = scope(block, kind);
+    // An ES|QL rule names its sources in its `FROM`; any other falls back on the
+    // tenant's `index` list when the block names none (and no data view).
+    let default = scope.is_empty() && kind != "esql";
     Ok(Extracted {
         schedule,
         model,
@@ -87,7 +92,48 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
                 .to_owned()
         }),
         append_search: None,
+        scope,
+        reads_tenant_default: default,
     })
+}
+
+/// The marker a rule on a data view has in its [`Extracted::scope`]: deploy
+/// sends the view's id, and its indices are Kibana's. The native preview, which
+/// runs the rule as deployed, ignores it. A replay resolves it before any
+/// search (`Backtester::scope`, Elastic's `resolve_scope`: the one place that
+/// reads it, beside the guard in `indices()` that refuses an unresolved one):
+/// the view's title, or the rule is `unsupported`. `#` is not valid in an index
+/// name, so the marker is no pattern.
+pub const DATA_VIEW_SCOPE_PREFIX: &str = "#data_view:";
+
+/// The sources the block names, as deploy sends them: none for an ES|QL rule
+/// (its query names its sources); the data view (as [`DATA_VIEW_SCOPE_PREFIX`]
+/// and its id) when the block names one, which deploy prefers to `index`; else
+/// the block's `index` patterns, none when it names none (the tenant's
+/// applies).
+fn scope(block: &Json, kind: &str) -> Vec<String> {
+    if kind == "esql" {
+        return Vec::new();
+    }
+    if let Some(view) = block
+        .get("data_view_id")
+        .and_then(Json::as_str)
+        .filter(|view| !view.is_empty())
+    {
+        return vec![format!("{DATA_VIEW_SCOPE_PREFIX}{view}")];
+    }
+    // As deploy reads it: a list of strings.
+    block
+        .get("index")
+        .and_then(Json::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A `scheduling` duration, or its default, in seconds as a `Duration`.
@@ -336,16 +382,11 @@ fn esql_keeps_id(query: &str) -> bool {
     })
 }
 
-/// Where the rule reads: its index patterns, its data view, or the tenant's.
+/// Where the rule reads, as deploy sends it: its data view, else its index
+/// patterns, else the tenant's.
 fn source_note(block: &Json, kind: &str, tenant_setup: &Json) -> Option<String> {
     if kind == "esql" {
         return None;
-    }
-    if let Some(indices) = block.get("index").and_then(Json::as_array) {
-        let names: Vec<&str> = indices.iter().filter_map(Json::as_str).collect();
-        if !names.is_empty() {
-            return Some(format!("the rule reads {}", names.join(", ")));
-        }
     }
     if let Some(view) = block
         .get("data_view_id")
@@ -353,6 +394,12 @@ fn source_note(block: &Json, kind: &str, tenant_setup: &Json) -> Option<String> 
         .filter(|view| !view.is_empty())
     {
         return Some(format!("the rule reads the data view {view}"));
+    }
+    if let Some(indices) = block.get("index").and_then(Json::as_array) {
+        let names: Vec<&str> = indices.iter().filter_map(Json::as_str).collect();
+        if !names.is_empty() {
+            return Some(format!("the rule reads {}", names.join(", ")));
+        }
     }
     // As deploy reads it: a list of strings.
     let indices = tenant_setup.get("index")?.as_array()?;
@@ -395,7 +442,50 @@ mod tests {
         assert_eq!(
             run(&query("query")).unwrap().schedule,
             Schedule::interval(5 * MINUTE, 6 * MINUTE, Duration::ZERO, Clock::Event)
+                .with_end_inclusive()
         );
+    }
+
+    /// Kibana's range filter is `lte` (spec 1.11): a run reads its end instant,
+    /// so an event at exactly a run's time is that run's, and the replay
+    /// agrees with the native preview on the one that matters, the last run of a
+    /// UTC day.
+    #[test]
+    fn a_run_reads_its_end_instant_and_the_replay_assigns_an_event_on_it_to_that_run() {
+        use crate::backtest::{Observation, Window, simulate::simulate};
+        let got = run(&query("query")).unwrap();
+        let window = Window::new(
+            "2026-12-09T00:00:00Z".parse().unwrap(),
+            "2026-12-11T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let runs: Vec<_> = got
+            .schedule
+            .runs(&window, Duration::ZERO)
+            .unwrap()
+            .collect();
+        let last_of_day = runs
+            .iter()
+            .find(|run| run.t == "2026-12-09T23:55:00Z".parse::<jiff::Timestamp>().unwrap())
+            .unwrap();
+        // `[23:49:00, 23:55:00]` at a millisecond resolution.
+        assert_eq!(
+            last_of_day.read_from,
+            "2026-12-09T23:49:00Z".parse().unwrap()
+        );
+        assert_eq!(
+            last_of_day.read_to,
+            "2026-12-09T23:55:00.001Z".parse().unwrap()
+        );
+        // One event exactly on that run's time, one a millisecond after.
+        let mut on = Observation::new("2026-12-09T23:55:00Z".parse().unwrap());
+        on.id = Some("on".into());
+        let mut after = Observation::new("2026-12-09T23:55:00.001Z".parse().unwrap());
+        after.id = Some("after".into());
+        let simulated = simulate(&got.model, &runs, &[on, after], &window).unwrap();
+        // The first is raised by run 23:55 on the 9th, as Kibana raises it; the
+        // second by the 10th's first run, the 00:00 one.
+        assert_eq!(simulated.daily.as_slice(), [1, 1]);
     }
 
     #[test]
@@ -408,6 +498,7 @@ mod tests {
         assert_eq!(
             got.schedule,
             Schedule::interval(HOUR, 70 * MINUTE, Duration::ZERO, Clock::Event)
+                .with_end_inclusive()
         );
     }
 
@@ -984,8 +1075,17 @@ mod tests {
             note(&with("query", r#""index":["logs-*","winlogbeat-*"]"#), "{}").as_deref(),
             Some("the rule reads logs-*, winlogbeat-*")
         );
+        // Deploy sends the view and leaves `index` out: the view wins.
         assert_eq!(
             note(&with("query", r#""data_view_id":"dv-1""#), "{}").as_deref(),
+            Some("the rule reads the data view dv-1")
+        );
+        assert_eq!(
+            note(
+                &with("query", r#""index":["a"],"data_view_id":"dv-1""#),
+                r#"{"index":["t"]}"#
+            )
+            .as_deref(),
             Some("the rule reads the data view dv-1")
         );
         assert_eq!(
@@ -1002,14 +1102,97 @@ mod tests {
             note(&with("esql", r#""index":["logs-*"]"#), r#"{"index":["x"]}"#),
             None
         );
-        // The block's index wins over the data view and the tenant's.
+        // The block's index wins over the tenant's.
         assert_eq!(
-            note(
-                &with("query", r#""index":["a"],"data_view_id":"dv""#),
-                r#"{"index":["t"]}"#
-            )
-            .as_deref(),
+            note(&with("query", r#""index":["a"]"#), r#"{"index":["t"]}"#).as_deref(),
             Some("the rule reads a")
+        );
+    }
+
+    fn reads_default(block: &str, setup: &str) -> bool {
+        extract(&Json::parse(block).unwrap(), &Json::parse(setup).unwrap())
+            .unwrap()
+            .reads_tenant_default
+    }
+
+    #[test]
+    fn a_rule_reads_the_tenants_default_index_exactly_when_it_names_no_source() {
+        let setup = r#"{"index":["t"]}"#;
+        // Kibana KQL, Lucene and EQL rules with no index read the tenant's.
+        assert!(reads_default(&query("query"), setup));
+        assert!(reads_default(&query("eql"), setup));
+        assert!(reads_default(&with("query", r#""index":[]"#), setup));
+        // An index, a data view (which wins over an index) or an ES|QL `FROM`
+        // names the source: nothing is the tenant's default.
+        assert!(!reads_default(&with("query", r#""index":["a"]"#), setup));
+        assert!(!reads_default(
+            &with("query", r#""data_view_id":"dv-1""#),
+            setup
+        ));
+        assert!(!reads_default(
+            &with("query", r#""index":["a"],"data_view_id":"dv-1""#),
+            setup
+        ));
+        assert!(!reads_default(&query("esql"), setup));
+    }
+
+    fn scope_of(block: &str, setup: &str) -> Vec<String> {
+        extract(&Json::parse(block).unwrap(), &Json::parse(setup).unwrap())
+            .unwrap()
+            .scope
+    }
+
+    #[test]
+    fn the_scope_is_the_index_the_block_names_as_deploy_sends_it() {
+        assert_eq!(
+            scope_of(&with("query", r#""index":["logs-*","winlogbeat-*"]"#), "{}"),
+            ["logs-*", "winlogbeat-*"]
+        );
+        // The block's own wins over the tenant's.
+        assert_eq!(
+            scope_of(&with("query", r#""index":["a"]"#), r#"{"index":["t"]}"#),
+            ["a"]
+        );
+        // Multi-byte names are read whole.
+        assert_eq!(
+            scope_of(&with("query", r#""index":["日本語-*"]"#), "{}"),
+            ["日本語-*"]
+        );
+    }
+
+    #[test]
+    fn a_block_that_names_no_index_has_no_scope_and_the_tenants_applies() {
+        assert!(scope_of(&query("query"), r#"{"index":["t"]}"#).is_empty());
+        assert!(scope_of(&query("query"), "{}").is_empty());
+        // Deploy sends no index for an empty list either.
+        assert!(scope_of(&with("query", r#""index":[]"#), r#"{"index":["t"]}"#).is_empty());
+    }
+
+    #[test]
+    fn an_esql_rule_has_no_scope_its_query_names_its_sources() {
+        assert!(scope_of(&with("esql", r#""index":["logs-*"]"#), r#"{"index":["x"]}"#).is_empty());
+        assert!(scope_of(&with("esql", r#""data_view_id":"dv""#), "{}").is_empty());
+    }
+
+    #[test]
+    fn a_rule_on_a_data_view_has_the_view_as_its_scope_and_deploy_prefers_it_to_an_index() {
+        assert_eq!(DATA_VIEW_SCOPE_PREFIX, "#data_view:");
+        assert_eq!(
+            scope_of(&with("query", r#""data_view_id":"dv-1""#), "{}"),
+            ["#data_view:dv-1"]
+        );
+        // Deploy sends the view and leaves the index out when a block has both.
+        assert_eq!(
+            scope_of(
+                &with("query", r#""index":["a"],"data_view_id":"dv-1""#),
+                "{}"
+            ),
+            ["#data_view:dv-1"]
+        );
+        // An empty id is no view, as in deploy.
+        assert_eq!(
+            scope_of(&with("query", r#""index":["a"],"data_view_id":"""#), "{}"),
+            ["a"]
         );
     }
 

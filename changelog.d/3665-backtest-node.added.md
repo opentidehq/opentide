@@ -1,0 +1,7 @@
+- **`plan` and `Connection.backtest` in the Node.js SDK** ([#3665](https://github.com/opentidehq/opentide/issues/3665)). `@opentide/opentide` backtests a rule as `opentide backtest` does, with the same result document: counts, never rows.
+  - `plan(rule, platform, options)` is offline and synchronous: how the rule would be measured (`native`, `folded`, `per_run` or `estimate`), over which window, with what it would send
+  - `await connection.backtest(rule, options)` resolves to the result (`status`, `level`, the alerts per day, why a count may be too low); `signal` and `connection.canceller()` stop it: both run a Datadog job's cleanup (its cancel and delete) before the promise rejects, and a job the cleanup could not delete is named on the error (`error.jobs`), or on the result when the run ended on its own (`result.jobs`)
+  - `BacktestResult`, `BacktestPlan` and the options are typed; a rule is YAML text or an object
+  - A backtest that fails and leaves a job on the tenant (Datadog's historical job) rejects with the failure's own code, and `error.jobs` names the job with `error.jobMayRemain` true
+  - The facade's `BacktestFailed::new(cause, jobs)` builds the error `Error::Backtest` carries
+  - A Datadog tenant whose `[tenants.backtest]` sets `native_jobs = true` now runs its historical job through `Connection.backtest` in every SDK: the facade tells the backtester what the table allows before it measures (it did not, so the job was refused)

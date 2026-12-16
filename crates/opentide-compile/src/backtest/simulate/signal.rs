@@ -20,10 +20,14 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use vstd::prelude::*;
 
 use super::SimError;
 use crate::backtest::alert_model::{AlertModel, Dedup};
 use crate::backtest::observation::Alert;
+use crate::backtest::window::MAX_NANOS;
+#[cfg(verus_keep_ghost)]
+use crate::backtest::window::MIN_NANOS;
 
 /// The signals `model` opens for `candidates`, one alert each, raised at the
 /// time of the first match: the alerts of the groups, in order of time.
@@ -64,7 +68,7 @@ pub fn open_signals(model: &AlertModel, candidates: &[Alert]) -> Result<Vec<Aler
     for alert in ordered {
         let absorbed = open
             .get_mut(alert.key.as_slice())
-            .filter(|signal| alert.at < signal.end(*keep_alive, *max_duration))
+            .filter(|signal| signal.absorbs(alert.at, *keep_alive, *max_duration))
             .map(|signal| signal.last = alert.at)
             .is_some();
         if !absorbed {
@@ -81,6 +85,77 @@ pub fn open_signals(model: &AlertModel, candidates: &[Alert]) -> Result<Vec<Aler
     Ok(signals)
 }
 
+verus! {
+
+/// `t` plus `by` nanoseconds, the latest instant when the sum is past it:
+/// `min(t + by, MAX)` in exact arithmetic, for any `by`.
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "Verus reasons about `as`; each cast is proved to keep its value"
+)]
+pub(crate) fn add_saturating(t: i128, by: u128) -> (r: i128)
+    requires
+        MIN_NANOS <= t <= MAX_NANOS,
+    ensures
+        r == if t + by as int > MAX_NANOS as int { MAX_NANOS as int } else { t + by as int },
+        t <= r <= MAX_NANOS,
+{
+    if by > (MAX_NANOS - t) as u128 {
+        MAX_NANOS
+    } else {
+        t + by as i128
+    }
+}
+
+/// When an open signal closes, in nanoseconds since the epoch:
+/// `min(last + keep_alive, start + max_duration)`, each sum past the clock's
+/// end being the end of time. Proved: exactly that, in exact arithmetic with
+/// the sums capped at `MAX_NANOS`, for any durations.
+pub(crate) fn end_nanos(start: i128, last: i128, keep_alive: u128, max_duration: u128) -> (r: i128)
+    requires
+        MIN_NANOS <= start <= MAX_NANOS,
+        MIN_NANOS <= last <= MAX_NANOS,
+    ensures
+        ({
+            let alive = vstd::math::min(last + keep_alive as int, MAX_NANOS as int);
+            let longest = vstd::math::min(start + max_duration as int, MAX_NANOS as int);
+            r == vstd::math::min(alive, longest)
+        }),
+        r <= MAX_NANOS,
+{
+    let alive = add_saturating(last, keep_alive);
+    let longest = add_saturating(start, max_duration);
+    if alive < longest {
+        alive
+    } else {
+        longest
+    }
+}
+
+/// Whether a match at `at` is absorbed by the open signal: iff it is before
+/// the signal's end (`at < end`), so a match at the end opens a new one.
+pub(crate) fn absorbed(
+    at: i128,
+    start: i128,
+    last: i128,
+    keep_alive: u128,
+    max_duration: u128,
+) -> (b: bool)
+    requires
+        MIN_NANOS <= start <= MAX_NANOS,
+        MIN_NANOS <= last <= MAX_NANOS,
+    ensures
+        b == (at < vstd::math::min(
+            vstd::math::min(last + keep_alive as int, MAX_NANOS as int),
+            vstd::math::min(start + max_duration as int, MAX_NANOS as int),
+        )),
+{
+    at < end_nanos(start, last, keep_alive, max_duration)
+}
+
+} // verus!
+
 /// A signal that may still be open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Open {
@@ -93,13 +168,30 @@ struct Open {
 impl Open {
     /// When it closes: `min(last + keep_alive, start + max_duration)`; a sum
     /// past the clock's end is the end of time.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "`absorbs` decides; the tests read the end itself")
+    )]
     fn end(&self, keep_alive: Duration, max_duration: Duration) -> Timestamp {
-        let alive = self.last.checked_add(keep_alive).unwrap_or(Timestamp::MAX);
-        let longest = self
-            .start
-            .checked_add(max_duration)
-            .unwrap_or(Timestamp::MAX);
-        alive.min(longest)
+        // The key is in `jiff`'s range, so `from_nanosecond` always takes it.
+        Timestamp::from_nanosecond(end_nanos(
+            self.start.as_nanosecond(),
+            self.last.as_nanosecond(),
+            keep_alive.as_nanos(),
+            max_duration.as_nanos(),
+        ))
+        .unwrap_or(Timestamp::MAX)
+    }
+
+    /// Whether a match at `at` is absorbed: it is before [`Open::end`].
+    fn absorbs(&self, at: Timestamp, keep_alive: Duration, max_duration: Duration) -> bool {
+        absorbed(
+            at.as_nanosecond(),
+            self.start.as_nanosecond(),
+            self.last.as_nanosecond(),
+            keep_alive.as_nanos(),
+            max_duration.as_nanos(),
+        )
     }
 }
 
@@ -422,5 +514,90 @@ mod tests {
         let mut input: Vec<u64> = (0..100).map(|k| k * MIN).collect();
         input.extend((0..5).map(|k| 99 * MIN + HOUR + k * MIN));
         assert_eq!(opened(&model(HOUR, DAY), &matches(&input)).len(), 2);
+    }
+
+    // ---- The end, against the body it had before the proof ----
+
+    /// The body `Open::end` had.
+    fn old_end(open: &Open, keep_alive: Duration, max_duration: Duration) -> Timestamp {
+        let alive = open.last.checked_add(keep_alive).unwrap_or(Timestamp::MAX);
+        let longest = open
+            .start
+            .checked_add(max_duration)
+            .unwrap_or(Timestamp::MAX);
+        alive.min(longest)
+    }
+
+    fn instants() -> Vec<Timestamp> {
+        let mut out = vec![Timestamp::MIN, Timestamp::MAX, Timestamp::UNIX_EPOCH];
+        for mark in [
+            Timestamp::MIN.as_second(),
+            0,
+            1_764_806_400,
+            Timestamp::MAX.as_second(),
+        ] {
+            for offset in [-3_601, -1, 0, 1, 3_600] {
+                for nanos in [0, 1, 999_999_999] {
+                    let second = mark.saturating_add(offset);
+                    let nanos = if second < 0 { 0 } else { nanos };
+                    if let Ok(t) = Timestamp::new(second, nanos) {
+                        out.push(t);
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn durations() -> [Duration; 8] {
+        [
+            Duration::ZERO,
+            Duration::from_nanos(1),
+            Duration::from_secs(1),
+            Duration::from_hours(1),
+            Duration::from_hours(24),
+            Duration::from_secs(400_000_000_000),
+            Duration::from_secs(u64::MAX),
+            Duration::MAX,
+        ]
+    }
+
+    #[test]
+    fn an_end_is_what_it_was_before_the_proof_across_the_ends_of_time() {
+        let all = instants();
+        for start in &all {
+            for last in all.iter().filter(|last| *last >= start) {
+                let open = Open {
+                    start: *start,
+                    last: *last,
+                };
+                for keep_alive in durations() {
+                    for max in durations() {
+                        let end = open.end(keep_alive, max);
+                        assert_eq!(end, old_end(&open, keep_alive, max), "{start} {last}");
+                        // Absorbed exactly when strictly before the end.
+                        for at in &all {
+                            assert_eq!(open.absorbs(*at, keep_alive, max), *at < end, "{at}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_match_at_the_end_is_not_absorbed_and_one_a_nanosecond_before_is() {
+        let open = Open {
+            start: at(0),
+            last: at(0),
+        };
+        let (ka, max) = (Duration::from_hours(1), Duration::from_hours(24));
+        let end = open.end(ka, max);
+        assert_eq!(end, at(HOUR));
+        assert!(!open.absorbs(end, ka, max));
+        assert!(open.absorbs(end - Duration::from_nanos(1), ka, max));
+        assert!(!open.absorbs(end + Duration::from_nanos(1), ka, max));
     }
 }

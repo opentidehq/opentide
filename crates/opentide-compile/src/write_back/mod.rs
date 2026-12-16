@@ -44,6 +44,139 @@ use crate::Json;
 
 pub use gate::{Applied, ApplyError, GateOptions, Validated, Verdict, apply, apply_to_copy};
 
+/// The workspace as the write-back would leave it: `ws` with the files written
+/// over it on an overlay, the one the validate gate reads. What a deploy of
+/// the same run would compile from.
+///
+/// # Errors
+///
+/// The overlaid workspace does not open.
+pub fn overlay(ws: &Workspace, write_back: &WriteBack) -> Result<Workspace, String> {
+    gate::overlay_workspace(ws, write_back.files())
+}
+
+/// Every code the engine gives a finding it does not write or only reports,
+/// with what it says: the `reason_code` of a `drift fix` row.
+pub const CODES: &[(&str, &str)] = &[
+    ("bad_date", "the date the plan was given does not read"),
+    ("bad_key", "the finding's key is not the form its kind has"),
+    (
+        "baseline_failed",
+        "the rule does not compile for the tenant as it stands, so the edit cannot be compared with it",
+    ),
+    (
+        "compiled_from_parts",
+        "the platform compiles the field from parts of the block, or assembles it, so it is not a 1:1 field",
+    ),
+    (
+        "config_unreadable",
+        "the platform's configuration, or a modifier of it, cannot be read or applied",
+    ),
+    (
+        "two_findings_one_field",
+        "findings write one field with different values, so none of them is written",
+    ),
+    (
+        "derived_field",
+        "writing the field also changes another compiled field the tenant is not reported to differ in",
+    ),
+    ("duplicate_entry", "the entry is in the file more than once"),
+    (
+        "edit_failed",
+        "the file cannot be edited in place (an anchor, a mixed line ending, a text it cannot hold)",
+    ),
+    (
+        "enabled_state",
+        "whether a rule is enabled follows its status, which choosing is a person's decision",
+    ),
+    (
+        "field_unset",
+        "neither the block nor a shared field sets it, and an unset key is not added",
+    ),
+    (
+        "forward_normalises",
+        "the forward mapping would not send the text as held, so it would not compile back to it",
+    ),
+    (
+        "label_unset",
+        "the policy's table has no `name` label, and an unset key is not added",
+    ),
+    (
+        "lingering",
+        "the object lingers: keeping it means choosing a status, a person's decision",
+    ),
+    (
+        "membership_by_type",
+        "the policy was chosen by type: the block sets no `policies`",
+    ),
+    (
+        "missing",
+        "the object is absent on the tenant and removing its block needs `--delete`",
+    ),
+    ("no_block", "the rule has no block for the platform"),
+    ("no_change", "the repository already holds the value"),
+    ("no_entry", "the file has no such entry"),
+    (
+        "no_field_identified",
+        "the comparison found no field that differs",
+    ),
+    ("no_file", "the file the object lives in is not there"),
+    ("no_object", "the repository has no such object"),
+    ("no_policy", "the tenant has no such policy table"),
+    (
+        "no_reverse_mapping",
+        "no 1:1 mapping writes this field back to the repository",
+    ),
+    ("no_tenant", "the tenant is not configured"),
+    (
+        "not_deployed",
+        "never deployed: a create would leave a second copy",
+    ),
+    ("not_held", "the tenant holds no value at the path"),
+    ("not_own_entry", "the held entry belongs to another rule"),
+    (
+        "not_recorded",
+        "deployment state does not record the object, so it is not proved to be opentide's",
+    ),
+    (
+        "outside_schema",
+        "the held value is outside what the block's schema takes",
+    ),
+    (
+        "platform_disabled",
+        "the platform disabled the rule itself, which must not become `enabled: false`",
+    ),
+    (
+        "policy_required",
+        "writing the membership would empty the block's policies",
+    ),
+    (
+        "round_trip",
+        "compiling the written text does not give what the tenant holds",
+    ),
+    (
+        "shared_block",
+        "the block or its level is read by other tenants or rules, which would change too",
+    ),
+    (
+        "shared_entry",
+        "the entry names several tenants and is not split",
+    ),
+    (
+        "shared_field",
+        "the platform compiles the field from a rule-level field that other blocks read too",
+    ),
+    ("unplanned", "no step of the plan took the finding up"),
+    (
+        "unsettled",
+        "an edit it needed was dropped with another finding's",
+    ),
+    (
+        "version_dependent",
+        "the held value's meaning depends on the server version, which the read-back does not carry",
+    ),
+];
+
 /// The kind of object a finding is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -324,6 +457,24 @@ fn bind(path: &[&str], indexes: &[usize]) -> Option<Vec<yaml::Seg>> {
         .collect()
 }
 
+/// Why no alert level reproduces the severity and risk score a tenant holds
+/// for a block that sets no `risk`.
+fn elastic_pair_reason(severity: Option<&str>, risk: Option<i64>) -> String {
+    let derived =
+        "the block sets no `risk`, so Kibana's `risk_score` is derived from the alert level";
+    match (severity, risk) {
+        (Some(severity), Some(risk)) => match reverse::elastic_derived_risk(severity) {
+            Some(score) => format!(
+                "{derived}: the tenant holds severity `{severity}` with risk_score {risk}, and no alert level derives that pair (`{severity}` derives {score})"
+            ),
+            None => format!(
+                "{derived}: the tenant holds severity `{severity}`, which no alert level derives"
+            ),
+        },
+        _ => format!("{derived}, and the tenant's severity or risk_score cannot be read"),
+    }
+}
+
 /// The member of `json` at `path`.
 fn walk<'a>(json: &'a Json, path: &[yaml::Seg]) -> Option<&'a Json> {
     path.iter().try_fold(json, |at, seg| match seg {
@@ -475,14 +626,19 @@ fn account_for_every_finding(out: &mut WriteBack, count: usize) {
     }
 }
 
-/// Two findings that write one path: the same value is one edit for both,
-/// another value is a conflict, and the later finding is not expressible.
+/// Two findings that write one path: the same value is one edit for both.
+/// Another value is nobody's to write: every finding that writes the path is
+/// not expressible (`shared_block` when they are different tenants' values of
+/// one block, `two_findings_one_field` otherwise), whatever their order, and
+/// each still writes its other fields.
 fn dedupe(out: &mut WriteBack) {
     let mut kept: Vec<Intent> = Vec::new();
+    let mut contested: Vec<(PathBuf, String, Vec<usize>)> = Vec::new();
     for intent in std::mem::take(&mut out.intents) {
+        let path = intent.op.path();
         let same = kept
             .iter_mut()
-            .find(|held| held.file == intent.file && held.op.path() == intent.op.path());
+            .find(|held| held.file == intent.file && held.op.path() == path);
         match same {
             None => kept.push(intent),
             Some(held) if held.op == intent.op => {
@@ -494,20 +650,64 @@ fn dedupe(out: &mut WriteBack) {
                 }
             }
             Some(held) => {
-                let path = intent.op.path();
-                for finding in intent.findings {
-                    out.not_expressible.push(not_expressible(
-                        finding,
-                        Some(&path),
-                        "conflict",
-                        format!(
-                            "another finding writes {path} with another value (finding {})",
-                            held.findings.first().copied().unwrap_or_default()
-                        ),
-                    ));
+                let file = held.file.clone();
+                let mut findings = intent.findings;
+                findings.extend(held.findings.iter().copied());
+                match contested
+                    .iter_mut()
+                    .find(|(f, p, _)| *f == file && *p == path)
+                {
+                    Some((_, _, all)) => all.extend(findings),
+                    None => contested.push((file, path, findings)),
                 }
             }
         }
+    }
+    let mut refused: BTreeMap<usize, Vec<(String, &str, &str)>> = BTreeMap::new();
+    for (file, path, mut findings) in contested {
+        // Whatever merged into the held edit before the disagreement was seen
+        // is contested too.
+        for held in kept
+            .iter()
+            .filter(|held| held.file == file && held.op.path() == path)
+        {
+            findings.extend(held.findings.iter().copied());
+        }
+        kept.retain(|held| !(held.file == file && held.op.path() == path));
+        findings.sort_unstable();
+        findings.dedup();
+        let tenants: BTreeSet<&str> = findings
+            .iter()
+            .filter_map(|finding| out.tenants.get(*finding).map(String::as_str))
+            .collect();
+        let (code, why) = if tenants.len() == findings.len() && findings.len() > 1 {
+            (
+                "shared_block",
+                "the block is read by several tenants that hold different values here, and a deploy would send the written one to the others; only a value every tenant holds is written",
+            )
+        } else {
+            (
+                "two_findings_one_field",
+                "findings write this field with different values, so none of them is written",
+            )
+        };
+        for finding in findings {
+            refused
+                .entry(finding)
+                .or_default()
+                .push((path.clone(), code, why));
+        }
+    }
+    // One entry per finding, whose reason names every contested field.
+    for (finding, groups) in refused {
+        let (first, code, _) = &groups[0];
+        let reason = groups
+            .iter()
+            .map(|(path, _, why)| format!("`{path}`: {why}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        out.not_expressible
+            .push(not_expressible(finding, Some(first), code, reason));
     }
     out.intents = kept;
 }
@@ -891,7 +1091,16 @@ impl Planner<'_> {
                 "the comparison found the rule drifted and names no field",
             );
         }
-        for path in &finding.paths {
+        let level_paths = if platform == "elastic" {
+            self.elastic_level(index, finding, (&file, &data, block))
+        } else {
+            Vec::new()
+        };
+        for path in finding
+            .paths
+            .iter()
+            .filter(|path| !level_paths.contains(path))
+        {
             // Only a field that reads another part of the block needs it as
             // the deploy sends it: any other is written without reading the
             // configuration.
@@ -904,6 +1113,121 @@ impl Planner<'_> {
             };
             self.rule_field(index, finding, (&file, &data, block), &effective, path);
         }
+    }
+
+    /// Elastic's `severity` and `risk_score` of a block that sets no `risk`:
+    /// Kibana keeps them independent, but the compiler derives the score from
+    /// the alert level, so one edit of the level writes both, and only when
+    /// the tenant holds the pair that level derives. Returns the paths it
+    /// handled (written or refused); a block that sets `risk` has both as
+    /// fields of their own, handled one by one.
+    fn elastic_level(
+        &mut self,
+        index: usize,
+        finding: &Finding,
+        (file, data, block): (&Path, &Json, Option<&Json>),
+    ) -> Vec<String> {
+        let Some(block) = block else {
+            return Vec::new();
+        };
+        let sets_risk = ["risk", "risk.score"].iter().any(|path| {
+            let at: Vec<yaml::Seg> = path.split('.').map(yaml::Seg::key).collect();
+            walk(block, &at).and_then(Json::as_i64).is_some()
+        });
+        let differs = |name: &str| finding.paths.iter().any(|path| path == name);
+        let (severity, risk) = (differs("severity"), differs("risk_score"));
+        if sets_risk || !(severity || risk) {
+            return Vec::new();
+        }
+        let handled: Vec<String> = ["severity", "risk_score"]
+            .into_iter()
+            .filter(|name| differs(name))
+            .map(str::to_owned)
+            .collect();
+        let held_at = |name: &str| {
+            reverse::split(name, false).and_then(|segs| reverse::json_at(&finding.held, &segs))
+        };
+        let (held_severity, held_risk) = (held_at("severity"), held_at("risk_score"));
+        let level = match (
+            held_severity.and_then(Json::as_str),
+            held_risk.and_then(Json::as_i64),
+        ) {
+            (Some(severity), Some(risk)) => reverse::elastic_level(severity, risk),
+            _ => None,
+        };
+        let refuse_all = |this: &mut Self, reason: String| {
+            for name in &handled {
+                this.refuse(index, Some(name), "derived_field", reason.clone());
+            }
+        };
+        if !severity {
+            refuse_all(
+                self,
+                "the block sets no `risk`, so Kibana's `risk_score` is derived from the alert level, and the tenant's severity is the one the rule compiles to: writing the score back would mean adding a `risk` key, which write-back never does".to_owned(),
+            );
+            return handled;
+        }
+        let Some(level) = level else {
+            let reason = elastic_pair_reason(
+                held_severity.and_then(Json::as_str),
+                held_risk.and_then(Json::as_i64),
+            );
+            refuse_all(self, reason);
+            return handled;
+        };
+        let (Some(field), Some(risk_field)) = (
+            reverse::fields("elastic")
+                .iter()
+                .find(|f| f.id == "severity"),
+            reverse::fields("elastic")
+                .iter()
+                .find(|f| f.id == "risk_score"),
+        ) else {
+            return Vec::new();
+        };
+        // The level the pair derives, in the block's schema's own names.
+        let named = reverse::Field {
+            shape: reverse::Shape::Name(reverse::ELASTIC_LEVELS),
+            ..*field
+        };
+        let (target, value) = match Self::target(
+            "elastic",
+            (&named, &[]),
+            (data, block),
+            &Json::Str(level.to_owned()),
+        ) {
+            Ok(written) => written,
+            Err((code, reason)) => {
+                for name in &handled {
+                    self.refuse(index, Some(name), code, reason.clone());
+                }
+                return handled;
+            }
+        };
+        let check = |field: &reverse::Field, held: &Json| check::Check {
+            platform: "elastic".to_owned(),
+            tenant: finding.tenant.clone(),
+            uuid: finding.uuid.clone().unwrap_or_default(),
+            field: field.id,
+            compiled: field.compiled,
+            indexes: Vec::new(),
+            held: held.clone(),
+            canon: field.canon,
+        };
+        let (Some(held_severity), Some(held_risk)) = (held_severity, held_risk) else {
+            return Vec::new();
+        };
+        self.out.intents.push(Intent {
+            id: 0,
+            findings: vec![index],
+            file: file.to_path_buf(),
+            op: FileOp::Yaml(yaml::Op::Set {
+                path: target,
+                value,
+            }),
+            checks: vec![check(field, held_severity), check(risk_field, held_risk)],
+        });
+        handled
     }
 
     fn rule_field(
@@ -944,23 +1268,21 @@ impl Planner<'_> {
             (
                 "no_reverse_mapping",
                 format!(
-                    "`{path}` has no reverse mapping on {platform}: the platform's own field, or a value opentide does not send"
+                    "`{path}` has no reverse mapping on {platform}: write-back writes only the fields with a 1:1 mapping, and this field has none"
                 ),
             )
         })?;
         // A held entry keyed by an id (Carbon Black's IOCs) is the rule's own
         // only when the key is the rule's uuid.
         let own = finding.uuid.as_deref().unwrap_or_default();
-        if let Some(other) = field
+        if field
             .keys_of(path)
             .into_iter()
-            .find(|key| !key.eq_ignore_ascii_case(own))
+            .any(|key| !key.eq_ignore_ascii_case(own))
         {
             return Err((
                 "not_own_entry",
-                format!(
-                    "`{path}` is the entry `{other}`, which is not this rule's: the rule's own is `{own}`"
-                ),
+                format!("`{path}` is an entry that is not this rule's"),
             ));
         }
         if let Some((code, at, reason)) = field.coupled {
@@ -1029,11 +1351,20 @@ impl Planner<'_> {
         held: &Json,
     ) -> Result<(Vec<yaml::Seg>, yaml::Value), (&'static str, String)> {
         let refuse = |refusal: reverse::Refusal| (refusal.code, refusal.reason);
-        let own = bind(field.block, indexes).filter(|at| {
-            walk(block, at).is_some_and(|value| {
-                !value.is_null() && value.as_str().is_none_or(|text| !text.is_empty())
-            })
-        });
+        // The block's own field, in the first form the block writes it in:
+        // a table or a list there is never written over (`severity: {default:
+        // High}` is written at `severity.default`).
+        let own = std::iter::once(field.block)
+            .chain(field.alt.iter().copied())
+            .filter_map(|form| bind(form, indexes))
+            .find(|at| {
+                walk(block, at).is_some_and(|value| {
+                    !value.is_null()
+                        && value.as_object().is_none()
+                        && value.as_array().is_none()
+                        && value.as_str().is_none_or(|text| !text.is_empty())
+                })
+            });
         if let Some(own) = own {
             let mut target = vec![yaml::Seg::key("configurations"), yaml::Seg::key(platform)];
             target.extend(own);
@@ -1323,5 +1654,174 @@ mod tests {
         };
         let refused = Planner::target("p", (&indexed, &[0]), (&data, &block), &held).unwrap_err();
         assert_eq!(refused.0, "field_unset");
+    }
+
+    /// The snake_case words of a source that are neither codes nor one of
+    /// these (a platform, a kind, a field's name, a path): a new one means a
+    /// code that is not in [`CODES`], or a word to name here.
+    const NOT_CODES: &[&str] = &[
+        "alert_severity",
+        "carbon_black_cloud",
+        "google_secops",
+        "microsoft_defender",
+        "only_block",
+        "policy_id",
+        "risk_score",
+        "sentinel_one",
+        "single_event",
+        "sub_queries",
+        "sub_query",
+        "sysdig_falco_definition",
+        "sysdig_policy_membership",
+        "sysdig_policy_name",
+    ];
+
+    /// The string literals of Rust source, comments and char literals left
+    /// out: `"..."` with its escapes, and raw strings (`r"..."`, `r#"..."#`).
+    fn literals(source: &str) -> Vec<String> {
+        let chars: Vec<char> = source.chars().collect();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < chars.len() {
+            let here = chars[at];
+            let next = chars.get(at + 1).copied();
+            if here == '/' && next == Some('/') {
+                while at < chars.len() && chars[at] != '\n' {
+                    at += 1;
+                }
+            } else if here == '/' && next == Some('*') {
+                let mut depth = 0;
+                while at < chars.len() {
+                    if chars[at] == '/' && chars.get(at + 1) == Some(&'*') {
+                        depth += 1;
+                        at += 2;
+                    } else if chars[at] == '*' && chars.get(at + 1) == Some(&'/') {
+                        depth -= 1;
+                        at += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        at += 1;
+                    }
+                }
+            } else if here == '\'' {
+                // A char literal ('"', '\'', 'a') or a lifetime.
+                if next == Some('\\') {
+                    at += 2;
+                    while at < chars.len() && chars[at] != '\'' {
+                        at += 1;
+                    }
+                    at += 1;
+                } else if chars.get(at + 2) == Some(&'\'') {
+                    at += 3;
+                } else {
+                    at += 1;
+                }
+            } else if here == 'r' && matches!(next, Some('"' | '#')) {
+                let mut hashes = 0;
+                let mut end = at + 1;
+                while chars.get(end) == Some(&'#') {
+                    hashes += 1;
+                    end += 1;
+                }
+                if chars.get(end) != Some(&'"') {
+                    at += 1;
+                    continue;
+                }
+                let close: String = std::iter::once('"')
+                    .chain(std::iter::repeat_n('#', hashes))
+                    .collect();
+                let body: String = chars[end + 1..].iter().collect();
+                let text = body
+                    .split_once(&close)
+                    .map_or(body.as_str(), |(text, _)| text);
+                at = end + 1 + text.chars().count() + close.len();
+                out.push(text.to_owned());
+            } else if here == '"' {
+                let mut text = String::new();
+                at += 1;
+                while at < chars.len() && chars[at] != '"' {
+                    if chars[at] == '\\' {
+                        at += 1;
+                    }
+                    if let Some(c) = chars.get(at) {
+                        text.push(*c);
+                    }
+                    at += 1;
+                }
+                at += 1;
+                out.push(text);
+            } else {
+                at += 1;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_literal_reader_handles_escapes_raw_strings_chars_and_comments() {
+        let source = "let a = \"x_y\"; // \"in_comment\"\nlet b = r#\"raw_one\"#; let c = '\"'; let d = \"e\\\"s_c\"; /* \"block_c\" */ let f = r\"plain_r\";";
+        assert_eq!(literals(source), ["x_y", "raw_one", "e\"s_c", "plain_r"]);
+    }
+
+    #[test]
+    fn every_code_a_source_of_the_engine_names_is_listed() {
+        // Every source file of the engine, not a chosen few.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/write_back");
+        let mut sources: Vec<String> = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                // The code, not the tests below it.
+                sources.push(text.split("#[cfg(test)]").next().unwrap().to_owned());
+            }
+        }
+        assert!(sources.len() >= 5, "{} sources", sources.len());
+        let listed: BTreeSet<&str> = CODES.iter().map(|(code, _)| *code).collect();
+        assert_eq!(listed.len(), CODES.len(), "a code is listed twice");
+        // A word that is not a code must not be one: the list is for the rest.
+        for word in NOT_CODES {
+            assert!(
+                !listed.contains(word),
+                "`{word}` is a code, not a known word"
+            );
+        }
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut uses: BTreeMap<String, usize> = BTreeMap::new();
+        for source in &sources {
+            for literal in literals(source) {
+                let word = !literal.is_empty()
+                    && literal.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    && (literal.contains('_')
+                        || ["lingering", "missing", "unplanned", "unsettled"]
+                            .contains(&literal.as_str()));
+                if word && !literal.starts_with('_') {
+                    *uses.entry(literal.clone()).or_default() += 1;
+                    seen.insert(literal);
+                }
+            }
+        }
+        for word in &seen {
+            assert!(
+                listed.contains(word.as_str()) || NOT_CODES.contains(&word.as_str()),
+                "`{word}` is in the engine's sources and is neither a listed code nor a known word"
+            );
+        }
+        // Each known word is still used, and each listed code is given by a
+        // source besides the list itself.
+        for word in NOT_CODES {
+            assert!(
+                seen.contains(*word),
+                "`{word}` is not in any source any more"
+            );
+        }
+        for (code, _) in CODES {
+            assert!(
+                uses.get(*code).copied().unwrap_or(0) >= 2,
+                "`{code}` is listed and no source gives it"
+            );
+        }
     }
 }

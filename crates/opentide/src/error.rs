@@ -18,6 +18,7 @@ use std::path::PathBuf;
 /// | [`Error::NoDocument`] | `no_json_document` |
 /// | [`Error::Lsp`] | `lsp_failed` |
 /// | [`Error::Deploy`] | the deploy's code: those of [`Error::Connector`], or the platform's own |
+/// | [`Error::Backtest`] | the failure's own code, and the jobs that may remain |
 /// | [`Error::Connector`] | `tenant_unreachable`, `tenant_timeout`, `tenant_gateway`, `tenant_answer_invalid`, `tenant_setup_invalid`, `credential_unset`, `authentication_failed`, `tenant_refused`, `query_timed_out`, `query_inconclusive`, `connector_crashed`, `interrupted`, `operation_unsupported`, `runtime_unavailable`, `network_unavailable` (the WASI build) |
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -54,6 +55,12 @@ pub enum Error {
     /// is reported as a deployed rule.
     #[error("{}", .0.message)]
     Deploy(Box<DeployFailed>),
+    /// A backtest failed (feature `connectors`) and a job it created on the
+    /// tenant may remain (Datadog's historical job; backtest 1.4). Its code
+    /// and message are the failure's own; the job's name is here, never in a
+    /// report.
+    #[error("{}", .0.cause)]
+    Backtest(Box<BacktestFailed>),
     /// A command run for its JSON document wrote none (it was interrupted, or
     /// its output is not JSON).
     #[error("the command wrote no JSON document (exit {exit_code}): {stderr}")]
@@ -90,6 +97,26 @@ pub enum Error {
         /// `query_inconclusive`).
         detail: Option<String>,
     },
+}
+
+/// A backtest that failed and left a job on the tenant that may remain
+/// ([`Error::Backtest`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BacktestFailed {
+    /// The failure itself, as it would be without a job to name.
+    pub cause: Error,
+    /// The names of the jobs that may remain on the tenant: delete them
+    /// there, or they run on.
+    pub jobs: Vec<String>,
+}
+
+impl BacktestFailed {
+    /// *cause*, with the *jobs* that may remain on the tenant.
+    #[must_use]
+    pub fn new(cause: Error, jobs: Vec<String>) -> Self {
+        Self { cause, jobs }
+    }
 }
 
 /// A failed deploy ([`Error::Deploy`]).
@@ -141,6 +168,16 @@ impl Error {
     /// of its own (a retired proxy setting).
     pub const CONFIGURATION_INVALID: &'static str = "configuration_invalid";
 
+    /// The names of the jobs a failed backtest left on the tenant, which may
+    /// remain there ([`Error::Backtest`]); empty for any other error.
+    #[must_use]
+    pub fn jobs(&self) -> &[String] {
+        match self {
+            Self::Backtest(failed) => &failed.jobs,
+            _ => &[],
+        }
+    }
+
     /// The stable code of this error (the table on [`Error`]).
     pub fn code(&self) -> &'static str {
         match self {
@@ -148,6 +185,7 @@ impl Error {
             | Self::Usage { code, .. }
             | Self::Connector { code, .. } => code,
             Self::Deploy(failed) => failed.code,
+            Self::Backtest(failed) => failed.cause.code(),
             Self::Io { .. } => "io_error",
             Self::NoDocument { .. } => "no_json_document",
             Self::Lsp { .. } => "lsp_failed",
@@ -212,6 +250,17 @@ mod tests {
                 "language server: broken pipe",
             ),
             (
+                Error::Backtest(Box::new(BacktestFailed::new(
+                    Error::Usage {
+                        code: "usage_invalid_value",
+                        message: "the window is empty".into(),
+                    },
+                    vec!["opentide backtest: Rule [run-1]".into()],
+                ))),
+                "usage_invalid_value",
+                "the window is empty",
+            ),
+            (
                 Error::Connector {
                     code: "tenant_refused",
                     platform: "splunk".into(),
@@ -227,6 +276,23 @@ mod tests {
             assert_eq!(error.code(), code);
             assert_eq!(error.to_string(), message);
         }
+    }
+
+    #[test]
+    fn a_backtest_failure_names_the_jobs_that_may_remain_and_no_other_error_does() {
+        let failed = Error::Backtest(Box::new(BacktestFailed::new(
+            Error::Usage {
+                code: "usage_invalid_value",
+                message: "x".into(),
+            },
+            vec!["job-a".into(), "job-b".into()],
+        )));
+        assert_eq!(failed.jobs(), ["job-a", "job-b"]);
+        let plain = Error::Usage {
+            code: "usage_invalid_value",
+            message: "x".into(),
+        };
+        assert!(plain.jobs().is_empty());
     }
 
     #[cfg(feature = "workspace")]

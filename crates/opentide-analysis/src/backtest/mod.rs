@@ -6,7 +6,7 @@
 //!
 //! I/O-free, like the rest of this crate, and read off the language's parse
 //! tree, never its text. One file per language (`kql`, `spl`, `cql`,
-//! `exabeam`, `lucene`) holds that language's three functions and [`source`]
+//! `exabeam`, `lucene`, and `datadog` for its source filter alone) holds that language's three functions and [`source`]
 //! the shared type; the functions below dispatch on [`LanguageId`]. Issues 06a
 //! (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source filter for all) filled
 //! the bodies of their own files. Where a function cannot tell, it answers the
@@ -22,11 +22,13 @@ use opentide_core::LanguageId;
 
 mod classify;
 pub mod cql;
+pub mod datadog;
 pub mod exabeam;
 pub mod kql;
 pub mod lucene;
 pub mod source;
 pub mod spl;
+pub mod yaral;
 
 pub use source::SourceFilter;
 
@@ -143,13 +145,19 @@ pub fn rebase(
 /// The sources `text` reads, and a query that counts their events with the
 /// rule's source filter alone, before the detection logic; `None` when they
 /// cannot be told.
+///
+/// Lucene has none, and so has every language with no arm here: a Lucene query is the rule's
+/// detection logic, so counting it would report a rule that is correctly quiet as `no_data`. The
+/// stream (Graylog) or watchlist (Carbon Black) is the block's setting, which each backtester
+/// counts on its own, or says it cannot.
 pub fn source_filter(language: LanguageId, text: &str) -> Option<SourceFilter> {
     match language {
         LanguageId::Kql => kql::source_filter(text),
         LanguageId::Spl => spl::source_filter(text),
         LanguageId::Cql => cql::source_filter(text),
         LanguageId::Exabeam => exabeam::source_filter(text),
-        LanguageId::Lucene => lucene::source_filter(text),
+        LanguageId::Datadog => datadog::source_filter(text),
+        LanguageId::Yaral => yaral::source_filter(text),
         _ => None,
     }
 }
@@ -165,13 +173,12 @@ mod tests {
     }
 
     /// The languages with no file here, which have no analysis.
-    const WITHOUT_FILES: [LanguageId; 6] = [
+    const WITHOUT_FILES: [LanguageId; 5] = [
         LanguageId::Esql,
         LanguageId::Eql,
         LanguageId::Kuery,
         LanguageId::Falco,
         LanguageId::Yara,
-        LanguageId::Datadog,
     ];
 
     #[test]
@@ -215,6 +222,20 @@ mod tests {
                 "{language:?}"
             );
         }
+    }
+
+    #[test]
+    fn datadog_has_a_source_filter_and_no_other_analysis() {
+        assert_eq!(
+            source_filter(LanguageId::Datadog, "source:okta status:error"),
+            Some(SourceFilter::new(["okta"], "source:okta"))
+        );
+        assert_eq!(source_filter(LanguageId::Datadog, "status:error"), None);
+        assert_eq!(
+            classify(LanguageId::Datadog, "source:okta"),
+            QueryShape::Unknown
+        );
+        assert!(!time_relative(LanguageId::Datadog, "source:okta"));
     }
 
     #[test]
@@ -300,6 +321,10 @@ mod tests {
                 substitutions: 1
             })
         );
+        assert_eq!(
+            source_filter(LanguageId::Kql, "T | where EventID == 1102"),
+            Some(SourceFilter::new(["T"], "['T']\n| count"))
+        );
     }
 
     #[test]
@@ -316,6 +341,16 @@ mod tests {
         assert_eq!(
             rebase(LanguageId::Spl, "index=main earliest=-1h", now()),
             Ok(Rebase::JobParameter)
+        );
+        assert_eq!(
+            source_filter(
+                LanguageId::Spl,
+                "index=wineventlog EventCode=1102 | stats count by host"
+            ),
+            Some(SourceFilter::new(
+                ["wineventlog"],
+                "index=wineventlog | stats count"
+            ))
         );
     }
 

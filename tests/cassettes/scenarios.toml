@@ -536,7 +536,16 @@ exit = 1
 
 [[scenario]]
 name = "golden/deploy-splunk"
-description = "deploy on Splunk's stand-in, the golden cases' cassette, recorded with the Rust CLI (#1657): a saved search looked up (404), created and its settings set in two updates, then the saved searches whose description names the rule listed (none other to delete); a retired one already absent, then the saved searches that name it listed (none)."
+description = "deploy on Splunk's stand-in, the golden cases' cassette, recorded with the Rust CLI (#1657): a saved search looked up (404), created and its settings set in two updates, then the saved searches whose description names the rule listed (none other to delete); a retired one read, deleted and the saved searches that name it listed (none). The saved search the retirement names is held (`golden/deploy-splunk-gone` holds the one already absent)."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform splunk --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+tenant = ["{python}", "tests/cassettes/splunk/tenant.py"]
+routes = ["splunk.invalid"]
+secrets = ["SPLUNK_TOKEN"]
+cwd = "repo"
+
+[[scenario]]
+name = "golden/deploy-splunk-gone"
+description = "deploy on Splunk's stand-in, the golden cases' cassette (#3849): a rule to retire that the tenant no longer holds. Its read answers 404 `Could not find object`, so the rule is skipped as already gone, not deployed (the same run as `golden/deploy-splunk` otherwise)."
 client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform splunk --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
 tenant = ["{python}", "tests/cassettes/splunk/tenant.py"]
 routes = ["splunk.invalid"]

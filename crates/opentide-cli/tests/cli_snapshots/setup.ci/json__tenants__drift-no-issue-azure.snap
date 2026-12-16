@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: setup.ci/json/tenants/drift-no-issue-azure
 ---
-args: opentide --json setup ci azure --default-branch main --drift --no-drift-issue --yes
+args: opentide --json setup ci azure --default-branch main --drift --no-drift-issue --no-backtest --yes
 exit: 0
 
 ━━━ stdout · json, 1 lines

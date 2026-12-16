@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: setup.ci/json/tenants/drift-options-azure
 ---
-args: opentide --json setup ci azure --default-branch main --drift --drift-strategy PREVIEW --drift-platform splunk --drift-schedule '*/30 2-4 * * MON-FRI' --drift-fix-pr --yes
+args: opentide --json setup ci azure --default-branch main --drift --drift-strategy PREVIEW --drift-platform splunk --drift-schedule '*/30 2-4 * * MON-FRI' --drift-fix-pr --no-backtest --yes
 exit: 0
 
 ━━━ stdout · json, 1 lines

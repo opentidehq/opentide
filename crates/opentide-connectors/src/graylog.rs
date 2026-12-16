@@ -911,35 +911,71 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 #[must_use]
 pub fn unchanged(held: &Json, expected: &Json, enabled: bool) -> bool {
     let wanted = if enabled { "ENABLED" } else { "DISABLED" };
-    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, true)
+    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, "")
 }
 
 /// Whether *held* has what *sent* has and nothing more: an object's members one
-/// by one (`top`: the definition itself, whose members Graylog also writes).
-fn same_object(sent: &Json, held: &Json, top: bool) -> bool {
+/// by one (the definition itself, whose members Graylog also writes, has the
+/// empty path `at`; elsewhere `at` is the object's path as the drift report
+/// prints it).
+fn same_object(sent: &Json, held: &Json, at: &str) -> bool {
     let (Some(sent), Some(held)) = (sent.as_object(), held.as_object()) else {
         return false;
+    };
+    let top = at.is_empty();
+    let below = |key: &str| {
+        if top {
+            key.to_owned()
+        } else {
+            format!("{at}.{key}")
+        }
     };
     sent.iter()
         .filter(|(key, _)| !(top && *key == "state"))
         .all(|(key, value)| match held.get(key) {
             Some(have) if top && SETS.contains(&key.as_str()) => same_set(value, have),
-            Some(have) => same(value, have),
+            Some(have) => same(value, have, &below(key)),
             None => is_empty(value),
         })
         && held.iter().all(|(key, have)| {
             sent.contains_key(key)
                 || (top && SERVER_FIELDS.contains(&key.as_str()))
                 || is_empty(have)
+                || is_default(&below(key), have)
         })
 }
 
+/// The value Graylog writes for a member a deploy leaves out, at `path` (as
+/// the drift report prints it): an aggregation's `config.event_limit` is `0`
+/// (a filter keeps the limit it was sent), and each template provider of the
+/// `field_spec` gets `exclude_empty_fields: true`. Recorded from Graylog
+/// 7.2.2. Only a member the deploy does not send is excused: a deploy that
+/// sends either with another value is compared as a value, and a tenant that
+/// holds another value (`event_limit: 7`) is a difference.
+fn is_default(path: &str, value: &Json) -> bool {
+    match value {
+        Json::Int(0) => path == "config.event_limit",
+        Json::Float(float) => *float == 0.0 && path == "config.event_limit",
+        Json::Bool(true) => {
+            path.starts_with("field_spec.")
+                && path.contains(".providers[")
+                && path.ends_with("].exclude_empty_fields")
+        }
+        _ => false,
+    }
+}
+
 /// Whether a member sent and the one held are the same value.
-fn same(sent: &Json, held: &Json) -> bool {
+fn same(sent: &Json, held: &Json, at: &str) -> bool {
     match (sent, held) {
-        (Json::Object(_), Json::Object(_)) => same_object(sent, held, false),
+        (Json::Object(_), Json::Object(_)) => same_object(sent, held, at),
         (Json::Array(sent), Json::Array(held)) => {
-            sent.len() == held.len() && sent.iter().zip(held).all(|(sent, held)| same(sent, held))
+            sent.len() == held.len()
+                && sent
+                    .iter()
+                    .zip(held)
+                    .enumerate()
+                    .all(|(index, (sent, held))| same(sent, held, &format!("{at}[{index}]")))
         }
         (Json::Int(whole), Json::Float(float)) | (Json::Float(float), Json::Int(whole)) => {
             #[expect(
@@ -956,7 +992,7 @@ fn same(sent: &Json, held: &Json) -> bool {
 /// Whether two lists hold the same items, in any order.
 fn same_set(sent: &Json, held: &Json) -> bool {
     let (Json::Array(sent), Json::Array(held)) = (sent, held) else {
-        return same(sent, held);
+        return same(sent, held, "");
     };
     sent.iter().all(|item| held.contains(item)) && held.iter().all(|item| sent.contains(item))
 }
@@ -1199,7 +1235,7 @@ pub fn resolve_streams(
     aliases: &[String],
 ) -> Result<Vec<String>, ConnectorError> {
     let names: Vec<String> = if aliases.is_empty() {
-        cx.tenant.list("streams").to_vec()
+        cx.tenant.strings("streams")
     } else {
         aliases.to_vec()
     };
@@ -1830,7 +1866,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     server: &SERVER_FIELDS,
     report_added: true,
     false_is_empty: false,
-    default: crate::drift::no_default,
+    default: is_default,
     omitted: crate::drift::no_default,
     required: &[],
     null_is_absent: false,

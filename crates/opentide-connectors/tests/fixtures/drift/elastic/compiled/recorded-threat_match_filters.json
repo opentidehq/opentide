@@ -1,0 +1,119 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000011",
+    "type": "threat_match",
+    "name": "Drift Threat Filters",
+    "description": "Threat filters for the live drift pass.",
+    "enabled": true,
+    "severity": "high",
+    "risk_score": 73,
+    "interval": "5m",
+    "from": "now-6m",
+    "to": "now",
+    "language": "kuery",
+    "query": "source.ip:*",
+    "index": [
+      "logs-*"
+    ],
+    "threat_index": [
+      "threat-intel-*"
+    ],
+    "threat_query": "threat.indicator.type:ip",
+    "threat_language": "kuery",
+    "threat_filters": [
+      {
+        "meta": {
+          "key": "threat.feed.name",
+          "negate": false,
+          "disabled": false,
+          "type": "phrase",
+          "params": {
+            "query": "abuse"
+          }
+        },
+        "query": {
+          "match_phrase": {
+            "threat.feed.name": "abuse"
+          }
+        }
+      },
+      {
+        "meta": {
+          "alias": "all"
+        },
+        "query": {
+          "match_all": {}
+        }
+      }
+    ],
+    "threat_indicator_path": "threat.indicator",
+    "threat_mapping": [
+      {
+        "entries": [
+          {
+            "type": "mapping",
+            "field": "source.ip",
+            "value": "threat.indicator.ip"
+          },
+          {
+            "type": "mapping",
+            "field": "source.port",
+            "value": "threat.indicator.port",
+            "negate": true
+          }
+        ]
+      }
+    ],
+    "tags": [
+      "opentide"
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "threat_match",
+    "query": "source.ip:*",
+    "threat": {
+      "index": [
+        "threat-intel-*"
+      ],
+      "query": "threat.indicator.type:ip",
+      "language": "kuery",
+      "mapping": [
+        {
+          "entries": [
+            {
+              "field": "source.ip",
+              "value": "threat.indicator.ip",
+              "type": "mapping"
+            },
+            {
+              "field": "source.port",
+              "value": "threat.indicator.port",
+              "type": "mapping",
+              "negate": true
+            }
+          ]
+        }
+      ],
+      "filters": [
+        {
+          "field": "threat.feed.name",
+          "value": "abuse"
+        },
+        {
+          "meta": {
+            "alias": "all"
+          },
+          "query": {
+            "match_all": {}
+          }
+        }
+      ],
+      "indicator_path": "threat.indicator"
+    },
+    "building_block": false
+  }
+}

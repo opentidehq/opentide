@@ -4,8 +4,8 @@ use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
 use crate::tree::{
-    DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, MigrateArgs, MigrateCommand,
-    RootCommand, SyncArgs, SyncCommand,
+    BacktestArgs, DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, MigrateArgs,
+    MigrateCommand, RootCommand, SyncArgs, SyncCommand,
 };
 use std::io::Write;
 
@@ -60,6 +60,7 @@ impl Run<'_> {
             RootCommand::Setup(args) => self.setup(args, &line.matches),
             RootCommand::Doctor(args) => self.doctor(args),
             RootCommand::Drift(args) => self.drift(args),
+            RootCommand::Backtest(args) => self.backtest(args),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::VocabScope(args)),
             }) => crate::commands::migrate::run(
@@ -109,6 +110,42 @@ impl Run<'_> {
                 text: self.mode != Mode::Json && !self.globals.quiet,
                 proxy: self.globals.proxy.as_deref(),
                 interrupted: &interrupted,
+            },
+        )
+    }
+
+    /// `opentide backtest`, from its parsed arguments.
+    fn backtest(&self, args: &BacktestArgs) -> crate::commands::Report {
+        let interrupt = self.host.interrupt.clone();
+        let interrupted = || interrupt.requested();
+        crate::commands::backtest::run(
+            &crate::commands::backtest::Args {
+                platforms: args.platforms.iter().map(|p| p.0.clone()).collect(),
+                tenants: args.tenants.clone(),
+                changed: args.changed,
+                all: args.all,
+                files: args.files.clone(),
+                uuids: args.uuids.clone(),
+                window: args.window.clone(),
+                from: args.from.clone(),
+                to: args.to.clone(),
+                phases: args.phases.clone(),
+                no_base: args.no_base,
+                as_deployed: args.as_deployed,
+                plan: args.plan,
+                calibrate: args.calibrate,
+                samples: args.samples.clone(),
+                format: args.format.clone(),
+                output: args.output.clone(),
+            },
+            &crate::commands::backtest::Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                version: &self.host.version,
+                interrupted: &interrupted,
+                now: jiff::Timestamp::now(),
             },
         )
     }
@@ -164,7 +201,6 @@ impl Run<'_> {
             delete: fix.delete,
             yes: fix.yes,
         };
-        let json = self.mode == Mode::Json;
         let lines = crate::commands::deploy_send::Lines {
             sink: self.host.log_sink.clone(),
             console: self.console(self.host.stderr_tty),
@@ -185,7 +221,6 @@ impl Run<'_> {
                 interrupted,
                 now: jiff::Timestamp::now(),
                 lines,
-                json,
                 debug: self.globals.debug,
             },
         )

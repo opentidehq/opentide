@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "actions[0].params.message",
+      "kind": "changed",
+      "expected": "<redacted>",
+      "observed": "<redacted>"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+# expect: backtest_empty_conditions
+[[overrides]]
+name = "match-nothing-yet"
+conditions = {}
+daily_mean = 2
+daily_peak = 10

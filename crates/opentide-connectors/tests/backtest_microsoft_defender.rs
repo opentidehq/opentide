@@ -17,6 +17,7 @@ use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::Clock;
+use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::microsoft_defender::{
     self, DefenderBacktest, Endpoints, Meter, Pace, bins_text, rows_text, shared_pace,
 };
@@ -31,7 +32,7 @@ use opentide_connectors::pace::{Clock as PaceClock, Pacer};
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::token::TokenCache;
 use opentide_connectors::{
-    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant,
+    ConnectorError, Environment, HttpClient, HttpSettings, Platform, Tenant, backtest_connection,
 };
 use opentide_core::LanguageId;
 use tokio_util::sync::CancellationToken;
@@ -139,7 +140,18 @@ impl Stand {
         Self::build("soc", settings).await
     }
 
+    /// A tenant connected as the executor connects one: `backtest_connection`
+    /// on the settings [`http_settings`] makes of `base` and the backtester's
+    /// own limits, so a request may wait [`Limits::request_timeout`].
+    async fn through_backtest_connection(base: HttpSettings) -> Self {
+        Self::connect("soc", base, true).await
+    }
+
     async fn build(name: &str, settings: HttpSettings) -> Self {
+        Self::connect(name, settings, false).await
+    }
+
+    async fn connect(name: &str, settings: HttpSettings, through: bool) -> Self {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(TOKEN_PATH))
@@ -154,16 +166,31 @@ impl Stand {
         ))
         .unwrap();
         let env = Environment::default().with("DEFENDER_CLIENT_SECRET", SECRET);
-        let tenant = Tenant::from_setup(
-            "microsoft_defender",
-            name,
-            &setup,
-            &env,
-            Mode::Required,
-            &settings,
-        )
-        .unwrap();
-        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let (tenant, http) = if through {
+            let (tenant, http, _) = backtest_connection(
+                "microsoft_defender",
+                name,
+                &setup,
+                None,
+                &env,
+                &settings,
+                None,
+            )
+            .unwrap();
+            (tenant, http)
+        } else {
+            let tenant = Tenant::from_setup(
+                "microsoft_defender",
+                name,
+                &setup,
+                &env,
+                Mode::Required,
+                &settings,
+            )
+            .unwrap();
+            let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+            (tenant, http)
+        };
         Self {
             server,
             tenant,
@@ -254,6 +281,7 @@ impl Stand {
 
 fn rows_request(from: &str, to: &str) -> RowsRequest {
     RowsRequest {
+        scope: Vec::new(),
         text: "DeviceLogonEvents | where ActionType == 'LogonFailed'".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -265,6 +293,7 @@ fn rows_request(from: &str, to: &str) -> RowsRequest {
 
 fn bins_request(from: &str, to: &str) -> BinsRequest {
     BinsRequest {
+        scope: Vec::new(),
         text: "DeviceLogonEvents | where ActionType == 'LogonFailed'".into(),
         language: LanguageId::Kql,
         span: span(from, to),
@@ -484,7 +513,7 @@ async fn an_ingest_clock_rule_whose_query_does_not_parse_is_refused_and_nothing_
 #[tokio::test]
 async fn the_retention_is_the_thirty_days_advanced_hunting_keeps_and_asks_no_one() {
     let stand = Stand::new().await;
-    let kept = stand.backtester().retention(stand.cx()).await.unwrap();
+    let kept = stand.backtester().retention(stand.cx(), &[]).await.unwrap();
     assert_eq!(kept, Some(Duration::from_hours(720)));
     assert_eq!(stand.server.received_requests().await.unwrap().len(), 0);
 }
@@ -1312,18 +1341,45 @@ fn the_meter_is_a_rolling_window() {
 
 #[test]
 fn the_budgets_are_a_share_of_microsofts_allowance() {
+    // 10 minutes an hour; 3 hours a day (the lower of the two figures the
+    // vendor's pages give); the backtest takes half of each.
+    assert_eq!(
+        microsoft_defender::HOURLY_QUERY_TIME,
+        Duration::from_mins(10)
+    );
     assert_eq!(
         microsoft_defender::DAILY_QUERY_TIME,
-        Duration::from_hours(4)
+        Duration::from_hours(3)
+    );
+    assert_eq!(microsoft_defender::HEADROOM, 2);
+    assert_eq!(
+        microsoft_defender::HOURLY_QUERY_BUDGET,
+        Duration::from_mins(5)
     );
     assert_eq!(
         microsoft_defender::QUERY_TIME_BUDGET,
-        Duration::from_hours(2)
+        Duration::from_mins(90)
     );
+    assert_eq!(microsoft_defender::HOURLY_WINDOW, Duration::from_hours(1));
     assert_eq!(microsoft_defender::METER_WINDOW, Duration::from_hours(24));
     assert_eq!(microsoft_defender::PACED_REQUESTS, 30);
     assert_eq!(microsoft_defender::PACE_WINDOW, Duration::from_secs(60));
-    assert_eq!(Meter::shared().budget(), Duration::from_hours(2));
+    // The process's meter holds both limits: the day's budget is the longest.
+    assert_eq!(Meter::shared().budget(), Duration::from_mins(90));
+}
+
+/// Which budget goes with which window on the process's meter: five minutes of
+/// the hour and ninety of the day, never the other way about.
+#[test]
+fn the_process_meter_pairs_each_budget_with_its_own_window() {
+    let limits = Meter::shared().limits().to_vec();
+    assert_eq!(
+        limits,
+        vec![
+            (Duration::from_mins(5), Duration::from_hours(1)),
+            (Duration::from_mins(90), Duration::from_hours(24)),
+        ]
+    );
 }
 
 #[test]
@@ -1438,11 +1494,15 @@ async fn a_cancelled_run_does_not_wait_for_a_slot() {
 
 // --- the server's limits, the timeout, the 401 --------------------------------
 
-#[tokio::test]
-async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
-    // the tenant's read timeout is 1 s; the server answers after 1.5 s
-    let stand = Stand::with_settings(HttpSettings {
-        timeout: Duration::from_secs(1),
+/// A tenant whose own timeout is 300 ms (so its client reads for at most
+/// 600 ms: the connect limit and the timeout), and a server that answers
+/// `rows` after one second.
+async fn a_slow_answer(
+    connect: fn(HttpSettings) -> std::pin::Pin<Box<dyn std::future::Future<Output = Stand>>>,
+) -> Stand {
+    let stand = connect(HttpSettings {
+        timeout: Duration::from_millis(300),
+        retry: RetryPolicy::none(),
         ..HttpSettings::default()
     })
     .await;
@@ -1451,10 +1511,19 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(fixture("rows"))
-                .set_delay(Duration::from_millis(1500)),
+                .set_delay(Duration::from_secs(1)),
         )
         .mount(&stand.server)
         .await;
+    stand
+}
+
+#[tokio::test]
+async fn a_query_longer_than_the_tenants_timeout_is_waited_for_through_the_executors_connection() {
+    // the tenant's own timeout is 300 ms; the server answers after 1 s, past
+    // the client's 600 ms read, and well under the request timeout
+    let stand =
+        a_slow_answer(|settings| Box::pin(Stand::through_backtest_connection(settings))).await;
     let rows = stand
         .backtester()
         .rows(stand.cx(), &one_hour())
@@ -1465,13 +1534,26 @@ async fn a_query_longer_than_the_tenants_timeout_is_waited_for() {
     assert!(!rows.partial);
 }
 
+#[tokio::test]
+async fn the_same_answer_on_a_connection_that_was_not_raised_is_cut_and_truncated() {
+    // what the wiring is for: the plain connection reads 600 ms and gives up
+    let stand = a_slow_answer(|settings| Box::pin(Stand::with_settings(settings))).await;
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &one_hour())
+        .await
+        .unwrap();
+    assert_eq!(rows, rows_of("truncated"));
+    assert_eq!(stand.queries().await.len(), 1);
+}
+
 #[test]
-fn the_requests_own_timeout_is_longer_than_the_servers() {
-    assert_eq!(microsoft_defender::QUERY_TIMEOUT, Duration::from_secs(600));
-    assert!(microsoft_defender::REQUEST_MARGIN > Duration::ZERO);
-    assert!(
-        microsoft_defender::QUERY_TIMEOUT + microsoft_defender::REQUEST_MARGIN
-            > HttpSettings::default().timeout
+fn the_backtesters_request_timeout_is_the_servers_limit_and_a_margin() {
+    let limits = DefenderBacktest::default().limits();
+    assert_eq!(limits.request_timeout, Duration::from_secs(630));
+    assert_eq!(
+        read_timeout(&limits, &HttpSettings::default()),
+        Duration::from_secs(630),
     );
 }
 
@@ -1481,7 +1563,12 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
         max_retries: 2,
         base_delay: Duration::from_millis(1),
     };
-    let stand = Stand::with_retry(retry).await;
+    let stand = Stand::with_settings(HttpSettings {
+        retry,
+        timeout: Duration::from_millis(300),
+        ..HttpSettings::default()
+    })
+    .await;
     Mock::given(method("POST"))
         .and(path(HUNT_PATH))
         .respond_with(
@@ -1491,8 +1578,11 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
         )
         .mount(&stand.server)
         .await;
-    let backtester = stand.backtester().timeout(Duration::from_millis(300));
-    let rows = backtester.rows(stand.cx(), &one_hour()).await.unwrap();
+    let rows = stand
+        .backtester()
+        .rows(stand.cx(), &one_hour())
+        .await
+        .unwrap();
     assert_eq!(rows, rows_of("truncated"));
     assert_eq!(stand.queries().await.len(), 1);
 }
@@ -1624,6 +1714,8 @@ async fn a_401_after_the_new_token_is_an_authentication_error() {
 
 fn source_request(count_query: &str) -> SourceRequest {
     SourceRequest {
+        origin: opentide_connectors::backtest::SourceOrigin::Query,
+        scope: Vec::new(),
         language: LanguageId::Kql,
         filter: SourceFilter::new(["DeviceLogonEvents"], count_query),
         span: span("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
@@ -1915,4 +2007,114 @@ async fn two_backtesters_of_one_tenant_spend_one_call_budget() {
 async fn another_tenant_is_not_charged_for_it() {
     let other = opentide_connectors::TenantLabel::new("microsoft_defender", "untouched-tenant");
     assert_eq!(calls_left(&other), microsoft_defender::PACED_REQUESTS);
+}
+
+// --- the vendor's limits: an hour and a day ------------------------------------
+
+#[tokio::test]
+async fn the_hourly_limit_stops_a_run_the_daily_one_would_let_through() {
+    // 4 s a query. 8 s an hour (and a day's much larger): after two queries the
+    // hour is spent, so a third is not sent; an hour later it is.
+    let stand = Stand::new().await;
+    let clock = Arc::new(Manual::default());
+    let meter = Arc::new(Meter::with_limits(
+        &[
+            (Duration::from_secs(8), microsoft_defender::HOURLY_WINDOW),
+            (Duration::from_hours(2), microsoft_defender::METER_WINDOW),
+        ],
+        clock.clone(),
+    ));
+    let backtester = four_seconds_a_query(&stand, meter.clone()).await;
+    let error = backtester
+        .rows(stand.cx(), &three_chunks())
+        .await
+        .unwrap_err();
+    assert!(is_quota(&error), "{error:?}");
+    assert_eq!(
+        stand.queries().await.len(),
+        2,
+        "two sent, the third held back"
+    );
+    // Not an hour: still spent.
+    clock.advance(Duration::from_mins(59));
+    assert!(meter.exhausted(&stand.tenant.label));
+    // Exactly an hour after the queries: they are out of the hour (the day's
+    // total still counts both).
+    clock.advance(Duration::from_mins(1));
+    assert!(!meter.exhausted(&stand.tenant.label));
+    assert_eq!(
+        meter.spent_in(&stand.tenant.label, microsoft_defender::METER_WINDOW),
+        Duration::from_secs(8)
+    );
+    assert_eq!(
+        meter.spent_in(&stand.tenant.label, microsoft_defender::HOURLY_WINDOW),
+        Duration::ZERO
+    );
+}
+
+#[tokio::test]
+async fn the_daily_limit_stops_a_run_the_hourly_one_would_let_through() {
+    let stand = Stand::new().await;
+    let clock = Arc::new(Manual::default());
+    let meter = Arc::new(Meter::with_limits(
+        &[
+            (Duration::from_hours(1), microsoft_defender::HOURLY_WINDOW),
+            (Duration::from_secs(8), microsoft_defender::METER_WINDOW),
+        ],
+        clock,
+    ));
+    let backtester = four_seconds_a_query(&stand, meter).await;
+    let error = backtester
+        .rows(stand.cx(), &three_chunks())
+        .await
+        .unwrap_err();
+    assert!(is_quota(&error), "{error:?}");
+    assert_eq!(stand.queries().await.len(), 2);
+}
+
+#[tokio::test]
+async fn two_backtesters_of_one_tenant_spend_one_process_wide_account() {
+    // `DefenderBacktest::new` meters on `Meter::shared()`: two of them, as two
+    // connections of a process are, share a tenant's account; another tenant
+    // has its own.
+    let one = Stand::named("shared-account-a").await;
+    let other = Stand::named("shared-account-b").await;
+    one.answer("rows_stats").await;
+    other.answer("rows_stats").await;
+    let first = default_metered(&one);
+    let second = default_metered(&one);
+    let elsewhere = default_metered(&other);
+    first.rows(one.cx(), &one_hour()).await.unwrap();
+    let shared = Meter::shared();
+    assert_eq!(shared.spent(&one.tenant.label), Duration::from_secs(4));
+    second.rows(one.cx(), &one_hour()).await.unwrap();
+    assert_eq!(shared.spent(&one.tenant.label), Duration::from_secs(8));
+    assert_eq!(shared.spent(&other.tenant.label), Duration::ZERO);
+    elsewhere.rows(other.cx(), &one_hour()).await.unwrap();
+    assert_eq!(shared.spent(&other.tenant.label), Duration::from_secs(4));
+    assert_eq!(shared.spent(&one.tenant.label), Duration::from_secs(8));
+    // The hour's budget spent on the process-wide account holds back the
+    // other backtester too, with nothing sent.
+    shared.charge(&one.tenant.label, microsoft_defender::HOURLY_QUERY_BUDGET);
+    let sent = one.server.received_requests().await.unwrap().len();
+    let error = second.rows(one.cx(), &one_hour()).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("share of the advanced hunting query time"),
+        "{error:?}"
+    );
+    assert_eq!(one.server.received_requests().await.unwrap().len(), sent);
+}
+
+/// A backtester of `stand` on the process's own meter, as every backtester made
+/// without `metered` is.
+fn default_metered(stand: &Stand) -> DefenderBacktest {
+    DefenderBacktest::new(Arc::new(TokenCache::new()))
+        .paced(microsoft_defender::pace())
+        .at(Endpoints {
+            login: stand.server.uri(),
+            hunting: format!("{}{HUNT_PATH}", stand.server.uri()),
+        })
+        .counting_from(at(NOW))
 }

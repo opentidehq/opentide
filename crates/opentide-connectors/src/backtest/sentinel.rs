@@ -149,10 +149,12 @@ pub const PACED_REQUESTS: usize = 200;
 /// The window the vendor's 200 requests are counted in.
 pub const PACE_WINDOW: Duration = Duration::from_secs(30);
 pub use super::kql::INGEST_LAG;
-/// How much longer than the server's wait a request is held before it is
-/// given up (`Prefer: wait` is the server's bound, the request's own timeout
-/// is the client's, and must be the longer or the tenant's 120 s read timeout
-/// cuts a long query).
+/// How much longer than the server's wait the client waits for an answer
+/// (`Prefer: wait` is the server's bound): [`MAX_WAIT`] and this is
+/// [`Limits::request_timeout`], which the executor builds the tenant's
+/// transport with ([`backtest_connection`](crate::backtest_connection)). No
+/// request sets a timeout of its own: it could not lengthen the transport's
+/// per-read limit, and a long query would be cut there.
 pub const REQUEST_MARGIN: Duration = Duration::from_secs(30);
 /// How far back the oldest record is looked for: the longest interactive
 /// retention of a workspace (two years).
@@ -197,7 +199,6 @@ pub struct SentinelBacktest {
     tokens: Arc<TokenCache>,
     endpoints: Endpoints,
     pace: Pace,
-    timeout: Duration,
 }
 
 impl Default for SentinelBacktest {
@@ -206,7 +207,6 @@ impl Default for SentinelBacktest {
             tokens: Arc::default(),
             endpoints: Endpoints::default(),
             pace: pace(),
-            timeout: MAX_WAIT + REQUEST_MARGIN,
         }
     }
 }
@@ -232,14 +232,6 @@ impl SentinelBacktest {
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
         self.pace = pace;
-        self
-    }
-
-    /// The same backtester giving up on a request after `timeout`: by default
-    /// the server's wait ([`MAX_WAIT`]) and [`REQUEST_MARGIN`].
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
         self
     }
 
@@ -418,7 +410,6 @@ impl SentinelBacktest {
             .header("Content-Type", "application/json")
             .header("Prefer", format!("wait={wait}"))
             .body(bytes.to_vec())
-            .timeout(self.timeout)
             .build()
             .map_err(|error| ConnectorError::Setup {
                 platform: PLATFORM.into(),
@@ -520,9 +511,17 @@ enum Sent {
 }
 
 /// What a query that did not answer `200` says: the class and the status,
-/// fixed text.
+/// fixed text. A `401` or a `403` is a refused credential (the identity cannot
+/// read the workspace), as the other platforms read it; any other refusal is
+/// a query Log Analytics will not run.
 fn failure(status: u16, tenant: &str) -> ConnectorError {
-    if crate::error::is_inconclusive(status) {
+    if matches!(status, 401 | 403) {
+        ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            format!("Log Analytics refused the credentials for {tenant} with HTTP {status}"),
+        )
+    } else if crate::error::is_inconclusive(status) {
         ConnectorError::inconclusive(
             PLATFORM,
             tenant,
@@ -708,12 +707,14 @@ impl Backtester for SentinelBacktest {
             native_chunk: None,
             concurrency: CONCURRENCY,
             per_minute: u32::try_from(PACED_REQUESTS as u64 * 60 / PACE_WINDOW.as_secs()).ok(),
+            request_timeout: MAX_WAIT + REQUEST_MARGIN,
         }
     }
 
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
             let now = Timestamp::now();
@@ -916,6 +917,34 @@ mod tests {
             failure(404, "soc").to_string(),
             "Log Analytics refused the backtest's query with HTTP 404 on soc"
         );
+    }
+
+    #[test]
+    fn a_401_and_a_403_are_a_refused_credential_with_fixed_text() {
+        for status in [401_u16, 403] {
+            let error = failure(status, "soc");
+            assert!(
+                matches!(error, ConnectorError::Authentication { .. }),
+                "{status}: {error:?}"
+            );
+            assert_eq!(
+                error.to_string(),
+                format!("Log Analytics refused the credentials for soc with HTTP {status}")
+            );
+        }
+        // the statuses beside them are not
+        for status in [400_u16, 402, 404, 405, 499] {
+            assert!(
+                matches!(failure(status, "soc"), ConnectorError::Refused { .. }),
+                "{status}"
+            );
+        }
+        for status in [408_u16, 429, 500, 502, 503, 504] {
+            assert!(
+                matches!(failure(status, "soc"), ConnectorError::Inconclusive { .. }),
+                "{status}"
+            );
+        }
     }
 
     #[test]

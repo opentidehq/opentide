@@ -32,7 +32,7 @@
 use jiff::Timestamp;
 use opentide_lucene::{SyntaxKind as K, SyntaxNode};
 
-use super::{NotRebasable, QueryShape, Rebase, SourceFilter};
+use super::{NotRebasable, QueryShape, Rebase};
 
 /// How `text` relates to the rows each run sees.
 pub(super) fn classify(text: &str) -> QueryShape {
@@ -66,9 +66,29 @@ fn has_date_math(root: &SyntaxNode) -> bool {
             let text = node.text().to_string();
             let bound = text.trim_start_matches(['>', '<', '=']);
             bound.len() < text.len() && bound.trim_matches('"').starts_with("now")
+                || (bound.is_empty() && quoted_bound_follows(&node))
         }
         _ => false,
     })
+}
+
+/// Whether the comparison `node` (`t:>=`, `t:<`) is followed by a quoted bound of date math
+/// (`t:>="now-1d"`): the parser reads the quoted bound as a clause of its own after the clause.
+fn quoted_bound_follows(node: &SyntaxNode) -> bool {
+    // The bound comes after the clause the comparison is in, however many nodes that is wrapped in:
+    // `t:>="now"`, `NOT t:>=...`, `-t:>=...` (a modifier), `t:(>="now")` (a group). Go up until a
+    // node has a next sibling.
+    let mut current = node.clone();
+    loop {
+        if let Some(next) = current.next_sibling() {
+            return next.kind() == K::PhraseQuery
+                && next.text().to_string().trim_matches('"').starts_with("now");
+        }
+        match current.parent() {
+            Some(parent) => current = parent,
+            None => return false,
+        }
+    }
 }
 
 /// Whether `text` reads the clock: date math in a range. Text that does not parse, and text with
@@ -91,17 +111,33 @@ pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable>
     })
 }
 
-/// No source filter: the query is the rule's detection logic, so counting it would report a rule that
-/// is correctly quiet as `no_data`. The stream (Graylog) or watchlist (Carbon Black) is the block's
-/// setting, which each backtester counts on its own, or says it cannot.
-pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
-    let _ = text;
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backtest::source_filter;
+    use opentide_core::LanguageId;
+
+    #[test]
+    fn a_comparison_followed_by_a_quoted_bound_is_date_math_only_when_the_bound_starts_with_now() {
+        // The quoted bound is a clause of its own after the comparison: a phrase that is not
+        // date math, and a word that starts with `now` but is no phrase, are neither the clock.
+        assert!(time_relative("t:>=\"now-1d\""));
+        assert!(time_relative("t:<\"now\""));
+        assert!(!time_relative("t:>=\"2020-01-01\""));
+        assert!(!time_relative("t:<\"yesterday\" AND x:y"));
+        assert!(!time_relative("t:>= nowhere"));
+        assert_eq!(
+            rebase("t:>=\"2020-01-01\"", at()),
+            Ok(Rebase::Rewritten {
+                text: "t:>=\"2020-01-01\"".to_owned(),
+                substitutions: 0
+            })
+        );
+        assert_eq!(
+            rebase("t:>=\"now-1d\"", at()),
+            Err(NotRebasable::Unsupported)
+        );
+    }
 
     fn at() -> Timestamp {
         "2026-12-04T01:00:00Z".parse().unwrap()
@@ -137,7 +173,7 @@ mod tests {
             assert_eq!(classify(text), QueryShape::Unknown, "`{text}`");
             assert!(time_relative(text), "`{text}`");
             assert_eq!(rebase(text, at()), Err(NotRebasable::Malformed), "`{text}`");
-            assert_eq!(source_filter(text), None, "`{text}`");
+            assert_eq!(source_filter(LanguageId::Lucene, text), None, "`{text}`");
         }
     }
 
@@ -176,6 +212,17 @@ mod tests {
             "t:>=now-1d AND u:b",
             "t:<now",
             "t:<=now",
+            "t:>=\"now-1d\"",
+            "t:>\"now-1h\"",
+            "t:<\"now\"",
+            "t:<=\"now/d\" AND a:b",
+            "NOT t:>=\"now-1d\"",
+            "-t:>=\"now-1d\"",
+            "+t:>=\"now-1d\"",
+            "!t:>=\"now-1d\"",
+            "a:b AND NOT t:>=\"now-1d\"",
+            "t:(>=\"now-1d\")",
+            "a:b -t:<\"now\" c:d",
         ] {
             assert!(time_relative(text), "`{text}`");
             assert_eq!(
@@ -211,7 +258,7 @@ mod tests {
             "t:[now-1h TO now]",
             "",
         ] {
-            assert_eq!(source_filter(text), None, "`{text}`");
+            assert_eq!(source_filter(LanguageId::Lucene, text), None, "`{text}`");
         }
     }
 }

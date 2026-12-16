@@ -1,0 +1,1 @@
+- **A backtest window that ends a fraction of a second past a midnight no longer loses its last day** ([#3704](https://github.com/opentidehq/opentide/issues/3704)). The series of alerts per day and the window's `days` now count the day the window's last instant is on.

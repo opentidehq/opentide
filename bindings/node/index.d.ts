@@ -64,6 +64,18 @@ export declare class Connection {
    */
   validateQuery(text: string, options?: QueryOptions | undefined | null): Promise<LiveCheck>
   /**
+   * Measures `rule` (a rule document: YAML text, or an object) on the
+   * tenant (`opentide backtest`) and resolves to the result's document
+   * (`BacktestResult`): counts, never rows, graded against the budget
+   * given or the bundled one. Read-only. A tenant that answers part of the
+   * way is a result (`incomplete`, `unreachable`), never a rejection.
+   * Rejects with `authentication_failed`, `tenant_unreachable`,
+   * `tenant_refused` (the vendor's words in `detail`), `interrupted`,
+   * `operation_unsupported`, `usage_invalid_value`, ... `options.signal`
+   * aborts it.
+   */
+  backtest(ruleDocument: string | object, options?: BacktestOptions | undefined | null): Promise<BacktestResult>
+  /**
    * Applies `operation` to the rule `ruleId` on the tenant, sending `body`
    * (the request `opentide deploy` compiles for this tenant) as its
    * bytes, and resolves to the platform's identifier of the rule. Rejects
@@ -172,6 +184,277 @@ export declare class Workspace {
    * that is neither built in nor a loaded plugin's.
    */
   tenants(platform: string): Array<TenantConfig>
+}
+
+/** The base version's measurement a result is compared with. */
+export interface BacktestBase {
+  /** The base's mean alerts a day. */
+  daily_mean: number
+  /** The base's busiest day. */
+  daily_peak: BacktestPeak
+}
+
+/** The budget a result is graded against. */
+export interface BacktestBudgetUsed {
+  /** The most alerts a day, on average. */
+  daily_mean: number
+  /** The most alerts on the busiest day. */
+  daily_peak: number
+  /** The most the mean may grow against the base, as a fraction. */
+  max_increase: number | null
+  /** The level of a breach. */
+  breach: 'off' | 'info' | 'warning' | 'error'
+  /** The level of a rule that could not be measured. */
+  unmeasured: 'off' | 'info' | 'warning' | 'error'
+  /** The level of a breach by an estimate. */
+  estimated_breach: 'off' | 'info' | 'warning' | 'error'
+  /** Whether a rule over budget before is held to its own level. */
+  grandfather: boolean
+  /** Where each key's value came from. */
+  from: Record<string, string>
+}
+
+/** The exception that applies to a result. */
+export interface BacktestException {
+  /** Its name. */
+  name: string
+  /** Who answers for it. */
+  owner: string
+  /** The last day it applies, `YYYY-MM-DD`. */
+  expires: string
+}
+
+/** The intervals of a sampled result. */
+export interface BacktestInterval {
+  /** The interval of `daily_mean`. */
+  daily_mean: BacktestRange
+  /** The interval of `daily_peak`. */
+  daily_peak: BacktestRange
+}
+
+/**
+ * What `Connection.backtest` takes: `plan`'s options, and the rest of the
+ * command's.
+ */
+export interface BacktestOptions {
+  /**
+   * Whole days (`'14d'` or `14`, 1 to 90), ending at the last UTC midnight
+   * at least an hour before now.
+   */
+  window?: number | string
+  /** With `toDate`, the explicit alternative to `window`: `YYYY-MM-DD`. */
+  fromDate?: string
+  /** See `fromDate`. */
+  toDate?: string
+  /**
+   * Past this many queries the runs are sampled, and the result is
+   * `estimated` with the note `sampled` (default 200, at least 1).
+   */
+  maxQueriesPerRule?: number
+  /**
+   * Replays an aggregating rule at this many anchors (default 1, at least
+   * 1).
+   */
+  phases?: number
+  /**
+   * How long, in seconds, the measurement may take: what has not finished
+   * is `incomplete` with `timed_out`, never dropped.
+   */
+  timeout?: number
+  /**
+   * The budget's mean alerts a day, with `budgetDailyPeak`: both or
+   * neither (the bundled 5 and 25 otherwise).
+   */
+  budgetDailyMean?: number
+  /** The budget's busiest day, with `budgetDailyMean`. */
+  budgetDailyPeak?: number
+  /**
+   * The rule as a deploy sends it (JSON text), which lets a platform's own
+   * engine replay it (Elastic's preview, Google SecOps' test rule).
+   */
+  compiled?: string
+  /** A `Date` or an RFC 3339 instant replacing the clock (tests). */
+  now?: Date | string
+  /** The file the rule came from, which the document's `rule.path` names. */
+  path?: string
+  /**
+   * Aborts this backtest alone: the promise rejects with `interrupted` and
+   * the searches stop where the API allows it. The abort cancels the
+   * backtest instead of dropping it: a Datadog historical job it created is
+   * cancelled and deleted on the tenant **before** the promise rejects, as
+   * `Connection.canceller` does; a job the cleanup could not delete is named
+   * on the error (`jobs`). A signal already aborted rejects at once.
+   */
+  signal?: AbortSignal
+}
+
+/** The busiest whole UTC day. */
+export interface BacktestPeak {
+  /** The day, `YYYY-MM-DD`. */
+  date: string
+  /** Its alerts. */
+  alerts: number
+}
+
+/** What `plan` returns: how a rule would be measured on a platform, offline. */
+export interface BacktestPlan {
+  /** Which plan measures the rule. */
+  plan: 'native' | 'folded' | 'per_run' | 'estimate'
+  /** The fidelity it is expected to reach. */
+  fidelity: 'native' | 'replayed' | 'estimated'
+  /** The query language of the rule's block. */
+  language: string
+  /**
+   * The window of runs it measures, from the first run whose read span
+   * the platform still holds.
+   */
+  window: BacktestWindow
+  /**
+   * How many runs the window holds before sampling; 0 for a streaming
+   * rule.
+   */
+  runs: number
+  /** How many anchors a replay uses. */
+  phases: number
+  /** The span the data must cover. */
+  required: PlannedSpan
+  /** How far back the platform's retention must reach, in seconds. */
+  retention_needed: number
+  /** How many chunks the queries are cut into. */
+  chunks: number
+  /** What it would send. */
+  queries: Array<PlannedQuery>
+  /** Whether the runs are sampled. */
+  sampled: boolean
+  /** How many runs check the replay against the platform. */
+  self_check: number
+  /** Whether the plan cannot reach the whole window. */
+  incomplete: boolean
+  /** Whether a second plan stands behind it. */
+  fallback: boolean
+  /** What a reader should know. */
+  notes: Array<string>
+  /** Codes of what the plan could not do. */
+  warnings: Array<string>
+}
+
+/** A 90% interval. */
+export interface BacktestRange {
+  /** Its low end. */
+  low: number
+  /** Its high end. */
+  high: number
+}
+
+/**
+ * What `Connection.backtest` resolves to: the command's `data.results[]`
+ * entry, counts and never rows. `status` is the first of the spec's table
+ * that applies; `level` is what it is under the budget; `lower_bound` names
+ * why a count may be too low (and is empty when it is exact); `notes` say
+ * what else a reader should know. `samples` and `cause` are present only
+ * when there is something to say.
+ */
+export interface BacktestResult {
+  /** The rule. */
+  rule: BacktestRule
+  /** The platform's identifier. */
+  platform: string
+  /** The tenant's name. */
+  tenant: string
+  /** The status. */
+  status: 'skipped' | 'unreachable' | 'unsupported' | 'would_deactivate' | 'excepted' | 'grandfathered' | 'over' | 'incomplete' | 'no_data' | 'within'
+  /** The level the status has under the budget. */
+  level: 'off' | 'info' | 'warning' | 'error'
+  /** Why a rule was skipped; `null` otherwise. */
+  reason: 'unchanged' | 'retired' | null
+  /** How the count was obtained; `null` when nothing was counted. */
+  fidelity: 'native' | 'replayed' | 'estimated' | null
+  /** Which plan measured the rule; `null` when nothing was. */
+  plan: 'native' | 'folded' | 'per_run' | 'estimate' | null
+  /** The effective window. */
+  window: BacktestWindow
+  /** The rule's schedule, summarised. */
+  schedule: BacktestSchedule | null
+  /** The alerts over the window. */
+  alerts: number
+  /** The mean alerts a day, to one decimal. */
+  daily_mean: number
+  /** The busiest day; `null` when nothing was counted. */
+  daily_peak: BacktestPeak | null
+  /** Alerts per UTC day of the window, the first of them partial. */
+  daily: Array<number>
+  /** The 90% intervals of a sampled result. */
+  interval: BacktestInterval | null
+  /** The events in the rule's source over the window; `null` when not counted. */
+  source_events: number | null
+  /** Why the count may be too low. */
+  lower_bound: Array<'truncated' | 'aborted' | 'partial' | 'timed_out' | 'quota_exhausted'>
+  /** What else a reader should know. */
+  notes: Array<'clipped' | 'retention_unknown' | 'sampled' | 'streaming' | 'retention_limit' | 'self_check_mismatch' | 'time_relative_query' | 'state_reset' | 'exception_pending' | 'exception_expired' | 'config_changed' | 'job_may_remain'>
+  /** How many queries were sent. */
+  queries_sent: number
+  /** The base version's measurement, when compared with one. */
+  base: BacktestBase | null
+  /** The budget the result is graded against. */
+  budget: BacktestBudgetUsed
+  /** The budget keys the result breached. */
+  breaches: Array<'daily_mean' | 'daily_peak' | 'max_increase'>
+  /** The exception that applies or is noted. */
+  exception: BacktestException | null
+  /** The grouping keys and their alerts, when asked for. */
+  samples: Array<BacktestSample> | undefined
+  /** What went wrong, in fixed words, when a rule was not measured. */
+  cause: string | undefined
+  /**
+   * The names of the jobs that may remain on the tenant after this
+   * backtest (a Datadog historical job whose delete failed): delete them
+   * there, or they run on. Never in the command's document (backtest 1.4),
+   * which carries the note `job_may_remain`; empty when none may remain.
+   */
+  jobs: Array<string>
+}
+
+/** The rule a result is about. */
+export interface BacktestRule {
+  /** Its UUID. */
+  uuid: string
+  /** Its name. */
+  name: string
+  /** Its file, relative to the workspace (`""` for text given in code). */
+  path: string
+}
+
+/** One grouping key (`samples`) and the alerts it raised. */
+export interface BacktestSample {
+  /** The values of the alert's columns. */
+  key: Array<string>
+  /** The alerts it raised over the window. */
+  alerts: number
+}
+
+/** How often the rule runs, summarised. */
+export interface BacktestSchedule {
+  /** The interval between runs (`1h`); `null` for a streaming rule. */
+  every: string | null
+  /** How far back each run reads. */
+  lookback: string
+  /** How long after the data it runs. */
+  delay: string
+  /** How many runs the window holds. */
+  runs: number
+}
+
+/**
+ * The window of a result or a plan: whole UTC days, `from` inclusive to `to`
+ * exclusive.
+ */
+export interface BacktestWindow {
+  /** The first instant, RFC 3339. */
+  from: string
+  /** The end, RFC 3339. */
+  to: string
+  /** Whole days. */
+  days: number
 }
 
 /**
@@ -341,6 +624,63 @@ export interface OpenOptions {
    * workspace's own folder).
    */
   cwd?: string
+}
+
+/**
+ * How *rule* (YAML text, or an object) would be measured on *platform*,
+ * offline: no tenant, no credential, no network. Synchronous; returns the
+ * plan's document (`BacktestPlan`). A platform with no backtest throws
+ * `operation_unsupported`; a platform that is not built in, a rule with no
+ * block for it, nothing to search or an invalid window throws
+ * `usage_invalid_value`; a part of the backtest that is not filled in yet
+ * throws `not_modelled`.
+ */
+export declare function plan(ruleDocument: string | object, platform: string, options?: PlanOptions | undefined | null): BacktestPlan
+
+/** One query a plan would send. */
+export interface PlannedQuery {
+  /** `rows`, `bins`, `source` (a count of the rule's source) or `native`. */
+  kind: 'rows' | 'bins' | 'source' | 'native'
+  /** What it is for, when it has a label. */
+  label: string | null
+  /** The query's text; `null` for a native job. */
+  text: string | null
+  /** The span it reads. */
+  span: PlannedSpan | null
+  /** `[phase, run]` of the run it measures; `null` when it is shared. */
+  run: Array<number> | null
+}
+
+/** An interval of time. */
+export interface PlannedSpan {
+  /** Its start, RFC 3339. */
+  from: string
+  /** Its end, RFC 3339. */
+  to: string
+}
+
+/** What `plan` takes. */
+export interface PlanOptions {
+  /**
+   * Whole days (`'14d'` or `14`, 1 to 90), ending at the last UTC midnight
+   * at least an hour before now. Default: the command's.
+   */
+  window?: number | string
+  /** With `toDate`, the explicit alternative to `window`: `YYYY-MM-DD`. */
+  fromDate?: string
+  /** See `fromDate`. */
+  toDate?: string
+  /** Past this many queries the runs are sampled (default 200, at least 1). */
+  maxQueriesPerRule?: number
+  /**
+   * Replays an aggregating rule at this many anchors (default 1, at least
+   * 1).
+   */
+  phases?: number
+  /** A `Date` or an RFC 3339 instant replacing the clock (tests). */
+  now?: Date | string
+  /** The file the rule came from, which the document's `rule.path` names. */
+  path?: string
 }
 
 /** The platforms with a connector, in the order opentide lists them. */

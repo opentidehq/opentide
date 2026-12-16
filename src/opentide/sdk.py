@@ -19,16 +19,18 @@ runtime starts on the first tenant operation, never on import.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 if TYPE_CHECKING:
     from opentide._native import sdk as _sdk
+    from opentide.backtest import BacktestResult, RuleLike
 
 __all__ = [
     "Canceller",
@@ -93,6 +95,13 @@ class OpentideError(Exception):
     :class:`OpentideError` of the same scope, when the deploy failed more than
     once (this error is the first). Any other error's ``scope``, ``status`` and
     ``partial`` are ``None`` and its ``fields`` and ``more_failures`` empty.
+
+    A failed :meth:`Connection.backtest` that created a job on the tenant (a
+    Datadog historical job) which may remain names it: ``jobs`` lists the
+    names (delete them on the tenant, or they run on) and
+    :attr:`job_may_remain` is true. The code and message are the failure's own;
+    the names are never in a result's document. Any other error's ``jobs`` is
+    empty.
     """
 
     def __init__(
@@ -106,6 +115,7 @@ class OpentideError(Exception):
         fields: dict[str, str] | None = None,
         partial: DeployOutcome | None = None,
         more_failures: Sequence[OpentideError] = (),
+        jobs: Sequence[str] = (),
     ) -> None:
         # A connector's message may already lead with its code
         # (``sysdig_policy_id: policy '0' ...``): it is not said twice.
@@ -118,6 +128,12 @@ class OpentideError(Exception):
         self.fields: dict[str, str] = dict(fields or {})
         self.partial = partial
         self.more_failures: list[OpentideError] = list(more_failures)
+        self.jobs: list[str] = list(jobs)
+
+    @property
+    def job_may_remain(self) -> bool:
+        """Whether a job the failed backtest created on the tenant may remain."""
+        return bool(self.jobs)
 
     def __reduce__(self) -> tuple[Any, ...]:
         """Pickles and copies with every field: the error is rebuilt from its
@@ -144,7 +160,7 @@ def _load() -> None:
 
 def _error(exc: BaseException) -> OpentideError:
     """The ``SdkError`` *exc* as :class:`OpentideError`."""
-    code, message, detail, scope, status, fields, partial, more = exc.args
+    code, message, detail, scope, status, fields, partial, more, jobs = exc.args
     return OpentideError(
         str(code),
         str(message),
@@ -164,6 +180,7 @@ def _error(exc: BaseException) -> OpentideError:
             )
             for further_code, further_message, further_status, further_fields in more
         ],
+        jobs=[str(job) for job in jobs],
     )
 
 
@@ -188,6 +205,51 @@ async def _document(
         return json.loads(await function(*args, **kwargs))
     except SdkError as exc:
         raise _error(exc) from None
+
+
+async def _until_cleaned_up(
+    cancel: Any, function: Callable[..., Awaitable[str]], *args: object, **kwargs: object
+) -> Any:
+    """:func:`_document` for a call that cleans up after itself (a backtest):
+    cancelling the awaiting task fires *cancel* and waits for the call to
+    settle, so the platform's cleanup (a Datadog job's cancel and delete) is
+    sent before the cancellation lands. A job the cleanup could not delete
+    raises its :class:`OpentideError` (naming it) in place of ``CancelledError``;
+    a second cancellation stops the wait."""
+    call = asyncio.ensure_future(_document(function, *args, cancel=cancel, **kwargs))
+    try:
+        return await asyncio.shield(call)
+    except asyncio.CancelledError:
+        cancel.cancel()
+        try:
+            await call
+        except OpentideError as error:
+            if error.job_may_remain:
+                raise error from None
+        except asyncio.CancelledError:
+            # A second cancellation drops the call mid-cleanup: the job the
+            # cleanup was deleting may remain, and is named (as the command's
+            # second Ctrl-C does), since nothing else will.
+            _name_pending_jobs()
+            raise
+        except BaseException:  # the cancellation is what propagates
+            pass
+        raise
+
+
+def _name_pending_jobs() -> None:
+    """Names, on standard error, each Datadog historical job this process
+    created and has not confirmed deleted (backtest 1.4)."""
+    import sys
+
+    from opentide._native.sdk import backtest_pending_jobs
+
+    for name in backtest_pending_jobs():
+        sys.stderr.write(
+            "warning: a Datadog historical job may remain on the tenant and runs on "
+            f"until it is deleted: {name}\n"
+        )
+        sys.stderr.flush()
 
 
 @dataclass(frozen=True)
@@ -592,13 +654,32 @@ class TenantConfig:
 
     __slots__ = ("_inner",)
 
-    def __init__(self, platform: str, name: str, setup: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        platform: str,
+        name: str,
+        setup: Mapping[str, str],
+        *,
+        backtest: Mapping[str, str] | None = None,
+        native_jobs: bool | None = None,
+    ) -> None:
         """The tenant *name* of *platform*; each value of *setup* is a string, a
-        ``$NAME`` one read from the environment when it connects."""
+        ``$NAME`` one read from the environment when it connects. *backtest* is
+        the tenant's ``[tenants.backtest]`` credentials, which replace the
+        *setup*'s credential keys for a backtest only (a read-only credential);
+        without it a backtest uses the *setup*'s. *native_jobs* is that table's
+        ``native_jobs`` (Datadog: a backtest may start the platform's historical
+        job, which writes); a workspace tenant carries the file's own."""
         _load()
         from opentide._native.sdk import TenantConfig as NativeTenantConfig
 
-        self._inner = NativeTenantConfig(platform, name, list(setup.items()))
+        self._inner = NativeTenantConfig(
+            platform,
+            name,
+            list(setup.items()),
+            backtest=None if backtest is None else list(backtest.items()),
+            native_jobs=native_jobs,
+        )
 
     @classmethod
     def _wrap(cls, inner: _sdk.TenantConfig) -> TenantConfig:
@@ -620,6 +701,12 @@ class TenantConfig:
     def setup_keys(self) -> list[str]:
         """The keys of its ``setup``, in name order; never their values."""
         return self._inner.setup_keys
+
+    @property
+    def backtest_keys(self) -> list[str]:
+        """The keys of its ``[tenants.backtest]`` table, in name order; never
+        their values. Empty when it has none."""
+        return self._inner.backtest_keys
 
     def __repr__(self) -> str:
         return f"TenantConfig({self.platform!r}, {self.name!r})"
@@ -759,6 +846,79 @@ class Connection:
             timeout=timeout,
         )
         return _query_result(data)
+
+    async def backtest(
+        self,
+        rule: RuleLike,
+        *,
+        window: str | int | None = None,
+        from_date: date | str | None = None,
+        to_date: date | str | None = None,
+        max_queries_per_rule: int = 200,
+        phases: int = 1,
+        timeout: float | None = None,
+        budget_daily_mean: float | None = None,
+        budget_daily_peak: int | None = None,
+        compiled: str | None = None,
+        now: str | None = None,
+    ) -> BacktestResult:
+        """Measures *rule* on the tenant (``opentide backtest``): what it would
+        have raised over *window*, counted on the tenant's own data, and graded
+        against the budget. Read-only: it searches, previews and tests, and
+        writes nothing. The result holds counts, never rows.
+
+        *rule* is a Tide rule document: YAML text, a path to a file, or a
+        mapping. *window* is whole days (``"14d"`` or ``14``; ``14d`` when neither it
+        nor *from_date* and *to_date* is given); the dates are the explicit
+        alternative.
+        *max_queries_per_rule* and *timeout* (seconds) are ``[backtest]``'s:
+        past the first the runs are sampled, past the second what has not
+        finished is ``incomplete`` with ``timed_out``. The budget is
+        *budget_daily_mean* and *budget_daily_peak*, both or neither (the
+        bundled 5 and 25 otherwise); the SDK never reads ``backtest.toml``.
+        *compiled* is the rule as a deploy sends it (JSON text), which lets a
+        platform's own engine replay it. The awaitable is cancellable: it stops
+        the searches where the API allows it, and **waits for the platform's
+        cleanup before the cancellation lands** (a Datadog historical job is
+        cancelled and deleted on the tenant); a job it could not delete raises
+        :class:`OpentideError` with :attr:`OpentideError.jobs` naming it, in
+        place of ``CancelledError``. The connection's own credentials
+        are used, or the tenant's ``[tenants.backtest]`` credentials when it has them (a
+        workspace tenant; they replace the ``setup``'s credential keys for
+        backtests only, as the command reads them).
+
+        Raises :class:`OpentideError`: ``operation_unsupported`` for a platform
+        or a rule type with no backtest, ``tenant_unreachable``,
+        ``authentication_failed``, ``tenant_refused`` (a query the tenant
+        rejected), ``interrupted``, ``usage_invalid_value`` (a window, rule or
+        budget the command line would refuse), ``not_modelled`` for a part of
+        the backtest not filled in yet. A tenant that answers part of the way
+        is a result, ``incomplete``, with its ``lower_bound``.
+        """
+        from opentide.backtest import day_text, parse_result, rule_source, window_days
+
+        yaml, path = rule_source(rule)
+        from opentide._native.sdk import BacktestCancel
+
+        cancel = BacktestCancel()
+        data = await _until_cleaned_up(
+            cancel,
+            self._inner.backtest,
+            yaml,
+            window=None if window is None else window_days(window),
+            from_date=day_text(from_date),
+            to_date=day_text(to_date),
+            max_queries_per_rule=max_queries_per_rule,
+            phases=phases,
+            timeout=timeout,
+            budget_daily_mean=budget_daily_mean,
+            budget_daily_peak=budget_daily_peak,
+            compiled=compiled,
+            now=now,
+            path=path,
+        )
+        jobs = [str(job) for job in data.pop("jobs", [])]
+        return parse_result(data, jobs=jobs)
 
     async def validate_query(
         self,

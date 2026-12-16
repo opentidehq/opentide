@@ -737,6 +737,39 @@ fn the_version_answers_alone_as_dispatch_answers_it() {
     assert_eq!(version_only(&[], "9.9.9"), None);
 }
 
+/// The version is plain text even with `--json` (`docs/cli/global-options.md`)
+/// and answers before the rest of the line is checked: a word no command is,
+/// or a bundle of `V`s ending in a letter no flag is, after the flag. The
+/// `cli` fuzz target holds `--json` runs to this (#3706, #3795).
+#[test]
+fn the_version_answers_in_plain_text_under_json_whatever_follows_the_flag() {
+    for line in [
+        "--json --version",
+        "--json -V",
+        "-V nosuch --json",
+        "-VVVx --json",
+        "--json -V validate --nosuch",
+    ] {
+        let run = dispatched(line, &[], false);
+        assert_eq!(
+            (run.code, run.stdout.as_str(), run.stderr.as_str()),
+            (0, "opentide 9.9.9\n", ""),
+            "{line}"
+        );
+    }
+    // Without the flag, the same words are the usage error's document.
+    let refused = dispatched("nosuch --json", &[], false);
+    assert_eq!(refused.code, USAGE_EXIT_CODE);
+    assert!(
+        refused.stdout.starts_with('{')
+            && refused
+                .stdout
+                .contains("\"code\":\"usage_unknown_command\""),
+        "{}",
+        refused.stdout
+    );
+}
+
 #[test]
 fn framework_root_version_help_and_refusals() {
     let version = dispatched("--version", &[], false);
@@ -2293,4 +2326,48 @@ fn a_usage_error_does_not_echo_a_secret_the_run_holds() {
         let shown = format!("{}{}", ran.stderr, ran.stdout);
         assert!(shown.contains("unrecognized subcommand"), "{line}: {shown}");
     }
+}
+
+// ---- Ctrl-C and a Datadog job that may remain (#3667) -----------------------
+
+#[test]
+fn every_job_that_may_remain_is_named_on_stderr() {
+    let names = vec![
+        "opentide backtest: Rule one [run-1] (job job-1)".to_owned(),
+        "opentide backtest: Rule two [run-1] (job job-2)".to_owned(),
+    ];
+    let text = jobs_may_remain_text(&names);
+    assert_eq!(text.lines().count(), 2, "{text}");
+    for name in &names {
+        assert!(text.contains(name.as_str()), "{text}");
+    }
+    assert!(jobs_may_remain_text(&[]).is_empty());
+}
+
+#[test]
+fn the_first_ctrl_c_says_jobs_are_being_cleaned_up_and_a_second_abandons_them() {
+    assert!(cleaning_up_text(&[]).is_empty());
+    let text = cleaning_up_text(&["a job".to_owned()]);
+    assert!(text.contains("being cancelled and deleted"), "{text}");
+    assert!(text.contains("Ctrl-C again"), "{text}");
+}
+
+#[test]
+fn a_run_with_a_job_to_clean_up_outlives_the_grace_up_to_the_settle_bound() {
+    use opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT;
+    // Nothing pending: the grace ends it.
+    assert!(!interrupt_grace_over(
+        INTERRUPT_GRACE
+            .checked_sub(Duration::from_millis(1))
+            .unwrap(),
+        false
+    ));
+    assert!(interrupt_grace_over(INTERRUPT_GRACE, false));
+    // A job pending: the settle bound, never longer.
+    assert!(!interrupt_grace_over(INTERRUPT_GRACE, true));
+    assert!(!interrupt_grace_over(
+        SETTLE_WAIT.checked_sub(Duration::from_millis(1)).unwrap(),
+        true
+    ));
+    assert!(interrupt_grace_over(SETTLE_WAIT, true));
 }

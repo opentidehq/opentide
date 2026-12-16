@@ -1,0 +1,80 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000008",
+    "type": "new_terms",
+    "name": "Drift New Terms",
+    "description": "Drift New Terms rule for the live drift pass.",
+    "enabled": true,
+    "severity": "medium",
+    "risk_score": 47,
+    "interval": "5m",
+    "from": "now-6m",
+    "to": "now",
+    "language": "kuery",
+    "query": "host.name:*",
+    "index": [
+      "logs-*"
+    ],
+    "new_terms_fields": [
+      "user.name"
+    ],
+    "history_window_start": "now-7d",
+    "tags": [
+      "opentide"
+    ],
+    "threat": [
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0002",
+          "name": "Execution",
+          "reference": "https://attack.mitre.org/tactics/TA0002/"
+        },
+        "technique": [
+          {
+            "id": "T1059",
+            "name": "Command and Scripting Interpreter",
+            "reference": "https://attack.mitre.org/techniques/T1059",
+            "subtechnique": [
+              {
+                "id": "T1059.001",
+                "name": "PowerShell",
+                "reference": "https://attack.mitre.org/techniques/T1059/001"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0006",
+          "name": "Credential Access",
+          "reference": "https://attack.mitre.org/tactics/TA0006/"
+        },
+        "technique": [
+          {
+            "id": "T1003",
+            "name": "OS Credential Dumping",
+            "reference": "https://attack.mitre.org/techniques/T1003"
+          }
+        ]
+      }
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "new_terms",
+    "query": "host.name:*",
+    "new_terms": {
+      "fields": [
+        "user.name"
+      ],
+      "history_window_start": "7d"
+    },
+    "building_block": false
+  }
+}

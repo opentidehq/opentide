@@ -364,7 +364,7 @@ fn the_handshake_names_the_server_its_version_and_workflow() {
         names.push(tool["name"].as_str().unwrap());
     }
     names.sort_unstable();
-    let expected = "coverage deploy_rule deployment_status explain get_chaining graph run_query \
+    let expected = "backtest_rule coverage deploy_rule deployment_status explain get_chaining graph run_query \
                     search validate_query validate_rule validation_report";
     assert_eq!(names, expected.split(' ').collect::<Vec<_>>());
     client.close();
@@ -464,6 +464,32 @@ fn tools_and_resources_answer_with_nothing_but_json_rpc_on_stdout() {
             .read("opentide://vocabularies/att%26ck")
             .get("error")
             .is_none()
+    );
+    client.close();
+}
+
+/// `backtest_rule` is listed, and a call that does not measure (no `live`) is
+/// an error as data (a code, not a protocol error) on a clean JSON-RPC stream,
+/// with the plan and the call that measures.
+#[test]
+fn backtest_rule_is_listed_and_refuses_without_live_as_data() {
+    let (_dir, _, mut client) = on_the_corpus();
+    client.handshake();
+    let listed = client.request("tools/list", json!({}));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"backtest_rule"), "{names:?}");
+    let payload = client.failed_call("backtest_rule", json!({"uuid": SENTINEL_RULE}));
+    assert_eq!(payload["code"], "usage_missing_option", "{payload}");
+    assert_eq!(payload["status"], "failed", "{payload}");
+    assert_eq!(payload["argument"], "live", "{payload}");
+    assert_eq!(
+        uuids(&client.call("search", json!({"query": SENTINEL_RULE}))),
+        [SENTINEL_RULE]
     );
     client.close();
 }

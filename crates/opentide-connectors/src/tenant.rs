@@ -216,6 +216,23 @@ impl Tenant {
         self.lists.get(key).map_or(&[], Vec::as_slice)
     }
 
+    /// The setup's *key* as a list of strings, for a setting the platform's
+    /// schema allows as a string or a list (Graylog's `streams`): a string is a
+    /// list of one, as compile reads it (`setup_list`), and the key left out is
+    /// empty. [`Tenant::list`] reads a list only, so a string is no list at all
+    /// there: use this for a setting the schema allows as one string, and
+    /// [`Tenant::list`] for one that is a list alone (Elastic's `index`).
+    pub fn strings(&self, key: &str) -> Vec<String> {
+        if let Some(list) = self.lists.get(key) {
+            return list.clone();
+        }
+        self.setup
+            .get(key)
+            .and_then(Credential::secret)
+            .map(|one| vec![one.expose().to_owned()])
+            .unwrap_or_default()
+    }
+
     /// The setup's table *key* (`stream_ids`), empty when it has none.
     pub fn table(&self, key: &str) -> &[(String, String)] {
         self.tables.get(key).map_or(&[], Vec::as_slice)
@@ -245,7 +262,7 @@ pub enum Native {
     /// plan is the ordinary one, not a fallback.
     NotRequested,
     /// The native plan needs more than read and the credential is read-only:
-    /// replay or estimate instead, and the result carries `native_fallback`.
+    /// replay or estimate instead, and the result's fidelity says so.
     FallBack,
 }
 
@@ -268,13 +285,15 @@ impl Backtest {
     };
 
     /// Whether *write*'s native plan may run with this connection, as the
-    /// executor and the planner ask (specification `backtest` 1.0, "Safety and
-    /// cost"). A read-only credential never writes; a Datadog job also needs
-    /// `native_jobs`.
+    /// executor and the planner ask (specification `backtest` 1.9, "Safety and
+    /// cost"). A `[tenants.backtest]` credential is not assumed to be
+    /// read-only: Elastic's preview is tried with whichever credential the
+    /// backtest holds, and a tenant that refuses it for privilege (`403`) is
+    /// replayed instead (`ConnectorError::Forbidden`). A Datadog job creates an
+    /// object, so it needs `native_jobs`, and a credential that may write.
     pub fn native(&self, write: NativeWrite) -> Native {
         match (write, self.source) {
-            (NativeWrite::Preview, CredentialSource::Setup) => Native::Allowed,
-            (NativeWrite::Preview, CredentialSource::ReadOnly) => Native::FallBack,
+            (NativeWrite::Preview, _) => Native::Allowed,
             (NativeWrite::Job, _) if !self.native_jobs => Native::NotRequested,
             (NativeWrite::Job, CredentialSource::Setup) => Native::Allowed,
             (NativeWrite::Job, CredentialSource::ReadOnly) => Native::FallBack,
@@ -290,6 +309,25 @@ const IDENTITY_KEYS: [&str; 4] = [
     "tenant_id",
     "client_id",
 ];
+
+/// The `setup` keys of *platform* that hold a secret, from the registry of the
+/// credential keys a backtest may replace (the platform's models), less the
+/// keys that name who signs in, a mode or an audience: what a report, a log or
+/// a cache must never hold, whatever the key is called. Empty for a platform
+/// with no model.
+#[must_use]
+pub fn secret_keys(platform: &str) -> Vec<&'static str> {
+    PlatformId::parse(platform)
+        .map_or_else(
+            Vec::new,
+            opentide_schema::configuration::models::backtest_credential_keys,
+        )
+        .into_iter()
+        .filter(|key| {
+            !IDENTITY_KEYS.contains(key) && *key != "auth" && !key.ends_with("oidc_audience")
+        })
+        .collect()
+}
 
 /// *setup* with the credential of a tenant's `[tenants.backtest]` table in its
 /// place, and the settings the table makes. Only a credential the table
@@ -540,7 +578,7 @@ pub fn unset_variables(setup: &Object, env: &Environment) -> Vec<String> {
         .values()
         .filter_map(Json::as_str)
         .filter_map(opentide_workspace::info::env_reference)
-        .filter(|variable| env.raw(variable).is_none())
+        .filter(|variable| env.get(variable).is_none())
         .map(str::to_owned)
         .collect();
     unset.sort();
@@ -630,7 +668,7 @@ fn ssl(value: &Json, env: &Environment, mode: Mode) -> Result<bool, SslError> {
         Json::Bool(flag) => Ok(*flag),
         Json::Str(text) => {
             if let Some(variable) = opentide_workspace::info::env_reference(text) {
-                return match env.raw(variable) {
+                return match env.get(variable) {
                     Some(found) => word(found).ok_or_else(|| SslError::Variable {
                         found: found.to_owned(),
                         variable: variable.to_owned(),
@@ -679,6 +717,25 @@ pub const fn default_host(platform: PlatformId) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    /// The secret keys are the platform's credential keys less who signs in,
+    /// the mode and the audience.
+    #[test]
+    fn the_secret_keys_are_the_credential_keys_that_are_not_identity() {
+        assert_eq!(super::secret_keys("google_secops"), vec!["credentials"]);
+        assert_eq!(super::secret_keys("datadog"), vec!["api_key", "app_key"]);
+        let sentinel = super::secret_keys("sentinel");
+        assert!(sentinel.contains(&"azure_client_secret"), "{sentinel:?}");
+        for plain in [
+            "azure_client_id",
+            "azure_tenant_id",
+            "auth",
+            "azure_oidc_audience",
+        ] {
+            assert!(!sentinel.contains(&plain), "{plain}");
+        }
+        assert!(super::secret_keys("nope").is_empty());
+    }
+
     use super::*;
 
     #[test]
@@ -726,6 +783,40 @@ mod tests {
         assert_eq!(
             tenant.table("stream_ids"),
             [("a".to_owned(), "1".to_owned())]
+        );
+    }
+
+    /// A setting the schema allows as a string or a list (Graylog's `streams`)
+    /// is a list of one when it is a string, and `list` reads a list alone
+    /// (#3782): the key left out, an empty list, and a `$NAME` that resolves
+    /// are each what they say.
+    #[test]
+    fn a_string_setting_is_a_list_of_one_for_strings_and_none_for_list() {
+        let tenant = |text: &str| {
+            let setup: Object = toml::from_str(text).unwrap();
+            Tenant::from_setup(
+                "graylog",
+                "lab",
+                &setup,
+                &Environment::from_pairs([("STREAM", "from-env")]),
+                Mode::Required,
+                &HttpSettings::default(),
+            )
+            .unwrap()
+        };
+        let one = tenant("url = \"https://g\"\nstreams = \"sysmon\"\n");
+        assert_eq!(one.strings("streams"), ["sysmon"]);
+        assert!(one.list("streams").is_empty());
+        let many = tenant("url = \"https://g\"\nstreams = [\"a\", \"b\"]\n");
+        assert_eq!(many.strings("streams"), ["a", "b"]);
+        assert_eq!(many.list("streams"), ["a", "b"]);
+        let none = tenant("url = \"https://g\"\n");
+        assert!(none.strings("streams").is_empty());
+        let empty = tenant("url = \"https://g\"\nstreams = []\n");
+        assert!(empty.strings("streams").is_empty());
+        assert_eq!(
+            tenant("url = \"https://g\"\nstreams = \"$STREAM\"\n").strings("streams"),
+            ["from-env"]
         );
     }
 
