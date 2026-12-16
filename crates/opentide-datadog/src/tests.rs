@@ -204,6 +204,9 @@ fn what_does_not_parse() {
         "a)",
         "\"open",
         "@x:>",
+        // The operand must touch the operator, and be no second operator.
+        "@x:> 3",
+        "@x:>>3",
         "@session.view.count :> 3",
         "rule:[A-Invalid",
         "a\\",
