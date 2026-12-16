@@ -141,7 +141,6 @@ impl SyntaxKind {
             Self::DOT => "`.`",
             Self::COLON => "`:`",
             Self::QUESTION => "`?`",
-            Self::EOF => "end of input",
             _ => "",
         }
     }
