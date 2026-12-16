@@ -1548,6 +1548,72 @@ fn sysdig_forgets_a_rule_to_disable_the_tenant_lost_and_stops_on_a_refused_read(
     );
 }
 
+/// A removed Sysdig rule the tenant no longer has (#3849): its read answers
+/// `404` (`sysdig/deploy`'s rule 99) and the rule-name lookup, `200`, lists
+/// no rule of its id, which confirms it gone. Nothing is written: no policy
+/// is left, no `DELETE` is sent. The row is skipped as already gone,
+/// nothing is counted under `delete`, and the binding is forgotten. Another
+/// rule of the name (44) is no reason to leave its policy.
+#[test]
+fn sysdig_a_removed_rule_the_tenant_no_longer_has_is_skipped() {
+    let uuid = "00000000-0000-4000-8099-000000000091";
+    let block =
+        "  sysdig:\n    schema: platform::sysdig::1.0\n    status: REMOVED\n    condition: \
+                 spawned_process and container\n    tags: [container]\n"
+            .to_owned();
+    let ws = stated(
+        "sysdig",
+        "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
+         \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [{ id = 7 }]\n",
+        &[("a.yaml", uuid, block, "99")],
+    );
+    let text = std::fs::read_to_string(repo().join("tests/cassettes/sysdig/deploy.json")).unwrap();
+    let mut cassette = Cassette::parse(&text).unwrap();
+    let listing = cassette.interactions[37].clone();
+    let read = cassette.interactions[36].clone();
+    assert!(read.request.url.ends_with("/api/secure/rules/99"));
+    let mut lookup = cassette.interactions[1].clone();
+    lookup.request.url =
+        "https://sysdig-tenant.invalid/api/secure/rules/groups?name=Recorded+rule".to_owned();
+    lookup.response.body = opentide_cassette::cassette::Body::Text(
+        r#"[{"id": 44, "name": "Recorded rule"}]"#.to_owned(),
+    );
+    cassette.interactions = vec![listing, read, lookup];
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("SYSDIG_SECURE_API_TOKEN".to_owned(), SECRET.to_owned())]),
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    // The run's listing, the read, the lookup: nothing written.
+    assert_eq!(proxy.verify(), Vec::new());
+    assert_eq!(rows(&sent), [("skipped".to_owned(), None)]);
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(
+        results[0].get("reason"),
+        Some(&Json::str("already gone from the tenant"))
+    );
+    assert_eq!(summary(&sent, "delete"), Some(&Json::Int(0)));
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    assert!(shard_of(ws.path(), uuid).is_empty());
+}
+
 /// A Sysdig rule created, then refused its runtime policy (the policy's
 /// read fails): its new id is still recorded, and the rule fails as a partial
 /// deploy (B16, #3451) with Sysdig's answer.

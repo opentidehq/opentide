@@ -544,6 +544,11 @@ impl<'a> Client<'a> {
         }
     }
 
+    /// Whether a write landed since the last [`Self::take_landed`].
+    fn has_landed(&self) -> bool {
+        self.landed.lock().is_ok_and(|landed| !landed.is_empty())
+    }
+
     /// The writes that landed since the last call, which empties the list.
     fn take_landed(&self) -> Vec<String> {
         self.landed
@@ -1355,6 +1360,10 @@ pub struct RuleOutcome {
     /// policy 7 ('Name')`): with a failure, a partial deploy
     /// ([`DEPLOY_PARTIAL`]).
     pub landed: Vec<String>,
+    /// A delete found the rule gone from Sysdig already, confirmed by the
+    /// tenant's own rule lookup, and wrote nothing ([`confirmed_gone`],
+    /// #3849): its deploy is [`RULE_GONE`](crate::connector::RULE_GONE).
+    pub gone: bool,
 }
 
 /// Deploys one rule, listing the tenant's policies for it alone ([`Client`]
@@ -1388,6 +1397,7 @@ impl Client<'_> {
             failure: None,
             replaces: pending.clone(),
             landed: Vec::new(),
+            gone: false,
         };
         self.take_landed();
         let ran = run(self, rule, &mut outcome).await;
@@ -1499,6 +1509,14 @@ async fn run(
             if let Some(old) = outcome.replaces.clone() {
                 retire(client, &old.id, &old.name, old.tuning).await?;
                 outcome.replaces = None;
+            }
+            // A rule Sysdig no longer has leaves no policy and is sent no
+            // `DELETE`: its policies may hold its name for another rule.
+            // Gone with nothing written, it is gone already (#3849).
+            if confirmed_gone(client, rule_id, &rule.name).await? {
+                outcome.gone = !client.has_landed();
+                outcome.state = IdChange::Forget;
+                return Ok(());
             }
             retire(client, rule_id, &rule.name, rule.tuning).await?;
             outcome.state = IdChange::Forget;
@@ -2157,6 +2175,56 @@ async fn retire(
     client.delete_rule(rule_id).await
 }
 
+/// Whether the rule *rule_id* named *name*, to delete, is gone from Sysdig
+/// already, confirmed by the tenant itself (#3849): its read (`GET
+/// /api/secure/rules/{id}`) answers `404`, which a route answers too, and
+/// the rule-name lookup the preflight makes (`GET
+/// /api/secure/rules/groups?name=`) answers a 2xx list in which no rule has
+/// the id. Nothing is written either way. A 2xx read is the rule held; a
+/// rule whose name is not known cannot be looked up, and is not confirmed
+/// gone (its delete runs as before).
+///
+/// # Errors
+///
+/// The read's other answers, the lookup's failure, and a lookup that is not
+/// a list of rules each with an `id`: the rule's failure (nothing written).
+async fn confirmed_gone(client: &Client<'_>, rule_id: &str, name: &str) -> Result<bool, Failure> {
+    if name.is_empty() {
+        return Ok(false);
+    }
+    let action = format!("read rule {rule_id}");
+    let answer = client
+        .send(
+            &crate::transport::Method::GET,
+            &client.rule_path(rule_id)?,
+            None,
+            &action,
+        )
+        .await?;
+    match answer.status {
+        200..=299 => return Ok(false),
+        404 => {}
+        _ => return Err(http_failure(&action, &answer).into()),
+    }
+    let looked_up = client.rules_named(name).await?;
+    let unreadable = || {
+        Failure::from(ApiError::request(
+            None,
+            format!(
+                "look up rule name '{name}' to confirm rule {rule_id} gone: the response is not \
+                 a list of rules with their ids"
+            ),
+        ))
+    };
+    let rules = preflight::rules_of(&looked_up).ok_or_else(unreadable)?;
+    let mut held = false;
+    for listed in rules {
+        let id = listed.get("id").map(Json::to_text).ok_or_else(unreadable)?;
+        held |= id == rule_id;
+    }
+    Ok(!held)
+}
+
 /// The recorded rule is gone from Sysdig (404): create it again, as a
 /// create would; one to disable is forgotten.
 async fn recreate(
@@ -2588,16 +2656,7 @@ impl Deployer for Sysdig {
                 }
                 warnings
             })
-            .with_events(
-                recorded
-                    .iter()
-                    .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
-                    .chain(
-                        held_as_requested(request, &outcome)
-                            .then(|| DeployEvent::new(RULE_UNCHANGED)),
-                    )
-                    .collect(),
-            );
+            .with_events(events(request, &outcome, recorded.as_deref()));
             done.sysdig = bound
                 .zip(outcome.binding)
                 .map(|(id, recorded)| SysdigBinding::new(id, recorded));
@@ -2618,6 +2677,26 @@ impl Deployer for Sysdig {
             Err(error.with_partial(partial))
         })
     }
+}
+
+/// The events of a deploy of *request* that ended in *outcome*, *recorded*
+/// the id it created: [`RULE_CREATED`], [`RULE_UNCHANGED`] for an update that
+/// held the rule as requested, [`RULE_GONE`](crate::connector::RULE_GONE)
+/// for a delete that found it gone (#3849).
+fn events(
+    request: &DeployRequest,
+    outcome: &RuleOutcome,
+    recorded: Option<&str>,
+) -> Vec<DeployEvent> {
+    recorded
+        .iter()
+        .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", *id))
+        .chain(held_as_requested(request, outcome).then(|| DeployEvent::new(RULE_UNCHANGED)))
+        .chain(outcome.gone.then(|| {
+            DeployEvent::new(crate::connector::RULE_GONE)
+                .with_field("rule_id", request.rule_id.as_str())
+        }))
+        .collect()
 }
 
 /// Whether an update wrote nothing and left its binding as recorded (#3548):
@@ -3356,6 +3435,7 @@ mod tests {
             failure: None,
             replaces: None,
             landed: Vec::new(),
+            gone: false,
         };
         let update = request(Operation::Update, Some(recorded.clone()));
         assert!(held_as_requested(&update, &held));

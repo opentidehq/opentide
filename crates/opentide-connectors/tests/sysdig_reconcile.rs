@@ -39,6 +39,10 @@ struct Held {
     joined_meanwhile: u32,
     /// `DELETE`s refused `400` for another reason.
     refused: bool,
+    /// What a `GET` of a rule answers instead of the rule, when set.
+    read: Option<wiremock::ResponseTemplate>,
+    /// What the rule-name lookup answers instead of the rules, when set.
+    lookup: Option<wiremock::ResponseTemplate>,
 }
 
 #[derive(Clone, Default)]
@@ -160,6 +164,11 @@ impl wiremock::Respond for Stand {
             };
         }
         if let Some(id) = tail("/api/secure/rules/") {
+            if verb == "GET"
+                && let Some(read) = held.read.clone()
+            {
+                return read;
+            }
             let Some(rule) = held.rules.get(&id).cloned() else {
                 return ResponseTemplate::new(404).set_body_string(r#"{"message":"not found"}"#);
             };
@@ -203,21 +212,7 @@ impl wiremock::Respond for Stand {
         }
         match (verb, path) {
             // The preflight's name check (#3451): the rules of that name.
-            ("GET", "/api/secure/rules/groups") => {
-                let name = request
-                    .url
-                    .query_pairs()
-                    .find(|(key, _)| key == "name")
-                    .map(|(_, value)| value.into_owned())
-                    .unwrap_or_default();
-                let named: Vec<Value> = held
-                    .rules
-                    .values()
-                    .filter(|rule| rule["name"] == name.as_str())
-                    .cloned()
-                    .collect();
-                ResponseTemplate::new(200).set_body_json(named)
-            }
+            ("GET", "/api/secure/rules/groups") => named(&held, request),
             ("GET", "/api/v2/policies") => {
                 let listed: Vec<Value> = held.policies.values().cloned().collect();
                 ResponseTemplate::new(200).set_body_json(listed)
@@ -234,6 +229,27 @@ impl wiremock::Respond for Stand {
             _ => ResponseTemplate::new(404).set_body_string(r#"{"message":"no route"}"#),
         }
     }
+}
+
+/// The rule-name lookup (#3451, the preflight's name check): the rules of
+/// the name asked for, or what the stand is told to answer instead.
+fn named(held: &Held, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+    if let Some(lookup) = &held.lookup {
+        return lookup.clone();
+    }
+    let name = request
+        .url
+        .query_pairs()
+        .find(|(key, _)| key == "name")
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default();
+    let named: Vec<Value> = held
+        .rules
+        .values()
+        .filter(|rule| rule["name"] == name.as_str())
+        .cloned()
+        .collect();
+    wiremock::ResponseTemplate::new(200).set_body_json(named)
 }
 
 /// The tenant *server* serves, its setup's policies *setup* (ids as TOML).
@@ -493,7 +509,10 @@ fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
     let (outcomes, requests) = deploy(&stand, &[tuning]);
     assert_eq!(outcomes[0].state, IdChange::Forget);
     assert_eq!(stand.holding("Base rule"), [101]);
-    assert_eq!(requests, ["DELETE /api/secure/rules/50"]);
+    assert_eq!(
+        requests,
+        ["GET /api/secure/rules/50", "DELETE /api/secure/rules/50"]
+    );
 }
 
 /// A delete Sysdig still refuses (a policy joined the rule after the listing)
@@ -582,15 +601,169 @@ fn a_run_decides_from_its_one_listing_and_its_own_writes() {
         .skip_while(|request| !request.ends_with("/101"))
         .skip_while(|request| request.ends_with("/101"))
         .collect();
+    // The delete reads the rule first, to tell it held from gone (#3849).
     assert_eq!(
         delete_part,
         [
+            "GET /api/secure/rules/42",
             "GET /api/v2/policies/102",
             "PUT /api/v2/policies/102",
             "GET /api/v2/policies/102",
             "DELETE /api/secure/rules/42",
         ]
     );
+}
+
+/// What Sysdig answers the read of a rule it does not have.
+fn not_found() -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(404).set_body_string(r#"{"message":"not found"}"#)
+}
+
+/// #3849: a delete of a rule Sysdig no longer has. Its read answers `404`,
+/// which a route answers too, so the tenant's rule-name lookup is read: a
+/// list in which no rule has the id confirms it gone. Nothing is written:
+/// no policy is left (Sysdig refuses to delete a rule a policy holds, so a
+/// policy that holds the name holds another rule of that name) and no
+/// `DELETE` is sent. The id is forgotten and the deploy is `RULE_GONE`.
+#[test]
+fn a_delete_of_a_rule_sysdig_no_longer_has_writes_nothing_and_is_gone() {
+    // No rule of the name at all, or another rule of the name (77).
+    for other in [false, true] {
+        let stand = Stand::new(&[(101, &[NAME])]).with(|held| {
+            held.rules.remove(&42);
+            if other {
+                let mut rule = rule_body(NAME, false);
+                rule["id"] = 77.into();
+                held.rules.insert(77, rule);
+            }
+        });
+        let (outcomes, requests) = deploy(
+            &stand,
+            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        );
+        let outcome = &outcomes[0];
+        assert_eq!(outcome.failure, None, "{other}");
+        assert_eq!(outcome.state, IdChange::Forget, "{other}");
+        assert!(outcome.gone, "{other}");
+        assert_eq!(outcome.landed, Vec::<String>::new(), "{other}");
+        assert_eq!(
+            requests,
+            ["GET /api/secure/rules/42", "GET /api/secure/rules/groups"],
+            "{other}"
+        );
+        assert_eq!(stand.holding(NAME), [101], "{other}");
+
+        // Through the deployer: `RULE_GONE`, naming the rule.
+        let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
+        let done = through_deployer(&stand, "", request).unwrap();
+        assert!(done.gone(), "{other}");
+        let events: Vec<_> = done
+            .events
+            .iter()
+            .map(|event| (event.name.as_str(), event.fields.clone()))
+            .collect();
+        assert_eq!(
+            events,
+            [("rule_gone", vec![("rule_id".to_owned(), "42".to_owned())])]
+        );
+    }
+}
+
+/// A delete of a rule Sysdig holds is no gone rule: its read answers it (or
+/// answers `404` while the lookup still lists the id), and it leaves its
+/// policies and is deleted.
+#[test]
+fn a_delete_of_a_rule_the_lookup_lists_retires_it() {
+    for read in [None, Some(not_found())] {
+        let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.read.clone_from(&read));
+        let (outcomes, requests) = deploy(
+            &stand,
+            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        );
+        let outcome = &outcomes[0];
+        assert_eq!(outcome.failure, None);
+        assert_eq!(outcome.state, IdChange::Forget);
+        assert!(!outcome.gone);
+        assert_eq!(
+            outcome.landed,
+            [
+                "left policy 101 ('policy 101')".to_owned(),
+                "rule 42 deleted".to_owned()
+            ]
+        );
+        assert!(!stand.has_rule(42));
+        assert_eq!(stand.holding(NAME), Vec::<i64>::new());
+        let looked_up = requests
+            .iter()
+            .any(|request| request == "GET /api/secure/rules/groups");
+        assert_eq!(looked_up, read.is_some(), "{requests:?}");
+        assert_eq!(
+            requests.last().map(String::as_str),
+            Some("DELETE /api/secure/rules/42")
+        );
+    }
+}
+
+/// A delete whose read or lookup does not confirm the rule gone fails it,
+/// writes nothing and keeps the binding (#3849): a read refused otherwise
+/// than `404`, a lookup that fails, one that is not a list, or that lists a
+/// rule without an id.
+#[test]
+fn a_delete_the_tenant_does_not_confirm_gone_fails_and_writes_nothing() {
+    let reply = |status: u16, body: &str| {
+        wiremock::ResponseTemplate::new(status).set_body_string(body.to_owned())
+    };
+    let unreadable = "look up rule name 'Shell in container (opentide)' to confirm rule 42 gone: \
+                      the response is not a list of rules with their ids";
+    for (read, lookup, status, message) in [
+        (
+            Some(reply(500, r#"{"message":"down"}"#)),
+            None,
+            Some(500),
+            "read rule 42",
+        ),
+        (
+            None,
+            Some(reply(500, r#"{"message":"down"}"#)),
+            Some(500),
+            "look up rule name 'Shell in container (opentide)'",
+        ),
+        (None, Some(reply(200, "{}")), None, unreadable),
+        (
+            None,
+            Some(reply(200, r#"[{"name": "x"}]"#)),
+            None,
+            unreadable,
+        ),
+    ] {
+        let looked_up = lookup.is_some();
+        let stand = Stand::new(&[(101, &[NAME])]).with(|held| {
+            held.rules.remove(&42);
+            held.read = read;
+            held.lookup = lookup;
+        });
+        let (outcomes, requests) = deploy(
+            &stand,
+            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        );
+        let outcome = &outcomes[0];
+        assert_eq!(outcome.state, IdChange::Keep, "{message}");
+        assert!(!outcome.gone, "{message}");
+        assert_eq!(outcome.landed, Vec::<String>::new(), "{message}");
+        let failure = outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.status, status, "{message}");
+        assert!(
+            failure.message.starts_with(message),
+            "{message}: {}",
+            failure.message
+        );
+        let mut expected = vec!["GET /api/secure/rules/42"];
+        if looked_up {
+            expected.push("GET /api/secure/rules/groups");
+        }
+        assert_eq!(requests, expected, "{message}");
+        assert_eq!(stand.holding(NAME), [101], "{message}");
+    }
 }
 
 /// The platform's `Deployer` (what `opentide deploy` and `--prune` send
@@ -864,22 +1037,24 @@ fn a_tuning_leaves_no_policy_its_binding_records() {
     );
 }
 
-/// A prune decides from the binding, with no `GET` of the rule
+/// A prune decides from the binding, never from the tenant's rule
 /// (deployment-state 1.15): one that is no tuning leaves every policy
-/// holding its recorded name, then is deleted.
+/// holding its recorded name, then is deleted. The rule is read first only
+/// to tell it held from gone (#3849).
 #[test]
-fn a_prune_reads_no_rule_and_leaves_the_policies_holding_its_name() {
+fn a_prune_decides_from_the_binding_and_leaves_the_policies_holding_its_name() {
     let stand = Stand::new(&[(101, &[NAME])]);
     let request = DeployRequest::delete("42").with_recorded(recorded(&[101]));
     let (done, requests) = through_deployer_seen(&stand, "", request);
     done.unwrap();
     assert!(!stand.has_rule(42));
     assert_eq!(stand.holding(NAME), Vec::<i64>::new());
-    // No `GET /api/secure/rules/42`: the listing, the leave (read, write,
+    // The read of the rule (held), the listing, the leave (read, write,
     // read back), then the delete.
     assert_eq!(
         requests,
         [
+            "GET /api/secure/rules/42",
             "GET /api/v2/policies",
             "GET /api/v2/policies/101",
             "PUT /api/v2/policies/101",
@@ -890,7 +1065,8 @@ fn a_prune_reads_no_rule_and_leaves_the_policies_holding_its_name() {
 }
 
 /// A prune of a tuning, which its binding says it is, leaves no policy (they
-/// hold the tuned rule, by the same name) and reads no rule.
+/// hold the tuned rule, by the same name); the rule is read only to tell it
+/// held from gone.
 #[test]
 fn a_pruned_tuning_leaves_the_tuned_rules_policies_alone() {
     let stand = Stand::new(&[(101, &["Base rule"])]).with(|held| {
@@ -905,7 +1081,10 @@ fn a_pruned_tuning_leaves_the_tuned_rules_policies_alone() {
     done.unwrap();
     assert!(!stand.has_rule(42));
     assert_eq!(stand.holding("Base rule"), [101]);
-    assert_eq!(requests, ["DELETE /api/secure/rules/42"]);
+    assert_eq!(
+        requests,
+        ["GET /api/secure/rules/42", "DELETE /api/secure/rules/42"]
+    );
 }
 
 /// A tuning's create records `tuning`, and a rule's does not.
