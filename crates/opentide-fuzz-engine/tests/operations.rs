@@ -132,12 +132,21 @@ fn a_run_past_its_time_is_a_timeout_and_the_worker_goes_on() {
     let kept = signature(&sidecars[0]);
     assert_eq!(kept["kind"], "timeout");
     assert_eq!(kept["signature"], "timeout");
+    // A run is timed by its CPU time (#3796).
+    assert_eq!(kept["message"], PAST_ITS_CPU_TIME);
 }
 
+/// What a run past its CPU time says.
+const PAST_ITS_CPU_TIME: &str = "a run used more than 2000 ms of CPU time";
+
+/// What a run blocked past the wall clock says, under `--timeout-ms 200`.
+const BLOCKED: &str = "a run was blocked: more than 2000 ms on the wall clock, with ";
+
 /// A timeout with the work on a thread of the target's own (#2838): the save is whole, once per
-/// signature, and nothing half-written is left, run again and again.
+/// signature, and nothing half-written is left, run again and again. Its message starts with
+/// `message`; `limit` is the run's `--timeout-ms`.
 #[expect(clippy::expect_used, reason = "a test helper")]
-fn thread_timeout(target: &str, seed: &str) {
+fn thread_timeout(target: &str, seed: &str, limit: &str, message: &str) {
     let out = tempfile::tempdir().expect("a temporary directory");
     let dir = out.path().join("run");
     let output = engine(&[
@@ -147,6 +156,8 @@ fn thread_timeout(target: &str, seed: &str) {
         "9",
         "--seed",
         seed,
+        "--timeout-ms",
+        limit,
         "--out",
         dir.to_str().expect("UTF-8"),
     ]);
@@ -155,7 +166,10 @@ fn thread_timeout(target: &str, seed: &str) {
     assert!(restarts(&stderr) >= 1, "{stderr}");
     let (inputs, sidecars) = crashes(&dir);
     assert_eq!((inputs.len(), sidecars.len()), (1, 1), "{inputs:?}");
-    assert_eq!(signature(&sidecars[0])["signature"], "timeout");
+    let kept = signature(&sidecars[0]);
+    assert_eq!(kept["signature"], "timeout");
+    let said = kept["message"].as_str().expect("a message");
+    assert!(said.starts_with(message), "{said}");
     assert_eq!(
         std::fs::read(&inputs[0]).expect("the input").first(),
         Some(&7)
@@ -184,17 +198,20 @@ fn thread_timeout(target: &str, seed: &str) {
     }
 }
 
+/// A sleep uses no CPU time: the wall clock ends it, at ten times the CPU limit (200 ms here,
+/// so 2 s, not the default's 20 s).
 #[test]
 fn a_timeout_with_the_work_on_a_sleeping_thread_is_saved_whole() {
     for seed in ["1", "2", "3"] {
-        thread_timeout("plant-thread-hang", seed);
+        thread_timeout("plant-thread-hang", seed, "200", BLOCKED);
     }
 }
 
+/// The process's CPU time counts the target's own thread, with the run's thread asleep.
 #[test]
 fn a_timeout_with_the_work_on_a_spinning_thread_is_saved_whole() {
     for seed in ["4", "5", "6"] {
-        thread_timeout("plant-thread-spin", seed);
+        thread_timeout("plant-thread-spin", seed, "2000", PAST_ITS_CPU_TIME);
     }
 }
 
