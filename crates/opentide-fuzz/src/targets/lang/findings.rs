@@ -7,12 +7,15 @@
 //! findings and answers to the text they cover, in the direction a working
 //! engine never breaks, on any input; each check has a test that feeds it a
 //! broken answer. Kibana KQL's own are `super::kuery`'s. YARA's also tie its
-//! editing requests to each other and to `yara-x-parser`'s tree (#3602).
+//! editing requests to each other and to `yara-x-parser`'s tree (#3602), and
+//! CQL's its event warnings to the catalog and its function names to the lexer
+//! (#3603).
 
 use opentide_analysis::{AnalyzeResponse, HighlightToken, LanguageId};
 
 use super::{EXTRA_MAX_INPUT, Setting};
 
+mod cql;
 mod datadog;
 mod eql;
 mod exabeam;
@@ -25,6 +28,7 @@ mod yaral;
 /// setting (`response`), and on what the drawn `setting` answers.
 pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, setting: &Setting) {
     match language {
+        LanguageId::Cql => cql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Datadog => datadog::exercise(text, &response.diagnostics, setting),
         LanguageId::Eql => eql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Spl => spl::exercise(text, &response.diagnostics, &response.tokens),
