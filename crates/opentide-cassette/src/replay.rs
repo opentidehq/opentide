@@ -112,6 +112,21 @@ pub fn received(
     }
 }
 
+/// Whether *request* reached the replay server the way its client's requests
+/// do: always when a client is pointed straight at it (*origin* named), and,
+/// behind the replaying proxy (no *origin*), only when the proxy forwarded it,
+/// which it does naming the origin in [`crate::ORIGIN_HEADER`].
+///
+/// Anything else came straight to the server's loopback port from another
+/// program: a test of another process whose own server on that port is gone
+/// (a port it bound and released to mean "nothing listens here", whose
+/// client retries a refused connection) can reach a replay server the
+/// system later gave the same port. Such a request is answered
+/// [`MISMATCH_STATUS`] and is not one of the client's (#3749).
+fn forwarded(request: &wiremock::Request, origin: Option<&str>) -> bool {
+    origin.is_some() || request.headers.contains_key(crate::ORIGIN_HEADER)
+}
+
 /// Whether the client may leave out the request at *position* of the
 /// cassette's cycle (interaction `position % len`): a `POST` to an OAuth2
 /// token endpoint (a path ending in `/oauth2/token` or
@@ -184,6 +199,18 @@ struct Sequence {
 
 impl Respond for Sequence {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        if !forwarded(request, self.origin.as_deref()) {
+            // Named on stderr (nextest keeps it with the test's output), so a
+            // recurrence of #3749 says where the stray came: its method and
+            // path, never a header or body.
+            eprintln!(
+                "opentide-cassette: ignored a request that did not come through the proxy: {} {}",
+                request.method,
+                request.url.path()
+            );
+            return ResponseTemplate::new(MISMATCH_STATUS)
+                .set_body_string("not a request of this replay's proxy");
+        }
         let got = received(request, self.origin.as_deref(), &self.redaction);
         let interactions = &self.interactions;
         let row = same_row(interactions, std::slice::from_ref(&got), 0);
@@ -238,13 +265,16 @@ impl Replay {
         self.server.uri()
     }
 
-    /// The requests received, normalised.
+    /// The requests received, normalised: the client's, so not one that came
+    /// past the proxy in front of the server (one without
+    /// [`crate::ORIGIN_HEADER`] when no origin is named).
     pub async fn requests(&self) -> Vec<cassette::Request> {
         self.server
             .received_requests()
             .await
             .unwrap_or_default()
             .iter()
+            .filter(|request| forwarded(request, self.origin.as_deref()))
             .map(|request| received(request, self.origin.as_deref(), &self.redaction))
             .collect()
     }

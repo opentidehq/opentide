@@ -603,3 +603,297 @@ mod tests {
         assert!(head.starts_with("HTTP/1.1 202"), "{head}");
     }
 }
+
+#[cfg(test)]
+mod stray_tests {
+    //! #3749: the command-line snapshot `deploy-tenants/dry-run-defender-read`
+    //! failed on CI with a `POST` between its fourth and fifth rule read, and
+    //! `send-defender` with `POST http://localhost/_query` first: requests its
+    //! client never sent. They came straight to the replay server's loopback
+    //! port from a test of another process, an Elastic `run_query` on a port
+    //! it had bound and released (`127.0.0.1:0`, "nothing listens here") and
+    //! retried after the refusal, by which time the system had given that
+    //! port to this case's replay server.
+
+    use super::*;
+    use rustls::pki_types::pem::PemObject as _;
+
+    /// A cassette of the case's shape (`deploy-tenants/dry-run-defender-read`):
+    /// one Entra sign-in, then seven Graph rule reads, written here so that
+    /// re-recording the command line's case leaves this crate's tests alone.
+    fn defender_read() -> Cassette {
+        use crate::cassette::{Body, Interaction, Request, Response};
+        let tenant = "00000000-0000-4000-8000-00000000de1d";
+        let sign_in = Interaction {
+            request: Request {
+                method: "POST".into(),
+                url: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"),
+                headers: vec![(
+                    "content-type".into(),
+                    "application/x-www-form-urlencoded".into(),
+                )],
+                body: Body::Text(
+                    "grant_type=client_credentials&client_id=00000000-0000-4000-8000-00000000c11d\
+                     &client_secret=REDACTED&scope=https%3A%2F%2Fgraph.microsoft.com%2F.default"
+                        .into(),
+                ),
+            },
+            response: Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: Body::Text(
+                    r#"{"token_type":"Bearer","expires_in":3599,"access_token":"REDACTED"}"#.into(),
+                ),
+            },
+        };
+        let read = |rule: &str, status: u16| Interaction {
+            request: Request {
+                method: "GET".into(),
+                url: format!(
+                    "https://graph.microsoft.com/beta/security/rules/detectionRules/\
+                     opentide-00000000-0000-4000-8047-0000000000{rule}"
+                ),
+                headers: vec![
+                    ("authorization".into(), "Bearer REDACTED".into()),
+                    ("content-type".into(), "application/json".into()),
+                ],
+                body: Body::Text(String::new()),
+            },
+            response: Response {
+                status,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: Body::Text("{}".into()),
+            },
+        };
+        let reads = [
+            ("d1", 404),
+            ("d2", 200),
+            ("d3", 404),
+            ("d4", 404),
+            ("d6", 200),
+            ("d7", 404),
+            ("d8", 200),
+        ];
+        Cassette::new(
+            "dry-run-defender-read",
+            vec![],
+            std::iter::once(sign_in)
+                .chain(reads.into_iter().map(|(rule, status)| read(rule, status)))
+                .collect(),
+        )
+    }
+
+    /// A client as a connector is one: every request through *proxy*,
+    /// trusting the run's CA and nothing else.
+    fn client_of(proxy: &Proxy) -> reqwest::Client {
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(
+                rustls::pki_types::CertificateDer::from_pem_slice(proxy.ca_pem().as_bytes())
+                    .unwrap(),
+            )
+            .unwrap();
+        let tls =
+            rustls::ClientConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
+            .proxy(reqwest::Proxy::all(proxy.url()).unwrap())
+            .http1_only()
+            .build()
+            .unwrap()
+    }
+
+    /// Sends interaction *k*'s recorded request as the client did; its status.
+    async fn send(client: &reqwest::Client, cassette: &Cassette, k: usize) -> u16 {
+        let request = &cassette.interactions[k].request;
+        let mut builder = client.request(
+            reqwest::Method::from_bytes(request.method.as_bytes()).unwrap(),
+            &request.url,
+        );
+        for (name, value) in &request.headers {
+            builder = builder.header(name, value);
+        }
+        builder
+            .body(request.body.bytes())
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    /// An ES|QL query sent straight to *base*, as a client pointed at that
+    /// port sends it: no proxy, the path alone on the request line.
+    async fn stray_query(base: &str) -> u16 {
+        let _ = crate::tls::ring_provider().install_default();
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("{base}/_query"))
+            .header("content-type", "application/json")
+            .body(r#"{"query":"FROM x\n| LIMIT 1"}"#)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    #[test]
+    fn a_request_that_came_past_the_proxy_is_refused_and_not_the_clients() {
+        let cassette = defender_read();
+        assert_eq!(cassette.interactions.len(), 8);
+        let proxy = Proxy::start(
+            Mode::Replay {
+                cassette: cassette.clone(),
+            },
+            Redaction::default(),
+        )
+        .unwrap();
+        let replay = proxy.shared.replay.as_ref().unwrap().uri();
+        let client = client_of(&proxy);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (served, stray) = runtime.block_on(async {
+            let mut served = Vec::new();
+            // The sign-in and the first four reads (d1 to d4), as CI saw them.
+            for k in 0..5 {
+                served.push(send(&client, &cassette, k).await);
+            }
+            // Another program's request, where #3749's extra `POST` was.
+            let stray = stray_query(&replay).await;
+            for k in 5..8 {
+                served.push(send(&client, &cassette, k).await);
+            }
+            (served, stray)
+        });
+        // The stray gets the mismatch status and moves nothing: every read
+        // after it is answered as recorded (d6 200, d7 404, d8 200).
+        assert_eq!(stray, crate::replay::MISMATCH_STATUS);
+        let recorded: Vec<u16> = cassette
+            .interactions
+            .iter()
+            .map(|interaction| interaction.response.status)
+            .collect();
+        assert_eq!(served, recorded);
+        assert_eq!(recorded, [200, 404, 200, 404, 404, 200, 404, 200]);
+        // The client's eight requests, in order, and nothing else.
+        let requests = proxy.requests();
+        let urls: Vec<&str> = requests
+            .iter()
+            .map(|request| request.url.as_str())
+            .collect();
+        let expected: Vec<&str> = cassette
+            .interactions
+            .iter()
+            .map(|interaction| interaction.request.url.as_str())
+            .collect();
+        assert_eq!(urls, expected);
+        assert_eq!(proxy.verify(), []);
+    }
+
+    /// What CI reported for #3749 is that stray taken for the client's: the
+    /// eight requests with `POST …/_query` in sixth place give its eleven
+    /// mismatches, the first at index 5, the last seven "never sent".
+    #[test]
+    fn the_stray_taken_for_the_clients_request_is_the_mismatch_ci_reported() {
+        let cassette = defender_read();
+        let mut sent: Vec<crate::cassette::Request> = cassette
+            .interactions
+            .iter()
+            .map(|interaction| interaction.request.clone())
+            .collect();
+        sent.insert(
+            5,
+            crate::cassette::Request {
+                method: "POST".into(),
+                url: "http://localhost/_query".into(),
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: crate::cassette::Body::Text(r#"{"query":"FROM x\n| LIMIT 1"}"#.into()),
+            },
+        );
+        let mismatches = crate::replay::verify(&cassette.interactions, &sent);
+        let indices: Vec<usize> = mismatches.iter().map(|mismatch| mismatch.index).collect();
+        assert_eq!(indices, (5..16).collect::<Vec<_>>(), "{mismatches:#?}");
+        assert_eq!(mismatches[0].detail, "method GET was recorded, POST sent");
+        assert!(
+            mismatches[10]
+                .detail
+                .ends_with("0000000000d8 was recorded and never sent"),
+            "{mismatches:#?}"
+        );
+    }
+
+    #[test]
+    fn a_client_that_sends_a_request_the_cassette_lacks_still_fails_its_check() {
+        // The guard is for what did not come through the proxy: a request of
+        // the client's own that the cassette does not hold is still a
+        // mismatch, wherever it is sent.
+        let cassette = defender_read();
+        let proxy = Proxy::start(
+            Mode::Replay {
+                cassette: cassette.clone(),
+            },
+            Redaction::default(),
+        )
+        .unwrap();
+        let client = client_of(&proxy);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (sign_in, extra) = runtime.block_on(async {
+            let sign_in = send(&client, &cassette, 0).await;
+            // A second sign-in through the proxy, as a refreshing cache sends.
+            let extra = send(&client, &cassette, 0).await;
+            (sign_in, extra)
+        });
+        assert_eq!(sign_in, 200);
+        // Not the read the cassette holds next: refused. So a second sign-in
+        // of the case's own client fails its later reads too, which CI's
+        // trace (d6, d7 and d8 read after the extra `POST`) rules out.
+        assert_eq!(extra, crate::replay::MISMATCH_STATUS);
+        let mismatches = proxy.verify();
+        assert!(!mismatches.is_empty());
+        assert_eq!(mismatches[0].index, 1, "{mismatches:?}");
+        assert_eq!(
+            mismatches[0].detail, "method GET was recorded, POST sent",
+            "{mismatches:?}"
+        );
+        assert_eq!(proxy.requests().len(), 2);
+    }
+
+    #[test]
+    fn a_replay_a_client_is_pointed_at_takes_its_requests_without_the_proxys_header() {
+        // Straight against the replay server (an origin named), a client's
+        // request carries no origin header and is the client's.
+        let cassette = Cassette::new(
+            "s",
+            vec![],
+            vec![crate::cassette::Interaction {
+                request: crate::cassette::Request {
+                    method: "POST".into(),
+                    url: "https://es.invalid/_query".into(),
+                    headers: vec![("content-type".into(), "application/json".into())],
+                    body: crate::cassette::Body::Text(r#"{"query":"FROM x\n| LIMIT 1"}"#.into()),
+                },
+                response: crate::cassette::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: crate::cassette::Body::Text("{}".into()),
+                },
+            }],
+        );
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let replay = runtime.block_on(Replay::start(
+            cassette,
+            Redaction::default(),
+            Some("https://es.invalid".to_owned()),
+        ));
+        let status = runtime.block_on(stray_query(&replay.uri()));
+        assert_eq!(status, 200);
+        assert_eq!(runtime.block_on(replay.verify()), []);
+        assert_eq!(runtime.block_on(replay.requests()).len(), 1);
+    }
+}

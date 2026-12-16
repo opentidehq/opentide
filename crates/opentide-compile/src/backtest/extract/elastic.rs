@@ -710,6 +710,9 @@ mod tests {
             Dedup::None
         );
         assert_eq!(dedup("FROM metadata_logs | KEEP _id"), Dedup::None);
+        // A word character on one side of `metadata` only is enough.
+        assert_eq!(dedup("FROM logs-* | KEEP nometadata, _id"), Dedup::None);
+        assert_eq!(dedup("FROM logs-* | KEEP metadata_x, _id"), Dedup::None);
         // A second clause that has it.
         assert_eq!(
             dedup("FROM a METADATA _index | EVAL m = metadata_x | FROM b METADATA _id"),
