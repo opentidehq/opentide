@@ -194,6 +194,224 @@ fn the_deployer_creates_replaces_and_deletes_by_the_recorded_id() {
     assert!(wait(api.received_requests()).unwrap().is_empty());
 }
 
+/// What the console answers a filter that names an id it does not hold
+/// (the vendor's notes on its Custom Detection Rule API, #3849).
+fn not_found_400() -> ResponseTemplate {
+    ResponseTemplate::new(400).set_body_json(json!({"errors": [{
+        "code": 4_000_010,
+        "title": "Validation Error",
+        "detail": "Could not find rule with id: 9001",
+    }]}))
+}
+
+/// The read of rule 9001 answered `200` with *data*, as drift reads it.
+fn listed(data: serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .set_body_json(json!({"data": data, "pagination": {"totalItems": 0, "nextCursor": null}}))
+}
+
+/// A request as (method, query).
+type Sent = Vec<(String, Option<String>)>;
+
+/// The delete of rule 9001 through the deployer, its `DELETE` answered
+/// *delete* and the read of the rule *read*: the outcome, and the requests
+/// sent.
+fn delete_answered(
+    delete: ResponseTemplate,
+    read: ResponseTemplate,
+) -> (
+    Result<opentide_connectors::connector::DeployOutcome, DeployError>,
+    Sent,
+) {
+    let api = wait(async {
+        let api = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path(RULES_PATH))
+            .respond_with(delete)
+            .mount(&api)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(RULES_PATH))
+            .respond_with(read)
+            .mount(&api)
+            .await;
+        api
+    });
+    let request = DeployRequest::new("9001".to_owned(), Operation::Delete, Vec::new());
+    let done = with_tenant(&api, |cx| wait(SentinelOne.deploy(cx, &request)));
+    let sent = wait(api.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| {
+            (
+                request.method.to_string(),
+                request.url.query().map(str::to_owned),
+            )
+        })
+        .collect();
+    (done, sent)
+}
+
+/// The requests of a delete that read the rule after its `DELETE`.
+fn deleted_then_read() -> Sent {
+    vec![
+        ("DELETE".to_owned(), None),
+        ("GET".to_owned(), Some("ids=9001".to_owned())),
+    ]
+}
+
+/// A REMOVED rule the console no longer holds (#3849): its `DELETE` answers
+/// `400` "Could not find rule with id" (or `404`, or `200` with `affected`
+/// `0`), which do not tell it from a route's, so the rule is read as drift
+/// reads it; a `200` that does not list it confirms it gone: the deploy is
+/// [`RULE_GONE`](opentide_connectors::connector::RULE_GONE), not a delete.
+#[test]
+fn a_delete_of_a_rule_the_read_confirms_gone_is_gone() {
+    for delete in [
+        not_found_400(),
+        ResponseTemplate::new(404).set_body_json(json!({"errors": [{"code": 4_040_000}]})),
+        ResponseTemplate::new(200).set_body_json(json!({"data": {"affected": 0}})),
+    ] {
+        let (done, sent) = delete_answered(delete, listed(json!([])));
+        let done = done.unwrap();
+        assert!(done.gone());
+        let events: Vec<_> = done
+            .events
+            .iter()
+            .map(|event| (event.name.as_str(), event.fields.clone()))
+            .collect();
+        assert_eq!(
+            events,
+            [("rule_gone", vec![("rule_id".to_owned(), "9001".to_owned())])]
+        );
+        assert_eq!(done.remote_id, None);
+        assert_eq!(sent, deleted_then_read());
+    }
+    // A rule of another id listed is not this one.
+    let (done, _) = delete_answered(not_found_400(), listed(json!([{"id": "90010"}])));
+    assert!(done.unwrap().gone());
+}
+
+/// A `DELETE` that matched the rule (`affected` of `1` or more, or an
+/// answer that does not say) deleted it: nothing is read. Any other refusal
+/// fails the rule with its code, and reads nothing either.
+#[test]
+fn a_delete_the_console_took_or_refused_reads_nothing() {
+    for body in [
+        json!({"data": {"affected": 1}}),
+        json!({"data": {"affected": 2}}),
+        json!({"data": {"affected": "0"}}),
+        json!({"data": {}}),
+        json!([]),
+    ] {
+        let (done, sent) = delete_answered(
+            ResponseTemplate::new(200).set_body_json(body.clone()),
+            listed(json!([])),
+        );
+        let done = done.unwrap();
+        assert!(!done.gone(), "{body}");
+        assert!(done.events.is_empty(), "{body}");
+        assert_eq!(sent, [("DELETE".to_owned(), None)], "{body}");
+    }
+    for (status, code, scope) in [
+        (401, "sentinel_one_unauthorized", DeployScope::Tenant),
+        (403, "sentinel_one_request_failed", DeployScope::Rule),
+        (500, "sentinel_one_request_failed", DeployScope::Rule),
+    ] {
+        let (done, sent) = delete_answered(
+            ResponseTemplate::new(status).set_body_json(json!({"errors": [{"code": status}]})),
+            listed(json!([])),
+        );
+        reason(&done.unwrap_err(), code, scope, Some(status));
+        assert_eq!(sent, [("DELETE".to_owned(), None)], "{status}");
+    }
+}
+
+/// A read that does not confirm the rule gone fails the rule with the
+/// `DELETE`'s answer and what the read showed (#3849): the rule still
+/// listed, a read answered otherwise than 2xx, a 2xx that is not the
+/// console's envelope or has a further page.
+#[test]
+fn a_delete_the_read_does_not_confirm_gone_fails() {
+    let not_2xx = |status| {
+        format!("reading the rule back answered HTTP {status}, which does not show it gone")
+    };
+    let unreadable = "reading the rule back answered HTTP 200 without a readable list of rules";
+    for (read, shown) in [
+        (
+            listed(json!([{"id": "9001", "name": "held"}])),
+            "the console still lists the rule".to_owned(),
+        ),
+        (
+            ResponseTemplate::new(404).set_body_json(json!({"errors": [{"detail": "9001"}]})),
+            not_2xx(404),
+        ),
+        (ResponseTemplate::new(500), not_2xx(500)),
+        (
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data": [], "pagination": {"nextCursor": "abc"}})),
+            unreadable.to_owned(),
+        ),
+        (
+            ResponseTemplate::new(200).set_body_string("<html>gateway</html>"),
+            unreadable.to_owned(),
+        ),
+    ] {
+        let (done, sent) = delete_answered(not_found_400(), read);
+        let error = done.unwrap_err();
+        reason(
+            &error,
+            "sentinel_one_rule_invalid",
+            DeployScope::Rule,
+            Some(400),
+        );
+        assert_eq!(
+            error.failure.field("detail"),
+            Some(
+                format!(
+                    "{{\"errors\":[{{\"code\":4000010,\"detail\":\"Could not find rule with id: \
+                     9001\",\"title\":\"Validation Error\"}}]}}; {shown}"
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(sent, deleted_then_read(), "{shown}");
+    }
+    // A `404` keeps its own code; a `200` that matched no rule fails as
+    // unforeseen, with the console's answer.
+    let (done, _) = delete_answered(
+        ResponseTemplate::new(404).set_body_string("no route"),
+        ResponseTemplate::new(404),
+    );
+    let error = done.unwrap_err();
+    reason(
+        &error,
+        "sentinel_one_rule_not_found",
+        DeployScope::Rule,
+        Some(404),
+    );
+    assert_eq!(
+        error.failure.field("detail"),
+        Some(format!("no route; {}", not_2xx(404)).as_str())
+    );
+    let (done, _) = delete_answered(
+        ResponseTemplate::new(200).set_body_json(json!({"data": {"affected": 0}})),
+        listed(json!([{"id": 9001}])),
+    );
+    let error = done.unwrap_err();
+    let message = reason(
+        &error,
+        "sentinel_one_request_failed",
+        DeployScope::Rule,
+        Some(200),
+    );
+    assert_eq!(
+        message,
+        "Unforeseen error with code [200]: the delete matched no rule: \
+         {\"data\":{\"affected\":0}}; the console still lists the rule"
+    );
+}
+
 #[test]
 fn a_query_check_the_console_cannot_run_is_refused_or_unforeseen() {
     let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();

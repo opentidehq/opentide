@@ -112,7 +112,15 @@ fn refusal(error: &ConnectorError) -> (String, Option<String>) {
 
 #[test]
 fn crowdstrike_deploy_sends_the_documented_requests() {
-    let replay = replay("crowdstrike/deploy", &[SECRET]);
+    // The read of `cs-rule-missing` after its `DELETE`'s `404` (#3849),
+    // which the Python client did not send: answered as the stand-in
+    // tenant answers a path it does not serve.
+    let mut cassette = cassette_support::cassette("crowdstrike/deploy");
+    let missing = cassette.interactions.last().unwrap().clone();
+    cassette
+        .interactions
+        .push(read_of(&missing, 404, NOT_SERVED));
+    let replay = cassette_support::replay_cassette(cassette, &[SECRET]);
     let (tenant, http) = tenant(
         &replay,
         "crowdstrike",
@@ -159,6 +167,8 @@ fn crowdstrike_deploy_sends_the_documented_requests() {
     .unwrap();
     let deleted = deploy(Operation::Delete, "cs-rule-1", Vec::new()).unwrap();
     assert_eq!(deleted.remote_id, None);
+    assert!(!deleted.gone(), "a `DELETE` answered 200 deleted the rule");
+    assert!(deleted.events.is_empty());
 
     let refused = deploy(Operation::Create, "", create("Rejected rule")).unwrap_err();
     assert_eq!(
@@ -186,8 +196,185 @@ fn crowdstrike_deploy_sends_the_documented_requests() {
         refusal(&refused).0,
         "Was not able to delete rule with ID cs-rule-missing against tenant falcon - Error Code 404"
     );
+    // The read after the `404` answered `404` too: no proof the rule is
+    // gone, so the rule fails (#3849).
+    assert_eq!(
+        refusal(&refused).1.as_deref(),
+        Some(
+            "Verify API permission, and check if the rule was not already removed from the \
+             console; reading the rule back answered HTTP 404, which does not show it gone"
+        )
+    );
     assert_eq!(refused.failure_code(), "command_failed");
     assert_eq!(replay.proxy.verify(), Vec::new());
+}
+
+/// What the stand-in tenant answers a path it does not serve.
+const NOT_SERVED: &str = r#"{"meta":{},"errors":[{"code":404,"message":"not found"}]}"#;
+
+/// The read of the rule the recorded `DELETE` *delete* named (`GET` of the
+/// same `?ids=`), answered `status` with *body*.
+fn read_of(
+    delete: &opentide_cassette::cassette::Interaction,
+    status: u16,
+    body: &str,
+) -> opentide_cassette::cassette::Interaction {
+    let mut read = delete.clone();
+    read.request.method = "GET".into();
+    read.response.status = status;
+    read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+    read
+}
+
+/// The delete of `cs-rule-missing` through the deployer: the cassette's
+/// sign-in and its `DELETE` answered `delete_status`, then, unless that is
+/// `200`, the read of the rule answered `status` with `body`.
+fn delete_missing(
+    delete_status: u16,
+    read: Option<(u16, &str)>,
+) -> (
+    Result<opentide_connectors::connector::DeployOutcome, ConnectorError>,
+    cassette_support::Replay,
+) {
+    let full = cassette_support::cassette("crowdstrike/deploy");
+    let mut delete = full.interactions.last().unwrap().clone();
+    assert_eq!(delete.request.method, "DELETE");
+    delete.response.status = delete_status;
+    let mut interactions = vec![full.interactions[0].clone(), delete.clone()];
+    if let Some((status, body)) = read {
+        interactions.push(read_of(&delete, status, body));
+    }
+    let replay = cassette_support::replay_cassette(
+        opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions),
+        &[SECRET],
+    );
+    let (tenant, http) = tenant(
+        &replay,
+        "crowdstrike",
+        "falcon",
+        SETUP,
+        &crowdstrike::http_defaults(),
+    );
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = DeployRequest::new("cs-rule-missing", Operation::Delete, Vec::new());
+    let done = block_on(async {
+        opentide_connectors::connector::Deployer::deploy(&Crowdstrike::new(), cx, &request)
+            .await
+            .map_err(DeployError::into_connector)
+    })
+    .unwrap();
+    (done, replay)
+}
+
+/// A REMOVED rule CrowdStrike no longer holds (#3849): its `DELETE`
+/// answers `404` (`409` while a delete runs), which a route answers too, so
+/// the rule is read back; a `200` read that does not hold it (CrowdStrike's
+/// `404` error in `errors`, no item, or the item being deleted) confirms it
+/// gone: the deploy is [`RULE_GONE`](opentide_connectors::connector::RULE_GONE),
+/// not a delete, and nothing more is sent.
+#[test]
+fn crowdstrike_a_delete_of_a_rule_the_read_confirms_gone_is_gone() {
+    for (delete, body) in [
+        (
+            404,
+            r#"{"meta":{},"resources":[],"errors":[{"code":404,"message":"rule not found"}]}"#,
+        ),
+        (404, r#"{"meta":{},"resources":[],"errors":[]}"#),
+        (
+            409,
+            r#"{"meta":{},"resources":[{"id":"v3","rule_id":"cs-rule-missing","status":"deleting"}],"errors":[]}"#,
+        ),
+    ] {
+        let (done, replay) = delete_missing(delete, Some((200, body)));
+        let done = done.unwrap();
+        assert!(done.gone(), "{body}");
+        let events: Vec<_> = done
+            .events
+            .iter()
+            .map(|event| (event.name.as_str(), event.fields.clone()))
+            .collect();
+        assert_eq!(
+            events,
+            [(
+                "rule_gone",
+                vec![("rule_id".to_owned(), "cs-rule-missing".to_owned())]
+            )],
+            "{body}"
+        );
+        assert_eq!(done.remote_id, None);
+        // The sign-in, the `DELETE`, the read: nothing else.
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{body}");
+    }
+}
+
+/// A read that does not confirm the rule gone fails the rule with the
+/// `DELETE`'s refusal and what the read showed (#3849): the rule still held
+/// (by its `rule_id`), a read answered otherwise than 2xx (a `404` naming the
+/// rule too), a 2xx that is not CrowdStrike's envelope. Another refusal of
+/// the `DELETE` (`400`, `403`) reads nothing.
+#[test]
+fn crowdstrike_a_delete_the_read_does_not_confirm_gone_fails() {
+    let refused = |delete, read| {
+        let (done, replay) = delete_missing(delete, read);
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{read:?}");
+        let error = done.unwrap_err();
+        let (message, detail) = refusal(&error);
+        assert_eq!(
+            message,
+            format!(
+                "Was not able to delete rule with ID cs-rule-missing against tenant falcon - \
+                 Error Code {delete}"
+            )
+        );
+        detail.unwrap()
+    };
+    let hint = "Verify API permission, and check if the rule was not already removed from the \
+                console";
+    for (delete, body, shown) in [
+        (
+            404,
+            r#"{"meta":{},"resources":[{"id":"v2","rule_id":"cs-rule-missing","status":"active"}],"errors":[]}"#,
+            "the tenant still lists the rule",
+        ),
+        (
+            409,
+            r#"{"meta":{},"resources":[{"id":"cs-rule-missing"}],"errors":[]}"#,
+            "the tenant still lists the rule",
+        ),
+        (
+            404,
+            r#"{"meta":{},"resources":[],"errors":[{"code":500,"message":"busy"}]}"#,
+            "reading the rule back answered HTTP 200 without a readable list of rules",
+        ),
+        (
+            404,
+            "<html>gateway</html>",
+            "reading the rule back answered HTTP 200 without a readable list of rules",
+        ),
+    ] {
+        assert_eq!(
+            refused(delete, Some((200, body))),
+            format!("{hint}; {shown}"),
+            "{body}"
+        );
+    }
+    for status in [404, 403, 500] {
+        assert_eq!(
+            refused(404, Some((status, NOT_SERVED))),
+            format!(
+                "{hint}; reading the rule back answered HTTP {status}, which does not show it \
+                 gone"
+            )
+        );
+    }
+    for delete in [400, 403, 500] {
+        assert_eq!(refused(delete, None), hint, "{delete}");
+    }
 }
 
 #[test]

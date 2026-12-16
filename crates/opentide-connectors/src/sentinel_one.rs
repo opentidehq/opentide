@@ -16,10 +16,10 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployFailure,
-    DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober,
-    QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext, TimeWindow,
-    probe_verdict, quoted_code, utc_z,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployEvent,
+    DeployFailure, DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator, Operation,
+    Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext,
+    TimeWindow, probe_verdict, quoted_code, utc_z,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};
@@ -99,6 +99,25 @@ pub enum SentinelOneError {
 }
 
 impl SentinelOneError {
+    /// This error with *shown*, what the read of the rule after a delete
+    /// showed (#3849), after the console's answer.
+    fn with_read(self, shown: &str) -> Self {
+        let more = |text: String| format!("{text}; {shown}");
+        match self {
+            Self::Invalid { detail } => Self::Invalid {
+                detail: more(detail),
+            },
+            Self::NotFound { detail } => Self::NotFound {
+                detail: more(detail),
+            },
+            Self::Unforeseen { status, context } => Self::Unforeseen {
+                status,
+                context: more(context),
+            },
+            other => other,
+        }
+    }
+
     /// The error as a deploy's failure on *tenant*: each kind its code,
     /// scope and the console's status and answer (`detail`), its message
     /// this error's; a connector error as [`DeployError::from`] has it.
@@ -282,17 +301,72 @@ impl SentinelOne {
         rule_id: i64,
     ) -> Result<(), SentinelOneError> {
         let setup = setup(cx)?;
+        let answer = Self::send_filter(cx, &setup, method, rule_id).await?;
+        if answer.status == 200 {
+            return Ok(());
+        }
+        Err(http_error(&answer))
+    }
+
+    /// *method* on the rules with the filter `{"filter": {"ids": [rule_id]}}`.
+    async fn send_filter(
+        cx: TenantContext<'_>,
+        setup: &Setup,
+        method: crate::transport::Method,
+        rule_id: i64,
+    ) -> Result<Answer, SentinelOneError> {
         let mut ids = Object::new();
         ids.insert("ids".into(), Json::Array(vec![Json::Int(rule_id)]));
         let mut filter = Object::new();
         filter.insert("filter".into(), Json::Object(ids));
         let bytes = write(cx, &Json::Object(filter))?;
         let url = format!("{}{RULES_PATH}", setup.url);
-        let answer = Self::call(cx, &setup, method, &url, Some(bytes)).await?;
-        if answer.status == 200 {
-            return Ok(());
+        Ok(Self::call(cx, setup, method, &url, Some(bytes)).await?)
+    }
+
+    /// Deletes rule *rule_id* as a deploy does (#3849); `Ok(true)` when the
+    /// console holds it no longer, so nothing was deleted. The delete is a
+    /// filter: SentinelOne answers `200` with `data.affected`, the count of
+    /// the rules it matched, and a filter that names an id it does not hold
+    /// with `400` "Could not find rule with id" (the vendor's notes on the
+    /// [Custom Detection Rule API][s1]); a `404` may be the route's. So a
+    /// `400`, a `404` and an `affected` of `0` are followed by the read of
+    /// the rule drift makes (`GET ?ids=`, [`held_rule`]): only a 2xx that
+    /// does not list it makes it gone. Anything else fails the rule with the
+    /// delete's answer and what the read showed.
+    ///
+    /// [s1]: https://github.com/Sentinel-One/ai-siem/blob/main/plugins/s1-secops-skills/skills/mgmt-console-api/references/detection-rules.md
+    ///
+    /// # Errors
+    ///
+    /// The delete's refusal, with what the read showed in its detail.
+    pub async fn delete_unless_gone(
+        &self,
+        cx: TenantContext<'_>,
+        rule_id: i64,
+    ) -> Result<bool, SentinelOneError> {
+        let setup = setup(cx)?;
+        let answer =
+            Self::send_filter(cx, &setup, crate::transport::Method::DELETE, rule_id).await?;
+        let refusal = match answer.status {
+            200 if affected(&answer) != Some(0) => return Ok(false),
+            200 => SentinelOneError::Unforeseen {
+                status: 200,
+                context: format!("the delete matched no rule: {}", answer.text()),
+            },
+            400 | 404 => http_error(&answer),
+            _ => return Err(http_error(&answer)),
+        };
+        let id = rule_id.to_string();
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("ids", &id)
+            .finish();
+        let url = format!("{}{RULES_PATH}?{query}", setup.url);
+        let read = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
+        match confirms_gone(read.status, read.json().as_ref(), &id) {
+            Ok(()) => Ok(true),
+            Err(shown) => Err(refusal.with_read(&shown)),
         }
-        Err(http_error(&answer))
     }
 
     /// Runs *query* as a PowerQuery over the minute before *now*
@@ -1104,6 +1178,42 @@ pub fn held_rule(
     }
 }
 
+/// The `data.affected` of a filter call's answer: how many rules it matched.
+/// `None` when the answer does not say.
+fn affected(answer: &Answer) -> Option<i64> {
+    answer
+        .json()?
+        .get("data")?
+        .get("affected")
+        .and_then(Json::as_i64)
+}
+
+/// Whether the read of *rule_id* (`GET ?ids=`) that answered `status` with
+/// `body` confirms the rule gone (#3849): a 2xx whose `data` does not hold
+/// it ([`held_rule`]: no item for the id, no `errors`, no further page). Only
+/// a 2xx confirms: it proves the console's address and the token right,
+/// where a `404` may be a route's, whatever its words.
+///
+/// # Errors
+///
+/// What the read showed instead, for the failure's detail: the rule still
+/// held, an answer that is not a 2xx, or a 2xx that is not the console's
+/// envelope.
+pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<(), String> {
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "reading the rule back answered HTTP {status}, which does not show it gone"
+        ));
+    }
+    match held_rule(status, body, rule_id) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err("the console still lists the rule".to_owned()),
+        Err(_) => Err(format!(
+            "reading the rule back answered HTTP {status} without a readable list of rules"
+        )),
+    }
+}
+
 /// The `{data, filter}` envelope an update sends for *request*, in the form
 /// [`unchanged`] takes: the compiled body itself. `None` for a body that is
 /// not that envelope with a filter naming exactly one scope id, and for a
@@ -1316,6 +1426,7 @@ impl Deployer for SentinelOne {
                     })
                 })
             };
+            let mut events = Vec::new();
             let remote_id = match request.operation {
                 Operation::Create => Some(
                     self.create_update_rule(cx, &body()?, None)
@@ -1335,14 +1446,19 @@ impl Deployer for SentinelOne {
                 }
                 Operation::Delete => {
                     let id = rule_id(&request.rule_id).map_err(answer)?;
-                    self.delete_rule(cx, id).await.map_err(answer)?;
+                    if self.delete_unless_gone(cx, id).await.map_err(answer)? {
+                        events.push(
+                            DeployEvent::new(crate::connector::RULE_GONE)
+                                .with_field("rule_id", request.rule_id.clone()),
+                        );
+                    }
                     None
                 }
             };
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: Vec::new(),
+                events,
                 remote_id,
                 operation: request.operation,
                 warnings: Vec::new(),
@@ -1417,6 +1533,65 @@ mod tests {
 
     fn json(text: &str) -> Json {
         Json::parse(text).unwrap()
+    }
+
+    /// Only a 2xx that does not list the rule confirms it gone (#3849): the
+    /// status bounds, the rule held, an envelope that cannot be read.
+    #[test]
+    fn a_rule_is_confirmed_gone_only_by_a_2xx_that_does_not_list_it() {
+        let empty = json(r#"{"data":[],"pagination":{"nextCursor":null}}"#);
+        assert_eq!(confirms_gone(200, Some(&empty), "7"), Ok(()));
+        assert_eq!(confirms_gone(299, Some(&empty), "7"), Ok(()));
+        assert_eq!(
+            confirms_gone(200, Some(&json(r#"{"data":[{"id":"70"}]}"#)), "7"),
+            Ok(())
+        );
+        for status in [199, 300, 404] {
+            assert_eq!(
+                confirms_gone(status, Some(&empty), "7"),
+                Err(format!(
+                    "reading the rule back answered HTTP {status}, which does not show it gone"
+                ))
+            );
+        }
+        assert_eq!(
+            confirms_gone(200, Some(&json(r#"{"data":[{"id":7}]}"#)), "7"),
+            Err("the console still lists the rule".to_owned())
+        );
+        let unreadable =
+            Err("reading the rule back answered HTTP 200 without a readable list of rules".into());
+        assert_eq!(confirms_gone(200, None, "7"), unreadable);
+        assert_eq!(
+            confirms_gone(200, Some(&json(r#"{"data":[],"errors":["x"]}"#)), "7"),
+            unreadable
+        );
+    }
+
+    /// A read error's detail gets what the read showed; the kinds without a
+    /// detail are as they were.
+    #[test]
+    fn a_read_after_a_delete_is_told_after_the_consoles_answer() {
+        let shown = "the console still lists the rule";
+        let detail = |error: SentinelOneError| error.with_read(shown).to_string();
+        assert_eq!(
+            detail(SentinelOneError::Invalid { detail: "x".into() }),
+            "SentinelOne refused the rule (HTTP 400): x; the console still lists the rule"
+        );
+        assert!(
+            detail(SentinelOneError::NotFound { detail: "y".into() })
+                .starts_with("SentinelOne has no such rule (HTTP 404): y; the console still")
+        );
+        assert_eq!(
+            detail(SentinelOneError::Unforeseen {
+                status: 200,
+                context: "z".into()
+            }),
+            "Unforeseen error with code [200]: z; the console still lists the rule"
+        );
+        assert_eq!(
+            detail(SentinelOneError::BadId("q".into())),
+            "deployment id \"q\" is not a number"
+        );
     }
 
     /// A float is a whole number held exactly only below 2^53: the last

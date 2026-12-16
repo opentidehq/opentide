@@ -34,9 +34,9 @@ use tokio_util::sync::CancellationToken;
 use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployOutcome, DeployRequest,
-    Deployer, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, Row,
-    TenantContext, columns_of, flatten, probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployEvent, DeployOutcome,
+    DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner,
+    Row, TenantContext, columns_of, flatten, probe_verdict,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -468,13 +468,22 @@ fn same_instant(sent: &str, held: &str) -> bool {
 }
 
 /// The rule the tenant answered a read of *rule_id* with, as drift reads
-/// it: `Ok(Some(rule))` the item of `resources` whose `id` is *rule_id*;
-/// `Ok(None)` a rule the tenant does not hold: a 200 whose `resources` omit
-/// the id with no `errors`, or a 404 whose `errors` name the id. A 404 that
-/// does not name it is the route's ([`AuditFailure::Route`]); a body that
-/// is not the `resources`/`errors` envelope, an item that is not an object,
-/// two items for one id, or an omitted id the answer also lists an error for
-/// is unreadable, never a pass (RFC 0024: uncertain is changed).
+/// it: `Ok(Some(rule))` the item of `resources` whose `id` or `rule_id` is
+/// *rule_id*; `Ok(None)` a rule the tenant does not hold: a 200 whose
+/// `resources` omit the id with no `errors` or with only errors of code
+/// `404`, or a 404 whose `errors` name the id. A 404 that does not name it
+/// is the route's ([`AuditFailure::Route`]); a body that is not the
+/// `resources`/`errors` envelope, an item that is not an object, two items
+/// for one id, or an omitted id the answer also lists another error for is
+/// unreadable, never a pass (RFC 0024: uncertain is changed).
+///
+/// CrowdStrike's own Terraform provider documents both readings (#3849): the
+/// read of a deleted rule answers `200` with a `404` error in `errors`, and
+/// a rule's `id` is the id of its version, which changes on every `PATCH`,
+/// while `rule_id` is the one the `?ids=` of a read, an update and a delete
+/// take ([`correlation_rule_resource.go`][tf]).
+///
+/// [tf]: https://github.com/CrowdStrike/terraform-provider-crowdstrike/blob/main/internal/correlation_rules/correlation_rule_resource.go
 ///
 /// # Errors
 ///
@@ -499,14 +508,16 @@ pub fn held_rule(
                 let Json::Object(object) = item else {
                     return Err(unreadable());
                 };
-                if object.get("id").and_then(Json::as_str) == Some(rule_id) {
+                let is_the_rule =
+                    |key: &str| object.get(key).and_then(Json::as_str) == Some(rule_id);
+                if is_the_rule("id") || is_the_rule("rule_id") {
                     named.push(item);
                 }
             }
             match (named.as_slice(), errors) {
                 ([one], _) => Ok(Some((*one).clone())),
                 ([], None) => Ok(None),
-                ([], Some(errors)) if errors.is_empty() => Ok(None),
+                ([], Some(errors)) if errors.iter().all(not_found_error) => Ok(None),
                 _ => Err(unreadable()),
             }
         }
@@ -526,6 +537,43 @@ pub fn held_rule(
             }
         }
         other => Err(AuditError::answered(other)),
+    }
+}
+
+/// Whether an item of an answer's `errors` is CrowdStrike's "not found":
+/// its `code` is `404`.
+fn not_found_error(error: &Json) -> bool {
+    error.get("code").and_then(Json::as_i64) == Some(404)
+}
+
+/// The `status` CrowdStrike gives a rule while its delete runs: deletes run
+/// in the background, and a rule being deleted refuses a `DELETE` (`409`).
+const DELETING: &str = "deleting";
+
+/// Whether the read of *rule_id* (`GET ?ids=`) that answered `status` with
+/// `body` confirms the rule gone (#3849): a 2xx that lists no item for it
+/// ([`held_rule`]: none, or only errors of code `404`), or lists it with
+/// `status` `deleting`. Only a 2xx confirms: it proves the route, the token
+/// and the cloud right, where a `404` may be a route's, whatever its words.
+///
+/// # Errors
+///
+/// What the read showed instead, for the failure's detail: the rule still
+/// held, an answer that is not a 2xx, or a 2xx that is not CrowdStrike's
+/// envelope.
+pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<(), String> {
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "reading the rule back answered HTTP {status}, which does not show it gone"
+        ));
+    }
+    match held_rule(status, body, rule_id) {
+        Ok(None) => Ok(()),
+        Ok(Some(held)) if held.get("status").and_then(Json::as_str) == Some(DELETING) => Ok(()),
+        Ok(Some(_)) => Err("the tenant still lists the rule".to_owned()),
+        Err(_) => Err(format!(
+            "reading the rule back answered HTTP {status} without a readable list of rules"
+        )),
     }
 }
 
@@ -773,37 +821,57 @@ impl<'a> Session<'a> {
         ))
     }
 
-    /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
-    /// [`held_rule`] of the answer. Nothing is written.
-    pub async fn get_rules(&self, rule_id: &str) -> Result<Option<Json>, AuditError> {
-        let url = format!(
+    /// The rules endpoint with `?ids=` *rule_id*.
+    fn ids_url(&self, rule_id: &str) -> String {
+        format!(
             "{}{RULES}?{}",
             self.base,
             url::form_urlencoded::Serializer::new(String::new())
                 .extend_pairs([("ids", rule_id)])
                 .finish()
-        );
+        )
+    }
+
+    /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
+    /// [`held_rule`] of the answer. Nothing is written.
+    pub async fn get_rules(&self, rule_id: &str) -> Result<Option<Json>, AuditError> {
         let answer = self
-            .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
+            .call(
+                crate::transport::Method::GET,
+                &self.ids_url(rule_id),
+                None,
+                self.cx.cancel,
+            )
             .await?;
         held_rule(answer.status, answer.json().as_ref(), rule_id)
     }
 
     /// Deletes the rule *rule_id* (`delete_detection_rule`: `DELETE ?ids=`,
-    /// 200).
-    pub async fn delete_detection_rule(&self, rule_id: &str) -> Result<(), ConnectorError> {
-        let url = format!(
-            "{}{RULES}?{}",
-            self.base,
-            url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs([("ids", rule_id)])
-                .finish()
-        );
+    /// 200); `Ok(true)` when the tenant had it no longer. A `DELETE` answered
+    /// `404` (CrowdStrike's for a rule it does not hold, and a route's) or
+    /// `409` (a rule being deleted) is followed by a read of the rule
+    /// (`GET ?ids=`, as drift reads it): only a read that confirms it gone
+    /// ([`confirms_gone`]) makes it gone; else the `DELETE`'s refusal fails
+    /// the rule, with what the read showed (#3849).
+    pub async fn delete_detection_rule(&self, rule_id: &str) -> Result<bool, ConnectorError> {
+        let url = self.ids_url(rule_id);
         let answer = self
             .call(crate::transport::Method::DELETE, &url, None, self.cx.cancel)
             .await?;
         if answer.status == 200 {
-            return Ok(());
+            return Ok(false);
+        }
+        let mut detail = "Verify API permission, and check if the rule was not already removed \
+                          from the console"
+            .to_owned();
+        if matches!(answer.status, 404 | 409) {
+            let read = self
+                .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
+                .await?;
+            match confirms_gone(read.status, read.json().as_ref(), rule_id) {
+                Ok(()) => return Ok(true),
+                Err(shown) => detail = format!("{detail}; {shown}"),
+            }
         }
         Err(refused(
             self.cx,
@@ -811,11 +879,7 @@ impl<'a> Session<'a> {
                 "Was not able to delete rule with ID {rule_id} against tenant {} - Error Code {}",
                 self.cx.tenant.label.tenant, answer.status
             ),
-            Some(
-                "Verify API permission, and check if the rule was not already removed from the \
-                 console"
-                    .to_owned(),
-            ),
+            Some(detail),
         ))
     }
 
@@ -1138,6 +1202,7 @@ impl Deployer for Crowdstrike {
                 failed
             })?;
             let session = self.session(cx)?;
+            let mut events = Vec::new();
             let remote_id = match request.operation {
                 Operation::Create => Some(session.create_detection_rule(&request.body).await?),
                 Operation::Update | Operation::Disable => {
@@ -1147,14 +1212,19 @@ impl Deployer for Crowdstrike {
                     Some(request.rule_id.clone())
                 }
                 Operation::Delete => {
-                    session.delete_detection_rule(&request.rule_id).await?;
+                    if session.delete_detection_rule(&request.rule_id).await? {
+                        events.push(
+                            DeployEvent::new(crate::connector::RULE_GONE)
+                                .with_field("rule_id", request.rule_id.clone()),
+                        );
+                    }
                     None
                 }
             };
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: Vec::new(),
+                events,
                 remote_id,
                 operation: request.operation,
                 warnings: Vec::new(),
@@ -1250,15 +1320,41 @@ mod tests {
         assert_eq!(omitted(r#"{"resources":[],"errors":[]}"#), None);
         assert_eq!(omitted(r#"{"resources":[]}"#), None);
         assert_eq!(omitted(r#"{"resources":[{"id":"r2"}]}"#), None);
+        // CrowdStrike's read of a deleted rule: `200` with a `404` error,
+        // one or more of them (#3849).
+        assert_eq!(
+            omitted(r#"{"resources":[],"errors":[{"code":404,"message":"not found"}]}"#),
+            None
+        );
+        assert_eq!(
+            omitted(r#"{"resources":[],"errors":[{"code":404},{"code":404}]}"#),
+            None
+        );
+        // The rule by its `rule_id`, its `id` a version's (#3849); an item
+        // of another rule whose version id is not this one is not it.
+        let by_rule_id = held_of(
+            200,
+            r#"{"resources":[{"id":"v7","rule_id":"r1","name":"b"}],"errors":[]}"#,
+        );
+        assert_eq!(by_rule_id.unwrap().unwrap().get("name"), Some(&"b".into()));
+        assert_eq!(
+            omitted(r#"{"resources":[{"id":"v7","rule_id":"r2"}],"errors":[]}"#),
+            None
+        );
         // Not the envelope, an item that is no object, two items for one id,
-        // an omitted id with an error listed: unreadable, never a pass.
+        // an omitted id with an error listed that is not a `404`: unreadable,
+        // never a pass.
         for text in [
             r#"[]"#,
             r#"{"errors":[]}"#,
             r#"{"resources":{"id":"r1"}}"#,
             r#"{"resources":["r1"]}"#,
             r#"{"resources":[{"id":"r1"},{"id":"r1"}]}"#,
+            r#"{"resources":[{"id":"r1"},{"id":"v2","rule_id":"r1"}]}"#,
             r#"{"resources":[],"errors":[{"code":403,"message":"denied"}]}"#,
+            r#"{"resources":[],"errors":[{"code":404},{"code":500}]}"#,
+            r#"{"resources":[],"errors":[{"code":"404"}]}"#,
+            r#"{"resources":[],"errors":[{"message":"not found"}]}"#,
         ] {
             let error = held_of(200, text).unwrap_err();
             assert_eq!(error.class, AuditFailure::Unreadable, "{text}");
@@ -1290,6 +1386,60 @@ mod tests {
         assert_eq!(status(403).class, AuditFailure::Authentication);
         assert_eq!(status(429).class, AuditFailure::Unavailable);
         assert_eq!(status(503).class, AuditFailure::Unavailable);
+    }
+
+    /// Only a 2xx confirms a rule gone (#3849): one that lists no item for
+    /// it, or its item being deleted. A `404`, even one naming the rule, any
+    /// other status, the rule held, and a body that is not the envelope do
+    /// not, and say so.
+    #[test]
+    fn a_rule_is_confirmed_gone_only_by_a_2xx_that_does_not_hold_it() {
+        let gone = |status, text: &str| confirms_gone(status, Some(&parsed(text)), "r1");
+        for (status, text) in [
+            (200, r#"{"resources":[],"errors":[]}"#),
+            (
+                200,
+                r#"{"resources":[],"errors":[{"code":404,"message":"x"}]}"#,
+            ),
+            (299, r#"{"resources":[{"id":"r2"}]}"#),
+            (200, r#"{"resources":[{"id":"r1","status":"deleting"}]}"#),
+            (
+                200,
+                r#"{"resources":[{"id":"v2","rule_id":"r1","status":"deleting"}]}"#,
+            ),
+        ] {
+            assert_eq!(gone(status, text), Ok(()), "{status} {text}");
+        }
+        let named = r#"{"resources":[],"errors":[{"code":404,"message":"rule r1 not found"}]}"#;
+        for status in [199, 300, 404, 409, 500] {
+            assert_eq!(
+                gone(status, named),
+                Err(format!(
+                    "reading the rule back answered HTTP {status}, which does not show it gone"
+                )),
+                "{status}"
+            );
+        }
+        for text in [
+            r#"{"resources":[{"id":"r1","status":"active"}]}"#,
+            r#"{"resources":[{"id":"r1","status":"Deleting"}]}"#,
+            r#"{"resources":[{"id":"r1"}]}"#,
+        ] {
+            assert_eq!(
+                gone(200, text),
+                Err("the tenant still lists the rule".to_owned()),
+                "{text}"
+            );
+        }
+        let unreadable = Err(
+            "reading the rule back answered HTTP 200 without a readable list of rules".to_owned(),
+        );
+        assert_eq!(gone(200, r#"{"errors":[]}"#), unreadable);
+        assert_eq!(
+            gone(200, r#"{"resources":[],"errors":[{"code":403}]}"#),
+            unreadable
+        );
+        assert_eq!(confirms_gone(200, None, "r1"), unreadable);
     }
 
     fn audit_request(body: &str, expect: crate::connector::Expect, disabled: bool) -> AuditRequest {

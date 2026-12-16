@@ -777,34 +777,68 @@ fn an_all_run_retires_what_deployment_state_records_and_forgets_it() {
     assert_eq!(sent.result.exit, ExitCode::Success);
 }
 
+/// On Microsoft Defender, whose delete takes any `404` for the rule's, a
+/// retirement that fails with `404` is gone already: `skipped`, naming the
+/// rule id asked for, as a rule 1.0.0 deployed under the bare uuid may
+/// still run.
 #[test]
 fn a_retirement_the_tenant_no_longer_has_is_skipped_and_forgotten() {
-    let ws = s1_state();
-    std::fs::remove_file(
-        ws.path()
-            .join(format!(".opentide/states/deployment/{KEPT}.json")),
-    )
-    .unwrap();
+    let block = "  microsoft_defender:\n    status: PRODUCTION\n    query: DeviceEvents\n    \
+                 schedule:\n      frequency: 1H\n";
+    let ws = workspace(
+        "microsoft_defender",
+        DEFENDER_SETUP,
+        &[("gone.yaml", rule("Gone defender", GONE, block))],
+    );
+    deleted_in_last_commit(ws.path(), "gone.yaml");
     let gone =
         DeployError::rule(DeployFailure::new("tenant_refused", "no such rule").with_status(404));
-    let (registry, _) = recorder("sentinel_one", vec![Err(gone)]);
-    let mut args = release("sentinel_one", true);
-    args.all = true;
-    let (sent, _) = deploy(ws.path(), &args, &registry);
+    let (registry, _) = recorder("microsoft_defender", vec![Err(gone)]);
+    let (sent, _) = deploy(ws.path(), &release("microsoft_defender", true), &registry);
     let Some(Json::Array(results)) = get(&sent, "results") else {
         panic!("results")
     };
     assert_eq!(results[0].get("status"), Some(&Json::str("skipped")));
     assert_eq!(
         results[0].get("reason"),
-        Some(&Json::str("already gone from the tenant"))
+        Some(&Json::str(format!("no rule opentide-{GONE} on the tenant")))
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
+/// SentinelOne's delete reads the rule back after a `404` and reports a rule
+/// the read confirms gone itself (`RULE_GONE`, above), so a retirement that
+/// still fails with `404` met the route's: it fails, and the recorded id is
+/// kept (#3849).
+#[test]
+fn a_sentinel_one_retirement_failed_404_fails_and_keeps_its_id() {
+    let ws = s1_state();
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{KEPT}.json")),
+    )
+    .unwrap();
+    let route =
+        DeployError::rule(DeployFailure::new("tenant_refused", "no such rule").with_status(404));
+    let (registry, _) = recorder("sentinel_one", vec![Err(route)]);
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    let (sent, _) = deploy(ws.path(), &args, &registry);
+    assert_eq!(
+        rows(&sent),
+        [(
+            GONE.to_owned(),
+            "failed".to_owned(),
+            Some("delete".to_owned()),
+            true
+        )]
     );
     assert!(
-        !ws.path()
+        ws.path()
             .join(format!(".opentide/states/deployment/{GONE}.json"))
             .exists()
     );
-    assert_eq!(sent.result.exit, ExitCode::Success);
+    assert_ne!(sent.result.exit, ExitCode::Success);
 }
 
 #[test]
