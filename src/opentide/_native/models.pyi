@@ -629,11 +629,6 @@ class CarbonBlackConfig:
         Lucene query. Multiline in YAML. Deploy joins lines with spaces.
         """
     @property
-    def report(self, /) -> str | None:
-        """
-        Report title. Deploy uses the Tide rule `name` when omitted.
-        """
-    @property
     def schema(self, /) -> str | None:
         """
         The serialised name of the schema identifier field,

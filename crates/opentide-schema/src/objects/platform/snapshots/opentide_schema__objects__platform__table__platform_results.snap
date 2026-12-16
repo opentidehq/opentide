@@ -389,7 +389,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "o"
           ],
           "query": "process_name:cmd.exe",
-          "report": "r",
           "status": "STAGING",
           "tags": [
             "t"

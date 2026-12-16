@@ -110,11 +110,6 @@ pub struct Field {
     /// where they are written differently (Sysdig's `info` and `INFORMATIONAL`),
     /// applied to both before they are compared.
     pub canon: Option<fn(&Json) -> Json>,
-    /// A block path that, when it names a value other than the rule's own
-    /// name, makes the held value the product of other rules too (a shared
-    /// Carbon Black report holds the highest severity of its rules): the
-    /// code, the path and the reason.
-    pub coupled: Option<(&'static str, &'static [&'static str], &'static str)>,
 }
 
 pub(crate) const fn text_field(
@@ -138,7 +133,6 @@ pub(crate) const fn text_field(
         shape: Shape::Text,
         ambiguous: &[],
         forbid: None,
-        coupled: None,
         canon: None,
     }
 }
@@ -462,11 +456,6 @@ const CARBON_BLACK: &[Field] = &[
     },
     Field {
         shared: Some(SHARED_SEVERITY),
-        coupled: Some((
-            "shared_block",
-            &["report"],
-            "the block's `report` names a report other rules share, and a shared report holds the highest severity of its rules",
-        )),
         shape: Shape::Number(CARBON_BLACK_SEVERITY),
         ..text_field(
             "severity",

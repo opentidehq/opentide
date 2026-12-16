@@ -1,0 +1,1 @@
+- **`opentide validate` refuses two Carbon Black Cloud rules that would share a report** ([#3619](https://github.com/opentidehq/opentide/issues/3619)). Rules with the same name in the same watchlist, on a tenant both reach, fail `carbon_black_report_collision`. `opentide drift` reports a rule's report that holds another IOC as `drifted`.

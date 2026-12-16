@@ -24,7 +24,6 @@ configurations:
       process_name:powershell.exe
       AND process_cmdline:-enc
     watchlist: Rule Watchlist
-    report: Shared Report
     tags:
       - powershell
       - encoded

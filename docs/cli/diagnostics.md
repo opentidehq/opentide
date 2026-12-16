@@ -57,6 +57,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_tenant_unreachable`](#bitdefender_tenant_unreachable) | A call to the GravityZone tenant got no answer, so no further rule deploys to it. |
 | [`bitdefender_yara_ascii`](#bitdefender_yara_ascii) | A Bitdefender YARA signature holds a character that is not ASCII. |
 | [`bitdefender_yara_size`](#bitdefender_yara_size) | A Bitdefender YARA signature is longer than 30,000 characters. |
+| [`carbon_black_report_collision`](#carbon_black_report_collision) | Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach. |
+| [`carbon_black_report_removed`](#carbon_black_report_removed) | A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name. |
 | [`cbc_unknown_field`](#cbc_unknown_field) | A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field. |
 | [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a known relation. |
 | [`changed_diff`](#changed_diff) | `share push --changed` could not calculate which objects changed. |
@@ -1586,6 +1588,48 @@ configurations:
 ### How to fix
 
 Shorten the signature: drop comments and unused strings, or split its rules across several Tide rules, then run `opentide validate` again.
+
+## carbon_black_report_collision
+
+Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on the `carbon_black_cloud` block of each rule involved (carbon-black-cloud-1.0, 1.4). A rule's report is titled with the rule's `name`, trimmed, and is found by that title in its watchlist (the block's `watchlist`, else the tenant's `setup.watchlist`). Two such rules would each overwrite the other's report. Every block with a query counts, whatever its status: a retirement deletes the report of its title.
+
+### Example
+
+```yaml
+# rule-a.yaml: name: Encoded PowerShell
+# rule-b.yaml:
+name: Encoded PowerShell
+configurations:
+  carbon_black_cloud:
+    status: PRODUCTION
+    query: process_cmdline:"-enc"
+```
+
+### How to fix
+
+Rename one of the rules, or give one block another `watchlist`.
+
+## carbon_black_report_removed
+
+A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `carbon_black_cloud` block (carbon-black-cloud-1.0, 1.4). Through opentide 1.3, `report` named the report a rule's IOC went to, and several rules could share one. A shared report holds one description, so rules sharing it could never all be in sync. Now each rule's report is titled with the rule's `name` and holds the rule's IOC alone.
+
+### Example
+
+```yaml
+configurations:
+  carbon_black_cloud:
+    status: PRODUCTION
+    query: process_name:cmd.exe
+    report: Shared detections     # removed
+```
+
+### How to fix
+
+Run `opentide migrate carbon-black-report --apply`, or delete the key. On its next deploy the rule creates its own report and takes its IOC out of the report it shared, which is deleted once its last IOC has left.
 
 ## cbc_unknown_field
 

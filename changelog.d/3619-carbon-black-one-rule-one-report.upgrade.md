@@ -1,0 +1,1 @@
+1. If a Carbon Black Cloud block sets `report`, run `opentide migrate carbon-black-report --apply`, then `opentide validate`. On its next deploy each rule creates its own report and takes its IOC out of the report it shared, which is deleted once empty.

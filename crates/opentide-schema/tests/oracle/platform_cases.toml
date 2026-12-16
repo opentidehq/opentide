@@ -1375,7 +1375,6 @@ configurations:
     query: process_name:cmd.exe
     organizations: [o]
     watchlist: w
-    report: r
     tags: [t]
 '''
 

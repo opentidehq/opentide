@@ -26,15 +26,15 @@
    "file": "<WS>/objects/rules/carbon-black-full.yaml",
    "platform": "carbon_black_cloud",
    "compile": {},
-   "preview": "{\"uuid\":\"00000000-0000-4000-8005-000000000701\",\"name\":\"Carbon Black Full\",\"api_request\":{\"enabled\":false,\"name\":\"\",\"schema\":null,\"status\":\"STAGING\",\"flags\":null,\"tenants\":null,\"contributors\":null,\"query\":\"process_name:powershell.exe\\nAND process_cmdline:-enc\\n\",\"organizations\":null,\"watchlist\":\"Rule Watchlist\",\"report\":\"Shared Report\",\"tags\":[\"powershell\",\"encoded\"]}}",
+   "preview": "{\"uuid\":\"00000000-0000-4000-8005-000000000701\",\"name\":\"Carbon Black Full\",\"api_request\":{\"enabled\":false,\"name\":\"\",\"schema\":null,\"status\":\"STAGING\",\"flags\":null,\"tenants\":null,\"contributors\":null,\"query\":\"process_name:powershell.exe\\nAND process_cmdline:-enc\\n\",\"organizations\":null,\"watchlist\":\"Rule Watchlist\",\"tags\":[\"powershell\",\"encoded\"]}}",
    "tenants": [
     {
      "tenant": "org1",
-     "body": "[{\"method\":\"POST\",\"url\":\"/threathunter/watchlistmgr/v3/orgs/ORG1KEY/reports\",\"body\":{\"title\":\"Shared Report\",\"description\":\"Carbon Black Full for the compile corpus.\",\"severity\":8,\"timestamp\":1767225600,\"tags\":[\"STAGING\",\"00000000-0000-4000-8099-000000000001\",\"T1059\",\"powershell\",\"encoded\"],\"iocs_v2\":[{\"id\":\"00000000-0000-4000-8005-000000000701\",\"match_type\":\"query\",\"values\":[\"process_name:powershell.exe AND process_cmdline:-enc \"]}]}}]"
+     "body": "[{\"method\":\"POST\",\"url\":\"/threathunter/watchlistmgr/v3/orgs/ORG1KEY/reports\",\"body\":{\"title\":\"Carbon Black Full\",\"description\":\"Carbon Black Full for the compile corpus.\",\"severity\":8,\"timestamp\":1767225600,\"tags\":[\"STAGING\",\"00000000-0000-4000-8099-000000000001\",\"T1059\",\"powershell\",\"encoded\"],\"iocs_v2\":[{\"id\":\"00000000-0000-4000-8005-000000000701\",\"match_type\":\"query\",\"values\":[\"process_name:powershell.exe AND process_cmdline:-enc \"]}]}}]"
     },
     {
      "tenant": "org2",
-     "body": "[{\"method\":\"POST\",\"url\":\"/threathunter/watchlistmgr/v3/orgs/ORG2KEY/reports\",\"body\":{\"title\":\"Shared Report\",\"description\":\"Carbon Black Full for the compile corpus.\",\"severity\":8,\"timestamp\":1767225600,\"tags\":[\"STAGING\",\"00000000-0000-4000-8099-000000000001\",\"T1059\",\"powershell\",\"encoded\"],\"iocs_v2\":[{\"id\":\"00000000-0000-4000-8005-000000000701\",\"match_type\":\"query\",\"values\":[\"process_name:powershell.exe AND process_cmdline:-enc \"]}]}}]"
+     "body": "[{\"method\":\"POST\",\"url\":\"/threathunter/watchlistmgr/v3/orgs/ORG2KEY/reports\",\"body\":{\"title\":\"Carbon Black Full\",\"description\":\"Carbon Black Full for the compile corpus.\",\"severity\":8,\"timestamp\":1767225600,\"tags\":[\"STAGING\",\"00000000-0000-4000-8099-000000000001\",\"T1059\",\"powershell\",\"encoded\"],\"iocs_v2\":[{\"id\":\"00000000-0000-4000-8005-000000000701\",\"match_type\":\"query\",\"values\":[\"process_name:powershell.exe AND process_cmdline:-enc \"]}]}}]"
     }
    ]
   },
