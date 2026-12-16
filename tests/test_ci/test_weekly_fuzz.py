@@ -123,12 +123,15 @@ def test_a_shards_arguments_name_the_crates_the_replay_and_each_mutant() -> None
 
 
 def plan_args(tmp_path: Path, **over: Any) -> argparse.Namespace:
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({"packages": []}), encoding="utf-8")
     values = {
         "out": tmp_path / "plan",
         "root": tmp_path,
         "per_crate": 3,
         "crates": "opentide-kql,opentide-lucene",
         "seed": "s",
+        "metadata": metadata,
     }
     return argparse.Namespace(**{**values, **over})
 
@@ -161,7 +164,7 @@ def test_the_plan_samples_each_crate_and_writes_the_shards(
     assert dict(line.split("=", 1) for line in outputs.read_text().splitlines())[
         "shard-count"
     ] == str(len(shards))
-    assert "opentide-kql | 8 | 3" in (tmp_path / "summary.md").read_text()
+    assert "| opentide-kql | 8 | 0 | 3 |" in (tmp_path / "summary.md").read_text()
 
 
 def test_the_plan_refuses_a_crate_that_is_not_a_parser_and_one_with_no_mutant(
@@ -172,6 +175,238 @@ def test_the_plan_refuses_a_crate_that_is_not_a_parser_and_one_with_no_mutant(
         wf.plan_mutants(plan_args(tmp_path, crates="opentide-cli"), cargo=lambda *a, **k: "[]")
     with pytest.raises(ValueError, match="lists no mutant"):
         wf.plan_mutants(plan_args(tmp_path, crates="opentide-kql"), cargo=lambda *a, **k: "[]")
+
+
+# --- What the sample leaves out ----------------------------------------------------
+
+LUCENE = """\
+pub fn debug_kinds(s: &str) -> u8 {
+    s.len() as u8 + 1
+}
+pub fn debug_kinds_of(s: &str) -> u8 {
+    s.len() as u8 + 2
+}
+fn scan(a: bool) -> u8 {
+    #[cfg(test)]
+    if !a {
+        return 1;
+    }
+    #[cfg(not(test))]
+    let _ = a + 0;
+    3
+}
+"""
+
+
+def spanned(file: str, line: int, end: int, description: str, *, package: str, fn: str) -> dict:
+    listed = entry(file, line, description, package=package, fn=fn)
+    listed["span"]["end"] = {"line": end, "column": 9}
+    return listed
+
+
+def unreached_repo(root: Path) -> dict[str, list[dict]]:
+    """Three crates: what each lists, a mutant of `UNREACHED` code, of `#[cfg(test)]` code
+    and of code the replay's build runs in each."""
+    lucene = "crates/opentide-lucene/src/lib.rs"
+    for file, text in {
+        lucene: LUCENE,
+        "crates/opentide-kuery/src/lib.rs": "pub fn debug_kinds() -> u8 {\n    1 + 1\n}\n",
+        "crates/opentide-parse/src/conformance.rs": "fn check() -> u8 {\n    1 + 1\n}\n",
+        "crates/opentide-parse/src/debug.rs": "fn debug_tree() -> u8 {\n    1 + 1\n}\n",
+    }.items():
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        (root / file).write_text(text, encoding="utf-8")
+    lu, ku, pa = "opentide-lucene", "opentide-kuery", "opentide-parse"
+    return {
+        lu: [
+            spanned(lucene, 2, 2, "replace + with - in debug_kinds", package=lu, fn="debug_kinds"),
+            spanned(
+                lucene, 5, 5, "replace + with - in debug_kinds_of", package=lu, fn="debug_kinds_of"
+            ),
+            spanned(lucene, 9, 9, "delete ! in scan", package=lu, fn="scan"),
+            spanned(lucene, 8, 14, "replace scan -> u8 with 0", package=lu, fn="scan"),
+            spanned(lucene, 13, 13, "replace + with - in scan", package=lu, fn="scan"),
+        ],
+        ku: [
+            spanned(
+                "crates/opentide-kuery/src/lib.rs",
+                2,
+                2,
+                "replace + with - in debug_kinds",
+                package=ku,
+                fn="debug_kinds",
+            ),
+        ],
+        pa: [
+            spanned(
+                "crates/opentide-parse/src/conformance.rs",
+                2,
+                2,
+                "replace + with - in check",
+                package=pa,
+                fn="check",
+            ),
+            spanned(
+                "crates/opentide-parse/src/debug.rs",
+                2,
+                2,
+                "replace + with - in debug_tree",
+                package=pa,
+                fn="debug_tree",
+            ),
+        ],
+    }
+
+
+def test_the_plan_leaves_out_code_no_target_reaches_and_samples_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    listed = unreached_repo(tmp_path)
+
+    def cargo(*argv: str, cwd: Path | None = None) -> str:
+        return json.dumps(listed[argv[argv.index("--package") + 1]])
+
+    args = plan_args(
+        tmp_path, per_crate=100, crates="opentide-lucene,opentide-kuery,opentide-parse"
+    )
+    assert wf.plan_mutants(args, cargo=cargo) == 0
+    shards = json.loads((tmp_path / "plan" / wf.SHARDS_FILE).read_text())
+    sampled = sorted(n for s in shards for names in s["names"].values() for n in names)
+    lucene = "crates/opentide-lucene/src/lib.rs"
+    assert sampled == sorted(
+        [
+            # A function named like a left-out one, in its file, is not it.
+            f"{lucene}:5:5: replace + with - in debug_kinds_of",
+            # A body replaced whole is code the replay runs, though its first statement is a test's.
+            f"{lucene}:8:5: replace scan -> u8 with 0",
+            # `#[cfg(not(test))]`: what the replay's build compiles.
+            f"{lucene}:13:5: replace + with - in scan",
+            # Kibana KQL's `debug_kinds` is the `gate` check's: kept, in another crate's file.
+            "crates/opentide-kuery/src/lib.rs:2:5: replace + with - in debug_kinds",
+            # `debug_tree` is kept: Kibana KQL's `debug_parse` prints through it.
+            "crates/opentide-parse/src/debug.rs:2:5: replace + with - in debug_tree",
+        ]
+    )
+    summary = (tmp_path / "summary.md").read_text()
+    assert "| opentide-lucene | 5 | 2 | 3 |" in summary
+    assert "| opentide-kuery | 1 | 0 | 1 |" in summary
+    assert "| opentide-parse | 2 | 1 | 1 |" in summary
+
+
+def test_a_crate_whose_every_mutant_is_left_out_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    listed = unreached_repo(tmp_path)
+    only = [listed["opentide-parse"][0]]
+    with pytest.raises(ValueError, match="opentide-parse: every mutant is left out"):
+        wf.plan_mutants(
+            plan_args(tmp_path, crates="opentide-parse"), cargo=lambda *a, **k: json.dumps(only)
+        )
+
+
+def test_each_left_out_mutant_gives_its_reason(tmp_path: Path) -> None:
+    listed = unreached_repo(tmp_path)
+    mutants = [nm.Mutant.from_json(e) for e in listed["opentide-lucene"] + listed["opentide-parse"]]
+    reasons = [wf.unreached(m, tmp_path, {}, {}) for m in mutants]
+    lucene, conformance = (
+        next(u for u in wf.UNREACHED if u.file == f) for f in (mutants[0].file, mutants[5].file)
+    )
+    assert reasons == [
+        lucene.reason,
+        "",
+        "a `cfg` the replay's build leaves out",
+        "",
+        "",
+        conformance.reason,
+        "",
+    ]
+
+
+def test_every_entry_left_out_names_a_file_and_functions_that_exist() -> None:
+    files = [u.file for u in wf.UNREACHED]
+    assert len(files) == len(set(files))
+    for entry_ in wf.UNREACHED:
+        assert entry_.reason.strip(), entry_.file
+        assert entry_.file.split("/")[1] in wf.PARSER_CRATES, entry_.file
+        text = (ROOT / entry_.file).read_text(encoding="utf-8")
+        for function in entry_.functions:
+            name = function.rsplit("::", 1)[-1]
+            assert re.search(rf"\bfn {re.escape(name)}\b", text), f"{entry_.file}: no fn {name}"
+
+
+def calls_from_other_crates() -> dict[str, list[tuple[str, int, str]]]:
+    """Each line of a crate's or a binding's `src/` that names a parser crate's path
+    (`opentide_kql::`), by that crate's identifier, outside a comment."""
+    found: dict[str, list[tuple[str, int, str]]] = {}
+    sources = sorted([*ROOT.glob("crates/*/src/**/*.rs"), *ROOT.glob("bindings/*/src/**/*.rs")])
+    idents = {c.replace("-", "_") for c in wf.PARSER_CRATES}
+    for path in sources:
+        rel = path.relative_to(ROOT).as_posix()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "opentide_" not in line or line.lstrip().startswith("//"):
+                continue
+            for ident in idents:
+                if f"{ident}::" in line:
+                    found.setdefault(ident, []).append((rel, number, line))
+    return found
+
+
+@pytest.fixture(scope="module")
+def outside_calls() -> dict[str, list[tuple[str, int, str]]]:
+    return calls_from_other_crates()
+
+
+def callers(calls: dict[str, list[tuple[str, int, str]]], file: str, function: str) -> list[str]:
+    """The lines of another crate that name `function` of `file`'s crate (a call by path
+    or an import of it on one line) in code the replay's build compiles. Calls inside the
+    function's own crate are not read here (checked by hand when an entry is added)."""
+    crate = file.split("/")[1]
+    own = f"crates/{crate}/"
+    name = re.compile(rf"\b{re.escape(function.rsplit('::', 1)[-1])}\b")
+    cache: dict[Path, tuple[str, list[tuple[int, int]]]] = {}
+    found = []
+    for rel, number, line in calls.get(crate.replace("-", "_"), []):
+        if rel.startswith(own) or not name.search(line):
+            continue
+        at = nm.Mutant(name="", package="", file=rel, line=number, function="", description="")
+        if not nm.is_gated(at, ROOT, {}, cache, wf.REPLAY_CFGS):
+            found.append(f"{rel}:{number}")
+    return found
+
+
+def test_no_function_left_out_is_called_from_code_the_replay_runs(
+    outside_calls: dict[str, list[tuple[str, int, str]]],
+) -> None:
+    called = {
+        f"{u.file} {f}": where
+        for u in wf.UNREACHED
+        for f in u.functions
+        if (where := callers(outside_calls, u.file, f))
+    }
+    assert called == {}
+
+
+def test_the_callers_check_sees_the_targets_calls_and_not_the_censuses(
+    outside_calls: dict[str, list[tuple[str, int, str]]],
+) -> None:
+    # The `gate` check calls Kibana KQL's `debug_kinds`, the connectors' backtest Exabeam's:
+    # an entry for either would fail the test above.
+    gate = "crates/opentide-fuzz/src/targets/lang/gate.rs"
+    assert any(
+        c.startswith(gate) for c in callers(outside_calls, "crates/opentide-kuery/src/lib.rs",
+                                            "debug_kinds")
+    )  # fmt: skip
+    assert any(
+        c.startswith("crates/opentide-connectors/")
+        for c in callers(outside_calls, "crates/opentide-exabeam/src/lib.rs", "debug_kinds")
+    )
+    # Falco's `debug_kinds` is named by the generators' census, a `#[cfg(test)]` module.
+    named = [r for r, _, line in outside_calls["opentide_falco"] if "debug_kinds" in line]
+    assert "crates/opentide-fuzz/src/generate/query/validity.rs" in named
+    assert callers(outside_calls, "crates/opentide-falco/src/lib.rs", "debug_kinds") == []
 
 
 # --- The report --------------------------------------------------------------------
@@ -384,6 +619,42 @@ def test_a_shard_that_did_not_report_is_named(week: dict[str, Any], tmp_path: Pa
     (tmp_path / "shards" / "replay-shard-1" / "status").unlink()
     report(week)
     assert "Shard(s) 1 did not report" in week["summary"].read_text()
+
+
+def test_a_survivor_only_the_replays_build_compiles_is_reported_and_a_tests_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The replay builds the crate without `cfg(test)`: `#[cfg(not(test))]` code is what it
+    # ran, `#[cfg(test)]` code it never compiled. The nightly's test build reads them the
+    # other way round.
+    root = tmp_path / "repo"
+    file = "crates/opentide-lucene/src/lib.rs"
+    (root / file).parent.mkdir(parents=True)
+    (root / file).write_text(
+        "#[cfg(not(test))]\nfn live() -> u8 {\n    1\n}\n#[cfg(test)]\nfn tested() -> u8 {\n"
+        "    2\n}\n",
+        encoding="utf-8",
+    )
+    lu = "opentide-lucene"
+    live = entry(file, 3, "replace live -> u8 with 0", package=lu, fn="live")
+    tested = entry(file, 7, "replace tested -> u8 with 0", package=lu, fn="tested")
+    write_shard(tmp_path / "shards", [live, tested], {"missed": [live["name"], tested["name"]]}, 2)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({"packages": [{"name": lu, "features": {}}]}))
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    args = argparse.Namespace(
+        shards=tmp_path / "shards", shard_count=1, plan=tmp_path / "plan", head="abc",
+        corpus_run="42", root=root, metadata=metadata, file_issues=False, known=False,
+        dry_run_dir=None,
+    )  # fmt: skip
+    every = [live, tested]
+    wf.mutants_report(args, run_gh=FakeGh(), cargo=lambda *a, **k: json.dumps(every))
+    text = summary.read_text()
+    assert "2 survived: 1 in code the replay's build leaves out" in text
+    assert f"- `{live['name']}`" in text
+    assert f"- left out by a `cfg`: `{tested['name']}`" in text
+    assert f"- left out by a `cfg`: `{live['name']}`" not in text
 
 
 def test_groups_past_the_cap_fold_into_one_issue_that_names_its_crates() -> None:

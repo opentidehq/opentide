@@ -3262,12 +3262,14 @@ impl<'a> Walk<'a> {
                 }) = self.frames.last_mut()
                 {
                     let aggregate = *aggregate;
+                    // On the `*`, or the `,` that starts the fields passed over: `diag`
+                    // widens the empty range at `s` to that character.
                     if kind == K::Star && !aggregate.eq_ignore_ascii_case("COUNT") {
                         self.findings.diag(
                             codes::EXABEAM_FUNCTION_ARITY,
                             format!("{aggregate}(*): only COUNT takes *"),
                             s,
-                            s + 1,
+                            s,
                         );
                     } else if kind == K::Skipped && !*skipped {
                         *skipped = true;
@@ -3275,7 +3277,7 @@ impl<'a> Walk<'a> {
                             codes::EXABEAM_FUNCTION_ARITY,
                             format!("{aggregate}() takes one field"),
                             s,
-                            s + 1,
+                            s,
                         );
                     }
                 }

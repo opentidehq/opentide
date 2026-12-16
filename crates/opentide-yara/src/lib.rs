@@ -284,8 +284,10 @@ fn diagnostics_of(source: &str, ctx: &Context, ast: &AST<'_>) -> Vec<Diagnostic>
         }
         finding
     }));
-    // A rule runs from its name to the next rule's: a parse error there
-    // stops the compiler before the semantic checks.
+    // A rule runs from the previous rule's name to the next rule's: a parse
+    // error there stops the compiler before the semantic checks. (No error
+    // starts at a rule's name, where the parser read one, and the rules come
+    // in the order of their names.)
     let starts: Vec<usize> = ast
         .rules()
         .map(|r| {
@@ -302,11 +304,9 @@ fn diagnostics_of(source: &str, ctx: &Context, ast: &AST<'_>) -> Vec<Diagnostic>
         let begin = i
             .and_then(|i| i.checked_sub(1))
             .and_then(|p| starts.get(p))
-            .map_or(0, |&p| p + 1);
-        let begin = begin.min(at.0);
-        errors.iter().any(|&(s, _)| {
-            s >= begin && s < end && (s >= at.0 || !starts.iter().any(|&o| o > s && o < at.0))
-        })
+            .copied()
+            .unwrap_or(0);
+        errors.iter().any(|&(s, _)| s >= begin && s < end)
     };
     // The checker reads text (alphabets, jump bounds) from the source itself.
     let mut checker = check::Checker::new(source, ctx);
@@ -530,6 +530,28 @@ mod tests {
             .into_iter()
             .map(|d| d.code)
             .collect()
+    }
+
+    #[test]
+    fn a_syntax_error_skips_the_checks_of_the_rules_on_either_side_of_it_only() {
+        // `$x` is never used: `yara_unreferenced_string`, unless the rule's
+        // checks are skipped.
+        let rule =
+            |name: &str| format!("rule {name} {{ strings: $x = \"abc\" condition: true }}\n");
+        let unreferenced = |source: &str| {
+            codes_of(source)
+                .iter()
+                .filter(|c| *c == codes::YARA_UNREFERENCED_STRING)
+                .count()
+        };
+        assert_eq!(unreferenced(&format!("{}{}", rule("a"), rule("b"))), 2);
+        // Between `a` and `b`: both skipped; `c`, past `b`'s name, is checked.
+        assert_eq!(
+            unreferenced(&format!("{}@@@\n{}{}", rule("a"), rule("b"), rule("c"))),
+            1
+        );
+        // Before the first rule: only it is skipped.
+        assert_eq!(unreferenced(&format!("@@@\n{}{}", rule("a"), rule("b"))), 1);
     }
 
     #[test]

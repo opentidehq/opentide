@@ -171,7 +171,10 @@ const MAX_GROUP_DEPTH: usize = 250;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// Byte offsets into the pattern text (between the slashes).
+    /// Byte offsets into the pattern text (between the slashes). An error
+    /// (`Check::errors`) at one byte ends where it starts, as the empty
+    /// regexp's does: its reader shows at least the byte at `start`
+    /// (`Checker::regexp_findings`).
     pub start: usize,
     pub end: usize,
     pub message: String,
@@ -289,7 +292,7 @@ pub fn check(src: &str) -> Check {
     }
     let node = p.alternation(0);
     if p.pos < p.src.len() && p.check.errors.is_empty() {
-        p.error(p.pos, p.pos + 1, "unbalanced )");
+        p.error(p.pos, p.pos, "unbalanced )");
     }
     p.check.atoms = node.atoms;
     // A parse that stopped at an error says nothing about the rest.
@@ -378,7 +381,7 @@ impl Parser<'_> {
                 break;
             }
             if c == b')' {
-                self.error(self.pos, self.pos + 1, "unbalanced )");
+                self.error(self.pos, self.pos, "unbalanced )");
                 break;
             }
             let start = self.pos;
@@ -563,7 +566,7 @@ impl Parser<'_> {
                 if depth >= MAX_GROUP_DEPTH {
                     self.error(
                         start,
-                        start + 1,
+                        start,
                         "regular expression nested too deeply: YARA-X takes at most 250 levels of groups, repetitions and alternatives",
                     );
                     return Item::Other;
@@ -573,7 +576,7 @@ impl Parser<'_> {
                     if self.peek() == Some(b')') {
                         self.pos += 1;
                     } else {
-                        self.error(start, start + 1, "missing )");
+                        self.error(start, start, "missing )");
                     }
                 }
                 self.unicode = outer;
@@ -586,7 +589,7 @@ impl Parser<'_> {
             b'.' => Item::Dot,
             b'^' | b'$' => Item::Assertion,
             b'*' | b'+' | b'?' => {
-                self.error(start, start + 1, "nothing to repeat");
+                self.error(start, start, "nothing to repeat");
                 Item::Other
             }
             b'{' => {
@@ -610,7 +613,7 @@ impl Parser<'_> {
     /// sense; libyara refuses it there like any other non-literal.
     fn escape(&mut self, start: usize, in_class: bool) -> Item {
         let Some(c) = self.peek() else {
-            self.error(start, start + 1, "illegal escape sequence");
+            self.error(start, start, "illegal escape sequence");
             return Item::Other;
         };
         self.pos += 1;
@@ -849,7 +852,7 @@ impl Parser<'_> {
             self.check.greedy = true;
         }
         if matches!(self.peek(), Some(b'*' | b'+')) {
-            self.error(self.pos, self.pos + 1, "nothing to repeat");
+            self.error(self.pos, self.pos, "nothing to repeat");
         }
         (optional, true)
     }

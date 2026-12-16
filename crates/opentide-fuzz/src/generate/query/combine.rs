@@ -150,6 +150,14 @@ impl Flaws {
     pub fn pending(&self) -> bool {
         self.pending.is_some()
     }
+
+    /// The flaw still to be applied, if any: read before a query is written and
+    /// again after, it says which flaw the query has (a flaw that found no place
+    /// is still pending).
+    #[must_use]
+    pub fn flaw(&self) -> Option<Flaw> {
+        self.pending
+    }
 }
 
 #[cfg(test)]
