@@ -1020,7 +1020,7 @@ impl Deployer for Sentinel {
 
     /// The analytics rule `rule_id` (the rule's UUID): `PUT` with the
     /// compiled rule (a disabled rule is the rule with `enabled` false),
-    /// `DELETE` for a delete.
+    /// `DELETE` for a delete of a rule the workspace holds.
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1031,11 +1031,35 @@ impl Deployer for Sentinel {
                 ConnectorError::refused(PLATFORM, &cx.tenant.label.tenant, error.to_string(), None)
             };
             if request.operation == Operation::Delete {
-                self.delete(cx, &request.rule_id).await?.map_err(refused)?;
+                // Read first, as a write does: ARM answers the `DELETE` of a
+                // rule the workspace does not hold with a success (`204`), so
+                // only the read tells a rule gone already from one deleted
+                // (#3849). Only ARM's own "no such rule" is gone; any other
+                // `404` is the route's (a workspace, a resource group that is
+                // not there) and fails the rule.
+                let gone = match self.read_raw(cx, &request.rule_id).await? {
+                    Ok(_) => false,
+                    Err(error)
+                        if error.status == 404 && rule_not_found(&error, &request.rule_id) =>
+                    {
+                        true
+                    }
+                    Err(error) => return Err(refused(error).into()),
+                };
+                if !gone {
+                    self.delete(cx, &request.rule_id).await?.map_err(refused)?;
+                }
                 return Ok(DeployOutcome {
                     id_change: None,
                     sysdig: None,
-                    events: Vec::new(),
+                    events: if gone {
+                        vec![
+                            DeployEvent::new(crate::connector::RULE_GONE)
+                                .with_field("rule_id", request.rule_id.clone()),
+                        ]
+                    } else {
+                        Vec::new()
+                    },
                     remote_id: None,
                     operation: request.operation,
                     warnings: Vec::new(),
@@ -1159,24 +1183,28 @@ impl crate::connector::Auditor for Sentinel {
 }
 
 /// Whether an ARM `404` to a read of `rule_id` is ARM's answer for that
-/// rule: the error `code` is `ResourceNotFound` (or Sentinel's `NotFound`)
-/// and its `message` names the rule's resource name. ARM words a missing
-/// resource as "The Resource '<type>/<name>' under resource group '<group>'
-/// was not found." ([Resource not found errors][arm]); a missing parent has
-/// its own code (`ResourceGroupNotFound`, `SubscriptionNotFound`,
+/// rule: the error `code` is `ResourceNotFound` (or Sentinel's `NotFound`),
+/// and its `message` says "not found" and names the rule's resource name as
+/// a token of its own (after a `'` or a `/`, before a `'`). ARM words a
+/// missing resource as "The Resource '<type>/<name>' under resource group
+/// '<group>' was not found." ([Resource not found errors][arm]), Sentinel
+/// as "Alert rule with id '<name>' was not found."; a missing parent has its
+/// own code (`ResourceGroupNotFound`, `SubscriptionNotFound`,
 /// `ParentResourceNotFound`, `WorkspaceNotFound`) and is the route's, like a
 /// body that is not an ARM error (no code), a message that names another
-/// resource, or one that names none.
+/// resource or none, and one that only quotes the request's path ("no route
+/// GET …/alertRules/<name>"). The answer of a workspace that is missing or
+/// not onboarded is not verified live (sentinel-1.0, 1.4).
 ///
 /// [arm]: https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-not-found
 fn rule_not_found(error: &ArmError, rule_id: &str) -> bool {
-    !rule_id.is_empty()
+    let message = error.message.to_lowercase();
+    let name = rule_id.to_lowercase();
+    !name.is_empty()
         && (error.code.eq_ignore_ascii_case("ResourceNotFound")
             || error.code.eq_ignore_ascii_case("NotFound"))
-        && error
-            .message
-            .to_lowercase()
-            .contains(&rule_id.to_lowercase())
+        && message.contains("not found")
+        && (message.contains(&format!("'{name}'")) || message.contains(&format!("/{name}'")))
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
@@ -1262,6 +1290,70 @@ mod tests {
     #[test]
     fn sentinel_can_be_read_back_for_drift() {
         assert!(Sentinel::new().auditor().is_some());
+    }
+
+    fn arm(code: &str, message: &str) -> ArmError {
+        ArmError {
+            method: "GET".into(),
+            url: "https://management.azure.com/x".into(),
+            status: 404,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    /// ARM's or Sentinel's "not found" naming the rule as a token of its
+    /// own (after `/` or `'`, before `'`, in either case) is the rule's; each
+    /// part missing alone makes it the route's (#3849).
+    #[test]
+    fn a_rule_is_not_found_only_when_the_words_name_it_as_a_token() {
+        const ID: &str = "rule-1";
+        for (code, message) in [
+            (
+                "ResourceNotFound",
+                "The Resource 'Microsoft.SecurityInsights/alertRules/rule-1' under resource \
+                 group 'soc-rg' was not found.",
+            ),
+            ("NotFound", "Alert rule with id 'RULE-1' was not found."),
+            ("notfound", "Alert rule with id 'rule-1' was NOT FOUND."),
+        ] {
+            assert!(rule_not_found(&arm(code, message), ID), "{code}: {message}");
+        }
+        for (code, message) in [
+            // Another code: a parent's, or none.
+            ("ResourceGroupNotFound", "alertRules/rule-1' was not found."),
+            ("", "Alert rule with id 'rule-1' was not found."),
+            // No "not found": the stand-in's fallback quotes the path.
+            (
+                "NotFound",
+                "no route GET /subscriptions/s/alertRules/rule-1'",
+            ),
+            // The id, not as a token: after another character, before
+            // another, or a longer id.
+            ("NotFound", "Alert rule with id 'xrule-1' was not found."),
+            ("NotFound", "Alert rule with id 'rule-1x' was not found."),
+            (
+                "NotFound",
+                "no route GET /alertRules/rule-1?api-version=1 not found",
+            ),
+            ("NotFound", "Alert rule with id /rule-1 was not found."),
+            ("NotFound", "Alert rule with id 'rule-2' was not found."),
+        ] {
+            assert!(
+                !rule_not_found(&arm(code, message), ID),
+                "{code}: {message}"
+            );
+        }
+        // No id names nothing, not even an empty token.
+        assert!(!rule_not_found(
+            &arm("NotFound", "Alert rule with id '' was not found."),
+            ""
+        ));
+        // A token after one that is not: the second names the rule.
+        assert!(rule_not_found(
+            &arm("NotFound", "xrule-1 or 'rule-1' was not found."),
+            ID
+        ));
     }
     use crate::answer::{TEST_BEARER, answer_to_bearer};
 

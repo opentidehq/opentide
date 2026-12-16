@@ -3976,6 +3976,7 @@ dependencies = [
  "libafl",
  "libafl_bolts",
  "opentide-fuzz",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

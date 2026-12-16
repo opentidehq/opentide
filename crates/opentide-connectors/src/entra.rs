@@ -67,6 +67,14 @@ const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-be
 /// is not one.
 const MAX_TOKEN_FILE: u64 = 64 * 1024;
 
+/// `auth = "client_secret"`: the tenant signs in with its client secret.
+pub const AUTH_CLIENT_SECRET: &str = "client_secret";
+/// `auth = "oidc"`: the tenant signs in with an OpenID Connect token.
+pub const AUTH_OIDC: &str = "oidc";
+/// The words `auth` takes: which credential a tenant signs in with, never a
+/// credential itself, so the command line's redactor keeps them (#3901).
+pub const AUTH_CHOICES: [&str; 2] = [AUTH_CLIENT_SECRET, AUTH_OIDC];
+
 /// The names a platform's tenant setup gives its app registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CredentialNames {
@@ -155,8 +163,8 @@ pub fn source(cx: TenantContext<'_>, names: CredentialNames) -> Result<Source<'_
     };
     let federation = names.federation;
     let oidc = match cx.tenant.optional_secret(names.auth)?.map(Secret::expose) {
-        None | Some("client_secret") => false,
-        Some("oidc") => true,
+        None | Some(AUTH_CLIENT_SECRET) => false,
+        Some(AUTH_OIDC) => true,
         Some(other) => {
             return Err(setup(format!(
                 "{} is {other:?}: use \"client_secret\" or \"oidc\"",
