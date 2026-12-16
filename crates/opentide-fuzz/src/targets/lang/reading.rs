@@ -6,7 +6,7 @@
 use opentide_analysis::{HighlightToken, LanguageId};
 use opentide_core::Diagnostic;
 
-use super::eql;
+use super::{eql, esql};
 
 /// The checks of `language`'s module on the analysis of `text`.
 pub fn exercise(
@@ -15,7 +15,9 @@ pub fn exercise(
     diagnostics: &[Diagnostic],
     tokens: &[HighlightToken],
 ) {
-    if language == LanguageId::Eql {
-        eql::exercise(text, diagnostics, tokens);
+    match language {
+        LanguageId::Eql => eql::exercise(text, diagnostics, tokens),
+        LanguageId::Esql => esql::exercise(text, diagnostics, tokens),
+        _ => {}
     }
 }

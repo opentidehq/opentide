@@ -13,6 +13,7 @@ use crate::oracles::{self, Cover, budgets};
 
 mod clean;
 mod eql;
+mod esql;
 mod gate;
 mod kuery;
 mod metamorphic;
@@ -794,7 +795,7 @@ macro_rules! language {
                     let bytes = u.peek_bytes(u.len()).unwrap_or_default();
                     let query = ($generator)(u, &setting);
                     exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
-                    clean::exercise(LanguageId::$glanguage, bytes, &query);
+                    clean::exercise(LanguageId::$glanguage, bytes, &query, &setting);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
                 }

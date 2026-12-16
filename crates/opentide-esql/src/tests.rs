@@ -1060,3 +1060,37 @@ fn a_parse_error_on_multi_byte_text_quotes_the_whole_word() {
         .collect();
     assert!(messages.iter().any(|m| m.contains("`é😀`")), "{messages:?}");
 }
+
+/// #3604: `ON` starts the names of `HIGHLIGHT` and `FILLNULL` inside a subquery as it does at
+/// the top: `*x` and `b.*` are name patterns there too. Inside the command's own parentheses
+/// it starts none.
+#[test]
+fn highlight_and_fillnull_take_patterns_inside_a_subquery() {
+    let parse_errors = |q: &str| -> Vec<String> {
+        analyze(q)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::ESQL_PARSE_ERROR)
+            .map(|d| d.message)
+            .collect()
+    };
+    for q in [
+        "FROM a | HIGHLIGHT ON *x, b.*",
+        "EXPLAIN (FROM a | HIGHLIGHT ON *x, b.*)",
+        "EXPLAIN (FROM a | FILLNULL 0 ON *, b.*)",
+        "FROM a, (FROM b | FILLNULL \"x\" ON c.*) | KEEP d",
+        "EXPLAIN (FROM a | HIGHLIGHT x == 1 ON *x)",
+        "EXPLAIN (FROM a | HIGHLIGHT length(x) > 1 ON *x WITH { \"k\": 1 })",
+    ] {
+        assert_eq!(parse_errors(q), Vec::<String>::new(), "{q}");
+    }
+    // In the operand's parentheses `on` starts no names, in a subquery as at the top: it is
+    // the keyword out of place, said the same in both.
+    let top = parse_errors("FROM a | HIGHLIGHT (on > 1) ON b");
+    assert_eq!(top.len(), 1, "{top:?}");
+    assert!(top[0].contains("`on` is an ES|QL keyword here"), "{top:?}");
+    assert_eq!(
+        parse_errors("EXPLAIN (FROM a | HIGHLIGHT (on > 1) ON b)"),
+        top
+    );
+}

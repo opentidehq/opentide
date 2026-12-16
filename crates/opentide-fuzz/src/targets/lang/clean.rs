@@ -13,23 +13,26 @@
 //! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
 //! syntax error) and EQL's (none of 54,387, once a sequence written `with
 //! maxspan` before `by`, the builder's mistake the generator makes on purpose,
-//! counts as drawn wrong). KQL's and SPL's write some that do not parse without
-//! a flaw, and ES|QL's a few (3 in 18,084), so a check there would fail on the
-//! generator.
+//! counts as drawn wrong), and ES|QL's (none of 105,929, once a command the
+//! catalog does not have counts as drawn wrong, and `HIGHLIGHT` and `FILLNULL`
+//! read their `ON` names in a subquery). KQL's and SPL's write some that do not
+//! parse without a flaw, so a check there would fail on the generator.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
-use crate::generate::query::{eql, kuery};
+use super::Setting;
+use crate::generate::query::{eql, esql, kuery};
 use crate::known;
 use crate::oracles;
 
 /// Holds the query a generating target drew from `bytes` (`query`) to what its
 /// generator promises.
-pub fn exercise(language: LanguageId, bytes: &[u8], query: &str) {
+pub fn exercise(language: LanguageId, bytes: &[u8], query: &str, setting: &Setting) {
     let (again, slipped) = match language {
         LanguageId::Kuery => kuery::drawn(&mut Unstructured::new(bytes)),
         LanguageId::Eql => eql::drawn(&mut Unstructured::new(bytes)),
+        LanguageId::Esql => esql::drawn(&mut Unstructured::new(bytes), setting.stack),
         _ => return,
     };
     if again != query {
@@ -54,16 +57,23 @@ mod tests {
 
     use super::*;
 
-    /// What `exercise` fails with, or `None`.
-    fn failure(language: LanguageId, bytes: &[u8], query: &str) -> Option<String> {
-        catch_unwind(AssertUnwindSafe(|| exercise(language, bytes, query)))
-            .err()
-            .map(|payload| {
-                payload
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .unwrap_or_default()
-            })
+    /// What `exercise` fails with under no setting, or `None`.
+    fn failure_with(language: LanguageId, bytes: &[u8], query: &str) -> Option<String> {
+        let setting = Setting {
+            platform: "",
+            profile: opentide_highlight::Profile::File,
+            stack: None,
+        };
+        catch_unwind(AssertUnwindSafe(|| {
+            exercise(language, bytes, query, &setting);
+        }))
+        .err()
+        .map(|payload| {
+            payload
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default()
+        })
     }
 
     /// Bytes whose Kibana KQL draw is (`true`) or is not (`false`) drawn a slip.
@@ -80,9 +90,9 @@ mod tests {
     fn a_clean_draw_must_parse() {
         let clean = bytes(false);
         let (query, _) = kuery::drawn(&mut Unstructured::new(&clean));
-        assert_eq!(failure(LanguageId::Kuery, &clean, &query), None);
+        assert_eq!(failure_with(LanguageId::Kuery, &clean, &query), None);
         // The same bytes, said to have drawn a text that does not parse.
-        let message = failure(LanguageId::Kuery, &clean, "a: (b").expect("another text");
+        let message = failure_with(LanguageId::Kuery, &clean, "a: (b").expect("another text");
         assert!(message.starts_with("[clean_draw]"), "{message}");
         // A clean draw that does not parse: the check is `reparses`, seen to fail on
         // what the generator wrote when the parser rejects it.
@@ -94,17 +104,27 @@ mod tests {
         // A draw with a slip may not parse.
         let slipped = bytes(true);
         let (query, _) = kuery::drawn(&mut Unstructured::new(&slipped));
-        assert_eq!(failure(LanguageId::Kuery, &slipped, &query), None);
+        assert_eq!(failure_with(LanguageId::Kuery, &slipped, &query), None);
         // EQL's clean draws are held too.
         let clean = (0u8..=255)
             .map(|b| vec![b; 64])
             .find(|bytes| !eql::drawn(&mut Unstructured::new(bytes)).1)
             .expect("bytes");
         let (query, _) = eql::drawn(&mut Unstructured::new(&clean));
-        assert_eq!(failure(LanguageId::Eql, &clean, &query), None);
-        let message = failure(LanguageId::Eql, &clean, "process where (").expect("another text");
+        assert_eq!(failure_with(LanguageId::Eql, &clean, &query), None);
+        let message =
+            failure_with(LanguageId::Eql, &clean, "process where (").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
+        // ES|QL's too.
+        let clean = (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| !esql::drawn(&mut Unstructured::new(bytes), None).1)
+            .expect("bytes");
+        let (query, _) = esql::drawn(&mut Unstructured::new(&clean), None);
+        assert_eq!(failure_with(LanguageId::Esql, &clean, &query), None);
+        let message = failure_with(LanguageId::Esql, &clean, "FROM a | WHERE (").expect("another");
         assert!(message.starts_with("[clean_draw]"), "{message}");
         // A language with no promise held passes anything.
-        assert_eq!(failure(LanguageId::Kql, &clean, "T | where ("), None);
+        assert_eq!(failure_with(LanguageId::Kql, &clean, "T | where ("), None);
     }
 }

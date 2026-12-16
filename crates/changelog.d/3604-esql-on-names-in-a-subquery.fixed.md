@@ -1,0 +1,2 @@
+#### `opentide-esql`
+- **`HIGHLIGHT ... ON` and `FILLNULL ... ON` take name patterns inside a subquery** ([#3604](https://github.com/opentidehq/opentide/issues/3604)). In `EXPLAIN (FROM a | HIGHLIGHT ON *x, b.*)` or a `FROM (...)` subquery, `*x` and `b.*` were a syntax error ("expected a name pattern"), because the lexer read the names after `ON` only at the top of the query. They now read as they do there.
