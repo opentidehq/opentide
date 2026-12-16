@@ -66,11 +66,14 @@ updates:
       - dependency-name: "vstd"
       # One copy of each in the shipped graph, or cargo deny refuses the second
       # (#3374, #3375): crossterm 0.29 (inquire, ratatui) is on signal-hook 0.3
-      # and garde 0.23 on compact_str 0.9, both their newest releases. Lift each
-      # when that crate moves.
+      # and garde 0.23 on compact_str 0.9, both their newest releases; notify 9
+      # (opentide-workspace's --watch) and gix-fs 1 are on walkdir 2 (#3748).
+      # Lift each when that crate moves.
       - dependency-name: "signal-hook"
         update-types: ["version-update:semver-major"]
       - dependency-name: "compact_str"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "walkdir"
         update-types: ["version-update:semver-major"]
     groups:
       # saphyr, saphyr-parser and serde-saphyr share one parser: a bump of one
