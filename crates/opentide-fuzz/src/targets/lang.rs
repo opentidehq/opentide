@@ -15,6 +15,7 @@ mod clean;
 mod eql;
 mod esql;
 mod gate;
+mod kql;
 mod kuery;
 mod metamorphic;
 mod query_at;
