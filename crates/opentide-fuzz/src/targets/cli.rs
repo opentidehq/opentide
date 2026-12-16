@@ -225,15 +225,39 @@ fn check_run(argv: &[String], code: i32, stdout: &str, stderr: &str, planted: &[
     crate::oracles::no_secret(&planted, stdout);
     crate::oracles::no_secret(&planted, stderr);
     // `--json` prints one document: stdout is exactly one JSON value, with
-    // nothing before or after, whatever the exit code.
+    // nothing before or after, whatever the exit code, but for the version.
     // (After `--` it is an argument, not the option.)
     if argv
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json")
+        && !answered_the_version(argv, code, stdout)
     {
         json_one_document(argv, code, stdout);
     }
+}
+
+/// The version an in-process run reports (`Host::version` in [`run_cli_with`]).
+const VERSION: &str = "0.0.0";
+
+/// Whether the run answered the version `argv` asks for: `--version` and `-V`
+/// print `opentide <version>` in plain text even with `--json`, and exit 0
+/// (`docs/cli/global-options.md`, "Version"), whatever words come after the
+/// flag (`-V nosuch --json`): the answer comes before the rest of the line
+/// is checked (#3706, #3795).
+fn answered_the_version(argv: &[String], code: i32, stdout: &str) -> bool {
+    code == 0
+        && stdout == format!("opentide {VERSION}\n")
+        && argv
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| asks_the_version(arg))
+}
+
+/// Whether `word` asks for the version: `--version`, or a bundle of short
+/// flags with a `V` in it (`-V`, `-VVV`, `-VV` and then bytes no flag is).
+fn asks_the_version(word: &str) -> bool {
+    word == "--version" || (word.starts_with('-') && !word.starts_with("--") && word.contains('V'))
 }
 
 /// `stdout` of a `--json` run parses as exactly one JSON value (serde's
@@ -369,7 +393,7 @@ pub fn run_cli_with(
     }
     let err = Buffer::default();
     let host = opentide_cli::Host {
-        version: "0.0.0".into(),
+        version: VERSION.into(),
         stdout_tty: false,
         stderr_tty: false,
         log_sink: Arc::new(Mutex::new(err.clone())),
@@ -832,6 +856,49 @@ mod tests {
         assert!(!held(args(&["--json", "x"]), 0, "not json", ""));
         assert!(!held(args(&["x", "--json"]), 1, "", ""));
         assert!(held(args(&["x", "--", "--json"]), 0, "plain text", ""));
+    }
+
+    /// #3706, #3795: `-V` (or `--version`) with `--json` answers the version
+    /// in plain text, as documented, even on a line clap refuses after the
+    /// flag; the one-document check held it to JSON. That line is the one
+    /// plain answer a `--json` run may give, and only where it was asked
+    /// for, exited 0 and is the whole of stdout.
+    #[test]
+    fn a_json_run_that_asks_the_version_may_answer_it_in_plain_text() {
+        let args =
+            |words: &[&str]| -> Vec<String> { words.iter().map(|w| (*w).to_owned()).collect() };
+        let held = |argv: Vec<String>, code: i32, stdout: &'static str| {
+            std::panic::catch_unwind(move || check_run(&argv, code, stdout, "", &[])).is_ok()
+        };
+        let line = "opentide 0.0.0\n";
+        // The two saved inputs, as the run answers them.
+        for argv in [
+            args(&["-V", "", "", "--json", "", ""]),
+            args(&["-V", "", "\u{fffd}\u{15}", "", "--json", "l"]),
+        ] {
+            let (code, stdout, _) = run_cli(&argv);
+            assert_eq!((code, stdout.as_str()), (0, line), "{argv:?}");
+            assert!(held(argv, code, line));
+        }
+        assert!(held(args(&["--json", "--version"]), 0, line));
+        assert!(held(args(&["-VVV\u{fffd}X", "--json"]), 0, line));
+        assert!(held(args(&["-xV", "--json"]), 0, line));
+        // Not asked for: no flag, a long option that is not `--version`, a
+        // word without the dash, the flag after `--`.
+        assert!(!held(args(&["--json", "x"]), 0, line));
+        assert!(!held(args(&["--json", "--V"]), 0, line));
+        assert!(!held(args(&["--json", "--Version"]), 0, line));
+        assert!(!held(args(&["--json", "V"]), 0, line));
+        assert!(!held(args(&["--json", "x", "--", "-V"]), 0, line));
+        // Asked for, but not the answer: another exit code, another
+        // version, more after the line, nothing.
+        assert!(!held(args(&["--json", "-V"]), 2, line));
+        assert!(!held(args(&["--json", "-V"]), 0, "opentide 1.0.0\n"));
+        assert!(!held(args(&["--json", "-V"]), 0, "opentide 0.0.0\nmore\n"));
+        assert!(!held(args(&["--json", "-V"]), 0, "opentide 0.0.0"));
+        assert!(!held(args(&["--json", "-V"]), 0, ""));
+        // A document still passes.
+        assert!(held(args(&["--json", "-V"]), 0, "{\"a\": 1}"));
     }
 
     #[test]
