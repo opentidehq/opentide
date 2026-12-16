@@ -4364,6 +4364,36 @@ fn a_preview_the_tenant_forbids_is_replayed_where_the_rule_has_a_replay() {
     assert_eq!((rows, native), (1, 1), "the preview was tried once first");
 }
 
+/// The replay runs in what is left of `[backtest] timeout` once the forbidden
+/// preview answered, not in a budget of its own: with 20 s left of a minute
+/// after a 40 s refusal, a 40 s replay is timed out; with a minute left it is
+/// whole.
+#[test]
+fn a_replay_after_a_forbidden_preview_has_only_the_rest_of_the_budget() {
+    for (budget, timed_out) in [(60, true), (100, false)] {
+        let mut fake = fake_of(THREE_DAYS);
+        forbidding(&mut fake);
+        fake.delay = Duration::from_secs(40);
+        let rig = Rig::new(&format!("forbidden-replay-budget-{budget}"));
+        let measured = run_all(
+            &fake,
+            &rig,
+            &native_with_replay(Some(folded_one(14))),
+            Some(Duration::from_secs(budget)),
+            &NoCache,
+        )
+        .unwrap();
+        assert_eq!(measured.plan, Some(PlanKind::Folded), "{budget} s");
+        if timed_out {
+            assert_eq!(measured.lower_bound, [LowerBound::TimedOut], "{budget} s");
+            assert_eq!(measured.alerts, 0, "{budget} s");
+        } else {
+            assert_eq!(measured.lower_bound, [], "{budget} s");
+            assert_eq!(measured.alerts, 3, "{budget} s");
+        }
+    }
+}
+
 #[test]
 fn a_preview_the_tenant_forbids_for_a_rule_with_no_replay_is_unsupported_with_the_reason() {
     let mut fake = fake_of(THREE_DAYS);

@@ -558,6 +558,8 @@ async fn the_cursor_is_followed_and_the_pages_are_joined() {
     assert_eq!(bodies.len(), 2);
     assert_eq!(bodies[0].get("page"), None);
     assert_eq!(bodies[1]["page"], json!({ "cursor": "cursor-2" }));
+    // Two pages, far under the page cap: the count is whole.
+    assert!(!bins.truncated && !bins.partial);
 }
 
 /// A chunk reads at most a thousand pages (`MAX_PAGES`): the last one that still
