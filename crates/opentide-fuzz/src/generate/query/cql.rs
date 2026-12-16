@@ -583,6 +583,8 @@ mod tests {
         );
     }
 
+    use opentide_cql::catalog::{Catalog, Parameter};
+
     use super::{Cql, Depth, Flaws, names, plain};
     use crate::generate::Draw;
 
@@ -604,6 +606,57 @@ mod tests {
         for name in ["", "1a", "@1", "#", "-a", "a-b", "a.", "a b", "é"] {
             assert!(!plain(name), "{name}");
         }
+    }
+
+    /// A parameter with the three facts [`super::needs_an_argument`] reads.
+    fn parameter(required: bool, default: Option<&str>, deprecated: bool) -> Parameter {
+        Parameter {
+            name: "p".to_owned(),
+            ty: "string".to_owned(),
+            required,
+            unnamed: false,
+            multi: false,
+            query: false,
+            default: default.map(str::to_owned),
+            values: Vec::new(),
+            values_open: false,
+            deprecated_values: Vec::new(),
+            min: None,
+            max: None,
+            aliases: Vec::new(),
+            deprecated,
+            deprecated_since: None,
+        }
+    }
+
+    /// Whether a call with no argument of a function with `parameters` lacks
+    /// one. The catalog has no required, deprecated parameter without a
+    /// default, so the census cannot tell `!p.deprecated` from its absence:
+    /// each fact is pinned both ways here, on crafted parameters.
+    #[test]
+    fn a_function_needs_an_argument_for_a_required_live_parameter_with_no_default() {
+        let needs = |parameters: Vec<Parameter>| {
+            let mut function = Catalog::cached().functions[0].clone();
+            function.parameters = parameters;
+            super::needs_an_argument(&function)
+        };
+        assert!(needs(vec![parameter(true, None, false)]));
+        // Each fact turned the other way.
+        assert!(!needs(vec![parameter(false, None, false)]));
+        assert!(!needs(vec![parameter(true, Some("1"), false)]));
+        assert!(!needs(vec![parameter(true, None, true)]));
+        assert!(!needs(Vec::new()));
+        // Any one parameter that needs it is enough, wherever it is.
+        assert!(needs(vec![
+            parameter(true, None, true),
+            parameter(false, None, false),
+            parameter(true, None, false),
+        ]));
+        assert!(!needs(vec![
+            parameter(true, None, true),
+            parameter(false, None, false),
+            parameter(true, Some("x"), false),
+        ]));
     }
 
     /// What `f` writes over a range of draws, with no flaw.
