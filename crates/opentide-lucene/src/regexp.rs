@@ -2498,11 +2498,24 @@ fn reaching_accept(a: &Automaton) -> (live: Vec<bool>)
 /// `a` without the states the initial state does not reach or that reach
 /// no accepting state.
 fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
-    proof {
-        use_type_invariant(&a);
+    match live_states(&a) {
+        None => a,
+        Some(live) => keep_live(a, live, work),
     }
-    let from = reachable_from_initial(&a);
-    let to = reaching_accept(&a);
+}
+
+/// Which states of `a` the initial state reaches and reach an accepting
+/// state, or `None` when every state does: what [`remove_dead_states`] keeps.
+/// It spends no work.
+fn live_states(a: &Automaton) -> (r: Option<Vec<bool>>)
+    ensures
+        r matches Some(live) ==> live.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let from = reachable_from_initial(a);
+    let to = reaching_accept(a);
     let n = a.len();
     let mut live: Vec<bool> = Vec::with_capacity(n);
     let mut all = true;
@@ -2523,8 +2536,69 @@ fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
         s += 1;
     }
     if all {
-        return a;
+        None
+    } else {
+        Some(live)
     }
+}
+
+/// The work [`keep_live`] spends on `a` and `live`: a state for each live
+/// state, and for each transition between two live states one unit to add it
+/// and one when `finish` counts it. Counting it spends nothing.
+fn keep_live_cost(a: &Automaton, live: &[bool]) -> u64
+    requires
+        live@.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut cost = 0u64;
+    let mut s = 0;
+    while s < n
+        invariant
+            n == a.trans.len(),
+            live@.len() == n,
+            s <= n,
+            well_formed(a.accept@, a.trans@),
+        decreases n - s,
+    {
+        if live[s] {
+            cost = cost.saturating_add(1);
+            let ts = &a.trans[s];
+            let mut k = 0;
+            while k < ts.len()
+                invariant
+                    s < n,
+                    live@.len() == n,
+                    ts@ == a.trans[s as int]@,
+                    edges(ts@, n as int),
+                decreases ts.len() - k,
+            {
+                let (_, _, d) = ts[k];
+                proof {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                if live[d] {
+                    cost = cost.saturating_add(2);
+                }
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    cost
+}
+
+/// `a` with only the states `live` marks, renumbered in order.
+fn keep_live(a: Automaton, live: Vec<bool>, work: &mut u64) -> Automaton
+    requires
+        live.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
     let mut map: Vec<usize> = vec![usize::MAX; n];
     let mut out = Builder::new();
     let mut s = 0;
@@ -3989,7 +4063,22 @@ fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
         }
         return Err(Build::Unknown);
     }
-    Ok(remove_dead_states(c.finish(work), work))
+    let a = c.finish(work);
+    let Some(live) = live_states(&a) else {
+        return Ok(a);
+    };
+    // Removing the dead states builds the live ones again and counts their
+    // transitions twice: when that puts the work over the budget, `guard`
+    // gives no verdict anyway, so stop before building them. A product of
+    // 73,917 states and 1.9 million transitions spent 3.9 million units past
+    // the budget there, more than half the time of its check (#3797).
+    if over_budget(work.saturating_add(keep_live_cost(&a, live.as_slice()))) {
+        if *work <= WORK_BUDGET {
+            *work = WORK_BUDGET + 1;
+        }
+        return Err(Build::Unknown);
+    }
+    Ok(keep_live(a, live, work))
 }
 
 
@@ -5665,6 +5754,86 @@ mod tests {
         let (verdict, work) = check_counted(&body, Stack::Es8);
         assert_eq!(verdict, Verdict::Ok);
         assert!(work < 1_000_000, "{work}");
+    }
+
+    /// The automaton of a state for each of `accept` (whether it accepts),
+    /// with the transitions `(from, min, max, to)`.
+    fn automaton(accept: &[bool], edges: &[(usize, u32, u32, usize)]) -> Automaton {
+        let mut trans = vec![Vec::new(); accept.len()];
+        for &(from, min, max, to) in edges {
+            trans[from].push((min, max, to));
+        }
+        Automaton {
+            accept: accept.to_vec(),
+            trans,
+        }
+    }
+
+    #[test]
+    fn the_live_states_are_those_reached_that_reach_an_accepting_one() {
+        // 0 -a-> 1 (accepting) -b-> 2 (reaches nothing), 0 -c-> 2, and 3, which
+        // nothing reaches, -d-> 1.
+        let a = automaton(
+            &[false, true, false, false],
+            &[
+                (0, 97, 97, 1),
+                (1, 98, 98, 2),
+                (0, 99, 99, 2),
+                (3, 100, 100, 1),
+            ],
+        );
+        assert_eq!(live_states(&a), Some(vec![true, true, false, false]));
+        // Every state live: nothing to remove.
+        let all = automaton(&[false, true], &[(0, 97, 97, 1), (1, 98, 98, 0)]);
+        assert_eq!(live_states(&all), None);
+        // States 0 and 1, and the one transition between them, `a`: two
+        // states, and the transition added and counted by `finish`.
+        let live = vec![true, true, false, false];
+        assert_eq!(keep_live_cost(&a, &live), 4);
+        let mut work = 0;
+        let kept = keep_live(a, live, &mut work);
+        assert_eq!(work, 4);
+        assert_eq!(kept.accept, [false, true]);
+        assert_eq!(kept.trans, [vec![(97, 97, 1)], vec![]]);
+    }
+
+    #[test]
+    fn keep_live_costs_what_it_spends() {
+        // #3797: the intersection stops before removing its dead states when
+        // `keep_live_cost` says they would take it past `WORK_BUDGET`; the
+        // verdict is the same only if the cost is what `keep_live` spends.
+        // Random automata of up to 30 states with up to 4 transitions each.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut draw = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % below as u64).unwrap_or(0)
+        };
+        let mut removed = 0;
+        for _ in 0..2000 {
+            let n = 1 + draw(30);
+            let accept: Vec<bool> = (0..n).map(|_| draw(4) == 0).collect();
+            let mut edges = Vec::new();
+            for from in 0..n {
+                for _ in 0..draw(5) {
+                    let min = u32::try_from(draw(200)).unwrap_or(0);
+                    edges.push((from, min, min + 1, draw(n)));
+                }
+            }
+            let a = automaton(&accept, &edges);
+            let Some(live) = live_states(&a) else {
+                continue;
+            };
+            removed += 1;
+            let cost = keep_live_cost(&a, &live);
+            let mut work = 0;
+            let kept = keep_live(a, live.clone(), &mut work);
+            assert_eq!(cost, work, "{accept:?} {edges:?}");
+            assert_eq!(kept.len(), live.iter().filter(|&&l| l).count());
+        }
+        // Most draws have a dead state: the check is not vacuous.
+        assert!(removed > 1000, "{removed}");
     }
 
     #[test]
