@@ -5,4 +5,3 @@
 block:
   query: "process_name:powershell.exe AND cmdline:*-enc*"
   watchlist: Tide detections
-  report: Encoded PowerShell

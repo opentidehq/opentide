@@ -11,7 +11,8 @@ Rewrite objects for a newer opentide model
 Usage: opentide migrate <COMMAND>
 
 Commands:
-  vocab-scope  Re-prefix stage-scoped vocabulary values
+  vocab-scope          Re-prefix stage-scoped vocabulary values
+  carbon-black-report  Remove the Carbon Black Cloud block's report key
 
 Options:
       --help
@@ -20,5 +21,6 @@ Options:
 Examples:
   $ opentide migrate vocab-scope
   $ opentide migrate vocab-scope --apply
+  $ opentide migrate carbon-black-report --apply
 
 ━━━ stderr · empty

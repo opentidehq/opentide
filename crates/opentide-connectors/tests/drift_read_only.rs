@@ -149,7 +149,7 @@ const HELPERS: [(&str, &[&str]); 14] = [
         "carbon_black.rs",
         &[
             "fn next_report(",
-            "fn touch(",
+            "fn stamp(",
             "fn reads_of(",
             "async fn audit_get(",
             "fn ioc_of(",

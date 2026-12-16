@@ -361,3 +361,70 @@ fn a_name_that_becomes_a_title_reaches_the_closed_rule_with_that_title() {
         );
     }
 }
+
+/// `text` with a Carbon Black Cloud block: its report is titled with the
+/// rule's name.
+fn with_carbon_black(text: &str) -> String {
+    text.replacen(
+        "configurations:\n",
+        "configurations:\n  carbon_black_cloud:\n    status: STAGING\n    query: process_name:cmd.exe\n",
+        1,
+    )
+}
+
+/// #3619: rules 1 (open) and 2 (closed) share a name, so their Carbon Black
+/// Cloud reports collide; renaming rule 1 clears closed rule 2's
+/// `carbon_black_report_collision`, and naming it back brings it again. The
+/// workspace's report is a fresh server's after each step.
+#[test]
+fn a_rename_clears_the_closed_rules_carbon_black_collision() {
+    let (scratch, other, edited) = workspace("pull-differential-carbon-black");
+    let objects = scratch.0.join("objects");
+    let named = |name: &str| {
+        with_carbon_black(&rule(1).replacen("name: Règle é😀 1", &format!("name: {name}"), 1))
+    };
+    std::fs::write(objects.join("rules/rule-1.yaml"), named("Same é")).unwrap();
+    std::fs::write(
+        objects.join("rules/rule-2.yaml"),
+        with_carbon_black(&rule(2).replacen("name: Règle é😀 2", "name: Same é", 1)),
+    )
+    .unwrap();
+    let closed = file_uri(&objects.join("rules/rule-2.yaml"));
+    let params = json!({
+        "capabilities": {
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+            "workspace": {
+                "diagnostics": { "refreshSupport": true },
+                "didChangeWatchedFiles": { "dynamicRegistration": true }
+            }
+        },
+        "rootUri": file_uri(&scratch.0),
+    });
+    let mut kept = start(&params);
+    open(&mut kept, &other, &rule(0));
+    open(&mut kept, &edited, &named("Same é"));
+    let open_rules = [other.as_str(), edited.as_str()];
+    let first = pulled(&mut kept, &open_rules);
+    assert!(
+        first[&closed].contains("carbon_black_report_collision"),
+        "{first:#?}"
+    );
+    let mut texts = [rule(0), named("Same é")];
+    for (step, text) in [named("Other é"), named("Same é")].iter().enumerate() {
+        edit(&mut kept, open_rules, [&rule(0), text.as_str()], &mut texts);
+        let after = pulled(&mut kept, &open_rules);
+        assert_eq!(
+            after[&closed].contains("carbon_black_report_collision"),
+            step == 1,
+            "step {step}: {after:#?}"
+        );
+        let mut fresh = start(&params);
+        open(&mut fresh, &other, &rule(0));
+        open(&mut fresh, &edited, text);
+        assert_eq!(
+            after,
+            pulled(&mut fresh, &open_rules),
+            "step {step}: the report after the edit and a fresh server's"
+        );
+    }
+}
