@@ -79,6 +79,10 @@ pub struct RunArgs {
     /// The resident-set cap of a worker, in megabytes (0: none)
     #[arg(long, default_value_t = guard::DEFAULT_RSS_LIMIT_MB)]
     pub rss_limit_mb: u64,
+    /// The CPU time one run may use, in milliseconds; past ten times it on the wall clock a run
+    /// is blocked. Both are timeouts (for the engine's tests: `triage` probes with the default)
+    #[arg(long, default_value_t = guard::EXEC_TIMEOUT_MS, hide = true)]
+    pub timeout_ms: u64,
     /// Observe every counter in every round: no pruning of the ones no input touches
     #[arg(long)]
     pub no_prune: bool,
@@ -115,6 +119,10 @@ pub struct WorkerArgs {
     /// The resident-set cap in megabytes (0: none)
     #[arg(long, default_value_t = guard::DEFAULT_RSS_LIMIT_MB)]
     pub rss_limit_mb: u64,
+    /// The CPU time one run may use, in milliseconds; past ten times it on the wall clock a run
+    /// is blocked. Both are timeouts (for the engine's tests: `triage` probes with the default)
+    #[arg(long, default_value_t = guard::EXEC_TIMEOUT_MS, hide = true)]
+    pub timeout_ms: u64,
     /// Say nothing but the failures
     #[arg(long)]
     pub quiet: bool,
@@ -272,6 +280,7 @@ fn run_options(args: &RunArgs, exe: PathBuf) -> supervisor::Options {
         plateau: args.plateau_seconds.map(Duration::from_secs),
         max_restarts: args.max_restarts,
         rss_limit_mb: args.rss_limit_mb,
+        timeout: Duration::from_millis(args.timeout_ms),
         prune: !args.no_prune,
         chunk: args.prune_chunk,
         recheck_execs: args.recheck_execs,
@@ -322,6 +331,7 @@ fn worker_options(args: &WorkerArgs, run: engine::RunFn, out: PathBuf) -> Option
     options.tokens = targets::dictionary(&args.target);
     options.name.clone_from(&args.target);
     options.rss_limit_mb = args.rss_limit_mb;
+    options.timeout = Duration::from_millis(args.timeout_ms);
     options.prune = !args.no_prune;
     options.chunk = args.prune_chunk;
     options.recheck_execs = args.recheck_execs;
@@ -735,6 +745,8 @@ mod tests {
             "5",
             "--rss-limit-mb",
             "300",
+            "--timeout-ms",
+            "250",
             "--prune-chunk",
             "32",
             "--recheck-execs",
@@ -759,6 +771,7 @@ mod tests {
         assert_eq!(options.sync, [PathBuf::from("peer")]);
         assert_eq!(options.name, "magic");
         assert_eq!(options.rss_limit_mb, 300);
+        assert_eq!(options.timeout, Duration::from_millis(250));
         assert!(options.prune);
         assert_eq!(options.chunk, 32);
         assert_eq!(options.recheck_execs, 77);
@@ -770,7 +783,9 @@ mod tests {
         else {
             panic!("not a worker");
         };
-        assert!(!worker_options(&args, nothing, PathBuf::from("o")).prune);
+        let defaults = worker_options(&args, nothing, PathBuf::from("o"));
+        assert!(!defaults.prune);
+        assert_eq!(defaults.timeout, guard::EXEC_TIMEOUT);
         let Command::Worker(args) = parse(&["worker", "magic", "--no-cmplog"])
             .expect("worker")
             .command
@@ -797,6 +812,8 @@ mod tests {
             "6",
             "--rss-limit-mb",
             "200",
+            "--timeout-ms",
+            "350",
             "--prune-chunk",
             "64",
             "--recheck-execs",
@@ -823,6 +840,7 @@ mod tests {
         assert_eq!(options.plateau, Some(Duration::from_secs(30)));
         assert_eq!(options.max_restarts, 6);
         assert_eq!(options.rss_limit_mb, 200);
+        assert_eq!(options.timeout, Duration::from_millis(350));
         assert!(options.prune);
         assert_eq!(options.chunk, 64);
         assert_eq!(options.recheck_execs, 88);
@@ -834,6 +852,7 @@ mod tests {
         let options = run_options(&args, PathBuf::from("engine"));
         assert!(!options.prune);
         assert_eq!(options.plateau, None);
+        assert_eq!(options.timeout, guard::EXEC_TIMEOUT);
         assert_eq!(options.out, PathBuf::from("out-magic"));
     }
 }

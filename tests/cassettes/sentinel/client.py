@@ -19,7 +19,8 @@ Scenarios:
 
 - ``deploy``: sign in (the tenant's OpenID configuration, then the client
   credentials), create an analytics rule, replace it, list the rules (two pages),
-  delete it, delete it again (404).
+  delete it, delete it again (404 when recorded; the stand-in now answers 204,
+  as ARM does, #3913).
 - ``query``: ``opentide query``'s runner: Log Analytics queries over a fixed window:
   rows past the limit, a partial result, two tables, a syntax error, a missing
   permission.

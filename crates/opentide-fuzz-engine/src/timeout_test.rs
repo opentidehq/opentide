@@ -1,4 +1,5 @@
-//! The 2 s timeout objective saves the input and ends the process (ADR 0020, #2829). A test
+//! The timeout objective (2 s of CPU time) saves the input and ends the process (ADR 0020,
+//! #2829, #3796). A test
 //! target in `src/`, not in `tests/`: the sdist leaves `crates/*/tests` out, and cargo reads a
 //! `[[test]]` table's file whenever it parses the manifest (tests/test_package/test_layout.py).
 //!
@@ -28,7 +29,6 @@ mod hooks;
 #[cfg(target_os = "linux")]
 #[expect(
     dead_code,
-    unused_imports,
     reason = "the test runs the loop only, and compiles the module's own tests as cfg(test) dead code"
 )]
 #[path = "guard.rs"]
@@ -50,16 +50,20 @@ use arbitrary::Unstructured;
 #[cfg(target_os = "linux")]
 const CHILD: &str = "OPENTIDE_ENGINE_TIMEOUT_CHILD";
 
-/// Sleeps three times the timeout.
+/// Spins for up to the wall clock's limit: CPU time, which the monitor stops at the limit
+/// (a sleep uses none, and only the wall clock's limit, ten times longer, would end it).
 #[cfg(target_os = "linux")]
-fn sleeper(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    std::thread::sleep(guard::EXEC_TIMEOUT * 3);
+fn spinner(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+    let began = std::time::Instant::now();
+    while began.elapsed() < guard::wall_limit(guard::EXEC_TIMEOUT) {
+        std::hint::spin_loop();
+    }
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
 fn child(out: PathBuf) -> ! {
-    let mut options = engine::Options::new(sleeper, Duration::from_secs(60), out);
+    let mut options = engine::Options::new(spinner, Duration::from_secs(60), out);
     options.seed = Some(1);
     let _ = engine::fuzz(&options);
     // Not reached: the handler ends the process after saving the input.
