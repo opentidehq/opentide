@@ -2817,12 +2817,13 @@ mod tests {
     /// A run over every object that stops between batches and goes on
     /// reports what one that never stops does, however often it stops, and
     /// an edit between two attempts is in what it reports. It holds on one
-    /// thread and on 64, whose batches are 8 times as long: the workspace is
-    /// sized in batches, so it stops as often whatever the host's cores
-    /// (#3914).
+    /// thread and on 20, past the 18 where a fixed workspace stopped too few
+    /// times (#3914): the workspace is sized in batches, so it stops as often
+    /// whatever the host's cores. More threads would each reserve a malloc
+    /// arena of 64 MiB against CI's 2 GiB address-space cap.
     #[test]
     fn a_run_over_every_object_that_stops_and_goes_on_equals_one_that_does_not() {
-        for threads in [1, 64] {
+        for threads in [1, 20] {
             rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
                 .build()

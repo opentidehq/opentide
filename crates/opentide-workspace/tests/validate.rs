@@ -3456,21 +3456,23 @@ configurations:
     #[test]
     fn a_batch_is_32_objects_or_4_per_thread() {
         use opentide_workspace::validate::batch_len;
-        let lens: Vec<usize> = [1, 8, 9, 64]
+        let lens: Vec<usize> = [1, 8, 9, 20]
             .into_iter()
             .map(|threads| on_threads(threads, batch_len))
             .collect();
-        assert_eq!(lens, [32, 32, 36, 256]);
+        assert_eq!(lens, [32, 32, 36, 80]);
     }
 
     /// A run that stops at every Nth ask and is resumed to the end reports
     /// what `validate` does, for any N; a call is never asked before its first
-    /// batch, so each makes progress. It holds on one thread and on 64, whose
-    /// batches are 8 times as long: the workspace is sized in batches, so
-    /// each run is asked as often whatever the host's cores (#3914).
+    /// batch, so each makes progress. It holds on one thread and on 20, past
+    /// the 18 where a fixed workspace stopped too few times (#3914): the
+    /// workspace is sized in batches, so each run is asked as often whatever
+    /// the host's cores. More threads would each reserve a malloc arena of
+    /// 64 MiB against CI's 2 GiB address-space cap.
     #[test]
     fn a_run_that_stops_and_goes_on_equals_one_that_does_not() {
-        for threads in [1, 64] {
+        for threads in [1, 20] {
             on_threads(threads, || stops_and_goes_on(threads));
         }
     }
