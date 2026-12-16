@@ -191,18 +191,24 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   (`signature`) made of the location and the message with its string literals, numbers and `0x`
   values taken out (an assertion prints the whole input, and an index its value, which would split one
   bug into many). A panic in the standard library or a dependency takes the first frame of ours from
-  the backtrace. A run past 2 s is `timeout` and memory past the cap is `out-of-memory`; a death
-  with neither (a stack overflow) has the signature `crash: ...` from a probe. The supervisor keeps
-  the smallest input for each signature in `<out>/crashes/`. Under the default cap, memory that
-  grows quickly can show as a `timeout` (a run is 2 s long and the monitor polls every 25 ms, but a
-  target that holds 4 GB and swaps is slow before it is large): read a `timeout` signature with
-  that in mind and rerun it with `--rss-limit-mb` lower.
-- **The limits are the engine's own thread.** A monitor polls every 25 ms for a run past 2 s and
-  for a resident set past 4 GB (`--rss-limit-mb`; `VmRSS` of `/proc/self/status`, as libFuzzer's
+  the backtrace. A run past 2 s of CPU time, or blocked past 20 s on the wall clock, is `timeout`
+  and memory past the cap is `out-of-memory`; a death with neither (a stack overflow) has the
+  signature `crash: ...` from a probe. The supervisor keeps the smallest input for each signature
+  in `<out>/crashes/`. Under the default cap, memory that grows quickly can show as a `timeout` (a
+  target that holds 4 GB and swaps waits on the disk before it is large, and the wall clock ends
+  it): read a `timeout` signature with that in mind and rerun it with `--rss-limit-mb` lower.
+- **The limits are the engine's own thread.** A monitor polls every 25 ms for a run past its time
+  and for a resident set past 4 GB (`--rss-limit-mb`; `VmRSS` of `/proc/self/status`, as libFuzzer's
   `-rss_limit_mb` does, not `RLIMIT_AS`, which counts the address space thread stacks reserve). It
   writes the signature, saves the input itself and exits with 55: LibAFL's handler cannot be
   entered from another thread (run from the monitor's, it dies with a double crash and saves nothing;
-  observed on 0.16.1). LibAFL's own 2 s timer stays as a backstop, a second later.
+  observed on 0.16.1). A run's time is the process's CPU time since it began
+  (`CLOCK_PROCESS_CPUTIME_ID`, through `rustix`), at most 2 s (#3796): a loaded runner or a
+  descheduled process stops that clock, so linear work is not a timeout because the runner
+  stalled, and a loop still burns CPU. The process's clock and not the run thread's, so that work
+  a target hands to threads of its own counts (#2838). A run blocked without using CPU (a
+  deadlock) is ended at ten times the limit on the wall clock, 20 s. LibAFL's own timer, on the
+  wall clock, stays as a backstop, a second after that.
 - **Dictionaries.** `opentide_fuzz::dictionary` gives each of the 12 language targets a `Tokens`
   dictionary read from the engines' compiled-in tables (the highlight `KEYWORDS`, the catalogs'
   function names, and a short list of the boolean and comparison words no capture names);

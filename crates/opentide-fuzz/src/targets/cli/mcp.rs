@@ -342,7 +342,9 @@ fn reaches_no_tenant(what: &str, name: &str, arguments: &Map<String, Value>, res
 
 /// A read answers one item, of the URI read, or an error that is not the
 /// internal one. A URI that holds the planted `credential` is answered with
-/// it masked (#3707), so its item names another: [`no_credential`] holds it.
+/// it masked (#3707): its item's `uri` holds, in order, each piece of the URI
+/// that no occurrence of the credential covers (#3901), and
+/// [`no_credential`] holds that the credential is gone.
 fn check_read(uri: &str, credential: &str, answer: &Answer) {
     let what = format!("read {uri}");
     not_internal(&what, answer);
@@ -350,7 +352,13 @@ fn check_read(uri: &str, credential: &str, answer: &Answer) {
         let contents = result["contents"].as_array();
         assert!(contents.is_some_and(|c| c.len() == 1), "{what}: {result}");
         for item in contents.into_iter().flatten() {
-            if !uri.contains(credential) {
+            if uri.contains(credential) {
+                let shown = item["uri"].as_str().unwrap_or_default();
+                assert!(
+                    keeps_in_order(shown, &uncovered(uri, credential)),
+                    "{what}: the item's uri is not the one read, masked: {result}"
+                );
+            } else {
                 assert_eq!(item["uri"], uri, "{what}: {result}");
             }
             let text = item["text"].as_str();
@@ -363,6 +371,43 @@ fn check_read(uri: &str, credential: &str, answer: &Answer) {
             }
         }
     }
+}
+
+/// The pieces of `text` that no occurrence of `credential` covers, in
+/// order, none empty: what masking the credential keeps. Occurrences that
+/// overlap or touch (`ffffffff` twice in `ffffffffffff`) are one run, which
+/// the mask writes as one `***`.
+fn uncovered<'a>(text: &'a str, credential: &str) -> Vec<&'a str> {
+    let mut pieces = Vec::new();
+    // Where the last run of occurrences ends, and where the next search starts.
+    let (mut covered_to, mut search) = (0, 0);
+    while let Some(at) = text.get(search..).and_then(|rest| rest.find(credential)) {
+        let start = search + at;
+        if start > covered_to {
+            pieces.extend(text.get(covered_to..start));
+        }
+        covered_to = covered_to.max(start + credential.len());
+        // The next occurrence may start inside this one: one character on.
+        search = start
+            + text
+                .get(start..)
+                .and_then(|rest| rest.chars().next())
+                .map_or(1, char::len_utf8);
+    }
+    pieces.extend(text.get(covered_to..).filter(|rest| !rest.is_empty()));
+    pieces
+}
+
+/// Whether `shown` holds each of `pieces`, one after another.
+fn keeps_in_order(shown: &str, pieces: &[&str]) -> bool {
+    let mut rest = shown;
+    for piece in pieces {
+        let Some(at) = rest.find(piece) else {
+            return false;
+        };
+        rest = rest.get(at + piece.len()..).unwrap_or_default();
+    }
+    true
 }
 
 #[cfg(test)]
@@ -620,11 +665,59 @@ mod tests {
             &item("opentide://rules/***", "text/plain", json!("x")),
         );
         // Only then: another credential, and the item must name the URI.
+        let other = holding.clone();
         assert!(fails(move || check_read(
-            &holding,
+            &other,
             "another-credential-5",
             &item("opentide://rules/***", "text/plain", json!("x"))
         )));
+        // Masked, the item still names the rest of the URI, in order (#3901).
+        let around = format!("opentide://rules/{PLANTED}/tail");
+        check_read(
+            &around,
+            PLANTED,
+            &item("opentide://rules/***/tail", "text/plain", json!("x")),
+        );
+        for shown in [
+            "opentide://other/***",
+            "opentide://rules/***",
+            "/tail***opentide://rules/",
+        ] {
+            let around = around.clone();
+            assert!(
+                fails(move || check_read(&around, PLANTED, &item(shown, "text/plain", json!("x")))),
+                "{shown}"
+            );
+        }
+        // Occurrences that overlap are masked as one.
+        check_read(
+            "opentide://objectives/00000000-0000-4000-8003-ffffffffffff",
+            "ffffffff",
+            &item(
+                "opentide://objectives/00000000-0000-4000-8003-***",
+                "text/plain",
+                json!("x"),
+            ),
+        );
+    }
+
+    #[test]
+    fn what_masking_keeps_is_the_text_no_occurrence_covers() {
+        assert_eq!(uncovered("a-PLANTED-b", "PLANTED"), ["a-", "-b"]);
+        assert_eq!(uncovered("PLANTED", "PLANTED"), Vec::<&str>::new());
+        assert_eq!(uncovered("x-ffffffffffff", "ffffffff"), ["x-"]);
+        assert_eq!(uncovered("ffffffffffff-y", "ffffffff"), ["-y"]);
+        // Touching occurrences are one run; one in two pieces is two.
+        assert_eq!(uncovered("ababXab", "ab"), ["X"]);
+        assert_eq!(uncovered("aééb", "é"), ["a", "b"]);
+        assert_eq!(uncovered("éabé-ab-ü", "ab"), ["é", "é-", "-ü"]);
+        assert_eq!(uncovered("none here", "PLANTED"), ["none here"]);
+        assert!(keeps_in_order("a-***-b", &["a-", "-b"]));
+        assert!(keeps_in_order("anything", &[]));
+        assert!(!keeps_in_order("-b***a-", &["a-", "-b"]));
+        // One piece is not found twice in one place.
+        assert!(!keeps_in_order("ab", &["ab", "ab"]));
+        assert!(keeps_in_order("ab-ab", &["ab", "ab"]));
     }
 
     #[test]

@@ -2528,6 +2528,15 @@ fn validation(
     }
 }
 
+/// The objects a resumable run checks between two asks of its `stop`, on the
+/// current rayon pool: 32, or 4 per thread on a pool of more than 8. What a
+/// run reports does not depend on it, only how often it is asked.
+#[doc(hidden)] // Tests size their workspaces with it (#3914); not the facade's API.
+#[must_use]
+pub fn batch_len() -> usize {
+    32.max(4 * rayon::current_num_threads())
+}
+
 /// The findings of each of `work`'s objects, in order, checked in batches
 /// (each on the threads the host has) with `stop` asked before each; what is
 /// checked is kept in `memo`, and an object `memo` holds is not checked
@@ -2545,7 +2554,7 @@ fn check_in_batches(
     // Objects checked between two asks of `stop`: a few milliseconds on a
     // host with one thread; more on a host with many, so that its threads
     // are not joined every few objects.
-    let batch_len = 32.max(4 * rayon::current_num_threads());
+    let batch_len = batch_len();
     let lock = || {
         memo.found
             .lock()
