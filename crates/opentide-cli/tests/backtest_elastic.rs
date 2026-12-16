@@ -3,7 +3,8 @@
 //! `403` or `401`, and its searches answer a row. A `[tenants.backtest]`
 //! credential is not assumed read-only, so the preview is tried first; a `403`
 //! falls back to the replay where the rule has one, and is `unsupported`, with
-//! the reason, where it has none; a `401` is `unreachable`.
+//! the reason, where it has none; a `401` is `unreachable`. `--calibrate` reads
+//! the real count from the tenant's alerts index (#3874).
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -11,7 +12,7 @@
 use opentide_cli::commands::backtest::{Args, Context, run};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
-use wiremock::matchers::{method, path_regex};
+use wiremock::matchers::{body_partial_json, method, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const NOW: &str = "2026-12-04T05:00:00Z";
@@ -174,4 +175,168 @@ fn an_unaccepted_credential_is_unreachable_whatever_the_rule() {
             "{asked:?}"
         );
     }
+}
+
+// ---- `--calibrate`: the alerts the tenant really raised ----
+
+fn git(dir: &std::path::Path, args: &[&str], date: Option<&str>) {
+    let mut command = std::process::Command::new("git");
+    command
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    if let Some(date) = date {
+        command
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date);
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
+/// A tenant for `--calibrate`: the preview is refused (the replay measures),
+/// the data starts well before the window, every other search answers one row on
+/// the 3rd, and the alerts index counts 3.
+async fn calibrate_tenant(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path_regex(r"/\.alerts-security\.alerts-default/_count$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "count": 3,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0}
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex("rules/preview$"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_json(serde_json::json!({"statusCode": 403, "message": "vendor words"})),
+        )
+        .mount(server)
+        .await;
+    // Where the data starts: well before the window.
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            serde_json::json!({"track_total_hits": false}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "hits": {"hits": [{"_id": "d0", "_source": {"@timestamp": "2026-11-01T00:00:00Z"}}]}
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "hits": {"total": {"value": 1, "relation": "eq"}, "hits": [
+                {"_id": "d1", "_source": {"@timestamp": "2026-12-03T10:00:00Z"}}
+            ]},
+            "count": 1
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"count": 1})))
+        .mount(server)
+        .await;
+}
+
+/// `--calibrate --window 3d` of a Lucene rule on an Elastic tenant whose preview
+/// is refused (so the replay measures it): the backtest's count is the one row
+/// of the day, and the real count is what the alerts index's `_count` says. The
+/// store is asked once, by the rule's UUID, over the window, on the space's
+/// alerts index, with the backtest credential.
+#[test]
+fn calibrate_counts_the_real_alerts_in_the_spaces_alerts_index() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(MockServer::start());
+    runtime.block_on(calibrate_tenant(&server));
+    let (ws, env) = workspace(&server.uri(), &rule(LUCENE));
+    git(ws.path(), &["init", "-q"], None);
+    git(ws.path(), &["add", "-A"], None);
+    git(
+        ws.path(),
+        &["commit", "-q", "-m", "rule"],
+        Some("2026-11-01T00:00:00Z"),
+    );
+    let stop = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let report = run(
+        &Args {
+            calibrate: true,
+            // A window under three whole days is `incomplete`, never compared.
+            window: Some("3d".into()),
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &stop,
+            now: NOW.parse().unwrap(),
+        },
+    );
+    let rules = report.outcome.data["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1, "{:?}", report.outcome);
+    assert_eq!(
+        rules[0].get("status"),
+        Some(&Json::Str("calibrated".into())),
+        "{:?}",
+        rules[0]
+    );
+    assert_eq!(
+        rules[0].get("backtest"),
+        Some(&Json::Int(1)),
+        "{:?}",
+        rules[0]
+    );
+    assert_eq!(rules[0].get("real"), Some(&Json::Int(3)), "{:?}", rules[0]);
+    assert!(
+        !report.outcome.data["calibration"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{:?}",
+        report.outcome
+    );
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    let counts: Vec<_> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/.alerts-security.alerts-default/_count")
+        .collect();
+    assert_eq!(counts.len(), 1, "one count of the store");
+    assert_eq!(
+        counts[0]
+            .headers
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "ApiKey backtest"
+    );
+    let body: serde_json::Value = serde_json::from_slice(&counts[0].body).unwrap();
+    assert_eq!(
+        body.pointer("/query/bool/filter/0/term/kibana.alert.rule.rule_id"),
+        Some(&serde_json::json!("00000000-0000-4000-8000-000000000001"))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/gte"),
+        Some(&serde_json::json!("2026-12-01T00:00:00.000Z"))
+    );
 }
