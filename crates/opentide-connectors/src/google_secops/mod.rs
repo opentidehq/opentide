@@ -576,6 +576,9 @@ fn parts_of(
     request: &DeployRequest,
 ) -> (DeployOutcome, Option<String>, Vec<deploy::RuleFailure>) {
     let unchanged = outcome.unchanged && outcome.failures.is_empty();
+    // A DELETION of a rule Google no longer has deleted nothing: the sender
+    // skips it (#3849).
+    let gone = request.operation == Operation::Delete && deploy::deletion_found_gone(&outcome);
     let recorded = match &outcome.state {
         deploy::IdChange::Record(id) => Some(id.clone()),
         deploy::IdChange::Keep | deploy::IdChange::Forget => None,
@@ -594,6 +597,10 @@ fn parts_of(
                     .iter()
                     .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
                     .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
+                    .chain(gone.then(|| {
+                        DeployEvent::new(crate::connector::RULE_GONE)
+                            .with_field("rule_id", request.rule_id.as_str())
+                    }))
                     .collect(),
             );
     (done, recorded, outcome.failures)

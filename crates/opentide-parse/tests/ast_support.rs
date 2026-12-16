@@ -158,6 +158,24 @@ fn token_in_matches_rowan_across_nodes_and_tokens() {
     assert_eq!(support::token(&root, WORD).unwrap().text(), "w");
 }
 
+/// Every token of the kinds directly under the parent, in order: the `;` and
+/// the `w` of the root, not the words under its items.
+#[test]
+fn tokens_in_is_every_token_of_the_kinds_directly_under_the_parent() {
+    let root = tree();
+    let texts = |kinds: &[SyntaxKind]| -> Vec<String> {
+        support::tokens_in(&root, kinds)
+            .iter()
+            .map(|t| t.text().to_owned())
+            .collect()
+    };
+    assert_eq!(texts(&[SEMI, WORD]), [";", "w"]);
+    assert_eq!(texts(&[WORD]), ["w"]);
+    assert_eq!(texts(&[WS]), [" ", " "]);
+    assert_eq!(texts(&[ITEM]), [] as [String; 0]);
+    assert_eq!(texts(&[]), [] as [String; 0]);
+}
+
 #[test]
 fn an_exhausted_iterator_stays_exhausted() {
     let root = tree();

@@ -478,6 +478,16 @@ mod tests {
             ])],
         };
         assert!(codes_of(tuple).is_empty());
+        // A value under a list operator is a list of one (`in (sshd)`), or is one already.
+        for value in ["sshd", "(sshd, sudo)"] {
+            let one = Exception {
+                name: "e".into(),
+                fields: many(&["proc.name", "proc.pname"]),
+                comps: many(&["=", "in"]),
+                values: vec![Item::List(vec![s("bash"), s(value)])],
+            };
+            assert!(codes_of(one).is_empty(), "{value}");
+        }
         let single = Exception {
             name: "e".into(),
             fields: Some(Strs::One("proc.name".into())),
