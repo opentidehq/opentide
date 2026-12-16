@@ -10,9 +10,15 @@ ones the Python suite mocks (``tests/test_platforms/test_sentinel_deployer.py``,
 
 - Entra ID: the tenant's OpenID configuration, then a token for the client
   credentials (``invalid_client`` for any other secret);
-- ARM ``alertRules``: a rule ``PUT`` is created (201) or replaced (200), a
-  ``DELETE`` of a rule it does not hold is a 404 with ARM's error body, the list
-  comes in two pages (``nextLink``);
+- ARM ``alertRules``: a rule ``PUT`` is created (201) or replaced (200); a
+  ``GET`` of one rule answers it (200), or Sentinel's ``NotFound`` "Alert rule
+  with id '<id>' was not found." (404) for a rule it does not hold, the read a
+  deploy makes before it writes or deletes (opentide#3849); a ``DELETE``
+  answers 200 for a rule it held and ``204 No Content`` for one it does not, as
+  ARM's Alert Rules - Delete reference documents; the list comes in two pages
+  (``nextLink``). The ``sentinel/deploy`` cassette was recorded before the
+  ``GET`` and the ``204`` (#3913): its second ``DELETE`` answered 404, and the
+  connectors' tests build their reads from its interactions;
 - ARM ``alertRules`` of the workspace ``extract``: the analytics rules of
   :data:`EXTRACT_RULES`, listed in two pages, for ``generate extract sentinel``
   (UC-4.4e): scheduled rules with every block the importer writes, a
@@ -421,8 +427,9 @@ class Handler(BaseHTTPRequestHandler):
                 RULES[rule_id] = stored
                 self._send(201 if created else 200, stored)
                 return
-            if self.command == "DELETE" and rule_id:
-                if RULES.pop(rule_id, None) is None:
+            if self.command == "GET" and rule_id:
+                held = RULES.get(rule_id)
+                if held is None:
                     self._send(
                         404,
                         {
@@ -433,7 +440,12 @@ class Handler(BaseHTTPRequestHandler):
                         },
                     )
                     return
-                self._send(200, None)
+                self._send(200, dict(held, id=path))
+                return
+            if self.command == "DELETE" and rule_id:
+                # ARM answers the DELETE of a rule it does not hold with a
+                # success: 204, "Resource does not exist".
+                self._send(204 if RULES.pop(rule_id, None) is None else 200, None)
                 return
             if self.command == "GET" and not rule_id:
                 skip = parse_qs(url.query).get("$skipToken", [""])[0]

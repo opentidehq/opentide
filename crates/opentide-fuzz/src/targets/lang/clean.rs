@@ -11,38 +11,38 @@
 //!
 //! Only the generators whose clean draws all parse are held: Kibana KQL's (none
 //! of 18,720 clean draws of random bytes, nor of the nightly's corpus, has a
-//! syntax error). KQL's, SPL's and EQL's write some that do not parse without a
+//! syntax error). Datadog's (none of 4,000 fixed-seed clean draws, nor of the
+//! nightly's corpus, has one). KQL's, SPL's and EQL's write some that do not parse without a
 //! flaw, and ES|QL's a few (3 in 18,084), so a check there would fail on the
 //! generator.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
-use crate::generate::query::kuery;
+use crate::generate::query::{datadog, kuery};
 use crate::known;
 use crate::oracles;
 
 /// Holds the query a generating target drew from `bytes` (`query`) to what its
 /// generator promises.
 pub fn exercise(language: LanguageId, bytes: &[u8], query: &str) {
-    let slipped = match language {
-        LanguageId::Kuery => {
-            let (again, slipped) = kuery::drawn(&mut Unstructured::new(bytes));
-            if again != query {
-                known::fail(
-                    "clean_draw",
-                    &format!(
-                        "clean_draw: the bytes draw `{}` the second time and `{}` the first",
-                        again.escape_debug(),
-                        query.escape_debug()
-                    ),
-                );
-                return;
-            }
-            slipped
-        }
+    let u = &mut Unstructured::new(bytes);
+    let (again, slipped) = match language {
+        LanguageId::Kuery => kuery::drawn(u),
+        LanguageId::Datadog => datadog::drawn(u),
         _ => return,
     };
+    if again != query {
+        known::fail(
+            "clean_draw",
+            &format!(
+                "clean_draw: the bytes draw `{}` the second time and `{}` the first",
+                again.escape_debug(),
+                query.escape_debug()
+            ),
+        );
+        return;
+    }
     if !slipped {
         oracles::reparses(language, query);
     }
@@ -97,5 +97,19 @@ mod tests {
         assert_eq!(failure(LanguageId::Kuery, &slipped, &query), None);
         // A language with no promise held passes anything.
         assert_eq!(failure(LanguageId::Kql, &clean, "T | where ("), None);
+    }
+
+    /// Datadog's draws are held the same way: a clean one passes, and the
+    /// query must be what the bytes draw.
+    #[test]
+    fn a_clean_datadog_draw_must_parse() {
+        let clean = (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| !datadog::drawn(&mut Unstructured::new(bytes)).1)
+            .expect("bytes");
+        let (query, _) = datadog::drawn(&mut Unstructured::new(&clean));
+        assert_eq!(failure(LanguageId::Datadog, &clean, &query), None);
+        let message = failure(LanguageId::Datadog, &clean, "@a:(b").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
     }
 }
