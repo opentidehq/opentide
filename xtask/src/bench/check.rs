@@ -51,10 +51,9 @@ pub const BUDGETS_SCHEMA_VERSION: u32 = 1;
 /// (#3733): one runner that happened to be fast never sets the reference
 /// alone, and a red run never becomes one, so an outlier kept every night of
 /// its CPU model red. With fewer, the last one alone is the reference. Odd,
-/// so that the median is one of the results. `scripts/ci/bench_reference.py`
-/// gathers as many.
+/// so that the median is one of the results (`median` takes the middle of
+/// three). `scripts/ci/bench_reference.py` gathers as many.
 pub const REFERENCE_RESULTS: usize = 3;
-const _: () = assert!(REFERENCE_RESULTS % 2 == 1);
 
 /// `tests/bench/budgets.toml`.
 #[derive(Clone, Debug, Deserialize)]
@@ -1034,18 +1033,17 @@ fn why_not_compared(policy: &Policy, report: &Report, previous: &Report) -> Opti
     }
 }
 
-/// The index of the median among [`REFERENCE_RESULTS`] sorted values.
-const MIDDLE: usize = REFERENCE_RESULTS / 2;
-
-/// The median time and the median peak RSS of `results`, each on its own.
+/// The median time and the median peak RSS of `results`, each on its own:
+/// the middle one of three.
 fn median(results: [Measured; REFERENCE_RESULTS]) -> Measured {
-    let mut times = results.map(|result| result.median);
-    let mut rss = results.map(|result| result.rss);
-    times.sort_by(f64::total_cmp);
-    rss.sort_by(f64::total_cmp);
+    let middle = |mut values: [f64; REFERENCE_RESULTS]| {
+        values.sort_by(f64::total_cmp);
+        let [_, middle, _] = values;
+        middle
+    };
     Measured {
-        median: times[MIDDLE],
-        rss: rss[MIDDLE],
+        median: middle(results.map(|result| result.median)),
+        rss: middle(results.map(|result| result.rss)),
     }
 }
 
