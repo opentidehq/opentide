@@ -645,6 +645,30 @@ async fn a_window_that_fills_the_result_window_is_split_and_each_half_read() {
 }
 
 #[tokio::test]
+async fn a_window_under_two_milliseconds_is_cut_a_millisecond_past_its_start() {
+    let stand = Stand::new().await;
+    stand.serve_rows("rows_two").await;
+    // 1.5 ms: its middle, to the millisecond, is its start. The cut is a
+    // millisecond later, so each half is narrower and the split ends.
+    let narrow = window("2026-12-01T10:01:00Z", "2026-12-01T10:01:00.0015Z");
+    let rows = tokio::time::timeout(
+        Duration::from_secs(10),
+        backtester(caps_of(2, 2)).rows(stand.cx(), &rows_request("x", &["source"], narrow)),
+    )
+    .await
+    .expect("the split ends")
+    .unwrap();
+    assert_eq!(
+        rows.observations,
+        [Observation::new(at("2026-12-01T10:01:00Z")).with_group(["host-a"])]
+    );
+    assert!(rows.truncated);
+    // The whole window, then its first millisecond; the half past it holds
+    // no millisecond of its own and is not asked.
+    assert_eq!(stand.received().await.len(), 2);
+}
+
+#[tokio::test]
 async fn a_window_of_a_millisecond_that_overflows_keeps_what_it_has_and_is_truncated() {
     let stand = Stand::new().await;
     stand.serve_rows("rows_two").await;
