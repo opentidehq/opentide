@@ -138,6 +138,9 @@ fn repo(rules: &[(&str, String)]) -> tempfile::TempDir {
 /// The query texts and window each request asked of the store.
 type StoreAsked = (String, TimeWindow);
 
+/// How a scripted store fails.
+type Failure = fn() -> ConnectorError;
+
 /// A Sentinel whose tenants answer from a table and whose alert store answers
 /// from another.
 #[derive(Clone)]
@@ -148,6 +151,8 @@ struct Scripted {
     searches: Arc<std::sync::atomic::AtomicUsize>,
     /// The store's answer by rule id; a rule not listed raises 0.
     real: Arc<Mutex<HashMap<String, Result<u64, ()>>>>,
+    /// The store's typed failure by rule id, which wins over `real`.
+    failures: Arc<Mutex<HashMap<String, Failure>>>,
     /// What the store was asked.
     asked: Arc<Mutex<Vec<StoreAsked>>>,
     /// Whether the platform has an alert store.
@@ -162,6 +167,7 @@ impl Scripted {
             per_day: Arc::new(Mutex::new(per_day.iter().copied().collect())),
             searches: Arc::default(),
             real: Arc::default(),
+            failures: Arc::default(),
             asked: Arc::default(),
             has_store,
             platform: "sentinel",
@@ -190,6 +196,11 @@ impl Scripted {
             .iter()
             .map(|(id, _)| id.clone())
             .collect()
+    }
+
+    /// The store fails for rule `n` with the error `make` builds.
+    fn real_fails(&self, n: u32, make: Failure) {
+        self.failures.lock().unwrap().insert(uuid(n), make);
     }
 
     fn real(&self, n: u32, count: Result<u64, ()>) {
@@ -260,6 +271,9 @@ impl AlertStore for Scripted {
                 .lock()
                 .unwrap()
                 .push((rule_id.to_owned(), *window));
+            if let Some(make) = self.failures.lock().unwrap().get(rule_id) {
+                return Err(make());
+            }
             match self.real.lock().unwrap().get(rule_id) {
                 Some(Ok(count)) => Ok(*count),
                 Some(Err(())) => Err(ConnectorError::Refused {
@@ -733,6 +747,49 @@ fn a_platform_with_no_alert_store_is_unsupported() {
     // Nothing to compare with, so nothing was sent: the tenant's query
     // capacity is not spent on a rule that cannot be calibrated.
     assert_eq!(scripted.searches(), 0);
+}
+
+/// A credential that may not read the store (`403`), or a tenant with no store
+/// (no alerts index), is `unsupported` with the cause `no_alert_store`; a
+/// credential the tenant does not accept (`401`) is `unreachable`. None prints
+/// the vendor's words, and the other rules are still compared.
+#[test]
+fn a_store_the_credential_may_not_read_is_no_alert_store_and_a_refused_key_is_unreachable() {
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &block("PRODUCTION", 4689))),
+        ("c", rule(3, &block("PRODUCTION", 4690))),
+        ("d", rule(4, &block("PRODUCTION", 4691))),
+    ]);
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2), (4690, 2), (4691, 2)], true);
+    scripted.real_fails(1, || {
+        ConnectorError::forbidden("sentinel", "prod", "vendor words that no report may print")
+    });
+    scripted.real_fails(2, || {
+        ConnectorError::unsupported("sentinel", "prod", "vendor words that no report may print")
+    });
+    scripted.real_fails(3, || {
+        ConnectorError::authentication("sentinel", "prod", "vendor words that no report may print")
+    });
+    scripted.real(4, Ok(28));
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        statuses(&report),
+        vec![
+            row(1, "prod", "unsupported"),
+            row(2, "prod", "unsupported"),
+            row(3, "prod", "unreachable"),
+            row(4, "prod", "calibrated"),
+        ]
+    );
+    let rules = list(&report, "rules");
+    assert_eq!(text(&rules[0], "cause"), "no_alert_store");
+    assert_eq!(text(&rules[1], "cause"), "no_alert_store");
+    assert_eq!(text(&rules[2], "cause"), "alert_store_unreachable");
+    let printed =
+        opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
+    assert!(!printed.contains("vendor words"), "{printed}");
 }
 
 /// A store that cannot be read is `unreachable` with a fixed cause and none of

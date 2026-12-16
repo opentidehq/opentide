@@ -2259,6 +2259,10 @@ impl Platform for Elastic {
     fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         Some(self)
     }
+
+    fn alert_store(&self) -> Option<&dyn crate::backtest::AlertStore> {
+        Some(self)
+    }
 }
 
 /// Whether a `404` to a rule lookup is Kibana's answer for a rule that does
