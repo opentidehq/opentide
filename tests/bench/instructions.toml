@@ -1,14 +1,15 @@
 # What each language's passes cost (`cargo xtask throughput`, ADR 0014):
 # parse alone and full analysis, over the short corpus and the external
 # public rules. `<pass>` is the bench binary's own instructions in the
-# counted pass (glibc and the loader left out), held within 3%;
-# `<pass>_allocations` its entries into the allocator in the counted
-# pass, held within a few calls. Two tables are not languages:
-# `[datasets]`, each embedded dataset's first use, and `[modifiers]`, a
-# deploy plan's modifiers (#3401). Written by
-# `cargo xtask throughput --record`, the highest of several runs. Record
-# again when a change lowers counts on purpose, or raises them on purpose
-# with the reason in its PR.
+# counted pass (glibc and the loader left out), held within 1% (3% on
+# another environment than the one below); `<pass>_allocations` its
+# entries into the allocator in the counted pass, held within a few
+# calls. Two tables are not languages: `[datasets]`, each embedded
+# dataset's first use, and `[modifiers]`, a deploy plan's modifiers
+# (#3401). Written by `cargo xtask throughput --record`, or by
+# `--record-from` a check's counts, the highest of several runs, never
+# by hand. Record again when a change lowers counts, or raises them on
+# purpose with the reason in its PR.
 # Recorded on: valgrind-3.22.0, glibc 2.39, x86_64
 
 [cql]
@@ -32,47 +33,47 @@ parse_external = 42796543
 parse_external_allocations = 94831
 
 [datasets]
-complete-attack-technique = 32374377
+complete-attack-technique = 32363404
 complete-attack-technique_allocations = 44532
-cql = 6697970
+cql = 6697992
 cql_allocations = 10598
-datadog = 606510
-datadog-sources = 5119814
+datadog = 606395
+datadog-sources = 5119554
 datadog-sources_allocations = 8599
 datadog_allocations = 1355
-eql = 1857397
+eql = 1857419
 eql_allocations = 929
-esql = 4582354
+esql = 4582414
 esql_allocations = 9022
-exabeam = 12745952
+exabeam = 12744578
 exabeam_allocations = 12582
-falco = 13943808
+falco = 13943946
 falco_allocations = 19168
-hover-attack-technique = 26028931
+hover-attack-technique = 26017866
 hover-attack-technique_allocations = 30769
-kql-defender = 19155900
+kql-defender = 19155327
 kql-defender_allocations = 20697
-kql-sentinel = 30343465
+kql-sentinel = 30345801
 kql-sentinel_allocations = 55561
-lucene-carbon-black = 1860480
+lucene-carbon-black = 1860475
 lucene-carbon-black_allocations = 711
-spl = 5657312
+spl = 5657575
 spl_allocations = 7575
-tide-field-catalog = 229214924
+tide-field-catalog = 229330721
 tide-field-catalog_allocations = 513951
 tide-vocab-attack = 83475403
 tide-vocab-attack_allocations = 11617
-tide-yaml = 10257191
+tide-yaml = 10246122
 tide-yaml_allocations = 22140
-vocab-actors = 32989128
+vocab-actors = 32989181
 vocab-actors_allocations = 26275
-vocab-all = 84323174
+vocab-all = 84323663
 vocab-all_allocations = 72604
-vocab-attack = 20909643
+vocab-attack = 20909433
 vocab-attack_allocations = 20073
-yara = 4778371
+yara = 4778370
 yara_allocations = 6655
-yaral = 6710062
+yaral = 6710039
 yaral_allocations = 5726
 
 [eql]
