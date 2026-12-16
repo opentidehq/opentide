@@ -80,6 +80,13 @@ exclude_globs = [
 # no `config` once any finding is an error, so the folded value is never seen. Node checks emit
 # only errors (the one warning, an expired exception, comes from `date_issues`, outside the
 # function). The filter stays as defence in depth for a future warning from `node_issues`.
+#
+# `stringify` (opentide-node, bindings/node/src/backtest.rs) is `JSON.stringify` called through
+# the napi `Env`, which exists only inside a Node process: the crate links napi with
+# `dyn-symbols`, so a `cargo test` binary has no Node to call and no test of the package can reach
+# it. Its body replaced by `Ok(String::new())` or `Ok("xyzzy")` fails `node --test`'s
+# `test/backtest.test.mjs` ("a rule is YAML text or an object", "a rule given as an object, ...
+# give the same result"), which CI's `node` job runs (#3879).
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
@@ -89,4 +96,5 @@ exclude_re = [
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::CONTROL_COMMAND in shape_of$",
     "opentide-schema/src/configuration/backtest\\.rs:\\d+:\\d+: replace == with != in read_layer$",
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::SUBQUERY \\| K::TOSCALAR_EXPR \\| K::MATERIALIZE_EXPRESSION in shape_of$",
+    "^bindings/node/src/backtest\\.rs:\\d+:\\d+: replace stringify -> ",
 ]
