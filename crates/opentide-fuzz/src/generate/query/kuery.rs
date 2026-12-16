@@ -21,10 +21,17 @@ const SPELLING: Spelling = Spelling {
 
 /// A query drawn from `u`.
 pub fn query(u: &mut Unstructured<'_>) -> String {
+    drawn(u).0
+}
+
+/// A query drawn from `u`, and whether it was drawn a slip: one drawn none is a
+/// query Kibana's grammar accepts, and the `kuery` target holds it to that.
+pub fn drawn(u: &mut Unstructured<'_>) -> (String, bool) {
     let mut cx = Cx::new(Draw::new(u), 3);
+    let slipped = cx.slips.pending();
     // What Kibana's KQL escapes: its operators' characters.
     cx.escapes = &["\\:", "\\(", "\\*", "\\\\"];
-    cx.expression(&SPELLING, &mut term)
+    (cx.expression(&SPELLING, &mut term), slipped)
 }
 
 /// One of ECS's fields, as a name and a kind.
@@ -143,6 +150,27 @@ mod tests {
         assert!(
             number.starts_with("f > ") && !number.contains('"'),
             "{number}"
+        );
+    }
+
+    /// A draw says whether it was drawn a slip: about one in twelve is, every draw that
+    /// does not parse is one, and the clean ones parse (`targets::lang::clean`).
+    #[test]
+    fn a_draw_says_whether_it_has_a_slip() {
+        let (mut slipped, mut broken) = (0usize, 0usize);
+        let draws = buffers(1_000, 0x3604_0000_0001);
+        for bytes in &draws {
+            let (text, slip) = super::drawn(&mut Unstructured::new(bytes));
+            assert_eq!(text, super::query(&mut Unstructured::new(bytes)));
+            let parses = opentide_kuery::parse_tree(&text) == 0;
+            assert!(slip || parses, "a clean draw that does not parse: {text}");
+            slipped += usize::from(slip);
+            broken += usize::from(!parses);
+        }
+        assert!((40..=130).contains(&slipped), "{slipped} of 1,000 slipped");
+        assert!(
+            broken * 2 > slipped,
+            "{broken} of {slipped} slips break the parse"
         );
     }
 
