@@ -14,7 +14,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::google_secops::deploy::{
-    Action, IdChange, RuleDeploy, RuleOutcome, deploy_rule,
+    Action, IdChange, RuleDeploy, RuleOutcome, deletion_found_gone, deploy_rule,
 };
 use opentide_connectors::google_secops::{GoogleSecops, Instance};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
@@ -750,7 +750,7 @@ fn a_deletion_archives_when_google_refuses_the_delete() {
                 (outcome.state.clone(), codes(&outcome).0),
                 (state, failures)
             );
-            assert!(!outcome.gone, "{status}");
+            assert!(!deletion_found_gone(&outcome), "{status}");
             assert!(outcome.warnings.is_empty(), "{status}");
             api.verify().await;
         }
@@ -764,7 +764,7 @@ fn a_deletion_archives_when_google_refuses_the_delete() {
         let outcome = deploy(&api, &archiving).await;
         assert_eq!(outcome.state, IdChange::Keep);
         assert!(outcome.failures.is_empty());
-        assert!(!outcome.gone);
+        assert!(!deletion_found_gone(&outcome));
         api.verify().await;
     });
 }
@@ -794,7 +794,7 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
             serve(&api, on(verb, &suffix), not_found(), 1).await;
             serve(&api, on("PATCH", &deployment()), ok(), 0).await;
             let outcome = deploy(&api, &deleting).await;
-            assert!(outcome.gone, "{verb}");
+            assert!(deletion_found_gone(&outcome), "{verb}");
             assert_eq!(outcome.state, IdChange::Forget, "{verb}");
             assert_eq!(
                 codes(&outcome),
@@ -808,7 +808,7 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
                 serve(&api, on(verb, &suffix), reply, 1).await;
                 serve(&api, on("PATCH", &deployment()), ok(), 0).await;
                 let outcome = deploy(&api, &deleting).await;
-                assert!(!outcome.gone, "{verb}");
+                assert!(!deletion_found_gone(&outcome), "{verb}");
                 assert_eq!(outcome.state, IdChange::Keep, "{verb}");
                 assert_eq!(
                     codes(&outcome),
@@ -831,7 +831,7 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
         )
         .await;
         let outcome = deploy(&api, &rule(Action::Delete(ID.to_owned()))).await;
-        assert!(outcome.gone);
+        assert!(deletion_found_gone(&outcome));
         assert_eq!(outcome.state, IdChange::Forget);
         api.verify().await;
     });
@@ -871,6 +871,18 @@ fn the_deployer_trait_reports_a_deletion_of_a_rule_gone_as_gone() {
             assert_eq!(done.remote_id, None);
             api.verify().await;
         }
+        // A DISABLEMENT forgets a lost rule the same way, and deletes nothing
+        // either: it is not a deletion, so it is not gone.
+        let api = server().await;
+        serve(&api, on("GET", &rule_path()), not_found(), 1).await;
+        let disable = DeployRequest::new(ID.to_owned(), Operation::Disable, b"null".to_vec());
+        let done = with_tenant(&api, "", &HttpSettings::default(), async |cx, connector| {
+            connector.deploy(cx, &disable).await.unwrap()
+        })
+        .await;
+        assert!(!done.gone(), "{done:?}");
+        assert_eq!(done.warnings[0].code, "google_secops_rule_missing");
+        api.verify().await;
     });
 }
 
