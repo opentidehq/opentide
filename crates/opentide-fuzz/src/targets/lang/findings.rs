@@ -17,7 +17,6 @@ mod eql;
 mod esql;
 mod exabeam;
 mod kql;
-mod kql;
 mod lucene;
 mod yaral;
 
