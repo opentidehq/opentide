@@ -1299,13 +1299,21 @@ impl Deployer for CarbonBlack {
                 ReportChange::Deleted => Some("report_auto_deleted"),
                 _ => None,
             };
+            // A delete whose report the watchlist does not hold wrote
+            // nothing: the rule is gone already, which the sender skips
+            // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849).
+            let event = match change {
+                ReportChange::Unchanged => Some(RULE_UNCHANGED),
+                ReportChange::Absent if request.operation == Operation::Delete => {
+                    Some(crate::connector::RULE_GONE)
+                }
+                _ => None,
+            };
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: (change == ReportChange::Unchanged)
-                    .then(|| {
-                        DeployEvent::new(RULE_UNCHANGED).with_field("report", plan.report.clone())
-                    })
+                events: event
+                    .map(|name| DeployEvent::new(name).with_field("report", plan.report.clone()))
                     .into_iter()
                     .collect(),
                 remote_id: matches!(

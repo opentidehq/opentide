@@ -770,7 +770,76 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
         assert_eq!(warnings(&outcome), ["datadog_rule_missing"]);
         assert_eq!(outcome.state, IdChange::Forget);
         assert_eq!(outcome.failure, None);
+        // A deletion deleted nothing: gone already (#3849); a disable is not.
+        assert_eq!(
+            outcome.done,
+            (!disable).then(|| (opentide_connectors::connector::RULE_GONE, ID.to_owned()))
+        );
     }
+}
+
+/// A rule gone between the read and the `DELETE` (`404`): nothing was
+/// deleted, so the deletion is gone already, not a delete (#3849).
+#[tokio::test]
+async fn a_deletion_answered_404_deleted_nothing() {
+    let stand = Stand::start().await;
+    stand.stored(stored(5)).await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome.done,
+        Some((opentide_connectors::connector::RULE_GONE, ID.to_owned()))
+    );
+    assert_eq!(warnings(&outcome), ["datadog_rule_missing"]);
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert_eq!(outcome.calls, ["GET", "DELETE"]);
+}
+
+/// Through the platform: a deletion of a rule Datadog no longer has sends
+/// no `DELETE` and is gone, one it holds is a delete.
+#[tokio::test]
+async fn the_platform_reports_a_deletion_of_a_rule_gone_as_gone() {
+    let platform = Datadog::new();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    stand.no_writes().await;
+    let done = deployer
+        .deploy(
+            stand.cx(),
+            &DeployRequest::new(ID, Operation::Delete, b"null".to_vec()),
+        )
+        .await
+        .unwrap();
+    assert!(done.gone());
+    let stand = Stand::start().await;
+    stand.stored(stored(5)).await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let done = deployer
+        .deploy(
+            stand.cx(),
+            &DeployRequest::new(ID, Operation::Delete, b"null".to_vec()),
+        )
+        .await
+        .unwrap();
+    assert!(!done.gone());
+    assert_eq!(done.events[0].name, "datadog_rule_deleted");
 }
 
 #[tokio::test]

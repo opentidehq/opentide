@@ -624,6 +624,9 @@ pub struct RuleOutcome {
     pub warnings: Vec<Warning>,
     /// The rule's failure.
     pub failure: Option<Failure>,
+    /// A delete GravityZone answered with [`NOT_FOUND`]: the rule was gone
+    /// already, and nothing was deleted (#3849).
+    pub gone: bool,
 }
 
 impl RuleOutcome {
@@ -686,6 +689,7 @@ pub async fn deploy_rule_with(
         state: IdChange::Keep,
         warnings: Vec::new(),
         failure: None,
+        gone: false,
     };
     let tenant = cx.tenant.label.tenant.clone();
     run(&client, rule, &mut outcome)
@@ -703,7 +707,8 @@ async fn run(
         Action::Delete(rule_id) => {
             match client.call(DELETE, &delete_params(rule_id)).await {
                 Ok(_) => {}
-                Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => {}
+                // GravityZone's "the rule does not exist": nothing to delete.
+                Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => outcome.gone = true,
                 Err(CallError::Api(error)) => {
                     outcome.fail(REQUEST_FAILED, error.to_string(), None);
                     return Ok(());
@@ -1022,6 +1027,11 @@ impl Deployer for Bitdefender {
             done.events = match &outcome.state {
                 IdChange::Record(id) => {
                     vec![DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str())]
+                }
+                // A delete of a rule GravityZone does not have deleted
+                // nothing: the sender skips it ([`RULE_GONE`]).
+                IdChange::Forget if outcome.gone => {
+                    vec![DeployEvent::new(crate::connector::RULE_GONE)]
                 }
                 IdChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
                 IdChange::Keep => Vec::new(),

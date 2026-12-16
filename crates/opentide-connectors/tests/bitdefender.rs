@@ -423,9 +423,12 @@ fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
         json!({"ruleId": FIRST_ID, "type": 1})
     );
     assert_eq!(outcome.state, IdChange::Forget);
+    assert!(!outcome.gone);
+    // Deleted already: GravityZone's `-32002`, "the rule does not exist".
     let gone = run.deploy(&delete).unwrap();
     assert_eq!(gone.state, IdChange::Forget);
     assert_eq!(gone.failure, None);
+    assert!(gone.gone);
 }
 
 #[test]
@@ -1163,6 +1166,17 @@ fn the_platform_deploys_from_create_params() {
     assert_eq!(
         deleted.events,
         [DeployEvent::new(bitdefender::RULE_DELETED)]
+    );
+    assert!(!deleted.gone());
+    // Deleted already: GravityZone's "the rule does not exist" (`-32002`)
+    // is gone, not a delete (#3849).
+    let gone = block_on(deployer.deploy(cx, &DeployRequest::delete(FIRST_ID)))
+        .unwrap()
+        .unwrap();
+    assert!(gone.gone());
+    assert_eq!(
+        gone.events,
+        [DeployEvent::new(opentide_connectors::connector::RULE_GONE)]
     );
 }
 

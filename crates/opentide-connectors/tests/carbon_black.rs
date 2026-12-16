@@ -385,6 +385,56 @@ fn carbon_black_the_deployer_sends_the_documented_requests() {
     assert_eq!(refused.failure.code, "tenant_refused");
 }
 
+/// A retirement whose report the watchlist does not hold reads the watchlist
+/// and its reports and writes nothing: a delete is gone already
+/// (`RULE_GONE`, #3849), counted as no delete; a disable is no event.
+#[test]
+fn carbon_black_a_delete_whose_report_the_watchlist_lacks_is_gone() {
+    use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+    let inputs = fixture("carbon_black");
+    // The first step's report, which the tenant does not hold yet.
+    let step = plan(&items(inputs.get("deploy").unwrap())[0], 0);
+    let body = serde_json::json!({
+        "uuid": step.uuid,
+        "name": step.name,
+        "description": step.description,
+        "query": step.query,
+        "tags": step.tags,
+        "severity": step.severity,
+        "watchlist": step.watchlist,
+        "report": step.report,
+    });
+    for (operation, events) in [
+        (Operation::Delete, &["rule_gone"][..]),
+        (Operation::Disable, &[][..]),
+    ] {
+        let mut recorded = support::cassette("carbon_black/deploy");
+        // The lookup: the watchlists, then the one report they list.
+        recorded.interactions.truncate(2);
+        let tenant = start(recorded);
+        let request = DeployRequest::new(
+            step.uuid.clone(),
+            operation,
+            serde_json::to_vec(&body).unwrap(),
+        );
+        let done = block_on(async { CarbonBlack::default().deploy(tenant.cx(), &request).await })
+            .unwrap()
+            .unwrap();
+        assert_eq!(tenant.verify(), Vec::new(), "{operation:?}");
+        assert_eq!(
+            done.events
+                .iter()
+                .map(|event| event.name.as_str())
+                .collect::<Vec<_>>(),
+            events,
+            "{operation:?}"
+        );
+        assert_eq!(done.gone(), operation == Operation::Delete);
+        assert!(done.warnings.is_empty());
+        assert_eq!(done.remote_id, None);
+    }
+}
+
 /// The rule's own report as the tenant holds it, answered by lookup
 /// (interaction 6), edited by *edit*; the deploy that follows.
 fn second_step_over(edit: impl FnOnce(&mut serde_json::Value)) -> (Replayed, ReportChange) {

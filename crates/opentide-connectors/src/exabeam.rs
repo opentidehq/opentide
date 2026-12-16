@@ -1120,16 +1120,22 @@ async fn run(
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
+            // A `404`: Exabeam has no such rule, so nothing was deleted; the
+            // sender skips it ([`RULE_GONE`](crate::connector::RULE_GONE),
+            // #3849).
+            let mut done = "exabeam_rule_deleted";
             match session.delete_rule(rule_id).await {
                 Ok(()) => {}
-                Err(Failure::Api(error)) if error.not_found() => {}
+                Err(Failure::Api(error)) if error.not_found() => {
+                    done = crate::connector::RULE_GONE;
+                }
                 Err(Failure::Api(error)) => {
                     outcome.failure = Some(failed(&error));
                     return Ok(());
                 }
                 Err(other) => return Err(other),
             }
-            outcome.done = Some(("exabeam_rule_deleted", rule_id.clone()));
+            outcome.done = Some((done, rule_id.clone()));
             outcome.state = IdChange::Forget;
             return Ok(());
         }

@@ -1529,7 +1529,11 @@ async fn run(
         outcome.calls.push("DELETE");
         match session.delete_rule(rule_id).await {
             Ok(true) => outcome.done = Some(("datadog_rule_deleted", rule_id.clone())),
-            Ok(false) => outcome.warnings.push(missing(rule_id)),
+            // Gone between the read and the delete: nothing was deleted.
+            Ok(false) => {
+                outcome.warnings.push(missing(rule_id));
+                outcome.done = Some((crate::connector::RULE_GONE, rule_id.clone()));
+            }
             Err(failure) => {
                 outcome.failure = Some(rule_failure(failure)?);
                 return Ok(());
@@ -1628,7 +1632,9 @@ fn missing(rule_id: &str) -> Event {
 }
 
 /// The recorded rule is gone: forget it under a DELETION or a DISABLEMENT,
-/// else create it again, unless deployment state cannot keep the new id.
+/// else create it again, unless deployment state cannot keep the new id. A
+/// deletion deleted nothing: it is [`RULE_GONE`](crate::connector::RULE_GONE),
+/// which the sender skips (#3849).
 async fn gone(
     session: &Session<'_>,
     rule: &RuleDeploy,
@@ -1639,6 +1645,9 @@ async fn gone(
     if rule.disable || matches!(rule.action, Action::Delete(_)) {
         outcome.warnings.push(missing(rule_id));
         outcome.state = IdChange::Forget;
+        if matches!(rule.action, Action::Delete(_)) {
+            outcome.done = Some((crate::connector::RULE_GONE, rule_id.to_owned()));
+        }
         return Ok(());
     }
     outcome.warnings.push(Event::new(
