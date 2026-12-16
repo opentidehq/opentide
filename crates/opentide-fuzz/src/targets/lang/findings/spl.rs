@@ -9,7 +9,7 @@
 //!   stage, and a plain base search that starts with `NOT`, or with a leading
 //!   wildcard and nothing that narrows it, is told so.
 //! - `named`: no CIM field finding covers the name an `as` gives
-//!   (`stats count as Authentication.usr`): a new field is no near miss of the
+//!   (`stats count as Processes.proces_name`): a new field is no near miss of the
 //!   model's.
 //! - `hover`: an answer names something in bold.
 //! - `signature`: the signature help of a command, when it has one, carries the
@@ -20,6 +20,8 @@
 //!   `=>`, `=<`, `!~`), a value and no field (`==1`) is no syntax error: Splunk
 //!   accepts it (and it never matches: `spl_search_operator`).
 //! - `mvexpand`: `mvexpand x` and `mvexpand(x)` read alike.
+//! - `prefix`: `rename` takes the field tstats's `PREFIX(dst=)` makes: `rename
+//!   dst= as d` has the syntax errors of `rename dst as d`.
 //! - `unknown`: a command opentide does not know reads its arguments as search
 //!   words (`now()` is one): they highlight as after `search`.
 //! - `where`: the `where` of `tstats` and `inputlookup` starts a search: what
@@ -54,6 +56,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         ("spl_quote", quote_fault(text)),
         ("spl_search", search_fault(text, diagnostics)),
         ("spl_mvexpand", mvexpand_fault(text)),
+        ("spl_prefix", prefix_fault(text)),
         ("spl_unknown", unknown_fault(text, diagnostics)),
         ("spl_where", where_fault(text)),
         ("spl_declared", declared_fault(text, parses)),
@@ -342,6 +345,26 @@ fn mvexpand_fault(text: &str) -> Option<String> {
         .then(|| format!("`mvexpand({field})` says {again:?}, `mvexpand {field}` {plain:?}"))
 }
 
+/// `prefix`: the last stage `| rename <name>= as <name>` has the syntax errors of the same
+/// with no `=`.
+fn prefix_fault(text: &str) -> Option<String> {
+    let bare = prefix_bare(text)?;
+    errors_differ(&errors(text), &errors(&bare))
+}
+
+/// `text`, ending in `| rename <name>= as <name>`, with no `=`.
+fn prefix_bare(text: &str) -> Option<String> {
+    let (head, stage) = text.rsplit_once("| rename ")?;
+    let (field, new) = stage.split_once("= as ")?;
+    let plain = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (plain(field) && plain(new)).then(|| format!("{head}| rename {field} as {new}"))
+}
+
+/// The fault of a text whose syntax errors (`said`) are not its plain twin's (`again`).
+fn errors_differ(said: &[String], again: &[String]) -> Option<String> {
+    (said != again).then(|| format!("the errors are {said:?}, and without the `=` {again:?}"))
+}
+
 /// The captures of the tokens of `text` from byte `from` on, each with its start less
 /// `from`.
 fn captures_after(text: &str, from: usize) -> Vec<(usize, String)> {
@@ -586,7 +609,7 @@ mod tests {
     }
 
     /// The texts of the seeds this module adds to `seeds/spl`.
-    const SEEDS: [&str; 21] = [
+    const SEEDS: [&str; 22] = [
         "index=a | stats count | ",
         "index=a | join x [search b]",
         "NOT a=1",
@@ -605,9 +628,10 @@ mod tests {
         "| tstats count where foo()",
         "| tstats count where TERM(a)",
         "| inputlookup x where foo()",
-        "| tstats count from datamodel=Authentication by Authentication.user | stats count as Authentication.usr",
+        "| tstats count from datamodel=Endpoint.Processes by Processes.process_name | stats count as Processes.proces_name",
         "index=a NOT sourcetype=b sourcetype=c",
         "index=a NOT (sourcetype IN (b) sourcetype=c)",
+        "| tstats count where index=a by PREFIX(dst=) | rename dst= as dest",
     ];
 
     /// The seed files hold these texts, behind the default mode and setting.
@@ -712,13 +736,21 @@ mod tests {
         let text = SEEDS[18];
         let (diagnostics, _) = analysis(text);
         assert_eq!(named_fault(text, &diagnostics, true), None);
-        let name = text.rfind("Authentication.usr").expect("the name");
+        let name = text.rfind("Processes.proces_name").expect("the name");
         let wrong = finding(text, name, text.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
         assert!(named_fault(text, std::slice::from_ref(&wrong), true).is_some());
         assert_eq!(named_fault(text, &[wrong], false), None, "a broken text");
         let other = finding(text, name, text.len(), codes::SPL_WILDCARD);
         assert_eq!(named_fault(text, &[other], true), None, "another code");
         let by = text.replace(" as ", " by ");
+        // After `by` the name is read, and the near miss told.
+        let (said, _) = analysis(&by);
+        assert!(
+            said.iter()
+                .any(|d| d.code == codes::SPL_UNKNOWN_DATAMODEL_FIELD),
+            "{said:?}"
+        );
+        assert_eq!(named_fault(&by, &said, true), None);
         let field = finding(&by, name, by.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
         assert_eq!(named_fault(&by, &[field], true), None, "after `by`");
         let alias = text.replace(" as ", " alias ");
@@ -729,7 +761,7 @@ mod tests {
             None,
             "a word ending in as"
         );
-        let glued = text.replace(" as Authentication", " asAuthentication");
+        let glued = text.replace(" as Processes", " asProcesses");
         let at = name - 1;
         let field = finding(&glued, at, glued.len(), codes::SPL_UNKNOWN_DATAMODEL_FIELD);
         assert_eq!(
@@ -766,6 +798,21 @@ mod tests {
         assert!(search_fault("==1", std::slice::from_ref(&error)).is_some());
         assert_eq!(search_fault("a==1", &[error]), None);
         assert_eq!(mvexpand_fault(SEEDS[10]), None);
+        assert_eq!(prefix_fault(SEEDS[21]), None);
+        assert_eq!(errors(SEEDS[21]), Vec::<String>::new());
+        assert_eq!(
+            prefix_bare(SEEDS[21]).as_deref(),
+            Some("| tstats count where index=a by PREFIX(dst=) | rename dst as dest")
+        );
+        assert_eq!(
+            prefix_bare("| rename dst= as (d)"),
+            None,
+            "not a plain name"
+        );
+        assert_eq!(prefix_bare("| rename dst as d"), None, "no `=`");
+        let error = vec!["SPL syntax error".to_owned()];
+        assert!(errors_differ(&error, &[]).is_some());
+        assert_eq!(errors_differ(&error, &error), None);
     }
 
     #[test]
