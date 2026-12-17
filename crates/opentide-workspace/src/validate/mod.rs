@@ -182,6 +182,14 @@ impl Check {
                 "falco_append_condition",
                 "falco_definition_cycle",
                 "sysdig_falco_file_moved",
+                // The `[[macros]]` of `platforms/splunk.toml`, read by
+                // `splunk_macros::read`.
+                "splunk_macro_config",
+                "splunk_macro_tenant",
+                "splunk_macro_name",
+                "splunk_macro_args",
+                "splunk_macro_duplicate",
+                "splunk_macro_cycle",
                 // `drift.toml`, read by the host's [`DriftPolicyCheck`].
                 DRIFT_POLICY_INVALID,
             ],
@@ -247,6 +255,12 @@ pub const VALIDATION_CODES: &[&str] = &[
     "schema_validation",
     "scope_no_match",
     "sharing_directory",
+    "splunk_macro_args",
+    "splunk_macro_config",
+    "splunk_macro_cycle",
+    "splunk_macro_duplicate",
+    "splunk_macro_name",
+    "splunk_macro_tenant",
     "sysdig_falco_config",
     "sysdig_falco_duplicate",
     "sysdig_falco_file_moved",
@@ -2138,6 +2152,47 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// The search macros of the Splunk tenants (the `[[macros]]` of
+    /// `platforms/splunk.toml`, splunk-macros-1.0): what their one reader
+    /// finds wrong, against the Splunk tenants of the same file.
+    fn splunk_macro_findings(&self) -> Vec<Diagnostic> {
+        let (fs, root) = (self.fs, self.root);
+        let mut out = Vec::new();
+        let splunk_tenants =
+            crate::splunk_macros::configured_tenants(self.ws.configuration().resolved.tree.node());
+        let splunk_text = fs
+            .read(&root.join(crate::splunk_macros::FILE))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+        for issue in crate::splunk_macros::read(fs, root, &splunk_tenants).issues {
+            let file = crate::splunk_macros::FILE;
+            let finding = opentide_schema::configuration::Finding::new(
+                issue.code,
+                opentide_schema::configuration::Severity::Error,
+                Vec::new(),
+                issue.message,
+                Some(file),
+            )
+            .with(
+                "file",
+                file.strip_prefix(".opentide/configurations/")
+                    .unwrap_or(file),
+            );
+            let mut diagnostic = configuration_diagnostic(finding);
+            diagnostic.file_path = Some(root.join(file));
+            diagnostic.path = Some(file.to_owned());
+            let (line, column) = line_and_column(&splunk_text, issue.span.start);
+            let (end_line, end_column) = line_and_column(&splunk_text, issue.span.end);
+            diagnostic.line = Some(line);
+            diagnostic.column = Some(column);
+            diagnostic.end_line = Some(end_line);
+            diagnostic.end_column = Some(end_column);
+            out.push(diagnostic);
+        }
+        out
+    }
+
     /// The `configuration` check.
     fn configuration_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
         // The drift policy is checked in either scope (validation 1.30): a
@@ -2231,6 +2286,7 @@ impl<'a> Run<'a> {
             diagnostic.end_column = Some(end_column);
             issues.push(diagnostic);
         }
+        issues.extend(self.splunk_macro_findings());
         for diagnostic in self.sysdig_tenant_policies() {
             if diagnostic.is_error() {
                 issues.push(diagnostic);
@@ -3834,6 +3890,23 @@ mod tests {
         ("sysdig_falco_tenant", "configuration"),
         ("sysdig_falco_duplicate", "configuration"),
         ("sysdig_falco_file_moved", "configuration"),
+        // A Splunk rule's macro calls against the `[[macros]]` of
+        // `splunk.toml` (#3554): the queries check's; the entries' own
+        // findings are the configuration check's.
+        ("splunk_macro_config", "configuration"),
+        ("splunk_macro_tenant", "configuration"),
+        ("splunk_macro_name", "configuration"),
+        ("splunk_macro_args", "configuration"),
+        ("splunk_macro_duplicate", "configuration"),
+        ("splunk_macro_cycle", "configuration"),
+        ("splunk_macro_definition", "engine"),
+        ("splunk_macro_call", "engine"),
+        ("splunk_macro_unknown", "engine"),
+        ("splunk_macro_arity", "engine"),
+        ("splunk_macro_not_deployed", "engine"),
+        ("splunk_macro_not_visible", "engine"),
+        ("splunk_macro_depth", "engine"),
+        ("splunk_macro_expansion", "engine"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),

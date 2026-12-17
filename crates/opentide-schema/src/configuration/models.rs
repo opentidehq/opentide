@@ -1320,10 +1320,67 @@ tenant!(
     /// `[[tenants]]` for Splunk.
     SplunkTenant, "SplunkTenant", SplunkSetup, SplunkBacktest
 );
-platform!(
-    /// Merged `platforms/splunk.toml`.
-    SplunkConfiguration, "SplunkConfiguration", SplunkTenant
-);
+/// A `[[macros]]` entry of `platforms/splunk.toml` (splunk-macros-1.0,
+/// `splunk.macros::1.0`, #3554): an organisation's Splunk search macro,
+/// defined on the Splunk tenants it names. `opentide_workspace::splunk_macros`
+/// reads and checks it, under the `splunk_macro_*` codes; this model is its
+/// shape for the editor's schema.
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[from_node(model = "SplunkMacro")]
+pub struct SplunkMacro {
+    /// The macro's name, without its argument count (`^[A-Za-z0-9_-]+$`).
+    pub name: String,
+    /// The argument names, in call order: their number is the arity.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// What a call expands to; `$arg$` stands for an argument.
+    pub definition: String,
+    /// The definition is an eval expression.
+    #[serde(default)]
+    pub iseval: bool,
+    /// An eval expression over the arguments that refuses a call.
+    #[serde(default)]
+    pub validation: String,
+    /// The message of a `validation` that fails.
+    #[serde(default)]
+    pub errormsg: String,
+    /// Why it exists; sent, and shown in Splunk Web.
+    #[serde(default)]
+    pub description: String,
+    /// The app it is written to; the tenant's `setup.app` when absent.
+    #[serde(default)]
+    pub app: Option<String>,
+    /// `app` (visible in its app) or `global` (in every app).
+    #[serde(default)]
+    pub sharing: Option<String>,
+    /// The names of the `[[tenants]]` it is defined on.
+    pub tenants: NonEmptyList<String>,
+    /// `false` reads the entry as absent.
+    #[serde(default = "falco_entry_enabled")]
+    pub enabled: bool,
+}
+
+/// Merged `platforms/splunk.toml`: `[platform]`, `[[modifiers]]`, its
+/// `[[tenants]]`, and the organisation's search `[[macros]]` for those
+/// tenants (splunk-macros-1.0, #3554).
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[from_node(model = "SplunkConfiguration")]
+pub struct SplunkConfiguration {
+    /// Platform identity.
+    #[serde(default)]
+    pub platform: PlatformIdentity,
+    /// Deploy-time rule modifiers.
+    #[serde(default)]
+    pub modifiers: Vec<Modifier>,
+    /// The platform's `[[tenants]]`: one per tenant a rule can be deployed to.
+    #[serde(default)]
+    pub tenants: Vec<SplunkTenant>,
+    /// The organisation's search macros, each on the tenants it names.
+    #[serde(default)]
+    pub macros: Vec<SplunkMacro>,
+}
 
 /// `[tenants.setup]` for Carbon Black Cloud.
 #[derive(Clone, PartialEq, Serialize, FromNode, JsonSchema)]
