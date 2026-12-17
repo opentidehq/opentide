@@ -1,0 +1,144 @@
+# GitHub Actions job snippets for the nightly end-to-end tier: Graylog (real instance, two
+# versions) and Falco (Sysdig's engine, two versions). NOT a live workflow: paste the jobs
+# under `jobs:` of the nightly's e2e workflow once the shared harness (scripts/platform_e2e/)
+# is merged. One job per platform x version, ubuntu-latest, one at a time per platform
+# (the runner has 4 cores and 16 GB: Graylog + OpenSearch + MongoDB take about 3 GB).
+#
+# Pins: every action by commit SHA (copied from oracle.yml / nightly.yml); every image by
+# digest (containers/graylog/images.txt, containers/falco/pins.json, which the scripts
+# read: the digests below only repeat them for review). Docker Hub throttling is handled by
+# common.sh's pull_image (retries with backoff); set E2E_REGISTRY=mirror.gcr.io to swap the
+# registry while keeping the digests.
+#
+# The CLI: `cargo build --locked -p opentide-cli` builds `opentide-cli` (the binary prints
+# itself as `opentide`); the jobs symlink it as `opentide`, and the scripts read $OPENTIDE.
+#
+# Images (see images.txt / pins.json):
+#   mongo:7.0                          sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+#   opensearchproject/opensearch:2.19.1 sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4
+#   graylog/graylog:6.3.5              sha256:61eb0d2765748bbfc047373bd153786de9eac6837927bba722d897055440dd1b
+#   graylog/graylog:7.2.2              sha256:ab6bff1cb38d3aeee5273d71af76a453fcd2884035d417c0b2012551818f21dc
+#   falcosecurity/falco:0.45.2         sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+#   falcosecurity/falco:0.40.0         sha256:e9035db4a528e2bed54f72b4411c5756b18e3916c38e37c8104d32aa2e25eac6
+
+  e2e-graylog:
+    name: e2e graylog ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["6.3.5", "7.2.2"]
+    env:
+      CARGO_INCREMENTAL: "0"
+      E2E_EVIDENCE: ${{ github.workspace }}/e2e-evidence/graylog-${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: e2e
+
+      - name: Build the command line
+        run: |
+          cargo build --locked -p opentide-cli
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -sf "$GITHUB_WORKSPACE/target/debug/opentide-cli" "$RUNNER_TEMP/bin/opentide"
+          echo "OPENTIDE=$RUNNER_TEMP/bin/opentide" >> "$GITHUB_ENV"
+
+      - name: Start Graylog ${{ matrix.version }} (Graylog, OpenSearch, MongoDB)
+        run: |
+          # start.sh prints `export E2E_GRAYLOG_*=...` on stdout (the generated password,
+          # secret and API token among them); mask the secrets before they reach a log.
+          out="$(bash scripts/platform_e2e/containers/graylog/start.sh "${{ matrix.version }}")"
+          eval "$out"
+          echo "::add-mask::$E2E_GRAYLOG_TOKEN"
+          echo "::add-mask::$E2E_GRAYLOG_ADMIN_PASSWORD"
+          printf '%s\n' "$out" | sed 's/^export //' >> "$GITHUB_ENV"
+
+      - name: Drive the rule lifecycle against Graylog
+        run: bash scripts/platform_e2e/containers/graylog/smoke.sh
+
+      - name: Remove every opentide definition (even after a failure)
+        if: always()
+        run: |
+          python3 -I - <<'PY' || true
+          import os, sys
+          sys.path.insert(0, "scripts/platform_e2e")
+          from vendor import graylog
+          print("deleted", graylog.delete_all(dict(os.environ)))
+          PY
+
+      - name: Collect container logs
+        if: failure()
+        run: |
+          mkdir -p "$E2E_EVIDENCE"
+          for c in $(docker ps -a --format '{{.Names}}' | grep '^opentide-e2e-graylog'); do
+            docker logs --tail 500 "$c" > "$E2E_EVIDENCE/$c.log" 2>&1 || true
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-graylog-${{ matrix.version }}
+          path: e2e-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop Graylog
+        if: always()
+        run: bash scripts/platform_e2e/containers/graylog/stop.sh
+
+  e2e-falco:
+    # Loads every Sysdig rule opentide generates (tests/golden, crates/testdata, the Falco
+    # corpus) into the real Falco with `falco --validate`, with the default falcosecurity
+    # rules and the plugins the rules need (k8saudit, json, cloudtrail, okta, github,
+    # gcpaudit). 0.45.2 is the oracle's pin and the newest; 0.40.0 is the assumed floor
+    # (the sysdig spec names Sysdig agent versions, not a Falco version). Fails on any
+    # refusal that is neither explained by opentide's own diagnostics nor listed in
+    # containers/falco/known.json. No network at validation time (--network none).
+    name: e2e falco ${{ matrix.falco }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        falco: ["0.45.2", "0.40.0"]
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: e2e
+
+      - name: Build the command line
+        run: |
+          cargo build --locked -p opentide-cli
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -sf "$GITHUB_WORKSPACE/target/debug/opentide-cli" "$RUNNER_TEMP/bin/opentide"
+          echo "OPENTIDE=$RUNNER_TEMP/bin/opentide" >> "$GITHUB_ENV"
+
+      - name: Load the Sysdig rules into Falco ${{ matrix.falco }}
+        env:
+          E2E_FALCO_REPORT: ${{ github.workspace }}/e2e-evidence/falco-${{ matrix.falco }}.json
+        run: |
+          mkdir -p e2e-evidence
+          bash scripts/platform_e2e/containers/falco/run.sh "${{ matrix.falco }}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-falco-${{ matrix.falco }}
+          path: e2e-evidence/
+          if-no-files-found: warn
+          retention-days: 14
