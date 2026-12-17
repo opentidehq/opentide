@@ -74,6 +74,7 @@ pub(super) fn sender<'s, 'c>(
     runs: &'s [StatusStrategy],
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
     definitions: &'s super::super::deploy_definitions::Run,
+    macros: &'s super::super::deploy_macros::Run,
 ) -> Sender<'s, 'c> {
     Sender {
         cx,
@@ -95,6 +96,7 @@ pub(super) fn sender<'s, 'c>(
         environment: Environment::from_pairs(cx.env.iter()),
         cancel: CancellationToken::new(),
         definitions,
+        macros,
         runtime: opentide_connectors::runtime::shared(),
     }
 }
@@ -149,12 +151,21 @@ pub(super) fn send_all(
 }
 
 /// The units of a platform's checklist step: its rules, its retirements and,
-/// for Sysdig, the Falco definitions of the run.
-fn step_units(system: &str, rules: usize, retirements: usize, definitions: usize) -> usize {
+/// for Sysdig, the Falco definitions of the run; for Splunk, its search
+/// macros.
+fn step_units(
+    system: &str,
+    rules: usize,
+    retirements: usize,
+    definitions: usize,
+    macros: usize,
+) -> usize {
     rules
         + retirements
         + if system == crate::commands::deploy_definitions::PLATFORM {
             definitions
+        } else if system == crate::commands::deploy_macros::PLATFORM {
+            macros
         } else {
             0
         }
@@ -164,6 +175,12 @@ fn step_units(system: &str, rules: usize, retirements: usize, definitions: usize
 /// when the run has any.
 fn has_definitions_here(system: &str, any: bool) -> bool {
     system == crate::commands::deploy_definitions::PLATFORM && any
+}
+
+/// Whether *system*'s step has Splunk search macros to deploy: only
+/// Splunk's, and only when the run has any.
+fn has_macros_here(system: &str, any: bool) -> bool {
+    system == crate::commands::deploy_macros::PLATFORM && any
 }
 
 /// One platform's checklist step: its rules sent, then the rules whose file
@@ -185,6 +202,7 @@ fn platform_step(
         uuids.len(),
         retirements.len(),
         sender.definitions.items.len(),
+        sender.macros.items.len(),
     ));
     let step_started = Instant::now();
     let failed_before = sender.failed;
@@ -192,7 +210,9 @@ fn platform_step(
     let mut halted = None;
     // A platform with no rule may still have definitions to deploy (#3457).
     let definitions_here = has_definitions_here(system, !sender.definitions.is_empty());
-    let deployed_here = if uuids.is_empty() && !definitions_here {
+    // And a Splunk tenant its search macros (#3554).
+    let macros_here = has_macros_here(system, !sender.macros.is_empty());
+    let deployed_here = if uuids.is_empty() && !definitions_here && !macros_here {
         Ok(())
     } else {
         sender.platform(system, uuids, log)
@@ -208,6 +228,12 @@ fn platform_step(
     // included, so a definition no rule names any more can go (#3547).
     let deployed_here = match deployed_here {
         Ok(()) if definitions_here && !sender.interrupted() => sender.definitions_finish_all(log),
+        other => other,
+    };
+    // Then the Splunk macros that left `splunk.toml`, after the saved
+    // searches (splunk-macros-1.0, "Ordering").
+    let deployed_here = match deployed_here {
+        Ok(()) if macros_here && !sender.interrupted() => sender.splunk_macros_finish_all(log),
         other => other,
     };
     // A platform that stopped its own tenants on an interrupt returns:
@@ -286,14 +312,23 @@ fn deployed_to(sender: &Sender<'_, '_>, log: &DeployLog<'_>, system: &str) -> bo
 
 #[cfg(test)]
 mod step_tests {
-    use super::{has_definitions_here, step_units};
+    use super::{has_definitions_here, has_macros_here, step_units};
 
     #[test]
     fn a_step_counts_rules_retirements_and_only_sysdigs_definitions() {
-        assert_eq!(step_units("sysdig", 2, 3, 4), 9);
-        assert_eq!(step_units("elastic", 2, 3, 4), 5);
-        assert_eq!(step_units("sysdig", 1, 1, 1), 3);
-        assert_eq!(step_units("sysdig", 0, 0, 0), 0);
+        assert_eq!(step_units("sysdig", 2, 3, 4, 50), 9);
+        assert_eq!(step_units("elastic", 2, 3, 4, 50), 5);
+        assert_eq!(step_units("sysdig", 1, 1, 1, 0), 3);
+        assert_eq!(step_units("sysdig", 0, 0, 0, 0), 0);
+    }
+
+    #[test]
+    fn a_step_counts_only_splunks_macros() {
+        assert_eq!(step_units("splunk", 2, 3, 40, 5), 10);
+        assert_eq!(step_units("elastic", 2, 3, 40, 5), 5);
+        assert!(has_macros_here("splunk", true));
+        assert!(!has_macros_here("sysdig", true));
+        assert!(!has_macros_here("splunk", false));
     }
 
     #[test]

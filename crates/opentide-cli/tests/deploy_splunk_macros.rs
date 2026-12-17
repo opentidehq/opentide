@@ -1,0 +1,631 @@
+//! `opentide deploy` of the search macros of `platforms/splunk.toml`, and
+//! `opentide sync splunk` (splunk-macros-1.0, RFC 0033, #3554), through the
+//! command line against a stand-in Splunk tenant installed as the run's
+//! transport: the order of a tenant's macros (callees first), the state
+//! file each run leaves, a second run that writes nothing, a macro that
+//! fails, a macro that left the file (retirable, then retired with
+//! `--retire-definitions` once the tenant has a snapshot), the dry run's
+//! rows, and the snapshot a sync writes. The stand-in does what Splunk's
+//! documentation says `configs/conf-macros` does; each request and answer
+//! is the connector's own (`opentide-connectors`' `splunk_macros` tests).
+//! A test binary of its own: the transport is the process's while
+//! installed.
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+#[path = "common/isolate.rs"]
+mod isolate;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use opentide_connectors::connector::BoxFuture;
+use opentide_connectors::transport::{
+    self, HeaderMap, Request, Response, StatusCode, Transport, TransportFactory, TransportFailure,
+    TransportSpec,
+};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+const TOKEN: &str = "splunk-stand-in-token-0123";
+
+#[derive(Clone, Default)]
+struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The stand-in tenant: stanzas by (app, stanza), the requests seen, and
+/// the creates it refuses.
+#[derive(Clone, Debug, Default)]
+struct Stand(Arc<Mutex<Held>>);
+
+#[derive(Debug, Default)]
+struct Held {
+    stanzas: BTreeMap<(String, String), Value>,
+    seen: Vec<String>,
+    refuse_create: Vec<String>,
+    clock: u32,
+}
+
+fn not_found(stanza: &str) -> (u16, Value) {
+    (
+        404,
+        json!({"messages": [{"type": "ERROR", "text": format!("Could not find object id={stanza}")}]}),
+    )
+}
+
+impl Stand {
+    fn lines(&self) -> Vec<String> {
+        self.0.lock().unwrap().seen.clone()
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap().seen.clear();
+    }
+
+    fn stanza(&self, app: &str, stanza: &str) -> Option<Value> {
+        self.0
+            .lock()
+            .unwrap()
+            .stanzas
+            .get(&(app.to_owned(), stanza.to_owned()))
+            .cloned()
+    }
+
+    fn answer(&self, request: &Request) -> (u16, Value) {
+        let mut held = self.0.lock().unwrap();
+        let method = request.method().as_str().to_owned();
+        let path = request.url().path().to_owned();
+        held.seen.push(format!("{method} {path}"));
+        let form: BTreeMap<String, String> = request
+            .body()
+            .map(|body| url::form_urlencoded::parse(body).into_owned().collect())
+            .unwrap_or_default();
+        let parts: Vec<String> = path
+            .split('/')
+            .skip(1)
+            .map(|part| {
+                url::form_urlencoded::parse(format!("x={part}").as_bytes())
+                    .next()
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default()
+            })
+            .collect();
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        held.clock += 1;
+        let updated = format!("2026-12-17T10:00:{:02}+00:00", held.clock);
+        match (method.as_str(), parts.as_slice()) {
+            ("GET", ["servicesNS", "-", "-", "saved", "searches"]) => (200, json!({"entry": []})),
+            ("GET", ["servicesNS", "-", "-", "configs", "conf-macros"]) => {
+                let entries: Vec<Value> = held.stanzas.values().cloned().collect();
+                (200, json!({"entry": entries}))
+            }
+            (
+                "GET",
+                [
+                    "servicesNS",
+                    "nobody",
+                    app,
+                    "configs",
+                    "conf-macros",
+                    stanza,
+                ],
+            ) => match held.stanzas.get(&((*app).to_owned(), (*stanza).to_owned())) {
+                Some(entry) => (200, json!({"entry": [entry]})),
+                None => not_found(stanza),
+            },
+            ("POST", ["servicesNS", "nobody", app, "configs", "conf-macros"]) => {
+                let stanza = form.get("name").cloned().unwrap_or_default();
+                if held.refuse_create.contains(&stanza) {
+                    return (
+                        400,
+                        json!({"messages": [{"type": "ERROR", "text": "Bad definition"}]}),
+                    );
+                }
+                let entry = json!({
+                    "name": stanza,
+                    "updated": updated,
+                    "content": {
+                        "definition": form.get("definition").cloned().unwrap_or_default(),
+                        "args": form.get("args").cloned().unwrap_or_default(),
+                        "iseval": form.get("iseval").cloned().unwrap_or_default(),
+                        "validation": form.get("validation").cloned().unwrap_or_default(),
+                        "errormsg": form.get("errormsg").cloned().unwrap_or_default(),
+                        "description": form.get("description").cloned().unwrap_or_default(),
+                        "disabled": "0",
+                    },
+                    "acl": {"app": app, "owner": "nobody", "sharing": "app", "removable": "1",
+                            "perms": {"read": ["*"], "write": ["admin"]}},
+                });
+                held.stanzas
+                    .insert(((*app).to_owned(), stanza.clone()), entry.clone());
+                (201, json!({"entry": [entry]}))
+            }
+            (
+                "POST",
+                [
+                    "servicesNS",
+                    "nobody",
+                    app,
+                    "configs",
+                    "conf-macros",
+                    stanza,
+                    "acl",
+                ],
+            ) => {
+                match held
+                    .stanzas
+                    .get_mut(&((*app).to_owned(), (*stanza).to_owned()))
+                {
+                    Some(entry) => {
+                        entry["acl"]["owner"] = json!(form.get("owner"));
+                        entry["acl"]["sharing"] = json!(form.get("sharing"));
+                        entry["updated"] = json!(updated);
+                        (200, json!({"entry": [entry.clone()]}))
+                    }
+                    None => not_found(stanza),
+                }
+            }
+            (
+                "POST",
+                [
+                    "servicesNS",
+                    "nobody",
+                    app,
+                    "configs",
+                    "conf-macros",
+                    stanza,
+                ],
+            ) => {
+                match held
+                    .stanzas
+                    .get_mut(&((*app).to_owned(), (*stanza).to_owned()))
+                {
+                    Some(entry) => {
+                        for (key, value) in &form {
+                            entry["content"][key] = json!(value);
+                        }
+                        entry["updated"] = json!(updated);
+                        (200, json!({"entry": [entry.clone()]}))
+                    }
+                    None => not_found(stanza),
+                }
+            }
+            (
+                "DELETE",
+                [
+                    "servicesNS",
+                    "nobody",
+                    app,
+                    "configs",
+                    "conf-macros",
+                    stanza,
+                ],
+            ) => {
+                match held
+                    .stanzas
+                    .remove(&((*app).to_owned(), (*stanza).to_owned()))
+                {
+                    Some(_) => (200, json!({"entry": []})),
+                    None => not_found(stanza),
+                }
+            }
+            _ => (
+                404,
+                json!({"messages": [{"type": "ERROR", "text": "Not Found"}]}),
+            ),
+        }
+    }
+}
+
+impl Transport for Stand {
+    fn execute<'a>(
+        &'a self,
+        request: Request,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Response, TransportFailure>> {
+        let (status, body) = self.answer(&request);
+        let url = request.url().clone();
+        Box::pin(async move {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", "application/json".parse().unwrap());
+            Ok(Response::new(
+                StatusCode::from_u16(status).unwrap(),
+                headers,
+                url,
+                (Duration::ZERO, Duration::ZERO),
+                Ok(body.to_string().into_bytes()),
+            ))
+        })
+    }
+}
+
+impl TransportFactory for Stand {
+    fn make(&self, _spec: &TransportSpec<'_>) -> Result<Arc<dyn Transport>, transport::SetupError> {
+        Ok(Arc::new(self.clone()))
+    }
+}
+
+/// One installed stand-in at a time: the transport is the process's.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// Runs `opentide <argv>` in `ws` against *stand*: the exit code, stdout
+/// and stderr.
+fn cli(stand: &Stand, ws: &Path, argv: &[&str]) -> (i32, String, String) {
+    use opentide_cli::logging::Sink;
+    use opentide_cli::{Host, run as run_cli};
+    let _installed = transport::install(Arc::new(stand.clone()));
+    let stderr = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
+    let host = Host {
+        version: "0.28.1".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: sink,
+        cwd: Some(ws.to_path_buf()),
+        width: None,
+        interrupt: opentide_cli::app::Interrupt::default(),
+    };
+    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut out = Vec::new();
+    let mut err = stderr.clone();
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("SPLUNK_TOKEN".to_owned(), TOKEN.to_owned())]),
+    );
+    let code = run_cli(&argv, &env, &host, &mut out, &mut err);
+    let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    (code, String::from_utf8(out).unwrap(), text)
+}
+
+const MACROS: &str = "# macros\n";
+
+/// A workspace whose Splunk tenant `prod` (app `search`) has *macros*.
+fn workspace(macros: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+    std::fs::write(
+        platforms.join("splunk.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Splunk\"\n\n[[tenants]]\nname = \"prod\"\n\
+             strategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\nurl = \"splunk.invalid\"\n\
+             app = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n{MACROS}{macros}"
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+/// Replaces the `[[macros]]` of the workspace's `splunk.toml`.
+fn set_macros(ws: &Path, macros: &str) {
+    let path = ws.join(".opentide/configurations/platforms/splunk.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (tenants, _) = text.split_once(MACROS).unwrap();
+    std::fs::write(&path, format!("{tenants}{MACROS}{macros}")).unwrap();
+}
+
+fn state(ws: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(ws.join(".opentide/states/splunk-macros/prod.json")).ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+const CHAIN: &str = "[[macros]]\nname = \"outer\"\nargs = [\"u\"]\n\
+    definition = '`inner` user=\"$u$\"'\ndescription = \"Outer.\"\ntenants = [\"prod\"]\n\n\
+    [[macros]]\nname = \"inner\"\ndefinition = 'index=main'\nsharing = \"global\"\n\
+    tenants = [\"prod\"]\n";
+
+const RUN: [&str; 8] = [
+    "deploy",
+    "--platform",
+    "splunk",
+    "--strategy",
+    "PREVIEW",
+    "--strategy",
+    "RELEASE",
+    "--all",
+];
+
+fn json_run(stand: &Stand, ws: &Path, extra: &[&str]) -> (i32, Json, String) {
+    let mut argv = vec!["--json"];
+    argv.extend(RUN);
+    argv.extend(extra);
+    let (code, out, err) = cli(stand, ws, &argv);
+    (
+        code,
+        Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}")),
+        err,
+    )
+}
+
+fn results(document: &Json) -> Vec<(String, String, String)> {
+    let Some(Json::Array(rows)) = document.get("results") else {
+        return Vec::new();
+    };
+    let text = |row: &Json, key: &str| {
+        row.get(key)
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    rows.iter()
+        .map(|row| (text(row, "id"), text(row, "status"), text(row, "action")))
+        .collect()
+}
+
+#[test]
+fn a_full_run_creates_the_callee_first_records_both_and_a_second_run_writes_nothing() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(CHAIN);
+    let (code, document, err) = json_run(&stand, ws.path(), &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        results(&document),
+        [
+            (
+                "splunk_macro/search/inner".into(),
+                "deployed".into(),
+                "create".into()
+            ),
+            (
+                "splunk_macro/search/outer(1)".into(),
+                "deployed".into(),
+                "create".into()
+            ),
+        ]
+    );
+    let lines = stand.lines();
+    let creates = lines
+        .iter()
+        .filter(|line| *line == "POST /servicesNS/nobody/search/configs/conf-macros")
+        .count();
+    assert_eq!(creates, 2, "{lines:?}");
+    // The global macro's sharing call: the create is app-shared.
+    assert!(
+        lines.contains(&"POST /servicesNS/nobody/search/configs/conf-macros/inner/acl".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("outer%281%29/acl")),
+        "{lines:?}"
+    );
+    let first_create = lines
+        .iter()
+        .position(|line| line.ends_with("/conf-macros/inner"))
+        .unwrap();
+    let outer_read = lines
+        .iter()
+        .position(|line| line.ends_with("/conf-macros/outer%281%29"))
+        .unwrap();
+    assert!(first_create < outer_read, "{lines:?}");
+    let outer = stand.stanza("search", "outer(1)").unwrap();
+    assert_eq!(outer["content"]["args"], "u");
+    assert_eq!(outer["content"]["description"], "Outer.");
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["schema"], "splunk.macros.state::1.0");
+    let entries: Vec<(String, u64, String)> = recorded["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["name"].as_str().unwrap().to_owned(),
+                e["arity"].as_u64().unwrap(),
+                e["sharing"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("inner".into(), 0, "global".into()),
+            ("outer".into(), 1, "app".into())
+        ]
+    );
+    // The second run reads each and writes nothing.
+    stand.clear();
+    let (code, document, _) = json_run(&stand, ws.path(), &[]);
+    assert_eq!(code, 0);
+    assert!(
+        results(&document)
+            .iter()
+            .all(|(_, status, action)| status == "deployed" && action == "unchanged"),
+        "{:?}",
+        results(&document)
+    );
+    assert!(stand.lines().iter().all(|line| line.starts_with("GET ")));
+    assert!(!err.contains(TOKEN));
+}
+
+#[test]
+fn a_refused_create_fails_the_macro_and_the_run_and_records_nothing() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    stand.0.lock().unwrap().refuse_create.push("inner".into());
+    let ws = workspace(CHAIN);
+    let (code, document, _) = json_run(&stand, ws.path(), &[]);
+    assert_eq!(code, 1);
+    let rows = results(&document);
+    assert_eq!(rows[0].0, "splunk_macro/search/inner");
+    assert_eq!(rows[0].1, "failed");
+    let Some(Json::Array(raw)) = document.get("results") else {
+        panic!()
+    };
+    let error = raw[0].get("error").and_then(Json::as_str).unwrap();
+    assert!(error.starts_with("splunk_macro_failed"), "{error}");
+    assert_eq!(
+        raw[0].get("kind").and_then(Json::as_str),
+        Some("splunk_macro")
+    );
+    assert_eq!(raw[0].get("app").and_then(Json::as_str), Some("search"));
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_dropped_macro_is_retirable_then_retired_with_a_snapshot_and_the_flag() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(CHAIN);
+    assert_eq!(json_run(&stand, ws.path(), &[]).0, 0);
+    set_macros(
+        ws.path(),
+        "[[macros]]\nname = \"inner\"\ndefinition = 'index=main'\nsharing = \"global\"\n\
+         tenants = [\"prod\"]\n",
+    );
+    // The dry run's row.
+    let (code, out, err) = cli(
+        &stand,
+        ws.path(),
+        &[&["--json"][..], &RUN[..], &["--dry-run"]].concat(),
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let document = Json::parse(&out).unwrap();
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{out}")
+    };
+    let row = changes
+        .iter()
+        .find(|row| row.get("name").and_then(Json::as_str) == Some("outer"))
+        .unwrap();
+    assert_eq!(
+        row.to_compact(),
+        r#"{"platform":"splunk","tenant":"prod","id":"splunk_macro/search/outer(1)","name":"outer","action":"retirable","kind":"splunk_macro","app":"search","arity":1,"callers":[]}"#
+    );
+    // A full run leaves it, warned.
+    let (code, document, err) = json_run(&stand, ws.path(), &[]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        results(&document).contains(&(
+            "splunk_macro/search/outer(1)".into(),
+            "deployed".into(),
+            "retirable".into()
+        )),
+        "{:?}",
+        results(&document)
+    );
+    assert!(err.contains("splunk_macro_retirable"), "{err}");
+    assert!(stand.stanza("search", "outer(1)").is_some());
+    // Retiring without a snapshot is refused.
+    let (code, document, _) = json_run(&stand, ws.path(), &["--retire-definitions"]);
+    assert_eq!(code, 1);
+    let Some(Json::Array(raw)) = document.get("results") else {
+        panic!()
+    };
+    assert!(
+        raw.iter().any(|row| row
+            .get("error")
+            .and_then(Json::as_str)
+            .is_some_and(|error| error.starts_with("splunk_macro_unverified"))),
+        "{}",
+        document.to_compact()
+    );
+    // A sync, then the retire.
+    let (code, out, err) = cli(&stand, ws.path(), &["--json", "sync", "splunk"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, document, err) = json_run(&stand, ws.path(), &["--retire-definitions"]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(stand.stanza("search", "outer(1)").is_none());
+    assert!(
+        stand.lines().contains(
+            &"DELETE /servicesNS/nobody/search/configs/conf-macros/outer%281%29".to_owned()
+        )
+    );
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_sync_writes_the_snapshot_a_second_writes_nothing_and_check_finds_drift() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(CHAIN);
+    assert_eq!(json_run(&stand, ws.path(), &[]).0, 0);
+    stand.clear();
+    let (code, out, err) = cli(&stand, ws.path(), &["--json", "sync", "splunk"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let document = Json::parse(&out).unwrap();
+    assert_eq!(
+        document.get("command").and_then(Json::as_str),
+        Some("sync splunk")
+    );
+    let Some(Json::Array(rows)) = document.get("tenants") else {
+        panic!("{out}")
+    };
+    assert_eq!(
+        rows[0].get("status").and_then(Json::as_str),
+        Some("changed")
+    );
+    assert_eq!(
+        rows[0].get("changed").unwrap().to_compact(),
+        r#"["macros.json","meta.json"]"#
+    );
+    assert_eq!(
+        rows[0].get("counts").unwrap().to_compact(),
+        r#"{"macros":2}"#
+    );
+    assert_eq!(stand.lines(), ["GET /servicesNS/-/-/configs/conf-macros"]);
+    let folder = ws.path().join(".opentide/catalogs/splunk/prod");
+    let meta: Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("meta.json")).unwrap()).unwrap();
+    assert_eq!(meta["url"], "https://splunk.invalid:8089");
+    assert_eq!(meta["tenant"], "prod");
+    let macros = std::fs::read_to_string(folder.join("macros.json")).unwrap();
+    assert!(macros.contains("\"stanza\": \"outer(1)\""), "{macros}");
+    // Read back by the workspace's reader.
+    let fs = opentide_workspace::OsFs;
+    let (snapshot, _) = opentide_workspace::catalogs::splunk::read(&fs, ws.path(), "prod")
+        .unwrap()
+        .unwrap();
+    assert_eq!(snapshot.macros.len(), 2);
+    // A second sync writes nothing; --check agrees.
+    let before = std::fs::read_to_string(folder.join("meta.json")).unwrap();
+    let (code, out, _) = cli(&stand, ws.path(), &["--json", "sync", "splunk"]);
+    assert_eq!(code, 0);
+    assert!(out.contains(r#""status":"unchanged""#), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("meta.json")).unwrap(),
+        before
+    );
+    let (code, _, _) = cli(&stand, ws.path(), &["--json", "sync", "splunk", "--check"]);
+    assert_eq!(code, 0);
+    // The tenant changes: --check fails and writes nothing.
+    stand
+        .0
+        .lock()
+        .unwrap()
+        .stanzas
+        .get_mut(&("search".to_owned(), "inner".to_owned()))
+        .unwrap()["content"]["definition"] = json!("index=other");
+    let (code, out, _) = cli(&stand, ws.path(), &["--json", "sync", "splunk", "--check"]);
+    assert_eq!(code, 1, "{out}");
+    let document = Json::parse(&out).unwrap();
+    assert_eq!(
+        document
+            .get("failure")
+            .and_then(|failure| failure.get("code"))
+            .and_then(Json::as_str),
+        Some("splunk_snapshot_drift")
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("macros.json")).unwrap(),
+        macros
+    );
+}

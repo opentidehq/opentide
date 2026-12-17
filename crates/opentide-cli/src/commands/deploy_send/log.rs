@@ -46,7 +46,20 @@ pub(super) struct RuleResult {
     /// What a `[[macros]]` or `[[lists]]` entry's row adds (#3457): `macro` or `list`,
     /// whether it appends, and the names a retirable base still has.
     pub(super) definition: Option<Definition>,
+    /// What a Splunk search macro's row adds (#3554): its app and arity, and
+    /// the callers a retirable macro still has.
+    pub(super) splunk_macro: Option<MacroRow>,
     started: Instant,
+}
+
+/// The keys a Splunk search macro's row carries beside a rule's
+/// (splunk-macros-1.0, "Plan, dry run, and `--json`"): `kind`
+/// (`splunk_macro`), `app`, `arity`, and a retirable macro's `callers`.
+#[derive(Clone, Debug)]
+pub(super) struct MacroRow {
+    pub(super) app: String,
+    pub(super) arity: usize,
+    pub(super) callers: Option<Vec<String>>,
 }
 
 /// The keys a definition's row carries beside a rule's (falco-1.0, "Plan,
@@ -75,6 +88,7 @@ impl RuleResult {
             changed: Vec::new(),
             external_id: None,
             definition: None,
+            splunk_macro: None,
             started: Instant::now(),
         }
     }
@@ -150,6 +164,18 @@ impl RuleResult {
                 members.push((
                     "referrers",
                     Json::Array(referrers.iter().map(Json::str).collect()),
+                ));
+            }
+        }
+        // Only a Splunk search macro says its identity (#3554).
+        if let Some(found) = &self.splunk_macro {
+            members.push(("kind", Json::str(crate::commands::deploy_macros::KIND)));
+            members.push(("app", Json::str(&found.app)));
+            members.push(("arity", Json::from(found.arity)));
+            if let Some(callers) = &found.callers {
+                members.push((
+                    "callers",
+                    Json::Array(callers.iter().map(Json::str).collect()),
                 ));
             }
         }
