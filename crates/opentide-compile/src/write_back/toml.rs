@@ -483,6 +483,30 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_after_the_closing_bracket_makes_the_list_one_that_cannot_shrink() {
+        // The comment is in the layout of the array itself (after `]`), not of
+        // an item: it still counts, and a list cannot lose an item and keep it.
+        let before = "items = [\"a\", \"b\"] # the list\n";
+        assert!(matches!(
+            apply(before, &[texts(&[Seg::key("items")], &["a"])]),
+            Err(Error::Kind(_))
+        ));
+        assert_eq!(
+            apply(before, &[texts(&[Seg::key("items")], &["x", "y", "z"])]).unwrap(),
+            "items = [\"x\", \"y\", \"z\"] # the list\n"
+        );
+        // Without the comment the same list shrinks.
+        assert_eq!(
+            apply(
+                "items = [\"a\", \"b\"]\n",
+                &[texts(&[Seg::key("items")], &["a"])]
+            )
+            .unwrap(),
+            "items = [\"a\"]\n"
+        );
+    }
+
+    #[test]
     fn a_list_without_comments_keeps_the_items_that_stay() {
         let before = "[[lists]]\nitems = [\n  \"a\",\n  \"b\",\n  \"c\",\n]\n";
         let got = apply(before, &[texts(&at("lists", 0, "items"), &["a", "c", "d"])]).unwrap();

@@ -1890,6 +1890,129 @@ mod tests {
     }
 
     #[test]
+    fn a_minutely_rule_keeps_the_start_second_and_names_its_own() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T01:30:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=MINUTELY;INTERVAL=30", Some("2026-12-01T00:00:20")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T00:00:20Z",
+                "2026-12-01T00:30:20Z",
+                "2026-12-01T01:00:20Z"
+            ]
+        );
+        // the first period's :05 is before the start, so it is not in the series
+        assert_eq!(
+            times(
+                &rule_of(
+                    "FREQ=MINUTELY;INTERVAL=30;BYSECOND=5",
+                    Some("2026-12-01T00:00:20")
+                ),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T00:30:05Z", "2026-12-01T01:00:05Z"]
+        );
+    }
+
+    #[test]
+    fn an_hourly_rule_with_an_interval_fires_only_on_the_days_and_hours_it_names() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z");
+        let fires = |rule: &str| {
+            times(
+                &rule_of(rule, Some("2026-12-01T00:00:00")),
+                &window,
+                Duration::ZERO,
+            )
+        };
+        // 2026-12-01 is a Tuesday: the hours of the 2nd are not fired
+        assert_eq!(
+            fires("FREQ=HOURLY;INTERVAL=2;BYHOUR=2,4;BYDAY=TU"),
+            at_utc("2026-12-01", &["02:00", "04:00"])
+        );
+        assert_eq!(
+            fires("FREQ=HOURLY;INTERVAL=2;BYDAY=TU"),
+            at_utc(
+                "2026-12-01",
+                &[
+                    "00:00", "02:00", "04:00", "06:00", "08:00", "10:00", "12:00", "14:00",
+                    "16:00", "18:00", "20:00", "22:00"
+                ]
+            )
+        );
+        assert_eq!(
+            fires("FREQ=HOURLY;INTERVAL=2;BYHOUR=2,4;BYDAY=WE"),
+            at_utc("2026-12-02", &["02:00", "04:00"])
+        );
+        // an hour no step reaches is no fire
+        assert_eq!(
+            fires("FREQ=HOURLY;INTERVAL=2;BYHOUR=3;BYDAY=TU,WE"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_hourly_rule_with_an_interval_places_its_seconds_in_the_minute() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T13:00:00Z");
+        let hourly =
+            |rule: &str, start: &str| times(&rule_of(rule, Some(start)), &window, Duration::ZERO);
+        // BYSECOND names the seconds, whatever the start's
+        assert_eq!(
+            hourly("FREQ=HOURLY;INTERVAL=6;BYSECOND=15", "2026-12-01T03:00:00"),
+            vec!["2026-12-01T03:00:15Z", "2026-12-01T09:00:15Z"]
+        );
+        assert_eq!(
+            hourly(
+                "FREQ=HOURLY;INTERVAL=6;BYMINUTE=7,40;BYSECOND=10,50",
+                "2026-12-01T03:00:20"
+            ),
+            vec![
+                "2026-12-01T03:07:10Z",
+                "2026-12-01T03:07:50Z",
+                "2026-12-01T03:40:10Z",
+                "2026-12-01T03:40:50Z",
+                "2026-12-01T09:07:10Z",
+                "2026-12-01T09:07:50Z",
+                "2026-12-01T09:40:10Z",
+                "2026-12-01T09:40:50Z",
+            ]
+        );
+        // with no BYSECOND, the start's own second
+        assert_eq!(
+            hourly("FREQ=HOURLY;INTERVAL=6", "2026-12-01T03:04:20"),
+            vec!["2026-12-01T03:04:20Z", "2026-12-01T09:04:20Z"]
+        );
+    }
+
+    #[test]
+    fn a_window_that_ends_between_two_seconds_holds_the_whole_second_runs_inside_it() {
+        // [00:01:00.5, 00:03:00.5): 00:01:00 is before it, 00:03:00 is in it
+        let window = win("2026-12-01T00:01:00.5Z", "2026-12-01T00:03:00.5Z");
+        let inside = vec!["2026-12-01T00:02:00Z", "2026-12-01T00:03:00Z"];
+        assert_eq!(
+            times(&cron_of("* * * * *"), &window, Duration::ZERO),
+            inside
+        );
+        assert_eq!(
+            times(
+                &rule_of("FREQ=MINUTELY", Some("2026-12-01T00:00:00")),
+                &window,
+                Duration::ZERO
+            ),
+            inside
+        );
+        // on a whole second, the start is in and the end is out
+        let whole = win("2026-12-01T00:01:00Z", "2026-12-01T00:03:00Z");
+        assert_eq!(
+            times(&cron_of("* * * * *"), &whole, Duration::ZERO),
+            vec!["2026-12-01T00:01:00Z", "2026-12-01T00:02:00Z"]
+        );
+    }
+
+    #[test]
     fn an_hourly_rule_with_an_interval_counts_from_the_start() {
         let window = win("2026-12-01T00:00:00Z", "2026-12-02T04:00:00Z");
         assert_eq!(
