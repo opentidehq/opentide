@@ -13,7 +13,7 @@ mod cassette_support;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cassette_support::{replay, repo, tenant};
+use cassette_support::{repo, tenant};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Owned, Rule, sysdig as compile};
 use opentide_connectors::connector::{Deployer as _, TenantContext};
@@ -113,6 +113,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         failure: None,
         replaces: None,
         landed: landed.iter().map(|write| (*write).to_owned()).collect(),
+        gone: false,
     }
 }
 
@@ -135,7 +136,22 @@ fn update(id: &str) -> Action {
     reason = "the cassette's eleven steps, read in the order they are recorded"
 )]
 fn sysdig_deploy_sends_the_documented_requests() {
-    let replay = replay("sysdig/deploy", &[TOKEN]);
+    // The delete of rule 43 reads it first, to tell it held from gone
+    // (#3849), which the recorded run did not: its read, as the tenant
+    // answered it before (interaction 21), goes before the delete's policy
+    // listing (27).
+    let mut cassette = cassette_support::cassette("sysdig/deploy");
+    let read = cassette.interactions[21].clone();
+    assert_eq!(
+        (
+            read.request.method.as_str(),
+            cassette.interactions[28].request.method.as_str()
+        ),
+        ("GET", "DELETE")
+    );
+    assert!(read.request.url.ends_with("/api/secure/rules/43"));
+    cassette.interactions.insert(27, read);
+    let replay = cassette_support::replay_cassette(cassette, &[TOKEN]);
     let (tenant, http) = tenant(
         &replay,
         "sysdig",

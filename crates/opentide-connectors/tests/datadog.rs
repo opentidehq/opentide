@@ -742,6 +742,27 @@ async fn a_rule_gone_is_not_created_again_when_its_id_could_not_be_kept() {
     assert_eq!(failure_code(&outcome), Some("deployment_state_unpersisted"));
 }
 
+/// The org's listing, one page: a custom rule of another id.
+fn other_rule() -> Vec<serde_json::Value> {
+    vec![listed("other-rule-1", &[])]
+}
+
+/// The `404` Datadog's read of rule [`ID`] answers (its body names no rule).
+async fn read_404(stand: &Stand) {
+    Mock::given(method("GET"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({"errors": ["Not found"]})),
+        )
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+}
+
+/// A rule to disable or delete whose read answers `404` (which a route
+/// answers too) is forgotten only once the org's listing, taken after the
+/// `404`, lacks its id (#3849): one listing, no write. A deletion deleted
+/// nothing: it is gone already; a disable is not.
 #[tokio::test]
 async fn disabling_or_deleting_a_rule_gone_forgets_it() {
     for (action, disable) in [
@@ -749,11 +770,8 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
         (Action::Delete(ID.to_owned()), false),
     ] {
         let stand = Stand::start().await;
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(404))
-            .expect(1)
-            .mount(&stand.server)
-            .await;
+        read_404(&stand).await;
+        stand.page(0, other_rule()).await;
         stand.no_writes().await;
         let outcome = deploy_rule(
             &stand.session(),
@@ -767,7 +785,7 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
         assert_eq!(warnings(&outcome), ["datadog_rule_missing"]);
         assert_eq!(outcome.state, IdChange::Forget);
         assert_eq!(outcome.failure, None);
-        // A deletion deleted nothing: gone already (#3849); a disable is not.
+        assert_eq!(outcome.calls, ["GET", "GET rules"]);
         assert_eq!(
             outcome.done,
             (!disable).then(|| (opentide_connectors::connector::RULE_GONE, ID.to_owned()))
@@ -775,18 +793,15 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
     }
 }
 
-/// A rule gone between the read and the `DELETE` (`404`): nothing was
-/// deleted, so the deletion is gone already, not a delete (#3849).
+/// A rule the read says `isDeleted: true` (a 2xx that names the rule) is
+/// gone as read: no listing (#3849).
 #[tokio::test]
-async fn a_deletion_answered_404_deleted_nothing() {
+async fn a_deletion_of_a_rule_read_deleted_is_gone_without_a_listing() {
     let stand = Stand::start().await;
-    stand.stored(stored(5)).await;
-    Mock::given(method("DELETE"))
-        .and(path(format!("{RULES}/{ID}")))
-        .respond_with(ResponseTemplate::new(404))
-        .expect(1)
-        .mount(&stand.server)
+    stand
+        .stored(serde_json::json!({"id": ID, "isDeleted": true, "version": 3}))
         .await;
+    stand.no_writes().await;
     let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
         .await
         .unwrap();
@@ -794,25 +809,159 @@ async fn a_deletion_answered_404_deleted_nothing() {
         outcome.done,
         Some((opentide_connectors::connector::RULE_GONE, ID.to_owned()))
     );
-    assert_eq!(warnings(&outcome), ["datadog_rule_missing"]);
     assert_eq!(outcome.state, IdChange::Forget);
-    assert_eq!(outcome.calls, ["GET", "DELETE"]);
+    assert_eq!(outcome.calls, ["GET"]);
+    assert!(stand.requests("GET", RULES).await.is_empty());
+}
+
+/// A `404` the org's listing does not confirm fails the rule and keeps its
+/// id (#3849): the listing still holds the id, a page of it fails (the
+/// second, after a full first page), or it is not a list. Nothing is
+/// written. The same for a disable.
+#[tokio::test]
+async fn a_404_the_listing_does_not_confirm_fails_and_keeps_the_id() {
+    let head = format!(
+        "GET {RULES}/{ID}: HTTP 404, which a route answers too, so Datadog rule {ID} is not \
+         known gone: "
+    );
+    let full: Vec<serde_json::Value> = (0..100).map(|at| listed(&format!("r-{at}"), &[])).collect();
+    for disable in [false, true] {
+        for case in 0..3 {
+            let stand = Stand::start().await;
+            read_404(&stand).await;
+            stand.no_writes().await;
+            let shown = match case {
+                0 => {
+                    stand
+                        .page(0, vec![listed("other", &[]), listed(ID, &[])])
+                        .await;
+                    "the org's rule listing still holds the rule".to_owned()
+                }
+                1 => {
+                    stand.page(0, full.clone()).await;
+                    Mock::given(method("GET"))
+                        .and(path(RULES))
+                        .and(query_param("page[number]", "1"))
+                        .respond_with(ResponseTemplate::new(500))
+                        .expect(1)
+                        .mount(&stand.server)
+                        .await;
+                    format!(
+                        "listing the org's rules to confirm it gone failed (GET \
+                         {RULES}?page%5Bsize%5D=100&page%5Bnumber%5D=1: HTTP 500: \
+                         HTTP 500 with an empty body)"
+                    )
+                }
+                _ => {
+                    Mock::given(method("GET"))
+                        .and(path(RULES))
+                        .respond_with(
+                            ResponseTemplate::new(200).set_body_json(serde_json::json!([])),
+                        )
+                        .expect(1)
+                        .mount(&stand.server)
+                        .await;
+                    format!(
+                        "listing the org's rules to confirm it gone failed (GET \
+                         {RULES}?page%5Bsize%5D=100&page%5Bnumber%5D=0: HTTP 200: the answer \
+                         is not a list of rules)"
+                    )
+                }
+            };
+            let deploy = if disable {
+                RuleDeploy {
+                    disable: true,
+                    ..update()
+                }
+            } else {
+                rule(Action::Delete(ID.to_owned()))
+            };
+            let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+            let failure = outcome.failure.as_ref().unwrap();
+            assert_eq!(failure.code, "datadog_request_failed", "{case}");
+            assert_eq!(
+                failure.message,
+                format!("{head}{shown}; its id is kept"),
+                "{case}"
+            );
+            assert_eq!(outcome.state, IdChange::Keep, "{case}");
+            assert_eq!(outcome.done, None, "{case}");
+            assert!(warnings(&outcome).is_empty(), "{case}");
+            assert_eq!(outcome.calls, ["GET", "GET rules"], "{case}");
+        }
+    }
+}
+
+/// A rule gone between the read and the `DELETE` (`404`, confirmed by the
+/// org's listing): nothing was deleted, so the deletion is gone already, not
+/// a delete (#3849). A listing that still holds the rule fails it and keeps
+/// its id.
+#[tokio::test]
+async fn a_deletion_answered_404_deleted_nothing() {
+    for held in [false, true] {
+        let stand = Stand::start().await;
+        stand.stored(stored(5)).await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let mut rules = other_rule();
+        if held {
+            rules.push(listed(ID, &[]));
+        }
+        stand.page(0, rules).await;
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+            .await
+            .unwrap();
+        assert_eq!(outcome.calls, ["GET", "DELETE", "GET rules"]);
+        if held {
+            assert_eq!(
+                outcome
+                    .failure
+                    .as_ref()
+                    .map(|failure| failure.message.as_str()),
+                Some(
+                    format!(
+                        "DELETE {RULES}/{ID}: HTTP 404, which a route answers too, so Datadog \
+                         rule {ID} is not known gone: the org's rule listing still holds the \
+                         rule; its id is kept"
+                    )
+                    .as_str()
+                )
+            );
+            assert_eq!(outcome.state, IdChange::Keep);
+            assert_eq!(outcome.done, None);
+        } else {
+            assert_eq!(
+                outcome.done,
+                Some((opentide_connectors::connector::RULE_GONE, ID.to_owned()))
+            );
+            assert_eq!(warnings(&outcome), ["datadog_rule_missing"]);
+            assert_eq!(outcome.state, IdChange::Forget);
+        }
+    }
 }
 
 /// A `DELETE` a gateway answered (`504`) is sent again; a `404` to that
-/// resend is the earlier copy's work, so the rule was deleted, not gone
-/// (#3911). A `429`, which Datadog did not take, followed by a `404` is still
-/// gone, and so is a resend after a gateway's answer to the read alone.
+/// resend, once the org's listing lacks the id, is the earlier copy's work,
+/// so the rule was deleted, not gone (#3911). A `429`, which Datadog did not
+/// take, followed by a `404` is still gone, and so is a resend after a
+/// gateway's answer to the read alone. A listing that still holds the id
+/// fails the resent delete and keeps the id.
 #[tokio::test]
 async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
-    for (first, done, said) in [
-        (504, "datadog_rule_deleted", &[][..]),
-        (502, "datadog_rule_deleted", &[][..]),
+    for (first, held, done, said) in [
+        (504, false, Some("datadog_rule_deleted"), &[][..]),
+        (502, false, Some("datadog_rule_deleted"), &[][..]),
         (
             429,
-            opentide_connectors::connector::RULE_GONE,
+            false,
+            Some(opentide_connectors::connector::RULE_GONE),
             &["datadog_rule_missing"][..],
         ),
+        (504, true, None, &[][..]),
     ] {
         let stand = Stand::start().await;
         stand.stored(stored(5)).await;
@@ -831,18 +980,38 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
             .expect(1)
             .mount(&stand.server)
             .await;
+        let mut rules = other_rule();
+        if held {
+            rules.push(listed(ID, &[]));
+        }
+        stand.page(0, rules).await;
         let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
             .await
             .unwrap();
-        assert_eq!(outcome.done, Some((done, ID.to_owned())), "{first}");
+        assert_eq!(
+            outcome.done,
+            done.map(|done| (done, ID.to_owned())),
+            "{first}"
+        );
         assert_eq!(warnings(&outcome), said, "{first}");
-        assert_eq!(outcome.state, IdChange::Forget, "{first}");
+        let kept = if held {
+            IdChange::Keep
+        } else {
+            IdChange::Forget
+        };
+        assert_eq!(outcome.state, kept, "{first}");
+        assert_eq!(
+            failure_code(&outcome),
+            held.then_some("datadog_request_failed"),
+            "{first}"
+        );
         assert_eq!(stand.slept().len(), 1, "{first}");
     }
     // The read answered `502` once, then the rule; the one `DELETE` answered
     // `404`: nothing was resent, the rule is gone.
     let stand = Stand::start().await;
     Mock::given(method("GET"))
+        .and(path(format!("{RULES}/{ID}")))
         .respond_with(ResponseTemplate::new(502))
         .up_to_n_times(1)
         .with_priority(1)
@@ -855,6 +1024,7 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
         .expect(1)
         .mount(&stand.server)
         .await;
+    stand.page(0, other_rule()).await;
     let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
         .await
         .unwrap();
@@ -864,18 +1034,16 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
     );
 }
 
-/// Through the platform: a deletion of a rule Datadog no longer has sends
-/// no `DELETE` and is gone, one it holds is a delete.
+/// Through the platform: a deletion of a rule Datadog no longer has (its
+/// read `404`, the listing without it) sends no `DELETE` and is gone, one it
+/// holds is a delete.
 #[tokio::test]
 async fn the_platform_reports_a_deletion_of_a_rule_gone_as_gone() {
     let platform = Datadog::new();
     let deployer = platform.deployer().unwrap();
     let stand = Stand::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(404))
-        .expect(1)
-        .mount(&stand.server)
-        .await;
+    read_404(&stand).await;
+    stand.page(0, other_rule()).await;
     stand.no_writes().await;
     let done = deployer
         .deploy(

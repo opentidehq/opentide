@@ -2178,22 +2178,22 @@ impl crate::connector::Auditor for Splunk {
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         Box::pin(async move {
-            let held = if request.expect == crate::connector::Expect::Absent {
+            // A rule that should be there is read with the parameters its
+            // enabled actions inherit; one that should be gone needs none.
+            let (held, inherited) = if request.expect == crate::connector::Expect::Absent {
                 let left = self.other_saved_searches(cx, &request.rule_id, "").await?;
-                (!left.is_empty()).then(|| Json::Object(Object::new()))
+                (
+                    (!left.is_empty()).then(|| Json::Object(Object::new())),
+                    Inherited::new(),
+                )
             } else {
-                let (name, _) = expected_settings(&request.body)
+                let (name, settings) = expected_settings(&request.body)
                     .ok_or(AuditError::new(AuditFailure::Unreadable))?;
-                self.saved_search(cx, &name)
+                let held = self
+                    .saved_search(cx, &name)
                     .await?
-                    .map(|saved| saved.to_json())
-            };
-            // The parameters the rule's enabled actions inherit.
-            let inherited = match expected_settings(&request.body) {
-                Some((_, settings)) if request.expect != crate::connector::Expect::Absent => {
-                    self.inherited_for(cx, &settings).await
-                }
-                _ => Inherited::new(),
+                    .map(|saved| saved.to_json());
+                (held, self.inherited_for(cx, &settings).await)
             };
             Ok(audit_held_with(request, held.as_ref(), &inherited))
         })

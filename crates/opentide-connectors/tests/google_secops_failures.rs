@@ -774,11 +774,39 @@ fn not_found() -> ResponseTemplate {
     google_error(404, "NOT_FOUND", &format!("rule {ID} not found"))
 }
 
+/// The instance's rule list (`GET rules`), one page of rules named *names*
+/// (each `<instance>/rules/<name>`), then *next* as its `nextPageToken`.
+fn listed(names: &[&str], next: Option<&str>) -> ResponseTemplate {
+    let rules: Vec<Value> = names
+        .iter()
+        .map(|name| json!({"name": format!("{RESOURCE}/rules/{name}"), "displayName": "x"}))
+        .collect();
+    let mut page = json!({"rules": rules});
+    if let Some(next) = next {
+        page["nextPageToken"] = next.into();
+    }
+    answer(200, page)
+}
+
+/// The instance's rule list, answered *reply* `times` times.
+async fn list(api: &MockServer, reply: ResponseTemplate, times: impl Into<Times>) {
+    serve(
+        api,
+        on("GET", "/rules").and(query_param("pageSize", "1000")),
+        reply,
+        times,
+    )
+    .await;
+}
+
 /// #3849: a DELETION of a rule Google no longer has, by `DELETE` (`deletion
-/// = "delete"`) or by archive (its deployment's read), deleted nothing: it is
-/// gone, said with `google_secops_rule_missing`, and its id forgotten. A
-/// `404` without Google's error envelope (a proxy's page, an endpoint that is
-/// not the Chronicle API) is the route's: the rule fails and keeps its id.
+/// = "delete"`) or by archive (its deployment's read), deleted nothing. A
+/// project, location or instance that does not exist answers `NOT_FOUND`
+/// too, so the instance's rule list is read: one that answers and does not
+/// name the rule confirms it gone, said with `google_secops_rule_missing`,
+/// and its id forgotten. A `404` without Google's error envelope (a proxy's
+/// page, an endpoint that is not the Chronicle API) is the route's: the rule
+/// fails and keeps its id, and no list is read.
 #[test]
 fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
     runtime().block_on(async {
@@ -786,26 +814,34 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
         // A `404` whose envelope names another status is not Google's
         // "no such rule" either.
         let other = || google_error(404, "FAILED_PRECONDITION", "m");
+        let other_rule = "ru_00000000-0000-4000-8000-000000000001";
         for (delete, verb, suffix) in [(true, "DELETE", rule_path()), (false, "GET", deployment())]
         {
             let mut deleting = rule(Action::Delete(ID.to_owned()));
             deleting.delete = delete;
-            let api = server().await;
-            serve(&api, on(verb, &suffix), not_found(), 1).await;
-            serve(&api, on("PATCH", &deployment()), ok(), 0).await;
-            let outcome = deploy(&api, &deleting).await;
-            assert!(deletion_found_gone(&outcome), "{verb}");
-            assert_eq!(outcome.state, IdChange::Forget, "{verb}");
-            assert_eq!(
-                codes(&outcome),
-                (vec![], vec!["google_secops_rule_missing"]),
-                "{verb}"
-            );
-            api.verify().await;
+            // An empty list, and a list of other rules (an id that ends in
+            // the rule's is not the rule's), confirm it gone.
+            let longer = format!("x{ID}");
+            for page in [listed(&[], None), listed(&[other_rule, &longer], None)] {
+                let api = server().await;
+                serve(&api, on(verb, &suffix), not_found(), 1).await;
+                list(&api, page, 1).await;
+                serve(&api, on("PATCH", &deployment()), ok(), 0).await;
+                let outcome = deploy(&api, &deleting).await;
+                assert!(deletion_found_gone(&outcome), "{verb}");
+                assert_eq!(outcome.state, IdChange::Forget, "{verb}");
+                assert_eq!(
+                    codes(&outcome),
+                    (vec![], vec!["google_secops_rule_missing"]),
+                    "{verb}"
+                );
+                api.verify().await;
+            }
 
             for reply in [route(), other()] {
                 let api = server().await;
                 serve(&api, on(verb, &suffix), reply, 1).await;
+                list(&api, listed(&[], None), 0).await;
                 serve(&api, on("PATCH", &deployment()), ok(), 0).await;
                 let outcome = deploy(&api, &deleting).await;
                 assert!(!deletion_found_gone(&outcome), "{verb}");
@@ -819,7 +855,8 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
             }
         }
 
-        // Gone between the archive's read and its writes: gone all the same.
+        // Gone between the archive's read and its writes: gone all the same,
+        // once the list confirms it.
         let api = server().await;
         let live = answer(200, json!({"enabled": true}));
         serve(&api, on("GET", &deployment()), live, 1).await;
@@ -830,9 +867,185 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
             1,
         )
         .await;
+        list(&api, listed(&[], None), 1).await;
         let outcome = deploy(&api, &rule(Action::Delete(ID.to_owned()))).await;
         assert!(deletion_found_gone(&outcome));
         assert_eq!(outcome.state, IdChange::Forget);
+        api.verify().await;
+    });
+}
+
+/// The rule list is read page by page, each with the token the last gave,
+/// until a page names the rule or gives none.
+#[test]
+fn a_deletion_reads_every_page_of_the_rule_list() {
+    runtime().block_on(async {
+        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        deleting.delete = true;
+        let other_rule = "ru_00000000-0000-4000-8000-000000000001";
+        // Two pages without the rule: gone. An empty `nextPageToken` ends
+        // the list.
+        for last in [None, Some("")] {
+            let api = server().await;
+            serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
+            serve(
+                &api,
+                on("GET", "/rules").and(query_param("pageToken", "p2")),
+                listed(&[other_rule], last),
+                1,
+            )
+            .await;
+            list(&api, listed(&[other_rule], Some("p2")), 1).await;
+            let outcome = deploy(&api, &deleting).await;
+            assert!(deletion_found_gone(&outcome), "{last:?}");
+            api.verify().await;
+        }
+        // The rule on the second page: still held, the rule fails.
+        let api = server().await;
+        serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
+        serve(
+            &api,
+            on("GET", "/rules").and(query_param("pageToken", "p2")),
+            listed(&[ID], None),
+            1,
+        )
+        .await;
+        list(&api, listed(&[other_rule], Some("p2")), 1).await;
+        let outcome = deploy(&api, &deleting).await;
+        assert!(!deletion_found_gone(&outcome));
+        assert_eq!(outcome.state, IdChange::Keep);
+        api.verify().await;
+    });
+}
+
+/// A list that does not confirm the rule gone fails it with Google's
+/// `NOT_FOUND` and what the list showed, and keeps its id (#3849): the rule
+/// still listed; a list Google answers `NOT_FOUND` (an instance that does
+/// not exist) or `500`; a page that cannot be read; a token that repeats.
+#[test]
+fn a_deletion_the_rule_list_does_not_confirm_gone_fails() {
+    runtime().block_on(async {
+        let gone = format!("NOT_FOUND: rule {ID} not found");
+        let failed = |why: &str| {
+            format!("{gone}; listing the instance's rules to confirm it gone failed ({why})")
+        };
+        let unreadable =
+            |why: &str| failed(&format!("HTTP 200: the rule list cannot be read: {why}"));
+        for (page, message) in [
+            (
+                listed(&["ru_00000000-0000-4000-8000-000000000001", ID], None),
+                format!("{gone}; the instance still lists the rule"),
+            ),
+            (
+                google_error(404, "NOT_FOUND", "instance i-1 not found"),
+                failed("NOT_FOUND: instance i-1 not found"),
+            ),
+            (
+                google_error(500, "INTERNAL", "down"),
+                failed("INTERNAL: down"),
+            ),
+            (
+                answer(200, json!({"rules": {"name": "x"}})),
+                unreadable("`rules` is not a list"),
+            ),
+            (
+                answer(200, json!({"rules": [{"displayName": "x"}]})),
+                unreadable("a rule has no `name`"),
+            ),
+            (
+                ResponseTemplate::new(200).set_body_string("<html>gateway</html>"),
+                failed("HTTP 200: HTTP 200 with an HTML page"),
+            ),
+            // Only a JSON object is a page: an empty body, a `204` and JSON
+            // of another shape are not the Chronicle API's list.
+            (
+                ResponseTemplate::new(200).set_body_string(""),
+                unreadable("a page is not a JSON object"),
+            ),
+            (
+                ResponseTemplate::new(204),
+                unreadable("a page is not a JSON object"),
+            ),
+            (
+                answer(200, json!([])),
+                unreadable("a page is not a JSON object"),
+            ),
+            (
+                answer(200, json!(null)),
+                unreadable("a page is not a JSON object"),
+            ),
+        ] {
+            let mut deleting = rule(Action::Delete(ID.to_owned()));
+            deleting.delete = true;
+            let api = server().await;
+            serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
+            list(&api, page, 1..).await;
+            let outcome = deploy(&api, &deleting).await;
+            assert!(!deletion_found_gone(&outcome), "{message}");
+            assert_eq!(outcome.state, IdChange::Keep, "{message}");
+            assert!(outcome.warnings.is_empty(), "{message}");
+            let failures: Vec<(&str, &str)> = outcome
+                .failures
+                .iter()
+                .map(|failure| (failure.code, failure.message.as_str()))
+                .collect();
+            assert_eq!(
+                failures,
+                [("google_secops_request_failed", message.as_str())]
+            );
+            api.verify().await;
+        }
+        // A page token that repeats ends the list unconfirmed.
+        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        deleting.delete = true;
+        let api = server().await;
+        serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
+        list(&api, listed(&[], Some("again")), 2).await;
+        let outcome = deploy(&api, &deleting).await;
+        assert_eq!(
+            outcome.failures[0].message,
+            unreadable("the next page token repeats")
+        );
+        assert_eq!(outcome.state, IdChange::Keep);
+        api.verify().await;
+    });
+}
+
+/// A page token seen before on the listing, not only the one just before,
+/// ends it unconfirmed (`A`, `B`, `A`): three pages read in all (each mock
+/// once), not the thousand of the bound; the rule fails and keeps its id.
+#[test]
+fn a_rule_list_whose_page_tokens_cycle_does_not_confirm_gone() {
+    runtime().block_on(async {
+        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        deleting.delete = true;
+        let api = server().await;
+        serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
+        serve(
+            &api,
+            on("GET", "/rules").and(query_param("pageToken", "A")),
+            listed(&[], Some("B")),
+            1,
+        )
+        .await;
+        serve(
+            &api,
+            on("GET", "/rules").and(query_param("pageToken", "B")),
+            listed(&[], Some("A")),
+            1,
+        )
+        .await;
+        list(&api, listed(&[], Some("A")), 1).await;
+        let outcome = deploy(&api, &deleting).await;
+        assert_eq!(
+            outcome.failures[0].message,
+            format!(
+                "NOT_FOUND: rule {ID} not found; listing the instance's rules to confirm it \
+                 gone failed (HTTP 200: the rule list cannot be read: the next page token \
+                 repeats)"
+            )
+        );
+        assert_eq!(outcome.state, IdChange::Keep);
         api.verify().await;
     });
 }
@@ -847,6 +1060,7 @@ fn the_deployer_trait_reports_a_deletion_of_a_rule_gone_as_gone() {
         for (reply, gone) in [(not_found(), true), (ok(), false)] {
             let api = server().await;
             serve(&api, on("DELETE", &rule_path()), reply, 1).await;
+            list(&api, listed(&[], None), u64::from(gone)).await;
             let extra = "deletion = \"delete\"\n";
             let done = with_tenant(
                 &api,
@@ -1147,6 +1361,7 @@ fn the_deployer_trait_records_the_created_id_and_forgets_a_retired_one() {
             1,
         )
         .await;
+        list(&api, listed(&[], None), 1).await;
         serve(&api, on("PATCH", &deployment()), ok(), 1).await;
         let request = |operation, rule_id: &str| {
             DeployRequest::new(

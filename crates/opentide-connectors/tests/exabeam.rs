@@ -285,32 +285,179 @@ async fn update_and_disable_send_the_whole_body_and_keep_the_binding() {
 }
 
 #[tokio::test]
-async fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
-    for (status, done, said) in [
-        (204, "exabeam_rule_deleted", &[][..]),
-        // Exabeam has no such rule: nothing was deleted (#3849), and the
-        // `404`, which a route answers too, is said.
+async fn deletion_deletes_and_forgets_the_rule() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "DELETE",
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(204),
+        )
+        .await;
+    let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
+    let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert!(outcome.failure.is_none());
+    assert_eq!(
+        outcome.done,
+        Some(("exabeam_rule_deleted", FIRST_ID.to_owned()))
+    );
+    assert!(warnings(&outcome).is_empty());
+    assert!(!stand.routes().await.contains(&format!("GET {RULES}")));
+}
+
+/// The two writes whose `404` can mean the rule is gone: a DELETION's
+/// `DELETE` and a DISABLEMENT's `PUT`.
+fn gone_writes() -> [(&'static str, RuleDeploy); 2] {
+    [
         (
-            404,
-            opentide_connectors::connector::RULE_GONE,
-            &["exabeam_rule_missing"][..],
+            "DELETE",
+            rule(Action::Delete(FIRST_ID.to_owned()), Json::Null),
         ),
-    ] {
-        let stand = Stand::start().await;
-        stand.token().await;
-        stand
-            .on(
-                "DELETE",
-                &format!("{RULES}/{FIRST_ID}"),
-                ResponseTemplate::new(status),
+        (
+            "PUT",
+            rule(
+                Action::Update(FIRST_ID.to_owned()),
+                golden("rule-exabeam-threshold-1.0.disable.api.json"),
+            ),
+        ),
+    ]
+}
+
+/// *deploy*, whose *verb* to the rule answers `404`, against the tenant's
+/// rule list *list*: the outcome, every route, and the listing's requests.
+async fn write_404(
+    verb: &str,
+    deploy: &RuleDeploy,
+    list: ResponseTemplate,
+) -> (RuleOutcome, Vec<String>, Vec<Request>) {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            verb,
+            &format!("{RULES}/{FIRST_ID}"),
+            ResponseTemplate::new(404),
+        )
+        .await;
+    stand.on("GET", RULES, list).await;
+    let outcome = deploy_rule(&stand.session(), deploy).await.unwrap();
+    let listings = stand
+        .requests()
+        .await
+        .into_iter()
+        .filter(|request| request.method.as_str() == "GET" && request.url.path() == RULES)
+        .collect();
+    (outcome, stand.routes().await, listings)
+}
+
+/// A DELETION's `DELETE` or a DISABLEMENT's `PUT` answered `404`, which a
+/// route answers too, is confirmed against the tenant's rule list,
+/// unfiltered (a `--prune` delete has no name) and matched on `id` (#3849):
+/// a list without the id (bare or under `rules`) makes the rule gone,
+/// nothing deleted or created, and its id forgotten. Only the deletion is
+/// [`RULE_GONE`](opentide_connectors::connector::RULE_GONE).
+#[tokio::test]
+async fn a_404_to_a_delete_or_a_disable_the_rule_list_confirms_is_gone() {
+    for (verb, deploy) in gone_writes() {
+        for list in [
+            serde_json::json!([{"id": "other-rule", "name": "x"}]),
+            serde_json::json!([]),
+            serde_json::json!({"rules": [{"id": format!("{FIRST_ID}0")}]}),
+        ] {
+            let case = format!("{verb} {list}");
+            let (outcome, routes, listings) = write_404(
+                verb,
+                &deploy,
+                ResponseTemplate::new(200).set_body_json(list),
             )
             .await;
-        let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
-        let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
-        assert_eq!(outcome.state, IdChange::Forget, "{status}");
-        assert!(outcome.failure.is_none());
-        assert_eq!(outcome.done, Some((done, FIRST_ID.to_owned())), "{status}");
-        assert_eq!(warnings(&outcome), said, "{status}");
+            assert_eq!(outcome.state, IdChange::Forget, "{case}");
+            assert!(outcome.failure.is_none(), "{case}");
+            assert_eq!(
+                outcome.done,
+                (verb == "DELETE").then(|| (
+                    opentide_connectors::connector::RULE_GONE,
+                    FIRST_ID.to_owned()
+                )),
+                "{case}"
+            );
+            assert_eq!(warnings(&outcome), ["exabeam_rule_missing"], "{case}");
+            assert_eq!(
+                routes[1..],
+                [format!("{verb} {RULES}/{FIRST_ID}"), format!("GET {RULES}")],
+                "{case}"
+            );
+            assert_eq!(listings.len(), 1, "{case}");
+            assert_eq!(listings[0].url.query(), None, "{case}");
+        }
+    }
+}
+
+/// A `404` the rule list does not confirm fails the rule and keeps its id
+/// (#3849), to a DELETION's `DELETE` as to a DISABLEMENT's `PUT`: the list
+/// still holds the id, the listing fails, or it is not a list of rules with
+/// their ids.
+#[tokio::test]
+async fn a_404_to_a_delete_or_a_disable_the_rule_list_does_not_confirm_fails() {
+    let failed =
+        |why: &str| format!("listing the tenant's rules to confirm it gone failed ({why})");
+    for (verb, deploy) in gone_writes() {
+        let head = format!(
+            "{verb} {RULES}/{FIRST_ID}: HTTP 404, which a route answers too, so Exabeam rule \
+             {FIRST_ID} is not known gone: "
+        );
+        for (list, shown) in [
+            (
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([{"id": "other"}, {"id": FIRST_ID}])),
+                "the tenant's rule list still holds the rule".to_owned(),
+            ),
+            (
+                ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "boom"})),
+                failed(&format!("GET {RULES}: HTTP 500: boom")),
+            ),
+            (
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"page": []})),
+                failed(&format!(
+                    "GET {RULES}: HTTP 200: the answer is not a list of rules"
+                )),
+            ),
+            (
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{"name": "no id"}])),
+                failed(&format!(
+                    "GET {RULES}: HTTP 200: the answer lists a rule that is not an object with \
+                     an id"
+                )),
+            ),
+            (
+                ResponseTemplate::new(200).set_body_json(serde_json::json!(["x"])),
+                failed(&format!(
+                    "GET {RULES}: HTTP 200: the answer lists a rule that is not an object with \
+                     an id"
+                )),
+            ),
+        ] {
+            let case = format!("{verb}: {shown}");
+            let (outcome, routes, listings) = write_404(verb, &deploy, list).await;
+            assert_eq!(outcome.state, IdChange::Keep, "{case}");
+            assert_eq!(outcome.done, None, "{case}");
+            assert!(warnings(&outcome).is_empty(), "{case}");
+            let failure = outcome.failure.as_ref().unwrap();
+            assert_eq!(failure.code, "exabeam_request_failed", "{case}");
+            assert_eq!(
+                failure.message,
+                format!("{head}{shown}; its id is kept"),
+                "{case}"
+            );
+            assert_eq!(
+                routes[1..],
+                [format!("{verb} {RULES}/{FIRST_ID}"), format!("GET {RULES}")],
+                "{case}"
+            );
+            assert_eq!(listings.len(), 1, "{case}");
+        }
     }
 }
 
@@ -379,27 +526,6 @@ async fn an_update_of_a_rule_gone_creates_it_again() {
     let outcome = deploy_rule(&stand.session(), &refused).await.unwrap();
     assert_eq!(failure_code(&outcome), Some("deployment_state_ignored"));
     assert_eq!(stand.routes().await.len(), 2);
-}
-
-#[tokio::test]
-async fn disabling_a_rule_gone_forgets_it() {
-    let stand = Stand::start().await;
-    stand.token().await;
-    stand
-        .on(
-            "PUT",
-            &format!("{RULES}/{FIRST_ID}"),
-            ResponseTemplate::new(404),
-        )
-        .await;
-    let deploy = rule(
-        Action::Update(FIRST_ID.to_owned()),
-        golden("rule-exabeam-threshold-1.0.disable.api.json"),
-    );
-    let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
-    assert_eq!(outcome.state, IdChange::Forget);
-    assert_eq!(warnings(&outcome), ["exabeam_rule_missing"]);
-    assert!(outcome.failure.is_none());
 }
 
 #[tokio::test]

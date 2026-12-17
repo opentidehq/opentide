@@ -447,23 +447,43 @@ fn a_rule_to_disable_that_is_gone_is_forgotten_after_its_failure() {
 }
 
 /// #3849: a `REMOVED` rule whose binding names a rule Google no longer has
-/// (its deployment's read answers `NOT_FOUND`) is `skipped`, `already gone
-/// from the tenant`, counted under no `delete`, and its binding forgotten. A
-/// `404` that is not Google's (a proxy's page) fails the rule and keeps it.
+/// (its deployment's read answers `NOT_FOUND`, and the instance's rule list
+/// answers without it) is `skipped`, `already gone from the tenant`, counted
+/// under no `delete`, and its binding forgotten. A rule list that fails (an
+/// instance that does not exist answers `NOT_FOUND` too), or a `404` that is
+/// not Google's (a proxy's page), fails the rule and keeps it.
 #[test]
 fn a_removed_rule_google_no_longer_has_is_skipped_and_forgotten() {
     let deployment = format!("/v1/{}/rules/{RULE_ID}/deployment", resource());
-    for (reply, status, reason, deleted) in [
+    let not_found = |message: String| {
+        ResponseTemplate::new(404).set_body_json(serde_json::json!({
+            "error": {"code": 404, "status": "NOT_FOUND", "message": message}
+        }))
+    };
+    let listed = ResponseTemplate::new(200).set_body_json(serde_json::json!({"rules": []}));
+    for (reply, list, status, reason, deleted) in [
+        // Google's `NOT_FOUND`, and the instance's rule list without the
+        // rule: gone.
         (
-            ResponseTemplate::new(404).set_body_json(serde_json::json!({
-                "error": {"code": 404, "status": "NOT_FOUND", "message": format!("rule {RULE_ID} not found")}
-            })),
+            not_found(format!("rule {RULE_ID} not found")),
+            Some(listed),
             "skipped",
             Some("already gone from the tenant"),
             true,
         ),
+        // `NOT_FOUND`, and a rule list that answers `NOT_FOUND` too (an
+        // instance that does not exist): not confirmed, the rule fails.
+        (
+            not_found(format!("rule {RULE_ID} not found")),
+            Some(not_found("instance not found".to_owned())),
+            "failed",
+            None,
+            false,
+        ),
+        // Not Google's: no list is read.
         (
             ResponseTemplate::new(404).set_body_string("<html>Not Found</html>"),
+            None,
             "failed",
             None,
             false,
@@ -477,6 +497,13 @@ fn a_removed_rule_google_no_longer_has_is_skipped_and_forgotten() {
                 .and(path(deployment.clone()))
                 .respond_with(reply)
                 .expect(1)
+                .mount(&server)
+                .await;
+            let reads = u64::from(list.is_some());
+            Mock::given(method("GET"))
+                .and(path(format!("/v1/{}/rules", resource())))
+                .respond_with(list.unwrap_or_else(|| ResponseTemplate::new(500)))
+                .expect(reads)
                 .mount(&server)
                 .await;
             Mock::given(method("PATCH"))
