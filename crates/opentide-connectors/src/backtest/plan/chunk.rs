@@ -76,8 +76,9 @@ pub(super) fn tile(
     if by_days {
         step -= step % DAY_NANOS;
     }
-    let limit = i128::try_from(max).unwrap_or(i128::MAX);
-    if (to - from + step - 1) / step > limit {
+    // The chunks it takes: more than `max` is refused before one is built.
+    let wanted = (to - from).cast_unsigned().div_ceil(step.cast_unsigned());
+    if wanted > u128::try_from(max).unwrap_or(u128::MAX) {
         return None;
     }
     let mut chunks = Vec::new();

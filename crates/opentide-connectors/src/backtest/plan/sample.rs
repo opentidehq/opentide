@@ -417,4 +417,16 @@ mod tests {
         assert_eq!(day_and_hour(ts("2026-11-30T00:00:00Z")), (0, 0));
         assert_eq!(day_and_hour(ts("2026-12-06T23:59:59Z")), (6, 23));
     }
+
+    #[test]
+    fn each_pick_of_a_spread_lies_inside_its_own_part_of_the_population() {
+        for seed in 0..64 {
+            let picked = spread(100, 3, seed);
+            assert_eq!(picked.len(), 3);
+            assert!(picked[0] < 33, "{seed}: {picked:?}");
+            assert!((33..66).contains(&picked[1]), "{seed}: {picked:?}");
+            assert!((66..100).contains(&picked[2]), "{seed}: {picked:?}");
+        }
+        assert_eq!(spread(3, 3, 9), [0, 1, 2]);
+    }
 }
