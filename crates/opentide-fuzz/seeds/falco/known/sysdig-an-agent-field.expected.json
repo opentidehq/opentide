@@ -1,0 +1,41 @@
+{
+  "at": [
+    24
+  ],
+  "complete": [
+    32
+  ],
+  "answer": {
+    "setting": {
+      "platform": "sysdig",
+      "profile": "rule"
+    },
+    "text": "evt.type = execve and proc.hash.sha256 = x",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:9-0:10 operator",
+      "0:11-0:17 string",
+      "0:18-0:21 keyword",
+      "0:22-0:38 property",
+      "0:39-0:40 operator",
+      "0:41-0:42 string"
+    ],
+    "at": [
+      {
+        "offset": 24,
+        "hover": "**`proc.hash.sha256`** `CHARBUF`\n\n\n\nSource: syscall (sysdig)"
+      }
+    ],
+    "complete": [
+      {
+        "offset": 32,
+        "items": [
+          "proc.hash.category (property)",
+          "proc.hash.has_match (property)",
+          "proc.hash.sha256 (property)"
+        ]
+      }
+    ]
+  }
+}

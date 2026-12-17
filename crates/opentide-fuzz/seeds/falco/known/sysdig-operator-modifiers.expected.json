@@ -1,0 +1,149 @@
+{
+  "at": [
+    45,
+    74,
+    102,
+    131,
+    166,
+    201,
+    34
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sysdig",
+      "profile": "rule"
+    },
+    "text": "evt.type = execve and (proc.name startswith anyof (a, b) or proc.name == anyof (a, b) or proc.name = oneof (a, b) or proc.name != allof (a, b) or proc.name contains allof (a, b) or proc.name endswith oneof (a, b))",
+    "diagnostics": [
+      {
+        "code": "falco_modifier_unsupported",
+        "severity": "error",
+        "range": "0:33-0:49",
+        "message": "Sysdig does not parse the `anyof` operator modifier and refuses the rule: expand it as `(field startswith a or field startswith b)`"
+      },
+      {
+        "code": "falco_modifier_unsupported",
+        "severity": "error",
+        "range": "0:70-0:78",
+        "message": "Sysdig does not parse the `anyof` operator modifier and refuses the rule: write `in (...)` (for distinct values)"
+      },
+      {
+        "code": "falco_modifier_unsupported",
+        "severity": "error",
+        "range": "0:99-0:106",
+        "message": "Sysdig does not parse the `oneof` operator modifier and refuses the rule: write `in (...)` (for distinct values)"
+      },
+      {
+        "code": "falco_modifier_unsupported",
+        "severity": "error",
+        "range": "0:127-0:135",
+        "message": "Sysdig does not parse the `allof` operator modifier and refuses the rule: write `not field in (...)`"
+      },
+      {
+        "code": "falco_modifier_unsupported",
+        "severity": "error",
+        "range": "0:156-0:170",
+        "message": "Sysdig does not parse the `allof` operator modifier and refuses the rule: expand it as `(field contains a and field contains b)`"
+      },
+      {
+        "code": "falco_modifier_unsupported",
+        "severity": "error",
+        "range": "0:191-0:205",
+        "message": "Sysdig does not parse the `oneof` operator modifier and refuses the rule: there is no direct rewrite, as `oneof` means exactly one value matches: expand it with `and` and `not` (`(field endswith a and not field endswith b) or (not field endswith a and field endswith b)`) or split the rule"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:9-0:10 operator",
+      "0:11-0:17 string",
+      "0:18-0:21 keyword",
+      "0:22-0:23 punctuation.bracket",
+      "0:23-0:32 property",
+      "0:33-0:43 operator",
+      "0:44-0:49 keyword",
+      "0:50-0:51 punctuation.bracket",
+      "0:51-0:52 string",
+      "0:52-0:53 punctuation.delimiter",
+      "0:54-0:55 string",
+      "0:55-0:56 punctuation.bracket",
+      "0:57-0:59 keyword",
+      "0:60-0:69 property",
+      "0:70-0:72 operator",
+      "0:73-0:78 keyword",
+      "0:79-0:80 punctuation.bracket",
+      "0:80-0:81 string",
+      "0:81-0:82 punctuation.delimiter",
+      "0:83-0:84 string",
+      "0:84-0:85 punctuation.bracket",
+      "0:86-0:88 keyword",
+      "0:89-0:98 property",
+      "0:99-0:100 operator",
+      "0:101-0:106 keyword",
+      "0:107-0:108 punctuation.bracket",
+      "0:108-0:109 string",
+      "0:109-0:110 punctuation.delimiter",
+      "0:111-0:112 string",
+      "0:112-0:113 punctuation.bracket",
+      "0:114-0:116 keyword",
+      "0:117-0:126 property",
+      "0:127-0:129 operator",
+      "0:130-0:135 keyword",
+      "0:136-0:137 punctuation.bracket",
+      "0:137-0:138 string",
+      "0:138-0:139 punctuation.delimiter",
+      "0:140-0:141 string",
+      "0:141-0:142 punctuation.bracket",
+      "0:143-0:145 keyword",
+      "0:146-0:155 property",
+      "0:156-0:164 operator",
+      "0:165-0:170 keyword",
+      "0:171-0:172 punctuation.bracket",
+      "0:172-0:173 string",
+      "0:173-0:174 punctuation.delimiter",
+      "0:175-0:176 string",
+      "0:176-0:177 punctuation.bracket",
+      "0:178-0:180 keyword",
+      "0:181-0:190 property",
+      "0:191-0:199 operator",
+      "0:200-0:205 keyword",
+      "0:206-0:207 punctuation.bracket",
+      "0:207-0:208 string",
+      "0:208-0:209 punctuation.delimiter",
+      "0:210-0:211 string",
+      "0:211-0:212 punctuation.bracket",
+      "0:212-0:213 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 45,
+        "hover": "**`anyof`** (Falco)\n\nModifier: at least one value of the list satisfies the operator: `fd.name startswith anyof (/etc, /usr)`.\n\nSysdig does not parse the `anyof` operator modifier and refuses the rule: expand it as `(field startswith a or field startswith b)`. Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n[Falco docs](https://falco.org/docs/concepts/rules/conditions/)"
+      },
+      {
+        "offset": 74,
+        "hover": "**`anyof`** (Falco)\n\nModifier: at least one value of the list satisfies the operator: `fd.name startswith anyof (/etc, /usr)`.\n\nSysdig does not parse the `anyof` operator modifier and refuses the rule: write `in (...)` (for distinct values). Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n[Falco docs](https://falco.org/docs/concepts/rules/conditions/)"
+      },
+      {
+        "offset": 102,
+        "hover": "**`oneof`** (Falco)\n\nModifier: exactly one value of the list satisfies the operator: `proc.name = oneof (a, b)`.\n\nSysdig does not parse the `oneof` operator modifier and refuses the rule: write `in (...)` (for distinct values). Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n[Falco docs](https://falco.org/docs/concepts/rules/conditions/)"
+      },
+      {
+        "offset": 131,
+        "hover": "**`allof`** (Falco)\n\nModifier: every value of the list satisfies the operator: `proc.cmdline contains allof (-e, -c)`.\n\nSysdig does not parse the `allof` operator modifier and refuses the rule: write `not field in (...)`. Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n[Falco docs](https://falco.org/docs/concepts/rules/conditions/)"
+      },
+      {
+        "offset": 166,
+        "hover": "**`allof`** (Falco)\n\nModifier: every value of the list satisfies the operator: `proc.cmdline contains allof (-e, -c)`.\n\nSysdig does not parse the `allof` operator modifier and refuses the rule: expand it as `(field contains a and field contains b)`. Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n[Falco docs](https://falco.org/docs/concepts/rules/conditions/)"
+      },
+      {
+        "offset": 201,
+        "hover": "**`oneof`** (Falco)\n\nModifier: exactly one value of the list satisfies the operator: `proc.name = oneof (a, b)`.\n\nSysdig does not parse the `oneof` operator modifier and refuses the rule: there is no direct rewrite, as `oneof` means exactly one value matches: expand it with `and` and `not` (`(field endswith a and not field endswith b) or (not field endswith a and field endswith b)`) or split the rule. Sysdig refuses every operator modifier, on every source (`falco_modifier_unsupported`).\n\n[Falco docs](https://falco.org/docs/concepts/rules/conditions/)"
+      },
+      {
+        "offset": 34,
+        "hover": "**`startswith`** (Falco)\n\nThe string field starts with the value.\n\n[Falco docs](https://falco.org/docs/concepts/rules/conditions/)"
+      }
+    ],
+    "complete": []
+  }
+}

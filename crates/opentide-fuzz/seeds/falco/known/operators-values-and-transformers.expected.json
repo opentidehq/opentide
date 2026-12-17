@@ -1,0 +1,87 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "proc.pid contains 1 or proc.pid = abc or fd.net = 10.0.0.1 or fd.net = 10.0.0.0/8 or evt.type = opne or evt.type in (open, execve) or tolower(proc.pid) = 1 or len(proc.name) > 3",
+    "diagnostics": [
+      {
+        "code": "falco_operator_type",
+        "severity": "error",
+        "range": "0:9-0:18",
+        "message": "'contains' operator not supported for numeric filters (`proc.pid` is a number (INT64))"
+      },
+      {
+        "code": "falco_value_type",
+        "severity": "error",
+        "range": "0:34-0:37",
+        "message": "abc is not a valid number: `proc.pid` is a number (INT64)"
+      },
+      {
+        "code": "falco_value_type",
+        "severity": "error",
+        "range": "0:50-0:58",
+        "message": "unrecognized IP network 10.0.0.1: `fd.net` is a network (IPNET)"
+      },
+      {
+        "code": "falco_unknown_event",
+        "severity": "error",
+        "range": "0:96-0:100",
+        "message": "unknown event type opne",
+        "suggestion": "open"
+      },
+      {
+        "code": "falco_transformer",
+        "severity": "error",
+        "range": "0:134-0:151",
+        "message": "can't add field transformer: type 'INT64' is not supported by 'tolower' transformer applied on field 'proc.pid'"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:9-0:17 operator",
+      "0:18-0:19 number",
+      "0:20-0:22 keyword",
+      "0:23-0:31 property",
+      "0:32-0:33 operator",
+      "0:34-0:37 string",
+      "0:38-0:40 keyword",
+      "0:41-0:47 property",
+      "0:48-0:49 operator",
+      "0:50-0:58 string",
+      "0:59-0:61 keyword",
+      "0:62-0:68 property",
+      "0:69-0:70 operator",
+      "0:71-0:81 string",
+      "0:82-0:84 keyword",
+      "0:85-0:93 property",
+      "0:94-0:95 operator",
+      "0:96-0:100 string",
+      "0:101-0:103 keyword",
+      "0:104-0:112 property",
+      "0:113-0:115 keyword",
+      "0:116-0:117 punctuation.bracket",
+      "0:117-0:121 string",
+      "0:121-0:122 punctuation.delimiter",
+      "0:123-0:129 string",
+      "0:129-0:130 punctuation.bracket",
+      "0:131-0:133 keyword",
+      "0:134-0:142 function.builtin",
+      "0:142-0:150 property",
+      "0:150-0:151 punctuation.bracket",
+      "0:152-0:153 operator",
+      "0:154-0:155 number",
+      "0:156-0:158 keyword",
+      "0:159-0:163 function.builtin",
+      "0:163-0:172 property",
+      "0:172-0:173 punctuation.bracket",
+      "0:174-0:175 operator",
+      "0:176-0:177 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

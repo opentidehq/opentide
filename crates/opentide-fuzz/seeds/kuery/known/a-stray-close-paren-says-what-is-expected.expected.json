@@ -1,0 +1,35 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a:(1 or 2) ) and b:2",
+    "diagnostics": [
+      {
+        "code": "kuery_parse_error",
+        "severity": "error",
+        "range": "0:11-0:12",
+        "message": "KQL syntax error near `)`; expected `or`, `and`, or end of input"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 punctuation.bracket",
+      "0:3-0:4 number",
+      "0:5-0:7 keyword",
+      "0:8-0:9 number",
+      "0:9-0:10 punctuation.bracket",
+      "0:11-0:12 punctuation.bracket",
+      "0:13-0:16 property",
+      "0:17-0:18 property",
+      "0:18-0:19 operator",
+      "0:19-0:20 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

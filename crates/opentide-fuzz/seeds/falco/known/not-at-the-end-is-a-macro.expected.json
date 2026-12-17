@@ -1,0 +1,24 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "not",
+    "diagnostics": [
+      {
+        "code": "falco_unknown_macro",
+        "severity": "warning",
+        "range": "0:0-0:3",
+        "message": "`not` is not a macro of this block or of the Falco default rules; the tenant must define it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:3 macro"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sysdig",
+      "profile": "rule"
+    },
+    "text": "evt.type = open and ka.verb = get",
+    "diagnostics": [
+      {
+        "code": "falco_unknown_field",
+        "severity": "error",
+        "range": "0:20-0:27",
+        "message": "`ka.verb` is a field of the `k8s_audit` source, not of `syscall`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:9-0:10 operator",
+      "0:11-0:15 string",
+      "0:16-0:19 keyword",
+      "0:20-0:27 property",
+      "0:28-0:29 operator",
+      "0:30-0:33 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
