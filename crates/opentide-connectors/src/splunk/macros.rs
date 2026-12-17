@@ -625,96 +625,24 @@ pub fn unchanged(wanted: &Macro, held: &HeldMacro) -> bool {
     differences(wanted, held).is_empty()
 }
 
-/// The backtick calls in SPL *text*, as (name, arity): text between two
-/// backticks outside a double-quoted value, a backslash escaping the next
-/// character, ```` ``` ```` comments skipped. A call that is not `name` or
-/// `name(a, ...)` with no empty argument is left out.
+/// The backtick calls in SPL *text*, as (name, arity): the calls
+/// [`opentide_core::splunk_macros::calls`] reads (text between two backticks
+/// outside a double-quoted value, a backslash escaping the next character,
+/// ```` ``` ```` comments skipped), so deploy, drift and validation read one
+/// search alike. A malformed call (`name (a)`, an empty argument, unbalanced
+/// quotes or parentheses) or one whose name no macro can have is left out.
 #[must_use]
 pub fn calls(text: &str) -> Vec<(String, usize)> {
-    let mut found = Vec::new();
-    let chars: Vec<char> = text.chars().collect();
-    let mut at = 0;
-    let mut quoted = false;
-    while at < chars.len() {
-        let ch = chars[at];
-        if ch == '\\' {
-            at += 2;
-            continue;
-        }
-        if ch == '"' {
-            quoted = !quoted;
-        } else if ch == '`' && !quoted {
-            if chars[at..].starts_with(&['`', '`', '`']) {
-                // A comment, to its closing three backticks.
-                let rest = at + 3;
-                at = (rest..chars.len().saturating_sub(2))
-                    .find(|&end| chars[end..].starts_with(&['`', '`', '`']))
-                    .map_or(chars.len(), |end| end + 3);
-                continue;
+    opentide_core::splunk_macros::calls(text)
+        .into_iter()
+        .filter_map(|scanned| match scanned {
+            opentide_core::splunk_macros::Scanned::Call(call) if is_name(&call.name) => {
+                let arity = call.arity();
+                Some((call.name, arity))
             }
-            let mut end = at + 1;
-            let mut body = String::new();
-            while end < chars.len() && chars[end] != '`' {
-                if chars[end] == '\\' && end + 1 < chars.len() {
-                    body.push(chars[end + 1]);
-                    end += 2;
-                    continue;
-                }
-                body.push(chars[end]);
-                end += 1;
-            }
-            if end >= chars.len() {
-                break;
-            }
-            if let Some(call) = call(&body) {
-                found.push(call);
-            }
-            at = end + 1;
-            continue;
-        }
-        at += 1;
-    }
-    found
-}
-
-/// The (name, arity) of one call's content.
-fn call(body: &str) -> Option<(String, usize)> {
-    let body = body.trim();
-    let Some((name, rest)) = body.split_once('(') else {
-        return is_name(body).then(|| (body.to_owned(), 0));
-    };
-    let name = name.trim();
-    let inner = rest.strip_suffix(')')?;
-    if !is_name(name) {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut args = vec![String::new()];
-    for ch in inner.chars() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            quoted = !quoted;
-        } else if !quoted && ch == '(' {
-            depth += 1;
-        } else if !quoted && ch == ')' {
-            depth = depth.checked_sub(1)?;
-        } else if !quoted && depth == 0 && ch == ',' {
-            args.push(String::new());
-            continue;
-        }
-        if let Some(last) = args.last_mut() {
-            last.push(ch);
-        }
-    }
-    if quoted || depth != 0 || args.iter().any(|arg| arg.trim().is_empty()) {
-        return None;
-    }
-    Some((name.to_owned(), args.len()))
+            _ => None,
+        })
+        .collect()
 }
 
 /// One macro to apply to one tenant: create or update. Built with
@@ -1952,6 +1880,37 @@ mod tests {
         assert_eq!(calls("`unclosed"), []);
         assert_eq!(calls(r"\`a\` `b`"), [("b".to_owned(), 0)]);
         assert_eq!(calls("` spaced(x) `"), [("spaced".to_owned(), 1)]);
+        // A space before the parenthesis is no call, as validation reads it.
+        assert_eq!(calls("`name (a)` `b`"), [("b".to_owned(), 0)]);
+        // A backtick inside a quoted argument does not close the call.
+        assert_eq!(
+            calls(r#"`m("a`b")` `n`"#),
+            [("m".to_owned(), 1), ("n".to_owned(), 0)]
+        );
+    }
+
+    #[test]
+    fn calls_read_a_search_as_validation_reads_it() {
+        use opentide_core::splunk_macros::{Scanned, calls as core_calls};
+        for text in [
+            "`name (a)`",
+            "`a` `b(1, 2)` `c(` `d e` `f()`",
+            r#"`m("a`b")` x="`q`" ``` `c` ``` `\`e\``"#,
+            "` spaced(x) ` `g(h(1,2), \"i,j\")`",
+        ] {
+            let core: Vec<(String, usize)> = core_calls(text)
+                .into_iter()
+                .filter_map(|scanned| match scanned {
+                    // A name no macro can have resolves nowhere in either.
+                    Scanned::Call(call) if is_name(&call.name) => {
+                        let arity = call.arity();
+                        Some((call.name, arity))
+                    }
+                    Scanned::Call(_) | Scanned::Malformed { .. } => None,
+                })
+                .collect();
+            assert_eq!(calls(text), core, "{text}");
+        }
     }
 
     #[test]
