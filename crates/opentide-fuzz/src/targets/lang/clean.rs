@@ -18,8 +18,9 @@
 //! escaped space, which Lucene's `RANGE_GOOP` ends at), EQL's (none of
 //! 54,387, once a sequence written `with maxspan` before `by`, the builder's
 //! mistake the generator makes on purpose, counts as drawn wrong) and SPL's
-//! (none of 46,930, once a catalog command by its name alone and a wildcard
-//! value in an `eval` expression count as drawn wrong). KQL's writes some that
+//! (none of the 46,708 clean draws of 60,000 fixed-seed buffers of up to 1 KiB,
+//! once a catalog command by its name alone and a wildcard value in an `eval`
+//! expression count as drawn wrong). KQL's writes some that
 //! do not parse without a flaw, and ES|QL's a few (3 in 18,084), so a check
 //! there would fail on the generator. YARA's are held to more (below).
 //!

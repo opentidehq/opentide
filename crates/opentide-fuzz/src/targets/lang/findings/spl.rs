@@ -57,7 +57,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         ("spl_search", search_fault(text, diagnostics)),
         ("spl_mvexpand", mvexpand_fault(text)),
         ("spl_prefix", prefix_fault(text)),
-        ("spl_unknown", unknown_fault(text, diagnostics)),
+        ("spl_unknown", unknown_fault(text, diagnostics, parses)),
         ("spl_where", where_fault(text)),
         ("spl_declared", declared_fault(text, parses)),
     ];
@@ -289,17 +289,21 @@ fn errors(text: &str) -> Vec<String> {
     out
 }
 
-/// `quote`: `<command> ... a'b'` and the same with a space before the quote.
+/// `quote`: the last stage `| <command> ... a'b'` and the same with a space before its
+/// quote. The quote is the last stage's, the stage the command decides: a quote before it
+/// (`stats count by a'b' | sort x`) is read by another command, so the text has none.
 fn quote_fault(text: &str) -> Option<String> {
-    let (_, stage) = text.rsplit_once("| ")?;
+    let (head, stage) = text.rsplit_once("| ")?;
     let command = stage.split(BLANKS).next()?;
     if !NAMES.contains(&command)
         || text.contains(['"', '`', '[', '\\'])
-        || text.matches('\'').count() != 2
+        || head.contains('\'')
+        || stage.contains('|')
+        || stage.matches('\'').count() != 2
     {
         return None;
     }
-    let quote = text.find('\'')?;
+    let quote = text.len() - stage.len() + stage.find('\'')?;
     let before = text.get(..quote)?;
     if !before.ends_with(|c: char| c.is_ascii_alphanumeric()) {
         return None;
@@ -333,10 +337,18 @@ fn sorted_codes(text: &str) -> Vec<String> {
     out
 }
 
+/// Whether `word` is a plain field name: an ASCII letter or `_`, then letters, digits and
+/// `_`.
+fn is_field(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// `mvexpand`: `... | mvexpand x` has the findings of `... | mvexpand(x)`.
 fn mvexpand_fault(text: &str) -> Option<String> {
     let (head, field) = text.rsplit_once(" | mvexpand ")?;
-    if !field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || field.is_empty() {
+    // A field name: a letter or `_` first (`mvexpand(1abc)` reads a number).
+    if !is_field(field) {
         return None;
     }
     let called = format!("{head} | mvexpand({field})");
@@ -378,8 +390,9 @@ fn captures_after(text: &str, from: usize) -> Vec<(usize, String)> {
 
 /// Whether `args`, the end of `text`, has the captures it has in `{head}search {args}`,
 /// when that parses: what `unknown` and `where` hold. `args` has no quote, backtick,
-/// bracket, pipe or backslash.
-fn searched_fault(text: &str, head: &str, args: &str) -> Option<String> {
+/// bracket, pipe or backslash. `only`, when given, keeps the tokens that start at those
+/// offsets of `args`, and no other.
+fn searched_fault(text: &str, head: &str, args: &str, only: Option<&[usize]>) -> Option<String> {
     if args.is_empty() || args.contains(['"', '\'', '`', '[', ']', '|', '\\']) {
         return None;
     }
@@ -388,25 +401,55 @@ fn searched_fault(text: &str, head: &str, args: &str) -> Option<String> {
         return None;
     }
     let at = text.len().checked_sub(args.len())?;
+    let kept = |captures: Vec<(usize, String)>| -> Vec<(usize, String)> {
+        captures
+            .into_iter()
+            .filter(|(at, _)| only.is_none_or(|only| only.contains(at)))
+            .collect()
+    };
     let (read, alone) = (
-        captures_after(text, at),
-        captures_after(&searched, searched.len() - args.len()),
+        kept(captures_after(text, at)),
+        kept(captures_after(&searched, searched.len() - args.len())),
     );
     (read != alone).then(|| format!("they highlight {read:?}, and after `search` {alone:?}"))
 }
 
-/// `unknown`: the last stage `| cmd args` of a command opentide does not know, its
-/// arguments with a call (`now()`), highlights its arguments as `| search args` does.
-fn unknown_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+/// The search's own forms written as a call, which it reads as no function: `TERM(x)`,
+/// `CASE(x)`, `PREFIX(x)`, and the operators (`x IN(a)`).
+const SEARCH_FORMS: [&str; 7] = ["TERM", "CASE", "PREFIX", "IN", "NOT", "AND", "OR"];
+
+/// The offsets in `args` of the names of its calls (`now()`: a name, then `(`), but the
+/// search's own forms ([`SEARCH_FORMS`]).
+fn calls(args: &str) -> Vec<usize> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = Vec::new();
+    for (open, _) in args.match_indices('(') {
+        let before = args.get(..open).unwrap_or_default();
+        let from = before.trim_end_matches(word).len();
+        let name = before.get(from..).unwrap_or_default();
+        let search = SEARCH_FORMS.iter().any(|f| name.eq_ignore_ascii_case(f));
+        if is_field(name) && !search {
+            out.push(from);
+        }
+    }
+    out
+}
+
+/// `unknown`: in a text that parses, the last stage `| cmd args` of a command opentide does
+/// not know, its arguments with a call (`now()`), highlights the names of its calls as
+/// `| search args` does (the lexer's `call_words`): what the search's other words read
+/// after an unknown command is not the call's to say.
+fn unknown_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Option<String> {
     let (head, stage) = text.rsplit_once(" | ")?;
     let (command, args) = stage.split_once(' ')?;
     let unknown = diagnostics
         .iter()
         .any(|d| d.code == codes::SPL_UNKNOWN_COMMAND && covered(text, d).starts_with(command));
-    if !unknown || !args.contains("()") {
+    let called = calls(args);
+    if !parses || !unknown || called.is_empty() {
         return None;
     }
-    searched_fault(text, &format!("{head} | "), args)
+    searched_fault(text, &format!("{head} | "), args, Some(&called))
         .map(|fault| format!("`{command}`'s arguments: {fault}"))
 }
 
@@ -425,7 +468,7 @@ fn where_fault(text: &str) -> Option<String> {
     {
         return None;
     }
-    searched_fault(text, &format!("{head}| "), args)
+    searched_fault(text, &format!("{head}| "), args, None)
         .map(|fault| format!("after `{command}`'s `where`: {fault}"))
 }
 
@@ -495,6 +538,9 @@ fn sourcetypes(text: &str) -> Option<Vec<Named<'_>>> {
             // `NOT NOT a` and a `NOT` before a `)` or a `,`: shapes the scan and Splunk
             // may read apart.
             "NOT" if not => return None,
+            // A `NOT` inside a negated group cancels the group's (`NOT (NOT a)` is `a`):
+            // left to Splunk, as `NOT NOT` is.
+            "NOT" if negated => return None,
             "NOT" => {
                 not = true;
                 continue;
@@ -609,7 +655,7 @@ mod tests {
     }
 
     /// The texts of the seeds this module adds to `seeds/spl`.
-    const SEEDS: [&str; 22] = [
+    const SEEDS: [&str; 26] = [
         "index=a | stats count | ",
         "index=a | join x [search b]",
         "NOT a=1",
@@ -632,6 +678,10 @@ mod tests {
         "index=a NOT sourcetype=b sourcetype=c",
         "index=a NOT (sourcetype IN (b) sourcetype=c)",
         "| tstats count where index=a by PREFIX(dst=) | rename dst= as dest",
+        "index=a | stats count by a'b' | sort x",
+        "index=a | mvexpand 1abc",
+        "index=a | foo now() TERM(x)",
+        "index=a NOT (NOT sourcetype=b)",
     ];
 
     /// The seed files hold these texts, behind the default mode and setting.
@@ -793,11 +843,49 @@ mod tests {
             None,
             "eval is not held"
         );
+        // A quote of an earlier stage is another command's: the texts pass, and the check
+        // holds none of them.
+        for text in [
+            "index=a | stats count by a'b' | sort x",
+            "index=a | stats count as c'd' | table c",
+            "index=a | stats count as c'd' | sort c'd'",
+        ] {
+            assert_eq!(quote_fault(text), None, "{text}");
+            let (diagnostics, tokens) = analysis(text);
+            exercise(text, &diagnostics, &tokens);
+        }
+        assert_eq!(
+            quote_fault("index=a | fields a'b'| x"),
+            None,
+            "a `|` in the stage"
+        );
+        assert_eq!(quote_fault("index=a | fields a'b'c'"), None, "three quotes");
+        // The quote held is the last stage's: in a text with a quote nowhere else, a space
+        // before it changes no error.
+        let later = "index=a | stats count | sort x | fields a'b'";
+        assert_eq!(quote_fault(later), None);
+        assert_eq!(
+            errors(later),
+            errors("index=a | stats count | sort x | fields a 'b'")
+        );
         assert_eq!(search_fault("==1", &[]), None);
         let error = finding("==1", 0, 2, codes::SPL_PARSE_ERROR);
         assert!(search_fault("==1", std::slice::from_ref(&error)).is_some());
         assert_eq!(search_fault("a==1", &[error]), None);
         assert_eq!(mvexpand_fault(SEEDS[10]), None);
+        // A name that starts with a digit is no field: `mvexpand(1abc)` reads a number.
+        let digit = "index=a | mvexpand 1abc";
+        assert_eq!(mvexpand_fault(digit), None);
+        let (diagnostics, tokens) = analysis(digit);
+        exercise(digit, &diagnostics, &tokens);
+        assert_ne!(
+            sorted_codes(digit),
+            sorted_codes("index=a | mvexpand(1abc)"),
+            "the two read apart"
+        );
+        assert_eq!(mvexpand_fault("index=a | mvexpand _b1"), None);
+        assert!(is_field("_b1") && is_field("a") && is_field("B_2"));
+        assert!(!is_field("1abc") && !is_field("") && !is_field("a-b"));
         assert_eq!(prefix_fault(SEEDS[21]), None);
         assert_eq!(errors(SEEDS[21]), Vec::<String>::new());
         assert_eq!(
@@ -819,16 +907,60 @@ mod tests {
     fn an_unknown_command_reads_search_words() {
         let text = SEEDS[12];
         let (diagnostics, _) = analysis(text);
-        assert_eq!(unknown_fault(text, &diagnostics), None);
+        assert_eq!(unknown_fault(text, &diagnostics, true), None);
         assert_eq!(
-            unknown_fault("index=a | stats now()", &[]),
+            unknown_fault("index=a | stats now()", &[], true),
             None,
             "a known command"
         );
         // `eval` reads `now()` as a call, not as a search word.
         let eval = "index=a | eval now()";
         let told = finding(eval, 10, 14, codes::SPL_UNKNOWN_COMMAND);
-        assert!(unknown_fault(eval, &[told]).is_some());
+        assert!(unknown_fault(eval, std::slice::from_ref(&told), true).is_some());
+        assert_eq!(unknown_fault(eval, &[told], false), None, "a broken text");
+        let nothing = "index=a | eval x";
+        let told = finding(nothing, 10, 14, codes::SPL_UNKNOWN_COMMAND);
+        assert_eq!(unknown_fault(nothing, &[told], true), None, "no call");
+    }
+
+    /// What the search reads otherwise after an unknown command is not held: only the
+    /// names of the calls.
+    #[test]
+    fn an_unknown_command_holds_only_its_calls() {
+        for text in [
+            "index=a | foo now() TERM(x)",
+            "index=a | foo now() CASE(x)",
+            "index=a | foo now() PREFIX(x)",
+            "index=a | foo now() x IN (a, b)",
+            "index=a | foo now() x IN(a, b)",
+            "index=a | foo now() x==1",
+        ] {
+            let (diagnostics, tokens) = analysis(text);
+            let parses = !syntax_error(&diagnostics);
+            assert_eq!(unknown_fault(text, &diagnostics, parses), None, "{text}");
+            exercise(text, &diagnostics, &tokens);
+        }
+        assert!(syntax_error(&analysis("index=a | foo now() x==1").0));
+        assert_eq!(calls("now() x"), [0]);
+        assert_eq!(calls("a b(c) d_1 (e) f(g(h))"), [2, 15, 17]);
+        assert_eq!(
+            calls("TERM(x) case(x) Prefix(x) x IN(a) NOT(b) AND(c) or(d)"),
+            Vec::<usize>::new(),
+            "the search's own forms"
+        );
+        assert_eq!(
+            calls("1a() _b()"),
+            [5],
+            "a name starts with a letter or `_`"
+        );
+        assert_eq!(calls("x"), Vec::<usize>::new());
+        // `stats` reads `foo` as a call and `x` as a field: only `foo` is held.
+        assert!(searched_fault("| stats foo() x", "| ", "foo() x", Some(&[0])).is_some());
+        assert_eq!(
+            searched_fault("| stats a foo()", "| ", "a foo()", Some(&[9])),
+            None,
+            "no token there"
+        );
     }
 
     #[test]
@@ -837,9 +969,9 @@ mod tests {
             assert_eq!(where_fault(text), None, "{text}");
         }
         // `stats` reads `foo()` as a call, not as a search word.
-        assert!(searched_fault("| stats foo()", "| ", "foo()").is_some());
+        assert!(searched_fault("| stats foo()", "| ", "foo()", None).is_some());
         assert_eq!(
-            searched_fault("| stats foo(", "| ", "foo("),
+            searched_fault("| stats foo(", "| ", "foo(", None),
             None,
             "`| search foo(` does not parse"
         );
@@ -919,6 +1051,15 @@ mod tests {
         for (text, why) in [
             ("index=a not sourcetype=b", "not Splunk's NOT"),
             ("index=a NOT NOT sourcetype=b", "NOT NOT"),
+            ("index=a NOT (NOT sourcetype=b)", "a NOT in a negated group"),
+            (
+                "index=a NOT (NOT (sourcetype=b))",
+                "a NOT in a negated group",
+            ),
+            (
+                "index=a NOT (a=1 NOT sourcetype=b)",
+                "a NOT in a negated group",
+            ),
             ("index=a NOT", "NOT at the end"),
             ("index=a (NOT) sourcetype=b", "NOT before a `)`"),
             ("index=a (sourcetype=b", "a group open"),
@@ -947,6 +1088,17 @@ mod tests {
             assert_eq!(declared_fault(text, true), None, "{text}");
         }
         assert_eq!(declared_fault("index=a", true), None, "none read");
+        for text in [
+            "index=a NOT (NOT sourcetype=b)",
+            "index=a NOT (NOT (sourcetype=b))",
+        ] {
+            assert_eq!(declared_fault(text, true), None, "{text}");
+        }
+        // A `NOT` in a group no `NOT` takes out is read.
+        assert_eq!(
+            sourcetypes("index=a (NOT sourcetype=b) (a=1 NOT sourcetype=c)"),
+            Some(vec![named("b", 24, true), named("c", 47, true)])
+        );
         assert_eq!(declared_fault(SEEDS[19], false), None, "a broken text");
     }
 
