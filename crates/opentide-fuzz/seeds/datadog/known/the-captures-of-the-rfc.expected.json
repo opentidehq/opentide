@@ -1,0 +1,74 @@
+{
+  "at": [
+    1,
+    13,
+    39,
+    60
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@evt.outcome:FAILURE source:x #d:>1 NOT a OR b @x:[1 TO 5] CIDR(@ip, 10.0.0.0/8) \"p\" w* \\:",
+    "diagnostics": [
+      {
+        "code": "datadog_mixed_boolean",
+        "severity": "warning",
+        "range": "0:0-0:90",
+        "message": "OR beside AND without parentheses: `@evt.outcome:FAILURE source:x #d:>1 NOT …` is read as one AND group (AND, written or implied, binds tighter than OR); add parentheses to say which you mean"
+      }
+    ],
+    "tokens": [
+      "0:0-0:12 property",
+      "0:12-0:13 operator",
+      "0:13-0:20 string",
+      "0:21-0:27 property",
+      "0:27-0:28 operator",
+      "0:28-0:29 string",
+      "0:30-0:32 variable",
+      "0:32-0:33 operator",
+      "0:33-0:34 operator",
+      "0:34-0:35 number",
+      "0:36-0:39 keyword",
+      "0:40-0:41 string",
+      "0:42-0:44 keyword",
+      "0:45-0:46 string",
+      "0:47-0:49 property",
+      "0:49-0:50 operator",
+      "0:50-0:51 punctuation.bracket",
+      "0:51-0:52 number",
+      "0:53-0:55 keyword",
+      "0:56-0:57 number",
+      "0:57-0:58 punctuation.bracket",
+      "0:59-0:63 function.builtin",
+      "0:63-0:64 punctuation.bracket",
+      "0:64-0:67 property",
+      "0:67-0:68 punctuation.delimiter",
+      "0:69-0:79 constant",
+      "0:79-0:80 punctuation.bracket",
+      "0:81-0:84 string",
+      "0:85-0:86 string",
+      "0:86-0:87 operator",
+      "0:88-0:90 constant"
+    ],
+    "at": [
+      {
+        "offset": 1,
+        "hover": "**@evt.outcome** (string): Datadog standard attribute, Events. Set by Logs."
+      },
+      {
+        "offset": 13
+      },
+      {
+        "offset": 39
+      },
+      {
+        "offset": 60,
+        "hover": "**CIDR**: `CIDR(@attribute, block, …)` matches an IP attribute inside any of the IPv4 or IPv6 CIDR blocks.\n\n[Search syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)"
+      }
+    ],
+    "complete": []
+  }
+}

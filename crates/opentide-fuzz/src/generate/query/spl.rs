@@ -38,21 +38,34 @@ const FIELDS: &[&str] = &[
 
 /// A query drawn from `u`.
 pub fn query(u: &mut Unstructured<'_>) -> String {
+    drawn(u).0
+}
+
+/// A query drawn from `u`, and whether it was drawn something wrong: a flaw, or what
+/// Splunk's grammar refuses and the generator writes all the same (a catalog command
+/// by its name alone, a wildcard value in an `eval` expression). One drawn neither
+/// parses, and the `spl` target holds it to that.
+pub fn drawn(u: &mut Unstructured<'_>) -> (String, bool) {
     let mut draw = Draw::new(u);
     let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
-    Spl {
+    let flawed = flaws.pending();
+    let mut spl = Spl {
         d: draw,
         depth: Depth::new(2),
         flaws,
+        wrong: false,
         cat: catalog::spl(),
-    }
-    .query()
+    };
+    let text = spl.query();
+    (text, flawed || spl.wrong)
 }
 
 struct Spl<'u, 'a> {
     d: Draw<'u, 'a>,
     depth: Depth,
     flaws: Flaws,
+    /// Whether something Splunk's grammar refuses was written.
+    wrong: bool,
     cat: &'static catalog::Spl,
 }
 
@@ -206,12 +219,12 @@ impl Spl<'_, '_> {
             return if self.d.flip() {
                 self.field()
             } else {
-                self.value()
+                self.expr_value()
             };
         }
         let text = choose!(self.d;
             4 => self.field(),
-            3 => self.value(),
+            3 => self.expr_value(),
             4 => self.call(false),
             3 => self.operation(),
             1 => format!("if({}, {}, {})", self.condition(), self.expr(), self.expr()),
@@ -219,6 +232,13 @@ impl Spl<'_, '_> {
         );
         self.depth.leave();
         text
+    }
+
+    /// A value in an expression: a wildcard (`a*`) is no value there.
+    fn expr_value(&mut self) -> String {
+        let value = self.value();
+        self.wrong |= value.ends_with('*');
+        value
     }
 
     /// `field <operator> expression`, the operator drawn first.
@@ -237,7 +257,7 @@ impl Spl<'_, '_> {
             else 1 => format!(
                 "{}!={} AND {} < {}",
                 self.field(),
-                self.value(),
+                self.expr_value(),
                 self.field(),
                 self.d.below(100)
             ),
@@ -404,6 +424,8 @@ impl Spl<'_, '_> {
 
     /// A command of the catalog by its name alone, or one it does not have.
     fn catalog_command(&mut self) -> String {
+        // By its name alone: many need arguments.
+        self.wrong = true;
         if self.flaws.take(Flaw::UnknownName) {
             return format!("no_such_{}", self.word());
         }
@@ -432,6 +454,7 @@ mod tests {
                     d,
                     depth: Depth::new(2),
                     flaws,
+                    wrong: false,
                     cat: catalog::spl(),
                 })
             })

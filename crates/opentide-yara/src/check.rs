@@ -252,7 +252,17 @@ impl<'a> Checker<'a> {
     /// parenthesis in a string, a regexp or a comment is none, and a range
     /// only ever widens to a pair that matches.
     fn written(&self, e: &Expr) -> (usize, usize) {
-        let (mut start, mut end) = (start_of(e), end_of(e));
+        self.widened(start_of(e), end_of(e))
+    }
+
+    /// The range from where `first` starts to where `last` ends as written,
+    /// widened as [`Checker::written`] does: `((1) - 5) .. ((1) - 7)` holds
+    /// both bounds' own parentheses, not half of them.
+    fn written_between(&self, first: &Expr, last: &Expr) -> (usize, usize) {
+        self.widened(start_of(first), end_of(last))
+    }
+
+    fn widened(&self, mut start: usize, mut end: usize) -> (usize, usize) {
         loop {
             let open = self
                 .paren_open
@@ -1016,7 +1026,7 @@ impl<'a> Checker<'a> {
             self.error(
                 codes::YARA_TYPE,
                 "YARA compares and computes with integers, floats and strings; this operand is a boolean".to_string(),
-                span(&e.span()),
+                self.written(e),
             );
             return Ty::Unknown;
         }
@@ -1124,7 +1134,7 @@ impl<'a> Checker<'a> {
             &ty,
             ty.is_int(),
             "`~` takes an integer",
-            span(&u.operand.span()),
+            self.written(&u.operand),
         );
         Ty::Int
     }
@@ -1137,7 +1147,7 @@ impl<'a> Checker<'a> {
                 &ty,
                 ty.is_str(),
                 "string operators take strings",
-                span(&operand.span()),
+                self.written(operand),
             );
         }
         Ty::Bool
@@ -1150,14 +1160,14 @@ impl<'a> Checker<'a> {
             &l,
             l.is_str(),
             "`matches` takes a string on its left",
-            span(&b.lhs.span()),
+            self.written(&b.lhs),
         );
         let r = self.expr(&b.rhs);
         self.expect(
             &r,
             matches!(r, Ty::Regexp | Ty::Unknown),
             "`matches` takes a regular expression on its right",
-            span(&b.rhs.span()),
+            self.written(&b.rhs),
         );
         Ty::Bool
     }
@@ -1165,7 +1175,7 @@ impl<'a> Checker<'a> {
     /// `for n of (...): (...)`.
     fn for_of(&mut self, f: &ForOf<'_>) -> Ty {
         if let Quantifier::Percentage(e) = &f.quantifier {
-            self.yara_x_only("A percentage in `for … of`", span(&e.span()));
+            self.yara_x_only("A percentage in `for … of`", self.written(e));
         }
         let size = self.pattern_set(&f.pattern_set);
         self.quantifier(&f.quantifier, Some(size));
@@ -1200,13 +1210,13 @@ impl<'a> Checker<'a> {
                 &ty,
                 ty.is_int(),
                 "a string index is an integer",
-                span(&index.span()),
+                self.written(index),
             );
             if let Some(v) = self.folds.bits(index).filter(|&v| v < 1) {
                 self.error(
                     codes::YARA_NUMBER_OUT_OF_RANGE,
                     format!("a string's matches are numbered from 1; `{v}` is no index"),
-                    span(&index.span()),
+                    self.written(index),
                 );
             }
         }
@@ -1239,7 +1249,7 @@ impl<'a> Checker<'a> {
                         self.index(
                             base,
                             &lookup.index,
-                            span(&lookup.primary.span().combine(&lookup.index.span())),
+                            self.written_between(&lookup.primary, &lookup.index),
                         )
                     }
                     other => {
@@ -1318,7 +1328,7 @@ impl<'a> Checker<'a> {
                 &ty,
                 ty.is_int(),
                 "`%` takes integers",
-                span(&operand.span()),
+                self.written(operand),
             );
         }
         Ty::Int
@@ -1334,7 +1344,7 @@ impl<'a> Checker<'a> {
                 &ty,
                 ty.is_int(),
                 "bitwise operators take integers",
-                span(&operand.span()),
+                self.written(operand),
             );
         }
         Ty::Int
@@ -1433,7 +1443,7 @@ impl<'a> Checker<'a> {
             }
         };
         if let (Quantifier::Percentage(e), Some(_)) = (&of.quantifier, &of.anchor) {
-            self.yara_x_only("A percentage with `at` or `in`", span(&e.span()));
+            self.yara_x_only("A percentage with `at` or `in`", self.written(e));
         }
         self.quantifier(&of.quantifier, size);
         if let Some(MatchAnchor::At(a)) = &of.anchor {
@@ -1446,7 +1456,7 @@ impl<'a> Checker<'a> {
                 self.warn(
                     codes::YARA_SUSPICIOUS_EXPRESSION,
                     "multiple strings at an offset is usually false".to_string(),
-                    span(&a.expr.span()),
+                    self.written(&a.expr),
                 );
             }
         }
@@ -1537,7 +1547,7 @@ impl<'a> Checker<'a> {
     /// `for n x in ...: (...)`.
     fn for_in(&mut self, f: &ForIn<'_>) -> Ty {
         if let Quantifier::Percentage(e) = &f.quantifier {
-            self.yara_x_only("A percentage in `for … in`", span(&e.span()));
+            self.yara_x_only("A percentage in `for … in`", self.written(e));
         }
         self.quantifier(&f.quantifier, None);
         let mut scope = BTreeMap::new();
@@ -1631,7 +1641,7 @@ impl<'a> Checker<'a> {
             self.error(
                 codes::YARA_NUMBER_OUT_OF_RANGE,
                 format!("invalid value in condition: a quantifier of {v}"),
-                span(&e.span()),
+                self.written(e),
             );
         }
         match q {
@@ -1642,7 +1652,7 @@ impl<'a> Checker<'a> {
                     &ty,
                     ty.is_int(),
                     "a percentage is an integer",
-                    span(&e.span()),
+                    self.written(e),
                 );
                 if let Expr::LiteralInteger(i) = e
                     && !(0..=100).contains(&i.value)
@@ -1661,7 +1671,7 @@ impl<'a> Checker<'a> {
                     &ty,
                     ty.is_int(),
                     "a quantifier is an integer",
-                    span(&e.span()),
+                    self.written(e),
                 );
                 if let Expr::LiteralInteger(i) = e {
                     if i.value == 0 {
@@ -1694,13 +1704,13 @@ impl<'a> Checker<'a> {
                     &ty,
                     ty.is_int(),
                     "`at` takes an integer offset",
-                    span(&a.expr.span()),
+                    self.written(&a.expr),
                 );
                 if self.folds.value(&a.expr).is_some_and(|v| v < 0) || is_unsigned(&a.expr) {
                     self.error(
                         codes::YARA_NUMBER_OUT_OF_RANGE,
                         "an offset is between 0 and 2^63 - 1".to_string(),
-                        span(&a.expr.span()),
+                        self.written(&a.expr),
                     );
                 }
             }
@@ -1717,10 +1727,10 @@ impl<'a> Checker<'a> {
                 &ty,
                 ty.is_int(),
                 "a range bound is an integer",
-                span(&bound.span()),
+                self.written(bound),
             );
         }
-        let at = span(&range.lower_bound.span().combine(&range.upper_bound.span()));
+        let at = self.written_between(&range.lower_bound, &range.upper_bound);
         if is_unsigned(&range.lower_bound) || is_unsigned(&range.upper_bound) {
             self.error(
                 codes::YARA_NUMBER_OUT_OF_RANGE,
@@ -1898,7 +1908,7 @@ impl<'a> Checker<'a> {
                     &ty,
                     ty.is_int(),
                     "an array index is an integer",
-                    span(&index.span()),
+                    self.written(index),
                 );
                 element_ty(module, format!("{path}[]"), element)
             }
@@ -1911,7 +1921,7 @@ impl<'a> Checker<'a> {
                     &ty,
                     ty.is_str(),
                     "a dictionary key is a string",
-                    span(&index.span()),
+                    self.written(index),
                 );
                 element_ty(module, format!("{path}{{}}"), element)
             }
@@ -3043,6 +3053,147 @@ fn hex_fragments(sub: &HexSubPattern) -> Vec<Vec<Vec<MaskedByte>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A finding about an expression whose first operand is in parentheses
+    /// shows the expression with them (`(1) + 1 < 2`, not `1) + 1 < 2`): the
+    /// parser's span of `(1) + 1 < 2` starts at the `1` (#3953). One row per
+    /// place the checker reports an expression: the condition, the text of the
+    /// range of the one finding whose message holds the fragment.
+    const PARENTHESISED_OPERANDS: [(&str, &str, &str); 25] = [
+        // The issue: a comparison, a boolean operand of `==`, whose left
+        // operand is parenthesised.
+        (
+            "(1) + 1 < 2 == 3",
+            "(1) + 1 < 2",
+            "this operand is a boolean",
+        ),
+        (
+            "not ((1) + 1 < 2 == 3)",
+            "(1) + 1 < 2",
+            "this operand is a boolean",
+        ),
+        ("((1) + 1.5) % 2 == 1", "(1) + 1.5", "`%` takes integers"),
+        (
+            "((1) + 1.5) & 2 == 1",
+            "(1) + 1.5",
+            "bitwise operators take integers",
+        ),
+        ("~((1) + 1.5) == 1", "(1) + 1.5", "`~` takes an integer"),
+        (
+            "((1) + 1) contains \"a\"",
+            "(1) + 1",
+            "string operators take strings",
+        ),
+        (
+            "((1) + 1) matches /a/",
+            "(1) + 1",
+            "`matches` takes a string on its left",
+        ),
+        (
+            "\"a\" matches ((1) + 1)",
+            "(1) + 1",
+            "`matches` takes a regular expression",
+        ),
+        ("((1) - 5) of them", "(1) - 5", "a quantifier of -4"),
+        (
+            "((1) + 1.5) of them",
+            "(1) + 1.5",
+            "a quantifier is an integer",
+        ),
+        (
+            "((1) + 1.5)% of them",
+            "(1) + 1.5",
+            "a percentage is an integer",
+        ),
+        (
+            "$a at ((1) + 1.5)",
+            "(1) + 1.5",
+            "`at` takes an integer offset",
+        ),
+        ("$a at ((1) - 5)", "(1) - 5", "an offset is between"),
+        (
+            "$a in (((1) + 1.5) .. 10)",
+            "(1) + 1.5",
+            "a range bound is an integer",
+        ),
+        (
+            "$a in (0 .. ((1) + 1.5))",
+            "(1) + 1.5",
+            "a range bound is an integer",
+        ),
+        // Both bounds' own parentheses, not half of them.
+        (
+            "$a in (((1) - 5) .. ((1) - 7))",
+            "((1) - 5) .. ((1) - 7)",
+            "can not be negative",
+        ),
+        (
+            "@a[((1) + 1.5)] == 1",
+            "(1) + 1.5",
+            "a string index is an integer",
+        ),
+        ("@a[((1) - 5)] == 1", "(1) - 5", "numbered from 1"),
+        (
+            "pe.sections[((1) + 1.5)].name == \"a\"",
+            "(1) + 1.5",
+            "an array index is an integer",
+        ),
+        (
+            "pe.version_info[((1) + 1)] == \"a\"",
+            "(1) + 1",
+            "a dictionary key is a string",
+        ),
+        (
+            "pe.sections[0].name[((1) + 1)] == \"a\"",
+            "name[((1) + 1)",
+            "only arrays and dictionaries",
+        ),
+        (
+            "2 of ($a) at ((1) + 1)",
+            "(1) + 1",
+            "multiple strings at an offset",
+        ),
+        (
+            "((1) + 1)% of ($a) at 0",
+            "(1) + 1",
+            "A percentage with `at` or `in`",
+        ),
+        (
+            "for ((1) + 1)% of ($a) : (true)",
+            "(1) + 1",
+            "A percentage in `for … of`",
+        ),
+        (
+            "for ((1) + 1)% i in (0..1) : (true)",
+            "(1) + 1",
+            "A percentage in `for … in`",
+        ),
+    ];
+
+    #[test]
+    fn a_finding_about_an_expression_holds_the_parentheses_it_starts_in() {
+        let ctx = crate::Context {
+            profile: None,
+            yara_x_syntax: crate::YaraXSyntax::Refused,
+        };
+        for (condition, text, fragment) in PARENTHESISED_OPERANDS {
+            let source = format!(
+                "import \"pe\" rule r {{ strings: $a = \"abcdefgh\" condition: $a and {condition} }}"
+            );
+            let shown: Vec<String> = crate::diagnostics(&source, &ctx)
+                .iter()
+                .filter(|d| d.message.contains(fragment))
+                .map(|d| {
+                    let (start, end) = (d.range.start.character, d.range.end.character);
+                    source
+                        .get(start as usize..end as usize)
+                        .unwrap_or_default()
+                        .to_string()
+                })
+                .collect();
+            assert_eq!(shown, [text], "{condition}");
+        }
+    }
 
     /// A rule of n strings, used by name, by a set of names and by `them`,
     /// looks at a number of strings that grows with n: a scan of the rule's

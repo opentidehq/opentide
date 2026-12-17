@@ -406,18 +406,18 @@ impl Rule {
             }
             p += 1;
         }
-        if fixed && self.interval == 1 {
-            for (first, jump) in zone.gaps(lowest, to) {
-                for n in first..first + jump {
-                    if !self.names(n, clock) {
-                        continue;
-                    }
-                    let t = zone.instant(n)?;
-                    // a time before the start's own on the clock is not in the series
-                    if n >= start_wall && t >= from && t < to && self.keeps_until(zone, t) {
-                        fires.push(t);
-                        capped(&mut fires, cap)?;
-                    }
+        // a rule without BYHOUR names no time of a gap, and one with an INTERVAL
+        // over 1 has no change of the clock here (refused above)
+        for (first, jump) in zone.gaps(lowest, to) {
+            for n in first..first + jump {
+                if !self.names(n, clock) {
+                    continue;
+                }
+                let t = zone.instant(n)?;
+                // a time before the start's own on the clock is not in the series
+                if n >= start_wall && t >= from && t < to && self.keeps_until(zone, t) {
+                    fires.push(t);
+                    capped(&mut fires, cap)?;
                 }
             }
         }
@@ -561,11 +561,14 @@ impl Rule {
             start_day
         };
         let step_days = self.interval.saturating_mul(if weekly { 7 } else { 1 });
-        // a local day's times are at most 14 hours from their instants
-        let guard = 14 * 3_600;
+        // a local day's times are less than 26 hours from their instants: the
+        // most an offset can be either way (jiff's range; the database's own go
+        // past 15 hours, Manila's -15:56 and Juneau's +15:02 before they
+        // took a zone's time)
+        let guard = 26 * 3_600;
         let lowest = from.max(start);
-        let span = if weekly { 7 } else { 1 };
-        let first = (lowest - guard).div_euclid(DAY) - span - base_day;
+        // no day before this one has a time at or after `lowest`
+        let first = (lowest - guard).div_euclid(DAY) - base_day;
         let mut p = first.div_euclid(step_days).max(0);
         let mut fires = Vec::new();
         let mut periods = 0_usize;
