@@ -120,6 +120,19 @@ fn crowdstrike_deploy_sends_the_documented_requests() {
     cassette
         .interactions
         .push(read_of(&missing, 404, NOT_SERVED));
+    // The read of `cs-rule-1` before each of the three `PATCH`es (#3580),
+    // which the Python client did not send: the stand-in holds the rule
+    // under another name, so each update is a change and is written. The
+    // interactions are `token, POST, PATCH, PATCH, DELETE, POST, PATCH, ...`.
+    let delete = cassette.interactions[4].clone();
+    assert_eq!(delete.request.method, "DELETE");
+    let held = held_rule_body("cs-rule-1", "Encoded PowerShell", "active");
+    for at in [6, 3, 2] {
+        assert_eq!(cassette.interactions[at].request.method, "PATCH");
+        cassette
+            .interactions
+            .insert(at, read_of(&delete, 200, &held));
+    }
     let replay = cassette_support::replay_cassette(cassette, &[SECRET]);
     let (tenant, http) = tenant(
         &replay,
@@ -224,6 +237,35 @@ fn read_of(
     read.response.status = status;
     read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
     read
+}
+
+/// The answer of a `GET ?ids=` for the rule `rule_id` the tenant holds as
+/// `rule(name, status)`, with what Falcon writes itself.
+fn held_rule_body(rule_id: &str, name: &str, status: &str) -> String {
+    let mut held = rule(name, status);
+    for (key, value) in [
+        ("id", "v7"),
+        ("rule_id", rule_id),
+        ("created_on", "2025-04-01T10:00:00Z"),
+        ("last_updated_on", "2025-04-02T10:00:00Z"),
+        ("version", "3"),
+        ("user_id", "u1"),
+    ] {
+        held.insert(key.into(), value.into());
+    }
+    let answer = Json::Object(
+        [
+            ("meta".to_owned(), Json::Object(Object::new())),
+            (
+                "resources".to_owned(),
+                Json::Array(vec![Json::Object(held)]),
+            ),
+            ("errors".to_owned(), Json::Array(Vec::new())),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    serde_json::to_string(&answer).unwrap()
 }
 
 /// The reads of a rule after its `DELETE`, each its status and body.
@@ -399,6 +441,194 @@ fn crowdstrike_a_delete_the_read_does_not_confirm_gone_fails() {
     }
     for delete in [400, 403, 500] {
         assert_eq!(refused(delete, &[]), hint, "{delete}");
+    }
+}
+
+/// An update or a disable of `cs-rule-1` through the deployer, against the
+/// cassette's sign-in, the read of the rule answered `read_status` with
+/// `read_body`, and (when *written*) its recorded `PATCH` at *patch*. The
+/// replay verifies the requests sent are exactly these, in order.
+fn update_after_read(
+    operation: Operation,
+    body: Vec<u8>,
+    (read_status, read_body): (u16, &str),
+    patch: Option<usize>,
+) -> (
+    Result<opentide_connectors::connector::DeployOutcome, ConnectorError>,
+    cassette_support::Replay,
+) {
+    let full = cassette_support::cassette("crowdstrike/deploy");
+    let delete = full.interactions[4].clone();
+    assert_eq!(delete.request.method, "DELETE");
+    let mut interactions = vec![
+        full.interactions[0].clone(),
+        read_of(&delete, read_status, read_body),
+    ];
+    if let Some(at) = patch {
+        assert_eq!(full.interactions[at].request.method, "PATCH");
+        interactions.push(full.interactions[at].clone());
+    }
+    let replay = cassette_support::replay_cassette(
+        opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions),
+        &[SECRET],
+    );
+    let (tenant, http) = tenant(
+        &replay,
+        "crowdstrike",
+        "falcon",
+        SETUP,
+        &crowdstrike::http_defaults(),
+    );
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = DeployRequest::new("cs-rule-1", operation, body);
+    let done = block_on(async {
+        opentide_connectors::connector::Deployer::deploy(&Crowdstrike::new(), cx, &request)
+            .await
+            .map_err(DeployError::into_connector)
+    })
+    .unwrap();
+    (done, replay)
+}
+
+/// An update or a disable of a rule the tenant already holds as the update
+/// would write it (#3580) sends nothing but its read: the outcome is
+/// `rule_unchanged`, whatever Falcon writes itself, and the tenant's rule is
+/// not touched.
+#[test]
+fn crowdstrike_an_update_the_tenant_already_holds_is_not_sent() {
+    let tuned = "Encoded PowerShell (tuned)";
+    for (operation, status) in [
+        (Operation::Update, "active"),
+        (Operation::Disable, "inactive"),
+    ] {
+        let (done, replay) = update_after_read(
+            operation,
+            update("cs-rule-1", tuned, status),
+            (200, &held_rule_body("cs-rule-1", tuned, status)),
+            None,
+        );
+        let done = done.unwrap();
+        assert!(done.unchanged(), "{operation:?}");
+        let events: Vec<_> = done
+            .events
+            .iter()
+            .map(|event| (event.name.as_str(), event.fields.clone()))
+            .collect();
+        assert_eq!(
+            events,
+            [(
+                "rule_unchanged",
+                vec![("rule_id".to_owned(), "cs-rule-1".to_owned())]
+            )],
+            "{operation:?}"
+        );
+        assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"));
+        assert_eq!(done.operation, operation);
+        // The sign-in and the read: no `PATCH`.
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{operation:?}");
+    }
+}
+
+/// A rule the tenant holds differently, or not at all, is written after its
+/// read: the `PATCH` follows, and the outcome is not unchanged.
+#[test]
+fn crowdstrike_an_update_the_tenant_holds_differently_is_sent_after_its_read() {
+    let tuned = "Encoded PowerShell (tuned)";
+    let held_by_hand = {
+        // Disabled by hand on the tenant: the update would enable it.
+        held_rule_body("cs-rule-1", tuned, "inactive")
+    };
+    let renamed = held_rule_body("cs-rule-1", "Another name", "active");
+    let not_held =
+        r#"{"meta":{},"resources":[],"errors":[{"code":404,"message":"rule not found"}]}"#;
+    for (read, why) in [
+        (held_by_hand.as_str(), "disabled on the tenant"),
+        (renamed.as_str(), "renamed on the tenant"),
+        (not_held, "not held by the tenant"),
+    ] {
+        let (done, replay) = update_after_read(
+            Operation::Update,
+            update("cs-rule-1", tuned, "active"),
+            (200, read),
+            Some(2),
+        );
+        let done = done.unwrap();
+        assert!(!done.unchanged(), "{why}");
+        assert!(done.events.is_empty(), "{why}");
+        assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"), "{why}");
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{why}");
+    }
+}
+
+/// A member the tenant holds that the update does not send, a schedule's
+/// `stop_on`, is a difference: the vendor's API cannot clear it (CrowdStrike's
+/// Terraform provider documents that removing a set `stop_on` takes a
+/// destroy and a create), but the rest of the update is still written.
+#[test]
+fn crowdstrike_a_bound_held_that_the_update_omits_is_written_not_skipped() {
+    let tuned = "Encoded PowerShell (tuned)";
+    let mut held = rule(tuned, "active");
+    let Some(Json::Object(operation)) = held.get_mut("operation") else {
+        unreachable!()
+    };
+    operation.insert("stop_on".into(), "2026-01-01T10:00:00Z".into());
+    let body = |held: Object| {
+        let mut rule = held;
+        rule.insert("rule_id".into(), "cs-rule-1".into());
+        format!(
+            r#"{{"meta":{{}},"resources":[{}],"errors":[]}}"#,
+            serde_json::to_string(&Json::Object(rule)).unwrap()
+        )
+    };
+    let (done, replay) = update_after_read(
+        Operation::Update,
+        update("cs-rule-1", tuned, "active"),
+        (200, &body(held)),
+        Some(2),
+    );
+    assert!(!done.unwrap().unchanged());
+    assert_eq!(replay.proxy.verify(), Vec::new());
+}
+
+/// A read the tenant refuses, or answers with what is not a list of rules,
+/// fails the rule and never falls through to the `PATCH`: the replay holds
+/// no write, so one sent would be a mismatch.
+#[test]
+fn crowdstrike_a_failed_read_before_an_update_fails_the_rule_without_a_write() {
+    let tuned = "Encoded PowerShell (tuned)";
+    for (status, body, shown) in [
+        (403, NOT_SERVED, "credentials refused (HTTP 403)"),
+        (404, NOT_SERVED, "tenant route not found (HTTP 404)"),
+        (500, NOT_SERVED, "tenant unavailable (HTTP 500)"),
+        (
+            200,
+            "<html>gateway</html>",
+            "answer not readable (HTTP 200)",
+        ),
+    ] {
+        let (done, replay) = update_after_read(
+            Operation::Update,
+            update("cs-rule-1", tuned, "active"),
+            (status, body),
+            None,
+        );
+        let error = done.unwrap_err();
+        let (message, detail) = refusal(&error);
+        assert_eq!(
+            message,
+            format!(
+                "Was not able to read rule with id cs-rule-1 against tenant falcon before \
+                 updating it - {shown}"
+            ),
+            "{status}"
+        );
+        assert_eq!(detail, None, "{status}: the vendor's text is not shown");
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{status}");
     }
 }
 

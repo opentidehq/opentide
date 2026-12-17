@@ -18,8 +18,11 @@
 //! list with the id.
 //!
 //! [`unchanged`] says whether a rule the tenant answers a read with already
-//! holds what an update would write (a pure function; the deploy does not
-//! read before it writes).
+//! holds what an update would write (a pure function). An update or a
+//! disable reads the rule first (`GET ?ids=`) and sends nothing when it
+//! holds what the `PATCH` would write ([`update_is_unchanged`], the same
+//! check drift calls); a rule the read does not list is written as before,
+//! and a read that fails fails the rule, never falling through to the write.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,7 +39,8 @@ use crate::answer::Answer;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployEvent,
     DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten, probe_verdict,
+    QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of, flatten,
+    probe_verdict,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -725,6 +729,20 @@ pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
     )
 }
 
+/// Whether the update *body* a deploy would `PATCH` (the one-rule list with
+/// the id) writes nothing the tenant's *held* rule does not already hold:
+/// [`unchanged`], the check drift calls, on the one rule of the list. A body
+/// that is not a one-rule list is never unchanged: it is written.
+pub fn update_is_unchanged(body: &[u8], held: &Json) -> bool {
+    match serde_json::from_slice::<Json>(body) {
+        Ok(Json::Array(items)) => match items.as_slice() {
+            [rule] => unchanged(held, rule),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The body of a 2xx answer as the object type `T`: its default where it is
 /// JSON of another shape, and `None` for a body that is not JSON.
 fn object_of<T: DeserializeOwned + Default>(answer: &Answer) -> Option<T> {
@@ -867,15 +885,39 @@ impl<'a> Session<'a> {
     /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
     /// [`held_rule`] of the answer. Nothing is written.
     pub async fn get_rules(&self, rule_id: &str) -> Result<Option<Json>, AuditError> {
-        let answer = self
-            .call(
-                crate::transport::Method::GET,
-                &self.ids_url(rule_id),
-                None,
-                self.cx.cancel,
-            )
-            .await?;
+        let answer = self.read_rule(rule_id).await?;
         held_rule(answer.status, answer.json().as_ref(), rule_id)
+    }
+
+    /// The `GET ?ids=` of the rule *rule_id*, unread.
+    async fn read_rule(&self, rule_id: &str) -> Result<Answer, ConnectorError> {
+        self.call(
+            crate::transport::Method::GET,
+            &self.ids_url(rule_id),
+            None,
+            self.cx.cancel,
+        )
+        .await
+    }
+
+    /// Reads the rule *rule_id* before a deploy writes it, as [`held_rule`]
+    /// does: `Ok(None)` when the tenant holds no such rule. A read the tenant
+    /// refuses or answers with something unreadable fails the rule with the
+    /// HTTP status, never the vendor's text: the write does not follow it.
+    async fn read_before_update(&self, rule_id: &str) -> Result<Option<Json>, ConnectorError> {
+        let answer = self.read_rule(rule_id).await?;
+        held_rule(answer.status, answer.json().as_ref(), rule_id).map_err(|error| {
+            refused(
+                self.cx,
+                format!(
+                    "Was not able to read rule with id {rule_id} against tenant {} before \
+                     updating it - {}",
+                    self.cx.tenant.label.tenant,
+                    error.reason()
+                ),
+                None,
+            )
+        })
     }
 
     /// Deletes the rule *rule_id* (`delete_detection_rule`: `DELETE ?ids=`,
@@ -1235,7 +1277,8 @@ impl Deployer for Crowdstrike {
     }
 
     /// Creates (`POST`), updates or disables (`PATCH` of the compiled
-    /// one-rule list) or deletes (`DELETE ?ids=`) one rule; the remote id
+    /// one-rule list, after a read of the rule: nothing is sent when the
+    /// tenant holds what it would write) or deletes (`DELETE ?ids=`) one rule; the remote id
     /// is the created rule's, or *request*'s for an update. The tenant is
     /// signed in first (on its kept token, if any): a sign-in that fails,
     /// whatever the answer, fails the tenant, as `opentide deploy` stops it,
@@ -1256,9 +1299,25 @@ impl Deployer for Crowdstrike {
             let remote_id = match request.operation {
                 Operation::Create => Some(session.create_detection_rule(&request.body).await?),
                 Operation::Update | Operation::Disable => {
-                    session
-                        .update_detection_rule(&request.rule_id, &request.body)
-                        .await?;
+                    // Read before writing: a rule the tenant already holds as
+                    // the update would write it is not written (`unchanged`),
+                    // so its modification time stays. A rule the read does not
+                    // list is written as before (the `PATCH` is the tenant's
+                    // answer to it).
+                    let held = session.read_before_update(&request.rule_id).await?;
+                    if held
+                        .as_ref()
+                        .is_some_and(|held| update_is_unchanged(&request.body, held))
+                    {
+                        events.push(
+                            DeployEvent::new(RULE_UNCHANGED)
+                                .with_field("rule_id", request.rule_id.clone()),
+                        );
+                    } else {
+                        session
+                            .update_detection_rule(&request.rule_id, &request.body)
+                            .await?;
+                    }
                     Some(request.rule_id.clone())
                 }
                 Operation::Delete => {
@@ -2094,6 +2153,31 @@ mod tests {
             &with(&held(), "comment", Some("other".into())),
             &sent()
         ));
+    }
+
+    /// The deploy's `PATCH` body is a one-rule list: its rule is what
+    /// [`unchanged`] compares, and anything else is written.
+    #[test]
+    fn an_update_body_is_unchanged_only_as_a_one_rule_list_the_tenant_holds() {
+        let list = |items: &[&Json]| {
+            serde_json::to_vec(&Json::Array(
+                items.iter().map(|item| (*item).clone()).collect(),
+            ))
+            .unwrap()
+        };
+        let (held, sent) = (held(), sent());
+        assert!(update_is_unchanged(&list(&[&sent]), &held));
+        let other = with(&sent, "name", Some("another".into()));
+        assert!(!update_is_unchanged(&list(&[&other]), &held));
+        assert!(!update_is_unchanged(&list(&[]), &held));
+        assert!(!update_is_unchanged(&list(&[&sent, &sent]), &held));
+        // The rule alone (a create's body), not a list; and what is not JSON.
+        assert!(!update_is_unchanged(
+            &serde_json::to_vec(&sent).unwrap(),
+            &held
+        ));
+        assert!(!update_is_unchanged(b"not json", &held));
+        assert!(!update_is_unchanged(b"", &held));
     }
 
     #[test]

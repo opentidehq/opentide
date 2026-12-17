@@ -6,7 +6,8 @@ port (printed on the first line of stdout) and routes the EU-1 cloud,
 the Python client makes, with the bodies the Python tests stand in with
 (``tests/test_platforms/test_query_runners.py``,
 ``tests/test_platforms/test_crowdstrike_client.py``): the OAuth2 token, the
-correlation rules API and the Next-Gen SIEM query jobs. Standard library only;
+correlation rules API (its read of a rule by id, the one a deploy makes before
+it updates a rule) and the Next-Gen SIEM query jobs. Standard library only;
 deterministic answers.
 """
 
@@ -183,6 +184,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parts = urlsplit(self.path)
         if not self._authorised():
+            return
+        if parts.path == RULES_PATH:
+            # A read of the rules by id, as a deploy reads a rule before it
+            # updates it (#3580): the rule is held under a name no update
+            # sends, so the update is a change; ``cs-rule-missing`` is not held
+            # (``200`` with Falcon's own ``404`` in ``errors``).
+            ids = parse_qs(parts.query).get("ids", [""])
+            held = [
+                {"id": f"version-of-{remote}", "rule_id": remote, "name": "Held by the stand-in"}
+                for remote in ids
+                if remote != "cs-rule-missing"
+            ]
+            found = {rule["rule_id"] for rule in held}
+            missing = [
+                {"code": 404, "message": "rule not found"} for remote in ids if remote not in found
+            ]
+            self._answer(200, {"meta": META, "resources": held, "errors": missing})
             return
         if parts.path.startswith(JOBS_PREFIX) and "/queryjobs/" in parts.path:
             job = parts.path.rsplit("/", 1)[1]
