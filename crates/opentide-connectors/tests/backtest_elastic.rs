@@ -3203,3 +3203,197 @@ async fn the_alert_store_leaves_out_building_block_alerts_as_the_backtests_count
         Some(&json!({"term": {"kibana.alert.rule.rule_id": "rule-uuid"}}))
     );
 }
+
+// ---- how the alerts were closed (`--calibrate`, #3878) ----
+
+async fn real_closures(
+    stand: &Stand,
+    rule_id: &str,
+) -> Result<Option<opentide_connectors::backtest::Closures>, ConnectorError> {
+    elastic::Elastic
+        .alert_store()
+        .unwrap()
+        .closures(stand.cx(), rule_id, &alert_window())
+        .await
+}
+
+/// What Elasticsearch answers the closing read: the alerts' total and the
+/// fullest bucket of each of the two histograms (`null` for no bucket).
+fn closing_answer(total: u64, even: Value, shifted: Value) -> Value {
+    json!({
+        "took": 3,
+        "timed_out": false,
+        "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+        "hits": {"total": {"value": total, "relation": "eq"}, "hits": []},
+        "aggregations": {
+            "even": {"doc_count": 0, "when": {"buckets": []}, "peak": {"value": even}},
+            "shifted": {"doc_count": 0, "when": {"buckets": []}, "peak": {"value": shifted}},
+        },
+    })
+}
+
+const STORE_SEARCH: &str = "/.alerts-security.alerts-default/_search";
+
+/// The read is one `_search` with no hits, on the alerts the count counts (the
+/// rule, the half-open window, no building block), and groups the **closed**
+/// alerts' `workflow_status_updated_at` in two histograms of the closing span,
+/// the second shifted by half of it.
+#[tokio::test]
+async fn the_closing_read_asks_for_the_closed_alerts_of_the_count_in_two_shifted_histograms() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(STORE_SEARCH, closing_answer(40, json!(30.0), json!(12.0)))
+        .await;
+    real_closures(&stand, "rule-uuid").await.unwrap();
+    assert_eq!(stand.received().await, [format!("POST {STORE_SEARCH}")]);
+    let body = stand.body_of(STORE_SEARCH).await;
+    assert_eq!(body.pointer("/size"), Some(&json!(0)));
+    assert_eq!(body.pointer("/track_total_hits"), Some(&json!(true)));
+    assert_eq!(
+        body.pointer("/query/bool/filter/0"),
+        Some(&json!({"term": {"kibana.alert.rule.rule_id": "rule-uuid"}}))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/gte"),
+        Some(&json!("2026-12-15T00:00:00.000Z"))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/lt"),
+        Some(&json!("2026-12-16T00:00:00.000Z"))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/must_not"),
+        Some(&json!([{"exists": {"field": "kibana.alert.building_block_type"}}]))
+    );
+    for (name, offset) in [("even", "0s"), ("shifted", "60s")] {
+        let aggregation = body.pointer(&format!("/aggs/{name}")).unwrap();
+        assert_eq!(
+            aggregation.pointer("/filter"),
+            Some(&json!({"term": {"kibana.alert.workflow_status": "closed"}})),
+            "{name}"
+        );
+        assert_eq!(
+            aggregation.pointer("/aggs/when/date_histogram"),
+            Some(&json!({
+                "field": "kibana.alert.workflow_status_updated_at",
+                "fixed_interval": "120s",
+                "offset": offset,
+                "min_doc_count": 1,
+            })),
+            "{name}"
+        );
+        assert_eq!(
+            aggregation.pointer("/aggs/peak/max_bucket/buckets_path"),
+            Some(&json!("when>_count")),
+            "{name}"
+        );
+    }
+}
+
+/// The peak is the fuller of the two histograms, and the total is the
+/// alerts the rule raised; a histogram with no bucket has no peak (`null`).
+#[tokio::test]
+async fn the_closings_peak_is_the_fuller_histogram_and_a_missing_one_is_zero() {
+    for (even, shifted, peak) in [
+        (json!(30.0), json!(12.0), 30),
+        (json!(12.0), json!(30.0), 30),
+        (json!(7.0), json!(7.0), 7),
+        (json!(null), json!(5.0), 5),
+        (json!(5.0), json!(null), 5),
+        (json!(null), json!(null), 0),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .post_body(
+                STORE_SEARCH,
+                closing_answer(40, even.clone(), shifted.clone()),
+            )
+            .await;
+        let closures = real_closures(&stand, "rule-uuid").await.unwrap().unwrap();
+        assert_eq!(closures.alerts, 40, "{even} {shifted}");
+        assert_eq!(closures.peak, peak, "{even} {shifted}");
+    }
+}
+
+/// The definition of a bulk close, at each boundary: at least 10 alerts closed
+/// together **and** more than half of the alerts raised.
+#[test]
+fn a_bulk_close_is_ten_together_and_more_than_half_of_the_alerts() {
+    use opentide_connectors::backtest::Closures;
+    let bulk = |alerts, peak| Closures { alerts, peak }.bulk_closed();
+    // 10 together, all of 10: a bulk close; 9 of 9 is below the floor.
+    assert!(bulk(10, 10));
+    assert!(!bulk(9, 9));
+    // The floor is the count, not the share: 10 of 19 is more than half, 10 of
+    // 20 is exactly half (not most), 10 of 21 is less.
+    assert!(bulk(19, 10));
+    assert!(!bulk(20, 10));
+    assert!(!bulk(21, 10));
+    // A large rule with a large close that is not most of it.
+    assert!(!bulk(1_000, 500));
+    assert!(bulk(1_000, 501));
+    // Nothing closed, nothing raised.
+    assert!(!bulk(0, 0));
+    assert!(!bulk(500, 0));
+}
+
+/// A closing read that fails is the store's failure, as the count's is, and
+/// never a rule that was not closed in bulk.
+#[tokio::test]
+async fn the_closing_reads_failures_are_classed_as_the_counts_are() {
+    let missing = json!({"error": {"type": "index_not_found_exception", "reason": "vendor-words"}});
+    let words = json!({"error": "vendor-words"});
+    let lost_shard = {
+        let mut answer = closing_answer(40, json!(30.0), json!(0.0));
+        answer["_shards"] = json!({"total": 2, "successful": 1, "skipped": 0, "failed": 1});
+        answer
+    };
+    let without_total = {
+        let mut answer = closing_answer(40, json!(30.0), json!(0.0));
+        answer["hits"] = json!({});
+        answer
+    };
+    let without_peak = {
+        let mut answer = closing_answer(40, json!(30.0), json!(0.0));
+        answer["aggregations"] = json!({});
+        answer
+    };
+    let fractional = closing_answer(40, json!(30.5), json!(0.0));
+    let negative = closing_answer(40, json!(-3.0), json!(0.0));
+    let text = closing_answer(40, json!("30"), json!(0.0));
+    for (status, body, expected) in [
+        (
+            403,
+            json!({"error": {"type": "security_exception", "reason": "vendor-words"}}),
+            "forbidden",
+        ),
+        (401, words.clone(), "authentication"),
+        (404, missing, "unsupported"),
+        (400, words.clone(), "refused"),
+        (500, words.clone(), "inconclusive"),
+        (200, lost_shard, "inconclusive"),
+        (200, without_total, "refused"),
+        (200, without_peak, "refused"),
+        (200, fractional, "refused"),
+        (200, negative, "refused"),
+        (200, text, "refused"),
+    ] {
+        let stand = Stand::new().await;
+        stand_answers(&stand, status, body.clone()).await;
+        let error = real_closures(&stand, "rule-uuid").await.unwrap_err();
+        assert_eq!(kind(&error), expected, "{status} {body}: {error:?}");
+        assert!(
+            !error.to_string().contains("vendor-words"),
+            "{status}: {error}"
+        );
+        assert_eq!(stand.received().await.len(), 1, "{status}: sent once");
+    }
+}
+
+async fn stand_answers(stand: &Stand, status: u16, body: Value) {
+    Mock::given(method("POST"))
+        .and(path(STORE_SEARCH))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&stand.server)
+        .await;
+}

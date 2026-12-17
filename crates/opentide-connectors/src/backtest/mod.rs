@@ -484,6 +484,58 @@ pub trait AlertStore: Send + Sync {
         rule_id: &'a str,
         window: &'a TimeWindow,
     ) -> BoxFuture<'a, Result<u64, ConnectorError>>;
+
+    /// How the alerts of `count`'s query were closed, when the store records
+    /// it: `None` when it cannot show it (the default), so that the rule is
+    /// counted as it is. The calibration leaves out a rule whose alerts
+    /// [`Closures::bulk_closed`] says were closed in bulk.
+    fn closures<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        _rule_id: &'a str,
+        _window: &'a TimeWindow,
+    ) -> BoxFuture<'a, Result<Option<Closures>, ConnectorError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// The fewest alerts closed in one [`CLOSING_SPAN`] slot that are a bulk close:
+/// below it a person closed a few alerts one after the other.
+pub const BULK_MIN_ALERTS: u64 = 10;
+
+/// The width in seconds of the slot of the clock that closes are counted in:
+/// two alerts closed in the same slot are closed together. The slots start on
+/// every multiple of the span, or on every odd multiple of half of it, so that a
+/// run of closes lasting half the span or less (a bulk close of thousands of
+/// alerts takes seconds) is always in one slot of one of the two layouts.
+pub const CLOSING_SPAN: u64 = 120;
+
+/// What an alert store shows of how a rule's alerts were closed, over the
+/// alerts `count` counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closures {
+    /// The alerts the rule raised over the window.
+    pub alerts: u64,
+    /// The most of them that were closed in one [`CLOSING_SPAN`] slot, whenever
+    /// the closing happened (a close after the window is a close).
+    pub peak: u64,
+}
+
+impl Closures {
+    /// Whether the rule's alerts were **closed in bulk**: at least
+    /// [`BULK_MIN_ALERTS`] of them were closed in one [`CLOSING_SPAN`] slot, and
+    /// those are **more than half** of the alerts the rule raised over the
+    /// window. Both hold, each at its boundary: 10 closed together is a bulk
+    /// close of 10 alerts raised, and 9 is not; half of the alerts is not
+    /// "most" of them.
+    ///
+    /// Such a rule's alerts count how many a person was asked to close, not how
+    /// many the engine raised for them to triage, so comparing it with a backtest
+    /// hides a bad calibration or invents one.
+    #[must_use]
+    pub const fn bulk_closed(&self) -> bool {
+        self.peak >= BULK_MIN_ALERTS && self.peak.saturating_mul(2) > self.alerts
+    }
 }
 
 /// The endpoints each platform's backtester must never name: the platform

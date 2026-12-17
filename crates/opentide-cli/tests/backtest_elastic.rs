@@ -10,6 +10,7 @@
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
 use opentide_cli::commands::backtest::{Args, Context, run};
+use opentide_cli::commands::result::ExitCode;
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use wiremock::matchers::{body_partial_json, method, path_regex};
@@ -209,10 +210,20 @@ fn git(dir: &std::path::Path, args: &[&str], date: Option<&str>) {
 /// A tenant for `--calibrate`: the preview is refused (the replay measures),
 /// the data starts well before the window, every other search answers one row on
 /// the 3rd, and the alerts index answers a `_count` with `count`.
-async fn calibrate_tenant(server: &MockServer, count: ResponseTemplate) {
+async fn calibrate_tenant(
+    server: &MockServer,
+    count: ResponseTemplate,
+    closings: ResponseTemplate,
+) {
     Mock::given(method("POST"))
         .and(path_regex(r"/\.alerts-security\.alerts-default/_count$"))
         .respond_with(count)
+        .mount(server)
+        .await;
+    // How the alerts were closed: a search with no hits on the same index.
+    Mock::given(method("POST"))
+        .and(path_regex(r"/\.alerts-security\.alerts-default/_search$"))
+        .respond_with(closings)
         .mount(server)
         .await;
     Mock::given(method("POST"))
@@ -252,13 +263,32 @@ async fn calibrate_tenant(server: &MockServer, count: ResponseTemplate) {
 /// is refused (so the replay measures it) and whose alerts index answers `count`:
 /// the report, and the requests the tenant took.
 fn calibrate(count: ResponseTemplate) -> (opentide_cli::commands::Report, Vec<wiremock::Request>) {
+    calibrate_closed(count, closings(30, serde_json::json!(null)))
+}
+
+/// What the alerts index answers the read of how the alerts were closed: the
+/// alerts the rule raised, and the most closed together (`null`: none closed).
+fn closings(total: u64, peak: serde_json::Value) -> ResponseTemplate {
+    let histogram = |peak: &serde_json::Value| serde_json::json!({"doc_count": 0, "when": {"buckets": []}, "peak": {"value": peak}});
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+        "hits": {"total": {"value": total, "relation": "eq"}, "hits": []},
+        "aggregations": {"even": histogram(&peak), "shifted": histogram(&serde_json::json!(null))},
+    }))
+}
+
+/// [`calibrate`] with the alerts index's answer to the closing read.
+fn calibrate_closed(
+    count: ResponseTemplate,
+    closings: ResponseTemplate,
+) -> (opentide_cli::commands::Report, Vec<wiremock::Request>) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
     let server = runtime.block_on(MockServer::start());
-    runtime.block_on(calibrate_tenant(&server, count));
+    runtime.block_on(calibrate_tenant(&server, count, closings));
     let (ws, env) = workspace(&server.uri(), &rule(LUCENE));
     git(ws.path(), &["init", "-q"], None);
     git(ws.path(), &["add", "-A"], None);
@@ -392,4 +422,58 @@ fn a_refused_or_missing_alerts_index_is_no_alert_store_and_prints_no_vendor_word
             opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
         assert!(!printed.contains("vendor words"), "{status}: {printed}");
     }
+}
+
+/// How the alerts were closed is read from the same index, once, after the
+/// count: 25 of 30 closed together is a bulk close, so the rule is left out as
+/// `closed_in_bulk` and is in no statistic; 9 of 9 closed is not (below ten), and
+/// the rule is compared as before.
+#[test]
+fn calibrate_leaves_out_a_rule_whose_alerts_the_index_shows_were_closed_in_bulk() {
+    let count = || {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "count": 30,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0}
+        }))
+    };
+    let (report, requests) = calibrate_closed(count(), closings(30, serde_json::json!(25.0)));
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        report.outcome.data["rules"].as_array().unwrap().len(),
+        0,
+        "{:?}",
+        report.outcome
+    );
+    let excluded = report.outcome.data["excluded"].as_array().unwrap();
+    assert_eq!(excluded.len(), 1, "{:?}", report.outcome);
+    assert_eq!(
+        excluded[0].get("reason"),
+        Some(&Json::Str("closed_in_bulk".into()))
+    );
+    assert_eq!(
+        excluded[0].get("platform"),
+        Some(&Json::Str("elastic".into()))
+    );
+    assert!(
+        report.outcome.data["calibration"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let reads = requests
+        .iter()
+        .filter(|request| request.url.path() == "/.alerts-security.alerts-default/_search")
+        .count();
+    assert_eq!((store_count(&requests).len(), reads), (1, 1));
+    let (report, _) = calibrate_closed(count(), closings(9, serde_json::json!(9.0)));
+    assert_eq!(
+        report.outcome.data["excluded"].as_array().unwrap().len(),
+        0,
+        "{:?}",
+        report.outcome
+    );
+    assert_eq!(
+        report.outcome.data["rules"].as_array().unwrap()[0].get("status"),
+        Some(&Json::Str("calibrated".into()))
+    );
 }

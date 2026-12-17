@@ -30,7 +30,9 @@
 //! the tenant (the vendor id of its deployment state, or its UUID), over the
 //! measurement's effective window. A platform with no alert store is
 //! `unsupported`, a store that cannot be read `unreachable`, a rule whose
-//! history a shallow clone cuts short `history_unavailable`.
+//! history a shallow clone cuts short `history_unavailable`, and a rule whose
+//! alerts the store shows were closed in bulk (`Closures::bulk_closed`) is
+//! `excluded` as `closed_in_bulk`: a store that cannot show it counts the rule.
 
 use opentide_compile::backtest::{BacktestResult, RuleRef, Status as GateStatus, Window};
 use opentide_compile::git::{self, FileHistory};
@@ -72,6 +74,10 @@ pub enum Reason {
     HistoryUnavailable,
     /// The version in force is not a rule opentide can read.
     VersionUnreadable,
+    /// The platform's store shows that the rule's alerts were closed in bulk
+    /// ([`opentide_connectors::backtest::Closures::bulk_closed`]), so its real count is not what the engine
+    /// raised for a person to triage.
+    ClosedInBulk,
 }
 
 impl Reason {
@@ -83,6 +89,7 @@ impl Reason {
             Self::NotEnabled => "not_enabled",
             Self::HistoryUnavailable => "history_unavailable",
             Self::VersionUnreadable => "version_unreadable",
+            Self::ClosedInBulk => "closed_in_bulk",
         }
     }
 }
@@ -358,13 +365,20 @@ fn unmeasured(entry: &Entry, outcome: Outcome, cause: &str) -> Row {
     }
 }
 
+/// What became of a measured entry: a row of the report, or left out because
+/// the store shows its alerts were closed in bulk.
+enum Counted {
+    Row(Row),
+    Excluded(Excluded),
+}
+
 /// The alerts the platform really raised for each measured entry of one
 /// tenant, one after the other (the store's own limits are the tenant's).
 async fn count_tenant(
     shared: &measure::Shared<'_>,
     ids: &Ids,
     mine: Vec<(&Entry, &BacktestResult)>,
-) -> Vec<(String, String, Row)> {
+) -> Vec<(String, String, Counted)> {
     let Some((first, _)) = mine.first() else {
         return Vec::new();
     };
@@ -379,24 +393,38 @@ async fn count_tenant(
         let key = (entry.rule.uuid.clone(), entry.tenant.clone());
         let status = result.status;
         let row = match status {
-            GateStatus::Unsupported => {
-                row_of(entry, result, Outcome::Unsupported, result.cause.as_deref())
-            }
-            GateStatus::Unreachable => {
-                row_of(entry, result, Outcome::Unreachable, result.cause.as_deref())
-            }
-            GateStatus::NoData => row_of(entry, result, Outcome::NoData, None),
+            GateStatus::Unsupported => Counted::Row(row_of(
+                entry,
+                result,
+                Outcome::Unsupported,
+                result.cause.as_deref(),
+            )),
+            GateStatus::Unreachable => Counted::Row(row_of(
+                entry,
+                result,
+                Outcome::Unreachable,
+                result.cause.as_deref(),
+            )),
+            GateStatus::NoData => Counted::Row(row_of(entry, result, Outcome::NoData, None)),
             GateStatus::Incomplete | GateStatus::Skipped => {
-                row_of(entry, result, Outcome::Incomplete, None)
+                Counted::Row(row_of(entry, result, Outcome::Incomplete, None))
             }
             _ if result.measurement.fidelity.is_none() => {
-                row_of(entry, result, Outcome::Incomplete, None)
+                Counted::Row(row_of(entry, result, Outcome::Incomplete, None))
             }
             _ => match (store, &connection) {
-                (None, _) => row_of(entry, result, Outcome::Unsupported, Some("no_alert_store")),
-                (Some(_), Err(cause)) => {
-                    row_of(entry, result, Outcome::Unreachable, Some(cause.as_str()))
-                }
+                (None, _) => Counted::Row(row_of(
+                    entry,
+                    result,
+                    Outcome::Unsupported,
+                    Some("no_alert_store"),
+                )),
+                (Some(_), Err(cause)) => Counted::Row(row_of(
+                    entry,
+                    result,
+                    Outcome::Unreachable,
+                    Some(cause.as_str()),
+                )),
                 (Some(store), Ok(connection)) => {
                     compared(shared, ids, store, connection, entry, result).await
                 }
@@ -407,7 +435,8 @@ async fn count_tenant(
     rows
 }
 
-/// One rule's alerts counted in the store, over the measurement's window.
+/// One rule's alerts counted in the store, over the measurement's window, and
+/// left out when the store shows they were closed in bulk.
 async fn compared(
     shared: &measure::Shared<'_>,
     ids: &Ids,
@@ -415,19 +444,19 @@ async fn compared(
     connection: &measure::Connection,
     entry: &Entry,
     result: &BacktestResult,
-) -> Row {
+) -> Counted {
     let key = (
         entry.rule.uuid.clone(),
         entry.platform,
         entry.tenant.clone(),
     );
     let Some(id) = ids.get(&key) else {
-        return row_of(
+        return Counted::Row(row_of(
             entry,
             result,
             Outcome::Unsupported,
             Some(Reason::NotDeployed.name()),
-        );
+        ));
     };
     let cx = TenantContext {
         tenant: &connection.tenant,
@@ -438,19 +467,37 @@ async fn compared(
         start: result.measurement.window.from,
         end: result.measurement.window.to,
     };
-    match store.count(cx, id, &window).await {
-        Ok(real) => Row {
+    let counted = match store.count(cx, id, &window).await {
+        Ok(real) => real,
+        Err(error) => return Counted::Row(failed(&error, entry, result)),
+    };
+    match store.closures(cx, id, &window).await {
+        Ok(Some(closures)) if closures.bulk_closed() => Counted::Excluded(Excluded {
+            rule: entry.rule.clone(),
+            platform: Some(entry.platform),
+            tenant: Some(entry.tenant.clone()),
+            reason: Reason::ClosedInBulk,
+        }),
+        // A store that cannot show how its alerts were closed counts the rule.
+        Ok(_) => Counted::Row(Row {
             outcome: Outcome::Calibrated,
             backtest: Some(result.measurement.alerts),
-            real: Some(real),
+            real: Some(counted),
             ..row_of(entry, result, Outcome::Calibrated, None)
-        },
+        }),
+        Err(error) => Counted::Row(failed(&error, entry, result)),
+    }
+}
+
+/// The row of an entry whose alert store failed with `error`.
+fn failed(error: &ConnectorError, entry: &Entry, result: &BacktestResult) -> Row {
+    match error {
         // A credential that may not read the store, or a tenant without one, is no
         // store to count in: a fact about the setup, not a failure to reach it.
-        Err(ConnectorError::Forbidden { .. } | ConnectorError::Unsupported { .. }) => {
+        ConnectorError::Forbidden { .. } | ConnectorError::Unsupported { .. } => {
             row_of(entry, result, Outcome::Unsupported, Some("no_alert_store"))
         }
-        Err(_) => row_of(
+        _ => row_of(
             entry,
             result,
             Outcome::Unreachable,
@@ -543,9 +590,11 @@ pub fn run(
             }
         }
     }
-    rows.extend(measured(
+    let (counted, closed) = measured(
         args, request, window, config, workspace, owned, &versions, &entries, registry, cx, &ids,
-    )?);
+    )?;
+    rows.extend(counted);
+    excluded.extend(closed);
     rows.sort_by(|a, b| {
         (a.platform, &a.rule.uuid, &a.tenant).cmp(&(b.platform, &b.rule.uuid, &b.tenant))
     });
@@ -582,7 +631,7 @@ fn measured(
     registry: &opentide_connectors::Registry,
     cx: &Context<'_>,
     ids: &Ids,
-) -> Result<Vec<Row>, Box<Report>> {
+) -> Result<(Vec<Row>, Vec<Excluded>), Box<Report>> {
     use opentide_compile::backtest::budget::resolve;
     let today = jiff::tz::Offset::UTC.to_datetime(cx.now).date();
     let mut budgets = Vec::new();
@@ -622,7 +671,7 @@ fn measured(
                 tenants.push((entry.platform, entry.tenant.as_str()));
             }
         }
-        let runs: Vec<BoxFuture<'_, Vec<(String, String, Row)>>> = tenants
+        let runs: Vec<BoxFuture<'_, Vec<(String, String, Counted)>>> = tenants
             .iter()
             .map(|(platform, tenant)| {
                 let mine: Vec<(&Entry, &BacktestResult)> = entries
@@ -656,13 +705,20 @@ fn measured(
     if (cx.interrupted)() {
         return Err(interrupted());
     }
-    let mut rows: Vec<(String, String, Row)> = match ran {
+    let all: Vec<(String, String, Counted)> = match ran {
         Ok(Ok(rows)) => rows,
         Ok(Err(_)) => return Err(interrupted()),
         Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
     };
+    let (mut rows, mut closed) = (Vec::new(), Vec::new());
+    for (uuid, tenant, counted) in all {
+        match counted {
+            Counted::Row(row) => rows.push((uuid, tenant, row)),
+            Counted::Excluded(left) => closed.push(left),
+        }
+    }
     rows.sort_by(|a, b| (&a.2.platform, &a.0, &a.1).cmp(&(&b.2.platform, &b.0, &b.1)));
-    Ok(rows.into_iter().map(|(_, _, row)| row).collect())
+    Ok((rows.into_iter().map(|(_, _, row)| row).collect(), closed))
 }
 
 #[cfg(test)]
