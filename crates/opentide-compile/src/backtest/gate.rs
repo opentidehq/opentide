@@ -1533,6 +1533,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_pending_or_an_expired_exception_is_shown_on_its_own_and_none_otherwise() {
+        let with = |pending: bool| GateContext {
+            exception_pending: pending,
+            exception: Some(exception()),
+            ..context()
+        };
+        let expired = ResolvedBudget {
+            notes: vec![Note::ExceptionExpired],
+            ..strict()
+        };
+        let pending = grade(&busy(), &strict(), None, &with(true));
+        assert_eq!(pending.status, Status::Over);
+        assert_eq!(pending.exception, Some(exception()));
+        let lapsed = grade(&busy(), &expired, None, &with(false));
+        assert_eq!(lapsed.status, Status::Over);
+        assert_eq!(lapsed.exception, Some(exception()));
+        // neither, and not excepted: the exception is not this result's
+        let neither = grade(&busy(), &strict(), None, &with(false));
+        assert_eq!(neither.status, Status::Over);
+        assert_eq!(neither.exception, None);
+    }
+
     // --- the bundled budget ----------------------------------------------------------------
 
     /// One measurement and context of each status, graded under the bundled

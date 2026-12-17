@@ -1,7 +1,7 @@
 //! #3487: the `lucene` fuzz target took 4 s on a 271 KB query of Datadog's published rules,
 //! JSON lines whose text between two `/` reads as one regexp body of hundreds of characters.
 //! Elasticsearch 8.19's check minimized each body's automaton by Moore's rounds, quadratic in
-//! its states, up to the 8,000,000 units of `WORK_BUDGET` a body. Every dialect checks a body
+//! its states, up to the 8,000,000 units (now 3,000,000) of `WORK_BUDGET` a body. Every dialect checks a body
 //! through `regexp::elasticsearch_problems` (Graylog the copy with its PCRE syntax masked,
 //! Carbon Black keeping the syntax findings only), so each is held here to the same bound on
 //! the nine bodies of the issue's input that cost most, as the fuzz target's regression inputs

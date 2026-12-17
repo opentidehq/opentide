@@ -670,7 +670,9 @@ fn empty_stage(pipeline: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagn
     let Some(NodeOrToken::Token(last)) = elements.last() else {
         return;
     };
-    if last.kind() != K::PIPE || elements.len() < 2 {
+    // A pipeline that is a `|` alone is "expected a command or a search", and this
+    // runs on a query with no error: a last `|` follows a stage.
+    if last.kind() != K::PIPE {
         return;
     }
     out.push(Diagnostic::warning(
