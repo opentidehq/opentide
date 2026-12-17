@@ -8,13 +8,16 @@
 //!   corpus tests hold of the corpus, held of every input.
 //! - `typo`: in `T | where X <comparison> ...`, a name one edit from a column of
 //!   `T` (an Azure Monitor table or an ASIM parser, as the catalogue has them,
-//!   every one) and not one itself is an unknown column; and when `X` is such a
-//!   column, `X` less a letter is.
+//!   every one), longer than two characters (Kusto reports a near miss of a
+//!   documented table within less than half the name), and not one itself is an
+//!   unknown column; and when `X` is such a column, `X` less a letter is.
 //! - `datatable`: after `datatable(a: t, ...)[...]`, a name it does not declare
 //!   is an unknown column, and one it declares is not.
 //! - `distinct`: after `distinct A`, another plain name is an unknown column.
-//! - `summarized`: after `summarize X = ... by K`, a name neither `X` nor `K` is
-//!   an unknown column.
+//! - `summarized`: after `summarize X = f(...) by K`, `f` an aggregate of one
+//!   column (`count`, `max`, ...; not `arg_max`, `take_any` or `percentiles`,
+//!   which make one for each argument), a name neither `X` nor `K` is an unknown
+//!   column.
 //! - `made`: a `where` that reads a column the operator right before it makes
 //!   (`extend`, `project`, `summarize`, `distinct` `X = ...`, and `summarize ...
 //!   by tostring(X)`) is not told to come first: it cannot (#109).
@@ -146,8 +149,17 @@ fn asim_columns(parser: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// Whether a name `distance` edits from a column is a near miss Kusto's documented tables
+/// report: less than half the name (`opentide_kql`'s `schema::unknown_column`,
+/// `d * 2 < name.len()`). A documented table is not complete, so a name it has no near
+/// miss of may be a column it does not document: `I`, one edit from `Id`, is not a typo.
+fn near_miss(distance: usize, name: &str) -> bool {
+    distance * 2 < name.len()
+}
+
 /// `typo`: in `T | where X ...`, `X` one edit from a column of `T` (an Azure Monitor table
-/// or an ASIM parser, as the catalogue has them) and not one is an unknown column; and when
+/// or an ASIM parser, as the catalogue has them), longer than two characters ([`near_miss`])
+/// and not one is an unknown column; and when
 /// `X` is such a column, `X` less its last letter but one (not a column) is.
 fn typo_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let parts = stages(text)?;
@@ -161,7 +173,7 @@ fn typo_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let mut columns = table_columns(table);
     columns.extend(asim_columns(table));
     let near = opentide_core::suggest::closest_within(name, columns.iter().map(String::as_str), 1)
-        .filter(|_| !columns.contains(name));
+        .filter(|_| !columns.contains(name) && near_miss(1, name));
     if let Some(near) = near {
         // A name that folds to a column (another case) is not a typo of it here.
         if opentide_core::suggest::fold(near) == opentide_core::suggest::fold(name) {
@@ -216,9 +228,51 @@ fn datatable_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     }
 }
 
-/// `summarized`: `T | summarize X = ..., ... by K, ... | where B ...`, `T` a table the
-/// catalogue has, `B` none of the
-/// names, is an unknown column: summarize keeps only what it names.
+/// Kusto's aggregation functions that output one column, the one they are assigned to.
+/// `arg_max`, `arg_min` (and `argmax`, `argmin`), `take_any` (and `any`), `percentiles` and
+/// `percentilesw` output a column for each of their arguments (or each column, for `*`), so
+/// a name after them may be one of theirs.
+const ONE_COLUMN: [&str; 23] = [
+    "avg",
+    "avgif",
+    "count",
+    "countif",
+    "dcount",
+    "dcountif",
+    "make_bag",
+    "make_bag_if",
+    "make_list",
+    "make_list_if",
+    "make_set",
+    "make_set_if",
+    "max",
+    "maxif",
+    "min",
+    "minif",
+    "percentile",
+    "stdev",
+    "stdevif",
+    "sum",
+    "sumif",
+    "variance",
+    "varianceif",
+];
+
+/// Whether the aggregate `value` (what follows `X =`) is one call of a function of
+/// [`ONE_COLUMN`], no `*` among its arguments: it makes the one column `X`.
+fn one_column(value: &str) -> bool {
+    let value = value.trim();
+    value.split_once('(').is_some_and(|(function, args)| {
+        ONE_COLUMN.contains(&function)
+            && args
+                .strip_suffix(')')
+                .is_some_and(|args| !args.contains(['(', ')', '*']))
+    })
+}
+
+/// `summarized`: `T | summarize X = f(...), ... by K, ... | where B ...`, `T` a table the
+/// catalogue has, each `f` of [`ONE_COLUMN`], `B` none of the names, is an unknown
+/// column: summarize keeps only what it names.
 fn summarized_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let parts = stages(text)?;
     let [table, middle, filter] = parts.as_slice() else {
@@ -227,7 +281,13 @@ fn summarized_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let (aggregates, by) = middle.strip_prefix("summarize ")?.split_once(" by ")?;
     let made = assigned(aggregates);
     let keys = top_items(by);
-    let plain = made.len() == top_items(aggregates).len() && keys.iter().all(|k| is_name(k.trim()));
+    let single = top_items(aggregates).iter().all(|item| {
+        item.split_once('=')
+            .is_some_and(|(_, value)| one_column(value))
+    });
+    let plain = made.len() == top_items(aggregates).len()
+        && single
+        && keys.iter().all(|k| is_name(k.trim()));
     let name = where_name(filter)?;
     let named = made.contains(&name) || keys.iter().any(|k| k.trim() == name);
     // Of a table the catalogue has: after one it does not, the engine says no more.
@@ -472,6 +532,16 @@ mod tests {
             "Foo_CL | distinct a | where b > 1",
             "Foo_CL | summarize c = count() by a | where b > 1",
             "SecurityEvent | where Account : \"x\\\" has y\"",
+            // A name of one or two characters is no near miss Kusto reports.
+            "AADAgentRiskEvents | where I == 1",
+            "AADAgentRiskEvents | where Ix == 1",
+            "W3CIISLog | where sI == 1",
+            // Aggregates that make more than the column they are assigned to.
+            "SecurityEvent | summarize c = arg_max(TimeGenerated, EventID) by Account | where EventID > 1",
+            "SecurityEvent | summarize c = arg_max(TimeGenerated, *) by Account | where EventID > 1",
+            "SecurityEvent | summarize c = arg_min(TimeGenerated, *) by Account | where EventID > 1",
+            "SecurityEvent | summarize c = take_any(*) by Account | where EventID > 1",
+            "SecurityEvent | summarize c = percentiles(EventID, 50, 90) by Account | where percentile_EventID_50 > 1",
         ] {
             let found = opentide_kql::analyze(text, opentide_kql::Dialect::Sentinel);
             exercise(text, &found.diagnostics, &found.tokens);
@@ -557,6 +627,24 @@ mod tests {
             None,
             "no table"
         );
+        // The engine's bound: one edit is a near miss of a name of three characters, not of
+        // two or one.
+        assert!(near_miss(1, "abc") && !near_miss(1, "ab") && !near_miss(1, "a"));
+        assert!(near_miss(2, "abcde") && !near_miss(2, "abcd"));
+        assert!(table_columns("W3CIISLog").contains("sIP"));
+        assert!(
+            typo_fault("W3CIISLog | where sIx == 1", &none).is_some(),
+            "three"
+        );
+        let text = "W3CIISLog | where sIx == 1";
+        assert_eq!(typo_fault(text, &analysis(text)), None);
+        for short in [
+            "W3CIISLog | where sI == 1",
+            "AADAgentRiskEvents | where Ix == 1",
+            "AADAgentRiskEvents | where I == 1",
+        ] {
+            assert_eq!(typo_fault(short, &none), None, "{short}");
+        }
         let text = SEEDS[2];
         assert_eq!(datatable_fault(text, &analysis(text)), None);
         assert!(datatable_fault(text, &none).is_some());
@@ -581,9 +669,32 @@ mod tests {
             "SecurityEvent | summarize c = count() by tostring(Account) | where b > 1",
             "SecurityEvent | summarize c = count() | where b > 1",
             "Foo_CL | summarize c = count() by a | where b > 1",
+            "SecurityEvent | summarize c = arg_max(TimeGenerated, EventID) by Account | where b > 1",
+            "SecurityEvent | summarize c = arg_max(TimeGenerated, *) by Account | where b > 1",
+            "SecurityEvent | summarize c = argmin(TimeGenerated, EventID) by Account | where b > 1",
+            "SecurityEvent | summarize c = take_any(*) by Account | where b > 1",
+            "SecurityEvent | summarize c = any(EventID, Computer) by Account | where b > 1",
+            "SecurityEvent | summarize c = percentiles(EventID, 50) by Account | where b > 1",
+            "SecurityEvent | summarize c = percentilesw(EventID, a, 50) by Account | where b > 1",
+            "SecurityEvent | summarize c = count(), d = arg_max(a, *) by Account | where b > 1",
+            "SecurityEvent | summarize c = max(*) by Account | where b > 1",
+            "SecurityEvent | summarize c = count() + 1 by Account | where b > 1",
+            "SecurityEvent | summarize c = max(tolong(a)) by Account | where b > 1",
         ] {
             assert_eq!(summarized_fault(named, &none), None, "{named}");
         }
+        // Every aggregate of one column is held, one beside another too.
+        for function in ONE_COLUMN {
+            let text = format!(
+                "SecurityEvent | summarize c = {function}(EventID) by Account | where b > 1"
+            );
+            assert!(summarized_fault(&text, &none).is_some(), "{text}");
+            assert_eq!(summarized_fault(&text, &analysis(&text)), None, "{text}");
+        }
+        let two =
+            "SecurityEvent | summarize c = count(), d = dcount(a, 2) by Account | where b > 1";
+        assert!(summarized_fault(two, &none).is_some());
+        assert_eq!(summarized_fault(two, &analysis(two)), None);
         let text = SEEDS[3];
         assert_eq!(distinct_fault(text, &analysis(text)), None);
         assert!(distinct_fault(text, &none).is_some());
