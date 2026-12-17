@@ -6,9 +6,9 @@
 //! for `"Correlation"`, one per entity whose sub-query matches meet
 //! `matches_required` within `time_window`, in list order when `match_in_order`.
 //! `condition.cool_off` stops a repeat alert for a while. Its upper bound and
-//! its scope are not documented, and the console's member for it is open
-//! (opentide#3599: `coolOffSetting` or `coolOffSettings`), so it is read from
-//! the block's own `cool_off` key and never from the vendor's member.
+//! its scope are not documented, and the console's member for it is
+//! `coolOffSettings` (opentide#3599), so it is read from the block's own
+//! `cool_off` key and never from the vendor's member.
 //!
 //! Retention (Deep Visibility, 14 days by default) is the tenant's choice, so
 //! none is stated.

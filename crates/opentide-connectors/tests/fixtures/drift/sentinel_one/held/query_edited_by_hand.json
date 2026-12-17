@@ -1,7 +1,7 @@
 {
   "accountId": "1900000000000000010",
   "accountName": "Account",
-  "coolOffSetting": {
+  "coolOffSettings": {
     "renotifyMinutes": 30
   },
   "correlationParams": null,
