@@ -324,7 +324,7 @@ pub fn expectations(payload: &Object) -> Vec<Expected> {
                         .iter()
                         .find(|item| item.get("uuid").and_then(Json::as_str) == Some(&uuid))
                 });
-            let body = item.map_or(Json::Null, |item| body_for(item, &tenant));
+            let body = item.map_or(Json::Null, |item| body_for(item, &platform, &tenant));
             // The policy ids the block names (Sysdig's item shows them beside
             // its body), when it names any.
             let item_policies = item
@@ -348,20 +348,40 @@ pub fn expectations(payload: &Object) -> Vec<Expected> {
         .collect()
 }
 
-/// The body a payload's item compiles for `tenant`: its `bodies` entry for
-/// the tenant, else its `api_request`; a `{"method", "path", "body"}`
-/// request is its `body`.
-fn body_for(item: &Json, tenant: &str) -> Json {
+/// The platforms whose auditor compares the body of the one write a dry run
+/// shows (`api_request` is a list of one `{"method", "url", "body"}`), not the
+/// writes: CrowdStrike's `[rule]`, SentinelOne's `{data, filter}` and
+/// Defender's rule. HarfangLab's and Splunk's read the writes themselves (the
+/// kind comes from the `url`, the name from the create), and Carbon Black
+/// Cloud's reads the compiled deploy body, so none of them is unwrapped.
+const BODY_OF_ONE_WRITE: [&str; 3] = ["crowdstrike", "sentinel_one", "microsoft_defender"];
+
+/// The body a payload's item compiles for `tenant` on `platform`: its
+/// `bodies` entry for the tenant, else its `api_request`. A
+/// `{"method", "path", "body"}` request is its `body`; so is the one write of a
+/// platform in [`BODY_OF_ONE_WRITE`], which the dry run shows as a list of one
+/// `{"method", "url", "body"}`.
+fn body_for(item: &Json, platform: &str, tenant: &str) -> Json {
     let entry = item
         .get("bodies")
         .and_then(|bodies| bodies.get(tenant))
         .or_else(|| item.get("api_request"))
         .cloned()
         .unwrap_or(Json::Null);
-    match entry.get("body") {
-        Some(body) if entry.get("method").is_some() || entry.get("path").is_some() => body.clone(),
-        _ => entry,
+    if let Some(body) = entry.get("body")
+        && (entry.get("method").is_some() || entry.get("path").is_some())
+    {
+        return body.clone();
     }
+    if BODY_OF_ONE_WRITE.contains(&platform)
+        && let Some([write]) = entry.as_array().map(Vec::as_slice)
+        && write.get("method").is_some()
+        && write.get("url").is_some()
+        && let Some(body) = write.get("body")
+    {
+        return body.clone();
+    }
+    entry
 }
 
 /// The id a deploy addresses the rule by on the tenant: the vendor id
@@ -1668,5 +1688,159 @@ mod strategy_tests {
             [StatusStrategy::Preview]
         );
         assert_eq!(status_strategies(&[]), []);
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+
+    fn json(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    /// A dry run's entry for one rule, `api_request` and, when given, the
+    /// `bodies` of its tenants.
+    fn item(api_request: &str, bodies: Option<&str>) -> Json {
+        let mut text = format!(r#"{{"uuid":"u","api_request":{api_request}"#);
+        if let Some(bodies) = bodies {
+            text.push_str(&format!(r#","bodies":{bodies}"#));
+        }
+        text.push('}');
+        json(&text)
+    }
+
+    const CROWDSTRIKE: &str = r#"[{"method":"PATCH","url":"https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1","body":[{"name":"r","severity":50}]}]"#;
+    const SENTINEL_ONE: &str = r#"[{"method":"PUT","url":"https://s1.example/web/api/v2.1/cloud-detection/rules/7","body":{"data":{"name":"r"},"filter":{"siteIds":["1"]}}}]"#;
+    const DEFENDER: &str = r#"[{"method":"PATCH","url":"https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-u","body":{"displayName":"r"}}]"#;
+
+    /// CrowdStrike's update is a list of one request whose body is itself a
+    /// list of one rule: the request's body is what the auditor takes.
+    #[test]
+    fn crowdstrikes_one_write_is_its_body() {
+        assert_eq!(
+            body_for(&item(CROWDSTRIKE, None), "crowdstrike", "lab"),
+            json(r#"[{"name":"r","severity":50}]"#)
+        );
+    }
+
+    #[test]
+    fn sentinel_ones_one_write_is_its_body() {
+        assert_eq!(
+            body_for(&item(SENTINEL_ONE, None), "sentinel_one", "lab"),
+            json(r#"{"data":{"name":"r"},"filter":{"siteIds":["1"]}}"#)
+        );
+    }
+
+    #[test]
+    fn defenders_one_write_is_its_body() {
+        assert_eq!(
+            body_for(&item(DEFENDER, None), "microsoft_defender", "lab"),
+            json(r#"{"displayName":"r"}"#)
+        );
+    }
+
+    /// A write with no body (a delete) is its `null` body, the `Expected`'s
+    /// own shape for it.
+    #[test]
+    fn a_one_write_with_no_body_is_null() {
+        let delete = r#"[{"method":"DELETE","url":"https://x.example/rules/1","body":null}]"#;
+        assert_eq!(
+            body_for(&item(delete, None), "crowdstrike", "lab"),
+            Json::Null
+        );
+    }
+
+    /// The tenant's `bodies` entry wins over `api_request`, and is unwrapped
+    /// the same way.
+    #[test]
+    fn a_tenants_bodies_entry_is_unwrapped_before_api_request() {
+        let bodies = format!(r#"{{"lab":{SENTINEL_ONE}}}"#);
+        assert_eq!(
+            body_for(&item(CROWDSTRIKE, Some(&bodies)), "sentinel_one", "lab"),
+            json(r#"{"data":{"name":"r"},"filter":{"siteIds":["1"]}}"#)
+        );
+        // Another tenant has no entry: `api_request` is the first tenant's.
+        assert_eq!(
+            body_for(&item(CROWDSTRIKE, Some(&bodies)), "crowdstrike", "other"),
+            json(r#"[{"name":"r","severity":50}]"#)
+        );
+    }
+
+    /// The object form (`{"method", "path", "body"}`, Graylog's) is its
+    /// body on any platform, and needs the method or the path.
+    #[test]
+    fn a_request_object_is_its_body() {
+        let with = |request: &str| body_for(&item(request, None), "graylog", "lab");
+        let body = json(r#"{"a":1}"#);
+        assert_eq!(
+            with(r#"{"method":"POST","path":"/x","body":{"a":1}}"#),
+            body
+        );
+        assert_eq!(with(r#"{"method":"POST","body":{"a":1}}"#), body);
+        assert_eq!(with(r#"{"path":"/x","body":{"a":1}}"#), body);
+        // Neither: a rule that has a `body` member, as it is.
+        assert_eq!(with(r#"{"body":{"a":1}}"#), json(r#"{"body":{"a":1}}"#));
+        // A request with no `body` is as it is, not `null`.
+        assert_eq!(
+            with(r#"{"method":"POST","path":"/x"}"#),
+            json(r#"{"method":"POST","path":"/x"}"#)
+        );
+    }
+
+    /// Everything else is the entry as the dry run shows it: HarfangLab's and
+    /// Splunk's auditors read the writes, Carbon Black Cloud's the compiled
+    /// body; a list of several writes, or of something that is no request,
+    /// is no one body.
+    #[test]
+    fn everything_else_is_the_entry_as_shown() {
+        for platform in ["harfanglab", "splunk", "carbon_black_cloud", "sysdig", "x"] {
+            assert_eq!(
+                body_for(&item(CROWDSTRIKE, None), platform, "lab"),
+                json(CROWDSTRIKE),
+                "{platform}"
+            );
+        }
+        let two = r#"[{"method":"POST","url":"https://x.example/a","body":{"a":1}},{"method":"PUT","url":"https://x.example/b","body":{"b":2}}]"#;
+        assert_eq!(body_for(&item(two, None), "crowdstrike", "lab"), json(two));
+        for not_a_write in [
+            r#"[{"url":"https://x.example/a","body":{"a":1}}]"#,
+            r#"[{"method":"POST","body":{"a":1}}]"#,
+            r#"[{"method":"POST","url":"https://x.example/a"}]"#,
+            r#"[{"name":"r"}]"#,
+            "[]",
+            "null",
+        ] {
+            assert_eq!(
+                body_for(&item(not_a_write, None), "crowdstrike", "lab"),
+                json(not_a_write),
+                "{not_a_write}"
+            );
+        }
+    }
+
+    /// A plan's change reaches the connector with the write's body: the whole
+    /// of `expectations` for a CrowdStrike and a HarfangLab rule.
+    #[test]
+    fn expectations_carry_the_body_of_each_platforms_write() {
+        let change = |platform: &str| {
+            format!(
+                r#"{{"platform":"{platform}","tenant":"lab","uuid":"u","name":"n","status":"PRODUCTION","action":"update"}}"#
+            )
+        };
+        let payload = json(&format!(
+            r#"{{"changes":[{},{}],"payloads":{{"crowdstrike":[{{"uuid":"u","api_request":{CROWDSTRIKE}}}],"harfanglab":[{{"uuid":"u","api_request":{CROWDSTRIKE}}}]}}}}"#,
+            change("crowdstrike"),
+            change("harfanglab"),
+        ));
+        let Json::Object(payload) = payload else {
+            panic!("an object")
+        };
+        let rules = expectations(&payload);
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].platform, "crowdstrike");
+        assert_eq!(rules[0].body, json(r#"[{"name":"r","severity":50}]"#));
+        assert_eq!(rules[1].platform, "harfanglab");
+        assert_eq!(rules[1].body, json(CROWDSTRIKE));
     }
 }
