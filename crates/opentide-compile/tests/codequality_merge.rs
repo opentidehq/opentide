@@ -42,6 +42,7 @@ fn merge_script() -> String {
         backtest: false,
         backtest_platforms: Vec::new(),
         backtest_credentials: IndexMap::new(),
+        shared_tenants: Vec::new(),
         user_region: None,
     })
     .unwrap();

@@ -83,6 +83,7 @@ fn options(inputs: &toml::Table) -> Options {
         backtest: true,
         backtest_platforms: Vec::new(),
         backtest_credentials: IndexMap::new(),
+        shared_tenants: inputs.get("shared_tenants").map(list).unwrap_or_default(),
         user_region: None,
     }
 }

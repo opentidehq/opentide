@@ -1163,6 +1163,7 @@ fn pipeline_variables(
     // these from the CI secret store, whatever names they chose.
     let mut credentials = IndexMap::new();
     let mut backtest = IndexMap::new();
+    let mut shared = Vec::new();
     for platform in platforms {
         let file = root
             .join(".opentide/configurations/platforms")
@@ -1190,6 +1191,7 @@ fn pipeline_variables(
             }
         }
         backtest.insert(platform.clone(), backtest_variables(platform, &text));
+        shared.extend(ci::tenants_accepting_both(platform, &text));
         credentials.insert(platform.clone(), names);
     }
     // The destinations `share push` reaches: the share job maps their
@@ -1211,6 +1213,7 @@ fn pipeline_variables(
         credentials,
         backtest,
         sharing: sharing_credentials,
+        shared,
     }
 }
 
@@ -1256,6 +1259,8 @@ fn backtest_variables(platform: &str, text: &str) -> Vec<String> {
 
 /// What the pipeline's jobs map from the CI secret store.
 struct PipelineVariables {
+    /// The tenants that accept both strategies, `<platform>/<tenant>`.
+    shared: Vec<String>,
     /// Each platform's tenants' `setup` variables.
     credentials: IndexMap<String, Vec<String>>,
     /// Each platform's tenants' backtest variables ([`backtest_variables`]).
@@ -1381,6 +1386,7 @@ pub(crate) fn prepare(
         credentials,
         backtest: backtest_credentials,
         sharing: sharing_credentials,
+        shared: shared_tenants,
     } = pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings);
     let mut options = ci::Options {
         provider: args.provider,
@@ -1408,12 +1414,14 @@ pub(crate) fn prepare(
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        shared_tenants,
         user_region: None,
     };
     let pipeline = args.provider.path();
     let existing = root.join(pipeline);
     let before = files::read_text(stage, &existing);
     apply_existing(&mut options, args, pipeline, &before, &mut warnings)?;
+    warnings.extend(ci::shared_tenants_warning(&options));
     let region = user_region(&before);
     options.user_region = region.clone().unwrap_or(None);
     let text = ci::render(&options)
@@ -2297,6 +2305,7 @@ name: mine
             backtest: false,
             backtest_platforms: Vec::new(),
             backtest_credentials: IndexMap::new(),
+            shared_tenants: Vec::new(),
             user_region: None,
         };
         let mut args = backtest_args(None);
