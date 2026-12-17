@@ -89,6 +89,25 @@ fn a_recovered_tree_with_zero_width_nodes_does_not_hang_analysis() {
 }
 
 #[test]
+fn a_query_that_parses_clean_has_its_tree_and_a_broken_one_none() {
+    let source = "index=main sourcetype=\"wineventlog\" | stats count by host";
+    let root = syntax_tree(source).expect("a clean query has a tree");
+    assert_eq!(root.kind(), SyntaxKind::SOURCE_FILE);
+    assert_eq!(root.text().to_string(), source);
+    // the pipe is the tree's, read off it, not off the text
+    assert_eq!(
+        root.descendants_with_tokens()
+            .filter(|element| element.kind() == SyntaxKind::PIPE)
+            .count(),
+        1
+    );
+    for broken in ["", "index=main | stats count by (", "index=main | eval x="] {
+        assert!(!parses(broken), "{broken}");
+        assert_eq!(syntax_tree(broken), None, "{broken}");
+    }
+}
+
+#[test]
 fn catalog_has_core_commands() {
     let c = Catalog::load();
     for name in ["search", "where", "eval", "stats", "rex", "tstats"] {

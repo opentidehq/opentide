@@ -4,10 +4,13 @@
 //! Lucene 10.5.2 (`RegExp(s, ALL | DEPRECATED_COMPLEMENT)`, then
 //! `Operations.determinize(a, 10000)`, the jar `scripts/engine/oracles/oracle.py`
 //! pins) on `{n × "("}a{n × "+)"}`: OK at 13 levels, too complex from 14. The
-//! check agrees up to 14; from 15 its construction runs out of `WORK_BUDGET`.
+//! check agrees at 13 (2,887,603 units); from 14 its construction runs out of
+//! `WORK_BUDGET`, 3,000,000 units, though Lucene's refusal at 14 takes 5.5
+//! million (#3952: it was 14 as `Verdict::TooComplex` while the budget was 8
+//! million, and 15 was the first not checked).
 
 use opentide_core::Severity;
-use opentide_lucene::regexp::{Stack, Verdict, check, elasticsearch_problems};
+use opentide_lucene::regexp::{Stack, Verdict, check, check_counted, elasticsearch_problems};
 
 /// `levels` repetitions nested in each other: `((a+)+)+` for 3.
 fn nest(levels: usize) -> String {
@@ -26,9 +29,40 @@ fn wide_run() -> String {
 
 #[test]
 fn a_nest_of_repetitions_is_checked_up_to_its_budget_and_not_checked_past_it() {
-    assert_eq!(check(&nest(13), Stack::Es9), Verdict::Ok);
-    assert_eq!(check(&nest(14), Stack::Es9), Verdict::TooComplex);
-    assert_eq!(check(&nest(15), Stack::Es9), Verdict::Unchecked);
+    // 13 levels: checked, within the budget by 112,397 units.
+    assert_eq!(
+        check_counted(&nest(13), Stack::Es9),
+        (Verdict::Ok, 2_887_603)
+    );
+    // 14 and 15: not checked, the budget and the step that crosses it.
+    assert_eq!(
+        check_counted(&nest(14), Stack::Es9),
+        (Verdict::Unchecked, 3_002_644)
+    );
+    assert_eq!(
+        check_counted(&nest(15), Stack::Es9),
+        (Verdict::Unchecked, 3_703_039)
+    );
+    // 8.19 minimizes as it builds: the same bodies cost it a few thousand.
+    for levels in [13, 14, 15] {
+        assert_eq!(check(&nest(levels), Stack::Es8), Verdict::Ok, "{levels}");
+    }
+}
+
+#[test]
+fn a_regexp_9x_would_refuse_and_the_budget_ends_first_is_a_warning_that_says_may() {
+    // 14 levels: Lucene 10 refuses it (`TooComplex` at 5,504,981 units, 80 ms),
+    // the check gives up at 3,000,000: one warning, "may refuse", not "cannot".
+    let problems = elasticsearch_problems(&nest(14));
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].severity, Severity::Warning);
+    assert!(
+        problems[0].message.starts_with(
+            "Elasticsearch 9.x may refuse this regular expression as too complex: it is too large for opentide to check"
+        ),
+        "{}",
+        problems[0].message
+    );
 }
 
 #[test]
