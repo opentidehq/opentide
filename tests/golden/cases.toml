@@ -127,6 +127,12 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with an `advanced` table on its Splunk rule: a custom alert action's parameters, which 0.21.0 to 0.23.0 refused as a splunk::2.x key and 0.24.0 validates and deploys again"
 edits = [{ path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: index=main | head 1\n    advanced:\n      action.misp_alert_create_event.param.title: \"Canary token triggered\"\n      action.misp_alert_create_event.param.distribution: 0\n      action.misp_alert_create_event.param.publish_on_creation: false\n      action.misp_alert_create_event.param.tags:\n" }]
 
+[fixtures.tide-corpus-splunk-macros]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Splunk tenant and two `[[macros]]` in `splunk.toml` (#3554): one sound, one whose name holds its argument count, names an unknown tenant and whose definition does not parse; the Splunk rule calls the sound one, it with no argument, and an unknown macro"
+edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "technology landscape.\"\"\"\n", replace = "technology landscape.\"\"\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://splunk.invalid\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n[[macros]]\nname = \"corp_hosts\"\nargs = [\"site\"]\ndefinition = \"host=$site$-*\"\nsharing = \"global\"\ntenants = [\"prod\"]\n\n[[macros]]\nname = \"corp_broken(1)\"\nargs = [\"x\"]\ndefinition = \"index=a ($x$\"\ntenants = [\"prod\", \"dr\"]\n" }, { path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: '`corp_hosts(eu)` `corp_hosts` `corp_nope` | head 1'\n" }]
+
 [fixtures.tide-corpus-sysdig-upstream-source]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -3866,6 +3872,15 @@ command = "validate"
 variant = "typo"
 args = ["validate"]
 fixtures = ["tide-corpus-typo"]
+
+# #3554: Splunk search macros: the `[[macros]]` entries' configuration
+# findings, a definition that does not parse (queries), and a rule's calls
+# resolved against the file (arity, unknown).
+[[case]]
+command = "validate"
+variant = "splunk-macros"
+args = ["validate"]
+fixtures = ["tide-corpus-splunk-macros"]
 
 # #3446: Sysdig's name for a source, not the upstream plugin's: the finding
 # names `awscloudtrail`, and `--fix` writes it.

@@ -1993,6 +1993,62 @@ exit: 0
       "meaning": "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event."
     },
     {
+      "code": "splunk_macro_args",
+      "meaning": "An argument name of a `[[macros]]` entry is not valid, or is given twice."
+    },
+    {
+      "code": "splunk_macro_arity",
+      "meaning": "A Splunk rule calls a macro with an argument count that no macro of that name has."
+    },
+    {
+      "code": "splunk_macro_call",
+      "meaning": "A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`."
+    },
+    {
+      "code": "splunk_macro_config",
+      "meaning": "`macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape."
+    },
+    {
+      "code": "splunk_macro_cycle",
+      "meaning": "Search macros call each other in a cycle."
+    },
+    {
+      "code": "splunk_macro_definition",
+      "meaning": "A macro's `definition`, or its `validation`, does not parse on its own."
+    },
+    {
+      "code": "splunk_macro_depth",
+      "meaning": "Expanding a Splunk rule's macro call nests deeper than 16 macros."
+    },
+    {
+      "code": "splunk_macro_duplicate",
+      "meaning": "Two enabled `[[macros]]` entries define one macro on a tenant."
+    },
+    {
+      "code": "splunk_macro_expansion",
+      "meaning": "With its macro calls expanded, a Splunk rule's search does not parse."
+    },
+    {
+      "code": "splunk_macro_name",
+      "meaning": "A `[[macros]]` entry's `name` is not a Splunk macro name."
+    },
+    {
+      "code": "splunk_macro_not_deployed",
+      "meaning": "A Splunk rule calls a macro that `platforms/splunk.toml` defines for other tenants, not for one the rule reaches."
+    },
+    {
+      "code": "splunk_macro_not_visible",
+      "meaning": "A Splunk rule calls a macro that exists only in another app, shared with that app alone."
+    },
+    {
+      "code": "splunk_macro_tenant",
+      "meaning": "A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`."
+    },
+    {
+      "code": "splunk_macro_unknown",
+      "meaning": "A Splunk rule calls a macro that no step of the resolution holds."
+    },
+    {
       "code": "sysdig_create_unconfirmed",
       "meaning": "A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown."
     },
@@ -2525,13 +2581,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "628 diagnostic codes",
+  "message": "642 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 628
+    "codes": 642
   }
 }
 
