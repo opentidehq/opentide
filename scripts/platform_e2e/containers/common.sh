@@ -11,6 +11,7 @@
 #   E2E_PULL_DELAY        first wait between tries in seconds, doubled
 #                         after each failure (default 15)
 
+# shellcheck disable=SC2034 # read by the scripts that source this file
 e2e_prefix="${E2E_CONTAINER_PREFIX:-opentide-e2e}"
 
 log() { echo "[e2e] $*" >&2; }
