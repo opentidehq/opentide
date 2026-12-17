@@ -607,26 +607,10 @@ mod tests {
         assert!(table_columns("NetworkMonitoring").contains("SubnetId1"));
     }
 
+    /// `typo` holds the engine's near-miss bound: a name of one or two characters is no typo.
     #[test]
-    fn each_check_fails_on_an_answer_that_breaks_it() {
+    fn typo_holds_a_name_longer_than_two() {
         let none: [Diagnostic; 0] = [];
-        let text = SEEDS[0];
-        assert_eq!(typo_fault(text, &analysis(text)), None);
-        assert!(typo_fault(text, &none).is_some());
-        assert_eq!(
-            typo_fault("SecurityEvent | where Account == 1", &none),
-            None
-        );
-        // A real column: its typo, derived, is an unknown column.
-        let text = SEEDS[1];
-        assert!(asim_columns("_Im_NetworkSession").contains("SrcIpAddr"));
-        assert!(asim_columns("SecurityEvent").is_empty());
-        assert_eq!(typo_fault(text, &analysis(text)), None);
-        assert_eq!(
-            typo_fault("Foo_CL | where Account == 1", &none),
-            None,
-            "no table"
-        );
         // The engine's bound: one edit is a near miss of a name of three characters, not of
         // two or one.
         assert!(near_miss(1, "abc") && !near_miss(1, "ab") && !near_miss(1, "a"));
@@ -645,20 +629,12 @@ mod tests {
         ] {
             assert_eq!(typo_fault(short, &none), None, "{short}");
         }
-        let text = SEEDS[2];
-        assert_eq!(datatable_fault(text, &analysis(text)), None);
-        assert!(datatable_fault(text, &none).is_some());
-        assert_eq!(
-            datatable_fault("datatable(a:string)[\"x\"] | where a == 1", &none),
-            None
-        );
-        let text = SEEDS[13];
-        assert_eq!(datatable_fault(text, &analysis(text)), None);
-        let said = [finding(codes::KQL_UNKNOWN_COLUMN, "'a' is not a column")];
-        assert!(
-            datatable_fault(text, &said).is_some(),
-            "a declared column told none"
-        );
+    }
+
+    /// `summarized` holds an aggregate of one column, and no other.
+    #[test]
+    fn summarized_holds_aggregates_of_one_column() {
+        let none: [Diagnostic; 0] = [];
         let text = SEEDS[14];
         assert_eq!(summarized_fault(text, &analysis(text)), None);
         assert!(summarized_fault(text, &none).is_some());
@@ -695,6 +671,42 @@ mod tests {
             "SecurityEvent | summarize c = count(), d = dcount(a, 2) by Account | where b > 1";
         assert!(summarized_fault(two, &none).is_some());
         assert_eq!(summarized_fault(two, &analysis(two)), None);
+    }
+
+    #[test]
+    fn each_check_fails_on_an_answer_that_breaks_it() {
+        let none: [Diagnostic; 0] = [];
+        let text = SEEDS[0];
+        assert_eq!(typo_fault(text, &analysis(text)), None);
+        assert!(typo_fault(text, &none).is_some());
+        assert_eq!(
+            typo_fault("SecurityEvent | where Account == 1", &none),
+            None
+        );
+        // A real column: its typo, derived, is an unknown column.
+        let text = SEEDS[1];
+        assert!(asim_columns("_Im_NetworkSession").contains("SrcIpAddr"));
+        assert!(asim_columns("SecurityEvent").is_empty());
+        assert_eq!(typo_fault(text, &analysis(text)), None);
+        assert_eq!(
+            typo_fault("Foo_CL | where Account == 1", &none),
+            None,
+            "no table"
+        );
+        let text = SEEDS[2];
+        assert_eq!(datatable_fault(text, &analysis(text)), None);
+        assert!(datatable_fault(text, &none).is_some());
+        assert_eq!(
+            datatable_fault("datatable(a:string)[\"x\"] | where a == 1", &none),
+            None
+        );
+        let text = SEEDS[13];
+        assert_eq!(datatable_fault(text, &analysis(text)), None);
+        let said = [finding(codes::KQL_UNKNOWN_COLUMN, "'a' is not a column")];
+        assert!(
+            datatable_fault(text, &said).is_some(),
+            "a declared column told none"
+        );
         let text = SEEDS[3];
         assert_eq!(distinct_fault(text, &analysis(text)), None);
         assert!(distinct_fault(text, &none).is_some());
