@@ -1,0 +1,6 @@
+# splunk_macro_args: one argument name twice.
+[[macros]]
+name = "corp_between"
+args = ["field", "field"]
+definition = "$field$>0 $field$<10"
+tenants = ["splunk-prod"]

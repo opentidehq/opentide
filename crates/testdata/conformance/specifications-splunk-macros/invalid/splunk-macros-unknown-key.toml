@@ -1,0 +1,6 @@
+# splunk_macro_config: a key the entry does not have.
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode IN (4624, 4625)"
+tenants = ["splunk-prod"]
+status = "PRODUCTION"

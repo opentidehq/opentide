@@ -1,0 +1,5 @@
+# splunk_macro_config: a blank definition.
+[[macros]]
+name = "corp_windows_auth"
+definition = "   "
+tenants = ["splunk-prod"]

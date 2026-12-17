@@ -1,0 +1,5 @@
+# The smallest entry (illustrative): a macro with no arguments, in the tenant's app, app-shared.
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode IN (4624, 4625)"
+tenants = ["splunk-prod"]
