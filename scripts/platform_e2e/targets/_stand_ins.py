@@ -295,3 +295,55 @@ class StandInSession(Session):
         if held is None:
             return Observed(present=False)
         return Observed(present=True, raw=dict(held), **fields)
+
+
+# --------------------------------------------------------------------------------------------
+# A platform whose deploy says ``upsert`` where the lifecycle says create or update
+# --------------------------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def action_alias(
+    context: AttachContext, alias: str, platform: str, held: Callable[[Any], set[str]]
+) -> Iterator[None]:
+    """For the run: *platform*'s action *alias* (Carbon Black's ``upsert``) is read as what happened.
+
+    A Carbon Black deploy writes a rule's report with one call whether the report is new or not
+    (it replaces by title), so a plan or a result says ``upsert`` and the tally counts ``upsert``.
+    The shared steps ask for ``create`` and ``update``. For the run the document of every ``deploy``
+    on *platform* is rewritten after it was printed: a row that says *alias* is an ``update`` when
+    ``held(session)`` (the names of the rules the tenant holds, read before the command) has the
+    row's name, else a ``create``; the tally is recounted. The platform's own wording is asserted by the target's own step (which runs the binary
+    through ``Opentide.run``, not through this rewrite). A harness knob would replace this
+    (README, "What a target cannot say").
+    """
+    import lifecycle
+
+    original = lifecycle.Lifecycle.run
+
+    def run(self: Any, *args: str, **kwargs: Any) -> Any:
+        if self.session.platform != platform or args[:1] != ("deploy",):
+            return original(self, *args, **kwargs)
+        known = held(self.session)
+        command = original(self, *args, **kwargs)
+        if not isinstance(command.json, dict):
+            return command
+        rewritten = 0
+        for key in ("changes", "results"):
+            for row in command.json.get(key) or []:
+                if isinstance(row, dict) and row.get("action") == alias:
+                    row["action"] = "update" if row.get("name") in known else "create"
+                    rewritten += 1
+        summary = command.json.get("summary")
+        if isinstance(summary, dict) and alias in summary:
+            rows = command.json.get("results") or command.json.get("changes") or []
+            for action in ("create", "update"):
+                summary[action] = sum(1 for r in rows if r.get("action") == action)
+            summary.pop(alias, None)
+        return command
+
+    lifecycle.Lifecycle.run = run  # ty: ignore[invalid-assignment]
+    try:
+        yield
+    finally:
+        lifecycle.Lifecycle.run = original  # ty: ignore[invalid-assignment]
