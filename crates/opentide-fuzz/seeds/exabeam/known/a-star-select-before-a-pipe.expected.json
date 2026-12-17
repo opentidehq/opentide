@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "SELECT * WHERE vendor:\"a\" | SELECT src_ip WHERE src_ip:\"x\"",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:8 operator",
+      "0:9-0:14 keyword",
+      "0:15-0:21 property",
+      "0:21-0:22 operator",
+      "0:22-0:25 string",
+      "0:26-0:27 operator.pipe",
+      "0:28-0:34 keyword",
+      "0:35-0:41 property",
+      "0:42-0:47 keyword",
+      "0:48-0:54 property",
+      "0:54-0:55 operator",
+      "0:55-0:58 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "SELECT user WHERE activity_type:\"app-login\"",
+    "diagnostics": [
+      {
+        "code": "exabeam_advanced_in_rule",
+        "severity": "error",
+        "range": "0:0-0:43",
+        "message": "a correlation rule sequence query is a filter: SELECT, WHERE, pipes, and the other advanced operators are Search only"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:11 property",
+      "0:12-0:17 keyword",
+      "0:18-0:31 property",
+      "0:31-0:32 operator",
+      "0:32-0:43 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
