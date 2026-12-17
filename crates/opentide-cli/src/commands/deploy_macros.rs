@@ -563,15 +563,66 @@ pub(crate) fn uses(resolver: &MacroWorkspace, tenant: &str, query: &str) -> BTre
     let Some(on) = resolver.tenant(tenant) else {
         return BTreeSet::new();
     };
-    let mut found: BTreeSet<Identity> = BTreeSet::new();
+    used(resolver, tenant, query)
+        .into_iter()
+        .map(|found| identity_of(found, on))
+        .collect()
+}
+
+/// The macros of the file behind [`uses`], each once.
+fn used<'a>(resolver: &'a MacroWorkspace, tenant: &str, query: &str) -> Vec<&'a CoreMacro> {
+    let Some(on) = resolver.tenant(tenant) else {
+        return Vec::new();
+    };
+    let mut seen: BTreeSet<Identity> = BTreeSet::new();
+    let mut found: Vec<&CoreMacro> = Vec::new();
     let mut pending: Vec<&CoreMacro> = calls_in(resolver, tenant, &on.app, query);
     while let Some(next) = pending.pop() {
-        if found.insert(identity_of(next, on)) {
+        if seen.insert(identity_of(next, on)) {
+            found.push(next);
             pending.extend(calls_in(resolver, tenant, &on.app, &next.definition));
             pending.extend(calls_in(resolver, tenant, &on.app, &next.validation));
         }
     }
     found
+}
+
+/// Whether *text*, its calls resolved in *app* on the tenant *on*, calls the
+/// recorded macro *item*, which may have left the file: a call of its name
+/// and arity that the file resolves to its identity, or that the file does
+/// not answer while *item* is visible from *app* (its own app, or recorded
+/// with global sharing), so Splunk would resolve it to the macro *item*
+/// retires.
+fn calls_retired(
+    resolver: &MacroWorkspace,
+    on: &Tenant,
+    app: &str,
+    text: &str,
+    item: &Item,
+) -> bool {
+    let identity = &item.identity;
+    let visible = identity.app == app
+        || item
+            .recorded
+            .as_ref()
+            .is_some_and(|recorded| recorded.sharing == "global");
+    let at = Tenant {
+        name: on.name.clone(),
+        app: app.to_owned(),
+    };
+    let none = |_: &str| Vec::new();
+    core::calls(text).into_iter().any(|scanned| {
+        let Scanned::Call(call) = scanned else {
+            return false;
+        };
+        if call.name != identity.name || call.arity() != identity.arity {
+            return false;
+        }
+        match core::resolve(resolver, &at, &call.name, call.arity(), &none) {
+            Ok(Found::Macro(found)) => identity_of(found, on) == *identity,
+            _ => visible,
+        }
+    })
 }
 
 /// The `query` of a rule's Splunk block.
@@ -781,40 +832,43 @@ pub(crate) fn callers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<Stri
     let identity = &item.identity;
     let tenant = item.tenant.as_str();
     let resolver = &run.resolver;
-    let calls_it = |macros: &BTreeSet<Identity>| macros.contains(identity);
-    for rule in workspace.index().rules() {
-        let Some(root) = rule.root() else { continue };
-        let data = CJson::from_node(root);
-        let Some(block) = data
-            .get("configurations")
-            .and_then(|configurations| configurations.get(PLATFORM))
-        else {
-            continue;
-        };
-        if !deploys_to(block, tenant) {
-            continue;
-        }
-        let Some(query) = block.get("query").and_then(CJson::as_str) else {
-            continue;
-        };
-        if calls_it(&uses(resolver, tenant, query)) {
-            let title = data
-                .get("name")
-                .and_then(CJson::as_str)
-                .unwrap_or(&rule.uuid);
-            found.push(format!("rule {} ({title})", rule.uuid));
-        }
-    }
     if let Some(on) = resolver.tenant(tenant) {
+        // A macro that left the file is not in the resolver: match each
+        // text against the recorded identity itself.
+        for rule in workspace.index().rules() {
+            let Some(root) = rule.root() else { continue };
+            let data = CJson::from_node(root);
+            let Some(block) = data
+                .get("configurations")
+                .and_then(|configurations| configurations.get(PLATFORM))
+            else {
+                continue;
+            };
+            if !deploys_to(block, tenant) {
+                continue;
+            }
+            let Some(query) = block.get("query").and_then(CJson::as_str) else {
+                continue;
+            };
+            let through = used(resolver, tenant, query);
+            let calls_it = calls_retired(resolver, on, &on.app, query, item)
+                || through.iter().any(|m| {
+                    calls_retired(resolver, on, &on.app, &m.definition, item)
+                        || calls_retired(resolver, on, &on.app, &m.validation, item)
+                });
+            if calls_it {
+                let title = data
+                    .get("name")
+                    .and_then(CJson::as_str)
+                    .unwrap_or(&rule.uuid);
+                found.push(format!("rule {} ({title})", rule.uuid));
+            }
+        }
         for entry in resolver.macros.iter().filter(|m| m.deploys_to(tenant)) {
             let app = entry.app_on(&on.app).to_owned();
-            let mut text = entry.definition.clone();
-            text.push(' ');
-            text.push_str(&entry.validation);
             let own = Identity::new(&app, &entry.name, entry.arity());
-            let calls_it = calls_in(resolver, tenant, &app, &text).iter().any(|found| {
-                Identity::new(found.app_on(&on.app), &found.name, found.arity()) == *identity
-            });
+            let calls_it = calls_retired(resolver, on, &app, &entry.definition, item)
+                || calls_retired(resolver, on, &app, &entry.validation, item);
             if own != *identity && calls_it {
                 found.push(format!(
                     "macro '{}' (app {app}) of {}",

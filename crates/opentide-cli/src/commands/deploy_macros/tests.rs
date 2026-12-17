@@ -439,3 +439,69 @@ fn a_rule_narrowed_deploy_sends_nothing_for_an_unknown_rule_and_none_for_a_broke
         None
     );
 }
+
+/// A Splunk rule deploying to every tenant, with *query*.
+fn splunk_rule(query: &str) -> String {
+    format!(
+        "name: Caller\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000099\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\n\
+         description: |\n  Calls a macro.\nstatus: STAGING\nseverity: High\n\n\
+         configurations:\n  splunk:\n    enabled: true\n    name: Caller\n    status: STAGING\n    query: '{query}'\n    scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n"
+    )
+}
+
+#[test]
+fn a_caller_of_a_macro_that_left_the_file_is_found_through_the_recorded_identity() {
+    let state = |sharing: &str, app: &str| {
+        format!(
+            "{{\n  \"entries\": [\n    {{\"app\": \"{app}\", \"arity\": 0, \"name\": \"gone\", \"owner\": \"nobody\", \"sharing\": \"{sharing}\"}}\n  ],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}}\n"
+        )
+    };
+    let callers_of = |sharing: &str, app: &str, query: &str, macros: &str| {
+        let fs = fs_with(macros);
+        fs.create_dir("/ws/objects/rules");
+        fs.write("/ws/objects/rules/caller.yaml", splunk_rule(query));
+        fs.write(
+            "/ws/.opentide/states/splunk-macros/prod.json",
+            state(sharing, app),
+        );
+        let (workspace, owned) = open(fs);
+        assert_eq!(workspace.index().rules().count(), 1);
+        let run = plan_of(
+            &workspace,
+            &owned,
+            &[StatusStrategy::Release],
+            false,
+            &[],
+            true,
+        );
+        let gone = run
+            .of("prod")
+            .find(|item| item.identity.name == "gone")
+            .unwrap()
+            .clone();
+        callers(&gone, &run, &workspace)
+    };
+    let rule = "rule 00000000-0000-4000-8003-000000000099 (Caller)";
+    // A rule calling it directly, and through a macro of the file that calls it.
+    let via = "[[macros]]\nname = \"via\"\ndefinition = '`gone` x'\ntenants = [\"prod\"]\n";
+    assert_eq!(
+        callers_of("app", "search", "`gone` | head 1", ""),
+        [rule.to_owned()]
+    );
+    assert_eq!(
+        callers_of("app", "search", "`via` | head 1", via),
+        [
+            "macro 'via' (app search) of .opentide/configurations/platforms/splunk.toml".to_owned(),
+            rule.to_owned(),
+        ]
+    );
+    // Shared in another app only, it is not what the rule's call reaches;
+    // shared globally, it is.
+    assert!(callers_of("app", "other", "`gone` | head 1", "").is_empty());
+    assert_eq!(
+        callers_of("global", "other", "`gone` | head 1", ""),
+        [rule.to_owned()]
+    );
+    // Another arity is another macro.
+    assert!(callers_of("app", "search", "`gone(1)` | head 1", "").is_empty());
+}
