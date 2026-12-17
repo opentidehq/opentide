@@ -195,9 +195,12 @@ pub fn engine_findings(report: &Json) -> (Vec<Json>, Json) {
 }
 
 /// The workspace at `dir`, as `--repo <dir>` opens it: `dir` is the
-/// repository root, never a workspace above it. No working directory: the
-/// reports name files from the root, and a relative `dir` is taken from the
-/// process's own.
+/// repository root, never a workspace above it. Its working directory is
+/// left unset, so it is the process's, as the oracle's is (`run_oracle` runs
+/// `--repo <dir>` from this process's directory, `corpus/cli.rs`): a relative
+/// `--file` resolves against the root and the process's working directory
+/// (not against `dir` twice), and a relative `dir` against the process's.
+/// Engine and lint findings name files from the root either way.
 fn open_at(dir: &Path) -> Result<Workspace> {
     Workspace::open(
         Arc::new(OsFs),
@@ -461,6 +464,44 @@ mod tests {
         let (report, crowdstrike, _) = rust_report(top.path(), &["validate".to_owned()]).unwrap();
         assert_eq!(report["stats"]["objects_checked"], json!(1), "{report}");
         assert_eq!(crowdstrike, 1);
+    }
+
+    /// A relative `--file` resolves against the root and the process's
+    /// working directory, as the oracle's does (`run_oracle` gives no
+    /// working directory either): a path missing under the root but present
+    /// under the process's directory (the test runs in `xtask/`) is no
+    /// missing file, so its run reports `scope_no_match`. With `dir` as the
+    /// working directory it was `file_not_found`. A path missing under both
+    /// is `file_not_found`.
+    #[test]
+    fn a_relative_file_resolves_against_the_root_and_the_process_s_directory() {
+        assert!(
+            Path::new("src/corpus/queries.rs").is_file(),
+            "the test runs in xtask/"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+        std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+        std::fs::write(
+            dir.path().join("objects/rules/a.yaml"),
+            "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: \
+             rule::1.1\nconfigurations:\n  crowdstrike:\n    query: |\n      \
+             #event_simpleName=ProcessRollup2\n",
+        )
+        .unwrap();
+        for (file, codes) in [
+            ("src/corpus/queries.rs", ["scope_no_match"]),
+            ("src/nope/x.rs", ["file_not_found"]),
+        ] {
+            let command = ["validate", "--file", file].map(str::to_owned);
+            let (report, _, _) = rust_report(dir.path(), &command).unwrap();
+            let found: Vec<&str> = ["issues", "warnings"]
+                .iter()
+                .flat_map(|list| report[list].as_array().into_iter().flatten())
+                .filter_map(|item| item["code"].as_str())
+                .collect();
+            assert_eq!(found, codes, "{file}: {report}");
+        }
     }
 
     /// `rust_lint` is the Rust `lint`'s queries check on a workspace on disk:
