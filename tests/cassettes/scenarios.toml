@@ -489,8 +489,8 @@ exit = 1
 
 [[scenario]]
 name = "golden/deploy-crowdstrike"
-description = "deploy on CrowdStrike's stand-in, the golden cases' cassette: the token, then create a correlation rule (its id recorded), update a recorded one and delete a retired one (its id forgotten)."
-client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform crowdstrike --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+description = "deploy on CrowdStrike's stand-in, the golden cases' cassette, recorded with the Rust CLI: the token, then create a correlation rule (its id recorded), read a recorded one and update it (the stand-in holds it under another name, #3580) and delete a retired one (its id forgotten)."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform crowdstrike --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
 tenant = ["{python}", "tests/cassettes/crowdstrike/tenant.py"]
 routes = ["api.eu-1.crowdstrike.com"]
 secrets = ["CROWDSTRIKE_CLIENT_SECRET"]

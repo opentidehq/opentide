@@ -18,8 +18,11 @@
 //! list with the id.
 //!
 //! [`unchanged`] says whether a rule the tenant answers a read with already
-//! holds what an update would write (a pure function; the deploy does not
-//! read before it writes).
+//! holds what an update would write (a pure function). An update or a
+//! disable reads the rule first (`GET ?ids=`) and sends nothing when it
+//! holds what the `PATCH` would write ([`update_is_unchanged`], the same
+//! check drift calls); a rule the read does not list is written as before,
+//! and a read that fails fails the rule, never falling through to the write.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,9 +38,11 @@ use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployEvent,
-    DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten, probe_verdict,
+    DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, Platform, Prober,
+    QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of,
+    flatten, probe_verdict,
 };
+use crate::deploy::outcome::IdChange;
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
 use crate::error::ConnectorError;
@@ -59,6 +64,20 @@ const RULES: &str = "/correlation-rules/entities/rules/v1";
 /// The correlation rule ids endpoint, after the cloud's API (what a probe
 /// lists, one id).
 const RULE_IDS: &str = "/correlation-rules/queries/rules/v1";
+
+/// The event of an update that deleted a rule and created it again because
+/// the block no longer sets the `stop_on` the tenant holds (#3580): a
+/// `PATCH` cannot clear a bound. Its fields are `rule_id`, the id the rule
+/// had, `new_rule_id`, the id the create gave it (deployment state records
+/// it) and `reason`.
+pub const RULE_RECREATED: &str = "crowdstrike_rule_recreated";
+
+/// The warning of a recreation whose `DELETE` went through and whose create
+/// failed (#3580): the rule is gone from the tenant, so the id deployment
+/// state holds names nothing and is forgotten
+/// ([`crate::deploy::outcome::StateChange::of_partial`]); the next deploy
+/// creates the rule.
+pub const RULE_DELETED: &str = "crowdstrike_rule_deleted";
 
 /// The first wait between two polls of a search, doubled up to
 /// [`MAX_POLL_DELAY`].
@@ -313,9 +332,23 @@ fn messages_of(status: &Status) -> Vec<String> {
 /// Members whose empty value, `""` or `null`, is the same as the tenant
 /// holding none: an update sends them empty to clear them (`PATCH` keeps a
 /// field it omits, [`opentide_compile::crowdstrike::update_rule`]). Not
-/// `operation.start_on` and `operation.stop_on`: no update sends them empty,
-/// so a tenant that holds one the update does not send holds a difference.
+/// `operation.stop_on`: no update sends it empty, so a tenant that holds one
+/// set that the update does not send holds a difference, which a deploy removes
+/// by deleting the rule and creating it again ([`recreation`], #3580).
 const CLEARED: [&str; 2] = ["tactic", "technique"];
+
+/// Whether the member *key*, held as *value*, of the object at *path* is one
+/// an update that does not send it leaves as the tenant has it, with no
+/// difference: the schedule's `start_on`, and a `stop_on` held empty.
+/// CrowdStrike requires a rule to have a start, so a block with no start
+/// bound cannot clear the one the tenant holds, and the compiler sends none:
+/// the tenant's value satisfies "no start bound" (#3580). A `stop_on` the
+/// tenant holds set is a difference, which a deploy removes by deleting the
+/// rule and creating it again ([`recreation`]); one held empty is no stop at
+/// all. A member the update does send is compared as any member.
+fn kept_by_tenant(path: &str, key: &str, value: &Json) -> bool {
+    path == "operation" && (key == "start_on" || (key == "stop_on" && is_empty(value)))
+}
 
 /// The members Falcon writes itself, at the rule's top level: a rule the
 /// tenant holds with them is no different for it. Every other member the
@@ -374,7 +407,9 @@ fn holds(path: &str, expected: &Json, held: Option<&Json>) -> bool {
             expected
                 .iter()
                 .all(|(key, value)| holds(&format!("{path}.{key}"), value, held.get(key)))
-                && held.keys().all(|key| expected.contains_key(key))
+                && held.iter().all(|(key, value)| {
+                    expected.contains_key(key) || kept_by_tenant(path, key, value)
+                })
         }
         (Json::Str(expected), Json::Str(held)) => match path {
             "operation.schedule.definition" => same_duration(
@@ -682,7 +717,9 @@ fn explain(
                     found,
                 );
             }
-            for (key, value) in there.iter().filter(|(key, _)| !sent.contains_key(*key)) {
+            for (key, value) in there.iter().filter(|(key, value)| {
+                !sent.contains_key(*key) && !kept_by_tenant(dotted, key, value)
+            }) {
                 let mut deeper = at.to_vec();
                 deeper.push(Segment::Key(key.clone()));
                 found.push(added(&deeper, value));
@@ -723,6 +760,62 @@ pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
         |held| !sent_by_update(request, held).is_some_and(|sent| unchanged(held, &sent)),
         |held| sent_by_update(request, held).map_or_else(Vec::new, |sent| differences(held, &sent)),
     )
+}
+
+/// The one rule of an update *body* (the one-rule list a deploy `PATCH`es,
+/// with the id): `None` for a body that is not a one-rule list.
+fn one_rule(body: &[u8]) -> Option<Json> {
+    match serde_json::from_slice::<Json>(body) {
+        Ok(Json::Array(items)) => <[Json; 1]>::try_from(items).ok().map(|[rule]| rule),
+        _ => None,
+    }
+}
+
+/// Whether the update *body* a deploy would `PATCH` (the one-rule list with
+/// the id) writes nothing the tenant's *held* rule does not already hold:
+/// [`unchanged`], the check drift calls, on the one rule of the list. A body
+/// that is not a one-rule list is never unchanged: it is written.
+pub fn update_is_unchanged(body: &[u8], held: &Json) -> bool {
+    one_rule(body).is_some_and(|rule| unchanged(held, &rule))
+}
+
+/// The schedule bound `key` (`start_on` or `stop_on`) *rule* sets: its text,
+/// `None` when the rule has none (absent, `null` or empty).
+fn bound<'a>(rule: &'a Json, key: &str) -> Option<&'a str> {
+    rule.get("operation")?
+        .get(key)?
+        .as_str()
+        .filter(|text| !text.is_empty())
+}
+
+/// The body of the create that replaces the rule the update *body* writes,
+/// when the update takes away a `stop_on` the tenant's *held* rule has set:
+/// `None` for any other update, which a `PATCH` writes.
+///
+/// A `PATCH` cannot clear a bound once set, and CrowdStrike's own Terraform
+/// provider documents that removing a set `stop_on` takes a destroy and a
+/// create, so the deploy deletes the rule and creates it again (#3580). The
+/// create body is the update's rule as
+/// [`opentide_compile::crowdstrike::update_rule`] made it, taken back:
+/// without its `id`, and without the `tactic` and `technique` it sends as `""`
+/// to clear them (a create omits what the block does not set).
+pub fn recreation(body: &[u8], held: &Json) -> Option<Vec<u8>> {
+    let mut rule = one_rule(body)?;
+    if bound(&rule, "stop_on").is_some() || bound(held, "stop_on").is_none() {
+        return None;
+    }
+    let object = rule.as_object_mut()?;
+    object.shift_remove("id");
+    // A stop that is `null` or empty is no stop: a create does not take it.
+    if let Some(operation) = object.get_mut("operation").and_then(Json::as_object_mut) {
+        operation.shift_remove("stop_on");
+    }
+    for key in ["tactic", "technique"] {
+        if object.get(key).and_then(Json::as_str) == Some("") {
+            object.shift_remove(key);
+        }
+    }
+    serde_json::to_vec(&rule).ok()
 }
 
 /// The body of a 2xx answer as the object type `T`: its default where it is
@@ -867,15 +960,39 @@ impl<'a> Session<'a> {
     /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
     /// [`held_rule`] of the answer. Nothing is written.
     pub async fn get_rules(&self, rule_id: &str) -> Result<Option<Json>, AuditError> {
-        let answer = self
-            .call(
-                crate::transport::Method::GET,
-                &self.ids_url(rule_id),
-                None,
-                self.cx.cancel,
-            )
-            .await?;
+        let answer = self.read_rule(rule_id).await?;
         held_rule(answer.status, answer.json().as_ref(), rule_id)
+    }
+
+    /// The `GET ?ids=` of the rule *rule_id*, unread.
+    async fn read_rule(&self, rule_id: &str) -> Result<Answer, ConnectorError> {
+        self.call(
+            crate::transport::Method::GET,
+            &self.ids_url(rule_id),
+            None,
+            self.cx.cancel,
+        )
+        .await
+    }
+
+    /// Reads the rule *rule_id* before a deploy writes it, as [`held_rule`]
+    /// does: `Ok(None)` when the tenant holds no such rule. A read the tenant
+    /// refuses or answers with something unreadable fails the rule with the
+    /// HTTP status, never the vendor's text: the write does not follow it.
+    async fn read_before_update(&self, rule_id: &str) -> Result<Option<Json>, ConnectorError> {
+        let answer = self.read_rule(rule_id).await?;
+        held_rule(answer.status, answer.json().as_ref(), rule_id).map_err(|error| {
+            refused(
+                self.cx,
+                format!(
+                    "Was not able to read rule with id {rule_id} against tenant {} before \
+                     updating it - {}",
+                    self.cx.tenant.label.tenant,
+                    error.reason()
+                ),
+                None,
+            )
+        })
     }
 
     /// Deletes the rule *rule_id* (`delete_detection_rule`: `DELETE ?ids=`,
@@ -931,6 +1048,37 @@ impl<'a> Session<'a> {
             ),
             Some(detail),
         ))
+    }
+
+    /// Deletes the rule *rule_id* and creates it again from *create*, the
+    /// body of the create that replaces it ([`recreation`]), returning the
+    /// new rule's id. A delete that fails fails the rule with the tenant's
+    /// refusal and nothing is created: the rule is still there. A create that
+    /// fails after the delete went through fails the rule too, with a
+    /// message that says the rule was deleted and must be deployed again, and
+    /// a partial that makes deployment state forget the id of the deleted
+    /// rule ([`RULE_DELETED`]): the next deploy creates the rule.
+    async fn recreate(
+        &self,
+        rule_id: &str,
+        create: &[u8],
+    ) -> Result<String, crate::connector::DeployError> {
+        self.delete_detection_rule(rule_id).await?;
+        match self.create_detection_rule(create).await {
+            Ok(created) => Ok(created),
+            Err(error) => {
+                let mut failed = crate::connector::DeployError::from(error);
+                let said = format!(
+                    "rule {rule_id} was deleted from tenant {} to remove its stop bound and was \
+                     not created again: deploy it again to create it",
+                    self.cx.tenant.label.tenant
+                );
+                failed.failure.message = format!("{}; {said}", failed.failure.message);
+                let partial = DeployOutcome::new(None, Operation::Update)
+                    .with_warnings(vec![DeployWarning::new(RULE_DELETED, said)]);
+                Err(failed.with_partial(partial))
+            }
+        }
     }
 
     /// Runs a CQL search: starts the query job, polls it until done, and stops
@@ -1235,7 +1383,8 @@ impl Deployer for Crowdstrike {
     }
 
     /// Creates (`POST`), updates or disables (`PATCH` of the compiled
-    /// one-rule list) or deletes (`DELETE ?ids=`) one rule; the remote id
+    /// one-rule list, after a read of the rule: nothing is sent when the
+    /// tenant holds what it would write) or deletes (`DELETE ?ids=`) one rule; the remote id
     /// is the created rule's, or *request*'s for an update. The tenant is
     /// signed in first (on its kept token, if any): a sign-in that fails,
     /// whatever the answer, fails the tenant, as `opentide deploy` stops it,
@@ -1253,13 +1402,47 @@ impl Deployer for Crowdstrike {
             })?;
             let session = self.session(cx)?;
             let mut events = Vec::new();
+            let mut id_change = None;
             let remote_id = match request.operation {
                 Operation::Create => Some(session.create_detection_rule(&request.body).await?),
                 Operation::Update | Operation::Disable => {
-                    session
-                        .update_detection_rule(&request.rule_id, &request.body)
-                        .await?;
-                    Some(request.rule_id.clone())
+                    // Read before writing: a rule the tenant already holds as
+                    // the update would write it is not written (`unchanged`),
+                    // so its modification time stays. A rule the read does not
+                    // list is written as before (the `PATCH` is the tenant's
+                    // answer to it).
+                    let held = session.read_before_update(&request.rule_id).await?;
+                    let mut id = request.rule_id.clone();
+                    if let Some(create) = held
+                        .as_ref()
+                        .and_then(|held| recreation(&request.body, held))
+                    {
+                        // A stop bound the block no longer sets cannot be
+                        // cleared by a `PATCH`: delete the rule, create it
+                        // again, and hand its new id to deployment state.
+                        let created = session.recreate(&request.rule_id, &create).await?;
+                        events.push(
+                            DeployEvent::new(RULE_RECREATED)
+                                .with_field("rule_id", request.rule_id.clone())
+                                .with_field("new_rule_id", created.clone())
+                                .with_field("reason", "a stop bound was removed"),
+                        );
+                        id_change = Some(IdChange::Record(created.clone()));
+                        id = created;
+                    } else if held
+                        .as_ref()
+                        .is_some_and(|held| update_is_unchanged(&request.body, held))
+                    {
+                        events.push(
+                            DeployEvent::new(RULE_UNCHANGED)
+                                .with_field("rule_id", request.rule_id.clone()),
+                        );
+                    } else {
+                        session
+                            .update_detection_rule(&request.rule_id, &request.body)
+                            .await?;
+                    }
+                    Some(id)
                 }
                 Operation::Delete => {
                     if session.delete_detection_rule(&request.rule_id).await? {
@@ -1272,7 +1455,7 @@ impl Deployer for Crowdstrike {
                 }
             };
             Ok(DeployOutcome {
-                id_change: None,
+                id_change,
                 sysdig: None,
                 events,
                 remote_id,
@@ -1953,24 +2136,72 @@ mod tests {
         ));
     }
 
+    /// A `stop_on` the tenant holds set that the update does not send is a
+    /// difference (a `PATCH` cannot clear it: a deploy recreates the rule,
+    /// [`recreation`]); held empty or not at all it is none.
     #[test]
-    fn a_bound_the_tenant_holds_that_the_update_does_not_send_is_a_difference() {
-        // The repository no longer sets it, and a PATCH would keep it: drift reports it.
-        for path in ["operation.start_on", "operation.stop_on"] {
-            let expected = with(&sent(), path, None);
-            assert!(!unchanged(&held(), &expected), "{path} held");
-            // Whatever form the tenant holds it in, even an empty one.
-            for form in [Json::Null, "".into()] {
-                assert!(
-                    !unchanged(&with(&held(), path, Some(form)), &expected),
-                    "{path} held empty"
-                );
-            }
-            assert!(
-                unchanged(&with(&held(), path, None), &expected),
-                "{path} held none"
-            );
+    fn a_stop_the_tenant_holds_that_the_update_does_not_send_is_a_difference() {
+        let expected = with(&sent(), "operation.stop_on", None);
+        assert!(!unchanged(&held(), &expected), "held set");
+        assert_eq!(
+            differences(&held(), &expected)
+                .iter()
+                .map(|difference| (difference.path.as_str(), difference.kind))
+                .collect::<Vec<_>>(),
+            [("operation.stop_on", Kind::Added)]
+        );
+        for form in [Json::Null, "".into()] {
+            let held = with(&held(), "operation.stop_on", Some(form.clone()));
+            assert!(unchanged(&held, &expected), "{form:?}");
+            assert_eq!(differences(&held, &expected), Vec::new(), "{form:?}");
         }
+        let held = with(&held(), "operation.stop_on", None);
+        assert!(unchanged(&held, &expected), "held none");
+        assert_eq!(differences(&held, &expected), Vec::new(), "held none");
+    }
+
+    /// The compiler sends no `start_on` for a block with no start, and the
+    /// tenant requires one: whatever it holds is no difference (#3580). One
+    /// the update sends is compared as any member.
+    #[test]
+    fn a_start_the_tenant_holds_that_the_update_does_not_send_is_no_difference() {
+        let expected = with(&sent(), "operation.start_on", None);
+        for held in [
+            self::held(),
+            with(&self::held(), "operation.start_on", Some(Json::Null)),
+            with(&self::held(), "operation.start_on", Some("".into())),
+            with(&self::held(), "operation.start_on", None),
+        ] {
+            assert!(unchanged(&held, &expected), "{held:?}");
+            assert_eq!(differences(&held, &expected), Vec::new(), "{held:?}");
+        }
+        // Only the start is the tenant's: a member next to it, and a start
+        // the update sends, still count.
+        let other = with(
+            &self::held(),
+            "operation.schedule.definition",
+            Some("@every 2h".into()),
+        );
+        assert!(!unchanged(&other, &expected));
+        assert!(!unchanged(
+            &with(
+                &self::held(),
+                "operation.start_on",
+                Some("2025-04-15T19:00:01Z".into())
+            ),
+            &sent()
+        ));
+        // Not a `start_on` of another object, nor a `stop_on` held set.
+        let nested = with(
+            &self::held(),
+            "search.start_on",
+            Some("2025-04-15T19:00:00Z".into()),
+        );
+        assert!(!unchanged(&nested, &expected));
+        assert!(!unchanged(
+            &self::held(),
+            &with(&expected, "operation.stop_on", None)
+        ));
     }
 
     #[test]
@@ -2094,6 +2325,92 @@ mod tests {
             &with(&held(), "comment", Some("other".into())),
             &sent()
         ));
+    }
+
+    /// The deploy's `PATCH` body is a one-rule list: its rule is what
+    /// [`unchanged`] compares, and anything else is written.
+    #[test]
+    fn an_update_body_is_unchanged_only_as_a_one_rule_list_the_tenant_holds() {
+        let list = |items: &[&Json]| {
+            serde_json::to_vec(&Json::Array(
+                items.iter().map(|item| (*item).clone()).collect(),
+            ))
+            .unwrap()
+        };
+        let (held, sent) = (held(), sent());
+        assert!(update_is_unchanged(&list(&[&sent]), &held));
+        let other = with(&sent, "name", Some("another".into()));
+        assert!(!update_is_unchanged(&list(&[&other]), &held));
+        assert!(!update_is_unchanged(&list(&[]), &held));
+        assert!(!update_is_unchanged(&list(&[&sent, &sent]), &held));
+        // The rule alone (a create's body), not a list; and what is not JSON.
+        assert!(!update_is_unchanged(
+            &serde_json::to_vec(&sent).unwrap(),
+            &held
+        ));
+        assert!(!update_is_unchanged(b"not json", &held));
+        assert!(!update_is_unchanged(b"", &held));
+    }
+
+    /// A removed `stop_on` the tenant holds is recreated: the create body is
+    /// the update's rule without its `id` and without the `""` it sends to
+    /// clear a `tactic` or `technique` the block does not set, in the
+    /// update's key order; any other update is written.
+    #[test]
+    fn a_removed_stop_is_recreated_from_the_update_as_a_create_body() {
+        let list = |rule: &Json| serde_json::to_vec(&Json::Array(vec![rule.clone()])).unwrap();
+        let text = |body: Option<Vec<u8>>| String::from_utf8(body.unwrap()).unwrap();
+        let no_stop = with(&sent(), "operation.stop_on", None);
+        let create = r#"{"name":"N","description":"D","customer_id":"abc","severity":70,"search":{"outcome":"detection","filter":"a=b","lookback":"1h","trigger_mode":"summary"},"operation":{"schedule":{"definition":"@every 60m"},"start_on":"2025-04-15T19:00:00Z"},"status":"active","tactic":"TA0002","technique":"T1059","comment":"c"}"#;
+        assert_eq!(text(recreation(&list(&no_stop), &held())), create);
+        // `null` is no stop, and so is an empty one.
+        for form in [Json::Null, "".into()] {
+            let body = with(&sent(), "operation.stop_on", Some(form));
+            assert_eq!(text(recreation(&list(&body), &held())), create);
+        }
+        // A tactic and a technique sent as `""` are not in a create; one set is.
+        let cleared = with(
+            &with(&no_stop, "tactic", Some("".into())),
+            "technique",
+            Some("".into()),
+        );
+        let bare = create.replace(r#","tactic":"TA0002","technique":"T1059""#, "");
+        assert_eq!(text(recreation(&list(&cleared), &held())), bare);
+        let kept = with(&no_stop, "tactic", Some("".into()));
+        assert_eq!(
+            text(recreation(&list(&kept), &held())),
+            create.replace(r#""tactic":"TA0002","#, "")
+        );
+        // Not a removed stop: the update sends one (held or not), or the
+        // tenant holds none.
+        assert_eq!(recreation(&list(&sent()), &held()), None);
+        assert_eq!(
+            recreation(&list(&sent()), &with(&held(), "operation.stop_on", None)),
+            None
+        );
+        for form in [Json::Null, "".into()] {
+            let held = with(&held(), "operation.stop_on", Some(form));
+            assert_eq!(recreation(&list(&no_stop), &held), None);
+        }
+        assert_eq!(
+            recreation(&list(&no_stop), &with(&held(), "operation", None)),
+            None
+        );
+        // Not an update of one rule.
+        assert_eq!(
+            recreation(&serde_json::to_vec(&no_stop).unwrap(), &held()),
+            None
+        );
+        assert_eq!(
+            recreation(
+                &serde_json::to_vec(&Json::Array(Vec::new())).unwrap(),
+                &held()
+            ),
+            None
+        );
+        let two = serde_json::to_vec(&Json::Array(vec![no_stop.clone(), no_stop])).unwrap();
+        assert_eq!(recreation(&two, &held()), None);
+        assert_eq!(recreation(b"not json", &held()), None);
     }
 
     #[test]
