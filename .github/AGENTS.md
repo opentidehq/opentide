@@ -400,10 +400,11 @@ trigger stays harmless.
   oracle, is no longer measured: its baselines in `budgets.toml` stay) on `ubuntu-24.04`, a strace proof that
   `deploy --dry-run` and `generate docs` open no network connection, then `cargo xtask bench
   --check --require-reference` against `tests/bench/budgets.toml` and the `bench-<engine>`
-  artifact of the last successful run on the comparison base, `BASE_BRANCH`
-  (`development`), on the same CPU
+  artifacts of the last three successful runs on the comparison base, `BASE_BRANCH`
+  (`development`), on the same CPU (`scripts/ci/bench_reference.py`; each command is held to
+  their median, or to the last one alone while there are fewer: #3733)
   (a command compared with nothing fails). The rules
-  (10% over the base branch's last result or the oracle baseline of the runner's CPU, the absolute
+  (10% over the base branch's last results or the oracle baseline of the runner's CPU, the absolute
   plan section 11 target for `rust`, the noise floor, the ceiling on an unrecorded CPU, the
   waiver) are in [`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench"; the table lands in the job
   summary. Never required: it runs on demand and its numbers depend on the runner's CPU.

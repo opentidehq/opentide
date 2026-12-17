@@ -573,14 +573,14 @@ pub fn calls_needed(total: u32, per_call: u32) -> u32 {
 }
 
 /// A rule's `interval` in seconds: Kibana's 5 minutes when it names none or
-/// names one that is not a duration.
+/// names one that is not a duration (zero included: Elastic's duration
+/// refuses it where zero is not allowed).
 fn interval_seconds(compiled: &Json) -> u64 {
     compiled
         .get("interval")
         .and_then(Json::as_str)
         .and_then(|text| opentide_compile::duration::elastic_seconds(text, false).ok())
         .and_then(|seconds| u64::try_from(seconds).ok())
-        .filter(|seconds| *seconds > 0)
         .unwrap_or(DEFAULT_INTERVAL_SECONDS)
 }
 

@@ -712,3 +712,25 @@ candidate = '''[{"method":"DELETE","url":"saved/searches/Splunk Custom Time","bo
 reason = "A rule to delete is one DELETE of its saved search (a correlation search under its ` - Rule` name): opentide 0.23.0's dry run showed no write for it. A deploy sends the DELETE only when it reads the saved search on the tenant (one the tenant no longer holds is skipped as already gone); the dry run reads nothing, so it shows what the deploy tries."
 issue = "https://github.com/opentidehq/opentide/issues/3861"
 changelog = "**Splunk's dry run plans the DELETE of a rule to delete**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000701"
+platform = "carbon_black_cloud"
+what = "tenant:org1"
+recorded = '''[{"method":"POST","url":"/threathunter/watchlistmgr/v3/orgs/ORG1KEY/reports","body":{"title":"Shared Report","description":"Carbon Black Full for the compile corpus.","severity":8,"timestamp":1767225600,"tags":["STAGING","00000000-0000-4000-8099-000000000001","T1059","powershell","encoded"],"iocs_v2":[{"id":"00000000-0000-4000-8005-000000000701","match_type":"query","values":["process_name:powershell.exe AND process_cmdline:-enc "]}]}}]'''
+candidate = '''[{"method":"POST","url":"/threathunter/watchlistmgr/v3/orgs/ORG1KEY/reports","body":{"title":"Carbon Black Full","description":"Carbon Black Full for the compile corpus.","severity":8,"timestamp":1767225600,"tags":["STAGING","00000000-0000-4000-8099-000000000001","T1059","powershell","encoded"],"iocs_v2":[{"id":"00000000-0000-4000-8005-000000000701","match_type":"query","values":["process_name:powershell.exe AND process_cmdline:-enc "]}]}}]'''
+reason = "The block's `report` key is removed (carbon-black-cloud 1.4): a rule's report is titled with the rule's name, so the corpus rule lost `report: Shared Report` and its report is \"Carbon Black Full\". opentide 0.23.0 recorded the rule with the key, titled \"Shared Report\"; the rest of the body is the same."
+issue = "https://github.com/opentidehq/opentide/issues/3619"
+changelog = "**Carbon Black Cloud: each rule is its own report, and the block's `report` key is removed**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000701"
+platform = "carbon_black_cloud"
+what = "tenant:org2"
+recorded = '''[{"method":"POST","url":"/threathunter/watchlistmgr/v3/orgs/ORG2KEY/reports","body":{"title":"Shared Report","description":"Carbon Black Full for the compile corpus.","severity":8,"timestamp":1767225600,"tags":["STAGING","00000000-0000-4000-8099-000000000001","T1059","powershell","encoded"],"iocs_v2":[{"id":"00000000-0000-4000-8005-000000000701","match_type":"query","values":["process_name:powershell.exe AND process_cmdline:-enc "]}]}}]'''
+candidate = '''[{"method":"POST","url":"/threathunter/watchlistmgr/v3/orgs/ORG2KEY/reports","body":{"title":"Carbon Black Full","description":"Carbon Black Full for the compile corpus.","severity":8,"timestamp":1767225600,"tags":["STAGING","00000000-0000-4000-8099-000000000001","T1059","powershell","encoded"],"iocs_v2":[{"id":"00000000-0000-4000-8005-000000000701","match_type":"query","values":["process_name:powershell.exe AND process_cmdline:-enc "]}]}}]'''
+reason = "The block's `report` key is removed (carbon-black-cloud 1.4): a rule's report is titled with the rule's name, so the corpus rule lost `report: Shared Report` and its report is \"Carbon Black Full\". opentide 0.23.0 recorded the rule with the key, titled \"Shared Report\"; the rest of the body is the same."
+issue = "https://github.com/opentidehq/opentide/issues/3619"
+changelog = "**Carbon Black Cloud: each rule is its own report, and the block's `report` key is removed**"

@@ -388,11 +388,14 @@ pub fn is_legacy_external_id_key(key: &str) -> bool {
 
 /// `is_superseded_extra_key`: a schema error at
 /// `configurations.<platform>.<legacy id key>`, which `validate` leaves out
-/// because `external_id_in_rule` reports the key.
+/// because `external_id_in_rule` reports the key, or at
+/// `configurations.carbon_black_cloud.report`, which
+/// `carbon_black_report_removed` reports ([`carbon_black::is_removed_report`]).
 pub fn is_superseded(field_path: &[String]) -> bool {
-    field_path.len() == 3
+    (field_path.len() == 3
         && field_path[0] == "configurations"
-        && is_legacy_external_id_key(&field_path[2])
+        && is_legacy_external_id_key(&field_path[2]))
+        || carbon_black::is_removed_report(field_path)
 }
 
 /// One finding of a named check that places each code: the code, its path

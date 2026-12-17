@@ -1,5 +1,6 @@
 //! What a generator promises of a query it drew with nothing wrong in it: that it
-//! parses (#3604), and for YARA that it has no error at all (#3602).
+//! parses (#3604), for YARA that it has no error at all (#3602), and for CQL
+//! that it has none of the errors its generator keeps out (#3603).
 //!
 //! The other checks of a language target hold for an engine that rejects every
 //! query (a parse that loses `field: (a or b)`'s list still tiles its tokens and
@@ -34,6 +35,15 @@
 //! no error (9,330, 9,028, 8,740), every flawed one an error of its flaw (670,
 //! 676, 673), and every slip its one error (296 and 296). So a check that
 //! refuses what is valid, or that no longer finds the flaw, fails the replay.
+//!
+//! CrowdStrike CQL's (`cql_drawn`, #3603) knows less: it draws arguments from a
+//! list of names and values, not from each function's parameters, so the
+//! parameter checks' errors, and what may not follow an aggregate, are its own
+//! ([`CQL_UNMODELLED`]). Every other error is one it keeps out: a syntax error,
+//! an unknown function (but its flaw's), a field shorthand on a regex; and its
+//! flaws have
+//! their errors: an unknown function `cql_unknown_function`, a call with no
+//! argument (of a function that needs one) `cql_missing_parameter`.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
@@ -41,7 +51,7 @@ use opentide_core::{Severity, codes};
 
 use super::Setting;
 use crate::generate::query::combine::Flaw;
-use crate::generate::query::{datadog, eql, esql, kuery, lucene, yara};
+use crate::generate::query::{cql, datadog, eql, esql, kuery, lucene, yara};
 use crate::known;
 use crate::oracles;
 
@@ -61,6 +71,13 @@ pub fn exercise(language: LanguageId, setting: &Setting, bytes: &[u8], query: &s
                 yara_exercise(&drawn, setting);
             }
             (drawn.text, true)
+        }
+        LanguageId::Cql => {
+            let (again, flaw) = cql::drawn(u);
+            if again == query {
+                cql_exercise(query, flaw, setting);
+            }
+            (again, true)
         }
         _ => return,
     };
@@ -103,6 +120,69 @@ fn yara_exercise(drawn: &yara::Drawn, setting: &Setting) {
             ),
         );
     }
+}
+
+/// The errors CrowdStrike CQL's generator does not keep out of a draw: it
+/// writes the catalog's functions with arguments drawn from a list of names and
+/// values, not from each function's parameters, and stages in any order.
+const CQL_UNMODELLED: &[&str] = &[
+    codes::CQL_UNKNOWN_PARAMETER,
+    codes::CQL_MISSING_PARAMETER,
+    codes::CQL_UNNAMED_ARGUMENT,
+    codes::CQL_DUPLICATE_PARAMETER,
+    codes::CQL_PARAMETER_VALUE,
+    codes::CQL_FREE_TEXT_AFTER_AGGREGATE,
+    codes::CQL_EVENT_FUNCTION_AFTER_AGGREGATE,
+    codes::CQL_CORRELATE_AGGREGATE,
+    codes::CQL_CORRELATE_PLACEMENT,
+    codes::CQL_ASSIGNMENT_AS,
+];
+
+/// Holds the errors the engine finds in a drawn CQL query, under the setting
+/// it was drawn for, to what the generator knows of it.
+fn cql_exercise(query: &str, flaw: Option<Flaw>, setting: &Setting) {
+    let Some(engine) = opentide_analysis::engines::engine(LanguageId::Cql) else {
+        return;
+    };
+    let found = engine.analyze_for(query, &setting.engine());
+    let errors: Vec<&str> = found
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.code.as_str())
+        .collect();
+    if let Some(fault) = cql_fault(&errors, flaw) {
+        known::fail(
+            "cql_drawn",
+            &format!("cql_drawn: {fault}\n  `{}`", query.escape_debug()),
+        );
+    }
+}
+
+/// What is wrong with the `errors` of a CQL query drawn with `flaw`: an error
+/// the generator keeps out (a syntax error, an unknown function, ...), or a
+/// flaw without its error.
+fn cql_fault(errors: &[&str], flaw: Option<Flaw>) -> Option<String> {
+    let of_flaw = match flaw {
+        Some(Flaw::UnknownName) => Some(codes::CQL_UNKNOWN_FUNCTION),
+        Some(Flaw::MissingArgument) => Some(codes::CQL_MISSING_PARAMETER),
+        // An empty array is a value some parameters take.
+        Some(Flaw::EmptyList) | None => None,
+    };
+    if let Some(code) = of_flaw
+        && !errors.contains(&code)
+    {
+        return Some(format!(
+            "a query drawn with the flaw {flaw:?} has no `{code}`, but {errors:?}"
+        ));
+    }
+    let kept_out: Vec<&str> = errors
+        .iter()
+        .copied()
+        .filter(|code| !CQL_UNMODELLED.contains(code) && Some(*code) != of_flaw)
+        .collect();
+    (!kept_out.is_empty())
+        .then(|| format!("a drawn query has errors its generator keeps out: {kept_out:?}"))
 }
 
 /// What is wrong with the `errors` of a YARA file drawn with `flaw`, that may
@@ -336,6 +416,59 @@ mod tests {
         let message =
             failure(LanguageId::Yara, &bytes, "rule a { condition: true }").expect("another text");
         assert!(message.starts_with("[clean_draw]"), "{message}");
+    }
+
+    /// A CQL draw with an error its generator keeps out, or a flaw without
+    /// its error, is reported; the parameter checks' errors are not held.
+    #[test]
+    fn a_cql_draw_with_an_error_its_generator_keeps_out_is_reported() {
+        assert_eq!(cql_fault(&[], None), None);
+        assert_eq!(cql_fault(CQL_UNMODELLED, None), None);
+        assert!(cql_fault(&[codes::CQL_PARSE_ERROR], None).is_some());
+        assert!(cql_fault(&[codes::CQL_UNKNOWN_FUNCTION], None).is_some());
+        assert!(cql_fault(&[codes::CQL_UNKNOWN_FUNCTION], Some(Flaw::EmptyList)).is_some());
+        let unknown = Some(Flaw::UnknownName);
+        assert_eq!(cql_fault(&[codes::CQL_UNKNOWN_FUNCTION], unknown), None);
+        assert!(cql_fault(&[], unknown).is_some());
+        assert!(cql_fault(&[codes::CQL_MISSING_PARAMETER], unknown).is_some());
+        assert!(
+            cql_fault(
+                &[codes::CQL_UNKNOWN_FUNCTION, codes::CQL_PARSE_ERROR],
+                unknown
+            )
+            .is_some()
+        );
+        let missing = Some(Flaw::MissingArgument);
+        assert_eq!(cql_fault(&[codes::CQL_MISSING_PARAMETER], missing), None);
+        assert!(cql_fault(&[codes::CQL_UNKNOWN_PARAMETER], missing).is_some());
+        assert_eq!(cql_fault(&[], Some(Flaw::EmptyList)), None);
+        let bytes = [9u8; 256];
+        let (query, _) = cql::drawn(&mut Unstructured::new(&bytes));
+        assert_eq!(failure(LanguageId::Cql, &bytes, &query), None);
+        let message = failure(LanguageId::Cql, &bytes, "a=1").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
+    }
+
+    /// Every CQL draw of a fixed spread is what its generator knows, flawed
+    /// ones among them.
+    #[test]
+    fn the_cql_draws_are_what_the_generator_knows() {
+        let mut flawed = 0;
+        for seed in 0..3_000u64 {
+            let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x3603;
+            let bytes: Vec<u8> = (0..64 + seed % 513)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state.to_le_bytes()[0]
+                })
+                .collect();
+            let (query, flaw) = cql::drawn(&mut Unstructured::new(&bytes));
+            flawed += usize::from(flaw.is_some());
+            exercise(LanguageId::Cql, &NO_SETTING, &bytes, &query);
+        }
+        assert!(flawed >= 60, "{flawed}");
     }
 
     /// Every YARA draw of a fixed spread, under each platform, is what its

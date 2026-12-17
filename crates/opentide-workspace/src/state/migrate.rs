@@ -323,21 +323,92 @@ fn strip_lines(text: &str, spans: &[(usize, usize)]) -> String {
         .collect()
 }
 
-/// The document as plain values, with every legacy key removed from the
-/// platform blocks when `strip`.
-fn plain(document: &node::Document, strip: bool) -> serde_json::Value {
+/// The document as plain values, with every key `strip` names (by platform
+/// and key) removed from the platform blocks.
+fn plain(document: &node::Document, strip: &dyn Fn(&str, &str) -> bool) -> serde_json::Value {
     let Some(root) = document.root_node() else {
         return serde_json::Value::Null;
     };
     let mut value = to_json(root);
-    if strip && let Some(serde_json::Value::Object(blocks)) = value.get_mut("configurations") {
-        for block in blocks.values_mut() {
+    if let Some(serde_json::Value::Object(blocks)) = value.get_mut("configurations") {
+        for (platform, block) in blocks.iter_mut() {
             if let serde_json::Value::Object(keys) = block {
-                keys.retain(|key, _| !is_legacy_key(key));
+                keys.retain(|key, _| !strip(platform, key));
             }
         }
     }
     value
+}
+
+/// No key: what [`plain`] strips from the document an edit is read back as.
+fn none(_: &str, _: &str) -> bool {
+    false
+}
+
+/// `text`, a rule file, without the platform-block keys `removed` names (by
+/// platform and key), as [`plan`] removes the vendor ids: the key's lines and
+/// every line of its value are deleted, nothing else, so comments, key order,
+/// line endings and whitespace survive; the edit is parsed again and must
+/// equal the document minus those keys (`opentide migrate
+/// carbon-black-report`). `Ok(None)` when the file has no such key.
+///
+/// # Errors
+///
+/// Why the file cannot be edited so: it does not parse, it uses line breaks
+/// other than LF and CRLF, or a key is written in flow style (the edit would
+/// change other content).
+pub fn remove_block_keys(
+    text: &str,
+    removed: &dyn Fn(&str, &str) -> bool,
+) -> Result<Option<String>, String> {
+    let document =
+        node::load_keeping_repeated_keys(text).map_err(|error| format!("cannot parse: {error}"))?;
+    let Some(Value::Map(blocks)) = document
+        .root_node()
+        .and_then(|root| root.get("configurations"))
+        .map(Node::value)
+    else {
+        return Ok(None);
+    };
+    let source = Source {
+        chars: document.source().chars().collect(),
+    };
+    let mut spans = Vec::new();
+    let mut keys = Vec::new();
+    for block in blocks {
+        let platform = block.key.to_string();
+        let Value::Map(entries) = block.value.value() else {
+            continue;
+        };
+        for entry in entries {
+            if let Some(key) = entry.key.as_str().filter(|key| removed(&platform, key)) {
+                keys.push(format!("configurations.{platform}.{key}"));
+                spans.push((
+                    entry.key.start().line().saturating_sub(1),
+                    source.last_line(entry.value),
+                ));
+            }
+        }
+    }
+    if spans.is_empty() {
+        return Ok(None);
+    }
+    if unsupported_breaks(text) {
+        return Err(
+            "the file uses line breaks other than LF or CRLF; remove the keys by hand".to_owned(),
+        );
+    }
+    let edited = strip_lines(text, &spans);
+    let same = node::load_keeping_repeated_keys(&edited)
+        .is_ok_and(|reparsed| plain(&reparsed, &none) == plain(&document, removed));
+    if !same {
+        return Err(format!(
+            "{} cannot be removed without rewriting other content (flow-style block?); remove \
+             the keys by hand",
+            keys.join(", ")
+        ));
+    }
+    Ok(Some(edited))
 }
 
 /// Line breaks the edit cannot split: a lone CR, NEL, LS and PS.
@@ -416,7 +487,7 @@ pub fn plan(path: &Path, text: &str) -> (RuleIds, Option<String>) {
     }
     let edited = strip_lines(text, &rule.spans);
     let same = match node::load_keeping_repeated_keys(&edited) {
-        Ok(reparsed) => plain(&reparsed, false) == plain(&document, true),
+        Ok(reparsed) => plain(&reparsed, &none) == plain(&document, &|_, key| is_legacy_key(key)),
         Err(_) => false,
     };
     if !same {
@@ -536,5 +607,62 @@ mod tests {
         assert!(unsupported_breaks("a\u{2028}b"));
         assert!(unsupported_breaks("a\rb"));
         assert!(!unsupported_breaks("a\r\nb\n"));
+    }
+
+    /// `remove_block_keys` (`opentide migrate carbon-black-report`, #3619):
+    /// the key's lines and its value's go, nothing else; a key of another
+    /// block or the root stays; a file with none is `None`; an edit that would
+    /// change other content, a parse failure and a lone CR are refused.
+    #[test]
+    fn a_block_key_is_removed_with_its_lines_and_nothing_else() {
+        let report =
+            |platform: &str, key: &str| platform == "carbon_black_cloud" && key == "report";
+        let text = "report: root  # é\nconfigurations:\n  sentinel:\n    report: kept\n  \
+                    carbon_black_cloud:\n    report:\n      - a\n      - 😀\n    query: q\n";
+        assert_eq!(
+            remove_block_keys(text, &report).unwrap().as_deref(),
+            Some(
+                "report: root  # é\nconfigurations:\n  sentinel:\n    report: kept\n  \
+                 carbon_black_cloud:\n    query: q\n"
+            )
+        );
+        assert_eq!(
+            remove_block_keys(
+                "configurations:\n  carbon_black_cloud:\n    query: q\n",
+                &report
+            ),
+            Ok(None)
+        );
+        assert_eq!(remove_block_keys("name: x\n", &report), Ok(None));
+        assert_eq!(
+            remove_block_keys("configurations: [carbon_black_cloud]\n", &report),
+            Ok(None)
+        );
+        assert_eq!(
+            remove_block_keys("configurations:\n  carbon_black_cloud: [report]\n", &report),
+            Ok(None)
+        );
+        let flow = remove_block_keys(
+            "configurations:\n  carbon_black_cloud: {query: q, report: r}\n",
+            &report,
+        )
+        .unwrap_err();
+        assert_eq!(
+            flow,
+            "configurations.carbon_black_cloud.report cannot be removed without rewriting other \
+             content (flow-style block?); remove the keys by hand"
+        );
+        assert!(
+            remove_block_keys("configurations: [\n", &report)
+                .unwrap_err()
+                .starts_with("cannot parse: ")
+        );
+        assert_eq!(
+            remove_block_keys(
+                "configurations:\r  carbon_black_cloud:\r    report: r\r",
+                &report
+            ),
+            Err("the file uses line breaks other than LF or CRLF; remove the keys by hand".into())
+        );
     }
 }
