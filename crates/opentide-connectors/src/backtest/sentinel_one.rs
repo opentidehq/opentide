@@ -699,8 +699,6 @@ fn start_body(setup: &Setup, text: &str, span: TimeWindow, limit: usize) -> Json
 /// An event's time: epoch milliseconds, or ISO 8601.
 fn event_time(cell: &Json) -> Option<Timestamp> {
     match cell {
-        Json::Int(ms) => Timestamp::from_millisecond(*ms).ok(),
-        Json::UInt(ms) => Timestamp::from_millisecond(i64::try_from(*ms).ok()?).ok(),
         Json::Str(text) => text.parse().ok().or_else(|| {
             text.bytes()
                 .all(|byte| byte.is_ascii_digit())
@@ -708,7 +706,9 @@ fn event_time(cell: &Json) -> Option<Timestamp> {
                 .flatten()
                 .and_then(|ms| Timestamp::from_millisecond(ms).ok())
         }),
-        _ => None,
+        number => number
+            .as_i64()
+            .and_then(|ms| Timestamp::from_millisecond(ms).ok()),
     }
 }
 

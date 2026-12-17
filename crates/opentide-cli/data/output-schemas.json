@@ -485,6 +485,16 @@
     "migrate": {
       "$ref": "#/$defs/CommandError"
     },
+    "migrate carbon-black-report": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MigrateCarbonBlackReportResult"
+        },
+        {
+          "$ref": "#/$defs/CommandError"
+        }
+      ]
+    },
     "migrate vocab-scope": {
       "anyOf": [
         {
@@ -5536,6 +5546,146 @@
         "failure"
       ],
       "title": "ReplayStateResult",
+      "type": "object"
+    },
+    "MigrateCarbonBlackReportResult": {
+      "additionalProperties": true,
+      "description": "``opentide migrate carbon-black-report``: the Carbon Black Cloud block's removed `report` key taken out of each rule.",
+      "properties": {
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied"
+        },
+        "scanned": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scanned"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Files",
+          "type": "array"
+        },
+        "failed_files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Failed Files",
+          "type": "object"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "MigrateCarbonBlackReportResult",
       "type": "object"
     },
     "MigrateVocabScopeResult": {

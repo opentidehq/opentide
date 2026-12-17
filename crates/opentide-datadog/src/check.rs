@@ -198,7 +198,7 @@ impl Walker<'_> {
                 "a quoted field name is Observability Pipelines syntax; in log search write the \
                  field bare, escaping what needs it (`service\\.status:disabled`)"
                     .into(),
-                span(trimmed(node)),
+                span(node.text_range()),
             ),
             K::ALL_ATTRIBUTES if self.profile == Profile::Rule => self.push(
                 codes::DATADOG_FULL_TEXT_IN_RULE,
@@ -206,7 +206,7 @@ impl Walker<'_> {
                 "`*:term` searches every attribute, which Datadog refuses in a detection rule \
                  (`The syntax *: is not supported here`; Logs Search takes it): name the attribute"
                     .into(),
-                span(trimmed(node)),
+                span(node.text_range()),
             ),
             K::CALCULATED_FIELD if self.profile == Profile::Rule => self.push(
                 codes::DATADOG_CALCULATED_FIELD_IN_RULE,
@@ -215,7 +215,7 @@ impl Walker<'_> {
                  detection rule the clause never matches (for a tag, write it without `#`: \
                  `env:prod`)"
                     .into(),
-                span(trimmed(node)),
+                span(node.text_range()),
             ),
             K::CIDR_CALL => with_ast(node, |n: ast::CidrCall| self.cidr_call(&n)),
             K::CIDR_BLOCK => with_ast(node, |n: ast::CidrBlock| self.cidr_block(&n)),
@@ -240,14 +240,14 @@ impl Walker<'_> {
                 "a value cannot start with an unescaped `-`, which Datadog reads as an \
                  exclusion: escape it (`\\-`), or put the `-` before the field"
                     .into(),
-                span(trimmed(node)),
+                span(node.text_range()),
             );
         }
     }
 
     /// A block of `CIDR(…)` that is not an IPv4 or IPv6 CIDR block.
     fn cidr_block(&mut self, block: &ast::CidrBlock) {
-        let range = trimmed(block.syntax());
+        let range = block.syntax().text_range();
         let text = self.text(range);
         if !is_cidr_block(text) {
             let text = shorten(text);
@@ -388,7 +388,7 @@ impl Walker<'_> {
             return;
         };
         // `shorten` reads a bounded prefix: nested ORs do not re-read their whole text.
-        let group = shorten(self.text(trimmed(&first)));
+        let group = shorten(self.text(first.text_range()));
         self.push(
             codes::DATADOG_MIXED_BOOLEAN,
             Severity::Warning,
@@ -396,7 +396,7 @@ impl Walker<'_> {
                 "OR beside AND without parentheses: `{group}` is read as one AND group \
                  ({PRECEDENCE_NOTE}); add parentheses to say which you mean"
             ),
-            span(trimmed(node)),
+            span(node.text_range()),
         );
     }
 
@@ -425,7 +425,7 @@ impl Walker<'_> {
                         "`{word}` is searched as a word, not as an operator: operators are upper \
                          case (`{upper}`)"
                     ),
-                    span(trimmed(term.syntax())),
+                    span(term.syntax().text_range()),
                 );
             }
         }
@@ -434,7 +434,7 @@ impl Walker<'_> {
     /// A bare key: a dotted one is searched as a tag; `_exists_` and `_missing_` are the
     /// pipelines'. The first argument of `CIDR` must be an `@attribute`.
     fn tag_key(&mut self, key: &ast::TagKey, parent: Option<K>) {
-        let range = trimmed(key.syntax());
+        let range = key.syntax().text_range();
         // The key is read in place; a message's copy is made only when there is a finding.
         let source = self.source;
         let key = source
@@ -490,7 +490,7 @@ impl Walker<'_> {
                 Severity::Error,
                 "`CIDR` takes at least one block after the attribute: `CIDR(@ip, 10.0.0.0/8)`"
                     .into(),
-                span(trimmed(call.syntax())),
+                span(call.syntax().text_range()),
             );
         }
     }
@@ -544,7 +544,7 @@ impl Walker<'_> {
                 "the range mixes an inclusive and an exclusive bound (`[ … }`), which Datadog does \
                  not document: use `[ ]` or `{ }` on both ends"
                     .into(),
-                span(trimmed(range.syntax())),
+                span(range.syntax().text_range()),
             );
         }
         if self.profile == Profile::Search {
@@ -554,7 +554,7 @@ impl Walker<'_> {
                     codes::DATADOG_RANGE,
                     Severity::Error,
                     message,
-                    span(trimmed(range.syntax())),
+                    span(range.syntax().text_range()),
                 );
             }
         }
@@ -656,7 +656,7 @@ impl Walker<'_> {
                 .flatten()
                 .and_then(ast::FieldClause::cast)
                 .and_then(|clause| clause.field())
-                .map(|field| shorten(self.text(trimmed(field.syntax()))))
+                .map(|field| shorten(self.text(field.syntax().text_range())))
                 .unwrap_or_else(|| "@attribute".to_owned());
             let block = shorten(&block);
             self.push(
@@ -1020,36 +1020,9 @@ fn shorten(text: &str) -> String {
     }
 }
 
-/// The range of `node` without the whitespace at its ends.
-pub(crate) fn trimmed(node: &SyntaxNode) -> TextRange {
-    let range = node.text_range();
-    let mut first = node.first_token();
-    while let Some(t) = &first {
-        if t.kind() != K::WHITESPACE || !range.contains_range(t.text_range()) {
-            break;
-        }
-        first = t.next_token();
-    }
-    let mut last = node.last_token();
-    while let Some(t) = &last {
-        if t.kind() != K::WHITESPACE || !range.contains_range(t.text_range()) {
-            break;
-        }
-        last = t.prev_token();
-    }
-    match (first, last) {
-        (Some(f), Some(l))
-            if range.contains_range(f.text_range())
-                && range.contains_range(l.text_range())
-                && f.text_range().start() <= l.text_range().end() =>
-        {
-            TextRange::new(f.text_range().start(), l.text_range().end())
-        }
-        _ => TextRange::empty(range.start()),
-    }
-}
-
-/// A rowan range as a byte span.
+/// A rowan range as a byte span. A node's range needs no trimming: the toolkit puts the
+/// whitespace before a node in its parent, so every node but the root (which no finding is
+/// placed on) starts and ends at a significant token (`opentide_parse`'s tree builder).
 pub(crate) fn span(range: TextRange) -> ByteSpan {
     ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
 }

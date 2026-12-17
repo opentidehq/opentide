@@ -5,27 +5,7 @@
   "disabled_and_gone": {
     "disabled": true
   },
-  "shared_report_as_deployed": {
-    "compiled": "shared-report"
-  },
-  "shared_report_ioc_order": {
-    "compiled": "shared-report"
-  },
-  "shared_report_keeps_a_higher_severity": {
-    "compiled": "shared-report"
-  },
-  "shared_report_ioc_removed_by_hand": {
-    "compiled": "shared-report"
-  },
-  "shared_disabled_ioc_still_held": {
-    "compiled": "shared-report",
+  "disabled_report_holds_another_ioc": {
     "disabled": true
-  },
-  "shared_disabled_ioc_gone": {
-    "compiled": "shared-report",
-    "disabled": true
-  },
-  "shared_report_description_of_another_rule": {
-    "compiled": "shared-report"
   }
 }

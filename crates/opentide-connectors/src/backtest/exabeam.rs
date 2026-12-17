@@ -619,11 +619,12 @@ pub fn halves(part: TimeWindow) -> Option<(TimeWindow, TimeWindow)> {
         return None;
     }
     // The request writes whole seconds (`startTime`, `endTime`), so a cut
-    // that is not one would be read as the second before it.
+    // that is not one would be read as the second before it. Rounded down,
+    // the middle is before the end; it may be no later than the start.
     let second = 1_000_000_000_i128;
     let middle = (start + (end - start) / 2).div_euclid(second) * second;
     let middle = Timestamp::from_nanosecond(middle).ok()?;
-    (middle > part.start && middle < part.end).then_some((
+    (middle > part.start).then_some((
         TimeWindow {
             start: part.start,
             end: middle,
@@ -900,6 +901,16 @@ mod tests {
         let (a, b) = halves(window("2026-12-01T00:00:00.9Z", "2026-12-01T00:00:03.1Z")).unwrap();
         assert_eq!(a.end, at("2026-12-01T00:00:02Z"));
         assert_eq!(b.start, at("2026-12-01T00:00:02Z"));
+        // Over a second, but its middle rounds down to the start (00:00:00)
+        // or before it (00:00:00 from 00:00:00.1): no cut.
+        assert_eq!(
+            halves(window("2026-12-01T00:00:00Z", "2026-12-01T00:00:01.5Z")),
+            None
+        );
+        assert_eq!(
+            halves(window("2026-12-01T00:00:00.1Z", "2026-12-01T00:00:01.3Z")),
+            None
+        );
     }
 
     #[test]

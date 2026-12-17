@@ -8,7 +8,10 @@ test_query_runners.py``, ``test_sentinel_one_deployer.py``):
 - a PowerQuery naming ``slow`` is still running at its first poll; one naming
   ``fails`` ends FAILED; ``| syntax`` is refused (400) with the API's detail; any
   other finishes at once;
-- a STAR rule update of an id the console does not hold is a 404.
+- a STAR rule update of an id the console does not hold is a 404;
+- a read of the rules by id (``GET .../cloud-detection/rules?ids=``, as a deploy
+  reads a rule back after its delete) lists those of the rules created that were not
+  deleted since, on one page.
 
 ``POST /__stand-in/reset`` forgets every rule and query, as a fresh start would:
 the cross-SDK conformance suite (``tests/conformance/``) runs each SDK's runner
@@ -32,6 +35,7 @@ PING = API + "/dv/events/pq-ping"
 RESET = "/__stand-in/reset"
 
 RULE_IDS: list[str] = []
+DELETED: set[str] = set()
 QUERIES: dict[str, dict[str, Any]] = {}
 
 COLUMNS = [{"name": "src.process.name", "type": "string"}, {"name": "endpoint.name"}]
@@ -74,6 +78,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == RESET:
             RULE_IDS.clear()
+            DELETED.clear()
             QUERIES.clear()
             self._json(200, {"reset": True})
             return
@@ -113,6 +118,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorised():
             return
         parts = urlsplit(self.path)
+        if parts.path == RULES:
+            wanted = ",".join(parse_qs(parts.query).get("ids", [])).split(",")
+            live = [remote for remote in RULE_IDS if remote not in DELETED]
+            held = [{"id": remote} for remote in live if remote in wanted]
+            pagination = {"totalItems": len(held), "nextCursor": None}
+            self._json(200, {"data": held, "pagination": pagination})
+            return
         if parts.path != PING:
             self._errors(404, 4040000, "Not Found", "no such resource")
             return
@@ -148,7 +160,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorised():
             return
         body = self._read()
-        self._json(200, {"data": {"affected": len(body["filter"]["ids"])}})
+        ids = [str(remote) for remote in body["filter"]["ids"]]
+        DELETED.update(ids)
+        self._json(200, {"data": {"affected": len(ids)}})
 
 
 def main() -> None:

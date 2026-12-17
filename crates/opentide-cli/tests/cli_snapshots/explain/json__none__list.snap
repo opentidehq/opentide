@@ -189,6 +189,14 @@ exit: 0
       "meaning": "A Bitdefender YARA signature is longer than 30,000 characters."
     },
     {
+      "code": "carbon_black_report_collision",
+      "meaning": "Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach."
+    },
+    {
+      "code": "carbon_black_report_removed",
+      "meaning": "A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name."
+    },
+    {
       "code": "cbc_unknown_field",
       "meaning": "A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field."
     },
@@ -2517,13 +2525,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "626 diagnostic codes",
+  "message": "628 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 626
+    "codes": 628
   }
 }
 
