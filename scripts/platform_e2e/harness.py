@@ -1,0 +1,773 @@
+"""The shared core of the nightly platform lifecycle: what a target implements and what drives it.
+
+Stdlib only (Python 3.12+), run as ``python3 -I scripts/platform_e2e/run.py``. Nothing here
+knows a vendor: a *target* (``targets/``) brings a tenant up (a container, a stand-in tenant, a
+real tenant a secret reaches) and answers the questions below; ``lifecycle.py`` drives the real
+``opentide`` binary against it, step by step, and reports every step.
+
+The contract is in ``README.md``; this module holds its code:
+
+* :class:`Target` and :class:`Session`, what a target author implements;
+* :class:`RuleSpec` and :class:`Observed`, the rule the repository holds and the rule the tenant
+  holds (read straight from the vendor's API, never through ``opentide``);
+* :class:`Workspace` and :class:`Opentide`, the temporary repository and the runner of the binary;
+* :class:`StandIn` and :class:`RouteProxy`, the two helpers a stand-in based target uses.
+"""
+
+from __future__ import annotations
+
+import abc
+import contextlib
+import dataclasses
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import uuid as uuid_module
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import IO, Any
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# --------------------------------------------------------------------------------------------
+# Capabilities
+# --------------------------------------------------------------------------------------------
+
+#: ``validate query --live`` reaches the tenant (the platform's tenant check is not ``supported: false``).
+LIVE_VALIDATE = "live_validate"
+#: ``opentide query`` runs on the platform.
+QUERY = "query"
+#: ``opentide backtest`` measures the platform's rules.
+BACKTEST = "backtest"
+#: ``opentide drift`` reads the platform back.
+DRIFT = "drift"
+#: ``opentide drift fix --to tenant`` realigns a drifted rule (needs :data:`DRIFT` and ``tamper``).
+DRIFT_FIX = "drift_fix"
+#: A status of ``DISABLEMENT`` disables the rule on the tenant.
+DISABLE = "disable"
+#: A status of ``DELETION`` deletes the rule on the tenant.
+DELETE = "delete"
+#: ``deploy --prune`` retires the rule whose file is gone.
+PRUNE = "prune"
+#: A redeploy of a rule the tenant already holds reports ``unchanged`` (the deploy reads before it writes).
+UNCHANGED = "unchanged"
+#: The platform assigns the rule's id, kept in ``.opentide/states/deployment/<uuid>.json``.
+KEEPS_IDS = "keeps_ids"
+#: ``Session.tamper(rule, "delete")`` removes the rule on the tenant, so drift reports it ``missing``.
+TAMPER_DELETE = "tamper_delete"
+#: A deploy creates again a rule the tenant lost (its recorded id answers ``404``): Sysdig's
+#: ``sysdig_rule_recreated``. Without it the rule fails (``sentinel_one_rule_not_found``) and the
+#: id is forgotten by hand, which the ``drift_missing`` step then does.
+RECREATES_LOST = "recreates_lost"
+#: ``Session.write_count()`` counts the writes the tenant received (a stand-in tenant), so a step
+#: can prove a run sent nothing.
+COUNTS_WRITES = "counts_writes"
+
+ALL_CAPABILITIES = frozenset(
+    {
+        LIVE_VALIDATE,
+        QUERY,
+        BACKTEST,
+        DRIFT,
+        DRIFT_FIX,
+        DISABLE,
+        DELETE,
+        PRUNE,
+        UNCHANGED,
+        KEEPS_IDS,
+        TAMPER_DELETE,
+        RECREATES_LOST,
+        COUNTS_WRITES,
+    }
+)
+
+#: The statuses of the default ``deployment.toml``: a status per strategy the lifecycle uses.
+STATUS_RELEASE = "PRODUCTION"
+STATUS_DISABLED = "DISABLED"
+STATUS_REMOVED = "REMOVED"
+
+# --------------------------------------------------------------------------------------------
+# Rules
+# --------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class RuleSpec:
+    """One rule the repository holds, as the lifecycle tracks it.
+
+    ``index`` and ``revision`` make the rule reproducible: a session's ``make_rule(prefix, index,
+    revision)`` derives ``query`` and ``severity`` from them, so ``revision + 1`` is "the rule
+    after an update" (a different query and severity) and nothing else about it moves.
+    ``name`` starts with the run's prefix, which is what ``cleanup`` finds the run's rules by.
+    """
+
+    uuid: str
+    name: str
+    query: str
+    severity: str
+    index: int
+    revision: int = 0
+    status: str = STATUS_RELEASE
+    #: Anything a target needs to render or read the rule that the fields above do not hold.
+    extra: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+
+    def with_status(self, status: str) -> RuleSpec:
+        """The same rule at another status."""
+        return dataclasses.replace(self, status=status)
+
+
+@dataclasses.dataclass
+class Observed:
+    """A rule as the tenant holds it, read through the vendor's own API.
+
+    ``present`` is the one field every read fills. The others are ``None`` when the vendor does not
+    say (or the rule is absent); the lifecycle compares only what is filled.
+    ``vendor_id`` is the id the tenant gave the rule, as text; ``raw`` keeps the vendor's answer
+    for the report.
+    """
+
+    present: bool
+    enabled: bool | None = None
+    query: str | None = None
+    name: str | None = None
+    severity: str | None = None
+    vendor_id: str | None = None
+    raw: Any = None
+
+    def brief(self) -> dict[str, Any]:
+        """The fields without ``raw``, for a report."""
+        return {
+            "present": self.present,
+            "enabled": self.enabled,
+            "query": self.query,
+            "name": self.name,
+            "severity": self.severity,
+            "vendor_id": self.vendor_id,
+        }
+
+
+@dataclasses.dataclass
+class ExtraStep:
+    """A step only one target has (CrowdStrike's recreation of a rule, Sysdig's Falco macros).
+
+    ``run`` receives the lifecycle (``lifecycle.Lifecycle``): it deploys, reads and records checks
+    through it exactly as the shared steps do. It runs after the shared drift steps, with a
+    workspace in which the main rules are deployed; it must leave nothing the cleanup cannot find
+    (rules named with the run's prefix).
+    """
+
+    name: str
+    run: Callable[[Any], None]
+    needs: Sequence[str] = ("confirm",)
+    #: The capability the step needs; the step is skipped when the session lacks it.
+    capability: str | None = None
+
+
+# --------------------------------------------------------------------------------------------
+# The target interface
+# --------------------------------------------------------------------------------------------
+
+
+class Session(abc.ABC):
+    """A tenant the lifecycle runs against, attached for one run.
+
+    A target's :meth:`Target.attach` yields one. Everything here talks to the *tenant*: the
+    checks on what ``opentide`` did read the tenant through :meth:`read`, which must not go
+    through ``opentide`` (a bug in the command would then hide in both).
+
+    Attributes a target sets:
+
+    ``platform``
+        The platform id of ``--platform`` and ``configurations.<platform>`` (``crowdstrike``).
+    ``tenant``
+        The tenant's name in :attr:`platform_toml` (default ``lab``).
+    ``capabilities``
+        A subset of :data:`ALL_CAPABILITIES`. A step whose capability is missing is *skipped*
+        with the reason, never faked.
+    ``env``
+        Environment variables ``opentide`` runs with: the credentials the toml names as
+        ``$NAME``, ``OPENTIDE_PROXY`` and ``SSL_CERT_FILE`` when the run goes through a proxy.
+    ``platform_toml``
+        The text of ``.opentide/configurations/platforms/<platform>.toml``: the platform enabled,
+        one tenant ``lab`` taking ``PREVIEW`` and ``RELEASE`` runs, its setup pointing at the
+        tenant. It names credentials as ``$NAME``, never as values.
+    ``query_for_test``
+        The text ``opentide query`` is run with (``capabilities`` has :data:`QUERY`).
+    """
+
+    platform: str
+    tenant: str = "lab"
+    capabilities: frozenset[str] = frozenset()
+    env: Mapping[str, str] = {}
+    platform_toml: str = ""
+    query_for_test: str = ""
+    #: Extra files of the workspace, path (relative to its root) to text.
+    extra_files: Mapping[str, str] = {}
+
+    # -- rules the repository holds --------------------------------------------------------
+
+    @abc.abstractmethod
+    def make_rule(self, prefix: str, index: int, revision: int = 0) -> RuleSpec:
+        """The rule number *index* of the run *prefix*, at *revision*.
+
+        Deterministic in its arguments except for the uuid, which is drawn once per ``index`` by
+        :meth:`new_uuid` (the lifecycle reuses the spec's uuid when it asks for the next
+        revision: it calls :meth:`updated`). The name starts with *prefix*; the query is valid
+        for the platform's offline ``queries`` check; ``severity`` is a value of the rule model's
+        ``response.alert_severity``.
+        """
+
+    def updated(self, rule: RuleSpec) -> RuleSpec:
+        """*rule* after an update: same uuid and name, the next revision's query and severity."""
+        prefix = rule.name.rsplit(" ", 1)[0]
+        change = self.make_rule(prefix, rule.index, rule.revision + 1)
+        return dataclasses.replace(
+            change, uuid=rule.uuid, name=rule.name, status=rule.status, extra=rule.extra
+        )
+
+    @abc.abstractmethod
+    def render_rule(self, rule: RuleSpec) -> str:
+        """The rule file's YAML (``rule::1.0``) for *rule*, its platform block at ``rule.status``."""
+
+    # -- the tenant, read and changed without opentide -------------------------------------
+
+    @abc.abstractmethod
+    def read(self, rule: RuleSpec) -> Observed:
+        """The rule as the tenant holds it, found by name (and prefix), through the vendor's API.
+
+        The lookup is by what the vendor lets you search on (the rule's name), not by an id
+        ``opentide`` recorded: a rule ``opentide`` created twice must show. When several rules
+        carry the name, the result is the first and ``raw`` lists all of them (and
+        :meth:`count` reports them).
+        """
+
+    @abc.abstractmethod
+    def count(self, prefix: str) -> int:
+        """How many rules on the tenant carry a name that starts with *prefix* (duplicates included)."""
+
+    @abc.abstractmethod
+    def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
+        """Change the deployed *rule* on the tenant directly, as a console user would.
+
+        ``mode="edit"`` alters its query (or another member the deploy writes) so that
+        :meth:`read` shows a different query and ``opentide drift`` reports the rule ``drifted``.
+        ``mode="delete"`` (:data:`TAMPER_DELETE`) removes it.
+        """
+
+    @abc.abstractmethod
+    def cleanup(self, prefix: str) -> None:
+        """Delete everything the run made: every rule named with *prefix* and what the target added.
+
+        Always called, in a ``finally``, even when attaching or a step failed half way. It must be
+        idempotent and tolerate what is not there. A real tenant is left as it was found.
+        """
+
+    def write_count(self) -> int | None:
+        """The writes (creates, updates, deletes) the tenant received so far; ``None`` if unknown.
+
+        A stand-in tenant counts them (:data:`COUNTS_WRITES`); it is how a step proves a redeploy
+        "sent nothing".
+        """
+        return None
+
+    def request_log(self) -> list[Any] | None:
+        """What the tenant received, for the report of a failed step; ``None`` if not kept."""
+        return None
+
+    # -- the target's own steps -------------------------------------------------------------
+
+    def extra_steps(self) -> list[ExtraStep]:
+        """Steps only this target has (platform-specific extras)."""
+        return []
+
+    def notes(self) -> dict[str, Any]:
+        """Facts for the report: the stand-in's URL, the container image, the proxy."""
+        return {}
+
+    def normalise_query(self, query: str | None) -> str | None:
+        """*query* as the tenant would hold it when it was sent as written (default: trimmed)."""
+        return None if query is None else query.strip()
+
+    # -- helpers -----------------------------------------------------------------------------
+
+    @staticmethod
+    def new_uuid(prefix: str, index: int) -> str:
+        """A fresh version 4 uuid (never derived from *prefix*, so two runs never share rules)."""
+        return str(uuid_module.uuid4())
+
+    def has(self, capability: str) -> bool:
+        """Whether the session has *capability*."""
+        return capability in self.capabilities
+
+
+class Target(abc.ABC):
+    """A registered kind of tenant: how to reach one and when it cannot be.
+
+    One module of ``targets/`` defines a ``TARGETS`` list of instances. ``name`` is what
+    ``run.py --target`` takes (``crowdstrike-stand-in``, ``elastic-container``).
+    """
+
+    #: ``--target`` name: lower case, ``-`` separated.
+    name: str
+    #: One line for ``--list``.
+    description: str = ""
+
+    def prerequisites(self) -> str | None:
+        """Why this target cannot run here, or ``None`` when it can.
+
+        Checked before :meth:`attach`: Docker missing, a binary absent, a secret unset. A target that
+        cannot run is reported ``skipped`` with this text and fails the run only when
+        ``OPENTIDE_E2E_REQUIRED=1``.
+        """
+        return None
+
+    @abc.abstractmethod
+    def attach(self, context: AttachContext) -> contextlib.AbstractContextManager[Session]:
+        """Bring the tenant up (or attach to one) and yield its :class:`Session`; tear it down on exit.
+
+        Must clean up what it started when the body raises, and must not leave a process behind
+        (use :class:`StandIn`, or ``context.stack``, which unwinds in reverse order).
+        """
+
+
+@dataclasses.dataclass
+class AttachContext:
+    """What :meth:`Target.attach` is given."""
+
+    #: A directory the target may write into (logs, a CA, a container's data); removed after the run.
+    workdir: Path
+    #: The ``--rules`` count (a target may size a tenant by it).
+    rules: int
+    log: Callable[[str], None] = lambda message: print(message, file=sys.stderr)  # noqa: E731
+    #: Unwound when the session ends, after :meth:`Session.cleanup` (``enter_context`` processes,
+    #: ``callback`` hooks).
+    stack: contextlib.ExitStack = dataclasses.field(default_factory=contextlib.ExitStack)
+
+    def route_proxy(self, routes: Mapping[str, str]) -> RouteProxy:
+        """Start a :class:`RouteProxy` for *routes* (host to stand-in URL), stopped on exit."""
+        return self.stack.enter_context(RouteProxy.start(routes, self.workdir, self.log))
+
+
+# --------------------------------------------------------------------------------------------
+# Processes: stand-ins and the route proxy
+# --------------------------------------------------------------------------------------------
+
+
+def _terminate(process: subprocess.Popen[str]) -> None:
+    """Stop *process* (a child this module started): SIGTERM, then SIGKILL."""
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    for stream in (process.stdin, process.stdout, process.stderr):
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                stream.close()
+
+
+def _first_line(process: subprocess.Popen[str], what: str, timeout: float) -> str:
+    """The first line *process* writes on stdout, within *timeout* seconds."""
+    import selectors
+
+    assert process.stdout is not None
+    selector = selectors.DefaultSelector()
+    selector.register(process.stdout, selectors.EVENT_READ)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            if selector.select(timeout=0.2):
+                line = process.stdout.readline()
+                if line:
+                    return line.strip()
+            if process.poll() is not None:
+                break
+    finally:
+        selector.close()
+    raise RuntimeError(f"{what} wrote no first line within {timeout:.0f}s (exit {process.poll()})")
+
+
+class StandIn:
+    """A stand-in tenant of ``tests/cassettes/<name>/tenant.py``, in a child process.
+
+    The scripts print their loopback port on the first line of stdout and serve until killed.
+    ``StandIn.start`` yields the instance; ``url`` is ``http://127.0.0.1:<port>``.
+    """
+
+    def __init__(self, process: subprocess.Popen[str], port: int) -> None:
+        self.process = process
+        self.port = port
+
+    @property
+    def url(self) -> str:
+        """The stand-in's base URL."""
+        return f"http://127.0.0.1:{self.port}"
+
+    @classmethod
+    @contextlib.contextmanager
+    def start(
+        cls, name: str, env: Mapping[str, str], python: str | None = None
+    ) -> Iterator[StandIn]:
+        """Run ``tests/cassettes/<name>/tenant.py`` with *env* added to the environment."""
+        script = REPO_ROOT / "tests" / "cassettes" / name / "tenant.py"
+        process = subprocess.Popen(
+            [python or sys.executable, "-I", str(script)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            env={**os.environ, **env},
+        )
+        try:
+            port = int(_first_line(process, f"the {name} stand-in", 20))
+            yield cls(process, port)
+        finally:
+            _terminate(process)
+
+    def http(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        headers: Mapping[str, str] | None = None,
+        form: Mapping[str, str] | None = None,
+    ) -> tuple[int, Any]:
+        """One request to the stand-in; the status and the parsed JSON body (``None`` when empty)."""
+        return http_call(f"{self.url}{path}", method, body, headers, form)
+
+
+def http_call(
+    url: str,
+    method: str = "GET",
+    body: Any = None,
+    headers: Mapping[str, str] | None = None,
+    form: Mapping[str, str] | None = None,
+    timeout: float = 30,
+) -> tuple[int, Any]:
+    """One HTTP request with ``urllib``, straight to *url* (no proxy); status and parsed JSON.
+
+    The independent reads of a target use this (or a vendor's own client) so that they share no
+    code with ``opentide``. An HTTP error status is returned, not raised.
+    """
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    data: bytes | None = None
+    request_headers = dict(headers or {})
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        request_headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    elif body is not None:
+        data = json.dumps(body).encode()
+        request_headers.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(url, data=data, method=method, headers=request_headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as answer:
+            status, raw = answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read()
+    try:
+        return status, (json.loads(raw) if raw.strip() else None)
+    except ValueError:
+        return status, raw.decode("utf-8", "replace")
+
+
+class RouteProxy:
+    """``cargo xtask route-proxy`` (``xtask/src/route_proxy.rs``) in a child process.
+
+    A connector whose host cannot be set (CrowdStrike's ``api = "EU-1"``) is sent through the proxy
+    with ``OPENTIDE_PROXY`` and trusts its CA through ``SSL_CERT_FILE``; each routed host reaches a
+    local stand-in over plain HTTP. :attr:`env` is exactly those two variables.
+
+    The command is ``OPENTIDE_XTASK_BIN`` (a built ``xtask``) when set, else ``cargo xtask``.
+    """
+
+    def __init__(self, process: subprocess.Popen[str], proxy: str, ca: Path) -> None:
+        self.process = process
+        self.proxy = proxy
+        self.ca = ca
+
+    @property
+    def env(self) -> dict[str, str]:
+        """The variables an ``opentide`` run needs to go through the proxy."""
+        return {"OPENTIDE_PROXY": self.proxy, "SSL_CERT_FILE": str(self.ca)}
+
+    @staticmethod
+    def command() -> list[str] | None:
+        """The command that runs xtask, or ``None`` when neither a binary nor cargo is available."""
+        binary = os.environ.get("OPENTIDE_XTASK_BIN")
+        if binary:
+            return [binary] if os.access(binary, os.X_OK) else None
+        if shutil.which("cargo"):
+            return ["cargo", "xtask"]
+        return None
+
+    @classmethod
+    @contextlib.contextmanager
+    def start(
+        cls, routes: Mapping[str, str], workdir: Path, log: Callable[[str], None]
+    ) -> Iterator[RouteProxy]:
+        """Start the proxy for *routes*, wait for its port line, stop it on exit."""
+        command = cls.command()
+        if command is None:
+            raise RuntimeError("no xtask: set OPENTIDE_XTASK_BIN or put cargo on PATH")
+        ca = workdir / "route-proxy-ca.pem"
+        argv = [*command, "route-proxy", "--ca-out", str(ca), "--exit-on-stdin-eof"]
+        for host, url in routes.items():
+            argv += ["--route", f"{host}={url}"]
+        log(f"route-proxy: {' '.join(argv)}")
+        process = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            cwd=REPO_ROOT,
+        )
+        try:
+            # `cargo xtask` may compile first: give it time.
+            line = _first_line(process, "route-proxy", float(os.environ.get("OPENTIDE_E2E_XTASK_WAIT", "900")))
+            info = json.loads(line)
+            yield cls(process, str(info["proxy"]), Path(info["ca"]))
+        finally:
+            _terminate(process)
+
+
+# --------------------------------------------------------------------------------------------
+# The workspace and the runner
+# --------------------------------------------------------------------------------------------
+
+_CI_VARIABLES = (
+    "CI",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "TF_BUILD",
+    "BUILDKITE",
+    "JENKINS_URL",
+    "CIRCLECI",
+    "OPENTIDE_ALLOW_BULK",
+    "OPENTIDE_PROXY",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+    "OPENTIDE_DEBUG",
+    "OPENTIDE_PROGRESS",
+)
+
+
+def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    """``git`` in *root*, with an identity and no global configuration."""
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_AUTHOR_NAME": "e2e",
+        "GIT_AUTHOR_EMAIL": "e2e@example.invalid",
+        "GIT_COMMITTER_NAME": "e2e",
+        "GIT_COMMITTER_EMAIL": "e2e@example.invalid",
+    }
+    return subprocess.run(
+        ["git", *args], cwd=root, env=env, text=True, capture_output=True, check=check
+    )
+
+
+class Workspace:
+    """A temporary opentide repository, a git checkout, laid out as ``opentide setup`` leaves one.
+
+    ``.opentide/configurations/platforms/<platform>.toml`` (from the session), the rules in
+    ``objects/rules/``, the deployment state under ``.opentide/states/deployment/`` (written by
+    ``deploy``, committed by :meth:`commit` as the production job's write-back would). ``deploy``
+    without ``--all`` deploys the rule files the *last commit* changed, so the lifecycle commits
+    every change before it deploys.
+    """
+
+    def __init__(self, root: Path, platform: str) -> None:
+        self.root = root
+        self.platform = platform
+        root.mkdir(parents=True, exist_ok=True)
+        git(root, "init", "-q", "-b", "main")
+        (root / "objects" / "rules").mkdir(parents=True, exist_ok=True)
+        (root / ".opentide" / "configurations" / "platforms").mkdir(parents=True, exist_ok=True)
+        self.write(".gitignore", ".opentide/cache/\n")
+
+    def write(self, relative: str, text: str) -> Path:
+        """Write *text* (UTF-8, LF) at *relative*."""
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    def rule_path(self, rule: RuleSpec) -> Path:
+        """Where the rule's file is."""
+        return self.root / "objects" / "rules" / f"{rule.uuid}.yaml"
+
+    def write_rule(self, rule: RuleSpec, text: str) -> None:
+        """Write *rule*'s file."""
+        self.write(f"objects/rules/{rule.uuid}.yaml", text)
+
+    def remove_rule(self, rule: RuleSpec) -> None:
+        """Delete *rule*'s file (the repository no longer holds the rule)."""
+        self.rule_path(rule).unlink()
+
+    def commit(self, message: str) -> str:
+        """Stage everything and commit (an empty commit is allowed); the commit's id."""
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", message)
+        return git(self.root, "rev-parse", "HEAD").stdout.strip()
+
+    def shard(self, uuid: str) -> dict[str, Any] | None:
+        """The deployment state of the rule *uuid* (``deployment.state::1.0``), or ``None``."""
+        path = self.root / ".opentide" / "states" / "deployment" / f"{uuid}.json"
+        if not path.is_file():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def bound_id(self, uuid: str, tenant: str) -> str | None:
+        """The vendor id the shard of *uuid* records for the platform's *tenant*, as text."""
+        shard = self.shard(uuid)
+        if shard is None:
+            return None
+        binding = shard.get("platforms", {}).get(self.platform, {}).get(tenant)
+        if isinstance(binding, dict):
+            binding = binding.get("id")
+        return None if binding is None else str(binding)
+
+
+@dataclasses.dataclass
+class Command:
+    """One run of the binary, as recorded in the report."""
+
+    argv: list[str]
+    exit_code: int | None
+    stdout: str
+    stderr: str
+    seconds: float
+    #: The parsed ``--json`` document, ``None`` when stdout is not one JSON document.
+    json: Any = None
+    timed_out: bool = False
+
+    def get(self, *path: str | int, default: Any = None) -> Any:
+        """``self.json`` at *path* (keys and indexes), *default* where it is not there."""
+        node = self.json
+        for step in path:
+            try:
+                node = node[step]
+            except (KeyError, IndexError, TypeError):
+                return default
+        return node
+
+    def report(self, limit: int = 6000) -> dict[str, Any]:
+        """The command as the report holds it: argv, exit, and stdout/stderr cut to *limit*."""
+
+        def cut(text: str) -> str:
+            return text if len(text) <= limit else text[:limit] + f"... [{len(text) - limit} more bytes]"
+
+        return {
+            "argv": self.argv,
+            "exit_code": self.exit_code,
+            "seconds": round(self.seconds, 3),
+            "timed_out": self.timed_out,
+            "stdout": cut(self.stdout),
+            "stderr": cut(self.stderr),
+        }
+
+
+class Opentide:
+    """Runs the ``opentide`` binary in a workspace: always ``--json``, never in CI mode.
+
+    The binary is ``OPENTIDE_BIN``. Every run gets a private ``HOME``, a scrubbed environment (no
+    CI variable, no proxy of the machine's) and the session's ``env``; stdin is closed.
+    """
+
+    def __init__(
+        self,
+        binary: str,
+        workspace: Workspace,
+        env: Mapping[str, str],
+        home: Path,
+        timeout: float = 900,
+    ) -> None:
+        self.binary = binary
+        self.workspace = workspace
+        self.timeout = timeout
+        home.mkdir(parents=True, exist_ok=True)
+        base = {k: v for k, v in os.environ.items() if k not in _CI_VARIABLES}
+        self.env = {
+            **base,
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "NO_COLOR": "1",
+            "TERM": "dumb",
+            "LC_ALL": "C.UTF-8",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_AUTHOR_NAME": "e2e",
+            "GIT_AUTHOR_EMAIL": "e2e@example.invalid",
+            "GIT_COMMITTER_NAME": "e2e",
+            "GIT_COMMITTER_EMAIL": "e2e@example.invalid",
+            **env,
+        }
+        #: Every command run, in order (the lifecycle slices it per step).
+        self.history: list[Command] = []
+
+    def run(self, *args: str, timeout: float | None = None) -> Command:
+        """``opentide --json <args>`` in the workspace; the command is recorded in :attr:`history`."""
+        argv = [self.binary, "--json", *args]
+        started = time.monotonic()
+        timed_out = False
+        try:
+            done = subprocess.run(
+                argv,
+                cwd=self.workspace.root,
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout or self.timeout,
+            )
+            code, out, err = done.returncode, done.stdout, done.stderr
+        except subprocess.TimeoutExpired as expired:
+            timed_out = True
+            code = None
+            out = (expired.stdout or b"").decode("utf-8", "replace") if isinstance(expired.stdout, bytes) else (expired.stdout or "")
+            err = (expired.stderr or b"").decode("utf-8", "replace") if isinstance(expired.stderr, bytes) else (expired.stderr or "")
+        seconds = time.monotonic() - started
+        parsed: Any = None
+        if out.strip():
+            with contextlib.suppress(ValueError):
+                parsed = json.loads(out)
+        command = Command(argv, code, out, err, seconds, parsed, timed_out)
+        self.history.append(command)
+        return command
+
+
+def kill_process_group(process: subprocess.Popen[Any]) -> None:
+    """Best effort: end *process* and its children (used by targets that start containers)."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+
+
+def temp_dir(prefix: str) -> tempfile.TemporaryDirectory[str]:
+    """A temporary directory, removed with its context."""
+    return tempfile.TemporaryDirectory(prefix=prefix)
+
+
+def stream_lines(stream: IO[str] | None) -> Iterator[str]:
+    """The lines of *stream* until it closes."""
+    if stream is None:
+        return
+    yield from stream
