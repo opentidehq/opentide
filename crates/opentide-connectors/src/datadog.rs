@@ -38,7 +38,11 @@
 //!
 //! A rule the `GET` finds gone (`404`, or `isDeleted: true`) is created again
 //! (`datadog_rule_recreated`), or forgotten under a DISABLEMENT or a
-//! DELETION (`datadog_rule_missing`). A default rule (`isDefault: true`) is
+//! DELETION (`datadog_rule_missing`). Datadog's `404` body does not name the
+//! rule, so before a rule is forgotten a `404` (to the `GET`, the `PUT` or
+//! the `DELETE`) is confirmed against the org's listing, taken after it: the
+//! rule is gone only when that complete listing lacks its id; otherwise it
+//! fails and keeps its id (#3849). A default rule (`isDefault: true`) is
 //! never changed (`datadog_rule_default`).
 //!
 //! The bodies are `opentide-compile`'s (`datadog::compile_rule`).
@@ -922,18 +926,23 @@ impl<'a> Session<'a> {
         .await
     }
 
-    /// `DELETE /security_monitoring/rules/{id}`: `true` when it deleted the
-    /// rule, `false` when it was already gone (`404`). A `404` to a `DELETE`
-    /// sent again after a gateway's answer is the earlier copy's work: the
-    /// rule was deleted (#3911).
-    pub async fn delete_rule(&self, rule_id: &str) -> Result<bool, Failure> {
+    /// `DELETE /security_monitoring/rules/{id}`: [`Deleted::Deleted`] for a
+    /// 2xx, [`Deleted::NotFound`] for a `404`, which a route answers too
+    /// (Datadog's `404` body does not name the rule), so the caller confirms
+    /// it against the org's listing (#3849). A `404` to a `DELETE` sent again
+    /// after a gateway's answer may be the earlier copy's work (#3911): it
+    /// says so (`resent`).
+    pub async fn delete_rule(&self, rule_id: &str) -> Result<Deleted, Failure> {
         let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
         let reply = self
             .request(&crate::transport::Method::DELETE, &path, None, None)
             .await?;
         match reply.answer.status {
-            404 => Ok(reply.resent),
-            200..=299 => Ok(true),
+            404 => Ok(Deleted::NotFound {
+                action: format!("DELETE {path}"),
+                resent: reply.resent,
+            }),
+            200..=299 => Ok(Deleted::Deleted),
             _ => Err(api_error(&format!("DELETE {path}"), &reply.answer).into()),
         }
     }
@@ -991,6 +1000,21 @@ impl<'a> Session<'a> {
         )
         .await
     }
+}
+
+/// What a `DELETE` of a rule came to ([`Session::delete_rule`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Deleted {
+    /// A 2xx: Datadog deleted the rule.
+    Deleted,
+    /// A `404`: the rule is gone, or the route is wrong.
+    NotFound {
+        /// The request (`DELETE /api/v2/security_monitoring/rules/<id>`).
+        action: String,
+        /// The `DELETE` was sent again after a gateway's answer (`502` to
+        /// `504`), so the earlier copy may have deleted the rule.
+        resent: bool,
+    },
 }
 
 /// A custom rule of the org's listing: its id and its tags.
@@ -1518,15 +1542,26 @@ async fn run(
         Action::Update(rule_id) | Action::Delete(rule_id) => rule_id,
     };
     outcome.calls.push("GET");
-    let stored = match session.get_rule(rule_id).await {
+    let stored = match session.read_rule(rule_id, false).await {
         Ok(stored) => stored,
+        Err(Failure::Api(error)) if error.status == 404 => {
+            return gone(
+                session,
+                rule,
+                rule_id,
+                outcome,
+                (listings, Some(&error.action)),
+            )
+            .await;
+        }
         Err(failure) => {
             outcome.failure = Some(rule_failure(failure)?);
             return Ok(());
         }
     };
     let Some(stored) = stored else {
-        return gone(session, rule, rule_id, outcome, listings).await;
+        // `isDeleted: true`: a 2xx that names the rule deleted.
+        return gone(session, rule, rule_id, outcome, (listings, None)).await;
     };
     if stored.get("isDefault") == Some(&Json::Bool(true)) {
         outcome.failure = Some(Event::new(
@@ -1541,11 +1576,20 @@ async fn run(
     if matches!(rule.action, Action::Delete(_)) {
         outcome.calls.push("DELETE");
         match session.delete_rule(rule_id).await {
-            Ok(true) => outcome.done = Some(("datadog_rule_deleted", rule_id.clone())),
-            // Gone between the read and the delete: nothing was deleted.
-            Ok(false) => {
-                outcome.warnings.push(missing(rule_id));
-                outcome.done = Some((crate::connector::RULE_GONE, rule_id.clone()));
+            Ok(Deleted::Deleted) => outcome.done = Some(("datadog_rule_deleted", rule_id.clone())),
+            Ok(Deleted::NotFound { action, resent }) => {
+                if !listed_without(session, rule_id, &action, outcome, listings).await? {
+                    return Ok(());
+                }
+                if resent {
+                    // The earlier copy deleted it (#3911).
+                    outcome.done = Some(("datadog_rule_deleted", rule_id.clone()));
+                } else {
+                    // Gone between the read and the delete: nothing was
+                    // deleted.
+                    outcome.warnings.push(missing(rule_id));
+                    outcome.done = Some((crate::connector::RULE_GONE, rule_id.clone()));
+                }
             }
             Err(failure) => {
                 outcome.failure = Some(rule_failure(failure)?);
@@ -1587,7 +1631,8 @@ async fn run(
         }
     };
     if reply.answer.status == 404 {
-        return gone(session, rule, rule_id, outcome, listings).await;
+        let action = format!("PUT {RULES_PATH}/{rule_id}");
+        return gone(session, rule, rule_id, outcome, (listings, Some(&action))).await;
     }
     put_answered(&reply, rule, rule_id, outcome);
     Ok(())
@@ -1647,15 +1692,22 @@ fn missing(rule_id: &str) -> Event {
 /// The recorded rule is gone: forget it under a DELETION or a DISABLEMENT,
 /// else create it again, unless deployment state cannot keep the new id. A
 /// deletion deleted nothing: it is [`RULE_GONE`](crate::connector::RULE_GONE),
-/// which the sender skips (#3849).
+/// which the sender skips (#3849). *answered*, the request a `404` answered
+/// (else the read said `isDeleted: true`): before a rule is forgotten, the
+/// `404` is confirmed against the org's listing ([`listed_without`]).
 async fn gone(
     session: &Session<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
     outcome: &mut RuleOutcome,
-    listings: &Listings,
+    (listings, answered): (&Listings, Option<&str>),
 ) -> Result<(), Failure> {
     if rule.disable || matches!(rule.action, Action::Delete(_)) {
+        if let Some(action) = answered
+            && !listed_without(session, rule_id, action, outcome, listings).await?
+        {
+            return Ok(());
+        }
         outcome.warnings.push(missing(rule_id));
         outcome.state = IdChange::Forget;
         if matches!(rule.action, Action::Delete(_)) {
@@ -1672,6 +1724,54 @@ async fn gone(
         return Ok(());
     }
     create(session, rule, outcome, listings).await
+}
+
+/// Whether the org's custom rules, listed after *action* answered `404`
+/// for the rule *rule_id*, lack it (#3849). Datadog's `404` body does not
+/// name the rule, so a route's is told apart only by the org's own listing
+/// (`GET /security_monitoring/rules`, every page, as drift confirms a
+/// `404`): the run's listing when it was begun after the `404`, else a new
+/// one ([`Listings::after`]). A listing that still holds the id, fails on a
+/// page or holds more than [`LISTING_PAGES`] pages fails the rule
+/// (`datadog_request_failed`, with the `404` and what the listing showed)
+/// and returns `false`: its id is kept.
+///
+/// # Errors
+///
+/// A listing the tenant refused or that got no answer: the tenant's
+/// failure.
+async fn listed_without(
+    session: &Session<'_>,
+    rule_id: &str,
+    action: &str,
+    outcome: &mut RuleOutcome,
+    listings: &Listings,
+) -> Result<bool, Failure> {
+    let answered = listings.tick();
+    outcome.calls.push("GET rules");
+    let key = format!("{}\n{}", session.tenant(), session.base());
+    let shown = match listings
+        .after(&key, answered, || session.list_rules())
+        .await
+    {
+        Ok(listed) if listed.iter().all(|listed| listed.id != rule_id) => return Ok(true),
+        Ok(_) => "the org's rule listing still holds the rule".to_owned(),
+        Err(Failure::Api(error)) => {
+            format!("listing the org's rules to confirm it gone failed ({error})")
+        }
+        Err(Failure::RateLimited(message)) => {
+            format!("listing the org's rules to confirm it gone failed ({message})")
+        }
+        Err(other) => return Err(other),
+    };
+    outcome.failure = Some(Event::new(
+        REQUEST_FAILED,
+        format!(
+            "{action}: HTTP 404, which a route answers too, so Datadog rule {rule_id} is not \
+             known gone: {shown}; its id is kept"
+        ),
+    ));
+    Ok(false)
 }
 
 /// What a create's `POST` came to.
