@@ -51,9 +51,11 @@ impl Function {
         format!("{}({})", self.name, params.join(", "))
     }
 
-    /// Accepted where an event stream is searched (not parser-only).
+    /// Accepted where an event stream is searched (not parser-only): its
+    /// contexts list `query`, or it lists none. Callers leave removed functions
+    /// out before asking, so `removed` plays no part here.
     pub fn in_queries(&self) -> bool {
-        self.removed || self.contexts.is_empty() || self.contexts.iter().any(|c| c == "query")
+        self.contexts.is_empty() || self.contexts.iter().any(|c| c == "query")
     }
 }
 
