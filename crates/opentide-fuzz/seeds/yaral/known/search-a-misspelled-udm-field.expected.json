@@ -1,0 +1,31 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "hostnam = \"abc\"\nprincipal.hostname = \"abc\"\n",
+    "diagnostics": [
+      {
+        "code": "yaral_unknown_udm_field",
+        "severity": "error",
+        "range": "0:0-0:7",
+        "message": "`hostnam` is not a UDM field: a search names a full path (`principal.hostname`), a grouped field (domain, email, file_path, hash, hostname, ip, namespace, process_id, user) or `raw`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:8-0:9 operator",
+      "0:10-0:15 string",
+      "1:0-1:9 property",
+      "1:9-1:10 punctuation.delimiter",
+      "1:10-1:18 property",
+      "1:19-1:20 operator",
+      "1:21-1:26 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

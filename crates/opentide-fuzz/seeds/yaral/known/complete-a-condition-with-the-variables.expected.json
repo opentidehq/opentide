@@ -1,0 +1,108 @@
+{
+  "at": [],
+  "complete": [
+    108
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  events:\n    $e.metadata.event_type = $ and $e and $e.principal.hostname = $host\n  condition:\n    ",
+    "diagnostics": [
+      {
+        "code": "yaral_parse_error",
+        "severity": "error",
+        "range": "2:29-2:71",
+        "message": "the YARA-L text does not parse at `$ and $e and $e.principal.hostname = $ho`: expected an expression"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:8 keyword",
+      "1:8-1:9 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:6-2:7 punctuation.delimiter",
+      "2:7-2:15 property",
+      "2:15-2:16 punctuation.delimiter",
+      "2:16-2:26 property",
+      "2:27-2:28 operator",
+      "2:31-2:34 keyword",
+      "2:35-2:37 variable",
+      "2:38-2:41 keyword",
+      "2:42-2:44 variable",
+      "2:44-2:45 punctuation.delimiter",
+      "2:54-2:55 punctuation.delimiter",
+      "2:64-2:65 operator",
+      "2:66-2:71 variable",
+      "3:2-3:11 keyword",
+      "3:11-3:12 punctuation.delimiter"
+    ],
+    "at": [],
+    "complete": [
+      {
+        "offset": 108,
+        "items": [
+          "meta: (keyword)",
+          "setup: (keyword)",
+          "events: (keyword)",
+          "match: (keyword)",
+          "outcome: (keyword)",
+          "condition: (keyword)",
+          "options: (keyword)",
+          "export: (keyword)",
+          "dedup: (keyword)",
+          "order: (keyword)",
+          "limit: (keyword)",
+          "select: (keyword)",
+          "unselect: (keyword)",
+          "and (keyword)",
+          "or (keyword)",
+          "not (keyword)",
+          "nocase (keyword)",
+          "in (keyword)",
+          "regex (keyword)",
+          "cidr (keyword)",
+          "any (keyword)",
+          "all (keyword)",
+          "over (keyword)",
+          "by (keyword)",
+          "before (keyword)",
+          "after (keyword)",
+          "if (keyword)",
+          "of (keyword)",
+          "true (keyword)",
+          "false (keyword)",
+          "arrays (module)",
+          "bytes (module)",
+          "cast (module)",
+          "hash (module)",
+          "math (module)",
+          "metrics (module)",
+          "net (module)",
+          "optimization (module)",
+          "re (module)",
+          "strings (module)",
+          "timestamp (module)",
+          "window (module)",
+          "array (function)",
+          "array_distinct (function)",
+          "avg (function)",
+          "count (function)",
+          "count_distinct (function)",
+          "earliest (function)",
+          "group (function)",
+          "latest (function)",
+          "max (function)",
+          "min (function)",
+          "stddev (function)",
+          "sum (function)",
+          "$e (variable)",
+          "$host (variable)"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "metadata.event_type = \"NETWORK_CONNECTION\"\nmatch:\n  principal.hostname\nexport:\n  %sample.write_row(row: principal.hostname)\n",
+    "diagnostics": [
+      {
+        "code": "yaral_export_value",
+        "severity": "error",
+        "range": "4:25-4:43",
+        "message": "`principal.hostname` is a `match` variable: a search does not export match variables"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:8-0:9 punctuation.delimiter",
+      "0:9-0:19 property",
+      "0:20-0:21 operator",
+      "0:22-0:42 string",
+      "1:0-1:5 keyword",
+      "1:5-1:6 punctuation.delimiter",
+      "2:2-2:11 property",
+      "2:11-2:12 punctuation.delimiter",
+      "2:12-2:20 property",
+      "3:0-3:6 keyword",
+      "3:6-3:7 punctuation.delimiter",
+      "4:2-4:9 constant",
+      "4:9-4:10 punctuation.delimiter",
+      "4:10-4:19 function.builtin",
+      "4:19-4:20 punctuation.bracket",
+      "4:20-4:23 property",
+      "4:23-4:24 punctuation.delimiter",
+      "4:25-4:34 property",
+      "4:34-4:35 punctuation.delimiter",
+      "4:35-4:43 property",
+      "4:43-4:44 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
