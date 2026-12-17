@@ -1,0 +1,55 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  meta:\n    author = \"a\"\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    $u = $e.target.user.userid\n  condition:\n    $e, $e\n}\n",
+    "diagnostics": [
+      {
+        "code": "yaral_condition_shape",
+        "severity": "error",
+        "range": "7:6-7:7",
+        "message": "`condition` terms are joined with `and` or `or`, never a comma"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:6 keyword",
+      "1:6-1:7 punctuation.delimiter",
+      "2:4-2:10 property",
+      "2:11-2:12 operator",
+      "2:13-2:16 string",
+      "3:2-3:8 keyword",
+      "3:8-3:9 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:15 property",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:26 property",
+      "4:27-4:28 operator",
+      "4:29-4:41 string",
+      "5:4-5:6 variable",
+      "5:7-5:8 operator",
+      "5:9-5:11 variable",
+      "5:11-5:12 punctuation.delimiter",
+      "5:12-5:18 property",
+      "5:18-5:19 punctuation.delimiter",
+      "5:19-5:23 property",
+      "5:23-5:24 punctuation.delimiter",
+      "5:24-5:30 property",
+      "6:2-6:11 keyword",
+      "6:11-6:12 punctuation.delimiter",
+      "7:4-7:6 variable",
+      "7:6-7:7 punctuation.delimiter",
+      "7:8-7:10 variable",
+      "8:0-8:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
