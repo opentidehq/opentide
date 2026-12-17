@@ -79,6 +79,9 @@ struct Held {
     faults: Vec<Fault>,
     /// The next update of this stanza is followed by someone else's write.
     race_after_update: Option<String>,
+    /// The owner a create leaves, when not `nobody`: Splunk leaves the
+    /// token's user through `servicesNS/nobody` (probed).
+    create_owner: Option<String>,
     clock: u32,
 }
 
@@ -146,6 +149,13 @@ impl Stand {
                 .to_string(),
             land,
         });
+        self
+    }
+
+    /// Creates leave *owner* as the stanza's owner, as Splunk does with the
+    /// token's user.
+    fn create_as(&self, owner: &str) -> &Self {
+        self.0.lock().unwrap().create_owner = Some(owner.to_owned());
         self
     }
 
@@ -270,9 +280,10 @@ impl Stand {
                             content[field] = json!(value);
                         }
                     }
+                    let owner = held.create_owner.clone().unwrap_or_else(|| "nobody".into());
                     let entry = json!({
                         "name": stanza, "updated": updated, "content": content,
-                        "acl": {"app": app, "owner": "nobody", "sharing": "app", "removable": true,
+                        "acl": {"app": app, "owner": owner, "sharing": "app", "removable": true,
                                 "perms": {"read": ["*"], "write": ["admin", "power"]}},
                     });
                     held.stanzas.insert(key, entry.clone());
@@ -678,6 +689,33 @@ fn a_create_with_no_answer_that_landed_is_recorded_after_a_read() {
         .filter(|line| line.starts_with("POST"))
         .count();
     assert_eq!(posts, 1);
+}
+
+#[test]
+fn a_create_with_no_answer_that_landed_owned_by_the_tokens_user_is_the_create_then_shared() {
+    // Splunk leaves the token's user as the owner of a create through
+    // `servicesNS/nobody` (probed): the read after no answer takes the
+    // content alone, and the sharing call then gives it to `nobody`.
+    let stand = Stand::new();
+    stand.create_as("admin");
+    stand.fail("POST", COLLECTION, None, true);
+    let outcome = apply(&stand, &MacroDeploy::new(args_macro()));
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.action, Some(MacroAction::Create));
+    assert_eq!(
+        stand.lines(),
+        [
+            get(ARGS_PATH),
+            post(COLLECTION),
+            get(ARGS_PATH),
+            get(ARGS_PATH),
+            post(&format!("{ARGS_PATH}/acl")),
+            get(ARGS_PATH),
+        ]
+    );
+    let held = stand.stanza("search", "corp_process_by_user(2)").unwrap();
+    assert_eq!(held["acl"]["owner"], "nobody");
+    assert!(matches!(outcome.state, StateChange::Record(_)));
 }
 
 #[test]

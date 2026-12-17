@@ -1409,7 +1409,7 @@ impl Splunk {
 
     /// The create's `POST`, sent once (splunk-macros-1.0, "Write safety"):
     /// one with no answer, or a `5xx`, is followed by a read; the stanza of
-    /// this app owned by `nobody` with the content sent is the create landing,
+    /// this app with the content sent, whatever its owner, is the create landing,
     /// anything else [`UNCONFIRMED`]. A `409` is [`NAME_TAKEN`], any other
     /// refusal [`FAILED`]. The answer's entry, when it holds one.
     async fn create_macro(
@@ -1508,13 +1508,12 @@ impl Splunk {
             ))
         };
         match read {
-            Ok(Some(held))
-                if held.owner == OWNER && content_differences(wanted, &held).is_empty() =>
-            {
-                Ok(Some(held))
-            }
+            // Any owner: a create through `servicesNS/nobody` leaves the
+            // token's user as the owner (probed), and the sharing call that
+            // follows every create gives it to `nobody`.
+            Ok(Some(held)) if content_differences(wanted, &held).is_empty() => Ok(Some(held)),
             Ok(Some(_)) => Err(unconfirmed(
-                "the tenant holds the stanza with other content or owner".to_owned(),
+                "the tenant holds the stanza with other content".to_owned(),
             )),
             Ok(None) => Err(unconfirmed("a read does not show it".to_owned())),
             Err(Failure::Macro(error)) => Err(unconfirmed(format!("the read failed: {error}"))),
