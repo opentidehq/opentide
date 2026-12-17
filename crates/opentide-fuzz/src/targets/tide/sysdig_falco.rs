@@ -538,39 +538,99 @@ fn joined(
     (!text.is_empty()).then_some(text)
 }
 
-/// The first names a hover is asked of: (kind, name, tenant, the text the
-/// entries give it), once for each name and tenant, for the names a rule's
-/// condition can use as a word and the tenants a flow sequence holds as they
-/// are.
-fn names_asked(definitions: &[Definition]) -> Vec<(DefinitionKind, &str, &str, String)> {
-    let mut asked: Vec<(DefinitionKind, &str, &str, String)> = Vec::new();
+/// One hover: a rule of `tenants` that uses the macro or list `name`, and
+/// what the entries give it there.
+struct Question<'a> {
+    kind: DefinitionKind,
+    name: &'a str,
+    tenants: Vec<&'a str>,
+    /// The text Sysdig joins for the name on every tenant of the rule; `None`
+    /// when no base defines it on any of them.
+    text: Option<String>,
+}
+
+/// The names a hover is asked of, the first [`HOVERED_NAMES`] the rule's
+/// condition can use as a word, each once for the tenants (a flow sequence
+/// holds as they are) that have one text of it, and once for a configured
+/// tenant none of its bases is for, where no bundled default defines it
+/// either.
+fn questions<'a>(definitions: &'a [Definition], configured: &'a [String]) -> Vec<Question<'a>> {
+    let catalog = opentide_falco::Catalog::cached();
+    let mut asked: Vec<Question<'a>> = Vec::new();
+    let mut names = 0;
     for definition in definitions {
+        let (kind, name) = (definition.kind, definition.name.as_str());
         let clash = definitions
             .iter()
-            .any(|d| d.name == definition.name && d.kind != definition.kind);
-        if clash || !is_plain_name(&definition.name) || asked.len() >= HOVERED_NAMES {
+            .any(|d| d.name == definition.name && d.kind != kind);
+        let seen = asked.iter().any(|q| q.kind == kind && q.name == name);
+        if clash || seen || !is_plain_name(name) || names >= HOVERED_NAMES {
             continue;
         }
-        let Some(tenant) = definition.tenants.iter().find(|t| is_plain_tenant(t)) else {
-            continue;
+        names += 1;
+        let mut tenants: Vec<&str> = Vec::new();
+        for tenant in definitions
+            .iter()
+            .filter(|d| d.kind == kind && d.name == name)
+            .flat_map(|d| &d.tenants)
+            .filter(|t| is_plain_tenant(t))
+        {
+            if !tenants.contains(&tenant.as_str()) {
+                tenants.push(tenant);
+            }
+        }
+        let texts: Vec<(&str, Option<String>)> = tenants
+            .iter()
+            .map(|t| (*t, joined(definitions, kind, name, t)))
+            .collect();
+        if let Some((_, Some(first))) = texts.iter().find(|(_, text)| text.is_some()) {
+            let same: Vec<&str> = texts
+                .iter()
+                .filter(|(_, text)| text.as_ref() == Some(first))
+                .map(|(t, _)| *t)
+                .collect();
+            asked.push(Question {
+                kind,
+                name,
+                tenants: same,
+                text: Some(first.clone()),
+            });
+        }
+        let in_catalog = match kind {
+            DefinitionKind::Macro => catalog.macros.contains_key(name),
+            DefinitionKind::List => catalog.lists.contains_key(name),
         };
-        if asked.iter().any(|(kind, name, t, _)| {
-            *kind == definition.kind && *name == definition.name && t == tenant
-        }) {
-            continue;
-        }
-        if let Some(want) = joined(definitions, definition.kind, &definition.name, tenant) {
-            asked.push((definition.kind, &definition.name, tenant.as_str(), want));
+        // A name with no base at all is unknown, not a definition that is
+        // missing on a tenant.
+        let has_base = definitions
+            .iter()
+            .any(|d| d.kind == kind && d.name == name && !d.append);
+        let lacking = configured.iter().find(|t| {
+            has_base
+                && is_plain_tenant(t)
+                && !definitions
+                    .iter()
+                    .any(|d| d.kind == kind && d.name == name && !d.append && d.deploys_to(t))
+        });
+        if let Some(tenant) = lacking
+            && !in_catalog
+        {
+            asked.push(Question {
+                kind,
+                name,
+                tenants: vec![tenant.as_str()],
+                text: None,
+            });
         }
     }
     asked
 }
 
 /// The hover over a name of `sysdig.toml` in a Sysdig rule (#3604): for each
-/// of the first macros and lists the file defines for a tenant, the editor on
-/// a rule for that tenant that uses the name says the entries' text as Sysdig
-/// joins it, where it is defined, and nothing else. The workspace is the
-/// file alone: no snapshot adds an entry of the name.
+/// of the first macros and lists the file defines, the editor on a rule that
+/// uses the name says the entries' text as Sysdig joins it, where it is
+/// defined, and for a tenant with no base that it is not defined there. The
+/// workspace is the file alone: no snapshot adds an entry of the name.
 fn rule_hovers(text: &str) {
     let fs = MemoryFs::new();
     fs.write(Path::new(ROOT).join(reader::FILE), text);
@@ -578,7 +638,7 @@ fn rule_hovers(text: &str) {
         return;
     };
     let definitions: Vec<Definition> = workspace.definitions.to_vec();
-    let asked = names_asked(&definitions);
+    let asked = questions(&definitions, &workspace.tenants);
     if asked.is_empty() {
         return;
     }
@@ -595,20 +655,14 @@ fn rule_hovers(text: &str) {
     answered("", &session.handle(&init.to_string()));
     notify(&mut session, "initialized", json!({}), "");
     let mut opened: Vec<(String, String)> = Vec::new();
-    for (n, (kind, name, tenant, want)) in asked.iter().enumerate() {
-        let (what, used, shown) = match kind {
-            DefinitionKind::Macro => (
-                "macro",
-                format!("{name} and proc.tty != 0"),
-                format!("```falco\n{want}\n```"),
-            ),
-            DefinitionKind::List => (
-                "list",
-                format!("proc.name in ({name})"),
-                format!("`{want}`"),
-            ),
+    for (n, question) in asked.iter().enumerate() {
+        let name = question.name;
+        let (what, used) = match question.kind {
+            DefinitionKind::Macro => ("macro", format!("{name} and proc.tty != 0")),
+            DefinitionKind::List => ("list", format!("proc.name in ({name})")),
         };
-        let rule = format!("{RULE_HEAD}    tenants: [{tenant}]\n    condition: {used}\n");
+        let tenants = question.tenants.join(", ");
+        let rule = format!("{RULE_HEAD}    tenants: [{tenants}]\n    condition: {used}\n");
         let path = base.join(format!("objects/rules/hover-{n}.yaml"));
         write(&path, &rule);
         let uri = opentide_lsp::uri::path_to_uri(&path.display().to_string());
@@ -631,7 +685,7 @@ fn rule_hovers(text: &str) {
         let Some(at) = rule.find(&format!("{used}\n")) else {
             continue;
         };
-        let at = at + used.find(*name).unwrap_or(0) + 1;
+        let at = at + used.find(name).unwrap_or(0) + 1;
         let message = json!({ "jsonrpc": "2.0", "id": 100 + n, "method": "textDocument/hover", "params": {
             "textDocument": { "uri": uri }, "position": position(&rule, at),
         } });
@@ -646,15 +700,26 @@ fn rule_hovers(text: &str) {
                     .as_str()
                     .map(str::to_owned)
             });
-        let expected = format!(
-            "**`{name}`** ({what}, workspace definition)\n\n{shown}\n\nDefined in `{}`.",
-            reader::FILE
-        );
+        let head = format!("**`{name}`** ({what}, workspace definition)\n\n");
+        let expected = match (&question.text, question.kind) {
+            (Some(text), DefinitionKind::Macro) => format!(
+                "{head}```falco\n{text}\n```\n\nDefined in `{}`.",
+                reader::FILE
+            ),
+            (Some(text), DefinitionKind::List) => {
+                format!("{head}`{text}`\n\nDefined in `{}`.", reader::FILE)
+            }
+            (None, _) => format!(
+                "{head}Defined in `{}`.\n\nIt is not defined for {}: Sysdig has no `{name}` there.",
+                reader::FILE,
+                opentide_falco::tenants_shown(&question.tenants)
+            ),
+        };
         if hover.as_deref() != Some(expected.as_str()) {
             known::fail(
                 "sysdig_falco_workspace_hover",
                 &format!(
-                    "hover over {what} {name:?} for {tenant:?} in a rule says {hover:?}, \
+                    "hover over {what} {name:?} for {tenants:?} in a rule says {hover:?}, \
                      the entries of {text:?} give {expected:?}"
                 ),
             );
