@@ -122,6 +122,9 @@ pub struct TenantError {
     pub code: &'static str,
     /// What happened.
     pub message: String,
+    /// The HTTP status of the answer that refused the tenant, `None` where
+    /// none came.
+    pub status: Option<u16>,
 }
 
 impl std::fmt::Display for TenantError {
@@ -559,6 +562,7 @@ impl<'a> Session<'a> {
         TenantError {
             code: UNAUTHORIZED,
             message,
+            status: Some(reply.answer.status),
         }
     }
 
@@ -612,16 +616,21 @@ impl<'a> Session<'a> {
             Err(Failure::NoAnswer(ConnectorError::Cancelled)) => {
                 Err(ConnectorError::Cancelled.into())
             }
-            Err(Failure::Api(error)) => Err(self.unreachable(action, &error.to_string()).into()),
-            Err(Failure::NoAnswer(error)) => Err(self.unreachable(action, &error.text()).into()),
+            Err(Failure::Api(error)) => Err(self
+                .unreachable(action, Some(error.status), &error.to_string())
+                .into()),
+            Err(Failure::NoAnswer(error)) => {
+                Err(self.unreachable(action, None, &error.text()).into())
+            }
             Err(Failure::Tenant(error)) => Err(error.into()),
         }
     }
 
-    fn unreachable(&self, action: &str, error: &str) -> TenantError {
+    fn unreachable(&self, action: &str, status: Option<u16>, error: &str) -> TenantError {
         TenantError {
             code: UNREACHABLE,
             message: format!("tenant {}: no token for {action}: {error}", self.tenant()),
+            status,
         }
     }
 
@@ -664,6 +673,7 @@ impl<'a> Session<'a> {
                             &detail
                         }
                     ),
+                    status: Some(status),
                 }
                 .into());
             }
@@ -921,6 +931,9 @@ pub struct TenantFailure {
     pub message: String,
     /// The connector's error, when the tenant did not answer.
     pub error: Option<Box<ConnectorError>>,
+    /// The HTTP status of the answer that failed the tenant, `None` where
+    /// none came.
+    pub status: Option<u16>,
 }
 
 impl TenantFailure {
@@ -930,16 +943,19 @@ impl TenantFailure {
                 code: error.code,
                 message: error.to_string(),
                 error: None,
+                status: error.status,
             },
             Failure::Api(error) => Self {
                 code: UNREACHABLE,
                 message: error.to_string(),
                 error: None,
+                status: Some(error.status),
             },
             Failure::NoAnswer(error) => Self {
                 code: UNREACHABLE,
                 message: error.text(),
                 error: Some(Box::new(error)),
+                status: None,
             },
         }
     }
@@ -948,7 +964,7 @@ impl TenantFailure {
     pub fn into_error(self, tenant: &str) -> ConnectorError {
         match self.error {
             Some(error) => *error,
-            None => ConnectorError::refused(PLATFORM, tenant, self.message, None),
+            None => ConnectorError::refused(PLATFORM, tenant, self.status, self.message, None),
         }
     }
 }
@@ -1489,10 +1505,21 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
     use crate::connector::{AuditError, AuditFailure};
     match failure {
         Failure::NoAnswer(error) => AuditError::of(&error),
-        Failure::Tenant(error) if error.code == UNAUTHORIZED => {
-            AuditError::new(AuditFailure::Authentication)
-        }
-        Failure::Tenant(_) => AuditError::new(AuditFailure::Setup),
+        Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
+            class: AuditFailure::Authentication,
+            status: error.status,
+        },
+        // A token endpoint that answered `429` or `503` is an unavailable
+        // tenant, classed by its status.
+        Failure::Tenant(error) if error.code == UNREACHABLE => error
+            .status
+            .map_or(AuditError::new(AuditFailure::Setup), AuditError::answered),
+        // The tenant's own settings (the feature is off: `409`) say their
+        // status too.
+        Failure::Tenant(error) => AuditError {
+            class: AuditFailure::Setup,
+            status: error.status,
+        },
         Failure::Api(error) => AuditError::answered(error.status),
     }
 }
@@ -1713,8 +1740,8 @@ async fn search(
     timeout: Duration,
 ) -> Result<Search, ConnectorError> {
     let tenant = session.tenant().to_owned();
-    let refused = |message: String, detail: Option<String>| {
-        ConnectorError::refused(PLATFORM, &tenant, message, detail)
+    let refused = |status: u16, message: String, detail: Option<String>| {
+        ConnectorError::refused(PLATFORM, &tenant, Some(status), message, detail)
     };
     let reply = match session.search(body, Some(timeout)).await {
         Ok(reply) => reply,
@@ -1722,11 +1749,13 @@ async fn search(
             return Err(ConnectorError::authentication(
                 PLATFORM,
                 &tenant,
+                error.status,
                 error.to_string(),
             ));
         }
         Err(Failure::Api(error)) => {
             return Err(refused(
+                error.status,
                 format!("Exabeam could not run the search on {tenant}"),
                 Some(error.detail),
             ));
@@ -1738,15 +1767,18 @@ async fn search(
     match reply.answer.status {
         200 => reply.answer.read::<Search>().ok_or_else(|| {
             refused(
+                200,
                 format!("Exabeam did not answer the search with JSON on {tenant}"),
                 None,
             )
         }),
         400 => Err(refused(
+            400,
             format!("Exabeam refused the query on {tenant}"),
             Some(api_error(&action, &reply).detail),
         )),
         status => Err(refused(
+            status,
             format!("Exabeam answered HTTP {status} to the search on {tenant}"),
             Some(api_error(&action, &reply).detail),
         )),
@@ -1887,7 +1919,7 @@ impl Exabeam {
 /// else as a deploy reports it.
 fn probe_error(failure: TenantFailure, tenant: &str) -> ConnectorError {
     if failure.code == UNAUTHORIZED {
-        ConnectorError::authentication(PLATFORM, tenant, failure.message)
+        ConnectorError::authentication(PLATFORM, tenant, failure.status, failure.message)
     } else {
         failure.into_error(tenant)
     }
@@ -1973,6 +2005,8 @@ impl Deployer for Exabeam {
                     DeployError::from(ConnectorError::refused(
                         PLATFORM,
                         tenant,
+                        // Found before any request: no answer.
+                        None,
                         format!("the compiled body is not JSON: {error}"),
                         None,
                     ))

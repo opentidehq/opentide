@@ -864,6 +864,7 @@ fn a_refused_rule_fails_alone_and_the_rules_after_it_are_deployed() {
                 Err(ConnectorError::refused(
                     platform,
                     "soc",
+                    None,
                     "PUT https://x failed with HTTP 400 BadRequest: no",
                     None,
                 )),
@@ -940,6 +941,7 @@ fn a_tenant_refusing_the_credentials_stops_only_its_own_rules() {
         "sentinel",
         Some("soc"),
         vec![Err(ConnectorError::Authentication {
+            status: None,
             platform: "sentinel".into(),
             tenant: "soc".into(),
             message: "the credentials were refused".into(),
@@ -1044,6 +1046,7 @@ fn an_interrupt_stops_the_run_and_keeps_the_failures_before_it() {
             Err(ConnectorError::refused(
                 "sentinel",
                 "soc",
+                None,
                 "PUT https://x failed with HTTP 400",
                 None,
             )),
@@ -1096,6 +1099,7 @@ fn a_refused_rule_on_one_platform_leaves_the_next_platform_to_deploy() {
     let refused = ConnectorError::refused(
         "sentinel",
         "soc",
+        None,
         "PUT https://x failed with HTTP 400",
         None,
     );
@@ -7364,6 +7368,7 @@ fn a_promoted_rule_that_reached_one_tenant_of_two_stays_promoted() {
             Err(ConnectorError::refused(
                 "splunk",
                 "backup",
+                None,
                 "POST https://x failed with HTTP 400 Bad Request: no",
                 None,
             )),

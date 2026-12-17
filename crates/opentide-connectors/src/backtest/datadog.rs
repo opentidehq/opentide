@@ -371,7 +371,13 @@ impl Backtester for DatadogBacktest {
 
 /// A refusal of the backtester's own, in fixed words.
 pub(super) fn refusal(tenant: &str, message: &str) -> ConnectorError {
-    ConnectorError::refused(PLATFORM, tenant, format!("{message} (on {tenant})"), None)
+    ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        None,
+        format!("{message} (on {tenant})"),
+        None,
+    )
 }
 
 /// What a query that did not answer `200` says: the class and the status,
@@ -381,6 +387,7 @@ pub(super) fn failure(status: u16, tenant: &str, what: &str) -> ConnectorError {
         401 | 403 => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Datadog refused the credential for the {what} on {tenant} (HTTP {status})"),
         ),
         status if crate::error::is_inconclusive(status) => ConnectorError::inconclusive(
@@ -393,6 +400,7 @@ pub(super) fn failure(status: u16, tenant: &str, what: &str) -> ConnectorError {
         status => ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Datadog refused the {what} on {tenant} (HTTP {status})"),
             None,
         ),
@@ -404,6 +412,7 @@ pub(super) fn unreadable(tenant: &str, what: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Datadog's answer to the {what} on {tenant} has no count that can be read"),
         None,
     )

@@ -1488,4 +1488,35 @@ mod tests {
         assert_eq!(time_of(&json!("soon")), None);
         assert_eq!(time_of(&json!(null)), None);
     }
+
+    fn jobs() -> Jobs {
+        Jobs::new(Pace::new(
+            1,
+            Duration::from_secs(1),
+            1,
+            Arc::new(crate::pace::SystemClock::default()),
+        ))
+    }
+
+    #[test]
+    fn a_task_is_on_the_tenant_it_started_on_and_an_unknown_one_on_none() {
+        let jobs = jobs();
+        let task = jobs.start(7, "tenant-a", "job-a");
+        assert_eq!(jobs.tenant_of(task), "tenant-a");
+        assert_eq!(jobs.tenant_of(u64::MAX), "");
+        jobs.finish(task, true);
+    }
+
+    #[test]
+    fn a_job_that_may_remain_is_left_once_however_often_it_is_reported() {
+        let jobs = jobs();
+        let task = jobs.start(41, "t1", "job-once");
+        jobs.leave(41, task, "t1", "job-once".to_owned());
+        jobs.leave(41, task, "t1", "job-once".to_owned());
+        // A task that is not live is not reported at all.
+        jobs.leave(41, u64::MAX, "t1", "job-ghost".to_owned());
+        assert_eq!(jobs.take_leftovers(41), ["job-once"]);
+        assert!(jobs.take_leftovers(41).is_empty());
+        jobs.finish(task, true);
+    }
 }

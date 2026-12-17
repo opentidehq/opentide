@@ -1322,6 +1322,15 @@ mod tests {
     // --- cron: Splunk ---------------------------------------------------------
 
     #[test]
+    fn a_quartz_cron_fires_at_its_seconds() {
+        let window = win("2026-12-14T00:00:00Z", "2026-12-15T00:00:00Z");
+        assert_eq!(
+            times(&cron_of("30 15 10 * * ?"), &window, Duration::ZERO),
+            vec!["2026-12-14T10:15:30Z"]
+        );
+    }
+
+    #[test]
     fn a_weekday_cron_fires_on_monday_to_friday() {
         let window = win("2026-12-13T00:00:00Z", "2026-12-21T00:00:00Z"); // Sunday to Sunday
         assert_eq!(

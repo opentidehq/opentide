@@ -186,8 +186,9 @@ also checks every request a backtest sent at runtime.
 
 **The least privilege an Elastic backtest needs** (for 09 and 18 to collect): native: the Kibana read feature
 for Security (detection rules), `read` on the rule's indices, and `create_index`, `write` and `read` on
-`.preview.alerts-security.alerts-<space>`, which a read-only credential lacks (its `403`, or the preview log's
-security error, is `ConnectorError::Forbidden`, and the executor falls back to the replay the planner attached to
+`.preview.alerts-security.alerts-<space>`, and `read` on `.internal.preview.alerts-security.alerts-<space>-*`
+(Kibana checks both), which a read-only credential lacks (its `403`, the preview log's
+security error, or Kibana's own `Missing "read" privileges` log, is `ConnectorError::Forbidden`, and the executor falls back to the replay the planner attached to
 the native plan, `specs/backtest.md` 1.9; a rule with none, Kibana KQL and EQL sequences, is `unsupported`, and a
 `401` stays `Authentication`, `unreachable`). Replay: `read` and
 `view_index_metadata` on the rule's indices, nothing else.
@@ -638,7 +639,9 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
 - **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
   `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
   credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
-  because `Refused` cannot say which. A refused source count or self-check run is dropped, not fatal. `Timeout`,
+  because `Refused` cannot say which. Both carry the HTTP `status` the tenant answered (`None` where no answer came: a
+  refusal found before any request), set where the answer becomes the error, so a drift read-back prints it
+  (`credentials refused (HTTP 403)`) with no help from the client. A refused source count or self-check run is dropped, not fatal. `Timeout`,
   `QueryTimedOut`, `Gateway` and `Inconclusive` 408, 502, 503 and 504 are `timed_out` (one query's, the others
   go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
   warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is

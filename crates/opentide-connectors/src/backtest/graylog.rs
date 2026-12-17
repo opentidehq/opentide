@@ -385,6 +385,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         401 | 403 => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Graylog refused the credential for the {what} on {tenant} (HTTP {status})"),
         ),
         status if is_inconclusive(status) => ConnectorError::inconclusive(
@@ -397,6 +398,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         status => ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Graylog refused the {what} on {tenant} (HTTP {status})"),
             None,
         ),
@@ -420,6 +422,7 @@ fn unsupported(tenant: &str, message: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("{message} (graylog '{tenant}')"),
         None,
     )
@@ -430,6 +433,7 @@ fn unreadable(tenant: &str, what: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Graylog answered the {what} on {tenant} with a body that cannot be read"),
         None,
     )
@@ -484,6 +488,7 @@ fn stream_ids(cx: TenantContext<'_>, aliases: &[String]) -> Result<Vec<String>, 
     Err(ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "graylog_alias_unknown: stream alias(es) {} are not in tenant {tenant}'s stream_ids \
              table",
@@ -616,6 +621,7 @@ impl GraylogBacktest {
                         ids.join(", ")
                     ),
                     detail: Some(format!("{STREAM_PERMISSION}{}", ids.join(","))),
+                    status: Some(answer.status),
                 });
             }
             return Err(failure(&tenant, what, answer.status));
@@ -1523,5 +1529,30 @@ mod tests {
                     .contains("aggregation on t with a body that cannot be read"),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn only_a_whole_lower_case_hex_stream_id_is_kept_from_the_denial() {
+        let id = "0123456789abcdef01234567";
+        let body = serde_json::json!({
+            "type": "MissingStreamPermission",
+            "streams": [
+                "abc",
+                "zzzzzzzzzzzzzzzzzzzzzzzz",
+                "0123456789ABCDEF01234567",
+                id,
+                "0123456789abcdef012345678",
+                7,
+            ],
+        });
+        assert_eq!(
+            denied_streams_of(body.to_string().as_bytes()),
+            Some(vec![id.to_owned()])
+        );
+        let none = serde_json::json!({
+            "type": "MissingStreamPermission",
+            "streams": ["abc", "zzzzzzzzzzzzzzzzzzzzzzzz"],
+        });
+        assert_eq!(denied_streams_of(none.to_string().as_bytes()), None);
     }
 }

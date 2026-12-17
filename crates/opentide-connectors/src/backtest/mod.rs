@@ -953,4 +953,11 @@ mod tests {
         expected.sort_unstable();
         assert_eq!(listed, expected);
     }
+
+    #[tokio::test]
+    async fn the_run_id_is_the_runs_and_zero_outside_any_run() {
+        assert_eq!(run_id(), 0);
+        assert_eq!(RUN.scope(7, async { run_id() }).await, 7);
+        assert_eq!(RUN.scope(1, async { run_id() }).await, 1);
+    }
 }

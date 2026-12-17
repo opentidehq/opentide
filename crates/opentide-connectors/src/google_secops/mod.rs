@@ -282,6 +282,7 @@ impl LiveValidator for GoogleSecops {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &cx.tenant.label.tenant,
+                    None,
                     format!(
                         "Google SecOps tenant {} does not compile the rule",
                         cx.tenant.label.tenant
@@ -320,6 +321,7 @@ impl QueryRunner for GoogleSecops {
                     Err(ConnectorError::refused(
                         PLATFORM,
                         &cx.tenant.label.tenant,
+                        Some(error.http_status),
                         format!(
                             "Google SecOps refused the search on {} ({status})",
                             cx.tenant.label.tenant
@@ -381,6 +383,7 @@ impl GoogleSecops {
             Err(Failure::Api(error)) if error.http_status < 300 => Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(error.http_status),
                 format!(
                     "{PLATFORM} tenant '{tenant}' answered HTTP {} with something other \
                      than the API's JSON (listing the rules)",

@@ -107,6 +107,7 @@ impl MockPlatform {
 /// The error of an answer the sample did not expect.
 fn refused(status: u16) -> ConnectorError {
     ConnectorError::Answer {
+        status: None,
         platform: "mock".into(),
         tenant: "sandbox".into(),
         address: BASE.into(),

@@ -679,6 +679,7 @@ impl DeployError {
             tenant: field("tenant"),
             detail: self.failure.field("detail").map(str::to_owned),
             message: self.failure.message,
+            status: self.failure.status,
         }
     }
 }
@@ -1378,11 +1379,13 @@ pub fn probe_verdict(
         401 | 403 => Err(ConnectorError::authentication(
             platform,
             tenant,
+            Some(status),
             format!("{platform} tenant '{tenant}' refused the credentials ({what}): HTTP {status}"),
         )),
         _ => Err(ConnectorError::refused(
             platform,
             tenant,
+            Some(status),
             format!("{platform} tenant '{tenant}' answered HTTP {status} ({what})"),
             None,
         )),
@@ -1695,55 +1698,6 @@ impl AuditError {
         }
     }
 
-    /// This failure with the status of the last answer the tenant sent during
-    /// the read (`answered`: [`HttpClient::last_status`]), when the failure
-    /// carries none. `ConnectorError`'s `Authentication` and `Refused` hold no
-    /// status, and a sign-in, a rate-limit wait or a platform's own client
-    /// turns the answer into the error before the read sees it, so the status
-    /// is taken from the client, once for every platform:
-    ///
-    /// - a refused credential keeps its class and gains the status
-    ///   (`credentials refused (HTTP 400)`: a token endpoint's `invalid_client`),
-    ///   unless the answer is a `408`, a `429` or a 5xx: a sign-in that is rate
-    ///   limited or failing is `tenant unavailable`, never bad credentials;
-    /// - a refusal, an answer not readable or a setup failure that followed a
-    ///   non-success answer is classed by it ([`AuditError::answered`]): a
-    ///   sign-in the tenant answered `503` is `tenant unavailable (HTTP 503)`;
-    /// - a refusal after a `404` is the read's route (`tenant route not found
-    ///   (HTTP 404)`): a platform that takes a `404` for its own "no such rule"
-    ///   answers that before it fails;
-    /// - an answer not readable that followed a success keeps its class and
-    ///   gains the status;
-    /// - any other failure (unreachable, no answer in time, no credential,
-    ///   interrupted, a route or a status already known) is left as it is.
-    #[must_use]
-    pub fn with_answer(self, answered: Option<u16>) -> Self {
-        let Some(status) = answered.filter(|_| self.status.is_none()) else {
-            return self;
-        };
-        let succeeded = (200..300).contains(&status);
-        match self.class {
-            // A rate-limited or failing sign-in is never bad credentials.
-            AuditFailure::Authentication
-                if !succeeded && !crate::error::is_inconclusive(status) =>
-            {
-                Self::with_status(AuditFailure::Authentication, status)
-            }
-            AuditFailure::Authentication if !succeeded => Self::answered(status),
-            // A refusal after a `404` the platform did not take for the
-            // rule's own "not found": the read's route (a space, an app, a
-            // path that does not exist).
-            AuditFailure::Refused if status == 404 => Self::with_status(AuditFailure::Route, 404),
-            AuditFailure::Refused | AuditFailure::Unreadable | AuditFailure::Setup
-                if !succeeded =>
-            {
-                Self::answered(status)
-            }
-            AuditFailure::Unreadable => Self::with_status(AuditFailure::Unreadable, status),
-            _ => self,
-        }
-    }
-
     /// The failure a [`ConnectorError`] is, by its class alone: its text
     /// can carry the tenant's own words.
     pub fn of(error: &ConnectorError) -> Self {
@@ -1755,18 +1709,43 @@ impl AuditError {
             ConnectorError::Timeout { .. } | ConnectorError::QueryTimedOut { .. } => {
                 Self::new(AuditFailure::Timeout)
             }
-            ConnectorError::Answer { .. } => Self::new(AuditFailure::Unreadable),
+            ConnectorError::Answer { status, .. } => match *status {
+                // An answer that could not be read is classed by its status
+                // when it is an error status (a sign-in answered `503` is an
+                // unavailable tenant).
+                Some(status) if !(200..300).contains(&status) => Self::answered(status),
+                Some(status) => Self::with_status(AuditFailure::Unreadable, status),
+                None => Self::new(AuditFailure::Unreadable),
+            },
             ConnectorError::MissingCredential { .. } => Self::new(AuditFailure::Credentials),
             ConnectorError::Setup { .. } => Self::new(AuditFailure::Setup),
-            ConnectorError::Authentication { .. } | ConnectorError::Forbidden { .. } => {
-                Self::new(AuditFailure::Authentication)
+            ConnectorError::Authentication { status, .. } => match *status {
+                // A rate-limited or failing sign-in is never bad credentials.
+                Some(status) if crate::error::is_inconclusive(status) => Self::answered(status),
+                // A success carries no refusal's status.
+                Some(status) if !(200..300).contains(&status) => {
+                    Self::with_status(AuditFailure::Authentication, status)
+                }
+                _ => Self::new(AuditFailure::Authentication),
+            },
+            // A privilege the credential lacks is always an HTTP `403`.
+            ConnectorError::Forbidden { .. } => {
+                Self::with_status(AuditFailure::Authentication, 403)
             }
             ConnectorError::Unsupported { .. } => Self::new(AuditFailure::Refused),
             ConnectorError::Gateway { status, .. }
             | ConnectorError::Inconclusive { status, .. } => {
                 Self::with_status(AuditFailure::Unavailable, *status)
             }
-            ConnectorError::Refused { .. } => Self::new(AuditFailure::Refused),
+            ConnectorError::Refused { status, .. } => match *status {
+                // A refusal after a `404` the platform did not take for the
+                // rule's own "not found": the read's route (a space, an app,
+                // a path that does not exist).
+                Some(404) => Self::with_status(AuditFailure::Route, 404),
+                // A success carries no refusal's status.
+                Some(status) if !(200..300).contains(&status) => Self::answered(status),
+                _ => Self::new(AuditFailure::Refused),
+            },
             ConnectorError::Crashed { .. } => Self::new(AuditFailure::Crashed),
         }
     }
@@ -1798,37 +1777,6 @@ impl AuditError {
             _ => Self::with_status(AuditFailure::Refused, status),
         }
     }
-}
-
-/// Reads *request* through *auditor*, the failure carrying the HTTP status
-/// the tenant answered ([`AuditError::with_answer`]). Every read-back goes
-/// through it, so a platform, a sign-in layer or a client added later cannot
-/// lose the status the report prints (`credentials refused (HTTP 403)`).
-///
-/// # Errors
-///
-/// Why the read failed.
-pub async fn audit_with_status(
-    auditor: &dyn Auditor,
-    cx: TenantContext<'_>,
-    request: &AuditRequest,
-) -> Result<Audit, AuditError> {
-    with_status(cx.http, auditor.audit(cx, request)).await
-}
-
-/// *read*, a read-back of a tenant served by *http*, its failure carrying the
-/// HTTP status the tenant answered ([`AuditError::with_answer`]).
-///
-/// # Errors
-///
-/// Why the read failed.
-pub async fn with_status<T>(
-    http: &HttpClient,
-    read: impl Future<Output = Result<T, AuditError>>,
-) -> Result<T, AuditError> {
-    http.forget_status();
-    read.await
-        .map_err(|error| error.with_answer(http.last_status()))
 }
 
 impl From<ConnectorError> for AuditError {
@@ -2188,15 +2136,17 @@ mod tests {
         let message = "graylog_version_unsupported: tenant soc runs Graylog \"é😀\"";
         let coded = CodedError::new(
             "graylog_version_unsupported",
-            ConnectorError::refused("graylog", "soc", message, None),
+            ConnectorError::refused("graylog", "soc", None, message, None),
         )
         .into_tenant_failure();
         assert_eq!(coded.scope, DeployScope::Tenant);
         assert_eq!(coded.failure.code, "graylog_version_unsupported");
         assert_eq!(coded.failure.message, message);
 
-        let quoted = CodedError::from(ConnectorError::refused("graylog", "soc", message, None))
-            .into_tenant_failure();
+        let quoted = CodedError::from(ConnectorError::refused(
+            "graylog", "soc", None, message, None,
+        ))
+        .into_tenant_failure();
         assert_eq!(quoted.scope, DeployScope::Tenant);
         assert_eq!(quoted.failure.code, "tenant_refused");
         assert_eq!(quoted.failure.message, message);
@@ -2204,6 +2154,7 @@ mod tests {
         let unauthorized = CodedError::from(ConnectorError::authentication(
             "graylog",
             "soc",
+            None,
             "graylog_tenant_unauthorized: HTTP 401",
         ));
         assert_eq!(unauthorized.to_string(), unauthorized.error.to_string());
@@ -2215,9 +2166,14 @@ mod tests {
 
     #[test]
     fn a_connector_error_fails_the_rule_or_the_tenant() {
-        let refused: DeployError =
-            ConnectorError::refused("splunk", "soc", "HTTP 400 for the rule", Some("bad".into()))
-                .into();
+        let refused: DeployError = ConnectorError::refused(
+            "splunk",
+            "soc",
+            None,
+            "HTTP 400 for the rule",
+            Some("bad".into()),
+        )
+        .into();
         assert_eq!(refused.scope, DeployScope::Rule);
         assert_eq!(refused.failure.code, "tenant_refused");
         assert_eq!(refused.failure.message, "HTTP 400 for the rule");
@@ -2291,8 +2247,10 @@ mod tests {
         let created = DeployOutcome::new(Some("43".into()), Operation::Create).with_events(vec![
             DeployEvent::new("sysdig_rule_created").with_field("rule_id", "43"),
         ]);
-        let failed = DeployError::from(ConnectorError::refused("sysdig", "soc", "HTTP 409", None))
-            .with_partial(created.clone());
+        let failed = DeployError::from(ConnectorError::refused(
+            "sysdig", "soc", None, "HTTP 409", None,
+        ))
+        .with_partial(created.clone());
         assert_eq!(failed.partial.as_deref(), Some(&created));
         // Nothing to keep is no partial.
         let nothing = DeployError::rule(DeployFailure::new("x", "y"))
@@ -2307,8 +2265,10 @@ mod tests {
         let request = DeployRequest::new("7", Operation::Update, b"{}".to_vec())
             .refusing_recreate(DeployFailure::new("deployment_state_ignored", "kept out"));
         let refused = request.refused_recreate(
-            DeployError::from(ConnectorError::refused("sysdig", "soc", "kept out", None))
-                .with_partial(recreated.clone()),
+            DeployError::from(ConnectorError::refused(
+                "sysdig", "soc", None, "kept out", None,
+            ))
+            .with_partial(recreated.clone()),
         );
         assert_eq!(refused.failure.code, "deployment_state_ignored");
         assert_eq!(refused.partial.as_deref(), Some(&recreated));
@@ -2318,8 +2278,10 @@ mod tests {
             "HTTP 500",
         )];
         let twice = request.refused_recreate(
-            DeployError::from(ConnectorError::refused("sysdig", "soc", "kept out", None))
-                .with_more(more.clone()),
+            DeployError::from(ConnectorError::refused(
+                "sysdig", "soc", None, "kept out", None,
+            ))
+            .with_more(more.clone()),
         );
         assert_eq!(twice.more, more);
     }
@@ -2330,13 +2292,14 @@ mod tests {
             DeployFailure::new("deployment_state_unpersisted", "the new id would be lost");
         let request = DeployRequest::delete("r").refusing_recreate(refusal.clone());
         let refused = request.refused_recreate(
-            ConnectorError::refused("sysdig", "soc", "the new id would be lost", None).into(),
+            ConnectorError::refused("sysdig", "soc", None, "the new id would be lost", None).into(),
         );
         assert_eq!(refused.scope, DeployScope::Rule);
         assert_eq!(refused.failure.code, "deployment_state_unpersisted");
         assert_eq!(refused.failure.field("tenant"), Some("soc"));
-        let other = request
-            .refused_recreate(ConnectorError::refused("sysdig", "soc", "HTTP 400", None).into());
+        let other = request.refused_recreate(
+            ConnectorError::refused("sysdig", "soc", None, "HTTP 400", None).into(),
+        );
         assert_eq!(other.failure.code, "tenant_refused");
         // A code in front of the message is not the refusal: the platform refuses with the
         // message alone, and the code is read from the refusal, never from the text.
@@ -2344,6 +2307,7 @@ mod tests {
             ConnectorError::refused(
                 "exabeam",
                 "soc",
+                None,
                 "exabeam_x: the new id would be lost",
                 None,
             )
@@ -2362,7 +2326,7 @@ mod tests {
         assert_eq!(unreachable.scope, DeployScope::Tenant);
         let empty = DeployRequest::delete("r")
             .refusing_recreate(DeployFailure::new("deployment_state_unpersisted", ""));
-        let kept = empty.refused_recreate(ConnectorError::refused("s", "t", "", None).into());
+        let kept = empty.refused_recreate(ConnectorError::refused("s", "t", None, "", None).into());
         assert_eq!(kept.failure.code, "tenant_refused");
     }
 
@@ -2382,10 +2346,12 @@ mod tests {
             tenant,
             message,
             detail,
+            status,
         } = error.into_connector()
         else {
             panic!("not a refusal");
         };
+        assert_eq!(status, Some(404));
         assert_eq!(
             (
                 platform.as_str(),
@@ -2704,6 +2670,7 @@ mod tests {
         );
         assert_eq!(
             of(ConnectorError::Answer {
+                status: None,
                 platform: p.clone(),
                 tenant: t.clone(),
                 address: text.clone(),
@@ -2729,13 +2696,14 @@ mod tests {
             AuditError::new(AuditFailure::Credentials)
         );
         assert_eq!(
-            of(ConnectorError::authentication(&p, &t, text.clone())),
+            of(ConnectorError::authentication(&p, &t, None, text.clone())),
             AuditError::new(AuditFailure::Authentication)
         );
         assert_eq!(
             of(ConnectorError::refused(
                 &p,
                 &t,
+                None,
                 text.clone(),
                 Some(text.clone())
             )),
@@ -2761,6 +2729,81 @@ mod tests {
         assert_eq!(
             AuditError::from(ConnectorError::Cancelled),
             AuditError::new(AuditFailure::Cancelled)
+        );
+    }
+
+    /// The status of a refused credential, a refusal or an unreadable answer is
+    /// the error's own: the read-back reports it (`credentials refused (HTTP
+    /// 403)`) with no help from the client.
+    #[test]
+    fn an_errors_own_status_is_the_audit_failures() {
+        let (p, t) = ("splunk", "soc");
+        let of = |error: ConnectorError| AuditError::of(&error);
+        let authentication = |status| ConnectorError::authentication(p, t, status, "no");
+        let refused = |status| ConnectorError::refused(p, t, status, "no", None);
+        let answer = |status| ConnectorError::Answer {
+            platform: p.into(),
+            tenant: t.into(),
+            address: "https://x".into(),
+            reason: "no".into(),
+            status,
+        };
+        // A refused credential keeps its class and the status.
+        for status in [400, 401, 403, 404, 409] {
+            assert_eq!(
+                of(authentication(Some(status))),
+                AuditError::with_status(AuditFailure::Authentication, status),
+                "{status}"
+            );
+        }
+        // A sign-in that is rate limited or failing is an unavailable tenant.
+        for status in [408, 429, 500, 503] {
+            assert_eq!(
+                of(authentication(Some(status))),
+                AuditError::answered(status),
+                "{status}"
+            );
+        }
+        assert_eq!(
+            AuditError::answered(503),
+            AuditError::with_status(AuditFailure::Unavailable, 503)
+        );
+        // No answer, or a success: no status to print.
+        assert_eq!(
+            of(authentication(None)),
+            AuditError::new(AuditFailure::Authentication)
+        );
+        assert_eq!(
+            of(authentication(Some(200))),
+            AuditError::new(AuditFailure::Authentication)
+        );
+        // A refusal is classed by its status.
+        assert_eq!(
+            of(refused(Some(404))),
+            AuditError::with_status(AuditFailure::Route, 404)
+        );
+        assert_eq!(of(refused(Some(403))), AuditError::answered(403));
+        assert_eq!(of(refused(Some(400))), AuditError::answered(400));
+        assert_eq!(of(refused(Some(503))), AuditError::answered(503));
+        assert_eq!(of(refused(None)), AuditError::new(AuditFailure::Refused));
+        assert_eq!(
+            of(refused(Some(200))),
+            AuditError::new(AuditFailure::Refused)
+        );
+        // An answer that could not be read keeps its status too.
+        assert_eq!(of(answer(Some(503))), AuditError::answered(503));
+        assert_eq!(of(answer(Some(403))), AuditError::answered(403));
+        assert_eq!(
+            of(answer(Some(200))),
+            AuditError::with_status(AuditFailure::Unreadable, 200)
+        );
+        assert_eq!(of(answer(None)), AuditError::new(AuditFailure::Unreadable));
+        // A privilege the credential lacks is a refused credential, answered `403`.
+        let forbidden = ConnectorError::forbidden(p, t, "no");
+        assert_eq!(forbidden.status(), Some(403));
+        assert_eq!(
+            of(forbidden),
+            AuditError::with_status(AuditFailure::Authentication, 403)
         );
     }
 

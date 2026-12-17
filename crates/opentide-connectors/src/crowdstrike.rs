@@ -107,12 +107,18 @@ pub fn base_api(cx: TenantContext<'_>) -> Result<&'static str, ConnectorError> {
     })
 }
 
-fn refused(cx: TenantContext<'_>, message: String, detail: Option<String>) -> ConnectorError {
+fn refused(
+    cx: TenantContext<'_>,
+    status: Option<u16>,
+    message: String,
+    detail: Option<String>,
+) -> ConnectorError {
     ConnectorError::Refused {
         platform: PLATFORM.to_owned(),
         tenant: cx.tenant.label.tenant.clone(),
         message,
         detail,
+        status,
     }
 }
 
@@ -146,6 +152,7 @@ fn token_refusal(cx: TenantContext<'_>, status: u16) -> ConnectorError {
         400 | 401 | 403 => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Cannot authenticate against {tenant} (HTTP {status})"),
         ),
         // Said as what it is, never as bad credentials.
@@ -160,6 +167,7 @@ fn token_refusal(cx: TenantContext<'_>, status: u16) -> ConnectorError {
         },
         _ => refused(
             cx,
+            Some(status),
             format!(
                 "The token endpoint of {tenant} answered HTTP {status} and issued no token: the \
                  tenant refused the request, which says nothing about the credentials"
@@ -206,15 +214,21 @@ pub(crate) async fn sign_in_as(
         // The token endpoint refusing the credentials (400, 401, 403) is the
         // tenant's credentials refused, not one request's refusal.
         if matches!(answer.status, 400 | 401 | 403) {
-            return Err(ConnectorError::authentication(PLATFORM, tenant, message));
+            return Err(ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(answer.status),
+                message,
+            ));
         }
-        return Err(refused(cx, message, None));
+        return Err(refused(cx, Some(answer.status), message, None));
     }
     // The answer is a bearer credential: never logged nor quoted.
     match issued_of(&answer) {
         Some(issued) => Ok(issued),
         None => Err(refused(
             cx,
+            Some(answer.status),
             format!("CrowdStrike authentication for {tenant} returned no access token"),
             None,
         )),
@@ -901,6 +915,7 @@ impl<'a> Session<'a> {
         if answer.status != 200 {
             return Err(refused(
                 self.cx,
+                Some(answer.status),
                 format!(
                     "Was not able to create rule against tenant {tenant} - Error Code {}",
                     answer.status
@@ -911,6 +926,7 @@ impl<'a> Session<'a> {
         created_rule_id(&answer).ok_or_else(|| {
             refused(
                 self.cx,
+                Some(answer.status),
                 "the rule id was not present in the response body".to_owned(),
                 Some(answer.text()),
             )
@@ -938,6 +954,7 @@ impl<'a> Session<'a> {
         }
         Err(refused(
             self.cx,
+            Some(answer.status),
             format!(
                 "Was not able to update rule with id {rule_id} against tenant {} - Error Code {}",
                 self.cx.tenant.label.tenant, answer.status
@@ -984,6 +1001,7 @@ impl<'a> Session<'a> {
         held_rule(answer.status, answer.json().as_ref(), rule_id).map_err(|error| {
             refused(
                 self.cx,
+                error.status,
                 format!(
                     "Was not able to read rule with id {rule_id} against tenant {} before \
                      updating it - {}",
@@ -1042,6 +1060,7 @@ impl<'a> Session<'a> {
         }
         Err(refused(
             self.cx,
+            Some(answer.status),
             format!(
                 "Was not able to delete rule with ID {rule_id} against tenant {} - Error Code {}",
                 self.cx.tenant.label.tenant, answer.status
@@ -1102,7 +1121,7 @@ impl<'a> Session<'a> {
             is_live: false,
         };
         let body = serde_json::to_vec(&start)
-            .map_err(|error| refused(self.cx, error.to_string(), None))?;
+            .map_err(|error| refused(self.cx, None, error.to_string(), None))?;
         let started = self
             .call(
                 crate::transport::Method::POST,
@@ -1117,6 +1136,7 @@ impl<'a> Session<'a> {
         if job_id.is_empty() {
             return Err(refused(
                 self.cx,
+                Some(started.status),
                 format!("Next-Gen SIEM returned no search id on {tenant}"),
                 None,
             ));
@@ -1160,6 +1180,7 @@ impl<'a> Session<'a> {
             if cancelled {
                 return Err(refused(
                     self.cx,
+                    Some(answer.status),
                     format!("the search was cancelled on {tenant}"),
                     None,
                 ));
@@ -1218,6 +1239,7 @@ impl<'a> Session<'a> {
             };
             return Err(refused(
                 self.cx,
+                Some(answer.status),
                 format!(
                     "Next-Gen SIEM could not {action} on {tenant} (HTTP {})",
                     answer.status
@@ -1228,6 +1250,7 @@ impl<'a> Session<'a> {
         object_of(answer).ok_or_else(|| {
             refused(
                 self.cx,
+                Some(answer.status),
                 format!("Next-Gen SIEM did not answer with JSON to {action} on {tenant}"),
                 answer.not_json_detail(),
             )
@@ -1496,6 +1519,7 @@ impl QueryRunner for Crowdstrike {
             if request.index.len() > 1 {
                 return Err(refused(
                     cx,
+                    None,
                     "a Next-Gen SIEM search reads one repository: pass --index once".to_owned(),
                     Some(format!("got {}", request.index.join(", "))),
                 ));

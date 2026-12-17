@@ -22,5 +22,7 @@ pub(crate) fn seg(label: &TenantLabel, text: &str) -> Result<Segment, ConnectorE
         tenant: label.tenant.clone(),
         message: error.to_string(),
         detail: None,
+        // Never sent: the tenant answered nothing.
+        status: None,
     })
 }

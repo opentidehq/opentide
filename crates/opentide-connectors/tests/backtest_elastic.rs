@@ -920,7 +920,10 @@ async fn a_credential_that_cannot_write_the_preview_index_is_forbidden() {
     );
     assert_eq!(
         error.to_string(),
-        "Elastic's rule preview on elastic-soc needs the preview index privilege, which the credential lacks"
+        "Elastic's rule preview on elastic-soc needs `read` on the preview indices \
+         `.preview.alerts-security.alerts-default` and \
+         `.internal.preview.alerts-security.alerts-default-*`, and `create_index` and `write` \
+         on the first, which the credential lacks"
     );
     assert_no_vendor_words(&error);
     assert!(!error.to_string().contains("security_exception"));
@@ -2141,6 +2144,62 @@ async fn a_privilege_error_in_a_later_log_wins_over_a_rule_error_in_an_earlier_o
         matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
+}
+
+/// Kibana 9.2 checks `read` on the preview alias and on its `.internal`
+/// backing indices before it previews, and answers `200` with this log, and no
+/// `previewId`, when either is missing (#3877). It is a privilege the
+/// credential lacks, not a rule the preview refused: the backtest falls back
+/// to the replay, and does not report `query_rejected`.
+#[tokio::test]
+async fn kibanas_missing_preview_privileges_answer_is_forbidden_not_a_rule_error() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post_body(
+            "/s/soc/api/detection_engine/rules/preview",
+            json!({"logs": [{
+                "errors": [
+                    "Missing \"read\" privileges for the \".preview.alerts-security.alerts\" or \".internal.preview.alerts-security.alerts\" indices. Without these privileges you cannot use the Rule Preview feature."
+                ],
+                "warnings": [],
+                "duration": 0
+            }]}),
+        )
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Forbidden { .. }),
+        "{error:?}"
+    );
+    // The message names both indices of the tenant's space.
+    let text = error.to_string();
+    assert!(
+        text.contains("`.preview.alerts-security.alerts-soc`")
+            && text.contains("`.internal.preview.alerts-security.alerts-soc-*`"),
+        "{text}"
+    );
+    assert_no_vendor_words(&error);
+    assert!(!text.contains("Missing"), "{text}");
+    // No alert was read: the preview had no id.
+    assert_eq!(
+        stand.received().await,
+        ["POST /s/soc/api/detection_engine/rules/preview"]
+    );
+}
+
+#[tokio::test]
+async fn a_rule_error_that_only_says_missing_without_the_preview_index_stays_a_rule_error() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            PREVIEW,
+            json!({"previewId": "p", "isAborted": false, "logs": [
+                {"errors": ["Missing \"read\" privileges for the \"logs-*\" index"]},
+            ]}),
+        )
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
 }
 
 // ---- native: refusals of its own ----

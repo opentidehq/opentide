@@ -361,7 +361,7 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
         &std::env::var("GITHUB_SHA").unwrap_or_default(),
         &args.languages,
     );
-    write_counts(&document);
+    write_counts(Path::new(PROFILES), &document);
     if logs_counts(std::env::var_os("GITHUB_ACTIONS").as_deref()) {
         // A passing check uploads no artifact: its log carries the counts.
         print!("{}", counts_log(&document));
@@ -426,10 +426,11 @@ fn counts_json(
     serde_json::to_string_pretty(&document).unwrap_or_default() + "\n"
 }
 
-/// Leaves the counts in [`PROFILES`]. A convenience, like the step summary: a
-/// check does not fail because the file could not be written.
-fn write_counts(document: &str) {
-    let path = Path::new(PROFILES).join(COUNTS_FILE);
+/// Leaves the counts in `dir` (the check's [`PROFILES`]). A convenience, like
+/// the step summary: a check does not fail because the file could not be
+/// written.
+fn write_counts(dir: &Path, document: &str) {
+    let path = dir.join(COUNTS_FILE);
     if let Err(error) = std::fs::write(&path, document) {
         eprintln!("throughput: not writing {}: {error}", path.display());
     }
@@ -1522,6 +1523,19 @@ fn=(1)
             record_counts(&log, &[]),
             Ok(budgets_of(&[("kql", "parse_corpus", 102)]))
         );
+    }
+
+    #[test]
+    fn the_counts_are_left_in_the_folder_as_given() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write_counts(dir.path(), "{\"rows\": []}\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(COUNTS_FILE)).expect("counts"),
+            "{\"rows\": []}\n"
+        );
+        // A folder that is not there: nothing is written, nothing panics.
+        write_counts(&dir.path().join("absent"), "x");
+        assert!(!dir.path().join("absent").exists());
     }
 
     #[test]

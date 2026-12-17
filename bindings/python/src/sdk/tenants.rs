@@ -730,6 +730,14 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_a_backtest_marks_it_cancelled() {
+        let cancel = BacktestCancel::new();
+        assert!(!cancel.is_cancelled());
+        cancel.cancel();
+        assert!(cancel.is_cancelled());
+    }
+
+    #[test]
     fn a_window_defaults_to_the_minute_before_its_end() {
         let at = "2026-11-12T10:00:00Z";
         let request = request(

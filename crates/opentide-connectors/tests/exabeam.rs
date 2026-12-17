@@ -1564,6 +1564,7 @@ mod drift {
             // A disablement does not turn a refusal into "absent".
             let error = audit(&stand, &request(true)).await.unwrap_err();
             assert_eq!(error.class, class, "{status}");
+            assert_eq!(error.status, Some(status), "{status}");
             assert_eq!(error.stops_the_tenant(), stops, "{status}");
         }
         for body in ["[]", "null", "\"x\"", "not json"] {

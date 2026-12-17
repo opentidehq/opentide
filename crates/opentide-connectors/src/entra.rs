@@ -307,11 +307,13 @@ pub async fn sign_in_at(
     let tenant_id = cx.tenant.secret(names.tenant_id)?;
     let client_id = cx.tenant.secret(names.client_id)?;
     let source = source(cx, names)?;
+    // Nothing has been sent yet: no answer, no status.
     let failed = |message: String| ConnectorError::Authentication {
         platform: label.platform.clone(),
         tenant: label.tenant.clone(),
         message,
         detail: None,
+        status: None,
     };
     let mut url = url::Url::parse(authority)
         .map_err(|error| failed(format!("{authority} is not a URL: {error}")))?;
@@ -388,11 +390,13 @@ fn token_refusal(
     answer: Answer,
 ) -> ConnectorError {
     let label = &cx.tenant.label;
+    let status = answer.status;
     let failed = |message: String| ConnectorError::Authentication {
         platform: label.platform.clone(),
         tenant: label.tenant.clone(),
         message,
         detail: None,
+        status: Some(status),
     };
     // Entra never echoes the secret. Should an answer do (a proxy or server
     // echoing the form it was sent), in any form it may take there, it is
@@ -458,6 +462,7 @@ fn token_refusal(
         tenant: label.tenant.clone(),
         address: crate::error::origin(url),
         reason: format!("Entra ID answered HTTP {status} and issued no token: {said}"),
+        status: Some(status),
     }
 }
 
@@ -621,6 +626,7 @@ async fn github_token(
         return Err(ConnectorError::authentication(
             &label.platform,
             &label.tenant,
+            Some(status),
             format!(
                 "GitHub Actions refused to issue an OIDC token for tenant {} (HTTP {status}): \
                  the job needs `permissions: id-token: write`, and {} and {} must be the \
@@ -649,5 +655,6 @@ async fn github_token(
         tenant: label.tenant.clone(),
         address: crate::error::origin(&url),
         reason: format!("GitHub Actions answered HTTP {status} and issued no OIDC token: {said}"),
+        status: Some(status),
     })
 }

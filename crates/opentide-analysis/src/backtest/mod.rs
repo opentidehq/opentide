@@ -241,6 +241,18 @@ mod tests {
     }
 
     #[test]
+    fn yaral_is_dispatched_to_its_file_for_a_source_filter() {
+        let rule = "rule r {\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n  condition:\n    $e\n}\n";
+        assert_eq!(
+            source_filter(LanguageId::Yaral, rule),
+            Some(SourceFilter::new(
+                ["metadata.event_type = \"USER_LOGIN\""],
+                "metadata.event_type = \"USER_LOGIN\""
+            ))
+        );
+    }
+
+    #[test]
     fn cql_is_dispatched_to_its_file() {
         assert_eq!(
             classify(LanguageId::Cql, "#repo=x a=1"),
