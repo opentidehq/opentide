@@ -372,8 +372,20 @@ class DefenderApi(unittest.TestCase):
             self.assertNotIn("opentide-new-1", tenant.state()["rules"])
 
 
-def bulk(test: unittest.TestCase, ws: Workspace, template: str, held, *, created: int = 60) -> None:
-    """60 clones of *template*: refused without ``--allow-bulk``, deployed with it, 10 pruned."""
+def bulk(
+    test: unittest.TestCase,
+    ws: Workspace,
+    template: str,
+    held,
+    *,
+    created: int = 60,
+    retires: bool = True,
+) -> None:
+    """60 clones of *template*: refused without ``--allow-bulk``, deployed with it, 10 pruned.
+
+    *retires* is False for a platform whose connector cannot retire a deleted rule (Carbon Black:
+    the prune skips the ten, and the tenant keeps them).
+    """
     for index in range(created):
         ws.write_rule(f"bulk-{index:03d}.yaml", clone_rule(template, index))
     ws.commit()
@@ -388,8 +400,13 @@ def bulk(test: unittest.TestCase, ws: Workspace, template: str, held, *, created
         ws.remove_rule(f"bulk-{index:03d}.yaml")
     ws.commit("remove ten")
     pruned = ws.prune()
-    test.assertEqual((pruned.code, pruned.summary("delete")), (0, 10), pruned)
-    test.assertEqual(held() - before, created - 10)
+    if retires:
+        test.assertEqual((pruned.code, pruned.summary("delete")), (0, 10), pruned)
+        test.assertEqual(held() - before, created - 10)
+    else:
+        test.assertEqual((pruned.code, pruned.summary("failed")), (0, 0), pruned)
+        test.assertEqual(pruned.doc["status"], "completed", pruned)
+        test.assertEqual(held() - before, created)
 
 
 @unittest.skipUnless(OPENTIDE_BIN, "set OPENTIDE_BIN to drive the real opentide")
@@ -639,7 +656,7 @@ class CarbonBlackCli(unittest.TestCase):
             StandIn("carbon_black", {**self.ENV, **LIFECYCLE}) as tenant,
             workspace("carbon_black_cloud", self.toml(tenant.url), self.ENV) as ws,
         ):
-            bulk(self, ws, template, lambda: len(tenant.state()["reports"]))
+            bulk(self, ws, template, lambda: len(tenant.state()["reports"]), retires=False)
 
 
 if __name__ == "__main__":
