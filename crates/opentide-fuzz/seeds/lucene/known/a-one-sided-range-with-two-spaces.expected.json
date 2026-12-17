@@ -1,0 +1,33 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "size:>  10",
+    "diagnostics": [
+      {
+        "code": "lucene_bare_term",
+        "severity": "hint",
+        "range": "0:8-0:10",
+        "message": "`10` has no field, so Elasticsearch searches it in every field; to search `size` for both, write `size:(> 10)`"
+      },
+      {
+        "code": "lucene_range_operator",
+        "severity": "warning",
+        "range": "0:5-0:6",
+        "message": "`size:>` needs its value without a space (`size:>10`); as written, Elasticsearch searches `size` for the text `>`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 property",
+      "0:4-0:5 operator",
+      "0:5-0:6 string",
+      "0:8-0:10 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
