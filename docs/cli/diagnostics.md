@@ -3415,8 +3415,8 @@ Severity: error. Reported by `opentide validate` (its `configuration` check), by
 - an unknown key, at the top level or in a `[[policy]]` table: the keys are `default`, `inflight_max_age` and `policy`, and `kind`, `platform`, `tenant`, `fields` and `direction`;
 - a `default` or `direction` that is not `report`, `tenant` or `repository`;
 - an `inflight_max_age` that is not a whole number of days, at least 1;
-- a `[[policy]]` table without `kind` or `direction`, or with a `kind` that is not an object kind (`rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`);
-- a `platform` that is not a platform identifier (lower case, as `--platform` takes it, a plugin platform included), or a Sysdig kind on a platform other than `sysdig`;
+- a `[[policy]]` table without `kind` or `direction`, or with a `kind` that is not an object kind (`rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`, `splunk_search_macro`);
+- a `platform` that is not a platform identifier (lower case, as `--platform` takes it, a plugin platform included), or a Sysdig kind on a platform other than `sysdig` (`splunk_search_macro` on one other than `splunk`);
 - an empty `platform`, `tenant` or `kind`, an empty `fields`, or a `fields` entry that is empty (it would cover every path) or is not a path pattern (`queries[].query`, `action.*`);
 - a kind that supports one direction given the other: `sysdig_policy_name` is `repository` only, since opentide never renames a policy;
 - two rules that overlap: the same kind and the same specificity (`fields`, then `tenant`, then `platform`, then `kind` alone), and each of `platform` and `tenant` unset in either rule or equal in both, and, for rules with `fields`, a pattern of one and a pattern of the other that both cover some path (`items[]` and `items[0]`, `a.*` and `a.b`, `queries` and `queries[0].query`). The direction would depend on the order of the file, so the file is refused before anything is compared.

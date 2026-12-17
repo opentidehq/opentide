@@ -49,6 +49,8 @@ pub enum New {
     Text(String),
     /// An array of strings.
     Texts(Vec<String>),
+    /// A boolean.
+    Bool(bool),
 }
 
 /// An edit: replace the value at `path`.
@@ -58,6 +60,32 @@ pub struct Op {
     pub path: Vec<Seg>,
     /// To what.
     pub value: New,
+    /// Whether the key is added to its table when the table does not set
+    /// it: a key whose absence means its default (a Splunk macro's
+    /// `description`). Without it a path that names nothing is an error.
+    pub add: bool,
+}
+
+impl Op {
+    /// Replaces the value at *path* with *value*; a key the file does not
+    /// set is an error.
+    pub fn set(path: Vec<Seg>, value: New) -> Self {
+        Self {
+            path,
+            value,
+            add: false,
+        }
+    }
+
+    /// Writes *value* at *path*, adding the key to its table when the
+    /// table does not set it.
+    pub fn set_or_add(path: Vec<Seg>, value: New) -> Self {
+        Self {
+            path,
+            value,
+            add: true,
+        }
+    }
 }
 
 /// Why an edit was not made.
@@ -111,6 +139,10 @@ pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
         .map_err(|error: toml_edit::TomlError| Error::Unreadable(error.message().to_owned()))?;
     for op in ops {
         let path = dotted(&op.path);
+        if op.add && locate(&mut document, &op.path).is_none() {
+            add(&mut document, &op.path, &op.value).ok_or_else(|| Error::NotFound(path.clone()))?;
+            continue;
+        }
         let value = locate(&mut document, &op.path).ok_or_else(|| Error::NotFound(path.clone()))?;
         match (&op.value, &*value) {
             (New::Text(text), Value::String(_)) => {
@@ -119,6 +151,11 @@ pub fn apply(source: &str, ops: &[Op]) -> Result<String, Error> {
             (New::Texts(texts), Value::Array(old)) => {
                 let new = strings_like(old, texts).ok_or(Error::Kind(path))?;
                 *value = Value::Array(new);
+            }
+            (New::Bool(flag), Value::Boolean(_)) => {
+                let mut new = Value::from(*flag);
+                *new.decor_mut() = value.decor().clone();
+                *value = new;
             }
             _ => return Err(Error::Kind(path)),
         }
@@ -140,15 +177,15 @@ fn verify(source: &str, after: &str, ops: &[Op]) -> Result<(), Error> {
     };
     let mut expected = read(source)?;
     for op in ops {
-        let new = match &op.value {
-            New::Text(text) => crate::Json::Str(text.clone()),
-            New::Texts(texts) => crate::Json::Array(
-                texts
-                    .iter()
-                    .map(|text| crate::Json::Str(text.clone()))
-                    .collect(),
-            ),
-        };
+        let new = json_of(&op.value);
+        if op.add
+            && let Some((Seg::Key(key), parent)) = op.path.split_last()
+            && let Some(crate::Json::Object(table)) = json_at(&mut expected, parent)
+            && !table.contains_key(key.as_str())
+        {
+            table.insert(key.clone(), new);
+            continue;
+        }
         let slot = json_at(&mut expected, &op.path).ok_or(Error::Changed)?;
         *slot = new;
     }
@@ -157,6 +194,53 @@ fn verify(source: &str, after: &str, ops: &[Op]) -> Result<(), Error> {
     } else {
         Err(Error::Changed)
     }
+}
+
+/// What an op's value reads back as.
+fn json_of(value: &New) -> crate::Json {
+    match value {
+        New::Text(text) => crate::Json::Str(text.clone()),
+        New::Texts(texts) => crate::Json::Array(
+            texts
+                .iter()
+                .map(|text| crate::Json::Str(text.clone()))
+                .collect(),
+        ),
+        New::Bool(flag) => crate::Json::Bool(*flag),
+    }
+}
+
+/// An op's value as a new TOML value, laid out as `toml_edit` writes one.
+fn value_of(value: &New) -> Value {
+    match value {
+        New::Text(text) => Value::from(text.as_str()),
+        New::Texts(texts) => Value::Array(texts.iter().map(String::as_str).collect()),
+        New::Bool(flag) => Value::from(*flag),
+    }
+}
+
+/// Adds the last key of *path*, which its table does not set, with *value*:
+/// at the end of the table. `None` when the path's parent is no table.
+fn add(document: &mut DocumentMut, path: &[Seg], value: &New) -> Option<()> {
+    let (Seg::Key(key), parent) = path.split_last()? else {
+        return None;
+    };
+    let mut at: Cursor<'_> = Cursor::Item(document.as_item_mut());
+    for seg in parent {
+        at = at.step(seg)?;
+    }
+    let new = value_of(value);
+    match at {
+        Cursor::Item(Item::Table(table)) | Cursor::Table(table) => {
+            table.insert(key, Item::Value(new));
+        }
+        Cursor::Item(Item::Value(Value::InlineTable(table)))
+        | Cursor::Value(Value::InlineTable(table)) => {
+            table.insert(key, new);
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 fn json_at<'a>(mut json: &'a mut crate::Json, path: &[Seg]) -> Option<&'a mut crate::Json> {
@@ -400,17 +484,14 @@ mod tests {
     use super::*;
 
     fn text(path: &[Seg], value: &str) -> Op {
-        Op {
-            path: path.to_vec(),
-            value: New::Text(value.to_owned()),
-        }
+        Op::set(path.to_vec(), New::Text(value.to_owned()))
     }
 
     fn texts(path: &[Seg], values: &[&str]) -> Op {
-        Op {
-            path: path.to_vec(),
-            value: New::Texts(values.iter().map(|text| (*text).to_owned()).collect()),
-        }
+        Op::set(
+            path.to_vec(),
+            New::Texts(values.iter().map(|text| (*text).to_owned()).collect()),
+        )
     }
 
     fn at(table: &str, index: usize, key: &str) -> Vec<Seg> {
@@ -785,6 +866,80 @@ mod tests {
             )
             .unwrap(),
             "items = ['a', \"a\"]\n"
+        );
+    }
+
+    #[test]
+    fn a_boolean_is_replaced_in_place_and_keeps_its_comment() {
+        let before = "[[macros]]\nname = \"m\"\niseval = false # why\n";
+        let op = Op::set(at("macros", 0, "iseval"), New::Bool(true));
+        assert_eq!(
+            apply(before, &[op]).unwrap(),
+            "[[macros]]\nname = \"m\"\niseval = true # why\n"
+        );
+        // A boolean does not replace a string, nor a string a boolean.
+        let op = Op::set(at("macros", 0, "name"), New::Bool(true));
+        assert!(matches!(apply(before, &[op]), Err(Error::Kind(_))));
+        assert!(matches!(
+            apply(before, &[text(&at("macros", 0, "iseval"), "x")]),
+            Err(Error::Kind(_))
+        ));
+    }
+
+    #[test]
+    fn a_key_the_table_does_not_set_is_added_only_when_the_op_says_so() {
+        let before = "[[macros]]\nname = \"m\"  # first\n\n[[macros]]\nname = \"n\"\n";
+        let added = |key: &str, value: New| Op::set_or_add(at("macros", 0, key), value);
+        assert_eq!(
+            apply(before, &[added("description", New::Text("d".into()))]).unwrap(),
+            "[[macros]]\nname = \"m\"  # first\ndescription = \"d\"\n\n[[macros]]\nname = \"n\"\n"
+        );
+        assert_eq!(
+            apply(
+                before,
+                &[
+                    added("args", New::Texts(vec!["a".into(), "b".into()])),
+                    added("iseval", New::Bool(true)),
+                ]
+            )
+            .unwrap(),
+            "[[macros]]\nname = \"m\"  # first\nargs = [\"a\", \"b\"]\niseval = true\n\n[[macros]]\nname = \"n\"\n"
+        );
+        // A key the table sets is replaced as by `set`.
+        assert_eq!(
+            apply(before, &[added("name", New::Text("o".into()))]).unwrap(),
+            "[[macros]]\nname = \"o\"  # first\n\n[[macros]]\nname = \"n\"\n"
+        );
+        // Without `add`, the absent key is an error.
+        let set = Op::set(at("macros", 0, "description"), New::Text("d".into()));
+        assert!(matches!(apply(before, &[set]), Err(Error::NotFound(_))));
+        // A parent that is not there, or is no table, is an error either way.
+        let nowhere = Op::set_or_add(at("macros", 5, "description"), New::Bool(true));
+        assert!(matches!(apply(before, &[nowhere]), Err(Error::NotFound(_))));
+        let under_value = Op::set_or_add(
+            vec![
+                Seg::key("macros"),
+                Seg::Index(0),
+                Seg::key("name"),
+                Seg::key("x"),
+            ],
+            New::Bool(true),
+        );
+        assert!(matches!(
+            apply(before, &[under_value]),
+            Err(Error::NotFound(_))
+        ));
+        // An inline table takes the key too.
+        assert_eq!(
+            apply(
+                "t = { a = 1 }\n",
+                &[Op::set_or_add(
+                    vec![Seg::key("t"), Seg::key("b")],
+                    New::Text("x".into())
+                )]
+            )
+            .unwrap(),
+            "t = { a = 1 , b = \"x\" }\n"
         );
     }
 }

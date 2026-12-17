@@ -33,6 +33,7 @@ use url::form_urlencoded::byte_serialize;
 /// The platform's identifier.
 pub const PLATFORM: &str = "splunk";
 
+pub mod kinds;
 pub mod macros;
 
 /// The management port when the tenant names none.
@@ -1976,6 +1977,10 @@ impl Platform for Splunk {
     }
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+
+    fn kind_auditor(&self) -> Option<&dyn crate::connector::KindAuditor> {
         Some(self)
     }
 

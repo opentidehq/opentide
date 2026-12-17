@@ -19,9 +19,11 @@ use opentide_compile::write_back::{
     self, ApplyError, GateOptions, Kind as WbKind, Outcome, State as WbState, Validated, Verdict,
     WriteBack,
 };
+use opentide_connectors::splunk::kinds as splunk_kinds;
+use opentide_connectors::splunk::macros::Identity;
 use opentide_connectors::sysdig::kinds as sysdig_kinds;
 
-use super::drift::{self, Finding};
+use super::drift::{self, Expected, Finding};
 use super::drift_fix::{
     Action, Args, COMMAND, Context, Direction, Fix, Policy, Resolved, WrittenFile,
     difference_direction,
@@ -30,10 +32,13 @@ use super::{Report, placement};
 use crate::json::Json;
 use crate::queries::EngineQueries;
 
-/// The Falco entries each deploy of a Sysdig rule (or its memberships) sends
-/// with it, by the finding's index: the entries the deploy's own plan sends
-/// (`deploy_definitions::entries_sent_with_rule`). `None` for a rule
-/// whose file does not read: every entry of the tenant is taken as sent.
+/// The objects each deploy of a rule sends with it, by the finding's index:
+/// the Falco entries of a Sysdig rule (or its memberships), by name, the
+/// entries the deploy's own plan sends
+/// (`deploy_definitions::entries_sent_with_rule`); the search macros of a
+/// Splunk rule, by [`macro_name`], those the deploy's own plan writes with it
+/// (`deploy_macros::macros_sent_with_rule`). `None` for a rule whose file
+/// does not read: every object of the tenant is taken as sent.
 #[derive(Default)]
 pub struct Sent(std::collections::BTreeMap<usize, Option<std::collections::BTreeSet<String>>>);
 
@@ -44,8 +49,16 @@ impl Sent {
     }
 }
 
-/// The entries each planned deploy of a Sysdig rule sends, asked of the
-/// deploy's own planning.
+/// The platform whose rules send search macros.
+const SPLUNK: &str = "splunk";
+
+/// A Splunk search macro as [`Sent`] names it: `<app>/<name>/<arity>`.
+fn macro_name(identity: &Identity) -> String {
+    format!("{}/{}/{}", identity.app, identity.name, identity.arity)
+}
+
+/// The objects each planned deploy of a Sysdig or Splunk rule sends, asked
+/// of the deploy's own planning.
 ///
 /// # Errors
 ///
@@ -63,8 +76,9 @@ pub fn sent_with(
         .map(|fix| fix.finding)
         .filter(|index| {
             let expected = &findings[*index].expected;
-            expected.platform == "sysdig"
-                && matches!(expected.kind, drift::RULE | sysdig_kinds::POLICY_MEMBERSHIP)
+            (expected.platform == "sysdig"
+                && matches!(expected.kind, drift::RULE | sysdig_kinds::POLICY_MEMBERSHIP))
+                || (expected.platform == SPLUNK && expected.kind == drift::RULE)
         })
         .collect();
     if wanted.is_empty() {
@@ -86,15 +100,24 @@ pub fn sent_with(
     .map_err(|error| Box::new(Report::error(COMMAND, error.to_string())))?;
     for index in wanted {
         let expected = &findings[index].expected;
-        sent.insert(
-            index,
+        let names = if expected.platform == SPLUNK {
+            super::deploy_macros::macros_sent_with_rule(
+                &ws,
+                &owned,
+                cx.env,
+                &expected.tenant,
+                &expected.uuid,
+            )
+            .map(|identities| identities.iter().map(macro_name).collect())
+        } else {
             super::deploy_definitions::entries_sent_with_rule(
                 &ws,
                 &owned,
                 &expected.tenant,
                 &expected.uuid,
-            ),
-        );
+            )
+        };
+        sent.insert(index, names);
     }
     Ok(sent)
 }
@@ -523,6 +546,55 @@ fn not_attempted(fix: &mut Fix, code: &str, reason: &str) {
     fix.reason = Some(reason.to_owned());
 }
 
+/// Why the deploy of the rule *expected* must not start because `--kind`
+/// left out of the comparison an object kind the deploy also writes: a
+/// Splunk rule's search macros, a Sysdig rule's policy memberships or its
+/// Falco entries. Refused, not guessed at.
+fn left_out(
+    expected: &Expected,
+    sends_any: bool,
+    compared: &dyn Fn(&str) -> bool,
+) -> Option<(&'static str, String)> {
+    // A Splunk rule's macros, with `--kind` leaving them out of the
+    // comparison: refused, not guessed at.
+    let splunk = expected.platform == SPLUNK;
+    if splunk && sends_any && !compared(splunk_kinds::SEARCH_MACRO) {
+        return Some((
+            "not_compared",
+            "the deploy would write the search macros the rule's query calls, which `--kind` \
+             left out of the comparison"
+                .to_owned(),
+        ));
+    }
+    // A Sysdig rule's memberships, with `--kind` leaving them out of the
+    // comparison: refused unless the rule joins no policy.
+    if !splunk
+        && expected
+            .policies
+            .as_ref()
+            .is_none_or(|policies| !policies.is_empty())
+        && !compared(sysdig_kinds::POLICY_MEMBERSHIP)
+    {
+        return Some((
+            "not_compared",
+            "the deploy would reconcile the rule's policy memberships, which `--kind` left out \
+             of the comparison"
+                .to_owned(),
+        ));
+    }
+    // Entries the file holds that the deploy sends, with `--kind` leaving
+    // Falco definitions out of the comparison: refused, not guessed at.
+    if !splunk && sends_any && !compared(sysdig_kinds::FALCO_DEFINITION) {
+        return Some((
+            "not_compared",
+            "the deploy would send the Falco entries the rule names, which `--kind` left out of \
+             the comparison"
+                .to_owned(),
+        ));
+    }
+    None
+}
+
 /// Why the deploy of `fixes[position]` must not start, if it must not: an
 /// object it sends besides its own is not settled.
 fn unsettled(
@@ -547,6 +619,13 @@ fn unsettled(
             return false;
         }
         match theirs.kind {
+            splunk_kinds::SEARCH_MACRO => names.as_ref().is_none_or(|names| {
+                theirs
+                    .key
+                    .as_ref()
+                    .and_then(splunk_kinds::identity_of)
+                    .is_some_and(|identity| names.contains(&macro_name(&identity)))
+            }),
             sysdig_kinds::FALCO_DEFINITION => names.as_ref().is_none_or(|names| {
                 theirs
                     .key
@@ -576,31 +655,9 @@ fn unsettled(
             _ => false,
         }
     };
-    // The rule's memberships, with `--kind` leaving them out of the
-    // comparison: refused unless the rule joins no policy.
-    if expected
-        .policies
-        .as_ref()
-        .is_none_or(|policies| !policies.is_empty())
-        && !compared(sysdig_kinds::POLICY_MEMBERSHIP)
-    {
-        return Some((
-            "not_compared",
-            "the deploy would reconcile the rule's policy memberships, which `--kind` left out \
-             of the comparison"
-                .to_owned(),
-        ));
-    }
-    // Entries the file holds that the deploy sends, with `--kind` leaving
-    // Falco definitions out of the comparison: refused, not guessed at.
     let sends_any = names.as_ref().is_none_or(|names| !names.is_empty());
-    if sends_any && !compared(sysdig_kinds::FALCO_DEFINITION) {
-        return Some((
-            "not_compared",
-            "the deploy would send the Falco entries the rule names, which `--kind` left out of \
-             the comparison"
-                .to_owned(),
-        ));
+    if let Some(refusal) = left_out(expected, sends_any, &compared) {
+        return Some(refusal);
     }
     for (index, other) in findings.iter().enumerate() {
         if std::ptr::eq(other, finding) || !is_sent(other) {
@@ -645,7 +702,6 @@ fn unsettled(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::drift::Expected;
 
     /// One finding of *kind* on *tenant* of *platform*, of the rule *uuid*.
     fn finding(
@@ -675,6 +731,9 @@ mod tests {
                     sysdig_kinds::POLICY_NAME => {
                         Some(Json::object([("policy_id", Json::str("7"))]))
                     }
+                    splunk_kinds::SEARCH_MACRO => Some(splunk_kinds::macro_key(&Identity::new(
+                        "search", "outer", 1,
+                    ))),
                     _ => None,
                 },
                 // A rule that joins no policy, unless a test says otherwise.
@@ -773,6 +832,136 @@ mod tests {
         // Without it, nothing is held back.
         let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
         run(&Args::default(), &findings, &mut fixes, &Sent::default());
+        assert_eq!(fixes[0].result, Resolved::Planned);
+    }
+
+    /// A Splunk rule that drifted on `prod`, and a search macro of that
+    /// tenant in *state*.
+    fn splunk_rule_and_macro(state: &'static str) -> Vec<Finding> {
+        vec![
+            finding(drift::RULE, "splunk", "prod", RULE_A, "drifted"),
+            finding(splunk_kinds::SEARCH_MACRO, "splunk", "prod", "", state),
+        ]
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one workspace, then each case of the refusal in turn"
+    )]
+    fn a_splunk_rule_deploy_waits_for_the_macros_its_own_plan_writes() {
+        let outer = macro_name(&Identity::new("search", "outer", 1));
+        assert_eq!(outer, "search/outer/1");
+        // The macro the rule calls is drifted and the run leaves it
+        // unresolved: the rule's deploy does not start.
+        for result in [
+            Resolved::NoDirection,
+            Resolved::Excluded,
+            Resolved::NotExpressible,
+        ] {
+            let findings = splunk_rule_and_macro("drifted");
+            let mut fixes = vec![
+                fix(0, Action::Deploy, Resolved::Planned),
+                fix(1, Action::Report, result),
+            ];
+            run(
+                &Args::default(),
+                &findings,
+                &mut fixes,
+                &sent(Some(&[&outer])),
+            );
+            assert_eq!(
+                results(&fixes)[0],
+                (Resolved::NotAttempted, Some("definition_unresolved")),
+                "{result:?}"
+            );
+            assert!(
+                fixes[0]
+                    .reason
+                    .as_deref()
+                    .unwrap()
+                    .contains("splunk_search_macro")
+            );
+        }
+        // Another macro (another app, name or arity) is not sent with it.
+        for other in ["search/outer/2", "soc/outer/1", "search/inner/1"] {
+            let findings = splunk_rule_and_macro("drifted");
+            let mut fixes = vec![
+                fix(0, Action::Deploy, Resolved::Planned),
+                fix(1, Action::Report, Resolved::NoDirection),
+            ];
+            run(
+                &Args::default(),
+                &findings,
+                &mut fixes,
+                &sent(Some(&[other])),
+            );
+            assert_eq!(fixes[0].result, Resolved::Planned, "{other}");
+        }
+        // Settled: in sync, deployed by this run, written back whole.
+        for (state, settled) in [
+            ("in_sync", None),
+            ("drifted", Some(fix(1, Action::Deploy, Resolved::Planned))),
+            (
+                "drifted",
+                Some(fix(1, Action::WriteBack, Resolved::Planned)),
+            ),
+        ] {
+            let findings = splunk_rule_and_macro(state);
+            let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+            fixes.extend(settled);
+            run(
+                &Args::default(),
+                &findings,
+                &mut fixes,
+                &sent(Some(&[&outer])),
+            );
+            assert_eq!(fixes[0].result, Resolved::Planned, "{state}");
+        }
+        // A macro that could not be compared is not guessed at.
+        let findings = splunk_rule_and_macro("unreadable");
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(
+            &Args::default(),
+            &findings,
+            &mut fixes,
+            &sent(Some(&[&outer])),
+        );
+        assert_eq!(
+            results(&fixes)[0],
+            (Resolved::NotAttempted, Some("not_compared"))
+        );
+        // A Splunk rule joins no Sysdig policy and sends no Falco entry:
+        // `--kind rule` leaves out only what it sends, its macros.
+        let findings = vec![finding(drift::RULE, "splunk", "prod", RULE_A, "drifted")];
+        let mut with_policies = findings.clone();
+        with_policies[0].expected.policies = None;
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(
+            &kinds(&["rule"]),
+            &with_policies,
+            &mut fixes,
+            &sent(Some(&[])),
+        );
+        assert_eq!(fixes[0].result, Resolved::Planned);
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(
+            &kinds(&["rule"]),
+            &findings,
+            &mut fixes,
+            &sent(Some(&[&outer])),
+        );
+        assert_eq!(
+            results(&fixes)[0],
+            (Resolved::NotAttempted, Some("not_compared"))
+        );
+        let mut fixes = vec![fix(0, Action::Deploy, Resolved::Planned)];
+        run(
+            &kinds(&["rule", "splunk_search_macro"]),
+            &findings,
+            &mut fixes,
+            &sent(Some(&[&outer])),
+        );
         assert_eq!(fixes[0].result, Resolved::Planned);
     }
 
