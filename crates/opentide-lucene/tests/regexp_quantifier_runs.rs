@@ -11,7 +11,7 @@ use opentide_lucene::regexp::{Stack, Verdict, check_counted};
 
 /// What the construction may spend on a run of quantifiers. The run's own
 /// length is parsed and collapsed in a loop, which spends nothing; the
-/// collapsed `@+` is a few units. The fault spent `WORK_BUDGET`, 8,000,000.
+/// collapsed `@+` is a few units. The fault spent `WORK_BUDGET`, then 8,000,000.
 const BOUND: u64 = 5_000;
 
 #[test]
