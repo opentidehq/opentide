@@ -76,7 +76,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ),
     (
         "join",
-        "Joins a list into one string: `join(\",\", proc.aname)`. Needs libsinsp 0.24.0 or later.",
+        "Joins a list into one string: `join(\",\", fd.types)`. Needs libsinsp 0.24.0 or later.",
     ),
     (
         "concat",
@@ -84,7 +84,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ),
     (
         "getopt",
-        "Parses command-line options: `getopt(proc.args, \"nt:\")[t]` is the value of `-t`. Needs libsinsp 0.25.0 or later.",
+        "Parses command-line options from a list of strings, as getopt(3) does: `getopt((proc.args[0], proc.args[1]), \"nt:\")[t]` is the value of `-t`. `proc.args` alone is one string, not a list. Needs libsinsp 0.25.0 or later.",
     ),
     (
         "oneof",
@@ -177,10 +177,15 @@ pub fn hover(text: &str, offset: usize, ctx: &Context) -> Option<String> {
                 .event(word)
                 .map(|kind| format!("**`{word}`** (Falco {kind} event)"))
         }
-        _ => KEYWORDS
-            .iter()
-            .find(|(k, _)| *k == word)
-            .map(|(k, d)| keyword_hover(k, d, text, offset, ctx)),
+        // A transformer's token holds its `(` (`tolower(`, libsinsp's
+        // lexer); its hover is the transformer's.
+        _ => {
+            let name = word.strip_suffix('(').unwrap_or(word);
+            KEYWORDS
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(k, d)| keyword_hover(k, d, text, offset, ctx))
+        }
     }
 }
 
