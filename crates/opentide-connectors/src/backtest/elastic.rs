@@ -97,8 +97,9 @@ use opentide_core::LanguageId;
 use serde_json::{Value, json};
 
 use super::{
-    AlertStore, Backtester, Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts,
-    NativeRequest, Rows, RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
+    AlertStore, Backtester, Bin, Bins, BinsRequest, CLOSING_SPAN, Closures, DayCount, Invocation,
+    Limits, NativeAlerts, NativeRequest, Rows, RowsRequest, SourceEvents, SourceOrigin,
+    SourceRequest, UnsupportedScope,
 };
 use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 
@@ -268,6 +269,29 @@ impl AlertStore for Elastic {
     ) -> BoxFuture<'a, Result<u64, ConnectorError>> {
         Box::pin(real_alerts(cx, rule_id, window))
     }
+
+    fn closures<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        rule_id: &'a str,
+        window: &'a TimeWindow,
+    ) -> BoxFuture<'a, Result<Option<Closures>, ConnectorError>> {
+        Box::pin(async move { real_closures(cx, rule_id, window).await.map(Some) })
+    }
+}
+
+/// The alerts of the rule `rule_id` over `window` that `real_alerts` counts and
+/// `real_closures` reads the closing of: the one query, so that both speak of
+/// the same alerts. The rule's `rule_id`, the window's half-open `@timestamp`,
+/// and no building-block alert (`alerts_search`'s `counted`).
+fn alerts_of(rule_id: &str, window: &TimeWindow) -> Value {
+    json!({"bool": {
+        "filter": [
+            {"term": {"kibana.alert.rule.rule_id": rule_id}},
+            span_filter(window),
+        ],
+        "must_not": [{"exists": {"field": "kibana.alert.building_block_type"}}],
+    }})
 }
 
 /// The alerts Kibana raised for the rule `rule_id` (the UUID a deploy gives it
@@ -293,13 +317,7 @@ async fn real_alerts(
     let url = client.es(&format!("/{}/_count", seg(&cx.tenant.label, &index)?));
     // The backtest counts no building-block alert (`alerts_search`'s `counted`):
     // the store does not either, so both sides measure the same thing.
-    let body = json(json!({"query": {"bool": {
-        "filter": [
-            {"term": {"kibana.alert.rule.rule_id": rule_id}},
-            span_filter(window),
-        ],
-        "must_not": [{"exists": {"field": "kibana.alert.building_block_type"}}],
-    }}}));
+    let body = json(json!({"query": alerts_of(rule_id, window)}));
     let answer = client
         .call_for(
             cx,
@@ -334,6 +352,97 @@ async fn real_alerts(
         .get("count")
         .and_then(Value::as_u64)
         .ok_or_else(|| unreadable(tenant, "alert count"))
+}
+
+/// How the alerts `real_alerts` counts were closed: their number, and the most
+/// of them that were closed within one [`CLOSING_SPAN`] (`Closures::bulk_closed`
+/// decides what is a bulk close). Read from `kibana.alert.workflow_status` and
+/// `kibana.alert.workflow_status_updated_at`, the time of the last change of
+/// status, so that of an alert that is `closed` it is the time it was closed.
+/// One `_search` with no hits, sent once, with the credential `real_alerts`
+/// uses; its failures are `real_alerts`'s.
+///
+/// The closing times are grouped in two histograms of [`CLOSING_SPAN`]-wide
+/// buckets, one aligned on the even half-spans and one shifted by half a span,
+/// so that closes are not split by a bucket's end (a run of closes lasting
+/// half a span or less lies in one bucket of one of them); the peak is
+/// the fullest bucket of either. An alert closed before Kibana 8.12 has no
+/// `workflow_status_updated_at` (the field was added to the alert document
+/// then), and is in no bucket: a rule closed in bulk on an older Kibana is
+/// counted, which the calibration says of a store that cannot show it.
+/// **Unverified against a live tenant**: the aggregation's answer shape is
+/// the documented one, but no cluster has run it here.
+async fn real_closures(
+    cx: TenantContext<'_>,
+    rule_id: &str,
+    window: &TimeWindow,
+) -> Result<Closures, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let client = client(cx)?;
+    let index = format!(".alerts-security.alerts-{}", client.space);
+    let peak_of = |offset: u64| {
+        json!({
+            "filter": {"term": {"kibana.alert.workflow_status": "closed"}},
+            "aggs": {
+                "when": {"date_histogram": {
+                    "field": "kibana.alert.workflow_status_updated_at",
+                    "fixed_interval": format!("{CLOSING_SPAN}s"),
+                    "offset": format!("{offset}s"),
+                    "min_doc_count": 1,
+                }},
+                "peak": {"max_bucket": {"buckets_path": "when>_count"}},
+            },
+        })
+    };
+    let body = json!({
+        "size": 0,
+        "track_total_hits": true,
+        "query": alerts_of(rule_id, window),
+        "aggs": {"even": peak_of(0), "shifted": peak_of(CLOSING_SPAN / 2)},
+    });
+    let answer = search(&client, cx, &index, "_search", body).await?;
+    if answer.status == 404 && is_missing_index(&answer) {
+        return Err(unsupported(
+            tenant,
+            "the tenant has no alerts index for the space, so no alert store to count in",
+        ));
+    }
+    let value = read(&answer, tenant, "alert closures")?;
+    if request_partial(&value) {
+        return Err(ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            answer.status,
+            format!(
+                "Elastic's read of the closed alerts on {tenant} lost a shard, so it is not known"
+            ),
+            None,
+        ));
+    }
+    let alerts = value
+        .pointer("/hits/total/value")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| unreadable(tenant, "alert closures"))?;
+    // A histogram with no bucket has no peak: `max_bucket`'s value is `null`.
+    let peak = |name: &str| -> Result<u64, ConnectorError> {
+        let found = value
+            .pointer(&format!("/aggregations/{name}/peak/value"))
+            .ok_or_else(|| unreadable(tenant, "alert closures"))?;
+        match found {
+            Value::Null => Ok(0),
+            // The value is a double holding a whole count.
+            // A whole number prints without a point, so a negative or a
+            // fractional value (or text) is not a count and does not parse.
+            other => other
+                .as_f64()
+                .and_then(|count| count.to_string().parse::<u64>().ok())
+                .ok_or_else(|| unreadable(tenant, "alert closures")),
+        }
+    };
+    Ok(Closures {
+        alerts,
+        peak: peak("even")?.max(peak("shifted")?),
+    })
 }
 
 /// The index patterns a replay reads for `scope`: the patterns the block names
