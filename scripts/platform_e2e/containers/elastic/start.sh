@@ -47,8 +47,8 @@ kb_url="http://127.0.0.1:$kb_port"
 
 es_ref="docker.elastic.co/elasticsearch/elasticsearch:$version"
 kb_ref="docker.elastic.co/kibana/kibana:$version"
-es_image="$(pull_image "$es_ref" "$(image_pin "$here/images.txt" "$es_ref")")"
-kb_image="$(pull_image "$kb_ref" "$(image_pin "$here/images.txt" "$kb_ref")")"
+es_image="$(pull_image "$(image_pin "$here/images.txt" "$es_ref")" "$es_ref")"
+kb_image="$(pull_image "$(image_pin "$here/images.txt" "$kb_ref")" "$kb_ref")"
 
 docker rm -f "$kb_name" "$es_name" >/dev/null 2>&1 || true
 docker network rm "$net" >/dev/null 2>&1 || true

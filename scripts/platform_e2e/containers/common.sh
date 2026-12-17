@@ -27,27 +27,43 @@ rand_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 # or nothing.
 image_pin() { awk -v ref="$2" '$1 == ref { print $2 }' "$1"; }
 
-# pull_image <ref> [digest]: pull with backoff (a registry answers a burst of
-# pulls with 429); with a digest the image pulled is <ref>@<digest>. Prints
-# the reference docker runs.
+# pull_image <digest-or-empty> <ref>...: pull the image, trying each reference
+# in turn (a registry answers a burst of pulls with 429, so the next one is a
+# detour rather than a failed job), each with backoff. With a digest the image
+# pulled is <ref>@<digest>, so every reference must serve that very manifest.
+# Prints the reference docker runs.
 pull_image() {
-  local ref="$1" digest="${2:-}" target attempts delay attempt
-  target="$ref"
-  [ -n "$digest" ] && target="$ref@$digest"
+  local digest="$1" ref target attempts delay attempt
+  shift
   attempts="${E2E_PULL_ATTEMPTS:-4}"
-  delay="${E2E_PULL_DELAY:-15}"
-  for attempt in $(seq 1 "$attempts"); do
-    if docker pull --quiet "$target" >&2; then
-      echo "$target"
-      return 0
-    fi
-    if [ "$attempt" -lt "$attempts" ]; then
-      log "pull $attempt of $target failed; retrying in ${delay}s"
-      sleep "$delay"
-      delay=$((delay * 2))
-    fi
+  # Already here (the digest names the content, whichever registry it came
+  # from): no pull, no rate limit.
+  if [ -n "$digest" ]; then
+    for ref in "$@"; do
+      if docker image inspect "$ref@$digest" >/dev/null 2>&1; then
+        echo "$ref@$digest"
+        return 0
+      fi
+    done
+  fi
+  for ref in "$@"; do
+    target="$ref"
+    [ -n "$digest" ] && target="$ref@$digest"
+    delay="${E2E_PULL_DELAY:-15}"
+    for attempt in $(seq 1 "$attempts"); do
+      if docker pull --quiet "$target" >&2; then
+        echo "$target"
+        return 0
+      fi
+      if [ "$attempt" -lt "$attempts" ]; then
+        log "pull $attempt of $target failed; retrying in ${delay}s"
+        sleep "$delay"
+        delay=$((delay * 2))
+      fi
+    done
+    log "giving up on $target"
   done
-  die "could not pull $target"
+  die "could not pull $*"
 }
 
 # wait_for <seconds> <description> <command...>: run the command every two
