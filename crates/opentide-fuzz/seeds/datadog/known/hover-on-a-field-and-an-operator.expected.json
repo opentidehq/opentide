@@ -1,0 +1,41 @@
+{
+  "at": [
+    1,
+    13
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "host:web-1 a OR b",
+    "diagnostics": [
+      {
+        "code": "datadog_mixed_boolean",
+        "severity": "warning",
+        "range": "0:0-0:17",
+        "message": "OR beside AND without parentheses: `host:web-1 a` is read as one AND group (AND, written or implied, binds tighter than OR); add parentheses to say which you mean"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 property",
+      "0:4-0:5 operator",
+      "0:5-0:10 string",
+      "0:11-0:12 string",
+      "0:13-0:15 keyword",
+      "0:16-0:17 string"
+    ],
+    "at": [
+      {
+        "offset": 1,
+        "hover": "**host** (string): Datadog reserved attribute. Set by Logs, APM."
+      },
+      {
+        "offset": 13,
+        "hover": "**OR**: Either side matches.\n\n[Search syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)"
+      }
+    ],
+    "complete": []
+  }
+}
