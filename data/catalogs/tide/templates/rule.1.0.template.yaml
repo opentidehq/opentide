@@ -452,7 +452,6 @@ configurations:
     #organizations:
       #- 
     #watchlist: 
-    #report: 
     #tags:
       #- 
   #elastic:

@@ -2458,6 +2458,23 @@ fn the_phase_with_the_highest_mean_gives_the_daily_counts_whatever_its_position(
 }
 
 #[test]
+fn a_busier_day_of_an_earlier_phase_is_kept_over_a_later_quieter_one() {
+    // Phase 0 and 2: busiest day 2; phase 1: 3, all on one day. The means are
+    // equal: phase 0 is the measurement, and the busiest day is phase 1's,
+    // not the last phase's.
+    let fake = fake_of(THREE_DAYS);
+    let mut plan = two_phases();
+    plan.phases.push(phase_of(daily_runs(14)));
+    let measured = run_all(&fake, &Rig::new("phases-busier"), &plan, None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 3);
+    assert_eq!(measured.daily_peak_of_this_anchor().unwrap().alerts, 2);
+    let peak = measured.phase_peak.unwrap();
+    assert_eq!(peak.alerts, 3);
+    assert_eq!(peak.date.to_string(), "2026-11-23");
+    assert_eq!(measured.peak().unwrap().alerts, 3);
+}
+
+#[test]
 fn one_phase_has_no_phase_peak() {
     let fake = fake_of(THREE_DAYS);
     let mut plan = folded_one(0);
@@ -4223,6 +4240,12 @@ fn a_block_scope_is_the_retention_source_and_the_tenants_default_is_not() {
     plan.queries
         .push(scoped(SourceOrigin::Scope, &[], nothing()));
     assert!(retention_sources(&plan).is_empty());
+    // A scope beside a query that names its own sources is not what it
+    // reads: no names, the whole tenant's.
+    let mut plan = folded_one(14);
+    plan.queries
+        .push(scoped(SourceOrigin::Query, &["web"], nothing()));
+    assert!(retention_sources(&plan).is_empty());
     // A query's own names beat the block's scope.
     let mut plan = folded_one(14);
     plan.queries.push(scoped(
@@ -4253,6 +4276,25 @@ fn a_query_with_no_retention_name_leaves_the_whole_tenants_retention() {
     plan.queries.push(by_sourcetype);
     // one query of two names no index: no index narrows the answer
     assert!(retention_sources(&plan).is_empty());
+}
+
+/// A correlation's sub-query that sends no source request reads something
+/// the retention names do not cover; one whose own source request names them
+/// is covered.
+#[test]
+fn a_sub_query_without_a_source_request_leaves_the_whole_tenants_retention() {
+    use opentide_connectors::backtest::exec::retention_sources;
+    let labelled = |mut query: PlannedQuery, label: &str| {
+        query.label = Some(label.to_owned());
+        query
+    };
+    let rows = || folded_one(14).queries.remove(0);
+    let mut plan = folded_one(14);
+    plan.queries = vec![labelled(source_over(&["main"]), "a"), labelled(rows(), "b")];
+    assert!(retention_sources(&plan).is_empty());
+    // The same sub-query with a source request of its own is covered.
+    plan.queries = vec![labelled(source_over(&["main"]), "a"), labelled(rows(), "a")];
+    assert_eq!(retention_sources(&plan), ["main"]);
 }
 
 /// The executor asks the tenant's retention for the sources of the plan, not

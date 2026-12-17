@@ -788,7 +788,8 @@ fn match_branch(p: &mut Parser<'_>) {
     let m = p.start();
     let guard = match_guard(p);
     let ends = |p: &Parser<'_>| p.at_eof() || NESTED_END.contains(p.current());
-    if !guard && kind(p, 0) != K::FAT_ARROW && ends(p) {
+    // Where the branch ends there is no `=>` (none is in `NESTED_END`).
+    if !guard && ends(p) {
         m.complete(p, K::MATCH_BRANCH.raw());
         return;
     }

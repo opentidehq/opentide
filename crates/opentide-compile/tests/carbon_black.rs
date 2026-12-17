@@ -88,28 +88,38 @@ fn body(text: &str) -> String {
 fn a_minimal_block_reports_to_the_tenants_watchlist() {
     assert_eq!(
         body(&rule("", QUERY)),
-        r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe","report":"CB","severity":3,"tags":["STAGING"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Tenant List"}"#
+        r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe","severity":3,"tags":["STAGING"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Tenant List"}"#
     );
 }
 
 #[test]
-fn the_blocks_watchlist_report_tags_and_lines_are_sent() {
+fn the_blocks_watchlist_tags_and_lines_are_sent() {
     let block = "    query: |\n      process_name:cmd.exe\n      AND process_cmdline:-enc\n    \
-                 watchlist: Own List\n    report: Own Report\n    tags:\n      - one\n      - two\n";
+                 watchlist: Own List\n    tags:\n      - one\n      - two\n";
     let text = rule("response:\n  alert_severity: High\n", block);
     assert_eq!(
         body(&text),
-        r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe AND process_cmdline:-enc ","report":"Own Report","severity":8,"tags":["STAGING","one","two"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Own List"}"#
+        r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe AND process_cmdline:-enc ","severity":8,"tags":["STAGING","one","two"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Own List"}"#
     );
 }
 
 #[test]
 fn empty_names_fall_back_to_the_rule_and_the_tenant() {
-    let block = format!("{QUERY}    watchlist: ''\n    report: ''\n    tags: []\n");
+    let block = format!("{QUERY}    watchlist: ''\n    tags: []\n");
     assert_eq!(
         body(&rule("", &block)),
-        r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe","report":"CB","severity":3,"tags":["STAGING"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Tenant List"}"#
+        r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe","severity":3,"tags":["STAGING"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Tenant List"}"#
     );
+}
+
+/// #3619: a block that still sets `report` is refused at the key, as
+/// `validate` refuses it: no deploy is compiled to a report the rule does not
+/// own.
+#[test]
+fn a_block_that_sets_report_is_refused() {
+    let block = format!("{QUERY}    report: Shared\n");
+    let error = report(&rule("", &block)).unwrap_err();
+    assert!(error.reason.contains("report"), "{}", error.reason);
 }
 
 #[test]

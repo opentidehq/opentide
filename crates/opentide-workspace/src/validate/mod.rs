@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
 //! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
@@ -124,6 +124,8 @@ impl Check {
                 "chaining_relation_unknown",
                 "external_id_in_rule",
                 "external_id_shape",
+                opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
+                opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
                 "exabeam_name_duplicate",
                 "google_secops_name_duplicate",
                 "deployment_state_uuid_mismatch",
@@ -166,6 +168,9 @@ impl Check {
                 "promotion_target_unknown",
                 "modifier_legacy_syntax",
                 "modifier_invalid",
+                // A `[[modifiers]]` entry of `platforms/carbon_black_cloud.toml`
+                // that writes the block's removed `report` (#3619).
+                opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 "config_parse",
                 "retired_configuration_file",
                 // The `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`,
@@ -191,6 +196,8 @@ impl Check {
 pub const VALIDATION_CODES: &[&str] = &[
     "api_key_literal",
     "asset_unknown",
+    "carbon_black_report_collision",
+    "carbon_black_report_removed",
     "chaining_relation_unknown",
     "compile_empty_block",
     "compile_failed",
@@ -956,6 +963,77 @@ fn title_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) ->
                 .at(["configurations".to_owned(), "graylog".to_owned()])
                 .suggest(Some(suggestion))
                 .with("value", title);
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            Some(diagnostic)
+        })
+        .collect()
+}
+
+/// The `[[modifiers]]` of `platforms/carbon_black_cloud.toml` that load
+/// (`platforms` the resolved configuration's table), for the tenants
+/// `tenants`: a modifier may set the block's `watchlist` per tenant.
+fn carbon_black_modifiers(
+    platforms: Option<opentide_schema::tree::Node<'_>>,
+    tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
+) -> Vec<opentide_schema::configuration::modifiers::Modifier> {
+    use opentide_schema::configuration::modifiers::{Scope, read};
+    let Some(listed) = platforms
+        .and_then(|platforms| platforms.get("carbon_black_cloud"))
+        .and_then(|platform| platform.get("modifiers"))
+    else {
+        return Vec::new();
+    };
+    let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
+    read(
+        &opentide_core::json::Json::from_node(listed),
+        Scope {
+            platform: Some(opentide_schema::platforms::PlatformId::CarbonBlackCloud),
+            statuses: None,
+            tenants: Some(&names),
+        },
+    )
+    .0
+}
+
+/// `carbon_black_report_collision`: each rule in `work` whose Carbon Black
+/// Cloud report another rule deploys onto too (the same title, the same
+/// watchlist on a tenant both reach, `tenants` the configured ones, after the
+/// platform's `modifiers`), on its
+/// block. Each rule is its own report, found by its title, so two such rules
+/// would overwrite each other (#3619).
+fn report_collisions(
+    index: &Index,
+    groups: &NameGroups,
+    work: &[Subject<'_>],
+    tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
+    modifiers: &[opentide_schema::configuration::modifiers::Modifier],
+) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::carbon_black::{collision_message, report_target};
+    let Some(rules) = index.objects.get("rule") else {
+        return Vec::new();
+    };
+    work.iter()
+        .filter(|subject| subject.family == "rule")
+        .filter_map(|subject| {
+            cross_rule_steps(1);
+            let target = report_target(rules.get(subject.uuid)?.root()?)?;
+            let collisions =
+                groups
+                    .carbon_black
+                    .collisions(subject.uuid, &target, tenants, modifiers);
+            if collisions.is_empty() {
+                return None;
+            }
+            let (message, suggestion) = collision_message(&target.title, &collisions);
+            let mut diagnostic = Diagnostic::error(
+                opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
+                message,
+            )
+            .object(subject.uuid, "rule")
+            .file(subject.path)
+            .at(["configurations".to_owned(), "carbon_black_cloud".to_owned()])
+            .suggest(Some(suggestion))
+            .with("value", target.title.as_str());
             diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
             Some(diagnostic)
         })
@@ -2439,6 +2517,11 @@ impl<'a> Run<'a> {
             warnings.extend(title_duplicates(index, groups, work));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
+            let platforms = self.ws.configuration().resolved.get("platforms");
+            let tenants =
+                opentide_schema::objects::platform::carbon_black::configured_tenants(platforms);
+            let modifiers = carbon_black_modifiers(platforms, &tenants);
+            issues.extend(report_collisions(index, groups, work, &tenants, &modifiers));
             issues.extend(datadog_rule_references(index, work));
         }
     }
@@ -3113,7 +3196,8 @@ mod tests {
                     format!(
                         "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8000-{i:012}\n  \
                          schema: rule::1.1\nconfigurations:\n  graylog:\n    enabled: true\n  \
-                         exabeam:\n    enabled: true\n  google_secops:\n    enabled: true\n"
+                         exabeam:\n    enabled: true\n  google_secops:\n    enabled: true\n  \
+                         carbon_black_cloud:\n    query: q\n"
                     ),
                 );
             }
@@ -3142,6 +3226,7 @@ mod tests {
             assert_eq!(found("graylog_title_duplicate"), n / 10 * 2);
             assert_eq!(found("exabeam_name_duplicate"), n / 10 * 2);
             assert_eq!(found("google_secops_name_duplicate"), n / 10 * 2);
+            assert_eq!(found("carbon_black_report_collision"), n / 10 * 2);
             CROSS_RULE_STEPS.get() - before
         };
         let (small, large) = (steps(100), steps(400));
@@ -3278,7 +3363,8 @@ mod tests {
         const KEY_RULES: usize = 40;
         const KEY_OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
         const KEY_BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
-                                  google_secops:\n    enabled: true\n";
+                                  google_secops:\n    enabled: true\n  carbon_black_cloud:\n    \
+                                  query: process_name:cmd.exe\n";
 
         type Found = (Vec<Diagnostic>, Vec<Diagnostic>);
 
@@ -3319,7 +3405,7 @@ mod tests {
                 .iter()
                 .chain(&found.1)
                 .map(|d| d.code.clone())
-                .filter(|code| code.contains("duplicate"))
+                .filter(|code| code.contains("duplicate") || code.contains("collision"))
                 .collect()
         }
 
@@ -3419,12 +3505,12 @@ mod tests {
             let (_, found, steps) = k.edit("a keystroke in the open rule", &writes, &changes);
             assert_eq!(
                 (steps, key_codes(&found)),
-                (3, key_set(&[])),
+                (4, key_set(&[])),
                 "a keystroke in the open rule"
             );
             let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
             let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
-            assert_eq!(steps, 3, "a keystroke in another rule");
+            assert_eq!(steps, 4, "a keystroke in another rule");
             assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
         }
 
@@ -3436,7 +3522,11 @@ mod tests {
             assert!(steps > 2 * KEY_RULES, "a rename groups the rules again");
             assert_eq!(
                 key_codes(&found),
-                key_set(&["exabeam_name_duplicate", "google_secops_name_duplicate"])
+                key_set(&[
+                    "carbon_black_report_collision",
+                    "exabeam_name_duplicate",
+                    "google_secops_name_duplicate"
+                ])
             );
             let (writes, changes) = key_write(1, key_rule(1));
             let (_, found, _) = k.edit("the rename undone", &writes, &changes);
@@ -3566,11 +3656,11 @@ mod tests {
                 )],
                 &[Change::changed(&objective)],
             );
-            assert_eq!(steps, 3, "an objective's edit groups no rule");
+            assert_eq!(steps, 4, "an objective's edit groups no rule");
             let held = k.ws.clone();
             let (writes, changes) = key_write(5, key_rule(5).replace("typed", "typed again"));
             let (_, _, steps) = k.edit("a keystroke while the index is held", &writes, &changes);
-            assert_eq!(steps, 3, "a keystroke while the index is held");
+            assert_eq!(steps, 4, "a keystroke while the index is held");
             drop(held);
         }
 
