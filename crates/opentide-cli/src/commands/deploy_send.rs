@@ -1708,6 +1708,7 @@ mod tests {
                 seconds: 1,
             },
             ConnectorError::Answer {
+                status: None,
                 platform: p.clone(),
                 tenant: t.clone(),
                 address: String::new(),
@@ -1729,8 +1730,9 @@ mod tests {
                 tenant: t.clone(),
                 message: String::new(),
             },
-            ConnectorError::refused(&p, &t, "no", None),
+            ConnectorError::refused(&p, &t, None, "no", None),
             ConnectorError::Authentication {
+                status: None,
                 platform: p.clone(),
                 tenant: t.clone(),
                 message: String::new(),
@@ -1834,6 +1836,7 @@ mod tests {
         assert_eq!(raised(&ConnectorError::Cancelled).describe(), "interrupted");
         // A refusal carries the tenant's own reason, not only the log line.
         let refused = ConnectorError::Refused {
+            status: None,
             platform: "crowdstrike".into(),
             tenant: "lab".into(),
             message: "CrowdStrike refused the rule".into(),
@@ -1845,6 +1848,7 @@ mod tests {
         );
         // A refused credential names the tenant.
         let denied = ConnectorError::Authentication {
+            status: None,
             platform: "sentinel".into(),
             tenant: "soc".into(),
             message: "Cannot authenticate with the tenant configuration".into(),
@@ -1856,6 +1860,7 @@ mod tests {
         );
         // A plugin's failure keeps the plugin API's documented type names.
         let refused = ConnectorError::Refused {
+            status: None,
             platform: "acme".into(),
             tenant: "lab".into(),
             message: "Acme answered 422".into(),

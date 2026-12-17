@@ -577,6 +577,7 @@ impl<'a> Client<'a> {
                         self.tenant()
                     ),
                     detail: None,
+                    status: Some(401),
                 },
             ));
         }
@@ -645,6 +646,7 @@ impl<'a> Client<'a> {
                         self.tenant()
                     ),
                     detail: None,
+                    status: Some(answer.status),
                 },
             )),
         }
@@ -1278,6 +1280,8 @@ pub fn resolve_streams(
                 cx.tenant.label.tenant
             ),
             detail: None,
+            // Found in the tenant's setup before any request.
+            status: None,
         });
     }
     Ok(names
@@ -1374,6 +1378,7 @@ fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
         tenant: tenant.to_owned(),
         message: format!("Graylog refused the query on {tenant}"),
         detail: Some(error.detail()),
+        status: Some(error.status),
     }
 }
 
@@ -1628,6 +1633,7 @@ impl DefinitionError {
         DeployError::from(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             self.to_string(),
             None,
         ))
@@ -1761,6 +1767,9 @@ impl LiveValidator for Graylog {
                     tenant: cx.tenant.label.tenant.clone(),
                     message: format!("Graylog refused the query on {}", cx.tenant.label.tenant),
                     detail: Some(errors.join("; ")),
+                    // The validation's answer was a success that lists the
+                    // query's errors: no error status.
+                    status: None,
                 });
             }
             Ok(LiveCheck {

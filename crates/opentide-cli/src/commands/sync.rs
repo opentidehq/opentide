@@ -690,6 +690,7 @@ mod tests {
     #[test]
     fn a_refusal_says_the_tenants_words_when_it_gave_some() {
         let refused = |detail: Option<&str>| ConnectorError::Refused {
+            status: Some(500),
             platform: "sysdig".into(),
             tenant: "eu3".into(),
             message: "GET /x: HTTP 500".into(),

@@ -285,6 +285,7 @@ impl Sentinel {
                         "reading the analytics rule: {}",
                         answer.not_json_page().unwrap_or_default()
                     ),
+                    status: Some(answer.status),
                 }),
             },
             Err(error) => Ok(Err(error)),
@@ -326,6 +327,7 @@ impl Sentinel {
                 .map(|url| crate::error::origin(&url))
                 .unwrap_or_default(),
             reason: format!("listing the analytics rules: {error}"),
+            status: None,
         };
         let mut links = crate::paging::NextLinks::new(&first).map_err(refused)?;
         let mut url = Some(first.clone());
@@ -346,6 +348,7 @@ impl Sentinel {
                                 "listing the analytics rules: {}",
                                 answer.not_json_page().unwrap_or_default()
                             ),
+                            status: Some(answer.status),
                         });
                     }
                 },
@@ -418,6 +421,7 @@ impl Sentinel {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                Some(answer.status),
                 format!("Log Analytics refused the query on {tenant}"),
                 answer.not_json_detail(),
             ));
@@ -823,6 +827,7 @@ fn query_failure(answer: &Answer, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Log Analytics refused the query with HTTP {status}{named} on {tenant}"),
             detail,
         )
@@ -1028,7 +1033,13 @@ impl Deployer for Sentinel {
     ) -> BoxFuture<'a, Result<DeployOutcome, crate::connector::DeployError>> {
         Box::pin(async move {
             let refused = |error: ArmError| {
-                ConnectorError::refused(PLATFORM, &cx.tenant.label.tenant, error.to_string(), None)
+                ConnectorError::refused(
+                    PLATFORM,
+                    &cx.tenant.label.tenant,
+                    Some(error.status),
+                    error.to_string(),
+                    None,
+                )
             };
             if request.operation == Operation::Delete {
                 // Read first, as a write does: ARM answers the `DELETE` of a

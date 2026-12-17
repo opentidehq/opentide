@@ -616,7 +616,7 @@ fn scripted(ws: &Path, outcomes: Vec<Result<LiveCheck, ConnectorError>>) -> Live
 }
 
 fn refused(message: &str, detail: Option<&str>) -> ConnectorError {
-    ConnectorError::refused("splunk", "lab", message, detail.map(str::to_owned))
+    ConnectorError::refused("splunk", "lab", None, message, detail.map(str::to_owned))
 }
 
 fn read_timeout() -> ConnectorError {
@@ -832,6 +832,7 @@ fn a_refused_tenant_keeps_the_unverified_checks_before_it() {
             Err(ConnectorError::authentication(
                 "splunk",
                 "lab",
+                None,
                 "Cannot authenticate with the tenant configuration",
             )),
         ],
@@ -902,6 +903,7 @@ fn a_refused_credential_or_an_unreachable_tenant_stops_the_check() {
         vec![Err(ConnectorError::authentication(
             "splunk",
             "lab",
+            None,
             "Cannot authenticate with the tenant configuration",
         ))],
     );
@@ -1090,6 +1092,7 @@ fn a_refused_tenant_does_not_drop_the_next_tenants_checks() {
             Err(ConnectorError::authentication(
                 "splunk",
                 "lab",
+                None,
                 "Splunk refused the credential (HTTP 401)",
             )),
             Ok(rejection),
@@ -1310,6 +1313,7 @@ fn a_refused_tenant_is_named_when_the_next_one_is_unreachable() {
             Err(ConnectorError::authentication(
                 "splunk",
                 "lab",
+                None,
                 "Splunk refused the credential (HTTP 401)",
             )),
             Err(ConnectorError::Unreachable {

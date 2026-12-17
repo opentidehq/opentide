@@ -998,6 +998,7 @@ mod tests {
         let cause = |detail: Option<&str>| {
             unreachable_cause(
                 &ExecError::Connector(opentide_connectors::ConnectorError::Authentication {
+                    status: None,
                     platform: "graylog".into(),
                     tenant: "lab".into(),
                     message: "vendor words".into(),
@@ -1020,6 +1021,7 @@ mod tests {
         assert_eq!(cause(None), "credentials");
         // The path of a refused search is `Failed::from`, which says the same.
         let refused = ExecError::Connector(opentide_connectors::ConnectorError::Authentication {
+            status: None,
             platform: "graylog".into(),
             tenant: "lab".into(),
             message: "vendor words".into(),
@@ -1038,6 +1040,7 @@ mod tests {
     fn an_execution_error_is_a_class_never_the_vendors_words() {
         assert_eq!(Failed::from(ExecError::Cancelled), Failed::Interrupted);
         let refused = opentide_connectors::ConnectorError::Refused {
+            status: None,
             platform: "sentinel".into(),
             tenant: "prod".into(),
             message: "no".into(),
@@ -1048,6 +1051,7 @@ mod tests {
             Failed::Unreachable("query_rejected".into())
         );
         let refused = opentide_connectors::ConnectorError::Refused {
+            status: None,
             platform: "datadog".into(),
             tenant: "prod".into(),
             message: "no".into(),
@@ -1083,6 +1087,7 @@ mod tests {
     #[test]
     fn an_elastic_refusal_names_the_refused_call_and_no_other_platform_says_a_word() {
         let elastic = opentide_connectors::ConnectorError::Refused {
+            status: None,
             platform: "elastic".into(),
             tenant: "siem".into(),
             message:
@@ -1098,6 +1103,7 @@ mod tests {
         );
         // An Elastic refusal with no excerpt is the message alone.
         let bare = opentide_connectors::ConnectorError::Refused {
+            status: None,
             platform: "elastic".into(),
             tenant: "siem".into(),
             message: "m".into(),
@@ -1109,6 +1115,7 @@ mod tests {
         );
         // Another error of Elastic's is its class.
         let down = opentide_connectors::ConnectorError::Refused {
+            status: None,
             platform: "elastic".into(),
             tenant: "siem".into(),
             message: "m".into(),

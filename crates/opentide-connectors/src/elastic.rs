@@ -1072,6 +1072,7 @@ where
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Elastic answered {what} on {tenant} with a body that is not JSON"),
             answer.not_json_detail(),
         )
@@ -1593,6 +1594,7 @@ impl Elastic {
                 tenant: tenant.clone(),
                 address: client.kibana_base.clone(),
                 reason: "Kibana answered the rule lookup with a body that is not JSON".into(),
+                status: Some(get.status),
             })
         })?;
         if is_prebuilt_rule(&remote) {
@@ -1648,6 +1650,7 @@ impl Elastic {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     tenant,
+                    Some(answer.status),
                     format!("Rule schema error on preview: {}", answer.text()),
                     None,
                 ));
@@ -1656,6 +1659,7 @@ impl Elastic {
                 return Err(ConnectorError::authentication(
                     PLATFORM,
                     tenant,
+                    Some(answer.status),
                     format!(
                         "Tenant authentication/authorization failed: HTTP {}",
                         answer.status
@@ -1668,6 +1672,7 @@ impl Elastic {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     tenant,
+                    Some(answer.status),
                     format!("Preview failed (HTTP {status}): {detail}"),
                     None,
                 ));
@@ -1677,6 +1682,7 @@ impl Elastic {
             ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("Kibana answered the preview on {tenant} with a body that is not JSON"),
                 answer.not_json_detail(),
             )
@@ -1893,6 +1899,7 @@ impl BodyError {
         DeployError::from(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             self.to_string(),
             None,
         ))
@@ -2588,6 +2595,7 @@ where
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Elastic did not answer the {what} query on {tenant} with JSON"),
             answer.not_json_detail(),
         ));
@@ -2600,6 +2608,7 @@ where
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!(
                 "Elastic refused the {what} query on {tenant} (HTTP {})",
                 answer.status
@@ -3094,6 +3103,7 @@ async fn kuery_preview(
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Kibana refused the KQL query on {tenant}"),
             Some(errors.join("; ")),
         ));
@@ -3102,6 +3112,7 @@ async fn kuery_preview(
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Kibana returned no preview id on {tenant}"),
             None,
         ));
@@ -3189,6 +3200,7 @@ async fn indices(
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!(
                     "cannot read data view {view:?} on {tenant} (HTTP {})",
                     answer.status
@@ -3200,6 +3212,7 @@ async fn indices(
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("cannot read data view {view:?} on {tenant}"),
                 answer.not_json_detail(),
             ));
@@ -3214,6 +3227,7 @@ async fn indices(
     Err(ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("no index to search on {tenant}"),
         Some("pass --index, or set index in the tenant's [tenants.setup]".into()),
     ))

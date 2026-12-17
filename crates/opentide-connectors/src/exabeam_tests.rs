@@ -350,6 +350,7 @@ fn errors_display_with_their_code_first() {
     let tenant = TenantError {
         code: UNAUTHORIZED,
         message: "tenant t refused the API key: HTTP 401".to_owned(),
+        status: Some(401),
     };
     assert_eq!(
         tenant.to_string(),

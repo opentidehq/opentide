@@ -651,6 +651,7 @@ impl<'a> Client<'a> {
                     api_error(&answer)
                 ),
                 detail: None,
+                status: Some(answer.status),
             });
         }
         Ok(answer)

@@ -237,6 +237,7 @@ impl SentinelOneBacktest {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("SentinelOne is read on the event's own time only, on {tenant}"),
                 None,
             ));
@@ -246,6 +247,7 @@ impl SentinelOneBacktest {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("the backtest has no PowerQuery to send on {tenant}"),
                 None,
             ));
@@ -331,6 +333,7 @@ impl SentinelOneBacktest {
                     return Err(ConnectorError::refused(
                         PLATFORM,
                         &tenant,
+                        None,
                         format!("SentinelOne could not run the backtest's PowerQuery on {tenant}"),
                         None,
                     ));
@@ -347,6 +350,7 @@ impl SentinelOneBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    None,
                     format!("SentinelOne returned no query id for the backtest on {tenant}"),
                     None,
                 ));
@@ -416,6 +420,7 @@ impl SentinelOneBacktest {
                 ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    Some(answer.status),
                     format!(
                         "SentinelOne answered the backtest's PowerQuery on {tenant} with no result"
                     ),
@@ -494,6 +499,7 @@ impl SentinelOneBacktest {
             401 | 403 => Err(ConnectorError::authentication(
                 PLATFORM,
                 &tenant,
+                Some(status),
                 format!("SentinelOne refused the API token on {tenant} (HTTP {status})"),
             )),
             // The server's own limit: nothing more will come.
@@ -728,6 +734,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("SentinelOne refused the backtest's PowerQuery with HTTP {status} on {tenant}"),
             None,
         )
@@ -740,6 +747,7 @@ fn unreadable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "SentinelOne answered the backtest's PowerQuery on {tenant} with a row that cannot be read"
         ),
@@ -785,6 +793,7 @@ impl Backtester for SentinelOneBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("SentinelOne is estimated from rows, never counted in bins, on {tenant}"),
                 None,
             ))
@@ -804,6 +813,7 @@ impl Backtester for SentinelOneBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    None,
                     format!("the backtest has no count of the rule's sources to send on {tenant}"),
                     None,
                 ));
@@ -843,6 +853,7 @@ impl Backtester for SentinelOneBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("SentinelOne has no native backtest to run on {tenant}"),
                 None,
             ))

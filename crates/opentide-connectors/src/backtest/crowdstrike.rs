@@ -326,14 +326,16 @@ impl CrowdstrikeBacktest {
             })
             .await
             .map_err(|error| match error {
-                ConnectorError::Authentication { .. } => ConnectorError::authentication(
+                ConnectorError::Authentication { status, .. } => ConnectorError::authentication(
                     PLATFORM,
                     &tenant,
+                    status,
                     format!("CrowdStrike refused the backtest's credentials for {tenant}"),
                 ),
-                ConnectorError::Refused { .. } => ConnectorError::refused(
+                ConnectorError::Refused { status, .. } => ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    status,
                     format!("CrowdStrike issued the backtest no token for {tenant}"),
                     None,
                 ),
@@ -444,6 +446,7 @@ impl CrowdstrikeBacktest {
                             return Err(ConnectorError::authentication(
                                 PLATFORM,
                                 &tenant,
+                                Some(401),
                                 format!("CrowdStrike refused the token for {tenant} with HTTP 401"),
                             ));
                         }
@@ -512,6 +515,7 @@ impl CrowdstrikeBacktest {
                 ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    Some(answer.status),
                     format!("Next-Gen SIEM answered the backtest's search on {tenant} with no job"),
                     None,
                 )
@@ -570,6 +574,7 @@ impl CrowdstrikeBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    Some(answer.status),
                     format!(
                         "Next-Gen SIEM answered the backtest's search on {tenant} with no result"
                     ),
@@ -838,6 +843,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!("CrowdStrike refused the backtest's credentials for {tenant} with HTTP 403"),
         )
     } else if crate::error::is_inconclusive(status) {
@@ -852,6 +858,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Next-Gen SIEM refused the backtest's search with HTTP {status} on {tenant}"),
             None,
         )
@@ -864,6 +871,7 @@ fn unplaceable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "the backtest cannot read the rule's query on {tenant}: it does not parse or holds no query"
         ),
@@ -880,6 +888,7 @@ fn event_clock(language: LanguageId, clock: Clock, tenant: &str) -> Result<(), C
     Err(ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("the backtest of {tenant} reads CQL on the event clock only"),
         None,
     ))
@@ -1005,6 +1014,7 @@ fn unreadable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "Next-Gen SIEM answered the backtest's search on {tenant} with a result that has no readable time or count"
         ),
@@ -1093,6 +1103,7 @@ impl Backtester for CrowdstrikeBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    None,
                     format!("the backtest has no CQL count query for the sources on {tenant}"),
                     None,
                 ));
@@ -1127,6 +1138,7 @@ impl Backtester for CrowdstrikeBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("CrowdStrike has no native backtest to run on {tenant}"),
                 None,
             ))

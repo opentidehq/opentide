@@ -493,6 +493,7 @@ impl SentinelOne {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    Some(answer.status),
                     format!("SentinelOne returned no query id on {tenant}"),
                     None,
                 ));
@@ -807,6 +808,7 @@ fn finished(data: &Data, tenant: &str) -> Result<bool, ConnectorError> {
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             format!("the PowerQuery ended {}", status.to_lowercase()),
             detail,
         ));
@@ -820,6 +822,7 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("SentinelOne did not answer the PowerQuery on {tenant} with JSON"),
             answer.not_json_detail(),
         ));
@@ -847,12 +850,14 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
             return Err(ConnectorError::authentication(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("SentinelOne refused the API token on {tenant} (HTTP 401){reason}"),
             ));
         }
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!(
                 "SentinelOne refused the PowerQuery on {tenant} (HTTP {})",
                 answer.status

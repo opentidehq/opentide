@@ -638,7 +638,9 @@ to the platform's, `Measurement.phase_peak` to the result's, and `compile::backt
 - **Failure classes.** `Refused` on a main query is `ExecError::Rejected`; every `ExecError` is reported `unreachable` (level
   `unmeasured`) with `reason()` as its reason, `Rejected` included, never `unsupported`, which would pass at `info`; a
   credential the tenant does not accept must be `ConnectorError::Authentication` (`unreachable`, `credentials`),
-  because `Refused` cannot say which. A refused source count or self-check run is dropped, not fatal. `Timeout`,
+  because `Refused` cannot say which. Both carry the HTTP `status` the tenant answered (`None` where no answer came: a
+  refusal found before any request), set where the answer becomes the error, so a drift read-back prints it
+  (`credentials refused (HTTP 403)`) with no help from the client. A refused source count or self-check run is dropped, not fatal. `Timeout`,
   `QueryTimedOut`, `Gateway` and `Inconclusive` 408, 502, 503 and 504 are `timed_out` (one query's, the others
   go on); an unreadable answer, another `Inconclusive` 5xx, or an `Inconclusive` 200 (Elastic's preview with
   warnings) is `partial`; a 429 is the quota; every other failure of the tenant is `ExecError::Connector` (`unreachable`) and nothing is

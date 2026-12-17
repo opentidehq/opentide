@@ -346,6 +346,7 @@ impl SentinelBacktest {
                                     "Log Analytics refused the token for {tenant} with HTTP 401"
                                 ),
                                 detail: None,
+                                status: Some(401),
                             });
                         }
                     }
@@ -364,6 +365,7 @@ impl SentinelBacktest {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                Some(answer.status),
                 format!("Log Analytics answered the backtest's query on {tenant} with no result"),
                 None,
             ));
@@ -395,9 +397,10 @@ impl SentinelBacktest {
             // Entra's own words (its error and description) never reach a
             // result: the class, with fixed text.
             .map_err(|error| match error {
-                ConnectorError::Authentication { .. } => ConnectorError::authentication(
+                ConnectorError::Authentication { status, .. } => ConnectorError::authentication(
                     PLATFORM,
                     &tenant,
+                    status,
                     format!("Entra ID refused the backtest's credentials for {tenant}"),
                 ),
                 other => other,
@@ -519,6 +522,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Log Analytics refused the credentials for {tenant} with HTTP {status}"),
         )
     } else if crate::error::is_inconclusive(status) {
@@ -533,6 +537,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Log Analytics refused the backtest's query with HTTP {status} on {tenant}"),
             None,
         )
@@ -545,6 +550,7 @@ fn unplaceable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "the backtest cannot place the ingestion-time filter in the rule's query on {tenant}: it does not parse or holds no query"
         ),
@@ -672,6 +678,7 @@ fn unreadable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "Log Analytics answered the backtest's query on {tenant} with a row that has no readable time"
         ),
@@ -770,6 +777,7 @@ impl Backtester for SentinelBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    None,
                     format!("the backtest has no KQL count query for the sources on {tenant}"),
                     None,
                 ));
@@ -799,6 +807,7 @@ impl Backtester for SentinelBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("Sentinel has no native backtest to run on {tenant}"),
                 None,
             ))

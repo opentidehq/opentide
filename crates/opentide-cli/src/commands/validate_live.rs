@@ -3246,7 +3246,7 @@ mod tests {
             "splunk",
             "lab",
             "host",
-            &ConnectorError::authentication("splunk", "lab", "401"),
+            &ConnectorError::authentication("splunk", "lab", None, "401"),
         );
         let runs = Vec::new();
         let reach = Reach {

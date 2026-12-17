@@ -54,15 +54,25 @@ pub fn http_settings(timeout: Duration) -> HttpSettings {
 pub enum SdkError {
     /// HTTP 401: the API key was refused.
     Unauthorized(String),
-    /// Any other error status.
-    Api(String),
+    /// Any other error status, or an answer that cannot be read: the HTTP
+    /// status Carbon Black answered (`None` for a refusal the client finds
+    /// before any request), and what happened.
+    Api(Option<u16>, String),
 }
 
 impl SdkError {
     /// What happened.
     pub fn text(&self) -> &str {
         match self {
-            Self::Unauthorized(text) | Self::Api(text) => text,
+            Self::Unauthorized(text) | Self::Api(_, text) => text,
+        }
+    }
+
+    /// The HTTP status Carbon Black answered: `401` for a refused key.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Unauthorized(_) => Some(401),
+            Self::Api(status, _) => *status,
         }
     }
 }
@@ -94,7 +104,7 @@ fn sdk_error(method: &str, uri: &str, answer: &Answer) -> Option<SdkError> {
     Some(if status == 401 {
         SdkError::Unauthorized(message)
     } else {
-        SdkError::Api(message)
+        SdkError::Api(Some(status), message)
     })
 }
 
@@ -322,11 +332,15 @@ impl CarbonBlack {
         }
         match serde_json::from_slice::<Value>(&answer.body) {
             Ok(value) => Ok(Ok(Some(value))),
-            Err(error) => Ok(Err(SdkError::Api(format!(
-                "Carbon Black Cloud answered HTTP {} with a body that is not JSON ({error}): {}",
-                answer.status,
-                answer.text().trim()
-            )))),
+            Err(error) => Ok(Err(SdkError::Api(
+                Some(answer.status),
+                format!(
+                    "Carbon Black Cloud answered HTTP {} with a body that is not JSON ({error}): \
+                     {}",
+                    answer.status,
+                    answer.text().trim()
+                ),
+            ))),
         }
     }
 
@@ -356,11 +370,15 @@ impl CarbonBlack {
                 .err()
                 .map(|error| error.to_string())
                 .unwrap_or_default();
-            SdkError::Api(format!(
-                "Carbon Black Cloud answered HTTP {} with a body that is not JSON ({error}): {}",
-                answer.status,
-                answer.text().trim()
-            ))
+            SdkError::Api(
+                Some(answer.status),
+                format!(
+                    "Carbon Black Cloud answered HTTP {} with a body that is not JSON ({error}): \
+                     {}",
+                    answer.status,
+                    answer.text().trim()
+                ),
+            )
         }))
     }
 
@@ -376,12 +394,19 @@ impl CarbonBlack {
     /// deployer.
     fn refused(cx: TenantContext<'_>, error: &SdkError) -> ConnectorError {
         match error {
-            SdkError::Unauthorized(text) => {
-                ConnectorError::authentication(PLATFORM, &cx.tenant.label.tenant, text.clone())
-            }
-            SdkError::Api(text) => {
-                ConnectorError::refused(PLATFORM, &cx.tenant.label.tenant, text.clone(), None)
-            }
+            SdkError::Unauthorized(text) => ConnectorError::authentication(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                error.status(),
+                text.clone(),
+            ),
+            SdkError::Api(status, text) => ConnectorError::refused(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                *status,
+                text.clone(),
+                None,
+            ),
         }
     }
 
@@ -493,9 +518,14 @@ impl CarbonBlack {
         let validated = match answer {
             Ok(validated) => validated,
             Err(SdkError::Unauthorized(text)) => {
-                return Err(ConnectorError::authentication(PLATFORM, &tenant, text));
+                return Err(ConnectorError::authentication(
+                    PLATFORM,
+                    &tenant,
+                    Some(401),
+                    text,
+                ));
             }
-            Err(SdkError::Api(text)) => {
+            Err(SdkError::Api(status, text)) => {
                 return Err(ConnectorError::Answer {
                     platform: PLATFORM.into(),
                     tenant,
@@ -507,6 +537,7 @@ impl CarbonBlack {
                         }
                     })?),
                     reason: text,
+                    status,
                 });
             }
         };
@@ -514,6 +545,7 @@ impl CarbonBlack {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("Carbon Black Cloud refused the query on {tenant}"),
                 Some("ensure each term has a value, and escape slashes, colons and spaces".into()),
             ));
@@ -540,10 +572,12 @@ impl Search<'_> {
                 tenant: tenant.clone(),
                 message: text,
                 detail: None,
+                status: Some(401),
             },
-            SdkError::Api(text) => ConnectorError::refused(
+            SdkError::Api(status, text) => ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                status,
                 format!("Carbon Black Cloud refused the query on {tenant}"),
                 Some(text),
             ),
@@ -576,7 +610,10 @@ impl Search<'_> {
                 "query": request.text,
                 "sort": null,
             });
-            return Err(self.refused(SdkError::Api(format!("Invalid query: {sent}: {message}"))));
+            return Err(self.refused(SdkError::Api(
+                None,
+                format!("Invalid query: {sent}: {message}"),
+            )));
         }
         let job = SearchJob {
             query: &request.text,
@@ -671,6 +708,7 @@ impl Search<'_> {
                         "reading the search's results: {}",
                         page.not_json_page().unwrap_or_default()
                     ),
+                    status: Some(page.status),
                 });
             };
             Ok(page_of(&body))
@@ -926,6 +964,7 @@ impl ReportRun<'_> {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &cx.tenant.label.tenant,
+                None,
                 format!(
                     "The CBC Deployer cannot create a detection in a nonexistent Watchlist: {}. \
                      Create it on the console before retriggering deployment.",
@@ -1106,6 +1145,7 @@ impl ReportRun<'_> {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &cx.tenant.label.tenant,
+                None,
                 format!(
                     "Carbon Black created the report {:?} but its answer carries no id, so \
                      it was not added to the watchlist {}: delete the report in the console \
@@ -1220,13 +1260,17 @@ fn unwatched_error(tenant: &str, error: ConnectorError, note: String) -> Connect
             tenant,
             message,
             detail,
+            status,
         } => ConnectorError::Authentication {
             platform,
             tenant,
             message: format!("{note}: {message}"),
             detail,
+            status,
         },
-        other => ConnectorError::refused(PLATFORM, tenant, note, Some(other.text())),
+        other => {
+            ConnectorError::refused(PLATFORM, tenant, other.status(), note, Some(other.text()))
+        }
     }
 }
 
@@ -1515,6 +1559,7 @@ impl Deployer for CarbonBlack {
             let error = ConnectorError::refused(
                 PLATFORM,
                 &cx.tenant.label.tenant,
+                None,
                 left_message(&plan.name, change, &left),
                 None,
             );
@@ -2340,6 +2385,7 @@ mod tests {
                 tenant: "t".into(),
                 message: "401".into(),
                 detail: Some("logged".into()),
+                status: Some(401),
             },
             note(),
         ) {
@@ -2348,19 +2394,22 @@ mod tests {
                 tenant,
                 message,
                 detail,
+                status,
             } => {
                 assert_eq!((platform.as_str(), tenant.as_str()), (PLATFORM, "t"));
                 assert_eq!(message, "the note: 401");
                 assert_eq!(detail.as_deref(), Some("logged"));
+                assert_eq!(status, Some(401));
             }
             other => panic!("{other:?}"),
         }
-        for (error, said) in [
+        for (error, said, wanted) in [
             (
-                ConnectorError::refused(PLATFORM, "t", "400", Some("why".into())),
+                ConnectorError::refused(PLATFORM, "t", Some(400), "400", Some("why".into())),
                 "400: why",
+                Some(400),
             ),
-            (ConnectorError::Cancelled, "interrupted"),
+            (ConnectorError::Cancelled, "interrupted", None),
             (
                 ConnectorError::Timeout {
                     platform: PLATFORM.into(),
@@ -2370,6 +2419,7 @@ mod tests {
                 },
                 "carbon_black_cloud tenant 't' at https://cbc.invalid sent no complete answer \
                  within 7s",
+                None,
             ),
         ] {
             match unwatched_error("other", error, note()) {
@@ -2378,10 +2428,14 @@ mod tests {
                     tenant,
                     message,
                     detail,
+                    status,
                 } => {
                     assert_eq!((platform.as_str(), tenant.as_str()), (PLATFORM, "other"));
                     assert_eq!(message, "the note");
                     assert_eq!(detail.as_deref(), Some(said));
+                    // The answer's status carries over from the failure it
+                    // was raised for.
+                    assert_eq!(status, wanted);
                 }
                 other => panic!("{other:?}"),
             }
@@ -2712,6 +2766,7 @@ mod tests {
         assert_eq!(
             sdk_error("PUT", uri, &answer(307, b"")),
             Some(SdkError::Api(
+                Some(307),
                 "Carbon Black Cloud answered HTTP 307 Temporary Redirect to PUT \
                  https://cbc.invalid/x?y=1"
                     .into()
@@ -2720,6 +2775,7 @@ mod tests {
         assert_eq!(
             sdk_error("GET", uri, &answer(502, b"")),
             Some(SdkError::Api(
+                Some(502),
                 "Carbon Black Cloud answered HTTP 502 Bad Gateway to GET https://cbc.invalid/x?y=1"
                     .into()
             ))
@@ -2727,6 +2783,7 @@ mod tests {
         assert_eq!(
             sdk_error("GET", uri, &answer(404, b"gone\n")),
             Some(SdkError::Api(
+                Some(404),
                 "Carbon Black Cloud answered HTTP 404 Not Found to GET https://cbc.invalid/x?y=1: \
                  gone"
                     .into()
@@ -2747,6 +2804,7 @@ mod tests {
                 &answer(400, br#"{"reason": "query_malformed_syntax"}"#)
             ),
             Some(SdkError::Api(
+                Some(400),
                 "Carbon Black Cloud answered HTTP 400 Bad Request to POST \
                  https://cbc.invalid/x?y=1: {\"reason\": \"query_malformed_syntax\"}"
                     .into()

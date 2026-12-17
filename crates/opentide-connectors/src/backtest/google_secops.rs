@@ -334,6 +334,7 @@ fn unsupported(tenant: &str, what: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("{what} is not a Google SecOps backtest (google_secops '{tenant}'): it is native"),
         None,
     )
@@ -344,6 +345,7 @@ fn unreadable(tenant: &str, what: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Google SecOps answered the {what} on {tenant} with a body that cannot be read"),
         None,
     )
@@ -364,10 +366,11 @@ fn inconclusive(tenant: &str, status: u16, why: &str) -> ConnectorError {
 /// The credential was refused or is not usable: the executor ends the tenant
 /// `unreachable`. Fixed words: the vendor's and the loader's own text (a file
 /// path, an account) never reach a result.
-fn refused_credential(tenant: &str) -> ConnectorError {
+fn refused_credential(tenant: &str, status: Option<u16>) -> ConnectorError {
     ConnectorError::authentication(
         PLATFORM,
         tenant,
+        status,
         format!("Google SecOps refused the backtest's credentials for {tenant}"),
     )
 }
@@ -379,6 +382,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         401 | 403 => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!(
                 "Google SecOps refused the credential for the {what} on {tenant} (HTTP {status})"
             ),
@@ -393,6 +397,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         status => ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Google SecOps refused the {what} on {tenant} (HTTP {status})"),
             None,
         ),
@@ -403,7 +408,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
 /// credential in fixed words, any other error as it is.
 fn tenant_failure(tenant: &str, error: CodedError) -> ConnectorError {
     match *error.error {
-        ConnectorError::Authentication { .. } => refused_credential(tenant),
+        ConnectorError::Authentication { status, .. } => refused_credential(tenant, status),
         other => other,
     }
 }
@@ -438,7 +443,9 @@ fn error_of_code(tenant: &str, error: &Value) -> ConnectorError {
     match code {
         // The credential: unauthenticated and permission denied, and their
         // HTTP numbers.
-        Some(16 | 7 | 401 | 403) => refused_credential(tenant),
+        // The status is the HTTP one the code stands for (16 is 401, 7 is 403).
+        Some(16 | 401) => refused_credential(tenant, Some(401)),
+        Some(7 | 403) => refused_credential(tenant, Some(403)),
         // The service could not finish, with the HTTP status the code stands
         // for: resource exhausted, unavailable, deadline exceeded, internal,
         // aborted, or the HTTP number itself.
@@ -453,6 +460,8 @@ fn error_of_code(tenant: &str, error: &Value) -> ConnectorError {
         _ => ConnectorError::refused(
             PLATFORM,
             tenant,
+            code.and_then(|code| u16::try_from(code).ok())
+                .filter(|code| *code >= 100),
             format!("Google SecOps reported an error running the rule on {tenant}"),
             None,
         ),
@@ -732,6 +741,7 @@ impl GoogleSecops {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                None,
                 format!("the compiled rule for Google SecOps '{tenant}' has no text to test"),
                 None,
             ));
