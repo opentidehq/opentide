@@ -250,6 +250,57 @@ async fn the_preview_is_sent_with_the_compiled_rule_the_end_and_the_run_count() 
     stand.native(&native_request(rule(), 0)).await.unwrap();
 }
 
+/// A tenant in a non-default Kibana space (#3877): the preview is
+/// `POST /s/<space>/api/detection_engine/rules/preview`, as Kibana's API
+/// documents, and its alerts are read from the space's own preview index.
+#[tokio::test]
+async fn a_preview_in_a_non_default_space_is_sent_to_the_spaces_path_and_index() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post("/s/soc/api/detection_engine/rules/preview", "preview_ok")
+        .await;
+    stand
+        .post(
+            "/.preview.alerts-security.alerts-soc/_search",
+            "alerts_three",
+        )
+        .await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(total(&got), 3);
+    assert_eq!(
+        stand.received().await,
+        [
+            "POST /s/soc/api/detection_engine/rules/preview",
+            "POST /.preview.alerts-security.alerts-soc/_search"
+        ]
+    );
+}
+
+/// A space that never previewed a rule has no preview index yet (Kibana makes
+/// it with the first alert a preview raises): Elasticsearch's 404 for the
+/// space's own index is no alerts, not a refusal (#3877).
+#[tokio::test]
+async fn a_new_spaces_missing_preview_index_is_no_alerts_not_a_refusal() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post("/s/soc/api/detection_engine/rules/preview", "preview_ok")
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/.preview.alerts-security.alerts-soc/_search"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": {
+                "type": "index_not_found_exception",
+                "reason": "no such index [.preview.alerts-security.alerts-soc]",
+            },
+            "status": 404,
+        })))
+        .mount(&stand.server)
+        .await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert!(got.counted.is_empty());
+    assert!(!got.truncated);
+}
+
 #[tokio::test]
 async fn the_alerts_are_counted_by_preview_id_within_the_calls_runs_per_utc_day() {
     let stand = Stand::new().await;
@@ -547,7 +598,14 @@ async fn another_404_is_a_refusal_not_no_alerts() {
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Elastic refused the preview alerts on elastic-soc (HTTP 404)"
+        "Elastic refused the preview alerts on elastic-soc: \
+         POST /.preview.alerts-security.alerts-default/_search answered HTTP 404"
+    );
+    assert_eq!(
+        error.text(),
+        "Elastic refused the preview alerts on elastic-soc: \
+         POST /.preview.alerts-security.alerts-default/_search answered HTTP 404: \
+         {\"error\":{\"reason\":\"vendor-words\",\"type\":\"resource_not_found_exception\"},\"status\":404}"
     );
 }
 
@@ -558,7 +616,8 @@ async fn a_day_with_no_readable_key_is_an_error_not_a_dropped_day() {
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Elastic answered the preview alerts on elastic-soc with a body that cannot be read"
+        "Elastic answered the preview alerts on elastic-soc with a body that cannot be read: \
+         POST /.preview.alerts-security.alerts-default/_search answered HTTP 200"
     );
 }
 
@@ -569,7 +628,8 @@ async fn a_preview_with_no_id_is_an_error() {
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Elastic answered the rule preview on elastic-soc with a body that cannot be read"
+        "Elastic answered the rule preview on elastic-soc with a body that cannot be read: \
+         POST /api/detection_engine/rules/preview answered HTTP 200"
     );
 }
 
@@ -832,9 +892,19 @@ async fn a_rule_the_preview_refuses_is_a_refusal_in_fixed_words() {
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "Elastic refused the rule preview on elastic-soc (HTTP 400)"
+        "Elastic refused the rule preview on elastic-soc: \
+         POST /api/detection_engine/rules/preview answered HTTP 400"
     );
-    assert_no_vendor_words(&error);
+    // Kibana's own reason, which names what it refused, is the detail.
+    let ConnectorError::Refused { detail, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        detail.as_deref(),
+        Some(
+            "{\"message\":\"vendor-words-must-not-reach-a-result: invalid rule\",\"status_code\":400}"
+        )
+    );
 }
 
 #[tokio::test]
@@ -867,9 +937,124 @@ async fn an_error_in_the_previews_log_is_a_refusal_not_a_count() {
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "Elastic reported an error running the rule preview on elastic-soc"
+        "Elastic reported an error running the rule preview on elastic-soc: \
+         POST /api/detection_engine/rules/preview answered HTTP 200"
     );
-    assert!(!error.to_string().contains("shadow-1"));
+    let ConnectorError::Refused { detail, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(detail.as_deref(), Some("Error: ml job shadow-1 not found"));
+}
+
+/// The refused call is named for a space too (#3877): the preview's path has
+/// the space's prefix, and the quote is Kibana's own reason.
+#[tokio::test]
+async fn a_400_on_the_preview_in_a_space_names_the_spaces_path_and_kibanas_reason() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    Mock::given(method("POST"))
+        .and(path("/s/soc/api/detection_engine/rules/preview"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "statusCode": 400,
+            "error": "Bad Request",
+            "message": "[request body]: invalid value for \"from\"",
+        })))
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    let ConnectorError::Refused { detail, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        detail.as_deref(),
+        Some(
+            "{\"error\":\"Bad Request\",\"message\":\"[request body]: invalid value for \\\"from\\\"\",\"statusCode\":400}"
+        )
+    );
+    assert_eq!(
+        error.text(),
+        "Elastic refused the rule preview on elastic-soc: \
+         POST /s/soc/api/detection_engine/rules/preview answered HTTP 400: \
+         {\"error\":\"Bad Request\",\"message\":\"[request body]: invalid value for \\\"from\\\"\",\"statusCode\":400}"
+    );
+    // The host, the scheme and the key are in no word of it.
+    for text in [error.text(), format!("{error:?}")] {
+        assert!(!text.contains("127.0.0.1"), "{text}");
+        assert!(!text.contains("http://"), "{text}");
+        assert!(!text.contains("elastic-key"), "{text}");
+    }
+}
+
+/// A 400 on the alerts' `_search` names that search, in the space's preview
+/// index, and masks the key an answer echoes.
+#[tokio::test]
+async fn a_400_on_the_alert_search_in_a_space_names_the_search_and_masks_the_key() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post("/s/soc/api/detection_engine/rules/preview", "preview_ok")
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/.preview.alerts-security.alerts-soc/_search"))
+        .respond_with(ResponseTemplate::new(400).set_body_string(
+            "{\"error\": {\"type\": \"parsing_exception\",\n   \"reason\": \"bad header ApiKey elastic-key\"}}",
+        ))
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(
+        error.text(),
+        "Elastic refused the preview alerts on elastic-soc: \
+         POST /.preview.alerts-security.alerts-soc/_search answered HTTP 400: \
+         {\"error\": {\"type\": \"parsing_exception\", \"reason\": \"bad header ApiKey ***\"}}"
+    );
+    assert!(!format!("{error:?}").contains("elastic-key"));
+}
+
+/// A body that is not JSON is named by its request, its status and what it
+/// says, on one line.
+#[tokio::test]
+async fn an_unreadable_body_on_the_preview_names_the_request_and_quotes_the_page() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    Mock::given(method("POST"))
+        .and(path("/s/soc/api/detection_engine/rules/preview"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("<html>\n  <title>Sign in</title>\n</html>\n"),
+        )
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert_eq!(
+        error.text(),
+        "Elastic answered the rule preview on elastic-soc with a body that cannot be read: \
+         POST /s/soc/api/detection_engine/rules/preview answered HTTP 200: \
+         <html> <title>Sign in</title> </html>"
+    );
+}
+
+/// An excerpt is bounded: 300 characters (never a cut character) and a mark
+/// of the cut; a body of exactly 300 is whole, and an empty one has no detail.
+#[tokio::test]
+async fn the_quote_of_a_refusal_is_bounded_and_an_empty_answer_has_none() {
+    let long = "é".repeat(301);
+    let exact = "é".repeat(300);
+    for (body, quoted) in [
+        (long, Some(format!("{}…", "é".repeat(300)))),
+        (exact.clone(), Some(exact)),
+        (String::new(), None),
+    ] {
+        let stand = Stand::new().await;
+        Mock::given(method("POST"))
+            .and(path(PREVIEW))
+            .respond_with(ResponseTemplate::new(400).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+        let ConnectorError::Refused { detail, .. } = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(detail, &quoted);
+    }
 }
 
 #[tokio::test]
@@ -3202,4 +3387,198 @@ async fn the_alert_store_leaves_out_building_block_alerts_as_the_backtests_count
         body.pointer("/query/bool/filter/0"),
         Some(&json!({"term": {"kibana.alert.rule.rule_id": "rule-uuid"}}))
     );
+}
+
+// ---- how the alerts were closed (`--calibrate`, #3878) ----
+
+async fn real_closures(
+    stand: &Stand,
+    rule_id: &str,
+) -> Result<Option<opentide_connectors::backtest::Closures>, ConnectorError> {
+    elastic::Elastic
+        .alert_store()
+        .unwrap()
+        .closures(stand.cx(), rule_id, &alert_window())
+        .await
+}
+
+/// What Elasticsearch answers the closing read: the alerts' total and the
+/// fullest bucket of each of the two histograms (`null` for no bucket).
+fn closing_answer(total: u64, even: Value, shifted: Value) -> Value {
+    json!({
+        "took": 3,
+        "timed_out": false,
+        "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+        "hits": {"total": {"value": total, "relation": "eq"}, "hits": []},
+        "aggregations": {
+            "even": {"doc_count": 0, "when": {"buckets": []}, "peak": {"value": even}},
+            "shifted": {"doc_count": 0, "when": {"buckets": []}, "peak": {"value": shifted}},
+        },
+    })
+}
+
+const STORE_SEARCH: &str = "/.alerts-security.alerts-default/_search";
+
+/// The read is one `_search` with no hits, on the alerts the count counts (the
+/// rule, the half-open window, no building block), and groups the **closed**
+/// alerts' `workflow_status_updated_at` in two histograms of the closing span,
+/// the second shifted by half of it.
+#[tokio::test]
+async fn the_closing_read_asks_for_the_closed_alerts_of_the_count_in_two_shifted_histograms() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(STORE_SEARCH, closing_answer(40, json!(30.0), json!(12.0)))
+        .await;
+    real_closures(&stand, "rule-uuid").await.unwrap();
+    assert_eq!(stand.received().await, [format!("POST {STORE_SEARCH}")]);
+    let body = stand.body_of(STORE_SEARCH).await;
+    assert_eq!(body.pointer("/size"), Some(&json!(0)));
+    assert_eq!(body.pointer("/track_total_hits"), Some(&json!(true)));
+    assert_eq!(
+        body.pointer("/query/bool/filter/0"),
+        Some(&json!({"term": {"kibana.alert.rule.rule_id": "rule-uuid"}}))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/gte"),
+        Some(&json!("2026-12-15T00:00:00.000Z"))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/filter/1/range/@timestamp/lt"),
+        Some(&json!("2026-12-16T00:00:00.000Z"))
+    );
+    assert_eq!(
+        body.pointer("/query/bool/must_not"),
+        Some(&json!([{"exists": {"field": "kibana.alert.building_block_type"}}]))
+    );
+    for (name, offset) in [("even", "0s"), ("shifted", "60s")] {
+        let aggregation = body.pointer(&format!("/aggs/{name}")).unwrap();
+        assert_eq!(
+            aggregation.pointer("/filter"),
+            Some(&json!({"term": {"kibana.alert.workflow_status": "closed"}})),
+            "{name}"
+        );
+        assert_eq!(
+            aggregation.pointer("/aggs/when/date_histogram"),
+            Some(&json!({
+                "field": "kibana.alert.workflow_status_updated_at",
+                "fixed_interval": "120s",
+                "offset": offset,
+                "min_doc_count": 1,
+            })),
+            "{name}"
+        );
+        assert_eq!(
+            aggregation.pointer("/aggs/peak/max_bucket/buckets_path"),
+            Some(&json!("when>_count")),
+            "{name}"
+        );
+    }
+}
+
+/// The peak is the fuller of the two histograms, and the total is the
+/// alerts the rule raised; a histogram with no bucket has no peak (`null`).
+#[tokio::test]
+async fn the_closings_peak_is_the_fuller_histogram_and_a_missing_one_is_zero() {
+    for (even, shifted, peak) in [
+        (json!(30.0), json!(12.0), 30),
+        (json!(12.0), json!(30.0), 30),
+        (json!(7.0), json!(7.0), 7),
+        (json!(null), json!(5.0), 5),
+        (json!(5.0), json!(null), 5),
+        (json!(null), json!(null), 0),
+    ] {
+        let stand = Stand::new().await;
+        stand
+            .post_body(
+                STORE_SEARCH,
+                closing_answer(40, even.clone(), shifted.clone()),
+            )
+            .await;
+        let closures = real_closures(&stand, "rule-uuid").await.unwrap().unwrap();
+        assert_eq!(closures.alerts, 40, "{even} {shifted}");
+        assert_eq!(closures.peak, peak, "{even} {shifted}");
+    }
+}
+
+/// The definition of a bulk close, at each boundary: at least 10 alerts closed
+/// together **and** more than half of the alerts raised.
+#[test]
+fn a_bulk_close_is_ten_together_and_more_than_half_of_the_alerts() {
+    use opentide_connectors::backtest::Closures;
+    let bulk = |alerts, peak| Closures { alerts, peak }.bulk_closed();
+    // 10 together, all of 10: a bulk close; 9 of 9 is below the floor.
+    assert!(bulk(10, 10));
+    assert!(!bulk(9, 9));
+    // The floor is the count, not the share: 10 of 19 is more than half, 10 of
+    // 20 is exactly half (not most), 10 of 21 is less.
+    assert!(bulk(19, 10));
+    assert!(!bulk(20, 10));
+    assert!(!bulk(21, 10));
+    // A large rule with a large close that is not most of it.
+    assert!(!bulk(1_000, 500));
+    assert!(bulk(1_000, 501));
+    // Nothing closed, nothing raised.
+    assert!(!bulk(0, 0));
+    assert!(!bulk(500, 0));
+}
+
+/// A closing read that fails is the store's failure, as the count's is, and
+/// never a rule that was not closed in bulk.
+#[tokio::test]
+async fn the_closing_reads_failures_are_classed_as_the_counts_are() {
+    let missing = json!({"error": {"type": "index_not_found_exception", "reason": "vendor-words"}});
+    let words = json!({"error": "vendor-words"});
+    let lost_shard = {
+        let mut answer = closing_answer(40, json!(30.0), json!(0.0));
+        answer["_shards"] = json!({"total": 2, "successful": 1, "skipped": 0, "failed": 1});
+        answer
+    };
+    let without_total = {
+        let mut answer = closing_answer(40, json!(30.0), json!(0.0));
+        answer["hits"] = json!({});
+        answer
+    };
+    let without_peak = {
+        let mut answer = closing_answer(40, json!(30.0), json!(0.0));
+        answer["aggregations"] = json!({});
+        answer
+    };
+    let fractional = closing_answer(40, json!(30.5), json!(0.0));
+    let negative = closing_answer(40, json!(-3.0), json!(0.0));
+    let text = closing_answer(40, json!("30"), json!(0.0));
+    for (status, body, expected) in [
+        (
+            403,
+            json!({"error": {"type": "security_exception", "reason": "vendor-words"}}),
+            "forbidden",
+        ),
+        (401, words.clone(), "authentication"),
+        (404, missing, "unsupported"),
+        (400, words.clone(), "refused"),
+        (500, words.clone(), "inconclusive"),
+        (200, lost_shard, "inconclusive"),
+        (200, without_total, "refused"),
+        (200, without_peak, "refused"),
+        (200, fractional, "refused"),
+        (200, negative, "refused"),
+        (200, text, "refused"),
+    ] {
+        let stand = Stand::new().await;
+        stand_answers(&stand, status, body.clone()).await;
+        let error = real_closures(&stand, "rule-uuid").await.unwrap_err();
+        assert_eq!(kind(&error), expected, "{status} {body}: {error:?}");
+        assert!(
+            !error.to_string().contains("vendor-words"),
+            "{status}: {error}"
+        );
+        assert_eq!(stand.received().await.len(), 1, "{status}: sent once");
+    }
+}
+
+async fn stand_answers(stand: &Stand, status: u16, body: Value) {
+    Mock::given(method("POST"))
+        .and(path(STORE_SEARCH))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&stand.server)
+        .await;
 }

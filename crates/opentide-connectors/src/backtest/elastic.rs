@@ -97,8 +97,9 @@ use opentide_core::LanguageId;
 use serde_json::{Value, json};
 
 use super::{
-    AlertStore, Backtester, Bin, Bins, BinsRequest, DayCount, Invocation, Limits, NativeAlerts,
-    NativeRequest, Rows, RowsRequest, SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
+    AlertStore, Backtester, Bin, Bins, BinsRequest, CLOSING_SPAN, Closures, DayCount, Invocation,
+    Limits, NativeAlerts, NativeRequest, Rows, RowsRequest, SourceEvents, SourceOrigin,
+    SourceRequest, UnsupportedScope,
 };
 use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
 
@@ -268,6 +269,29 @@ impl AlertStore for Elastic {
     ) -> BoxFuture<'a, Result<u64, ConnectorError>> {
         Box::pin(real_alerts(cx, rule_id, window))
     }
+
+    fn closures<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        rule_id: &'a str,
+        window: &'a TimeWindow,
+    ) -> BoxFuture<'a, Result<Option<Closures>, ConnectorError>> {
+        Box::pin(async move { real_closures(cx, rule_id, window).await.map(Some) })
+    }
+}
+
+/// The alerts of the rule `rule_id` over `window` that `real_alerts` counts and
+/// `real_closures` reads the closing of: the one query, so that both speak of
+/// the same alerts. The rule's `rule_id`, the window's half-open `@timestamp`,
+/// and no building-block alert (`alerts_search`'s `counted`).
+fn alerts_of(rule_id: &str, window: &TimeWindow) -> Value {
+    json!({"bool": {
+        "filter": [
+            {"term": {"kibana.alert.rule.rule_id": rule_id}},
+            span_filter(window),
+        ],
+        "must_not": [{"exists": {"field": "kibana.alert.building_block_type"}}],
+    }})
 }
 
 /// The alerts Kibana raised for the rule `rule_id` (the UUID a deploy gives it
@@ -293,13 +317,7 @@ async fn real_alerts(
     let url = client.es(&format!("/{}/_count", seg(&cx.tenant.label, &index)?));
     // The backtest counts no building-block alert (`alerts_search`'s `counted`):
     // the store does not either, so both sides measure the same thing.
-    let body = json(json!({"query": {"bool": {
-        "filter": [
-            {"term": {"kibana.alert.rule.rule_id": rule_id}},
-            span_filter(window),
-        ],
-        "must_not": [{"exists": {"field": "kibana.alert.building_block_type"}}],
-    }}}));
+    let body = json(json!({"query": alerts_of(rule_id, window)}));
     let answer = client
         .call_for(
             cx,
@@ -334,6 +352,97 @@ async fn real_alerts(
         .get("count")
         .and_then(Value::as_u64)
         .ok_or_else(|| unreadable(tenant, "alert count"))
+}
+
+/// How the alerts `real_alerts` counts were closed: their number, and the most
+/// of them that were closed within one [`CLOSING_SPAN`] (`Closures::bulk_closed`
+/// decides what is a bulk close). Read from `kibana.alert.workflow_status` and
+/// `kibana.alert.workflow_status_updated_at`, the time of the last change of
+/// status, so that of an alert that is `closed` it is the time it was closed.
+/// One `_search` with no hits, sent once, with the credential `real_alerts`
+/// uses; its failures are `real_alerts`'s.
+///
+/// The closing times are grouped in two histograms of [`CLOSING_SPAN`]-wide
+/// buckets, one aligned on the even half-spans and one shifted by half a span,
+/// so that closes are not split by a bucket's end (a run of closes lasting
+/// half a span or less lies in one bucket of one of them); the peak is
+/// the fullest bucket of either. An alert closed before Kibana 8.12 has no
+/// `workflow_status_updated_at` (the field was added to the alert document
+/// then), and is in no bucket: a rule closed in bulk on an older Kibana is
+/// counted, which the calibration says of a store that cannot show it.
+/// **Unverified against a live tenant**: the aggregation's answer shape is
+/// the documented one, but no cluster has run it here.
+async fn real_closures(
+    cx: TenantContext<'_>,
+    rule_id: &str,
+    window: &TimeWindow,
+) -> Result<Closures, ConnectorError> {
+    let tenant = cx.tenant.label.tenant.as_str();
+    let client = client(cx)?;
+    let index = format!(".alerts-security.alerts-{}", client.space);
+    let peak_of = |offset: u64| {
+        json!({
+            "filter": {"term": {"kibana.alert.workflow_status": "closed"}},
+            "aggs": {
+                "when": {"date_histogram": {
+                    "field": "kibana.alert.workflow_status_updated_at",
+                    "fixed_interval": format!("{CLOSING_SPAN}s"),
+                    "offset": format!("{offset}s"),
+                    "min_doc_count": 1,
+                }},
+                "peak": {"max_bucket": {"buckets_path": "when>_count"}},
+            },
+        })
+    };
+    let body = json!({
+        "size": 0,
+        "track_total_hits": true,
+        "query": alerts_of(rule_id, window),
+        "aggs": {"even": peak_of(0), "shifted": peak_of(CLOSING_SPAN / 2)},
+    });
+    let answer = search(&client, cx, &index, "_search", body).await?;
+    if answer.status == 404 && is_missing_index(&answer) {
+        return Err(unsupported(
+            tenant,
+            "the tenant has no alerts index for the space, so no alert store to count in",
+        ));
+    }
+    let value = read(&answer, tenant, "alert closures")?;
+    if request_partial(&value) {
+        return Err(ConnectorError::inconclusive(
+            PLATFORM,
+            tenant,
+            answer.status,
+            format!(
+                "Elastic's read of the closed alerts on {tenant} lost a shard, so it is not known"
+            ),
+            None,
+        ));
+    }
+    let alerts = value
+        .pointer("/hits/total/value")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| unreadable(tenant, "alert closures"))?;
+    // A histogram with no bucket has no peak: `max_bucket`'s value is `null`.
+    let peak = |name: &str| -> Result<u64, ConnectorError> {
+        let found = value
+            .pointer(&format!("/aggregations/{name}/peak/value"))
+            .ok_or_else(|| unreadable(tenant, "alert closures"))?;
+        match found {
+            Value::Null => Ok(0),
+            // The value is a double holding a whole count.
+            // A whole number prints without a point, so a negative or a
+            // fractional value (or text) is not a count and does not parse.
+            other => other
+                .as_f64()
+                .and_then(|count| count.to_string().parse::<u64>().ok())
+                .ok_or_else(|| unreadable(tenant, "alert closures")),
+        }
+    };
+    Ok(Closures {
+        alerts,
+        peak: peak("even")?.max(peak("shifted")?),
+    })
 }
 
 /// The index patterns a replay reads for `scope`: the patterns the block names
@@ -647,6 +756,105 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
     }
 }
 
+/// How many characters of what Elastic said a refusal quotes.
+const QUOTE_CHARS: usize = 300;
+
+/// What a refusal of a native call says besides its class: the request
+/// refused (method and path, the Kibana space's prefix included; never the
+/// host, a query string or a credential), the status it was answered with and
+/// a bounded excerpt of what Elastic said, with the credentials masked. The
+/// words are the tenant's, so they reach a result only for `query_rejected`,
+/// where the next run has to name the refused call (#3877).
+struct Refusal<'a> {
+    client: &'a Client,
+    answer: &'a Answer,
+    tenant: &'a str,
+    what: &'a str,
+    /// `POST /s/soc/api/detection_engine/rules/preview`.
+    request: String,
+}
+
+impl<'a> Refusal<'a> {
+    /// The refusal of the `POST` to *url* that *answer* answered.
+    fn new(
+        client: &'a Client,
+        answer: &'a Answer,
+        tenant: &'a str,
+        what: &'a str,
+        url: &str,
+    ) -> Self {
+        let path = url::Url::parse(url)
+            .map(|url| url.path().to_owned())
+            .unwrap_or_default();
+        Self {
+            client,
+            answer,
+            tenant,
+            what,
+            request: format!("POST {path}"),
+        }
+    }
+
+    /// `error` as it is, unless it is a refusal: then that refusal with the
+    /// request, the status and what Elastic answered.
+    fn of(&self, error: ConnectorError) -> ConnectorError {
+        if !matches!(error, ConnectorError::Refused { .. }) {
+            return error;
+        }
+        let (tenant, what) = (self.tenant, self.what);
+        let said = format!("{} answered HTTP {}", self.request, self.answer.status);
+        let message = if self.answer.status == 200 {
+            format!(
+                "Elastic answered the {what} on {tenant} with a body that cannot be read: {said}"
+            )
+        } else {
+            format!("Elastic refused the {what} on {tenant}: {said}")
+        };
+        self.refused(message, &self.answer.text())
+    }
+
+    /// The preview ran and said, in its log, that the rule failed.
+    fn log_error(&self, errors: &[String]) -> ConnectorError {
+        let tenant = self.tenant;
+        let message = format!(
+            "Elastic reported an error running the rule preview on {tenant}: {} answered HTTP {}",
+            self.request, self.answer.status
+        );
+        self.refused(message, &errors.join("; "))
+    }
+
+    fn refused(&self, message: String, said: &str) -> ConnectorError {
+        ConnectorError::refused(PLATFORM, self.tenant, message, self.quote(said))
+    }
+
+    /// *said* on one line, masked, cut at [`QUOTE_CHARS`] characters; `None`
+    /// when it says nothing.
+    fn quote(&self, said: &str) -> Option<String> {
+        let masked = self.client.quotable(self.answer, said);
+        let line = masked.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut chars = line.chars();
+        let head: String = chars.by_ref().take(QUOTE_CHARS).collect();
+        if head.is_empty() {
+            None
+        } else if chars.next().is_some() {
+            Some(format!("{head}…"))
+        } else {
+            Some(head)
+        }
+    }
+}
+
+/// What a refused native Elastic call says: the request, the status and the
+/// excerpt of Elastic's answer, as the refusal made them. `None` for any other
+/// error, which says nothing of Elastic's words.
+#[must_use]
+pub fn refused_call(error: &ConnectorError) -> Option<String> {
+    match error {
+        ConnectorError::Refused { platform, .. } if platform == PLATFORM => Some(error.text()),
+        _ => None,
+    }
+}
+
 /// A refusal of the backtester's own, in fixed words.
 fn unsupported(tenant: &str, message: &str) -> ConnectorError {
     ConnectorError::unsupported(PLATFORM, tenant, format!("{message} (elastic '{tenant}')"))
@@ -754,9 +962,16 @@ async fn native(
             )
             .await?;
         let elapsed = answer.elapsed;
-        let preview = read(&answer, tenant, "rule preview")?;
+        let refusal = Refusal::new(
+            &client,
+            &answer,
+            tenant,
+            "rule preview",
+            &client.preview_url(),
+        );
+        let preview = read(&answer, tenant, "rule preview").map_err(|error| refusal.of(error))?;
         let found = scan_logs(&preview);
-        if let Some(error) = found.error(tenant) {
+        if let Some(error) = found.error(tenant, &refusal) {
             return Err(error);
         }
         let Some(id) = preview
@@ -764,7 +979,7 @@ async fn native(
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
         else {
-            return Err(unreadable(tenant, "rule preview"));
+            return Err(refusal.of(unreadable(tenant, "rule preview")));
         };
         let read = read_alerts(
             &client,
@@ -805,7 +1020,8 @@ fn state_resets(invocation: Invocation, window: &TimeWindow) -> Vec<Timestamp> {
     }
 }
 
-/// What a preview's `logs` say, all of them.
+/// What a preview's `logs` say, all of them. A rule error's text is kept for
+/// [`Refusal::log_error`] to quote; nothing else is.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -816,6 +1032,8 @@ struct Logs {
     privilege: bool,
     /// Any other error.
     rule: bool,
+    /// The text of those other errors, in the order the logs gave them.
+    rule_errors: Vec<String>,
     /// Kibana's "maximum alert limit" warning.
     max_alerts: bool,
     /// Any other warning: an index pattern that matches nothing, a shard
@@ -826,7 +1044,7 @@ struct Logs {
 impl Logs {
     /// The failure the logs are, in fixed words: errors first, then a warning
     /// that makes the count a lower bound this type cannot say.
-    fn error(&self, tenant: &str) -> Option<ConnectorError> {
+    fn error(&self, tenant: &str, refusal: &Refusal<'_>) -> Option<ConnectorError> {
         if self.privilege {
             return Some(ConnectorError::forbidden(
                 PLATFORM,
@@ -838,12 +1056,7 @@ impl Logs {
             ));
         }
         if self.rule {
-            return Some(ConnectorError::refused(
-                PLATFORM,
-                tenant,
-                format!("Elastic reported an error running the rule preview on {tenant}"),
-                None,
-            ));
+            return Some(refusal.log_error(&self.rule_errors));
         }
         self.other_warning.then(|| {
             ConnectorError::inconclusive(
@@ -891,10 +1104,12 @@ fn scan_logs(preview: &Value) -> Logs {
                 .map_or(&[][..], Vec::as_slice)
         };
         for error in list("errors") {
-            if is_privilege_error(error.as_str().unwrap_or_default()) {
+            let text = error.as_str().unwrap_or_default();
+            if is_privilege_error(text) {
                 found.privilege = true;
             } else {
                 found.rule = true;
+                found.rule_errors.push(text.to_owned());
             }
         }
         for warning in list("warnings") {
@@ -960,7 +1175,8 @@ async fn read_alerts(
             truncated: false,
         });
     }
-    let value = read(&answer, tenant, "preview alerts")?;
+    let refusal = Refusal::new(client, &answer, tenant, "preview alerts", &url);
+    let value = read(&answer, tenant, "preview alerts").map_err(|error| refusal.of(error))?;
     // A search that timed out or lost a shard or a remote cluster counted part
     // of the alerts: not a count at all, and `NativeAlerts` has no `partial`.
     if request_partial(&value) {
@@ -975,7 +1191,7 @@ async fn read_alerts(
             None,
         ));
     }
-    count(&value, per_run_cap, tenant)
+    count(&value, per_run_cap, tenant).map_err(|error| refusal.of(error))
 }
 
 /// The body of the preview alerts' search: see [`read_alerts`].
@@ -1713,6 +1929,7 @@ mod tests {
             scan_logs(&preview),
             Logs {
                 rule: true,
+                rule_errors: vec!["boom".to_owned()],
                 other_warning: true,
                 ..Logs::default()
             }

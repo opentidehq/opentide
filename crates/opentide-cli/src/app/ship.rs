@@ -60,7 +60,7 @@ impl Run<'_> {
         args: &crate::tree::DeployArgs,
         parsed: crate::commands::deploy::Args,
     ) -> crate::commands::Report {
-        use crate::commands::deploy_send::{Args, Context, Lines, run};
+        use crate::commands::deploy_send::{Args, Context, run};
         let send_args = Args {
             strategies: parsed.strategies,
             all: parsed.all,
@@ -84,16 +84,8 @@ impl Run<'_> {
         let registry = crate::plugins::registry(&opentide_connectors::Environment::from_pairs(
             self.env.iter(),
         ));
-        let lines = Lines {
-            sink: self.host.log_sink.clone(),
-            console: self.console(self.host.stderr_tty),
-            silent: matches!(self.mode, Mode::Json | Mode::Mcp),
-            quiet: self.globals.quiet,
-            progress: crate::render::progress::Progress::from_env(self.env).enabled(),
-            terminal: self.mode == Mode::Human && self.host.stderr_tty,
-            live: (self.mode == Mode::Human && self.host.stderr_tty)
-                .then(|| self.host.width.unwrap_or(80)),
-        };
+        let mut lines = self.send_lines();
+        lines.live = lines.terminal.then(|| self.host.width.unwrap_or(80));
         let sent = run(
             &send_args,
             &Context {

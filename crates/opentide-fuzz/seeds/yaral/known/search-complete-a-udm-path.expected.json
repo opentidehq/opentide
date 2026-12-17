@@ -1,0 +1,78 @@
+{
+  "at": [],
+  "complete": [
+    45
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "metadata.event_type = \"USER_LOGIN\"\nprincipal.h",
+    "diagnostics": [
+      {
+        "code": "yaral_unknown_udm_field",
+        "severity": "error",
+        "range": "1:10-1:11",
+        "message": "`h` is not a field of `principal` (Noun)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:8-0:9 punctuation.delimiter",
+      "0:9-0:19 property",
+      "0:20-0:21 operator",
+      "0:22-0:34 string",
+      "1:0-1:9 property",
+      "1:9-1:10 punctuation.delimiter",
+      "1:10-1:11 property"
+    ],
+    "at": [],
+    "complete": [
+      {
+        "offset": 45,
+        "items": [
+          "hostname (field)",
+          "domain (field)",
+          "artifact (field)",
+          "url_metadata (field)",
+          "browser (field)",
+          "asset_id (field)",
+          "user (field)",
+          "user_management_chain (field)",
+          "group (field)",
+          "process (field)",
+          "process_ancestors (field)",
+          "asset (field)",
+          "ip (field)",
+          "nat_ip (field)",
+          "port (field)",
+          "nat_port (field)",
+          "mac (field)",
+          "administrative_domain (field)",
+          "namespace (field)",
+          "url (field)",
+          "file (field)",
+          "email (field)",
+          "registry (field)",
+          "application (field)",
+          "platform (field)",
+          "platform_version (field)",
+          "platform_patch_level (field)",
+          "cloud (field)",
+          "location (field)",
+          "ip_location (field)",
+          "ip_geo_artifact (field)",
+          "resource (field)",
+          "resource_ancestors (field)",
+          "labels (field)",
+          "object_reference (field)",
+          "investigation (field)",
+          "network (field)",
+          "security_result (field)",
+          "ai (field)"
+        ]
+      }
+    ]
+  }
+}

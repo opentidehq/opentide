@@ -184,7 +184,9 @@ impl From<ExecError> for Failed {
             ExecError::NoReplay(refusal) => Self::Unsupported(refusal.to_string()),
             _ if error.job_may_remain() => Self::JobMayRemain(error.reason().to_owned()),
             _ => Self::Unreachable(
-                denied_streams_cause(&error).unwrap_or_else(|| error.reason().to_owned()),
+                denied_streams_cause(&error)
+                    .or_else(|| refused_call_cause(&error))
+                    .unwrap_or_else(|| error.reason().to_owned()),
             ),
         }
     }
@@ -394,6 +396,19 @@ fn denied_streams_cause(error: &ExecError) -> Option<String> {
             denied.join(", ")
         )
     })
+}
+
+/// The cause of an Elastic call the tenant refused: the class, then the
+/// request refused, its status and a bounded, masked excerpt of the answer
+/// (`query_rejected: Elastic refused the rule preview on soc: POST
+/// /s/soc/api/detection_engine/rules/preview answered HTTP 400: ...`), so the
+/// refused call is named (#3877). `None` for any other error.
+fn refused_call_cause(error: &ExecError) -> Option<String> {
+    let ExecError::Rejected(refused) = error.cause() else {
+        return None;
+    };
+    let said = opentide_connectors::backtest::elastic::refused_call(refused)?;
+    Some(format!("{}: {said}", error.reason()))
 }
 
 /// What an unreachable result says: the class, and for a credential the
@@ -1062,6 +1077,46 @@ mod tests {
                 jobs: vec!["a job".to_owned()],
             }),
             Failed::JobMayRemain("query_rejected".into())
+        );
+    }
+
+    #[test]
+    fn an_elastic_refusal_names_the_refused_call_and_no_other_platform_says_a_word() {
+        let elastic = opentide_connectors::ConnectorError::Refused {
+            platform: "elastic".into(),
+            tenant: "siem".into(),
+            message:
+                "Elastic refused the rule preview on siem: POST /s/soc/api/x answered HTTP 400"
+                    .into(),
+            detail: Some("bad".into()),
+        };
+        let cause = "query_rejected: Elastic refused the rule preview on siem: \
+                     POST /s/soc/api/x answered HTTP 400: bad";
+        assert_eq!(
+            Failed::from(ExecError::Rejected(elastic)),
+            Failed::Unreachable(cause.into())
+        );
+        // An Elastic refusal with no excerpt is the message alone.
+        let bare = opentide_connectors::ConnectorError::Refused {
+            platform: "elastic".into(),
+            tenant: "siem".into(),
+            message: "m".into(),
+            detail: None,
+        };
+        assert_eq!(
+            Failed::from(ExecError::Rejected(bare)),
+            Failed::Unreachable("query_rejected: m".into())
+        );
+        // Another error of Elastic's is its class.
+        let down = opentide_connectors::ConnectorError::Refused {
+            platform: "elastic".into(),
+            tenant: "siem".into(),
+            message: "m".into(),
+            detail: Some("d".into()),
+        };
+        assert_eq!(
+            Failed::from(ExecError::Connector(down)),
+            Failed::Unreachable("failed".into())
         );
     }
 

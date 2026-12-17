@@ -2355,19 +2355,65 @@ fn the_first_ctrl_c_says_jobs_are_being_cleaned_up_and_a_second_abandons_them() 
 #[test]
 fn a_run_with_a_job_to_clean_up_outlives_the_grace_up_to_the_settle_bound() {
     use opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT;
+    let job = ["a job".to_owned()];
     // Nothing pending: the grace ends it.
     assert!(!interrupt_grace_over(
         INTERRUPT_GRACE
             .checked_sub(Duration::from_millis(1))
             .unwrap(),
-        false
+        &[]
     ));
-    assert!(interrupt_grace_over(INTERRUPT_GRACE, false));
+    assert!(interrupt_grace_over(INTERRUPT_GRACE, &[]));
     // A job pending: the settle bound, never longer.
-    assert!(!interrupt_grace_over(INTERRUPT_GRACE, true));
+    assert!(!interrupt_grace_over(INTERRUPT_GRACE, &job));
     assert!(!interrupt_grace_over(
         SETTLE_WAIT.checked_sub(Duration::from_millis(1)).unwrap(),
-        true
+        &job
     ));
-    assert!(interrupt_grace_over(SETTLE_WAIT, true));
+    assert!(interrupt_grace_over(SETTLE_WAIT, &job));
+}
+
+/// What a command that sends to tenants (`deploy`, `drift fix`) is told of
+/// its stream: the machine modes draw no line, `--quiet` keeps a failure's,
+/// and a failed rule's error wraps under itself only in `human` mode on a
+/// terminal: `plain` mode at one keeps each line whole.
+#[test]
+fn the_lines_of_a_send_follow_the_mode_the_terminal_and_quiet() {
+    // (OPENTIDE_OUTPUT, stderr is a terminal) -> (silent, terminal)
+    for (output, tty, silent, terminal) in [
+        ("human", true, false, true),
+        ("human", false, false, false),
+        ("plain", true, false, false),
+        ("plain", false, false, false),
+        ("json", true, true, false),
+        ("json", false, true, false),
+    ] {
+        for quiet in [false, true] {
+            let line = if quiet { "--quiet x" } else { "x" };
+            let seen = std::cell::Cell::new(None);
+            let result = ran(line, &[("OPENTIDE_OUTPUT", output)], tty, |run, _, _| {
+                let lines = run.send_lines();
+                seen.set(Some((
+                    lines.silent,
+                    lines.quiet,
+                    lines.terminal,
+                    lines.live,
+                )));
+                Ok(0)
+            });
+            assert_eq!(result.code, 0, "{output} {tty}");
+            assert_eq!(
+                seen.get(),
+                Some((silent, quiet, terminal, None)),
+                "{output} tty={tty} quiet={quiet}"
+            );
+        }
+    }
+    // The protocol commands are machine modes too.
+    let seen = std::cell::Cell::new(None);
+    ran("mcp start", &[], false, |run, _, _| {
+        seen.set(Some(run.send_lines().silent));
+        Ok(0)
+    });
+    assert_eq!(seen.get(), Some(true));
 }

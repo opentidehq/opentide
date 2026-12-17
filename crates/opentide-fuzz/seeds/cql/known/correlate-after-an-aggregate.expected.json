@@ -1,0 +1,54 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "groupBy(x) | correlate(A: { a=1 }, B: { b=1 | x <=> A.x }, within=5m)",
+    "diagnostics": [
+      {
+        "code": "cql_correlate_placement",
+        "severity": "error",
+        "range": "0:13-0:22",
+        "message": "correlate() cannot follow an aggregate function"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 function.builtin",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:9 property",
+      "0:9-0:10 punctuation.bracket",
+      "0:11-0:12 operator.pipe",
+      "0:13-0:22 function.builtin",
+      "0:22-0:23 punctuation.bracket",
+      "0:23-0:24 variable",
+      "0:24-0:25 punctuation.delimiter",
+      "0:26-0:27 punctuation.bracket",
+      "0:28-0:29 property",
+      "0:29-0:30 operator",
+      "0:30-0:31 number",
+      "0:32-0:33 punctuation.bracket",
+      "0:33-0:34 punctuation.delimiter",
+      "0:35-0:36 variable",
+      "0:36-0:37 punctuation.delimiter",
+      "0:38-0:39 punctuation.bracket",
+      "0:40-0:41 property",
+      "0:41-0:42 operator",
+      "0:42-0:43 number",
+      "0:44-0:45 operator.pipe",
+      "0:46-0:47 property",
+      "0:48-0:51 operator",
+      "0:52-0:55 property",
+      "0:56-0:57 punctuation.bracket",
+      "0:57-0:58 punctuation.delimiter",
+      "0:59-0:65 variable",
+      "0:65-0:66 operator",
+      "0:66-0:68 number",
+      "0:68-0:69 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -94,7 +94,11 @@ pub enum ExecError {
     Connector(#[from] ConnectorError),
     /// The tenant refused a query: the result is `unreachable`, with the
     /// reason `query_rejected`.
-    #[error("the tenant rejected the query: {0}")]
+    ///
+    /// The error's [`ConnectorError::text`] is the message, so a refusal that
+    /// carries the tenant's reason (Elastic's native backtest names the
+    /// request it refused and quotes its answer) says it here too.
+    #[error("the tenant rejected the query: {}", .0.text())]
     Rejected(ConnectorError),
     /// The sources the rule names cannot be replayed (a data view that cannot
     /// be read, or has runtime fields): the result is `unsupported`, with this

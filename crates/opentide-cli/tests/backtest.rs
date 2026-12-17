@@ -687,6 +687,55 @@ fn changed_reads_added_modified_and_deleted_files() {
     assert_eq!(report.outcome.data["selection"], Json::str("changed"));
 }
 
+/// `--changed` names the changed rule files that sit in subfolders of the
+/// rules folder, which it does not measure: only those, never a file outside
+/// the folder or a rule file directly in it.
+#[test]
+fn changed_names_the_rule_files_in_subfolders_it_does_not_measure() {
+    let ws = workspace(&[("kept", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    write(
+        ws.path(),
+        "objects/rules/nested/b.yaml",
+        &rule(2, &sentinel_block("PRODUCTION", "")),
+    );
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/nested/b.yaml",
+            &rule(2, &sentinel_block("PRODUCTION", "")).replace("Rule 2.", "Rule 2, reworded."),
+        );
+        write(
+            ws,
+            "objects/rules/nested/deeper/c.yml",
+            &rule(3, &sentinel_block("PRODUCTION", "")),
+        );
+        write(
+            ws,
+            "objects/rules/kept.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", "")).replace("Rule 1.", "Rule 1, reworded."),
+        );
+        write(ws, "README.md", "not a rule\n");
+        write(ws, "docs/notes.yaml", "not: a rule\n");
+        write(ws, "objects/rules/nested/notes.txt", "not a rule\n");
+    });
+    let report = plan(ws.path(), &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        list(&report, "selection_warnings"),
+        [Json::str(
+            "2 changed rule file(s) in subfolders of objects/rules are not measured: \
+             objects/rules/nested/b.yaml, objects/rules/nested/deeper/c.yml"
+        )]
+    );
+    assert_eq!(
+        entries(&report),
+        vec![
+            entry(1, "sentinel", "prod", "measure"),
+            entry(1, "sentinel", "both", "measure"),
+        ]
+    );
+}
+
 #[test]
 fn changed_with_nothing_changed_is_skipped() {
     let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);

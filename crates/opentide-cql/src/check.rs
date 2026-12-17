@@ -786,9 +786,10 @@ fn value_problem(parameter: &Parameter, lit: &str) -> Option<String> {
         if let Some(max) = parameter.max.filter(|&m| n > m as f64) {
             return Some(format!("is at most {max}, not {lit}"));
         }
-        if parameter.values.is_empty() || parameter.values_open || integer_param {
-            return None;
-        }
+        // A number reaches here only when the parameter is an integer or has an
+        // open set, so the numbers it takes are the bounds above: nothing more
+        // to judge.
+        return None;
     }
     // Only an enumerated parameter has a closed set: a string parameter's
     // `values` are keywords beside free text (`parseTimestamp(format=...)`).

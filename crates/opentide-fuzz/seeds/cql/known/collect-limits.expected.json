@@ -1,0 +1,40 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "collect(x, limit=0) | collect(y, limit=abc)",
+    "diagnostics": [
+      {
+        "code": "cql_parameter_value",
+        "severity": "error",
+        "range": "0:17-0:18",
+        "message": "`limit` of `collect` is at least 1, not 0"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 function.builtin",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:9 property",
+      "0:9-0:10 punctuation.delimiter",
+      "0:11-0:16 variable",
+      "0:16-0:17 operator",
+      "0:17-0:18 number",
+      "0:18-0:19 punctuation.bracket",
+      "0:20-0:21 operator.pipe",
+      "0:22-0:29 function.builtin",
+      "0:29-0:30 punctuation.bracket",
+      "0:30-0:31 property",
+      "0:31-0:32 punctuation.delimiter",
+      "0:33-0:38 variable",
+      "0:38-0:39 operator",
+      "0:39-0:42 property",
+      "0:42-0:43 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

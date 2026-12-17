@@ -221,8 +221,9 @@ it; the crate's unit test that catches it does, by its exact answer. Give the re
 (`crates/opentide-fuzz/README.md`, "Known answers"): the test's input as the language target
 reads it (the mode byte `0`, the setting's three bytes, the text) in
 `seeds/<target>/known/<name>` (a check a query gets only inside a Tide object, under its
-`configurations`, as `tide`'s: the mode byte `0`, then the object file), a `<name>.expected.json` beside it naming the offsets to ask hover
-and signature help at (`at`) and completion at (`complete`), then
+`configurations`, as `tide`'s: the mode byte `0`, then the object file), a `<name>.expected.json`
+beside it naming the offsets to ask hover and signature help at (`at`) and completion at
+(`complete`), then
 `OPENTIDE_FUZZ_UPDATE_ANSWERS=1 cargo nextest run -p opentide-fuzz --test replay <target>_saved`
 writes the answer: the findings (code, severity, range, message, suggestion), the tokens and their
 roles, and the requests' answers. Read it as a review would (it is what the code says now: a wrong

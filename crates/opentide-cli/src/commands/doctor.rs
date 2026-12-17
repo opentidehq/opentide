@@ -1641,9 +1641,7 @@ impl Doctor<'_> {
     fn gitlab_resource_group(&self, offline: bool) -> Option<Check> {
         const CODE: &str = "gitlab_resource_group";
         let pipeline = std::fs::read_to_string(self.workspace.join(".gitlab-ci.yml")).ok()?;
-        if !pipeline.contains(&format!("resource_group: {}", gitlab::GROUP)) {
-            return None;
-        }
+        let group = gitlab::group_of(&pipeline)?;
         if offline {
             return Some(Check::new(CODE, "skip", "Not checked: --offline"));
         }
@@ -1659,8 +1657,7 @@ impl Doctor<'_> {
                     CODE,
                     "skip",
                     format!(
-                        "Not checked: OPENTIDE_GITLAB_TOKEN is not set, so the process mode of the resource group {} is not read",
-                        gitlab::GROUP
+                        "Not checked: OPENTIDE_GITLAB_TOKEN is not set, so the process mode of the resource group {group} is not read"
                     ),
                 )
                 .fix("set OPENTIDE_GITLAB_TOKEN to a token with the read_api scope (and OPENTIDE_GITLAB_PROJECT, when origin is not the project)"),
@@ -1678,7 +1675,7 @@ impl Doctor<'_> {
                 .fix("set OPENTIDE_GITLAB_PROJECT to the project's id or path, with origin an https:// or ssh URL of the GitLab"),
             );
         };
-        let url = project.url();
+        let url = project.url_of(group);
         let environment = opentide_connectors::Environment::from_pairs(self.cx.env.iter());
         let set_it = format!(
             "curl --request PUT --header \"PRIVATE-TOKEN: <token>\" \"{url}?process_mode={}\" (the token needs the api scope and Maintainer access)",
@@ -1687,6 +1684,7 @@ impl Doctor<'_> {
         Some(gitlab_row(
             gitlab::fetch(&url, token, &environment, self.cx.proxy),
             &set_it,
+            group,
         ))
     }
 
@@ -2076,15 +2074,14 @@ impl Doctor<'_> {
 
 /// The `gitlab_resource_group` row for what GitLab answered (#2298): only
 /// `oldest_first` passes, and `set_it` is the call that sets it.
-fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
+fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str, group: &str) -> Check {
     const CODE: &str = "gitlab_resource_group";
     match answer {
         Ok(gitlab::Outcome::Ordered) => Check::new(
             CODE,
             "pass",
             format!(
-                "Resource group {} runs production deploys {}",
-                gitlab::GROUP,
+                "Resource group {group} runs production deploys {}",
                 gitlab::WANTED
             ),
         ),
@@ -2092,8 +2089,7 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
             CODE,
             "warn",
             format!(
-                "Resource group {} has process mode {mode}: two queued production deploys can run newest first, and GitLab then fails the older one as outdated, so its rules are not deployed",
-                gitlab::GROUP
+                "Resource group {group} has process mode {mode}: two queued production deploys can run newest first, and GitLab then fails the older one as outdated, so its rules are not deployed"
             ),
         )
         .fix(set_it),
@@ -2101,8 +2097,7 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
             CODE,
             "skip",
             format!(
-                "Resource group {} not found: it does not exist yet (GitLab creates it with the first production job), or OPENTIDE_GITLAB_TOKEN cannot see the project",
-                gitlab::GROUP
+                "Resource group {group} not found: it does not exist yet (GitLab creates it with the first production job), or OPENTIDE_GITLAB_TOKEN cannot see the project"
             ),
         )
         .fix(format!(
@@ -2112,22 +2107,20 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
             CODE,
             "warn",
             format!(
-                "GitLab refused OPENTIDE_GITLAB_TOKEN (HTTP {status}) for the resource group {}",
-                gitlab::GROUP
+                "GitLab refused OPENTIDE_GITLAB_TOKEN (HTTP {status}) for the resource group {group}"
             ),
         )
         .fix("use a token with the read_api scope that can read the project, or pass --offline to skip network checks"),
         Ok(gitlab::Outcome::Unexpected(problem)) => Check::new(
             CODE,
             "warn",
-            format!("Could not read the resource group {} ({problem})", gitlab::GROUP),
+            format!("Could not read the resource group {group} ({problem})"),
         ),
         Err(error) => Check::new(
             CODE,
             "warn",
             format!(
-                "Could not ask GitLab for the resource group {} ({error})",
-                gitlab::GROUP
+                "Could not ask GitLab for the resource group {group} ({error})"
             ),
         )
         .fix("check the network or --proxy, or pass --offline to skip network checks"),
@@ -2780,6 +2773,52 @@ mod tests {
                 "skip".to_owned(),
                 "Not checked: --offline".to_owned()
             )]
+        );
+    }
+
+    /// A pipeline whose deploy jobs share one group (a tenant accepts both
+    /// strategies, #3680) is checked on that group, not on the production one
+    /// it no longer has: the row names it and GitLab is asked for it.
+    #[test]
+    fn the_gitlab_resource_group_check_reads_the_shared_group() {
+        use super::gitlab::tests::serve;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".gitlab-ci.yml"),
+            "deploy_staging:\n  resource_group: opentide-deploy\ndeploy_production:\n  resource_group: opentide-deploy\n  script: [true]\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap()
+        };
+        git(&["init", "-q"]);
+        let (port, asked) = serve("200 OK", r#"{"process_mode": "unordered"}"#);
+        let url = format!("http://127.0.0.1:{port}/detections/catalogue.git");
+        assert!(git(&["remote", "add", "origin", &url]).status.success());
+        let found = resource_group_check(dir.path(), &token_env(&[]), false).unwrap();
+        assert_eq!(found.status, "warn", "{}", found.message);
+        assert!(
+            found
+                .message
+                .starts_with("Resource group opentide-deploy has process mode unordered"),
+            "{}",
+            found.message
+        );
+        let fix = found.fix.as_deref().unwrap();
+        assert!(
+            fix.contains("resource_groups/opentide-deploy?process_mode=oldest_first"),
+            "{fix}"
+        );
+        let request = asked.join().unwrap().to_lowercase();
+        assert!(
+            request.starts_with(
+                "get /api/v4/projects/detections%2fcatalogue/resource_groups/opentide-deploy "
+            ),
+            "{request}"
         );
     }
 
