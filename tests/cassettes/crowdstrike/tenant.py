@@ -57,7 +57,11 @@ def _merge(held: dict[str, Any], sent: dict[str, Any]) -> None:
 def _read(remote: str) -> dict[str, Any]:
     """A held rule as a read answers it: its version's ``id`` and its ``rule_id``."""
     rule = HELD[remote]
-    return {**copy.deepcopy(rule), "id": f"version-of-{remote}-{rule['version']}", "rule_id": remote}
+    return {
+        **copy.deepcopy(rule),
+        "id": f"version-of-{remote}-{rule['version']}",
+        "rule_id": remote,
+    }
 
 
 def _token() -> str:
@@ -90,7 +94,9 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length)
         if len(LOG) < 20000:
-            LOG.append({"method": self.command, "path": self.path, "body": raw.decode("utf-8", "replace")})
+            LOG.append(
+                {"method": self.command, "path": self.path, "body": raw.decode("utf-8", "replace")}
+            )
         return raw
 
     def _authorised(self) -> bool:
@@ -153,7 +159,12 @@ class Handler(BaseHTTPRequestHandler):
                 # start gets one (#3580).
                 operation.setdefault("start_on", _now())
                 held.update(
-                    {"rule_id": remote, "created_on": _now(), "last_updated_on": _now(), "version": 1}
+                    {
+                        "rule_id": remote,
+                        "created_on": _now(),
+                        "last_updated_on": _now(),
+                        "version": 1,
+                    }
                 )
                 HELD[remote] = held
             self._answer(
@@ -324,12 +335,28 @@ class Handler(BaseHTTPRequestHandler):
             if text.startswith("min(@ingesttimestamp"):
                 # The backtest's read of the retention: the oldest event is at the window's start.
                 done = {"opentide_oldest": str(start)}
-                self._answer(200, {"done": True, "cancelled": False, "events": [done], "metaData": {"eventCount": 1}})
+                self._answer(
+                    200,
+                    {
+                        "done": True,
+                        "cancelled": False,
+                        "events": [done],
+                        "metaData": {"eventCount": 1},
+                    },
+                )
                 return
             if "select([@timestamp])" in text:
                 # The backtest's replay: three events inside the hour the window asks for.
                 events = [{"@timestamp": str(start + 60000 * step)} for step in (1, 2, 3)]
-                self._answer(200, {"done": True, "cancelled": False, "events": events, "metaData": {"eventCount": 3}})
+                self._answer(
+                    200,
+                    {
+                        "done": True,
+                        "cancelled": False,
+                        "events": events,
+                        "metaData": {"eventCount": 3},
+                    },
+                )
                 return
             self._answer(
                 200,

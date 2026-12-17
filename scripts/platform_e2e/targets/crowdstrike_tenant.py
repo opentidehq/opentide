@@ -3,7 +3,8 @@
 Secrets (``OPENTIDE_E2E_CROWDSTRIKE_<FIELD>``):
 
 ``CLIENT_ID``, ``CLIENT_SECRET``
-    An API client with the scopes **Correlation Rules: Read** and **Correlation Rules: Write** (deploy,
+    An API client with the scopes **Correlation Rules: Read** and **Correlation Rules: Write**
+    (deploy,
     drift), and **NGSIEM: Read** (``opentide query`` and ``opentide backtest``). Nothing else. Use a
     client made for this target.
 ``CUSTOMER_ID``
@@ -12,15 +13,20 @@ Secrets (``OPENTIDE_E2E_CROWDSTRIKE_<FIELD>``):
     Falcon's cloud: ``US-1`` (default), ``US-2``, ``EU-1``, ``US-GOV-1`` or ``US-GOV-2``.
 
 The rules are read and changed through ``/correlation-rules/entities/rules/v1`` (the ids from
-``/correlation-rules/queries/rules/v1``, paged); only a rule named ``e2e<hex> rule NNNN`` is edited or
+``/correlation-rules/queries/rules/v1``, paged); only a rule named ``e2e<hex> rule NNNN`` is edited
+or
 deleted. The rules of the customer are never touched.
 
-Capabilities: the stand-in target's, and the shared ``query`` step is replaced by ``real_query`` (30 days
-instead of 24 hours). ``crowdstrike_stop_bound_removed`` (#3580) runs as on the stand-in: a rule with a stop
-bound loses it, which a ``PATCH`` cannot do, so the deploy deletes and creates it again. A real tenant
+Capabilities: the stand-in target's, and the shared ``query`` step is replaced by ``real_query``
+(30 days
+instead of 24 hours). ``crowdstrike_stop_bound_removed`` (#3580) runs as on the stand-in: a rule
+with a stop
+bound loses it, which a ``PATCH`` cannot do, so the deploy deletes and creates it again. A real
+tenant
 has no write counter, so its "nothing was sent" check is vacuous here; the stand-in target holds it.
 
-**Not verified against a Falcon tenant** (the sandbox this was written in has no CrowdStrike credential): the
+**Not verified against a Falcon tenant** (the sandbox this was written in has no CrowdStrike
+credential): the
 stand-in target's reads are Falcon's own API, but a real answer may differ in a member the stand-in
 fixes (the paging, ``severity``, the start bound's format).
 """
@@ -153,9 +159,7 @@ class CrowdstrikeTenantSession(CrowdstrikeSession):
     def cleanup(self, prefix: str) -> None:
         for held in self._all():
             if real.mine(held.get("name"), prefix):
-                self.stand_in.http(
-                    "DELETE", f"{RULES}?ids={held['rule_id']}", headers=self._auth()
-                )
+                self.stand_in.http("DELETE", f"{RULES}?ids={held['rule_id']}", headers=self._auth())
 
     def write_count(self) -> int | None:
         return None
@@ -188,7 +192,9 @@ class CrowdstrikeTenant(Target):
         if cloud not in CLOUDS:
             raise RuntimeError(f"OPENTIDE_E2E_CROWDSTRIKE_API is one of {', '.join(CLOUDS)}")
         only_reads = real.read_only("crowdstrike")
-        context.log(f"crowdstrike-tenant: {cloud}, {'read only' if only_reads else 'full lifecycle'}")
+        context.log(
+            f"crowdstrike-tenant: {cloud}, {'read only' if only_reads else 'full lifecycle'}"
+        )
         with real.plan(read_only_run=only_reads, bulk_run=real.bulk("crowdstrike")):
             yield CrowdstrikeTenantSession(
                 cloud,

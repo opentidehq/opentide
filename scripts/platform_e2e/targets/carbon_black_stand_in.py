@@ -5,10 +5,12 @@ name, one IOC holding the query) in the watchlist ``opentide``; the report is th
 that is disabled or removed has its report deleted from the tenant:
 
 * ``disable``: absent on purpose. The shared step expects a disabled rule to stay on the tenant;
-  Carbon Black has no state of its own, so ``carbon_black_retire`` (the target's step) asserts that a
+  Carbon Black has no state of its own, so ``carbon_black_retire`` (the target's step) asserts that
+  a
   ``DISABLED`` rule's report leaves the watchlist and the tenant.
 * ``prune``: absent on purpose. ``deploy --prune`` cannot retire a rule whose file is gone (it has
-  no title to find the report by): the row is ``skipped`` and the report stays. ``carbon_black_prune``
+  no title to find the report by): the row is ``skipped`` and the report stays.
+  ``carbon_black_prune``
   asserts that current behaviour (docs/cli/deploy.md, "Carbon Black Cloud reports"); the day it
   retires the report this step fails and says so.
 
@@ -158,7 +160,7 @@ class CarbonBlackSession(StandInSession):
 
 
 def retire(run: Any) -> None:
-    """A ``DISABLED`` rule has its report taken off the watchlist and deleted (no state of its own)."""
+    """A ``DISABLED`` rule has its report taken off the watchlist and deleted (no state)."""
     session: CarbonBlackSession = run.session
     (rule,) = run.new_rules(1, 940)
     run.write_rules([rule])
@@ -207,7 +209,8 @@ def prune_leaves_reports(run: Any) -> None:
 
     run.workspace.remove_rule(rule)
     run.workspace.commit("e2e: remove the rule's file")
-    # Carbon Black keeps no vendor id, so only the run whose diff deleted the file can find the rule:
+    # Carbon Black keeps no vendor id, so only the run whose diff deleted the file can find the
+    # rule:
     # no --all (an --all run finds nothing to retire).
     dry = run.deploy("--prune", "--dry-run")
     run.expect(dry.exit_code == 0, "--prune dry run exits 0", exit_code=dry.exit_code)

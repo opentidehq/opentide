@@ -2,16 +2,23 @@
 
 The two Microsoft hosts are fixed, so the run goes through ``cargo xtask route-proxy``:
 ``login.microsoftonline.com`` (the token) and ``graph.microsoft.com`` (custom detection rules,
-``/beta/security/rules/detectionRules``, and the hunting API) go to the stand-in, behind the recorder.
-The rule is held under the client-provided id ``opentide-<uuid>``; the stand-in also holds the rules its
-recorded scenarios use (``d2``..``d8``), which the run leaves alone (it counts and deletes only its prefix).
+``/beta/security/rules/detectionRules``, and the hunting API) go to the stand-in, behind the
+recorder.
+The rule is held under the client-provided id ``opentide-<uuid>``; the stand-in also holds the
+rules its
+recorded scenarios use (``d2``..``d8``), which the run leaves alone (it counts and deletes only its
+prefix).
 
-Defender keeps no vendor id in deployment state and creates with ``POST`` but updates with ``PATCH``, so
-a plan says ``upsert`` (``action_alias`` reads it as create or update); ``--prune`` finds a deleted file only from
+Defender keeps no vendor id in deployment state and creates with ``POST`` but updates with
+``PATCH``, so
+a plan says ``upsert`` (``action_alias`` reads it as create or update); ``--prune`` finds a deleted
+file only from
 the diff (``defender_prune_from_diff`` replaces the shared ``prune`` step).
 
-The target's own step, ``defender_read_before_write``: opentide ``GET``s a rule before it ``PATCH``es it,
-sends no write for a rule that is already as the file says (``UNCHANGED``) and, for a rule the tenant
+The target's own step, ``defender_read_before_write``: opentide ``GET``s a rule before it
+``PATCH``es it,
+sends no write for a rule that is already as the file says (``UNCHANGED``) and, for a rule the
+tenant
 lost, creates it again with ``POST`` (the read answered 404).
 """
 
@@ -104,7 +111,8 @@ class DefenderSession(StandInSession):
 
     def render_rule(self, rule: RuleSpec) -> str:
         block = (
-            "  microsoft_defender:\n    enabled: true\n    schema: platform::microsoft_defender::1.0\n"
+            "  microsoft_defender:\n    enabled: true\n"
+            "    schema: platform::microsoft_defender::1.0\n"
             f"    status: {rule.status}\n"
             f"    query: |\n      {rule.query}\n"
             "    schedule:\n      frequency: 1H\n"
@@ -150,7 +158,8 @@ class DefenderSession(StandInSession):
             self.out_of_band(id=self._id(rule), delete=True)
             return
         self.out_of_band(
-            id=self._id(rule), merge={"queryCondition": {"queryText": "DeviceProcessEvents | take 1"}}
+            id=self._id(rule),
+            merge={"queryCondition": {"queryText": "DeviceProcessEvents | take 1"}},
         )
 
     def cleanup(self, prefix: str) -> None:
@@ -247,7 +256,8 @@ class DefenderStandIn(Target):
             start_tenant(
                 context, "defender", {"DEFENDER_CLIENT_SECRET": SECRET}, hosts=HOSTS
             ) as tenant,
-            # A plan says `upsert` (a rule is read, then created or replaced): read as create or update.
+            # A plan says `upsert` (a rule is read, then created or replaced): read as create or
+            # update.
             action_alias(
                 context,
                 "upsert",

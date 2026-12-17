@@ -1,12 +1,15 @@
 """Elastic Security against ``tests/cassettes/elastic/tenant.py`` (the Kibana detection engine API).
 
 Kibana and Elasticsearch are the one stand-in (both URLs point at the recorder; the space is
-``soc``, the stand-in's own). Rules are read and changed through ``/s/soc/api/detection_engine/rules``
-with the API key; the three rules the stand-in is seeded with are left alone (the run only counts and
+``soc``, the stand-in's own). Rules are read and changed through
+``/s/soc/api/detection_engine/rules``
+with the API key; the three rules the stand-in is seeded with are left alone (the run only counts
+and
 deletes what carries its prefix).
 
 Elastic keeps no vendor id in deployment state: the deploy names a rule by its ``rule_id``, which is
-the rule's ``metadata.uuid`` (the target's step ``elastic_rule_id`` asserts it, and that Kibana's own
+the rule's ``metadata.uuid`` (the target's step ``elastic_rule_id`` asserts it, and that Kibana's
+own
 ``id`` differs). So ``--prune`` finds a deleted file only from the diff (``elastic_prune_from_diff``
 replaces the shared ``prune`` step).
 """
@@ -69,7 +72,8 @@ class ElasticSession(StandInSession):
         RECREATES_LOST,
         TAMPER_DELETE,
     }
-    # Elasticsearch's `_query`, `_search`, `_eql/search`, `_field_caps` and the rule preview are POSTs
+    # Elasticsearch's `_query`, `_search`, `_eql/search`, `_field_caps` and the rule preview are
+    # POSTs
     # that read.
     read_posts = (r"/_query", r"/_search", r"/_eql/", r"/preview", r"/_field_caps")
     query_for_test = "FROM logs-* | LIMIT 10"

@@ -45,7 +45,8 @@ from urllib.parse import parse_qs, urlsplit
 #: ``STAND_IN_PAGE_SIZE=n``: the rule list comes in pages of n rules (``$skipToken`` is the offset)
 #: instead of the recorded one rule, then the rest.
 PAGE_SIZE = int(os.environ.get("STAND_IN_PAGE_SIZE") or 0)
-#: ``STAND_IN_LIFECYCLE=1``: the backtest's own queries are answered (the oldest record, the rows and
+#: ``STAND_IN_LIFECYCLE=1``: the backtest's own queries are answered (the oldest record, the rows
+#: and
 #: the bins of a span), which the recorded scenarios never send.
 LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
 TOKEN = "arm-access-token-for-the-stand-in"
@@ -254,7 +255,7 @@ SPAN = re.compile(r"opentide_at >= datetime\(([^)]+)\) and opentide_at < datetim
 
 
 def _time(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return datetime.fromisoformat(text)
 
 
 def _stamp(moment: datetime) -> str:
@@ -265,7 +266,8 @@ def _replay(text: str) -> dict[str, Any] | None:
     """The answer to a backtest's query (``LIFECYCLE``), or ``None`` for any other query.
 
     The oldest record of the workspace (thirty days back); for a span, one event at its middle (the
-    rows) or one bin at its start with a count of one (the bins). Columns are the ones the query names,
+    rows) or one bin at its start with a count of one (the bins). Columns are the ones the query
+    names,
     bracket quoted, after ``opentide_at`` (or ``opentide_bin``, ``opentide_count``).
     """
     if "summarize opentide_oldest" in text:

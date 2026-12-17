@@ -74,6 +74,7 @@ def _scope(filter_: dict[str, Any] | None) -> dict[str, str]:
             found[member] = str(ids[0])
     return found
 
+
 COLUMNS = [{"name": "src.process.name", "type": "string"}, {"name": "endpoint.name"}]
 ROWS = [["cmd.exe", "ws-1"], ["powershell.exe", "ws-2"]]
 
@@ -264,7 +265,9 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             WRITES["count"] += 1
             if any(remote in DELETED for remote in ids):
-                self._errors(400, 4000010, "Validation Error", f"Could not find rule with id {ids[0]}")
+                self._errors(
+                    400, 4000010, "Validation Error", f"Could not find rule with id {ids[0]}"
+                )
                 return
             DELETED.update(ids)
             for remote in ids:

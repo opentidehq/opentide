@@ -1,11 +1,14 @@
 """Datadog Cloud SIEM against ``tests/cassettes/datadog/tenant.py``.
 
-The schema wants ``api_url`` to be ``https://`` (``opentide validate`` rejects an ``http://`` one), so
+The schema wants ``api_url`` to be ``https://`` (``opentide validate`` rejects an ``http://`` one),
+so
 the tenant names ``site = "datadoghq.com"`` and the route proxy sends ``api.datadoghq.com`` to the
-stand-in (behind the recorder). Rules are read and changed through the Cloud SIEM API (``/api/v2/security_monitoring/rules``)
+stand-in (behind the recorder). Rules are read and changed through the Cloud SIEM API
+(``/api/v2/security_monitoring/rules``)
 with the two keys; the stand-in's ``/__stand-in/tamper`` is the console edit.
 
-The target's own step, ``datadog_rule_versions``: Datadog numbers a rule's revisions and answers ``409``
+The target's own step, ``datadog_rule_versions``: Datadog numbers a rule's revisions and answers
+``409``
 to a ``PUT`` whose ``version`` is stale. opentide reads the rule, sends the ``version`` it read and
 sends nothing for an unchanged rule, so a version moves exactly once per real change.
 """
@@ -70,7 +73,8 @@ class DatadogSession(StandInSession):
         RECREATES_LOST,
     }
     # BACKTEST is absent on purpose: the connector replays a rule through Datadog's historical jobs
-    # (`/siem-historical-detections`, not modelled) or, paced at four queries a minute, over windows of
+    # (`/siem-historical-detections`, not modelled) or, paced at four queries a minute, over
+    # windows of
     # three days or more; the lifecycle's one-day replay cannot run (STAND_INS.md, "Datadog").
     query_for_test = "source:cloudtrail"
 
@@ -80,12 +84,12 @@ class DatadogSession(StandInSession):
         self.platform_toml = (
             '[platform]\nenabled = true\nname = "Datadog stand-in"\n\n'
             '[[tenants]]\nname = "lab"\nstrategies = ["PREVIEW", "RELEASE"]\n'
-                        '[tenants.setup]\nsite = "datadoghq.com"\n'
+            '[tenants.setup]\nsite = "datadoghq.com"\n'
             'api_key = "$DD_E2E_API_KEY"\napp_key = "$DD_E2E_APP_KEY"\n'
         )
 
     def api_headers(self) -> dict[str, str]:
-        """The headers of a read through Cloud SIEM's own API (a real tenant's keys in a subclass)."""
+        """The headers of a read through Cloud SIEM's own API (real keys in a subclass)."""
         return dict(KEYS)
 
     # -- rules ----------------------------------------------------------------------------
@@ -124,7 +128,9 @@ class DatadogSession(StandInSession):
             return Observed(present=False)
         held = found[0]
         # Read through the Cloud SIEM API too (what a console user would see), not only the state.
-        status, body = self.stand_in.http("GET", f"{RULES}/{held['id']}", headers=self.api_headers())
+        status, body = self.stand_in.http(
+            "GET", f"{RULES}/{held['id']}", headers=self.api_headers()
+        )
         if status == 200 and isinstance(body, dict):
             held = body
         queries = held.get("queries") or [{}]
@@ -163,7 +169,7 @@ class DatadogSession(StandInSession):
 
 
 def rule_versions(run: Any) -> None:
-    """A rule's ``version`` moves once per change, a stale one is a 409, a console edit is a change."""
+    """A rule's ``version`` moves once per change; a stale one is a 409; a console edit counts."""
     session: DatadogSession = run.session
     (rule,) = run.new_rules(1, 920)
     run.write_rules([rule])
@@ -195,7 +201,10 @@ def rule_versions(run: Any) -> None:
 
     # A PUT that carries the version the rule had before is Datadog's 409: nothing is written.
     status, body = session.stand_in.http(
-        "PUT", f"{RULES}/{rule_id}", {"name": rule.name, "version": first}, headers=session.api_headers()
+        "PUT",
+        f"{RULES}/{rule_id}",
+        {"name": rule.name, "version": first},
+        headers=session.api_headers(),
     )
     run.expect(status == 409, "a stale version is refused with 409", status=status, body=body)
     run.expect(
@@ -231,7 +240,7 @@ class DatadogStandIn(Target):
     """The Datadog stand-in."""
 
     name = "datadog-stand-in"
-    description = "Datadog Cloud SIEM: tests/cassettes/datadog/tenant.py, through the route proxy (api.datadoghq.com)"
+    description = "Datadog Cloud SIEM: tests/cassettes/datadog/tenant.py, through the route proxy"
 
     @contextlib.contextmanager
     def attach(self, context: AttachContext) -> Iterator[Session]:

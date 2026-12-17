@@ -2,20 +2,24 @@
 
 A real tenant is shared with people, so these targets are careful in ways a stand-in need not be:
 
-* every target is gated on secrets (:func:`missing`); without them it is reported ``skipped`` and never
+* every target is gated on secrets (:func:`missing`); without them it is reported ``skipped`` and
+never
   fails the run, unless ``OPENTIDE_E2E_REQUIRED=1``;
 * every object the run makes carries the run's unique prefix (``e2e<hex>``, drawn per run by the
   harness); :func:`mine` is the one test of a name that every delete or edit of a session passes
   first, so a name without the prefix is never touched, whatever the tenant holds;
 * a target's secrets are named ``OPENTIDE_E2E_<PLATFORM>_<FIELD>``; the ones that name a *write*
   credential are separate from read credentials where the platform allows (Carbon Black);
-* ``OPENTIDE_E2E_<PLATFORM>_READ_ONLY=1`` (or ``OPENTIDE_E2E_REAL_READ_ONLY=1`` for all) runs only the
+* ``OPENTIDE_E2E_<PLATFORM>_READ_ONLY=1`` (or ``OPENTIDE_E2E_REAL_READ_ONLY=1`` for all) runs only
+the
   read steps (``validate``, ``validate query --live``, ``query``, ``backtest``) and its API client
-  (:class:`RealApi`) refuses any request but a ``GET`` (``HEAD``), so a run that was told to read cannot
+  (:class:`RealApi`) refuses any request but a ``GET`` (``HEAD``), so a run that was told to read
+  cannot
   write through the target's own reads either (``opentide`` itself never deploys: the plan has no
   deploy step);
 * the bulk step (more than ``max_changed_rules`` rules, 61 by default) is off unless
-  ``OPENTIDE_E2E_<PLATFORM>_BULK=1`` or ``OPENTIDE_E2E_REAL_BULK=1``: it creates that many rules on a
+  ``OPENTIDE_E2E_<PLATFORM>_BULK=1`` or ``OPENTIDE_E2E_REAL_BULK=1``: it creates that many rules on
+  a
   shared tenant.
 
 The harness has no knob for a shorter plan, so :func:`plan` swaps ``lifecycle.PLAN`` for the run (as
@@ -67,7 +71,7 @@ def flag(*names: str) -> bool:
 
 
 def read_only(platform: str) -> bool:
-    """Whether the run is told to read only (``OPENTIDE_E2E_<PLATFORM>_READ_ONLY`` or the global)."""
+    """Whether the run reads only (``OPENTIDE_E2E_<PLATFORM>_READ_ONLY`` or the global one)."""
     return flag(f"OPENTIDE_E2E_{platform.upper()}_READ_ONLY", "OPENTIDE_E2E_REAL_READ_ONLY")
 
 
@@ -89,7 +93,7 @@ def mine(name: object, prefix: str | None = None) -> bool:
 
 
 def proxy_env() -> dict[str, str]:
-    """``OPENTIDE_PROXY`` and ``SSL_CERT_FILE`` for ``opentide`` when the machine goes through a proxy.
+    """``OPENTIDE_PROXY`` and ``SSL_CERT_FILE`` for ``opentide`` when the machine uses a proxy.
 
     The harness scrubs the machine's proxy variables from the binary's environment (a stand-in must
     never go through one); a real tenant behind a corporate or sandbox proxy needs it back. On a
@@ -110,7 +114,8 @@ class RealApi:
     """A vendor's HTTPS API: the :meth:`StandIn.http` signature, through the machine's proxy.
 
     Used for the independent reads of a session (they share no code with ``opentide``). With
-    *read_only* any method but ``GET`` and ``HEAD`` raises. A ``429`` or a gateway error on a read is
+    *read_only* any method but ``GET`` and ``HEAD`` raises. A ``429`` or a gateway error on a read
+    is
     tried again twice.
     """
 
@@ -145,7 +150,7 @@ class RealApi:
                 f"{self.url}{path}", data=data, method=method, headers=request_headers
             )
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as answer:  # noqa: S310
+                with urllib.request.urlopen(request, timeout=self.timeout) as answer:
                     status, raw = answer.status, answer.read()
             except urllib.error.HTTPError as error:
                 status, raw = error.code, error.read()
@@ -161,9 +166,10 @@ class RealApi:
 
 @contextlib.contextmanager
 def plan(*, read_only_run: bool, bulk_run: bool) -> Iterator[None]:
-    """For the run, the lifecycle's plan: all of it, or only its reads, without the bulk step unless asked.
+    """For the run, the lifecycle's plan: all of it, or only its reads (no bulk step unless asked).
 
-    The reads are ``validate``, ``validate query --live``, ``query`` and ``backtest``: none writes to
+    The reads are ``validate``, ``validate query --live``, ``query`` and ``backtest``: none writes
+    to
     the tenant, and none needs a deployed rule (the rule files are in the workspace).
     """
     import lifecycle
@@ -176,7 +182,8 @@ def plan(*, read_only_run: bool, bulk_run: bool) -> Iterator[None]:
             Plan("validate_query_live", ("validate",), LIVE_VALIDATE),
             Plan("query", ("validate",), QUERY),
             Plan("backtest", ("validate",), BACKTEST),
-            # The anchor of the target's own steps (they run after this one); a read-only session has
+            # The anchor of the target's own steps (they run after this one); a read-only session
+            # has
             # neither capability, so it is reported skipped.
             Plan("drift_missing", ("validate",), (DRIFT, TAMPER_DELETE)),
         )
@@ -195,13 +202,16 @@ def windowed_query(query: str, since: str = "30d") -> ExtraStep:
     """A target's own ``query`` step for a tenant that may be quiet for a day.
 
     The shared ``query`` step reads the last 24 hours and wants a row; a real organisation may have
-    had no event that day. This one reads *since* back, wants a row, and runs ``--rule`` over the same
+    had no event that day. This one reads *since* back, wants a row, and runs ``--rule`` over the
+    same
     window (the rule's query, whatever it returns: it only has to be accepted and run).
     """
 
     def step(run: Any) -> None:
         platform, tenant = run.session.platform, run.session.tenant
-        adhoc = run.run("query", "--platform", platform, "--tenant", tenant, "--since", since, query)
+        adhoc = run.run(
+            "query", "--platform", platform, "--tenant", tenant, "--since", since, query
+        )
         run.expect(
             adhoc.exit_code == 0,
             "query exits 0",

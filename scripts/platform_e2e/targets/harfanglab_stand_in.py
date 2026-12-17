@@ -1,10 +1,12 @@
 """HarfangLab against ``tests/cassettes/harfanglab/tenant.py`` (a Sigma rule per lifecycle rule).
 
 The tenant's ``url`` is the recorder's. A Sigma rule is held by the tenant under its own uuid
-(``PUT <endpoint>/<uuid>/``, ``POST`` when that answers 404; the stand-in needs ``STAND_IN_LIFECYCLE``
+(``PUT <endpoint>/<uuid>/``, ``POST`` when that answers 404; the stand-in needs
+``STAND_IN_LIFECYCLE``
 for the id). HarfangLab keeps no vendor id, so ``--prune`` finds a deleted file only from the diff:
 the shared ``prune`` step is left out and ``harfanglab_prune_from_diff`` runs it the way the product
-does it. ``query`` runs a telemetry search (canned rows) but cannot run a rule (``--rule`` is a usage error), so
+does it. ``query`` runs a telemetry search (canned rows) but cannot run a rule (``--rule`` is a
+usage error), so
 the shared ``query`` step is left out for ``harfanglab_query``; there is no backtest and no live
 validation (``supported: false``).
 """
@@ -60,7 +62,8 @@ class HarfangLabSession(StandInSession):
         RECREATES_LOST,
         TAMPER_DELETE,
     }
-    # PRUNE and QUERY are absent on purpose (see the module's note); so are LIVE_VALIDATE, BACKTEST and
+    # PRUNE and QUERY are absent on purpose (see the module's note); so are LIVE_VALIDATE, BACKTEST
+    # and
     # UNCHANGED (a redeploy is a `PUT` of every rule: HarfangLab is not read before it is written).
 
     def __init__(self, tenant: Tenant) -> None:
@@ -157,7 +160,8 @@ class HarfangLabStandIn(Target):
     def attach(self, context: AttachContext) -> Iterator[Session]:
         with (
             start_tenant(context, "harfanglab", {"HARFANGLAB_API_TOKEN": TOKEN}) as tenant,
-            # A rule is put at its uuid, created when the tenant answers 404: the plan says `upsert`.
+            # A rule is put at its uuid, created when the tenant answers 404: the plan says
+            # `upsert`.
             action_alias(
                 context,
                 "upsert",

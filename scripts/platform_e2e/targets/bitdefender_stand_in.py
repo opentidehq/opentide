@@ -63,7 +63,8 @@ class BitdefenderSession(StandInSession):
         RECREATES_LOST,
         TAMPER_DELETE,
     }
-    # No LIVE_VALIDATE (`supported: false`), QUERY (no query runner) or BACKTEST (none); no UNCHANGED
+    # No LIVE_VALIDATE (`supported: false`), QUERY (no query runner) or BACKTEST (none); no
+    # UNCHANGED
     # (the connector does not read before it writes: every redeploy is an update).
 
     def __init__(self, tenant: Tenant) -> None:
@@ -145,7 +146,9 @@ class BitdefenderStandIn(Target):
     """The Bitdefender stand-in."""
 
     name = "bitdefender-stand-in"
-    description = "Bitdefender GravityZone: tests/cassettes/bitdefender/tenant.py, through url (slow: paced)"
+    description = (
+        "Bitdefender GravityZone: tests/cassettes/bitdefender/tenant.py, through url (slow: paced)"
+    )
 
     @contextlib.contextmanager
     def attach(self, context: AttachContext) -> Iterator[Session]:

@@ -5,19 +5,25 @@ Secrets (``OPENTIDE_E2E_SENTINEL_ONE_<FIELD>``):
 ``URL``
     The console's URL (``https://<name>.sentinelone.net``).
 ``ACCOUNT_ID``
-    The id of the account the rules belong to (the tenant's ``account_id``): use a **test account** or a
+    The id of the account the rules belong to (the tenant's ``account_id``): use a **test account**
+    or a
     site of its own, never the production one.
 ``API_TOKEN``
-    The API token of a service user scoped to that account (or its site) whose role may view, create, edit
-    and delete STAR custom rules (``/web/api/v2.1/cloud-detection/rules``) and run Deep Visibility queries
-    (``/web/api/v2.1/dv/events/pq``: ``opentide query``, ``validate query --live``, ``backtest``). The
+    The API token of a service user scoped to that account (or its site) whose role may view,
+    create, edit
+    and delete STAR custom rules (``/web/api/v2.1/cloud-detection/rules``) and run Deep Visibility
+    queries
+    (``/web/api/v2.1/dv/events/pq``: ``opentide query``, ``validate query --live``, ``backtest``).
+    The
     endpoints are what the connector calls; SentinelOne's role names for them are the console's, not
     checked here.
 
-A rule is named ``e2e<hex> rule NNNN``; the console is read and changed through the management API with
+A rule is named ``e2e<hex> rule NNNN``; the console is read and changed through the management API
+with
 the scope ``accountIds``, and only a rule with the run's prefix is edited or deleted.
 
-Capabilities: the stand-in target's, the shared ``query`` step replaced by ``real_query`` (30 days), and no
+Capabilities: the stand-in target's, the shared ``query`` step replaced by ``real_query`` (30
+days), and no
 write counter (so the "nothing was sent" checks are by the commands' own answers).
 
 **Not verified against a console** (the sandbox this was written in has no SentinelOne credential).
@@ -177,7 +183,9 @@ class SentinelOneTenant(Target):
     def attach(self, context: AttachContext) -> Iterator[Session]:
         url = (real.secret(SECRETS[0]) or "").rstrip("/")
         only_reads = real.read_only("sentinel_one")
-        context.log(f"sentinel_one-tenant: {url}, {'read only' if only_reads else 'full lifecycle'}")
+        context.log(
+            f"sentinel_one-tenant: {url}, {'read only' if only_reads else 'full lifecycle'}"
+        )
         with real.plan(read_only_run=only_reads, bulk_run=real.bulk("sentinel_one")):
             yield SentinelOneTenantSession(
                 url,

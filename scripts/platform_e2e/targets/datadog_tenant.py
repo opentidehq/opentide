@@ -4,17 +4,22 @@ Secrets (``OPENTIDE_E2E_DATADOG_<FIELD>``):
 
 ``API_KEY``, ``APP_KEY``
     An API key and an application key of a service account whose application key is scoped to
-    ``security_monitoring_rules_read``, ``security_monitoring_rules_write`` (``validate query --live``
+    ``security_monitoring_rules_read``, ``security_monitoring_rules_write`` (``validate query
+    --live``
     validates every rule whole, which needs write) and ``logs_read_data`` (searches). Nothing else.
 ``SITE`` (optional)
     The Datadog site, ``datadoghq.com`` by default (``datadoghq.eu``, ``us3.datadoghq.com``, ...).
 
-The run's rules are named ``e2e<hex> rule NNNN``; the tenant is read and cleaned through Cloud SIEM's own
-API (``/api/v2/security_monitoring/rules``) and only a rule whose name carries that prefix is edited or
+The run's rules are named ``e2e<hex> rule NNNN``; the tenant is read and cleaned through Cloud
+SIEM's own
+API (``/api/v2/security_monitoring/rules``) and only a rule whose name carries that prefix is
+edited or
 deleted. The organisation's own rules (default and custom) are never touched.
 
-Capabilities: the stand-in target's, but ``BACKTEST`` and the shared ``query`` (which reads 24 hours: ``real_query`` reads 30 days) (Datadog's historical detection jobs create jobs
-in the organisation, and the lifecycle's one-day replay is not what they take), and a backtest is also
+Capabilities: the stand-in target's, but ``BACKTEST`` and the shared ``query`` (which reads 24
+hours: ``real_query`` reads 30 days) (Datadog's historical detection jobs create jobs
+in the organisation, and the lifecycle's one-day replay is not what they take), and a backtest is
+also
 paced at four queries a minute. With ``OPENTIDE_E2E_DATADOG_READ_ONLY=1`` only ``validate``,
 ``validate query --live`` and ``query`` run.
 """
@@ -154,7 +159,8 @@ class DatadogTenantSession(DatadogSession):
         return {"site": self.api.url, "read_only": self.read_only}
 
     def extra_steps(self) -> list[ExtraStep]:
-        # The shared `query` step reads 24 hours and wants a row; an organisation can be quiet that long.
+        # The shared `query` step reads 24 hours and wants a row; an organisation can be quiet that
+        # long.
         steps = [real.windowed_query("*")]
         if not self.read_only:
             steps.append(ExtraStep("datadog_rule_versions", rule_versions, capability=KEEPS_IDS))

@@ -82,7 +82,8 @@ MESSAGES_HELD: list[dict[str, Any]] = [
 ]
 
 if LIFECYCLE:
-    # `STAND_IN_LIFECYCLE=1`: the held messages are recent, so a search of the last hours finds them.
+    # `STAND_IN_LIFECYCLE=1`: the held messages are recent, so a search of the last hours finds
+    # them.
     _NOW = datetime.now(UTC)
     for _age, _message in zip((30, 90), MESSAGES_HELD, strict=False):
         _stamp = _NOW - timedelta(minutes=_age)
@@ -240,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         self._answer(404, {"message": "Not found."})
 
     def _aggregate(self, body: dict[str, Any]) -> None:
-        """``POST /api/search/aggregate`` (``STAND_IN_LIFECYCLE=1``): a count over the held messages.
+        """``POST /api/search/aggregate`` (``STAND_IN_LIFECYCLE=1``): a count of the held messages.
 
         The messages the stand-in holds are of 2026-10-26, so a window of the lifecycle's holds none
         and every count is a table without rows (Graylog answers no bucket for an empty window).
@@ -307,14 +308,18 @@ class Handler(BaseHTTPRequestHandler):
         offset = 0
         if LIFECYCLE:
             # `STAND_IN_LIFECYCLE=1`: the search honours the window, the order and the offset, so a
-            # backtest that pages stops when the pages do (the recorded scenarios hold both messages).
+            # backtest that pages stops when the pages do (the recorded scenarios hold both
+            # messages).
             window = body.get("timerange") or {}
             low, high = str(window.get("from") or ""), str(window.get("to") or "~")
             held = [m for m in held if low <= m["timestamp"] <= high]
-            held = sorted(held, key=lambda m: m["timestamp"], reverse=body.get("sort_order") != "asc")
+            held = sorted(
+                held, key=lambda m: m["timestamp"], reverse=body.get("sort_order") != "asc"
+            )
             offset = body.get("from") if isinstance(body.get("from"), int) else 0
         rows = [
-            [message.get(field, "-") for field in fields] for message in held[offset : offset + limit]
+            [message.get(field, "-") for field in fields]
+            for message in held[offset : offset + limit]
         ]
         self._answer(
             200,

@@ -210,3 +210,115 @@ that prefix: on a real tenant it is what keeps the run from touching anything el
 | `crowdstrike-stand-in` | `tests/cassettes/crowdstrike/tenant.py` behind the route proxy | `crowdstrike_stop_bound_removed` (#3580, PR #3978): a rule with a stop bound is deployed, the bound removed from the file, the deploy deletes and recreates it (new vendor id, the tenant's start kept, state updated); unchanged sends nothing |
 | `sentinel_one-stand-in` | `tests/cassettes/sentinel_one/tenant.py` through `url` | |
 | `sysdig-stand-in` | `tests/cassettes/sysdig/tenant.py` through `url` | `sysdig_falco_definitions`: Falco macros and lists (create, update, unchanged, append, delete) and `--retire-definitions` |
+
+## Stand-in and real-tenant targets
+
+Every platform has a stand-in target (group `stand-ins`: no secret, no network, runs anywhere the binary
+and `cargo xtask route-proxy` do), and the platforms whose connector can be configured from secrets
+have a real-tenant target (group `real-tenants`: skipped, never failed, while its secrets are unset;
+`OPENTIDE_E2E_REQUIRED=1` turns a skip into a failure). Each module declares `GROUPS = {"stand-ins"}` or
+`{"real-tenants"}` at module level, for the group mechanism of the runner and the workflow. The three
+stand-ins of the first tier (`crowdstrike`, `sentinel_one`, `sysdig`) predate the declaration: group them as
+`stand-ins`.
+
+### Stand-in targets
+
+`targets/_stand_ins.py` is their shared support: a *recorder* (a forwarding proxy in front of the
+stand-in that counts the writes and keeps the request log, so `counts_writes` and the read-before-write
+assertions hold on every platform), `StandInSession` (state, tamper and write counts through
+`/__stand-in/*`), `render_rule` (the `rule::1.0` envelope), `action_alias` and `prune_from_diff` (below),
+and `adhoc_query_step`. The stand-ins run with `STAND_IN_LIFECYCLE=1` (`tests/cassettes/STAND_INS.md`).
+
+| Target | Reached through | Capabilities left out | Target's own steps | Run time |
+|---|---|---|---|---|
+| `datadog-stand-in` | route proxy, `api.datadoghq.com` (`api_url` must be `https://`) | `backtest` (no historical-detection jobs; paced at 4 queries a minute) | `datadog_rule_versions`: the version moves once per change, an unchanged redeploy leaves it, a stale `PUT` is 409, a console edit bumps it and `drift fix` after one is not a 409 | 1 min |
+| `exabeam-stand-in` | route proxy, `api.eu.exabeam.cloud` | `unchanged` (every redeploy is an `update`) | | 1 min (the connector paces itself at 100 requests a minute of real time) |
+| `google_secops-stand-in` | `endpoint`, a service-account key whose `token_uri` is the stand-in | `query` (`query --rule` of a YARA-L rule is a usage error) | `google_secops_deployment` (enable, disable, re-enable, `deletion = "archive"` leaves the rule archived and disabled, `--prune`), `google_secops_query` (an ad hoc UDM search returns rows; `--rule` is exit 2, `usage_invalid_value`) | 1 min |
+| `bitdefender-stand-in` | `url` | `live_validate`, `query`, `backtest` (no tenant check, no query runner), `unchanged` | | **12 min** (the connector's own pacing, 5 creates a minute: the bulk step alone is 11 min) |
+| `carbon_black-stand-in` | `url` | `keeps_ids` (no vendor id), `disable`, `prune` (Carbon Black cannot retire a report whose file is gone) | `carbon_black_retire` (a `DISABLED` rule's report is deleted), `carbon_black_prune` (`--prune` of a deleted file: the delete row is `skipped`, the report stays: asserts the documented behaviour) | 1 min |
+| `harfanglab-stand-in` | `url` | `live_validate`, `backtest`, `unchanged` (a `PUT` every time), `query`, `prune`, `keeps_ids` | `harfanglab_prune_from_diff`, `harfanglab_query` (a telemetry search: a source word and a filter, not a rule) | 1 min |
+| `elastic-stand-in` | `url` and `elasticsearch_url` | `prune`, `keeps_ids` (no vendor id: the rule is held at its `rule_id`) | `elastic_rule_id` (`rule_id` is the rule's uuid, Kibana's own `id` is another, `GET ?rule_id=` finds it), `elastic_prune_from_diff` | 1 min |
+| `splunk-stand-in` | route proxy, `splunk.e2e.invalid:8089` (TLS only) | `backtest` (the replay runs asynchronous search jobs the stand-in does not serve), `prune`, `keeps_ids` | `splunk_prune_from_diff` | 1 min |
+| `graylog-stand-in` | `url` | `unchanged` (a redeploy is an update) | | 1 min |
+| `sentinel-stand-in` | route proxy: Entra, ARM, Log Analytics | `prune`, `keeps_ids` | `sentinel_read_before_write` (a rule is read before it is written, an unchanged one is read and nothing else, a lost one is read as 404 and written again), `sentinel_prune_from_diff` | 1 min |
+| `microsoft_defender-stand-in` | route proxy: Entra, Graph | `prune`, `keeps_ids` | `defender_read_before_write` (`GET` 404 then `POST` 201; `GET` 200 only when unchanged; `GET` then `PATCH`; a lost rule is read 404 and created again), `defender_prune_from_diff` | 1 min |
+
+The slow connectors are slow on purpose and the harness cannot shorten the bulk step (it always
+creates at least `max_changed_rules + 1` rules, 51; `run.py` asks for 60): Bitdefender's 12 minutes is
+the connector's pacing and fits the nightly's budget on its own; Exabeam's 100 requests a minute and
+Carbon Black's watchlist rewrite for every rule (about 90 s for 60 rules) cost a minute each. A harness
+knob `bulk_rules` per target would let a slow platform run the guard's refusal and `--allow-bulk` with
+fewer rules than the guard's limit allows only if the limit moved too, so none is wanted: the guard is
+what the step tests.
+
+**Stateless platforms say `upsert`.** Carbon Black, HarfangLab, Elastic, Splunk, Sentinel and Defender write a
+rule with the one call that creates or replaces it, so a plan and a result say `upsert` where the shared
+steps ask for `create` and `update`. `action_alias(context, "upsert", platform, held)` rewrites the
+`deploy` document of a run (a row is an `update` when the tenant held the rule before the command, else a
+`create`; the tally is recounted) so the shared steps run; each target's own steps run through the same
+patch of `Lifecycle.run`, so they assert the platform's words only where they say so. **A `Session.create_action`
+(the action a first write reports) would replace the patch.**
+
+**`--prune` without a vendor id.** The shared `prune` step runs `deploy --all --prune`, which retires a rule
+only where deployment state recorded an id. A platform with no id (the six above) retires only from the
+diff: `prune_from_diff(name, index)` deploys a rule, removes its file in a commit, asserts `--all --prune`
+leaves it, that `deploy --prune --dry-run` plans a retirement (`retired: true`) and that `deploy --prune`
+deletes it.
+
+**Product findings.** `opentide drift` of Microsoft Defender reports every rule `drifted` straight after a
+clean deploy (`differences[0].expected` is the list of requests, `[{method, url, body}]`, not the body),
+the same as the known CrowdStrike and SentinelOne finding: the steps `confirm_drift`, `update_drift`,
+`drift_detect`, `drift_fix`, `drift_missing`, `disable_drift` and `delete_drift` of
+`microsoft_defender-stand-in` fail until it is fixed. Sentinel, Datadog, Exabeam, Google SecOps, Carbon Black,
+HarfangLab, Elastic, Splunk and Graylog compare as they should.
+
+### Real-tenant targets
+
+Each reads its secrets from the environment (a GitHub Actions secret of the same name). `prerequisites()`
+names the ones that are unset, and the target is reported `skipped`.
+
+| Target | Secrets | Scopes the secrets need (and no more) |
+|---|---|---|
+| `datadog-tenant` | `OPENTIDE_E2E_DATADOG_API_KEY`, `OPENTIDE_E2E_DATADOG_APP_KEY`, `OPENTIDE_E2E_DATADOG_SITE` (default `datadoghq.com`) | a service account's application key scoped to `security_monitoring_rules_read`, `security_monitoring_rules_write` (`validate query --live` validates rules whole), `logs_read_data` (searches) |
+| `sysdig-tenant` | `OPENTIDE_E2E_SYSDIG_URL`, `OPENTIDE_E2E_SYSDIG_API_TOKEN`, `OPENTIDE_E2E_SYSDIG_POLICY_ID` | a service user's API token that may create, edit and delete custom rules and edit runtime policies; the policy is a falco policy made for this target alone (the run's rules join and leave it, no other policy is written) |
+| `crowdstrike-tenant` | `OPENTIDE_E2E_CROWDSTRIKE_CLIENT_ID`, `_CLIENT_SECRET`, `_CUSTOMER_ID`, `_API` (default `US-1`) | API client scopes Correlation Rules read and write, NGSIEM read (query and backtest) |
+| `sentinel_one-tenant` | `OPENTIDE_E2E_SENTINEL_ONE_URL`, `_ACCOUNT_ID`, `_API_TOKEN` | a service user scoped to a test account, whose role views, creates, edits and deletes STAR custom rules and runs Deep Visibility queries |
+| `carbon_black-tenant` | read only: `OPENTIDE_CBC_URL`, `OPENTIDE_CBC_ORG_KEY`, `OPENTIDE_CBC_TOKEN` (`<api secret>/<api id>`), the secrets the repository's `oracle.yml` and `nightly.yml` already pass; full lifecycle: also `OPENTIDE_E2E_CBC_WATCHLIST` (the name or id of a watchlist made for the run) and `OPENTIDE_E2E_CBC_WRITE_TOKEN` | read only: a custom API key with `org.search.events` READ; full: the write token adds watchlist (`org.feeds.watchlists`) and report (`org.feeds`) create, read, update and delete |
+
+Not covered: Splunk, Elastic, Graylog (real containers: the container targets), Sentinel and Defender (an
+Entra app registration with write access to a workspace is not a secret to leave in a repository without
+a decision of its own; their stand-ins cover the connector), Exabeam, Google SecOps, Bitdefender and
+HarfangLab (no tenant to derive a configuration from).
+
+Rules of a real tenant, enforced in the code:
+
+* a run's objects are named `e2e<hex> rule NNNN`, the hex drawn per run; every delete or edit of a session
+  goes through `real.mine(name)`, so a name without that shape is never touched, and `cleanup(prefix)` deletes
+  by the run's own prefix, always, in a `finally`;
+* `OPENTIDE_E2E_<PLATFORM>_READ_ONLY=1` (or `OPENTIDE_E2E_REAL_READ_ONLY=1`) runs only `validate`,
+  `validate query --live`, the target's `real_query` (`query` over 30 days, then `--rule`) and `backtest`
+  where the platform has them. The plan has no `deploy`, and the session's API client raises on any method
+  but `GET`. Carbon Black runs read only whenever the two write secrets are unset;
+* the bulk step (61 rules) is off unless `OPENTIDE_E2E_<PLATFORM>_BULK=1` (or `OPENTIDE_E2E_REAL_BULK=1`);
+* the shared `query` step wants a row in the last 24 hours, which a quiet organisation does not have: the
+  real targets drop the capability and run `real_query` instead;
+* behind a proxy (a corporate one, the sandbox's) set `HTTPS_PROXY`: the target passes it to `opentide` as
+  `OPENTIDE_PROXY`, with `SSL_CERT_FILE`.
+
+**What was verified.** Datadog (`datadoghq.eu`) and Sysdig (EU3) against the real tenants through the
+sandbox's injected credentials, read only: `validate`, `validate query --live` (rules validated whole through
+`rules/validation`), `query` over 30 days and `--rule` for Datadog; `validate`, `opentide sync sysdig`
+(policies, macros, lists and rule names read) and the policy lookup for Sysdig. The writes of every real target
+are verified only against the stand-ins: the SentinelOne and Carbon Black sessions run the full lifecycle
+against `tests/cassettes/{sentinel_one,carbon_black}/tenant.py` through their URL setting (the
+`drift` failures of SentinelOne are the known finding); the CrowdStrike session's real paths (the token
+request, the paged id list, `ids=` chunks) and every platform's write path against the real API are not.
+
+### What a target cannot say (harness knobs that would replace shims)
+
+* `Session.create_action` (or a general alias) in place of `action_alias`'s patch of `Lifecycle.run`;
+* a way to give a target a shorter plan, in place of `real.plan`'s swap of `lifecycle.PLAN`: the read-only
+  mode of a real tenant needs it, and so would a target that cannot deploy;
+* a per-target query window for the shared `query` step (`--since`), in place of the `real_query` extra step;
+* a per-target `prune` step, in place of the extra steps `*_prune_from_diff`: the shared one runs
+  `--all --prune` and cannot see a rule that kept no id.

@@ -247,7 +247,7 @@ def _replay(query: str) -> dict[str, Any] | None:
         return None
 
     def moment(text: str) -> datetime:
-        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return datetime.fromisoformat(text)
 
     def stamp(value: datetime) -> str:
         return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")

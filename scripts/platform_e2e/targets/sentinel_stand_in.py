@@ -6,7 +6,8 @@ The three Microsoft hosts are fixed, so the run goes through ``cargo xtask route
 (``alertRules/<uuid>``) written with a ``PUT``.
 
 Sentinel keeps no vendor id in deployment state and writes with the one ``PUT`` that creates or
-replaces, so a plan says ``upsert`` (``action_alias`` reads it as create or update) and ``--prune`` finds
+replaces, so a plan says ``upsert`` (``action_alias`` reads it as create or update) and ``--prune``
+finds
 a deleted file only from the diff (``sentinel_prune_from_diff`` replaces the shared ``prune`` step).
 
 The target's own step, ``sentinel_read_before_write``: before it writes or deletes a rule opentide
@@ -96,7 +97,8 @@ class SentinelSession(StandInSession):
             uuid=self.new_uuid(prefix, index),
             name=f"{prefix} rule {index:04d}",
             query=(
-                f"SecurityEvent | where EventID == 4688 and Process == 'tool{index:04d}r{revision}.exe' "
+                "SecurityEvent | where EventID == 4688 "
+                f"and Process == 'tool{index:04d}r{revision}.exe' "
                 "| project TimeGenerated, Computer, EventID"
             ),
             severity=SEVERITIES[revision % len(SEVERITIES)],
@@ -160,7 +162,9 @@ class SentinelSession(StandInSession):
         if mode == "delete":
             self.out_of_band(name=held["name"], delete=True)
             return
-        self.out_of_band(name=held["name"], merge={"properties": {"query": "SecurityEvent | take 1"}})
+        self.out_of_band(
+            name=held["name"], merge={"properties": {"query": "SecurityEvent | take 1"}}
+        )
 
     def cleanup(self, prefix: str) -> None:
         for name, held in self._rules().items():
@@ -180,7 +184,7 @@ def _rule_calls(session: SentinelSession, mark: int) -> list[Any]:
 
 
 def read_before_write(run: Any) -> None:
-    """A rule is read (``GET``) before it is written or deleted; nothing is sent for an unchanged one."""
+    """A rule is read (``GET``) before it is written; nothing is sent for an unchanged one."""
     session: SentinelSession = run.session
     (rule,) = run.new_rules(1, 930)
     run.write_rules([rule])
@@ -208,7 +212,8 @@ def read_before_write(run: Any) -> None:
         calls=again_calls,
     )
 
-    # The rule is deleted from the console; deleting it through opentide reads first and finds it gone,
+    # The rule is deleted from the console; deleting it through opentide reads first and finds it
+    # gone,
     # so no DELETE goes out for a rule the tenant does not hold.
     session.tamper(rule, "delete")
     changed = session.updated(rule)
@@ -216,7 +221,9 @@ def read_before_write(run: Any) -> None:
     run.workspace.commit("e2e: change the rule")
     mark = session.recorder.mark()
     update = run.deploy()
-    run.expect(update.exit_code == 0, "the update of a lost rule exits 0", exit_code=update.exit_code)
+    run.expect(
+        update.exit_code == 0, "the update of a lost rule exits 0", exit_code=update.exit_code
+    )
     lost = [(s.method, s.status) for s in _rule_calls(session, mark) if rule.uuid in s.path]
     run.expect(
         lost[:1] == [("GET", 404)],

@@ -2,29 +2,44 @@
 
 Two modes, by the secrets that are set:
 
-**Read only** (the secrets the repository already has, ``oracle.yml`` and ``nightly.yml`` pass them):
-``OPENTIDE_CBC_URL`` (the API URL, ``https://defense.conferdeploy.net``), ``OPENTIDE_CBC_ORG_KEY`` and
-``OPENTIDE_CBC_TOKEN`` (``<api secret>/<api id>``, an API key with ``org.search.events`` **READ**). The run
-makes the rule files in a workspace and runs ``validate``, ``validate query --live`` (search validation),
+**Read only** (the secrets the repository already has, ``oracle.yml`` and ``nightly.yml`` pass
+them):
+``OPENTIDE_CBC_URL`` (the API URL, ``https://defense.conferdeploy.net``), ``OPENTIDE_CBC_ORG_KEY``
+and
+``OPENTIDE_CBC_TOKEN`` (``<api secret>/<api id>``, an API key with ``org.search.events`` **READ**).
+The run
+makes the rule files in a workspace and runs ``validate``, ``validate query --live`` (search
+validation),
 ``query`` and ``backtest`` (process searches). Nothing is created, changed or deleted.
 
 **Full lifecycle**, when two more secrets are set:
 
 ``OPENTIDE_E2E_CBC_WATCHLIST``
-    The name (or the id) of a watchlist **dedicated to this run**. A deploy takes a rule's IOC out of every
-    other report of the watchlist that holds it, and a report is added to it, so a shared watchlist would be
-    changed. Its reports are never deleted by the target unless their title carries the run's prefix.
+    The name (or the id) of a watchlist **dedicated to this run**. A deploy takes a rule's IOC out
+    of every
+    other report of the watchlist that holds it, and a report is added to it, so a shared watchlist
+    would be
+    changed. Its reports are never deleted by the target unless their title carries the run's
+    prefix.
 ``OPENTIDE_E2E_CBC_WRITE_TOKEN``
-    ``<api secret>/<api id>`` of a **custom** API key (access level) with ``org.search.events`` READ and
-    ``org.feeds.watchlists`` (the watchlist manager) READ, CREATE, UPDATE and DELETE, and ``org.feeds``
-    (reports) READ, CREATE, UPDATE, DELETE. A key with more is refused by nobody, so make this one for the
+    ``<api secret>/<api id>`` of a **custom** API key (access level) with ``org.search.events``
+    READ and
+    ``org.feeds.watchlists`` (the watchlist manager) READ, CREATE, UPDATE and DELETE, and
+    ``org.feeds``
+    (reports) READ, CREATE, UPDATE, DELETE. A key with more is refused by nobody, so make this one
+    for the
     target.
 
-With them the target runs the lifecycle on that watchlist and deletes every report titled with the run's
-prefix at the end (``cleanup``). Carbon Black keeps no vendor id and has no disabled state, so ``disable``
-and the shared ``prune`` are absent (``carbon_black_retire`` and ``carbon_black_prune`` assert what the
-connector does: a ``DISABLED`` rule's report is deleted, and ``--prune`` of a deleted file leaves its report:
-the delete row is ``skipped``). The deploy rewrites the whole watchlist for each rule: with the bulk step on
+With them the target runs the lifecycle on that watchlist and deletes every report titled with the
+run's
+prefix at the end (``cleanup``). Carbon Black keeps no vendor id and has no disabled state, so
+``disable``
+and the shared ``prune`` are absent (``carbon_black_retire`` and ``carbon_black_prune`` assert what
+the
+connector does: a ``DISABLED`` rule's report is deleted, and ``--prune`` of a deleted file leaves
+its report:
+the delete row is ``skipped``). The deploy rewrites the whole watchlist for each rule: with the
+bulk step on
 (``OPENTIDE_E2E_CARBON_BLACK_BULK=1``) 61 rules take about two minutes.
 
 The shared ``query`` step needs a row in the last 24 hours; ``real_query`` reads 30 days.
@@ -89,7 +104,8 @@ class CarbonBlackTenantSession(CarbonBlackSession):
                 TAMPER_DELETE,
             }
         )
-        # A read-only run never touches a watchlist, but the rule must compile for a tenant (backtest).
+        # A read-only run never touches a watchlist, but the rule must compile for a tenant
+        # (backtest).
         extra = f'watchlist = "{watchlist or "e2e-read-only"}"\n'
         self.platform_toml = (
             '[platform]\nenabled = true\nname = "Carbon Black e2e"\n\n'
@@ -115,7 +131,8 @@ class CarbonBlackTenantSession(CarbonBlackSession):
         if self.read_only:
             return {"reports": {}, "watchlists": {}}
         watchlists = {w["id"]: w for w in self._get("/watchlists").get("results", [])}
-        # The watchlist manager lists no reports: the run's are the ones its dedicated watchlist holds
+        # The watchlist manager lists no reports: the run's are the ones its dedicated watchlist
+        # holds
         # (a report no watchlist holds is not found; it is not running either).
         reports: dict[str, Any] = {}
         for item in watchlists.values():
@@ -220,7 +237,7 @@ class CarbonBlackTenant(Target):
         for item in session._get("/watchlists").get("results", []):
             if wanted in (item.get("id"), item.get("name")):
                 return str(item["name"])
-        raise RuntimeError(f"OPENTIDE_E2E_CBC_WATCHLIST names no watchlist of the organisation")
+        raise RuntimeError("OPENTIDE_E2E_CBC_WATCHLIST names no watchlist of the organisation")
 
 
 TARGETS = [CarbonBlackTenant()]

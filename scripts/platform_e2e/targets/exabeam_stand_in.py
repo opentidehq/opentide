@@ -82,7 +82,10 @@ class ExabeamSession(StandInSession):
         return RuleSpec(
             uuid=self.new_uuid(prefix, index),
             name=f"{prefix} rule {index:04d}",
-            query=f'activity_type:"app-login" AND outcome:"fail" AND user:"tool{index:04d}r{revision}"',
+            query=(
+                f'activity_type:"app-login" AND outcome:"fail" '
+                f'AND user:"tool{index:04d}r{revision}"'
+            ),
             severity=SEVERITIES[revision % len(SEVERITIES)],
             index=index,
             revision=revision,

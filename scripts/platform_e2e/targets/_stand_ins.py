@@ -7,7 +7,8 @@ Not a target (no ``TARGETS``): the registry imports it and finds nothing to regi
   keeps ``(method, path, status, body)``, so a stand-in needs no counter of its own: "the redeploy
   sent no write" and "read before write" are proved from what actually crossed the wire.
 * :class:`StandInSession` is the base of the stand-in sessions: reads and tampers go to the stand-in
-  directly (its ``/__stand-in/*`` out-of-band endpoints, never through ``opentide`` or the recorder),
+  directly (its ``/__stand-in/*`` out-of-band endpoints, never through ``opentide`` or the
+  recorder),
   ``write_count`` and ``request_log`` come from the recorder.
 * :func:`render_rule` writes the ``rule::1.0`` envelope every platform shares.
 """
@@ -39,8 +40,8 @@ from harness import (
 
 SEVERITIES = ["High", "Medium", "Low", "Critical"]
 
-#: The environment every stand-in of the nightly runs with: the lifecycle's opt-in behaviours (a held
-#: list, ids that never repeat) and a page size small enough that the bulk step crosses a page.
+#: The environment every stand-in of the nightly runs with: the lifecycle's opt-in behaviours (a
+#: held list, ids that never repeat, the backtest's own answers).
 LIFECYCLE_ENV = {"STAND_IN_LIFECYCLE": "1"}
 
 
@@ -109,7 +110,11 @@ class Recorder:
                 finally:
                     connection.close()
                 if os.environ.get("OPENTIDE_E2E_TRACE"):
-                    print(f"  [{self.command} {self.path[:150]} -> {status}]", file=sys.stderr, flush=True)
+                    print(
+                        f"  [{self.command} {self.path[:150]} -> {status}]",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                 with recorder._lock:
                     recorder.seen.append(
                         Seen(
@@ -202,14 +207,16 @@ def start_tenant(
     the route proxy sends each host to the recorder and ``Tenant.proxy_env`` has the variables
     ``opentide`` needs to go through it.
     """
-    with StandIn.start(name, {**LIFECYCLE_ENV, **(env or {})}) as stand_in:
-        with Recorder(stand_in.url).running() as recorder:
-            context.log(f"stand-in {name}: {stand_in.url} (recorded at {recorder.url})")
-            proxy_env: dict[str, str] = {}
-            if hosts:
-                proxy = context.route_proxy({host: recorder.url for host in hosts})
-                proxy_env = dict(proxy.env)
-            yield Tenant(stand_in, recorder, proxy_env)
+    with (
+        StandIn.start(name, {**LIFECYCLE_ENV, **(env or {})}) as stand_in,
+        Recorder(stand_in.url).running() as recorder,
+    ):
+        context.log(f"stand-in {name}: {stand_in.url} (recorded at {recorder.url})")
+        proxy_env: dict[str, str] = {}
+        if hosts:
+            proxy = context.route_proxy(dict.fromkeys(hosts, recorder.url))
+            proxy_env = dict(proxy.env)
+        yield Tenant(stand_in, recorder, proxy_env)
 
 
 # --------------------------------------------------------------------------------------------
@@ -310,14 +317,15 @@ class StandInSession(Session):
 def action_alias(
     context: AttachContext, alias: str, platform: str, held: Callable[[Any], set[str]]
 ) -> Iterator[None]:
-    """For the run: *platform*'s action *alias* (Carbon Black's ``upsert``) is read as what happened.
+    """For the run: *platform*'s action *alias* (Carbon Black's ``upsert``) is create or update.
 
     A Carbon Black deploy writes a rule's report with one call whether the report is new or not
     (it replaces by title), so a plan or a result says ``upsert`` and the tally counts ``upsert``.
     The shared steps ask for ``create`` and ``update``. For the run the document of every ``deploy``
     on *platform* is rewritten after it was printed: a row that says *alias* is an ``update`` when
     ``held(session)`` (the names of the rules the tenant holds, read before the command) has the
-    row's name, else a ``create``; the tally is recounted. The platform's own wording is asserted by the target's own step (which runs the binary
+    row's name, else a ``create``; the tally is recounted. The platform's own wording is asserted
+    by the target's own step (which runs the binary
     through ``Opentide.run``, not through this rewrite). A harness knob would replace this
     (README, "What a target cannot say").
     """
@@ -364,7 +372,8 @@ def prune_from_diff(name: str, index: int) -> Callable[[Any], None]:
     The shared ``prune`` step runs ``deploy --all --prune``, which finds an orphan only where a
     shard records an id. Sentinel, Defender, Splunk, Elastic, HarfangLab and Carbon Black keep none
     (docs/cli/deploy.md, "Deleted rule files"): only the run whose diff deleted the file can retire
-    the rule, so this step deploys a rule, deletes its file in one commit and runs ``deploy --prune``
+    the rule, so this step deploys a rule, deletes its file in one commit and runs ``deploy
+    --prune``
     without ``--all``. A platform the connector cannot retire (Carbon Black) has its own step.
     """
 
@@ -412,19 +421,20 @@ def prune_from_diff(name: str, index: int) -> Callable[[Any], None]:
     return step
 
 
-def adhoc_query_step(query: str, *, rows: bool = True, rule_refused: bool = True) -> Callable[[Any], None]:
-    """An extra step body for a platform whose ``query`` cannot run a rule: the search, then ``--rule``.
+def adhoc_query_step(
+    query: str, *, rows: bool = True, rule_refused: bool = True
+) -> Callable[[Any], None]:
+    """An extra step body for a platform whose ``query`` cannot run a rule.
 
-    ``opentide query QUERY`` must reach the tenant and (with *rows*) return rows; ``query --rule`` is
+    ``opentide query QUERY`` must reach the tenant and (with *rows*) return rows; ``query --rule``
+    is
     a usage error (exit 2, ``usage_invalid_value`` on ``--rule``) where *rule_refused*: a YARA-L,
     Sigma or YARA rule runs in the vendor's engine and holds no search to run.
     """
 
     def step(run: Any) -> None:
         session = run.session
-        adhoc = run.run(
-            "query", "--platform", session.platform, "--tenant", session.tenant, query
-        )
+        adhoc = run.run("query", "--platform", session.platform, "--tenant", session.tenant, query)
         run.expect(
             adhoc.exit_code == 0,
             "query exits 0",

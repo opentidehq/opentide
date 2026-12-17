@@ -57,7 +57,8 @@ class GraylogSession(StandInSession):
         TAMPER_DELETE,
     }
     # `search/validate` and `search/messages` are POSTs that read.
-    # No UNCHANGED: a redeploy is a `PUT` of every definition (Graylog is read before a delete only).
+    # No UNCHANGED: a redeploy is a `PUT` of every definition (Graylog is read before a delete
+    # only).
     read_posts = (r"/api/search/",)
     query_for_test = "EventID:1"
 

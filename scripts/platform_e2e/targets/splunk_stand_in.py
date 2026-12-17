@@ -1,11 +1,13 @@
 """Splunk against ``tests/cassettes/splunk/tenant.py`` (the management port's saved searches).
 
 The connector always speaks TLS to ``<url>:<port>``, so the run goes through ``cargo xtask
-route-proxy``, which sends the host ``splunk.e2e.invalid`` to the stand-in (behind the recorder) over
+route-proxy``, which sends the host ``splunk.e2e.invalid`` to the stand-in (behind the recorder)
+over
 plain HTTP. A rule is a saved search called by the rule's name (the tenant is set to save plain
 searches: ``correlation_searches = false``); its description ends with ``opentide rule <uuid>``.
 
-Splunk keeps no vendor id in deployment state, so ``--prune`` finds a deleted file only from the diff:
+Splunk keeps no vendor id in deployment state, so ``--prune`` finds a deleted file only from the
+diff:
 ``splunk_prune_from_diff`` replaces the shared ``prune`` step.
 """
 
@@ -13,10 +15,8 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Iterator
-from typing import Any
 
 from harness import (
-    BACKTEST,
     DELETE,
     DISABLE,
     DRIFT,
@@ -67,8 +67,10 @@ class SplunkSession(StandInSession):
         TAMPER_DELETE,
     }
     # The oneshot search and the parser are POSTs that read.
-    # BACKTEST is absent on purpose: the replay runs asynchronous search jobs (`search/jobs`, polled,
-    # `| rest /services/data/indexes`), which the stand-in does not serve (only oneshot `search/v2/jobs`
+    # BACKTEST is absent on purpose: the replay runs asynchronous search jobs (`search/jobs`,
+    # polled,
+    # `| rest /services/data/indexes`), which the stand-in does not serve (only oneshot
+    # `search/v2/jobs`
     # and the parser); the container target runs it against a real Splunk.
     read_posts = (r"/search/v2/",)
     query_for_test = "index=main | head 5"

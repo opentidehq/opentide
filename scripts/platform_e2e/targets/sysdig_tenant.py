@@ -5,21 +5,30 @@ Secrets (``OPENTIDE_E2E_SYSDIG_<FIELD>``):
 ``URL``
     The region's API URL (``https://app.eu3.sysdig.com``, ``https://secure.sysdig.com``, ...).
 ``API_TOKEN``
-    A Sysdig Secure API token of a service user whose role may *create, edit and delete custom rules*
-    and *edit runtime policies* (``Policies: Write`` and ``Rules: Write`` in the Secure role) and read
-    them. Use a dedicated service user: the token is read from a ``$NAME`` placeholder, never stored.
+    A Sysdig Secure API token of a service user whose role may *create, edit and delete custom
+    rules*
+    and *edit runtime policies* (``Policies: Write`` and ``Rules: Write`` in the Secure role) and
+    read
+    them. Use a dedicated service user: the token is read from a ``$NAME`` placeholder, never
+    stored.
 ``POLICY_ID``
-    The id of a runtime policy made **for this target only** (type ``falco``, no rule in it). The run's
+    The id of a runtime policy made **for this target only** (type ``falco``, no rule in it). The
+    run's
     rules join it (and leave it) and nothing else: no policy that is not this one is ever written.
 
 A custom rule is named ``e2e<hex> rule NNNN`` and found through ``rules/groups?name=`` and the rule
-summaries (``/api/secure/rules/summaries``); only a rule with the run's prefix is edited, left out of the
-policy or deleted. The Falco macros and lists of ``sysdig_stand_in``'s ``sysdig_falco_definitions`` step are
+summaries (``/api/secure/rules/summaries``); only a rule with the run's prefix is edited, left out
+of the
+policy or deleted. The Falco macros and lists of ``sysdig_stand_in``'s ``sysdig_falco_definitions``
+step are
 not run here: they need the tenant's macro and list reads in a shape the stand-in alone models.
 
-Sysdig has no live validation and no query runner (``supported: false``), so ``OPENTIDE_E2E_SYSDIG_READ_ONLY=1``
-runs ``validate`` and the target's ``sysdig_sync`` step: ``opentide sync sysdig`` reads the account's runtime
-policies, macros, lists and rule names, read-only, so a wrong URL or token, or a missing policy id, is found.
+Sysdig has no live validation and no query runner (``supported: false``), so
+``OPENTIDE_E2E_SYSDIG_READ_ONLY=1``
+runs ``validate`` and the target's ``sysdig_sync`` step: ``opentide sync sysdig`` reads the
+account's runtime
+policies, macros, lists and rule names, read-only, so a wrong URL or token, or a missing policy id,
+is found.
 """
 
 from __future__ import annotations
@@ -144,7 +153,7 @@ def _quote(text: str) -> str:
 
 
 def sync_reads_the_account(run: Any) -> None:
-    """``opentide sync sysdig`` reads the account's policies and writes a snapshot; nothing is written."""
+    """``opentide sync sysdig`` reads the account and writes a snapshot; nothing is written."""
     session: SysdigTenantSession = run.session
     command = run.run("sync", "sysdig", "--tenant", session.tenant)
     run.expect(
@@ -155,9 +164,7 @@ def sync_reads_the_account(run: Any) -> None:
     )
     catalog = run.workspace.root / ".opentide" / "catalogs" / "sysdig" / session.tenant
     run.expect(catalog.is_dir(), "the tenant's snapshot is written", path=str(catalog))
-    run.expect(
-        any(catalog.iterdir()) if catalog.is_dir() else False, "and it holds files"
-    )
+    run.expect(any(catalog.iterdir()) if catalog.is_dir() else False, "and it holds files")
     # The policy the run joins exists on the account (a wrong id is an error at the first deploy).
     status, body = session._call("GET", "/api/v2/policies")
     run.expect(status == 200, "the account lists its policies", status=status)

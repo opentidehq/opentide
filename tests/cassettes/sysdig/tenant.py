@@ -117,7 +117,10 @@ def _named(kind: str, name: str) -> list[dict[str, Any]]:
 def _names(kind: str) -> dict[str, list[dict[str, Any]]]:
     """Every definition by name: the synthetic catalogue's, then the created ones."""
     static = MACROS if kind == "macros" else LISTS
-    names = [*static, *(each["name"] for each in CREATED[kind].values() if each["name"] not in static)]
+    names = [
+        *static,
+        *(each["name"] for each in CREATED[kind].values() if each["name"] not in static),
+    ]
     return {name: _named(kind, name) for name in dict.fromkeys(names)}
 
 
@@ -306,7 +309,9 @@ class Handler(BaseHTTPRequestHandler):
             for rule in RULES.values():
                 condition = str(rule.get("details", {}).get("condition", {}).get("condition", ""))
                 if re.search(rf"\b{re.escape(name)}\b", condition):
-                    self._answer(400, {"message": f"Undefined macro '{name}' in rule '{rule['name']}'"})
+                    self._answer(
+                        400, {"message": f"Undefined macro '{name}' in rule '{rule['name']}'"}
+                    )
                     return True
         # A base takes its appends with it.
         for each in [each for each in CREATED[kind].values() if each["name"] == name]:

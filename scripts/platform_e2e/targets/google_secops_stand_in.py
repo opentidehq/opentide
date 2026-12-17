@@ -6,7 +6,8 @@ connector's own tests use; the stand-in does not verify its signature) names the
 ``alerting``, ``archived``, ``runFrequency``): the lifecycle's disable and delete act on the
 deployment, which :meth:`GoogleSecOpsSession.read` reads back.
 
-The target's own step, ``google_secops_deployment``: a rule goes ``enabled`` (status ``PRODUCTION``),
+The target's own step, ``google_secops_deployment``: a rule goes ``enabled`` (status
+``PRODUCTION``),
 ``disabled`` (``DISABLED``: the rule stays, alerting off), and with ``deletion = "archive"`` a
 ``REMOVED`` rule is *archived*, not deleted (the tenant keeps it, archived and disabled).
 """
@@ -45,9 +46,7 @@ from ._stand_ins import SEVERITIES, StandInSession, Tenant, indent, render_rule,
 
 GROUPS = {"stand-ins"}
 
-TEST_KEY = (
-    REPO_ROOT / "crates" / "opentide-connectors" / "src" / "google_secops" / "test_key.b64"
-)
+TEST_KEY = REPO_ROOT / "crates" / "opentide-connectors" / "src" / "google_secops" / "test_key.b64"
 INSTANCE = "3f0ac524-5ae1-4bfd-b86d-53afc953e7e6"
 
 
@@ -75,7 +74,11 @@ def events_of(text: str | None) -> str | None:
     """The ``events:`` section of a YARA-L rule text."""
     if not text:
         return None
-    match = re.search(r"^\s*events:\s*$(.*?)^\s*(?:match|outcome|condition|options):", text, re.M | re.S)
+    match = re.search(
+        r"^\s*events:\s*$(.*?)^\s*(?:match|outcome|condition|options):",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
     return match.group(1).strip() if match else None
 
 
@@ -157,11 +160,7 @@ class GoogleSecOpsSession(StandInSession):
         # derives it from the rule's name, so find the rule by the events of its file instead when
         # the slug differs. The run prefix is in both.
         slug = re.sub(r"[^A-Za-z0-9_]", "_", rule_name).lower()
-        return [
-            e
-            for e in self._entries()
-            if str(e["rule"].get("displayName", "")).lower() == slug
-        ]
+        return [e for e in self._entries() if str(e["rule"].get("displayName", "")).lower() == slug]
 
     def read(self, rule: RuleSpec) -> Observed:
         found = self._named(rule.name)
@@ -184,7 +183,9 @@ class GoogleSecOpsSession(StandInSession):
     def count(self, prefix: str) -> int:
         slug = re.sub(r"[^A-Za-z0-9_]", "_", prefix).lower()
         return sum(
-            1 for e in self._entries() if str(e["rule"].get("displayName", "")).lower().startswith(slug)
+            1
+            for e in self._entries()
+            if str(e["rule"].get("displayName", "")).lower().startswith(slug)
         )
 
     def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
@@ -213,7 +214,7 @@ class GoogleSecOpsSession(StandInSession):
 
 
 def search(run: Any) -> None:
-    """``opentide query`` runs a UDM search; a YARA-L rule is refused by ``--rule`` (usage error)."""
+    """``opentide query`` runs a UDM search; ``--rule`` of a YARA-L rule is a usage error."""
     session: GoogleSecOpsSession = run.session
     adhoc = run.run(
         "query", "--platform", session.platform, "--tenant", session.tenant, session.query_for_test
@@ -225,10 +226,18 @@ def search(run: Any) -> None:
         message=adhoc.get("message"),
     )
     result = (adhoc.get("results", default=[{}]) or [{}])[0]
-    run.expect(result.get("status") == "ok", "the tenant answered the search", result=str(result)[:300])
+    run.expect(
+        result.get("status") == "ok", "the tenant answered the search", result=str(result)[:300]
+    )
     run.expect((result.get("row_count") or 0) >= 1, "the search returned events")
     refused = run.run(
-        "query", "--platform", session.platform, "--tenant", session.tenant, "--rule", run.rules[0].uuid
+        "query",
+        "--platform",
+        session.platform,
+        "--tenant",
+        session.tenant,
+        "--rule",
+        run.rules[0].uuid,
     )
     run.expect(refused.exit_code == 2, "query --rule is a usage error", exit_code=refused.exit_code)
     run.expect(
@@ -265,7 +274,9 @@ def deployment_states(run: Any) -> None:
     disabled = run.deploy()
     run.expect(disabled.exit_code == 0, "disable exits 0", exit_code=disabled.exit_code)
     held = session._named(quiet.name)[0]["deployment"]
-    run.expect(held.get("enabled") is False, "the disabled rule's deployment is off", deployment=held)
+    run.expect(
+        held.get("enabled") is False, "the disabled rule's deployment is off", deployment=held
+    )
     run.expect(not held.get("archived"), "a disabled rule is not archived", deployment=held)
     run.expect(
         session._named(live.name)[0]["deployment"].get("enabled") is True,
@@ -299,7 +310,9 @@ def deployment_states(run: Any) -> None:
         message=archived.get("message"),
     )
     held_entries = session._named(live.name)
-    run.expect(len(held_entries) == 1, "the archived rule stays on the tenant", found=len(held_entries))
+    run.expect(
+        len(held_entries) == 1, "the archived rule stays on the tenant", found=len(held_entries)
+    )
     if held_entries:
         deployment = held_entries[0]["deployment"]
         run.expect(
