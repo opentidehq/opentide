@@ -202,6 +202,85 @@ fn operators_and_values_follow_the_field_type() {
     );
 }
 
+/// A transformer's hover is its doc, wherever the pointer is on its name or
+/// its `(`: the token is `tolower(`, `(` included, and the doc is under
+/// `tolower`.
+#[test]
+fn a_transformers_hover_is_its_doc() {
+    let ctx = Context::default();
+    for (name, doc) in [
+        ("tolower", "The field's value in lower case."),
+        ("toupper", "The field's value in upper case."),
+        ("b64", "The field's value, base64-decoded."),
+        ("basename", "The last path element of the field's value."),
+        ("len", "The length of the field's value"),
+        ("join", "Joins a list into one string"),
+        ("concat", "Concatenates strings"),
+        (
+            "getopt",
+            "Parses command-line options from a list of strings",
+        ),
+    ] {
+        let text = format!("{name}(proc.name) = x");
+        for at in [0, 1, name.len()] {
+            let shown = hover(&text, at, &ctx).unwrap_or_default();
+            assert!(
+                shown.starts_with(&format!("**`{name}`** (Falco)\n\n{doc}")),
+                "{name} at {at}: {shown:?}"
+            );
+        }
+    }
+    // `val(` is a transformer-name token too (`val(` included), so its doc
+    // shows on `v`, `a` and its `(`, as a transformer's does.
+    let text = "proc.pname = val(proc.name)";
+    for at in [13, 14, 16] {
+        let shown = hover(text, at, &ctx).unwrap_or_default();
+        assert!(
+            shown.starts_with("**`val`** (Falco)\n\nThe value of another field"),
+            "val at {at}: {shown:?}"
+        );
+    }
+    // The field inside is still the field's.
+    let shown = hover("tolower(proc.name) = x", 8, &ctx).unwrap_or_default();
+    assert!(shown.contains("proc.name"), "{shown:?}");
+    assert!(!shown.contains("lower case"), "{shown:?}");
+}
+
+/// The example in a multivalue transformer's hover is a check Falco loads:
+/// it compiles, its one finding `falco_newer_syntax` (transformers need a
+/// recent Falco), and no transformer, field or parse finding (#3604). libsinsp's `getopt`
+/// and `join` take a list (`getopt() first argument must be a list`,
+/// `join() second argument must be a list`,
+/// `sinsp_filtercheck_multivalue_transformer.cpp`); `proc.args` and
+/// `proc.aname` are one `CHARBUF` each, not lists (no `EPF_IS_LIST`,
+/// `sinsp_filtercheck_thread.cpp`), and `fd.types` is one. So `getopt`'s
+/// example lists `proc.args[0]` and `proc.args[1]` and `join`'s takes
+/// `fd.types`; the two old examples stay refused.
+#[test]
+fn a_multivalue_transformers_hover_example_compiles() {
+    let ctx = Context::default();
+    for (name, example) in [
+        ("getopt", "getopt((proc.args[0], proc.args[1]), \"nt:\")[t]"),
+        ("join", "join(\",\", fd.types)"),
+        ("concat", "concat(proc.name, \"-\", proc.pname)"),
+    ] {
+        let text = format!("{name}(proc.name, proc.pname) = x");
+        let shown = hover(&text, 1, &ctx).unwrap_or_default();
+        assert_eq!(shown.split('`').nth(3), Some(example), "{shown:?}");
+        let found = plain(&format!("{example} = x"));
+        assert_eq!(found, vec![codes::FALCO_NEWER_SYNTAX], "{example}");
+    }
+    for refused in [
+        "getopt(proc.args, \"nt:\")[t] = x",
+        "join(\",\", proc.aname) = x",
+    ] {
+        assert!(
+            plain(refused).iter().any(|c| c == codes::FALCO_TRANSFORMER),
+            "{refused}"
+        );
+    }
+}
+
 #[test]
 fn libsinsp_syntax_beyond_the_basics() {
     for text in [

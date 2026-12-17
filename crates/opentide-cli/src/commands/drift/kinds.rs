@@ -474,6 +474,11 @@ mod tests {
         assert_eq!(request.input.get("recorded").unwrap().to_compact(), "[7]");
         assert_eq!(request.input.get("disabled"), Some(&Json::Bool(false)));
         assert_eq!(request.input.get("uuid"), Some(&Json::str(UUID)));
+        // Before it is read, a membership is named by its rule alone.
+        assert_eq!(
+            item.expected.key,
+            Some(Json::object([("rule", Json::str(UUID))]))
+        );
         // A rule to disable leaves them all.
         let found = memberships(dir.path(), &[rule("sysdig", "eu3", "disable")], &["eu3"]);
         let request = found[0].request.as_ref().unwrap();
@@ -497,6 +502,38 @@ mod tests {
         let tuning = root("[]", true);
         assert!(
             memberships(tuning.path(), &[rule("sysdig", "eu3", "update")], &["eu3"]).is_empty()
+        );
+    }
+
+    /// Each kind's request is named, before anything is read, by what names
+    /// its object: a Falco entry by its kind, name and append; a membership by
+    /// its rule's uuid; a policy name by the policy's id.
+    #[test]
+    fn each_kind_is_named_by_what_names_its_object() {
+        let falco = kinds::falco_request(
+            opentide_workspace::sysdig_falco::Kind::Macro,
+            "shell_procs",
+            true,
+            Some("9".to_owned()),
+            None,
+        );
+        assert_eq!(
+            key_of(&falco),
+            Json::object([
+                ("kind", Json::str("macro")),
+                ("name", Json::str("shell_procs")),
+                ("append", Json::Bool(true)),
+            ])
+        );
+        let membership = kinds::membership_request(UUID, "Rule name", "syscall", None, &[7], false);
+        assert_eq!(
+            key_of(&membership),
+            Json::object([("rule", Json::str(UUID))])
+        );
+        let policy = kinds::policy_name_request(42, "Runtime");
+        assert_eq!(
+            key_of(&policy),
+            Json::object([("policy_id", Json::str("42"))])
         );
     }
 }
