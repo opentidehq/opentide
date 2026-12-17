@@ -339,6 +339,15 @@ mod tests {
                             status: STAGING  # stays\r\n    query: process_name:cmd.exe\r\n  \
                             sentinel:\r\n    report: not ours\r\n";
 
+    /// `--apply` of the command line is the run's `apply`, set or not.
+    #[test]
+    fn the_command_lines_apply_flag_is_the_runs() {
+        for apply in [true, false] {
+            let args = crate::tree::MigrateCarbonBlackReportArgs { apply };
+            assert_eq!(Args::from(&args).apply, apply);
+        }
+    }
+
     #[test]
     fn a_dry_run_reports_the_files_and_writes_nothing() {
         let dir = workspace(&[

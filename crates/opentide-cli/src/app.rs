@@ -145,10 +145,12 @@ pub fn cleaning_up_text(pending: &[String]) -> String {
 
 /// Whether the process ends now, `elapsed` after the first Ctrl-C: once the
 /// grace has run out, unless a Datadog job is still being cancelled and
-/// deleted, which gets the settle bound (never longer).
-pub fn interrupt_grace_over(elapsed: Duration, jobs_pending: bool) -> bool {
+/// deleted (`pending`: the jobs [`opentide_connectors::backtest::datadog_jobs::pending_jobs`]
+/// names), which gets the settle bound (never longer).
+pub fn interrupt_grace_over(elapsed: Duration, pending: &[String]) -> bool {
     elapsed >= INTERRUPT_GRACE
-        && (!jobs_pending || elapsed >= opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT)
+        && (pending.is_empty()
+            || elapsed >= opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT)
 }
 
 /// The parsed root options and global flags: what every command shares.
@@ -421,6 +423,22 @@ impl Run<'_> {
                 .host
                 .width
                 .filter(|_| tty && matches!(self.mode, Mode::Human | Mode::Plain)),
+        }
+    }
+
+    /// The lines of a command that sends to tenants (`deploy`, `drift fix`):
+    /// drawn on stderr, none in the machine modes, a failed rule's error
+    /// wrapped under itself only in `human` mode at a terminal (`plain` mode
+    /// keeps each line whole there), and no live checklist (`deploy` adds it).
+    fn send_lines(&self) -> crate::commands::deploy_send::Lines {
+        crate::commands::deploy_send::Lines {
+            sink: self.host.log_sink.clone(),
+            console: self.console(self.host.stderr_tty),
+            silent: matches!(self.mode, Mode::Json | Mode::Mcp),
+            quiet: self.globals.quiet,
+            progress: crate::render::progress::Progress::from_env(self.env).enabled(),
+            terminal: self.mode == Mode::Human && self.host.stderr_tty,
+            live: None,
         }
     }
 
@@ -999,9 +1017,8 @@ pub fn install_interrupt_handler(interrupt: Interrupt) {
             let pressed = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(50));
-                let pending =
-                    !opentide_connectors::backtest::datadog_jobs::pending_jobs().is_empty();
-                if interrupt_grace_over(pressed.elapsed(), pending) {
+                let pending = opentide_connectors::backtest::datadog_jobs::pending_jobs();
+                if interrupt_grace_over(pressed.elapsed(), &pending) {
                     break;
                 }
             }
