@@ -1,0 +1,49 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "user iné AND c-é in (\"x\")",
+    "diagnostics": [
+      {
+        "code": "exabeam_free_text_special",
+        "severity": "error",
+        "range": "0:5-0:8",
+        "message": "free text `iné` has special characters: put it in double quotes"
+      },
+      {
+        "code": "exabeam_free_text_special",
+        "severity": "error",
+        "range": "0:13-0:16",
+        "message": "free text `c-é` has special characters: put it in double quotes"
+      },
+      {
+        "code": "exabeam_unknown_function",
+        "severity": "error",
+        "range": "0:17-0:19",
+        "message": "in() is not an Exabeam filter function: Exabeam writes a list as field:(\"a\", \"b\")"
+      },
+      {
+        "code": "exabeam_implicit_and",
+        "severity": "warning",
+        "range": "0:17-0:25",
+        "message": "two terms with no operator are read as AND: write AND"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 string",
+      "0:5-0:8 string",
+      "0:9-0:12 keyword",
+      "0:13-0:16 string",
+      "0:17-0:19 error",
+      "0:20-0:21 punctuation.bracket",
+      "0:21-0:24 string",
+      "0:24-0:25 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

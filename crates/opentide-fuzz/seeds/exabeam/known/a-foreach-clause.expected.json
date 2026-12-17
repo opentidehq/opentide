@@ -1,0 +1,39 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "subject:\"endpoint\" | FOREACH dest_host [ SELECT src_host WHERE src_host: @dest_host ORDER-BY src_host ]",
+    "diagnostics": [
+      {
+        "code": "exabeam_foreach_clause",
+        "severity": "error",
+        "range": "0:101-0:102",
+        "message": "a FOREACH sub-query has no GROUP-BY or ORDER-BY"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:7-0:8 operator",
+      "0:8-0:18 string",
+      "0:19-0:20 operator.pipe",
+      "0:21-0:28 keyword",
+      "0:29-0:38 property",
+      "0:39-0:40 punctuation.bracket",
+      "0:41-0:47 keyword",
+      "0:48-0:56 property",
+      "0:57-0:62 keyword",
+      "0:63-0:71 property",
+      "0:71-0:72 operator",
+      "0:73-0:83 variable",
+      "0:84-0:92 keyword",
+      "0:93-0:101 property",
+      "0:102-0:103 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

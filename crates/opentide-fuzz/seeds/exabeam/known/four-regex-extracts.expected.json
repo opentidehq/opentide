@@ -1,0 +1,55 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "SELECT RGX_EXTRACT(\"a(b)\") AS x1, RGX_EXTRACT(\"c(d)\") AS x2, RGX_EXTRACT(\"e(f)\") AS x3, RGX_EXTRACT(\"g(h)\") AS x4 WHERE vendor:\"Microsoft\"",
+    "diagnostics": [
+      {
+        "code": "exabeam_rgx_extract_limit",
+        "severity": "error",
+        "range": "0:88-0:99",
+        "message": "at most 3 RGX_EXTRACT per query"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:18 function.builtin",
+      "0:18-0:19 punctuation.bracket",
+      "0:19-0:25 string",
+      "0:25-0:26 punctuation.bracket",
+      "0:27-0:29 keyword",
+      "0:30-0:32 variable",
+      "0:32-0:33 punctuation.delimiter",
+      "0:34-0:45 function.builtin",
+      "0:45-0:46 punctuation.bracket",
+      "0:46-0:52 string",
+      "0:52-0:53 punctuation.bracket",
+      "0:54-0:56 keyword",
+      "0:57-0:59 variable",
+      "0:59-0:60 punctuation.delimiter",
+      "0:61-0:72 function.builtin",
+      "0:72-0:73 punctuation.bracket",
+      "0:73-0:79 string",
+      "0:79-0:80 punctuation.bracket",
+      "0:81-0:83 keyword",
+      "0:84-0:86 variable",
+      "0:86-0:87 punctuation.delimiter",
+      "0:88-0:99 function.builtin",
+      "0:99-0:100 punctuation.bracket",
+      "0:100-0:106 string",
+      "0:106-0:107 punctuation.bracket",
+      "0:108-0:110 keyword",
+      "0:111-0:113 variable",
+      "0:114-0:119 keyword",
+      "0:120-0:126 property",
+      "0:126-0:127 operator",
+      "0:127-0:138 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "event_code:4625 AND dest_port:445",
+    "diagnostics": [
+      {
+        "code": "exabeam_string_field_number",
+        "severity": "warning",
+        "range": "0:11-0:15",
+        "message": "event_code is a string field: Exabeam matches it with a quoted value, \"4625\""
+      }
+    ],
+    "tokens": [
+      "0:0-0:10 property",
+      "0:10-0:11 operator",
+      "0:11-0:15 number",
+      "0:16-0:19 keyword",
+      "0:20-0:29 property",
+      "0:29-0:30 operator",
+      "0:30-0:33 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "activity_type:\"dns\"",
+    "diagnostics": [
+      {
+        "code": "exabeam_unknown_value",
+        "severity": "warning",
+        "range": "0:14-0:19",
+        "message": "`dns` is not an activity type of Exabeam's Common Information Model; `dns` is a subject: write `subject:\"dns\"`, or one of its activity types, `dns-request`, `dns-response`, `dns-traffic`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:13 property",
+      "0:13-0:14 operator",
+      "0:14-0:19 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
