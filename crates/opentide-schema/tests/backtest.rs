@@ -1755,6 +1755,28 @@ fn a_model_error_names_the_key_and_shows_the_value() {
     );
     assert!(message.contains("...: expected one of"), "{message}");
     assert!(message.len() < 140, "{message}");
+    // Sixty characters are shown whole, quotes included; sixty-one are cut
+    // to fifty-seven and `...`.
+    let at_most = format!("\"{}\"", "y".repeat(58));
+    assert_eq!(
+        only_message(&format!("[budget]\nbreach = {at_most}\n")),
+        format!(
+            "[budget] breach = {at_most}: expected one of \"error\", \"warning\", \"info\" or \"off\"."
+        )
+    );
+    let over = format!("\"{}\"", "y".repeat(59));
+    assert_eq!(
+        only_message(&format!("[budget]\nbreach = {over}\n")),
+        format!(
+            "[budget] breach = \"{}...: expected one of \"error\", \"warning\", \"info\" or \"off\".",
+            "y".repeat(56)
+        )
+    );
+    // A finite float is shown as the file writes it, not as Rust prints it.
+    assert_eq!(
+        only_message("[budget]\ndaily_mean = -1.0\n"),
+        "[budget] daily_mean = -1.0: must be a finite number from 0."
+    );
 }
 
 #[test]
@@ -1777,9 +1799,21 @@ fn the_schema_says_a_condition_and_a_budget_key_are_needed() {
 
 #[test]
 fn the_value_types_name_their_schemas_and_inline_them() {
-    use opentide_schema::configuration::backtest::{ConditionList, ExpiryDate, NonBlank};
+    use opentide_schema::configuration::backtest::{
+        ConditionList, ExpiryDate, NonBlank, NonNegativeNumber, RuleUuid, Window,
+    };
     use schemars::JsonSchema;
 
+    assert_eq!(Level::schema_name(), "BacktestLevel");
+    assert!(Level::inline_schema());
+    assert_eq!(Window::schema_name(), "BacktestWindow");
+    assert!(Window::inline_schema());
+    assert_eq!(Timeout::schema_name(), "BacktestTimeout");
+    assert!(Timeout::inline_schema());
+    assert_eq!(NonNegativeNumber::schema_name(), "NonNegativeNumber");
+    assert!(NonNegativeNumber::inline_schema());
+    assert_eq!(RuleUuid::schema_name(), "RuleUuid");
+    assert!(RuleUuid::inline_schema());
     assert_eq!(NonBlank::schema_name(), "NonBlankString");
     assert!(NonBlank::inline_schema());
     assert_eq!(ExpiryDate::schema_name(), "BacktestDate");
@@ -1811,6 +1845,38 @@ fn the_value_types_schemas_are_inlined_where_they_are_used() {
     }
     // Inlined: no definition of their own.
     for name in ["NonBlankString", "BacktestDate", "BacktestConditionList"] {
+        assert!(schema["$defs"].get(name).is_none(), "{name}");
+    }
+    // A level is one of its four names, wherever a table sets one; a limit is
+    // a number from 0; an exception's rule is a lower-case UUID.
+    for table in ["BudgetTable", "OverrideEntry", "ExceptionEntry"] {
+        let properties = &schema["$defs"][table]["properties"];
+        for key in ["breach", "unmeasured", "estimated_breach"] {
+            assert_eq!(
+                properties[key]["enum"],
+                json!(["off", "info", "warning", "error", null]),
+                "{table}.{key}"
+            );
+            assert_eq!(
+                properties[key]["type"],
+                json!(["string", "null"]),
+                "{table}.{key}"
+            );
+        }
+        for key in ["daily_mean", "max_increase"] {
+            assert_eq!(
+                properties[key]["type"],
+                json!(["number", "null"]),
+                "{table}.{key}"
+            );
+            assert_eq!(properties[key]["minimum"], 0, "{table}.{key}");
+        }
+    }
+    assert_eq!(
+        exception["rule"]["pattern"],
+        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    );
+    for name in ["BacktestLevel", "NonNegativeNumber", "RuleUuid"] {
         assert!(schema["$defs"].get(name).is_none(), "{name}");
     }
 }
