@@ -347,3 +347,109 @@ def action_alias(
         yield
     finally:
         lifecycle.Lifecycle.run = original  # ty: ignore[invalid-assignment]
+
+
+# --------------------------------------------------------------------------------------------
+# ``--prune`` on a platform that keeps no vendor id
+# --------------------------------------------------------------------------------------------
+
+
+def prune_from_diff(name: str, index: int) -> Callable[[Any], None]:
+    """An extra step body: a rule whose file a commit deleted is retired by ``deploy --prune``.
+
+    The shared ``prune`` step runs ``deploy --all --prune``, which finds an orphan only where a
+    shard records an id. Sentinel, Defender, Splunk, Elastic, HarfangLab and Carbon Black keep none
+    (docs/cli/deploy.md, "Deleted rule files"): only the run whose diff deleted the file can retire
+    the rule, so this step deploys a rule, deletes its file in one commit and runs ``deploy --prune``
+    without ``--all``. A platform the connector cannot retire (Carbon Black) has its own step.
+    """
+
+    def step(run: Any) -> None:
+        session = run.session
+        (rule,) = run.new_rules(1, index)
+        run.write_rules([rule])
+        run.workspace.commit(f"e2e: {name}: a rule to prune")
+        created = run.deploy("--all")
+        run.require(created.exit_code == 0, "the create exits 0", exit_code=created.exit_code)
+        run.workspace.commit("e2e: deployment state")
+        run.require(session.read(rule).present, "the rule is on the tenant")
+
+        run.workspace.remove_rule(rule)
+        run.workspace.commit(f"e2e: {name}: remove the rule's file")
+        # An --all run holds no evidence of the rule: nothing is retired.
+        stray = run.deploy("--all", "--prune")
+        run.expect(stray.exit_code == 0, "--all --prune exits 0", exit_code=stray.exit_code)
+        run.expect(session.read(rule).present, "an --all run cannot find the deleted file's rule")
+        dry = run.deploy("--prune", "--dry-run")
+        run.expect(dry.exit_code == 0, "--prune dry run exits 0", exit_code=dry.exit_code)
+        row = run.changes_by_uuid(dry).get(rule.uuid, {})
+        run.expect(
+            row.get("action") == "delete" and row.get("retired") is True,
+            "the plan retires the rule of the deleted file",
+            row=str(row)[:300],
+        )
+        run.expect(session.read(rule).present, "the dry run deleted nothing")
+        done = run.deploy("--prune")
+        run.expect(
+            done.exit_code == 0,
+            "deploy --prune exits 0",
+            exit_code=done.exit_code,
+            message=done.get("message"),
+        )
+        result = run.results_by_uuid(done).get(rule.uuid, {})
+        run.expect(
+            result.get("action") == "delete" and result.get("status") == "deployed",
+            "the rule is retired",
+            row=str(result)[:300],
+        )
+        run.expect(not session.read(rule).present, "and gone from the tenant")
+        run.workspace.commit("e2e: deployment state")
+
+    return step
+
+
+def adhoc_query_step(query: str, *, rows: bool = True, rule_refused: bool = True) -> Callable[[Any], None]:
+    """An extra step body for a platform whose ``query`` cannot run a rule: the search, then ``--rule``.
+
+    ``opentide query QUERY`` must reach the tenant and (with *rows*) return rows; ``query --rule`` is
+    a usage error (exit 2, ``usage_invalid_value`` on ``--rule``) where *rule_refused*: a YARA-L,
+    Sigma or YARA rule runs in the vendor's engine and holds no search to run.
+    """
+
+    def step(run: Any) -> None:
+        session = run.session
+        adhoc = run.run(
+            "query", "--platform", session.platform, "--tenant", session.tenant, query
+        )
+        run.expect(
+            adhoc.exit_code == 0,
+            "query exits 0",
+            exit_code=adhoc.exit_code,
+            message=adhoc.get("message"),
+        )
+        result = (adhoc.get("results", default=[{}]) or [{}])[0]
+        run.expect(
+            result.get("status") == "ok", "the tenant answered the search", result=str(result)[:300]
+        )
+        if rows:
+            run.expect((result.get("row_count") or 0) >= 1, "the search returned rows")
+        if rule_refused:
+            refused = run.run(
+                "query",
+                "--platform",
+                session.platform,
+                "--tenant",
+                session.tenant,
+                "--rule",
+                run.rules[0].uuid,
+            )
+            run.expect(
+                refused.exit_code == 2, "query --rule is a usage error", exit_code=refused.exit_code
+            )
+            run.expect(
+                refused.get("failure", "argument") == "--rule",
+                "it names --rule",
+                failure=refused.get("failure"),
+            )
+
+    return step
