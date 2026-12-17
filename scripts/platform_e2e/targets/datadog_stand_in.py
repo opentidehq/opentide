@@ -84,6 +84,10 @@ class DatadogSession(StandInSession):
             'api_key = "$DD_E2E_API_KEY"\napp_key = "$DD_E2E_APP_KEY"\n'
         )
 
+    def api_headers(self) -> dict[str, str]:
+        """The headers of a read through Cloud SIEM's own API (a real tenant's keys in a subclass)."""
+        return dict(KEYS)
+
     # -- rules ----------------------------------------------------------------------------
 
     def make_rule(self, prefix: str, index: int, revision: int = 0) -> RuleSpec:
@@ -120,7 +124,7 @@ class DatadogSession(StandInSession):
             return Observed(present=False)
         held = found[0]
         # Read through the Cloud SIEM API too (what a console user would see), not only the state.
-        status, body = self.stand_in.http("GET", f"{RULES}/{held['id']}", headers=KEYS)
+        status, body = self.stand_in.http("GET", f"{RULES}/{held['id']}", headers=self.api_headers())
         if status == 200 and isinstance(body, dict):
             held = body
         queries = held.get("queries") or [{}]
@@ -152,7 +156,7 @@ class DatadogSession(StandInSession):
     def cleanup(self, prefix: str) -> None:
         for held in self._rules():
             if str(held.get("name", "")).startswith(prefix):
-                self.stand_in.http("DELETE", f"{RULES}/{held['id']}", headers=KEYS)
+                self.stand_in.http("DELETE", f"{RULES}/{held['id']}", headers=self.api_headers())
 
     def extra_steps(self) -> list[ExtraStep]:
         return [ExtraStep("datadog_rule_versions", rule_versions, capability=KEEPS_IDS)]
@@ -191,7 +195,7 @@ def rule_versions(run: Any) -> None:
 
     # A PUT that carries the version the rule had before is Datadog's 409: nothing is written.
     status, body = session.stand_in.http(
-        "PUT", f"{RULES}/{rule_id}", {"name": "stale", "version": first}, headers=KEYS
+        "PUT", f"{RULES}/{rule_id}", {"name": rule.name, "version": first}, headers=session.api_headers()
     )
     run.expect(status == 409, "a stale version is refused with 409", status=status, body=body)
     run.expect(
