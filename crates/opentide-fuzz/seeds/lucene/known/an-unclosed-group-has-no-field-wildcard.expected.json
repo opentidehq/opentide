@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "a:(b",
+    "diagnostics": [
+      {
+        "code": "lucene_parse_error",
+        "severity": "error",
+        "range": "0:4-0:4",
+        "message": "Lucene syntax error: missing `)`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 punctuation.bracket",
+      "0:3-0:4 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

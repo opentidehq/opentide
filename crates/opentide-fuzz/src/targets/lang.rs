@@ -211,7 +211,7 @@ pub fn exercise(language: LanguageId, text: &str) {
 
 /// Where `language`'s document sits in the in-memory workspace: a Tide object
 /// under `objects/rules/`, any query as a file of its own.
-fn workspace_path(language: LanguageId) -> &'static str {
+pub(crate) fn workspace_path(language: LanguageId) -> &'static str {
     match language {
         LanguageId::TideYaml => TIDE_PATH,
         _ => QUERY_PATH,
