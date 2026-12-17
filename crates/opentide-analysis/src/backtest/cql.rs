@@ -264,15 +264,14 @@ pub(super) fn classify(text: &str) -> QueryShape {
 }
 
 /// The tree of `text` when it parses clean and holds a query: the empty text and a text of
-/// comments are no query, whatever their tree says.
+/// comments are no query. The root's one node is the pipeline, which the parser opens only at a
+/// token that is not whitespace or a comment, and which, clean, holds a step.
 fn tree(text: &str) -> Option<SyntaxNode> {
     let (root, parse) = opentide_cql::parser::parse(text);
     if !parse.errors.is_empty() {
         return None;
     }
-    root.descendants()
-        .any(|node| node.kind() == K::PIPELINE && node.children().next().is_some())
-        .then_some(root)
+    root.first_child().is_some().then_some(root)
 }
 
 /// What a node of the tree says of the shape of the query it is in.
@@ -756,6 +755,14 @@ mod tests {
         assert_eq!(classify("// nothing"), Unknown);
         assert_eq!(classify("/* nothing */"), Unknown);
         assert_eq!(rebase("// nothing", at()), Err(NotRebasable::Malformed));
+        for text in ["", "  \n", "// nothing", "/* a */ // b\n"] {
+            assert_eq!(tree(text), None, "`{text:?}`");
+        }
+        // a query between comments is one
+        let text = "/* a */ a=1 // b";
+        let root = tree(text).expect("a query");
+        assert_eq!(root.text().to_string(), text);
+        assert_eq!(classify(text), RowWise);
     }
 
     #[test]

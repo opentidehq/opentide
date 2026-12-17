@@ -1,0 +1,54 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@a:1 and @b:2 @t:(k OR n or E) not enough attributes",
+    "diagnostics": [
+      {
+        "code": "datadog_lowercase_operator",
+        "severity": "warning",
+        "range": "0:5-0:8",
+        "message": "`and` is searched as a word, not as an operator: operators are upper case (`AND`)"
+      },
+      {
+        "code": "datadog_mixed_boolean",
+        "severity": "warning",
+        "range": "0:18-0:29",
+        "message": "OR beside AND without parentheses: `n or E` is read as one AND group (AND, written or implied, binds tighter than OR); add parentheses to say which you mean"
+      },
+      {
+        "code": "datadog_lowercase_operator",
+        "severity": "warning",
+        "range": "0:25-0:27",
+        "message": "`or` is searched as a word, not as an operator: operators are upper case (`OR`)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:2 property",
+      "0:2-0:3 operator",
+      "0:3-0:4 number",
+      "0:5-0:8 string",
+      "0:9-0:11 property",
+      "0:11-0:12 operator",
+      "0:12-0:13 number",
+      "0:14-0:16 property",
+      "0:16-0:17 operator",
+      "0:17-0:18 punctuation.bracket",
+      "0:18-0:19 string",
+      "0:20-0:22 keyword",
+      "0:23-0:24 string",
+      "0:25-0:27 string",
+      "0:28-0:29 string",
+      "0:29-0:30 punctuation.bracket",
+      "0:31-0:34 string",
+      "0:35-0:41 string",
+      "0:42-0:52 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

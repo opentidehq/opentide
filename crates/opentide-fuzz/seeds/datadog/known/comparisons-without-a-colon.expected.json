@@ -1,0 +1,44 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "@port>400 OR status>=500 OR a<b>c OR @a:>x>5",
+    "diagnostics": [
+      {
+        "code": "datadog_comparison_without_colon",
+        "severity": "error",
+        "range": "0:0-0:9",
+        "message": "`@port>400` has no `:` before its comparison: Datadog accepts it but never matches it; write `@port:>400`"
+      },
+      {
+        "code": "datadog_comparison_without_colon",
+        "severity": "error",
+        "range": "0:13-0:24",
+        "message": "`status>=500` has no `:` before its comparison: Datadog accepts it but never matches it; write `status:>=500`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:5 string",
+      "0:6-0:9 string",
+      "0:10-0:12 keyword",
+      "0:13-0:19 string",
+      "0:21-0:24 string",
+      "0:25-0:27 keyword",
+      "0:28-0:29 string",
+      "0:30-0:31 string",
+      "0:32-0:33 string",
+      "0:34-0:36 keyword",
+      "0:37-0:39 property",
+      "0:39-0:40 operator",
+      "0:40-0:41 operator",
+      "0:41-0:42 string",
+      "0:43-0:44 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
