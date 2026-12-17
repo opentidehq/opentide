@@ -1131,6 +1131,7 @@ mod tests {
         assert_eq!(whole(&Json::Float(9.0e15)), None);
         assert_eq!(whole(&Json::Float(-9.0e15)), None);
     }
+
     #[test]
     fn a_pattern_matches_the_path_it_names() {
         assert!(matches("properties.query", "properties.query"));
