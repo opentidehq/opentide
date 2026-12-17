@@ -477,6 +477,57 @@ mod tests {
         assert!(matches!(driven.effect, Some(StateEffect::Forgotten)));
     }
 
+    /// #3580: a CrowdStrike rule deleted and created again under a new id
+    /// replaces the id its shard held, as the update that did it; and one
+    /// whose create failed after the delete forgets it (the shard goes), so
+    /// the next deploy creates the rule instead of updating one the tenant
+    /// no longer holds.
+    #[test]
+    fn a_recreated_crowdstrike_rule_replaces_its_id_and_a_deleted_one_forgets_it() {
+        use crate::deploy::outcome::keeps;
+        let dir = tempfile::tempdir().unwrap();
+        let target = target(dir.path(), "crowdstrike");
+        let shard = || {
+            std::fs::read_to_string(
+                opentide_workspace::state::shard::state_dir(dir.path())
+                    .join(format!("{UUID}.json")),
+            )
+            .unwrap_or_default()
+        };
+        let plan = |stored| Plan {
+            stored,
+            keeps: keeps(opentide_schema::platforms::PlatformId::Crowdstrike),
+            refusal: None,
+            absent_on_not_found: false,
+        };
+        let created = Ok(DeployOutcome::new(
+            Some("cs-rule-1".into()),
+            Operation::Create,
+        ));
+        let driven = drive(created, &plan(None), &target);
+        assert!(matches!(&driven.effect, Some(StateEffect::Recorded(id)) if id == "cs-rule-1"));
+        assert!(shard().contains("cs-rule-1"), "{}", shard());
+        let recreated = Ok(DeployOutcome::with_id_change(
+            super::super::outcome::IdChange::Record("cs-rule-2".into()),
+            "cs-rule-1",
+            Operation::Update,
+        ));
+        let driven = drive(recreated, &plan(Some("cs-rule-1")), &target);
+        assert!(matches!(&driven.effect, Some(StateEffect::Recorded(id)) if id == "cs-rule-2"));
+        assert!(shard().contains("cs-rule-2"), "{}", shard());
+        assert!(!shard().contains("cs-rule-1"), "{}", shard());
+        // The delete went through, the create did not.
+        let failed = DeployError::rule(DeployFailure::new("tenant_refused", "m")).with_partial(
+            DeployOutcome::new(None, Operation::Update).with_warnings(vec![
+                crate::connector::DeployWarning::new(crate::crowdstrike::RULE_DELETED, "deleted"),
+            ]),
+        );
+        let driven = drive(Err(failed), &plan(Some("cs-rule-2")), &target);
+        assert!(matches!(driven.outcome, RuleOutcome::RuleFailed { .. }));
+        assert!(matches!(driven.effect, Some(StateEffect::Forgotten)));
+        assert_eq!(shard(), "");
+    }
+
     #[test]
     fn a_failed_rule_writes_nothing_and_a_refused_write_is_the_rules_failure() {
         let dir = tempfile::tempdir().unwrap();

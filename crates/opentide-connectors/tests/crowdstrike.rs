@@ -18,8 +18,12 @@ use opentide_connectors::connector::{
     TenantContext,
 };
 use opentide_connectors::crowdstrike::{self, Crowdstrike};
+use opentide_connectors::deploy::outcome::{
+    Applied, Plan, RemoteId, RuleOutcome, StateChange, keeps, settle,
+};
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::{Platform, Registry};
+use opentide_schema::platforms::PlatformId;
 use tokio_util::sync::CancellationToken;
 
 const SECRET: (&str, &str) = ("CROWDSTRIKE_CLIENT_SECRET", "cs-test-secret-only");
@@ -242,7 +246,16 @@ fn read_of(
 /// The answer of a `GET ?ids=` for the rule `rule_id` the tenant holds as
 /// `rule(name, status)`, with what Falcon writes itself.
 fn held_rule_body(rule_id: &str, name: &str, status: &str) -> String {
+    held_rule_body_stopping(rule_id, name, status, None)
+}
+
+/// [`held_rule_body`] for a rule whose schedule the tenant holds ending at
+/// `stop` (its `operation.stop_on`).
+fn held_rule_body_stopping(rule_id: &str, name: &str, status: &str, stop: Option<&str>) -> String {
     let mut held = rule(name, status);
+    if let (Some(stop), Some(Json::Object(operation))) = (stop, held.get_mut("operation")) {
+        operation.insert("stop_on".into(), stop.into());
+    }
     for (key, value) in [
         ("id", "v7"),
         ("rule_id", rule_id),
@@ -468,6 +481,22 @@ fn update_after_read(
         assert_eq!(full.interactions[at].request.method, "PATCH");
         interactions.push(full.interactions[at].clone());
     }
+    let (done, replay) = deploy_through(operation, body, interactions);
+    (done.map_err(DeployError::into_connector), replay)
+}
+
+/// A deploy request for `cs-rule-1` through the deployer, against exactly
+/// the *interactions* (the sign-in first): the replay verifies the requests
+/// sent are these, in order, and fails the one that is not.
+fn deploy_through(
+    operation: Operation,
+    body: Vec<u8>,
+    interactions: Vec<opentide_cassette::cassette::Interaction>,
+) -> (
+    Result<opentide_connectors::connector::DeployOutcome, DeployError>,
+    cassette_support::Replay,
+) {
+    let full = cassette_support::cassette("crowdstrike/deploy");
     let replay = cassette_support::replay_cassette(
         opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, interactions),
         &[SECRET],
@@ -487,9 +516,7 @@ fn update_after_read(
     };
     let request = DeployRequest::new("cs-rule-1", operation, body);
     let done = block_on(async {
-        opentide_connectors::connector::Deployer::deploy(&Crowdstrike::new(), cx, &request)
-            .await
-            .map_err(DeployError::into_connector)
+        opentide_connectors::connector::Deployer::deploy(&Crowdstrike::new(), cx, &request).await
     })
     .unwrap();
     (done, replay)
@@ -565,33 +592,271 @@ fn crowdstrike_an_update_the_tenant_holds_differently_is_sent_after_its_read() {
     }
 }
 
-/// A member the tenant holds that the update does not send, a schedule's
-/// `stop_on`, is a difference: the vendor's API cannot clear it (CrowdStrike's
-/// Terraform provider documents that removing a set `stop_on` takes a
-/// destroy and a create), but the rest of the update is still written.
+/// The recorded interactions a recreation is replayed from: the sign-in, the
+/// read of `cs-rule-1` the tenant holds ending at a `stop_on`, its `DELETE`
+/// (answered 200), and the create at *create* of the recorded cassette (its
+/// body and its answer: `POST` of `Encoded PowerShell`, or the one the
+/// tenant refuses, `Rejected rule`).
+fn recreation_interactions(
+    create: usize,
+    answered: Option<&str>,
+) -> Vec<opentide_cassette::cassette::Interaction> {
+    let full = cassette_support::cassette("crowdstrike/deploy");
+    let delete = full.interactions[4].clone();
+    assert_eq!(delete.request.method, "DELETE");
+    let mut post = full.interactions[create].clone();
+    assert_eq!(post.request.method, "POST");
+    if let Some(body) = answered {
+        post.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+    }
+    let held = held_rule_body_stopping(
+        "cs-rule-1",
+        "Encoded PowerShell",
+        "active",
+        Some("2026-01-01T10:00:00Z"),
+    );
+    vec![
+        full.interactions[0].clone(),
+        read_of(&delete, 200, &held),
+        delete,
+        post,
+    ]
+}
+
+fn events_of(
+    done: &opentide_connectors::connector::DeployOutcome,
+) -> Vec<(&str, Vec<(String, String)>)> {
+    done.events
+        .iter()
+        .map(|event| (event.name.as_str(), event.fields.clone()))
+        .collect()
+}
+
+/// A `stop_on` the tenant holds that the update does not send cannot be
+/// cleared by a `PATCH` (CrowdStrike's Terraform provider documents that
+/// removing a set `stop_on` takes a destroy and a create): the rule is read,
+/// deleted and created again (#3580), the request that creates it the update
+/// as a create body, and the outcome carries the new rule's id.
 #[test]
-fn crowdstrike_a_bound_held_that_the_update_omits_is_written_not_skipped() {
+fn crowdstrike_a_removed_stop_deletes_the_rule_and_creates_it_again() {
+    let created = r#"{"meta":{},"resources":[{"id":"cs-rule-2"}],"errors":[]}"#;
+    for operation in [Operation::Update, Operation::Disable] {
+        let (done, replay) = deploy_through(
+            operation,
+            update("cs-rule-1", "Encoded PowerShell", "active"),
+            recreation_interactions(1, Some(created)),
+        );
+        let done = done.unwrap();
+        // The sign-in, `GET`, `DELETE` and `POST` of the interactions, and
+        // no `PATCH`: the replay holds none.
+        assert_eq!(replay.proxy.verify(), Vec::new(), "{operation:?}");
+        assert_eq!(
+            done.remote_id.as_deref(),
+            Some("cs-rule-2"),
+            "{operation:?}"
+        );
+        assert_eq!(done.operation, operation);
+        assert!(!done.unchanged());
+        assert_eq!(
+            events_of(&done),
+            [(
+                "crowdstrike_rule_recreated",
+                vec![
+                    ("rule_id".to_owned(), "cs-rule-1".to_owned()),
+                    ("new_rule_id".to_owned(), "cs-rule-2".to_owned()),
+                    ("reason".to_owned(), "a stop bound was removed".to_owned()),
+                ]
+            )],
+            "{operation:?}"
+        );
+        assert!(done.warnings.is_empty());
+    }
+}
+
+/// A rule deleted to be created again whose create the tenant refuses is
+/// gone from the tenant: the rule fails, saying so and that it is to be
+/// deployed again, and deployment state forgets the id of the deleted rule
+/// (the next deploy creates the rule).
+#[test]
+fn crowdstrike_a_recreation_whose_create_fails_says_the_rule_was_deleted() {
+    let (done, replay) = deploy_through(
+        Operation::Update,
+        update("cs-rule-1", "Rejected rule", "active"),
+        recreation_interactions(5, None),
+    );
+    let error = done.unwrap_err();
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    assert_eq!(
+        error.failure.message,
+        "Was not able to create rule against tenant falcon - Error Code 400; rule cs-rule-1 \
+         was deleted from tenant falcon to remove its stop bound and was not created again: \
+         deploy it again to create it"
+    );
+    assert_eq!(
+        error.scope,
+        opentide_connectors::connector::DeployScope::Rule
+    );
+    let partial = error.partial.as_deref().unwrap();
+    assert_eq!(partial.remote_id, None);
+    assert_eq!(
+        partial
+            .warnings
+            .iter()
+            .map(|warning| (warning.code.as_str(), warning.raised))
+            .collect::<Vec<_>>(),
+        [("crowdstrike_rule_deleted", true)]
+    );
+    // What the command line does with it: the stored id is forgotten.
+    let plan = Plan {
+        stored: Some("cs-rule-1"),
+        keeps: keeps(PlatformId::Crowdstrike),
+        refusal: None,
+        absent_on_not_found: false,
+    };
+    assert!(matches!(
+        settle(Err(error), &plan),
+        RuleOutcome::RuleFailed {
+            state: StateChange::Forget,
+            ..
+        }
+    ));
+}
+
+/// A `DELETE` the tenant refuses leaves the rule where it is: nothing is
+/// created (the replay holds no `POST`), and the rule's id stays.
+#[test]
+fn crowdstrike_a_removed_stop_whose_delete_fails_creates_nothing() {
+    let mut interactions = recreation_interactions(1, None);
+    interactions.pop();
+    interactions[2].response.status = 403;
+    let (done, replay) = deploy_through(
+        Operation::Update,
+        update("cs-rule-1", "Encoded PowerShell", "active"),
+        interactions,
+    );
+    let error = done.unwrap_err();
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    assert_eq!(
+        error.failure.message,
+        "Was not able to delete rule with ID cs-rule-1 against tenant falcon - Error Code 403"
+    );
+    assert!(error.partial.is_none());
+    let plan = Plan {
+        stored: Some("cs-rule-1"),
+        keeps: keeps(PlatformId::Crowdstrike),
+        refusal: None,
+        absent_on_not_found: false,
+    };
+    assert!(matches!(
+        settle(Err(error), &plan),
+        RuleOutcome::RuleFailed {
+            state: StateChange::None,
+            ..
+        }
+    ));
+}
+
+/// What deployment state does with a recreated rule's outcome: the new id
+/// replaces the stored one (an update's answered id is recorded).
+#[test]
+fn crowdstrike_a_recreated_rule_records_its_new_id() {
+    let created = r#"{"meta":{},"resources":[{"id":"cs-rule-2"}],"errors":[]}"#;
+    let (done, _replay) = deploy_through(
+        Operation::Update,
+        update("cs-rule-1", "Encoded PowerShell", "active"),
+        recreation_interactions(1, Some(created)),
+    );
+    let done = done.unwrap();
+    let plan = Plan {
+        stored: Some("cs-rule-1"),
+        keeps: keeps(PlatformId::Crowdstrike),
+        refusal: None,
+        absent_on_not_found: false,
+    };
+    let RuleOutcome::Done { state, applied, .. } = settle(Ok(done), &plan) else {
+        panic!("the rule is deployed");
+    };
+    assert_eq!(
+        state,
+        StateChange::Record(RemoteId::Text("cs-rule-2".into()))
+    );
+    assert_eq!(applied, Applied::Updated);
+}
+
+/// A tenant that holds no stop for a rule whose update sends none is not a
+/// removed stop: the `PATCH` is as before (or nothing, when unchanged).
+#[test]
+fn crowdstrike_an_update_without_a_stop_the_tenant_does_not_hold_is_not_recreated() {
     let tuned = "Encoded PowerShell (tuned)";
-    let mut held = rule(tuned, "active");
-    let Some(Json::Object(operation)) = held.get_mut("operation") else {
-        unreachable!()
-    };
-    operation.insert("stop_on".into(), "2026-01-01T10:00:00Z".into());
-    let body = |held: Object| {
-        let mut rule = held;
-        rule.insert("rule_id".into(), "cs-rule-1".into());
-        format!(
-            r#"{{"meta":{{}},"resources":[{}],"errors":[]}}"#,
-            serde_json::to_string(&Json::Object(rule)).unwrap()
-        )
-    };
     let (done, replay) = update_after_read(
         Operation::Update,
         update("cs-rule-1", tuned, "active"),
-        (200, &body(held)),
+        (
+            200,
+            &held_rule_body("cs-rule-1", "Encoded PowerShell", "active"),
+        ),
         Some(2),
     );
-    assert!(!done.unwrap().unchanged());
+    let done = done.unwrap();
+    assert!(done.events.is_empty());
+    assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"));
+    assert_eq!(replay.proxy.verify(), Vec::new());
+}
+
+/// A block with no start bound sends no `start_on` (CrowdStrike requires
+/// one): a `start_on` the tenant holds is not a difference, so a rule that
+/// matches otherwise is sent nothing, and a rule that differs is `PATCH`ed
+/// without one (never recreated: the start is no stop).
+#[test]
+fn crowdstrike_a_start_the_block_does_not_set_is_the_tenants_and_kept() {
+    let tuned = "Encoded PowerShell (tuned)";
+    let without_start = |name: &str| {
+        let mut body = rule(name, "active");
+        let Some(Json::Object(operation)) = body.get_mut("operation") else {
+            unreachable!()
+        };
+        operation.shift_remove("start_on");
+        body.insert("id".into(), "cs-rule-1".into());
+        serde_json::to_vec(&Json::Array(vec![Json::Object(body)])).unwrap()
+    };
+    // Held with the start the rule was created with: nothing is sent.
+    let (done, replay) = update_after_read(
+        Operation::Update,
+        without_start(tuned),
+        (200, &held_rule_body("cs-rule-1", tuned, "active")),
+        None,
+    );
+    let done = done.unwrap();
+    assert!(done.unchanged());
+    assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"));
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    // A change to the rule is written, as a `PATCH` that holds no start.
+    let mut full = cassette_support::cassette("crowdstrike/deploy");
+    let patch = full.interactions.remove(2);
+    assert_eq!(patch.request.method, "PATCH");
+    let patched = {
+        let mut patch = patch;
+        let body = String::from_utf8(without_start(tuned)).unwrap();
+        patch.request.body = opentide_cassette::cassette::Body::Text(body);
+        patch
+    };
+    let delete = full.interactions[3].clone();
+    let (done, replay) = deploy_through(
+        Operation::Update,
+        without_start(tuned),
+        vec![
+            full.interactions[0].clone(),
+            read_of(
+                &delete,
+                200,
+                &held_rule_body("cs-rule-1", "Another name", "active"),
+            ),
+            patched,
+        ],
+    );
+    let done = done.unwrap();
+    assert!(!done.unchanged());
+    assert!(done.events.is_empty());
     assert_eq!(replay.proxy.verify(), Vec::new());
 }
 

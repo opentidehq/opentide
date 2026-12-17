@@ -641,15 +641,19 @@ impl StateChange {
     /// ([`DeployError::partial`]): an id the tenant gave the rule is recorded
     /// (a Sysdig rule created, then refused its runtime policies); a rule to
     /// retire that the tenant had lost is forgotten (Google SecOps's
-    /// `RULE_MISSING` warning, raised before the failure that followed it); a
+    /// `RULE_MISSING` warning, raised before the failure that followed it), and
+    /// so is a CrowdStrike rule deleted to be created again whose create
+    /// failed (`RULE_DELETED`, #3580); a
     /// partial without either says nothing about the rule, so the state stays
     /// as it is.
     #[must_use]
     pub fn of_partial(partial: &DeployOutcome, plan: &Plan<'_>) -> Self {
-        let rule_missing = partial
-            .warnings
-            .iter()
-            .any(|warning| warning.code == crate::google_secops::deploy::RULE_MISSING);
+        let rule_missing = partial.warnings.iter().any(|warning| {
+            matches!(
+                warning.code.as_str(),
+                crate::google_secops::deploy::RULE_MISSING | crate::crowdstrike::RULE_DELETED
+            )
+        });
         Self::decided(partial, plan, Did::Other, true, rule_missing)
     }
 }
