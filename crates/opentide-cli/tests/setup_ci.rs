@@ -1407,9 +1407,14 @@ fn bad_drift_options_are_refused_and_stale_ones_are_dropped() {
         "{}",
         header_of(&main)
     );
-    // With the run turned off, its recorded options are dropped, and not
-    // checked against the repository: nothing is said of a platform it no
-    // longer enables.
+}
+
+/// With the run turned off, its recorded options are dropped, and not checked
+/// against the repository: nothing is said of a platform it no longer enables.
+#[test]
+fn a_regenerate_with_drift_off_drops_the_recorded_options_without_a_word() {
+    let (_scratch, ws) = tide_corpus();
+    let main = ws.join(".github/workflows/opentide.yml");
     let (code, stdout, stderr) = opentide(
         &ws,
         &[
