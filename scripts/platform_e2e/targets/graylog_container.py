@@ -242,7 +242,7 @@ class GraylogContainer(Target):
 _TAGS_6_3 = (
     "Graylog 6.3 returns no `tags` on an event definition, so `opentide drift` reports a freshly "
     "deployed rule drifted (difference `tags`: expected the opentide tags, observed null); "
-    "TODO-ISSUE"
+    "https://github.com/opentidehq/opentide/issues/3994"
 )
 
 TARGETS = [

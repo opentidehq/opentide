@@ -39,6 +39,7 @@ import json
 import os
 import re
 import sys
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -230,6 +231,40 @@ def _row(names: list[str], number: int) -> dict[str, Any]:
         "ReportId": 1000 + number,
     }
     return {name: values.get(name, f"{name.lower()}-{number}") for name in names}
+
+
+SPAN = re.compile(r"opentide_at >= datetime\(([^)]+)\) and opentide_at < datetime\(([^)]+)\)")
+
+
+def _replay(query: str) -> dict[str, Any] | None:
+    """The answer to a backtest's query (``STAND_IN_LIFECYCLE=1``), or ``None`` for any other.
+
+    For a span, one event at its middle (the rows) or one bin at its start with a count of one (the
+    bins); the columns are the ones the query's last line names, bracket quoted.
+    """
+    span = SPAN.search(query)
+    if span is None:
+        return None
+
+    def moment(text: str) -> datetime:
+        return datetime.fromisoformat(text)
+
+    def stamp(value: datetime) -> str:
+        return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
+
+    start, end = moment(span.group(1)), moment(span.group(2))
+    tail = query.rsplit("\n", 1)[-1]
+    extras = re.findall(r"\['([^']+)'\]", tail)
+    if "summarize opentide_count" in tail:
+        columns = [("opentide_count", "Int64"), ("opentide_bin", "DateTime")]
+        row: dict[str, Any] = {"opentide_count": 1, "opentide_bin": stamp(start)}
+    else:
+        columns = [("opentide_at", "DateTime")]
+        row = {"opentide_at": stamp(start + (end - start) / 2)}
+    for name in extras:
+        columns.append((name, "String"))
+        row[name] = f"{name.lower()}-1"
+    return {"schema": [{"name": n, "type": t} for n, t in columns], "results": [row]}
 
 
 def _listed(rule_id: str, name: str, **changes: Any) -> dict[str, Any]:
@@ -464,6 +499,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(502, page, "text/html")
             elif "whre" in query:
                 self._error(400, "BadRequest", "Syntax error near 'whre'")
+            elif LIFECYCLE and _replay(query) is not None:
+                self._json(200, _replay(query))
             else:
                 project = re.search(r"\|\s*project\s+([^|\n]+)", query)
                 if project:

@@ -46,8 +46,8 @@ host is a constant of the connector, or TLS is mandatory, the stand-in needs the
 
 | Platform | Setting that moves it | Plain `http://` ok | Needs the proxy |
 |---|---|:-:|:-:|
-| `datadog` | `api_url` | yes | no |
-| `exabeam` | `api_url` (+ `region`) | yes | no |
+| `datadog` | `site` (`api_url` must match `^https://`, so `opentide validate` refuses a loopback URL) | no | yes (`api.datadoghq.com`) |
+| `exabeam` | `region` (`api_url` must match `^https://`) | no | yes (`api.eu.exabeam.cloud`) |
 | `google_secops` | `endpoint`, and a key whose `token_uri` is the stand-in's `/token` | yes | no |
 | `bitdefender` | `url` (`<url>/v1.0/jsonrpc/incidents`) | yes | no |
 | `graylog` | `url` | yes | no |
@@ -58,6 +58,8 @@ host is a constant of the connector, or TLS is mandatory, the stand-in needs the
 | `sysdig` | `url` | worker A | worker A |
 | `crowdstrike` | `api` (a domain) | worker A | worker A |
 | `sentinel` | none: `management.azure.com`, `login.microsoftonline.com`, `api.loganalytics.io` | no | yes |
+| `microsoft_defender` | none: `graph.microsoft.com`, `login.microsoftonline.com` | no | yes |
+| `splunk` | `url` + `port`, but TLS only | no | yes (`splunk.e2e.invalid`) |
 | `microsoft_defender` | none: `graph.microsoft.com`, `login.microsoftonline.com` | no | yes |
 | `splunk` | `url` + `port`, but always `https://` | no | yes (TLS) |
 
@@ -102,7 +104,7 @@ connector replays through them is not served. No 429 unless `STAND_IN_RATE_LIMIT
 of a Datadog rule is paced by the connector at four queries a minute of real time and needs a window
 of three days or more, so it takes many minutes: the tests leave it out.
 
-**Exabeam.** The query language is the subset a correlation rule and a search use: `field:"value"`,
+**Exabeam.** A rule's 404 on `GET` or `PUT` of `/rules/{id}` names the rule (`rule <id>`), which the connector reads to tell a rule's 404 from a route's; without it a lost rule is `not_reached`. The query language is the subset a correlation rule and a search use: `field:"value"`,
 value lists, `RGX` / `RGXi`, `[cidr]`, `AND` / `OR` / `NOT`, wildcards; a syntax error is a 400. A
 search answers from a generated event stream (one event a minute; failed logins from one address, so
 a count rule alerts); `groupBy` and `COUNT(*) AS name` are answered. The connector does not read before
@@ -115,7 +117,7 @@ refuses a rule with `unique_count` or a sequence as `unsupported`, as the connec
 with works. `verifyRuleText` and rule creation run a small structural check of the YARA-L (header,
 sections, balanced braces, condition variables) in place of Google's compiler. `udmSearch` reads
 filter searches only (`path = "value"`, `=~ /re/`), without statistics; `legacyRunTestRule` answers one
-detection per matching event whatever the `match` window. No rule revisions, no detections, no quota
+detection per matching event whatever the `match` window. A search clause keeps the path's first element (`metadata.event_type`, not `event_type`; only a leading `$var.` is dropped). No rule revisions, no detections, no quota
 (the connector paces the test run at three a minute). Run-frequency rules are Google's: a rule with a
 `match` section allows `HOURLY`, `HOURLY_CUSTOMIZABLE` and `DAILY`; a single-event rule also `LIVE` and
 `LIVE_CUSTOMIZABLE`.
@@ -135,13 +137,13 @@ runs it.
 
 | Stand-in | Gaps found | Fixed | Left |
 |---|---|---|---|
-| `graylog` | no `GET` of a definition (drift and the unchanged check read it: `no route`); no list; ids cycled through three, so the fourth definition overwrote the first; a query with an escaped or regex parenthesis was refused as unbalanced; no state or tamper | `GET` one (`state` from `?schedule=`) and list; ids never repeat; a parenthesis check that skips quotes, escapes and `/regex/`; state and tamper | the 6.3 body shapes are chosen by the request's `Host` (`graylog-63.invalid`), which a URL override cannot send |
+| `graylog` | (nightly) a missing definition's 404 did not name it, which the connector needs to tell a rule's 404 from a route's; `search/aggregate` did not exist; `search/messages` ignored the window, the sort and the offset (a backtest paged for ever) and held two old messages; no `GET` of a definition (drift and the unchanged check read it: `no route`); no list; ids cycled through three, so the fourth definition overwrote the first; a query with an escaped or regex parenthesis was refused as unbalanced; no state or tamper | `GET` one (`state` from `?schedule=`) and list; ids never repeat; a parenthesis check that skips quotes, escapes and `/regex/`; state and tamper; with `STAND_IN_LIFECYCLE=1`: the 404 reads `Event definition <id> doesn't exist`, `search/aggregate` answers an empty table (400 for an unbalanced query), `search/messages` honours the window, the sort, `from` and `size`, and its two messages are 30 and 90 minutes old | the 6.3 body shapes are chosen by the request's `Host` (`graylog-63.invalid`), which a URL override cannot send |
 | `harfanglab` | no `GET` of a rule (a drift of a deployed rule reported it missing); a Sigma `POST` answered `sigma-<n>`, so the next `PUT` at the rule's uuid never found it (every deploy created another); a `DELETE` did not delete; no list (`doctor --live` read 404) | `GET` one and list; `DELETE` removes and a second one is 404 (a never-held id is still 204, as recorded); with `STAND_IN_LIFECYCLE=1` a Sigma rule is held under the `id` of its content; state and tamper | telemetry answers are canned rows; the names `Forbidden` and `Rejected` are refusals |
 | `elastic` | `_find` answered the fixed export set, never the held rules; `kb-<count + 1>` reused a held id after a delete; every field outside four was "not in the mappings", so a rule over `host.name` could not deploy; no state or tamper | with `STAND_IN_LIFECYCLE=1`: `_find` lists the held rules, new ids never repeat, every field is mapped (a date for a timestamp, else a keyword); state, tamper, reset (the three seeded rules return) | the three seeded rules and the magic ids stay; `POST` of a held `rule_id` overwrites instead of a 409; `_find` ignores `filter` and `sort` |
 | `carbon_black` | `report-<count>` reused a held id after a delete; no state or tamper | with `STAND_IN_LIFECYCLE=1` ids never repeat; state, tamper, reset | no watchlist create or delete (the connector refuses a watchlist that does not exist, so none is needed); no list of reports (the connector reads each by id); the connector rewrites the watchlist for each rule, so 60 rules take about 90 s on a debug build; the connector cannot retire a deleted rule (`--prune` reports it `skipped`: remove the report by hand), so the tenant keeps it |
 | `splunk` | `count` and `offset` ignored; no state or tamper | `count` / `offset`; state, tamper, reset | the connector always speaks TLS to `url:port`, so the CLI needs the proxy |
-| `sentinel` | the list was one rule and the rest, whatever the size; no state or tamper | `STAND_IN_PAGE_SIZE=n` pages by `$skipToken`; state, tamper, reset | fixed Azure hosts (the proxy); a stored rule is the body as sent, without the members ARM adds (`lastModifiedUtc`, a changing `etag`) |
-| `defender` | the list was the fixed extract set, never the held rules; no state or tamper | with `STAND_IN_LIFECYCLE=1` the list is the held rules in pages of `STAND_IN_PAGE_SIZE` (default 50); state, tamper, reset (the seeded rules return) | fixed Graph host (the proxy); `PATCH` replaces where Graph merges (the connector sends the whole rule); the seeded rules and the `d2`..`d9` ids stay |
+| `sentinel` | the list was one rule and the rest, whatever the size; no state or tamper; a backtest's own queries (the oldest record, the rows and bins of a span) got the default three rows, so the retention was unreadable (`unreachable`, `query_rejected`) | `STAND_IN_PAGE_SIZE=n` pages by `$skipToken`; state, tamper, reset; with `STAND_IN_LIFECYCLE=1` the backtest's queries are answered (30 days of retention, one event or one bin of count 1 per span) | fixed Azure hosts (the proxy); a stored rule is the body as sent, without the members ARM adds (`lastModifiedUtc`, a changing `etag`) |
+| `defender` | the list was the fixed extract set, never the held rules; no state or tamper; a backtest's hunting queries got the rule's own columns (no `opentide_at`) | with `STAND_IN_LIFECYCLE=1` the list is the held rules in pages of `STAND_IN_PAGE_SIZE` (default 50), and a backtest's hunting queries are answered as Sentinel's are; state, tamper, reset (the seeded rules return) | fixed Graph host (the proxy); `PATCH` replaces where Graph merges (the connector sends the whole rule); the seeded rules and the `d2`..`d9` ids stay |
 
 `replay_check.py` keeps a short list of requests it does not hold the stand-ins to: the sentinel cassette
 recorded before the `DELETE` of an absent rule became a 204 (#3913), and four golden cassettes recorded
