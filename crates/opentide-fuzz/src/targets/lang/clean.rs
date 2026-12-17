@@ -17,11 +17,14 @@
 //! clean draws of 12,000 a dialect, once a range bound no longer wrote an
 //! escaped space, which Lucene's `RANGE_GOOP` ends at), EQL's (none of 54,387,
 //! once a sequence written `with maxspan` before `by`, the builder's mistake the
-//! generator makes on purpose, counts as drawn wrong) and ES|QL's (none of
+//! generator makes on purpose, counts as drawn wrong), ES|QL's (none of
 //! 105,929, once a command the catalog does not have counts as drawn wrong, and
-//! `HIGHLIGHT` and `FILLNULL` read their `ON` names in a subquery). KQL's and
-//! SPL's write some that do not parse without a flaw, so a check there would
-//! fail on the generator. YARA's are held to more (below).
+//! `HIGHLIGHT` and `FILLNULL` read their `ON` names in a subquery) and SPL's
+//! (none of the 46,708 clean draws of 60,000 fixed-seed buffers of up to 1 KiB,
+//! once a catalog command by its name alone and a wildcard value in an `eval`
+//! expression count as drawn wrong). KQL's writes some that do not parse
+//! without a flaw, so a check there would fail on the generator. YARA's are
+//! held to more (below).
 //!
 //! YARA's generator knows more (`yara_drawn`): it writes from the engine's own
 //! catalogue and grammar, so a file with no flaw has no error at all under the
@@ -51,7 +54,7 @@ use opentide_core::{Severity, codes};
 
 use super::Setting;
 use crate::generate::query::combine::Flaw;
-use crate::generate::query::{cql, datadog, eql, esql, kuery, lucene, yara};
+use crate::generate::query::{cql, datadog, eql, esql, kuery, lucene, spl, yara};
 use crate::known;
 use crate::oracles;
 
@@ -64,6 +67,7 @@ pub fn exercise(language: LanguageId, setting: &Setting, bytes: &[u8], query: &s
         LanguageId::Datadog => datadog::drawn(u),
         LanguageId::Eql => eql::drawn(u),
         LanguageId::Esql => esql::drawn(u, setting.stack),
+        LanguageId::Spl => spl::drawn(u),
         LanguageId::Lucene => lucene_drawn(bytes, query),
         LanguageId::Yara => {
             let drawn = yara::drawn_for(u, setting.platform);
