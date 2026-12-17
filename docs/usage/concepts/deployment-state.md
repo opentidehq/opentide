@@ -86,6 +86,25 @@ The organisation's Falco macros and lists for Sysdig (the [`[[macros]]` and `[[l
 - To adopt an entry made in the console, write `{"append": false, "id": "5120", "kind": "list", "name": "ci_runners"}` into the tenant's file by hand; the next deploy reads it and updates it from then on. A base that left the file stays recorded until `deploy --retire-definitions` retires it, which removes its appends' entries too.
 - The files are deployment state like the shards: a create of an entry in a CI run that cannot keep its id is refused before the vendor call with `deployment_state_unpersisted` (or `deployment_state_ignored` while git ignores the state), the generated production job's write-back stages and pushes `.opentide/states/sysdig-falco/` with `.opentide/states/deployment/`, and `deploy replay-state` replays a commit's changes to them entry by entry.
 
+## Splunk macros state
+
+The organisation's Splunk search macros (the [`[[macros]]` of `platforms/splunk.toml`](../../cli/deploy.md#splunk-search-macros)) are tenant configuration, not objects: they have no UUID and no shard. Each Splunk tenant that holds macros deploy wrote has one state file, `.opentide/states/splunk-macros/<tenant>.json` (`splunk.macros.state::1.0`), committed with the shards:
+
+```json
+{
+  "entries": [
+    {"app": "search", "arity": 1, "name": "corp_hosts", "owner": "nobody", "sharing": "global", "updated": "2026-11-02T09:14:07+00:00"}
+  ],
+  "schema": "splunk.macros.state::1.0",
+  "tenant": "prod"
+}
+```
+
+- An entry is addressed by its `app`, `name` and `arity` (the stanza `corp_hosts(1)`), which appear once: a renamed macro is a new key. `owner` is always `nobody`; `sharing` (`app` or `global`) and `updated` (the stanza's `updated`, from the read-back) are as deploy last left them ([`splunk_macro_changed`](../../cli/diagnostics.md#splunk_macro_changed)).
+- Keys are sorted, the indent is two spaces, the file ends with one newline, entries are sorted by app, name, then arity, and a file whose last entry is removed is deleted. `deployment_state_shape` refuses a file that is not this schema, whose `tenant` is not its file name, or that holds a key twice or out of order.
+- To adopt a macro made in Splunk Web, write `{"app": "search", "arity": 1, "name": "corp_hosts", "owner": "nobody", "sharing": "global"}` into the tenant's file by hand; the next deploy reads it and updates it from then on. A macro that left the file stays recorded until `deploy --retire-definitions` retires it.
+- A create of a macro in a CI run that cannot keep the file is refused before the vendor call, as for the shards. The generated production job's write-back does not stage `.opentide/states/splunk-macros/` yet, nor does `deploy replay-state` replay it: a pipeline that deploys macros commits the folder itself.
+
 ## What deploy does with it
 
 For each rule and tenant, before any HTTP call:

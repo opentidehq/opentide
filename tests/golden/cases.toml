@@ -133,6 +133,12 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with a Splunk tenant and two `[[macros]]` in `splunk.toml` (#3554): one sound, one whose name holds its argument count, names an unknown tenant and whose definition does not parse; the Splunk rule calls the sound one, it with no argument, and an unknown macro"
 edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "technology landscape.\"\"\"\n", replace = "technology landscape.\"\"\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://splunk.invalid\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n[[macros]]\nname = \"corp_hosts\"\nargs = [\"site\"]\ndefinition = \"host=$site$-*\"\nsharing = \"global\"\ntenants = [\"prod\"]\n\n[[macros]]\nname = \"corp_broken(1)\"\nargs = [\"x\"]\ndefinition = \"index=a ($x$\"\ntenants = [\"prod\", \"dr\"]\n" }, { path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: '`corp_hosts(eu)` `corp_hosts` `corp_nope` | head 1'\n" }]
 
+[fixtures.tide-corpus-splunk-macros-deploy]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Splunk tenant and two `[[macros]]` in `splunk.toml`, one calling the other, and a state file recording a third the file dropped (#3554): a full run creates the callee first, updates the recorded one, and leaves the dropped one retirable"
+edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "technology landscape.\"\"\"\n", replace = "technology landscape.\"\"\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://splunk.invalid\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n[[macros]]\nname = \"corp_hosts\"\nargs = [\"site\"]\ndefinition = \"`corp_index` host=$site$-*\"\ntenants = [\"prod\"]\n\n[[macros]]\nname = \"corp_index\"\ndefinition = \"index=main\"\nsharing = \"global\"\ntenants = [\"prod\"]\n" }, { path = ".opentide/states/splunk-macros/prod.json", find = "", replace = "{\n  \"entries\": [\n    {\n      \"app\": \"search\",\n      \"arity\": 0,\n      \"name\": \"corp_index\",\n      \"owner\": \"nobody\",\n      \"sharing\": \"global\",\n      \"updated\": \"2026-12-16T14:02:09+00:00\"\n    },\n    {\n      \"app\": \"search\",\n      \"arity\": 0,\n      \"name\": \"corp_old\",\n      \"owner\": \"nobody\",\n      \"sharing\": \"app\"\n    }\n  ],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}\n" }]
+
 [fixtures.tide-corpus-sysdig-upstream-source]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -834,6 +840,12 @@ fixtures = ["none"]
 command = "sync sysdig"
 variant = "help"
 args = ["sync", "sysdig", "--help"]
+fixtures = ["none"]
+
+[[case]]
+command = "sync splunk"
+variant = "help"
+args = ["sync", "splunk", "--help"]
 fixtures = ["none"]
 
 [[case]]
@@ -1864,6 +1876,21 @@ variant = "token-unset"
 args = ["sync", "sysdig"]
 fixtures = ["deploy-tenants", "tide-corpus"]
 
+# #3554: `sync splunk`. Without a tenant to reach: no workspace, no Splunk
+# tenant, an unknown --tenant. A sync, a second that writes nothing, and
+# --check on drift are crates/opentide-cli/tests/deploy_splunk_macros.rs's.
+[[case]]
+command = "sync splunk"
+variant = "no-tenants"
+args = ["sync", "splunk"]
+fixtures = ["empty", "none"]
+
+[[case]]
+command = "sync splunk"
+variant = "unknown-tenant"
+args = ["sync", "splunk", "--tenant", "lap"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
+
 # ---- query ----
 
 # Tenant-contacting: recorded as its failure without tenants.
@@ -2880,6 +2907,22 @@ command = "deploy"
 variant = "retire-definitions-not-release"
 args = ["deploy", "--dry-run", "--strategy", "PREVIEW", "--retire-definitions", "--all"]
 fixtures = ["deploy-falco-definitions"]
+
+# #3554: the dry run shows one row per Splunk search macro and tenant, with
+# its `kind` (`splunk_macro`), `app`, `name` and `arity`: the callee created
+# before its caller, the recorded one updated, and the one the file dropped
+# retirable with its `callers`; `--retire-definitions` makes that a `retire`.
+[[case]]
+command = "deploy"
+variant = "dry-run-splunk-macros"
+args = ["deploy", "--dry-run", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-splunk-macros-retire"
+args = ["deploy", "--dry-run", "--platform", "splunk", "--strategy", "RELEASE", "--all", "--retire-definitions", "--keep-deprecated"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
 
 # #1657: retiring a Splunk rule also deletes the saved searches an earlier
 # name of it left, which only the tenant knows: a dry run that plans only a
