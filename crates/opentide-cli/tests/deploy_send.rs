@@ -1452,8 +1452,38 @@ fn stated(platform: &str, setup: &str, rules: &[(&str, &str, String, &str)]) -> 
     ws
 }
 
-#[test]
-fn crowdstrike_stops_on_a_delete_the_tenant_refuses() {
+/// The CrowdStrike sign-in of `crowdstrike/deploy` and its `DELETE` of
+/// `cs-rule-missing` answered `404`, then the read of that rule the deploy
+/// sends next (#3849), answered `200` with `body`.
+fn crowdstrike_delete_replay(body: &str) -> (Proxy, Env, tempfile::NamedTempFile) {
+    let text =
+        std::fs::read_to_string(repo().join("tests/cassettes/crowdstrike/deploy.json")).unwrap();
+    let mut cassette = Cassette::parse(&text).unwrap();
+    let delete = cassette.interactions[7].clone();
+    let mut read = delete.clone();
+    read.request.method = "GET".into();
+    read.response.status = 200;
+    read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+    cassette.interactions = vec![cassette.interactions[0].clone(), delete, read];
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("CROWDSTRIKE_CLIENT_SECRET".to_owned(), SECRET.to_owned())]),
+    );
+    (proxy, env, ca)
+}
+
+/// The workspace of one CrowdStrike rule to delete (`REMOVED`), recorded as
+/// `cs-rule-missing`, and its uuid.
+fn crowdstrike_removed_workspace() -> (tempfile::TempDir, &'static str) {
     let block = "  crowdstrike:\n    status: REMOVED\n    query: \"#event_simpleName=ProcessRollup2\"\n    \
          details:\n      trigger: verbose\n      outcome: detection\n    schedule:\n      frequency: \
          1h\n      lookback: 2h\n"
@@ -1465,8 +1495,17 @@ fn crowdstrike_stops_on_a_delete_the_tenant_refuses() {
          \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n",
         &[("a.yaml", uuid, block, "cs-rule-missing")],
     );
-    // The token, then the DELETE the tenant answers 404.
-    let (proxy, env, _ca) = replay("crowdstrike/deploy", &[0, 7], "CROWDSTRIKE_CLIENT_SECRET");
+    (ws, uuid)
+}
+
+#[test]
+fn crowdstrike_stops_on_a_delete_the_tenant_refuses() {
+    let (ws, uuid) = crowdstrike_removed_workspace();
+    // The token, the DELETE the tenant answers 404, then the read of the
+    // rule, which the tenant still lists.
+    let (proxy, env, _ca) = crowdstrike_delete_replay(
+        r#"{"meta":{},"resources":[{"id":"cs-rule-missing","status":"active"}],"errors":[]}"#,
+    );
     let (sent, _) = deploy(
         ws.path(),
         "crowdstrike",
@@ -1492,6 +1531,138 @@ fn crowdstrike_stops_on_a_delete_the_tenant_refuses() {
             .join(format!(".opentide/states/deployment/{uuid}.json"))
             .is_file()
     );
+}
+
+/// A removed rule CrowdStrike no longer holds (#3849): its `DELETE` answers
+/// `404` and the read of the rule, `200` with CrowdStrike's `404` error,
+/// confirms it gone. The row is skipped as already gone, nothing is counted
+/// under `delete`, and the id is forgotten.
+#[test]
+fn crowdstrike_a_removed_rule_the_tenant_no_longer_holds_is_skipped() {
+    let (ws, uuid) = crowdstrike_removed_workspace();
+    let (proxy, env, _ca) = crowdstrike_delete_replay(
+        r#"{"meta":{},"resources":[],"errors":[{"code":404,"message":"rule not found"}]}"#,
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "crowdstrike",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(proxy.verify(), Vec::new());
+    assert_eq!(rows(&sent), [("skipped".to_owned(), None)]);
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(
+        results[0].get("reason"),
+        Some(&Json::str("already gone from the tenant"))
+    );
+    assert_eq!(summary(&sent, "delete"), Some(&Json::Int(0)));
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    assert!(shard_of(ws.path(), uuid).is_empty());
+}
+
+/// The recorded `DELETE` of SentinelOne rule 1900000000000000001
+/// (`sentinel_one/deploy`), answered `400` "Could not find rule with id", as
+/// the console answers a filter naming an id it does not hold, then the read
+/// of that rule the deploy sends next (#3849), answered `200` with `data`.
+fn sentinel_one_delete_replay(data: &str) -> (Proxy, Env, tempfile::NamedTempFile) {
+    let text =
+        std::fs::read_to_string(repo().join("tests/cassettes/sentinel_one/deploy.json")).unwrap();
+    let mut cassette = Cassette::parse(&text).unwrap();
+    let mut delete = cassette.interactions[5].clone();
+    assert_eq!(delete.request.method, "DELETE");
+    delete.response.status = 400;
+    delete.response.body = opentide_cassette::cassette::Body::Text(
+        r#"{"errors": [{"code": 4000010, "title": "Validation Error", "detail": "Could not find rule with id: 1900000000000000001"}]}"#
+            .to_owned(),
+    );
+    let mut read = delete.clone();
+    read.request.method = "GET".into();
+    read.request.url = format!("{}?ids=1900000000000000001", read.request.url);
+    read.request.body = opentide_cassette::cassette::Body::Text(String::new());
+    read.response.status = 200;
+    read.response.body = opentide_cassette::cassette::Body::Text(format!(
+        r#"{{"data": {data}, "pagination": {{"totalItems": 0, "nextCursor": null}}}}"#
+    ));
+    cassette.interactions = vec![delete, read];
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("S1_API_TOKEN".to_owned(), SECRET.to_owned())]),
+    );
+    (proxy, env, ca)
+}
+
+/// A removed rule SentinelOne no longer holds (#3849): its `DELETE` answers
+/// `400` "Could not find rule with id", and the read of the rule, `200`
+/// without it, confirms it gone. The row is skipped as already gone, nothing
+/// is counted under `delete`, and the id is forgotten; a read that still
+/// lists the rule fails it and keeps the id.
+#[test]
+fn sentinel_one_a_removed_rule_the_console_no_longer_holds_is_skipped() {
+    let uuid = "00000000-0000-4000-8099-000000000071";
+    let removed = || {
+        stated(
+            "sentinel_one",
+            "ssl = true\nurl = \"https://s1.invalid\"\naccount_id = 4242\nsite_id = 77\n\
+             api_token = \"$S1_API_TOKEN\"\n",
+            &[("a.yaml", uuid, s1_block("REMOVED"), "1900000000000000001")],
+        )
+    };
+    let ws = removed();
+    let (proxy, env, _ca) = sentinel_one_delete_replay("[]");
+    let (sent, _) = deploy(
+        ws.path(),
+        "sentinel_one",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(proxy.verify(), Vec::new());
+    assert_eq!(rows(&sent), [("skipped".to_owned(), None)]);
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    assert_eq!(
+        results[0].get("reason"),
+        Some(&Json::str("already gone from the tenant"))
+    );
+    assert_eq!(summary(&sent, "delete"), Some(&Json::Int(0)));
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    assert!(shard_of(ws.path(), uuid).is_empty());
+
+    let ws = removed();
+    let (proxy, env, _ca) = sentinel_one_delete_replay(r#"[{"id": "1900000000000000001"}]"#);
+    let (sent, _) = deploy(
+        ws.path(),
+        "sentinel_one",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(proxy.verify(), Vec::new());
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed");
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap()
+            .contains("; the console still lists the rule"),
+        "{rows:?}"
+    );
+    assert!(!shard_of(ws.path(), uuid).is_empty());
 }
 
 #[test]

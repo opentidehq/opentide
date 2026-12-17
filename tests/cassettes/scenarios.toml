@@ -479,8 +479,8 @@ cwd = "repo"
 
 [[scenario]]
 name = "golden/deploy-sentinel-one"
-description = "deploy on SentinelOne's stand-in, the golden cases' cassette: create a STAR rule (its id recorded), delete a retired one (its id forgotten), skip a rule to disable that was never deployed, then update a recorded id the console does not hold (404): the run stops."
-client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
+description = "deploy on SentinelOne's stand-in, the golden cases' cassette, recorded with the Rust CLI: create a STAR rule (its id recorded), delete a retired one and read it back by id, which the console no longer lists (its id forgotten, #3849), skip a rule to disable that was never deployed, then update a recorded id the console does not hold (404): the run stops."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
 tenant = ["{python}", "tests/cassettes/sentinel_one/tenant.py"]
 routes = ["s1.invalid"]
 secrets = ["S1_API_TOKEN"]
