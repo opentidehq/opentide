@@ -516,7 +516,9 @@ def replay_wording(corpus_run: str) -> Any:
 
     advice = (
         "For each one, either grow what the replay holds so that it fails on it (a seed in "
-        "`crates/opentide-fuzz/seeds/<target>/`, an oracle in the target, a generator that reaches "
+        "`crates/opentide-fuzz/seeds/<target>/`, a known seed with its expected answer in "
+        "`seeds/<target>/known/` for one check's verdict on one construct, an oracle in the "
+        "target, a generator that reaches "
         "the code), or, if it cannot change behaviour (an equivalent mutant), say so here with "
         "the reason. A package's own unit tests may already catch it: this is the mutation score "
         "of the replay alone, the nightly's `mutants` issues are the unit tests'. "

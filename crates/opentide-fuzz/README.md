@@ -147,6 +147,51 @@ Each target has two tests:
 
 `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target (the other targets' tests pass at once).
 
+### Known answers
+
+The checks hold what is true of every input; a known seed holds one input's answer itself, so a
+change to one check's verdict on one construct (a finding's message, a token's role, a label
+completion offers) fails the replay. A known seed is a saved input of a language target in
+`seeds/<target>/known/<name>` (replayed like every seed), with `<name>.expected.json` beside it:
+
+```json
+{
+  "at": [3, 59],
+  "complete": [],
+  "answer": {
+    "setting": { "platform": "sentinel", "profile": "file" },
+    "text": "SecurityEvent\n| where EventID == 4625\n…",
+    "diagnostics": [{ "code": "…", "severity": "error", "range": "0:0-0:13", "message": "…" }],
+    "tokens": ["0:0-0:13 type", "1:0-1:1 operator.pipe", "…"],
+    "at": [{ "offset": 3, "hover": "**SecurityEvent** table…" }, { "offset": 59, "signature": "summarize(…) [0]" }],
+    "complete": []
+  }
+}
+```
+
+`at` and `complete` are yours: the byte offsets of the query to ask hover and signature help at,
+and completion at (apart, as a list of every function is long). `answer` is the language's engine
+under the setting the seed's bytes draw (`src/targets/lang/answer.rs`): each finding's code,
+severity, range (`line:character`, UTF-16 from 0), message and suggestion, each highlight token's
+range and capture, and the requests' answers. Nothing timed or counted is in it.
+`<target>_saved` fails when the answer differs, naming the first place
+(`answer.diagnostics[0].message: expected "…", got "…"`; a long string is shown 40 characters
+on each side of where it parts, with that character's number), when a seed has no expected file
+or its file no answer yet, when an expected file has no seed, and when a folder sits in `known/`
+or an `.expected.json` anywhere else in the target's seeds or regressions (nothing would read it).
+To write or rewrite them, as insta's review does:
+
+```bash
+OPENTIDE_FUZZ_UPDATE_ANSWERS=1 cargo nextest run -p opentide-fuzz --test replay cql_saved
+```
+
+It keeps the offsets and writes every answer that changed, and it is refused under `CI`. Read the
+diff: an answer is what the code says now, so a wrong one is a bug to fix, not to write down. To
+add one, write the seed (mode byte `0`, the three setting bytes, the text: `printf
+'\0\1\2\0text' > seeds/cql/known/name`), an expected file of `{"at": [], "complete": []}` (or with
+your offsets), and run the update. The weekly replay's `fuzz-mutants` rows that only a unit test's
+exact answer tells are answered this way (`mutants` skill, section 4).
+
 `cargo xtask fuzz replay <target|--all> [--dir DIR]` is that replay over a folder a run wrote (a
 `<target>/corpus/` is read, a `<target>/crashes/` is not).
 
