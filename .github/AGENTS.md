@@ -183,7 +183,7 @@ through `validate` and the language server, ~4 min of debug binary, so not in `r
 ([`coverage.yml`](workflows/coverage.yml)), `benchmarks` ([`bench.yml`](workflows/bench.yml), the
 budgeted Rust benchmarks and the language server's cold start, native and WASI, held to
 `tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
-oracles, with the Carbon Black Cloud tenant: its three secrets, passed by name) and `fuzz`
+oracles, with the Carbon Black Cloud tenant: its three secrets, passed by name), `platform-e2e` ([`platform-e2e.yml`](workflows/platform-e2e.yml): below) and `fuzz`
 ([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target on the Rust engine by class, the nightly's one
 fuzz pass: `plan`, a `fuzz` job per shard, `merge` for the corpus, `throughput` (inputs a second per target against its class's `floor_inputs` in `xtask/fuzz.toml`, #2890: a step-summary table and a warning per slow target, never a failure) and `report`, which opens one issue per
 new crash signature and alone holds `issues: write`; below), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
@@ -205,9 +205,10 @@ with a comment linking the run, when its title is still "Nightly CI failure" (an
 retitled to track something else stays open); a Run workflow on another branch never closes it.
 
 coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml have
-`workflow_call` and `workflow_dispatch` only, and release-check.yml no schedule: nightly.yml runs
+`workflow_call` and `workflow_dispatch` only (platform-e2e.yml also a `pull_request` on its own paths),
+and release-check.yml no schedule: nightly.yml runs
 them (nightly.yml → release-check.yml → release-pipeline.yml is the deepest, three levels). Each
-job states its own permissions; `mutants-report`, `fuzz` and `report` alone hold `issues: write`.
+job states its own permissions; `mutants-report`, `fuzz`, `platform-e2e` and `report` alone hold `issues: write`.
 The engine tests build with a push's features (`changes.py --features`). The schedule runs
 `development`'s copy of the workflows: test a change to the nightly with Run workflow on
 nightly.yml on its branch.
@@ -394,6 +395,25 @@ trigger stays harmless.
   `xtask/fuzz.toml`'s `[weekly] rotation` (the weeks since the epoch, modulo the three rows: 4 cores × 4 hours, never
   cut short) and `session`, `serve` and `mcp` (4 × 2 hours), a shard each, and shows the rotation in its summary. It uses the same
   `fuzz`, `merge` and `report` jobs, so the corpus lineage is one. `classes.rs` holds the rotation to the `deep` class.
+- [`platform-e2e.yml`](workflows/platform-e2e.yml) is the nightly platform end-to-end tier (#735,
+  [`scripts/platform_e2e/README.md`](../scripts/platform_e2e/README.md), `docs/internal/test-plan.md`):
+  the real `opentide` binary through the rule lifecycle against a tenant. nightly.yml calls it (its
+  `platform-e2e` job passes the secrets by name and caps `issues: write`); Run workflow runs it with a
+  `target` filter (targets, groups, `falco-<version>`); a pull request that changes
+  `scripts/platform_e2e/**`, `tests/cassettes/*/tenant.py` or the workflow runs it, without the real
+  tenants and without `report`. Jobs: `plan` (`plan.py`: the matrices from the filter and the event),
+  `build` (`opentide-cli` and `xtask`, debug, one artifact for every job), `stand-ins` (the
+  cassettes' stand-in tenants), `containers` (a matrix, one job per product and version: Elastic
+  8.19 and 9.5, Splunk 9.4 and 10.6, Graylog 6.3 and 7.2; `start.sh` from digest-pinned images, the
+  generated secrets masked, `stop.sh` in an `if: always()` step, container logs on a failure),
+  `falco` (a matrix, 0.40 and 0.45: Sysdig's rules loaded into the real Falco, no tenant, so no
+  lifecycle), `real-tenants` (the tenants a secret reaches; a missing secret skips the target; never on a
+  pull request) and `report` (`report.py` merges every job's JSON report; from `development` it opens
+  or comments on **one** issue, "Nightly platform e2e: failures", label `platform-e2e` (not
+  `nightly-failure`: the nightly's own `report` reads the newest open issue of that label as its own), and closes it on a pass).
+  A step listed as a known failure of its target is reported and does not fail; one that passes
+  does. The nightly's `report` lists these jobs' failures too, in its own issue. Only `report` holds
+  `issues: write`.
 - [`bench.yml`](workflows/bench.yml), in the nightly (nightly.yml calls it) and on demand (Run
   workflow on a branch measures a change): `cargo xtask bench` for the `rust` engine (the
   `opentide` binary, the language server, the workspace load; the `python` engine, the frozen

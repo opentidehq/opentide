@@ -12,10 +12,10 @@
 # package on every target (release-check.yml, without the antivirus gate)
 # with the Windows CLI smoke and the vscode-extension check on its assets.
 #
-# It calls coverage.yml, bench.yml, oracle.yml, engine-fuzz.yml and
+# It calls coverage.yml, bench.yml, oracle.yml, platform-e2e.yml, engine-fuzz.yml and
 # release-check.yml (which calls release-pipeline.yml: two levels). Each job
 # states its own permissions; only `mutants-report`, `report` and, in
-# engine-fuzz.yml, `report` write (issues).
+# engine-fuzz.yml and platform-e2e.yml, `report` write (issues).
 name: Nightly
 
 on:
@@ -419,6 +419,29 @@ jobs:
       OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
       OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
 
+  # The platform end-to-end tier (platform-e2e.yml, scripts/platform_e2e/README.md): the real
+  # binary taken through the rule lifecycle against stand-in tenants, Elastic, Splunk and Graylog
+  # in containers, Falco, and the real tenants a secret reaches. Its own `report` files the one
+  # issue labelled `platform-e2e` (issues: write, which this job's permissions cap), beside the
+  # nightly's: a failure here is also listed by the nightly's `report`.
+  platform-e2e:
+    name: Platform end-to-end
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/platform-e2e.yml
+    # The Carbon Black Cloud tenant's, and the real tenants' (platform-e2e.yml lists them):
+    # passed by name, never inherited.
+    secrets:
+      OPENTIDE_CBC_URL: ${{ secrets.OPENTIDE_CBC_URL }}
+      OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
+      OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
+      OPENTIDE_E2E_SENTINEL_TENANT: ${{ secrets.OPENTIDE_E2E_SENTINEL_TENANT }}
+      OPENTIDE_E2E_DEFENDER_TENANT: ${{ secrets.OPENTIDE_E2E_DEFENDER_TENANT }}
+      OPENTIDE_E2E_CROWDSTRIKE_TENANT: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_TENANT }}
+      OPENTIDE_E2E_SENTINEL_ONE_TENANT: ${{ secrets.OPENTIDE_E2E_SENTINEL_ONE_TENANT }}
+      OPENTIDE_E2E_DATADOG_TENANT: ${{ secrets.OPENTIDE_E2E_DATADOG_TENANT }}
+
   # Every fuzz target by class on the Rust engine, from the corpus the last
   # night left as an artifact (ADR 0020): the nightly's one fuzz pass. Its
   # `report` job opens an issue per new crash signature (issues: write), `plan`
@@ -788,6 +811,7 @@ jobs:
       - benchmarks
       - throughput-drift
       - oracle
+      - platform-e2e
       - fuzz
       - mutants-plan
       - mutants

@@ -34,6 +34,9 @@ WRITES = {
     ("nightly.yml", "mutants-report"): {"issues"},
     # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
     ("nightly.yml", "fuzz"): {"issues"},
+    # Likewise for platform-e2e.yml, whose `report` files the one tracking issue.
+    ("nightly.yml", "platform-e2e"): {"issues"},
+    ("platform-e2e.yml", "report"): {"issues"},
     ("fuzz-weekly.yml", "weekly"): {"issues"},
     ("engine-fuzz.yml", "report"): {"issues"},
     ("engine-fuzz-weekly.yml", "replay-report"): {"issues"},
@@ -485,6 +488,7 @@ def test_each_workflow_has_one_cadence_and_ci_calls_none() -> None:
         "coverage.yml",
         "bench.yml",
         "oracle.yml",
+        "platform-e2e.yml",
         "engine-fuzz.yml",
         "release-check.yml",
         "release-pipeline.yml",
