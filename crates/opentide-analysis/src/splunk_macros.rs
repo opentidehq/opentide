@@ -11,7 +11,7 @@
 use std::ops::Range;
 
 use opentide_core::splunk_macros::{Macro, NEUTRAL_ARGUMENT, substitute};
-use opentide_core::{LineIndex, Severity, codes};
+use opentide_core::{LineIndex, Severity};
 
 /// Which value of an entry a finding is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,7 +185,7 @@ pub fn diagnostics(
             };
             let Some(value) = value else { continue };
             out.push(FileDiagnostic {
-                code: codes::SPLUNK_MACRO_DEFINITION,
+                code: opentide_core::codes::SPLUNK_MACRO_DEFINITION,
                 severity: Severity::Error,
                 message: found.message,
                 span: place(text, value, found.span.as_ref()),
