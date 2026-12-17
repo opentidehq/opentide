@@ -1094,7 +1094,19 @@ const MAX_CODE_POINT: u32 = 0x0010_FFFF;
 /// Work (states and transitions built, state sets visited) one check may
 /// spend before it gives up on a complexity verdict. Real rules stay far
 /// below it; it bounds pathological input such as `(~a){2805,}`.
-const WORK_BUDGET: u64 = 8_000_000;
+///
+/// 3 million units, about 30 ms of one construction. Measured (#3952) in the
+/// `fuzz` profile on an Apple M5 Ultra core, the fastest of 40 runs of each of
+/// 30 bodies and both stacks: 2 to 15 ns a unit, 7 ns over the runs that
+/// spend more than a million units, and 11 to 13 ns on the slowest, nested
+/// repetitions such as `((((a+)+)+)+)` and the dead-state body of #3797. So
+/// 3 million units are 30 ms at 10 ns and 39 ms at 13. The earlier 8 million,
+/// documented as 30 ms, were 50 to 100 ms, and a body costs up to three
+/// constructions (9.x's two readings and 8.19's): the 121-byte `query_at` input
+/// of #3952 spent 14.5 million units, 150 ms natively, and ran past the fuzz
+/// target's 2 s once the build was instrumented. A body over the budget is not
+/// checked (`Verdict::Unchecked`), never given a wrong verdict.
+const WORK_BUDGET: u64 = 3_000_000;
 
 /// Counts `n` more units of the check's work, saturating.
 fn spend(work: &mut u64, n: u64) {
@@ -5632,12 +5644,16 @@ mod tests {
     fn an_intersection_of_any_strings_keeps_its_verdict_and_its_work() {
         // #3351: the nightly's 2 s timeout on `query_at`. Sorting the end points
         // by code point alone made this check about 2.3 times faster; the
-        // verdicts and the work counted are what they were. (8.19's work was
+        // verdicts and the work counted were what they were. (8.19's work was
         // 39,540 before its minimization moved to Hopcroft's refinement: #3487.)
+        // #3952: 9.x's two readings cost 6,451,580 units, TooComplex; the
+        // collapsed one is 1,783,978, TooComplex, under the budget of 3,000,000
+        // (so it is built to its end), and the literal one stops
+        // at the budget and 53,016 units of the step that crosses it: not checked.
         let body = "(@i).ai+++++++*********.......+&i@@@@@.:********+&i@@K@@.:*";
         assert_eq!(
             check_counted(body, Stack::Es9),
-            (Verdict::TooComplex, 6_451_580)
+            (Verdict::Unchecked, 1_783_978 + 3_000_000 + 53_016)
         );
         assert_eq!(check_counted(body, Stack::Es8), (Verdict::Ok, 20_031));
     }
@@ -5744,7 +5760,7 @@ mod tests {
     fn a_long_body_is_checked_in_work_linear_in_its_length() {
         // #3487: a JSON line read as one `/.../` body, a concatenation of
         // hundreds of characters, groups and quoted strings, took 8.19's
-        // minimization past `WORK_BUDGET` (8 million units, about 30 ms) by
+        // minimization past the work budget (8 million units, 50 to 100 ms) by
         // Moore's rounds; four of them in a query took the lucene fuzz target
         // past a second.
         let body = [
