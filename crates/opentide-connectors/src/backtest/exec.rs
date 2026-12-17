@@ -1969,7 +1969,7 @@ mod tests {
     /// "outside any run" (0): the first of a process included.
     #[test]
     fn each_execution_settles_in_a_run_of_its_own_that_is_never_zero() {
-        use crate::{Environment, HttpClient, HttpSettings, Tenant};
+        use crate::{Environment, HttpClient, Tenant};
         use opentide_compile::backtest::{
             AlertModel, Clock, Extracted, Fidelity, PlanKind, Schedule, Window,
         };
@@ -1985,7 +1985,6 @@ mod tests {
         .unwrap();
         let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
         let cancel = tokio_util::sync::CancellationToken::new();
-        let _ = HttpSettings::default();
         let window = Window::ending_before("2026-12-04T01:00:00Z".parse().unwrap(), 2);
         let extracted = Extracted {
             schedule: Schedule::Streaming {
@@ -2019,7 +2018,7 @@ mod tests {
             notes: Vec::new(),
             fallback: None,
             runs: 0,
-            effective: window.clone(),
+            effective: window,
             retention_needed: Duration::ZERO,
             retention: None,
             chunks: Vec::new(),

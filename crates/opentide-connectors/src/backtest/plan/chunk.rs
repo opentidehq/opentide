@@ -43,6 +43,13 @@ pub(super) fn since(later: Timestamp, earlier: Timestamp) -> Duration {
 /// so, rather than allocate for a span that a platform's limits cut too fine.
 pub(super) const MAX_CHUNKS: usize = 1_000_000;
 
+/// How many chunks of `step` (more than zero) nanoseconds `[from, to)` (a
+/// span of more than zero) takes, when none is cut short: the last one
+/// included.
+fn whole_chunks(from: i128, to: i128, step: i128) -> u128 {
+    (to - from).cast_unsigned().div_ceil(step.cast_unsigned())
+}
+
 /// `[start, end)` cut into chunks of at most `len`, in order, with no gap and no
 /// overlap: the first starts at `start`, each starts where the one before ends,
 /// the last ends at `end`. `None` when that takes more than `max` chunks, which
@@ -76,9 +83,8 @@ pub(super) fn tile(
     if by_days {
         step -= step % DAY_NANOS;
     }
-    // The chunks it takes: more than `max` is refused before one is built.
-    let wanted = (to - from).cast_unsigned().div_ceil(step.cast_unsigned());
-    if wanted > u128::try_from(max).unwrap_or(u128::MAX) {
+    // More than `max` is refused before one is built.
+    if whole_chunks(from, to, step) > u128::try_from(max).unwrap_or(u128::MAX) {
         return None;
     }
     let mut chunks = Vec::new();
@@ -415,5 +421,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_span_takes_as_many_chunks_as_its_steps_rounded_up() {
+        assert_eq!(whole_chunks(0, 1, 5), 1);
+        assert_eq!(whole_chunks(0, 5, 5), 1);
+        assert_eq!(whole_chunks(0, 6, 5), 2);
+        assert_eq!(whole_chunks(3, 13, 5), 2);
+        assert_eq!(whole_chunks(3, 14, 5), 3);
+        assert_eq!(whole_chunks(100, 200, 1), 100);
+        assert_eq!(whole_chunks(-4, 6, 5), 2);
     }
 }

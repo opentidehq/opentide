@@ -1,8 +1,6 @@
 //! The status a read-back reports is the one the tenant answered to that
 //! read: `with_status` forgets the one an earlier read left on the client.
 
-#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
-
 use opentide_connectors::connector::{AuditError, AuditFailure, with_status};
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::transport::Method;
