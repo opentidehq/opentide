@@ -120,3 +120,53 @@ Final tree: `tests/{test_core,test_models,test_platforms,test_validation,test_ge
 3. Phase 9+: pytest primary gate; ≥80% core coverage.
 4. Capability invariants block merge at any phase.
 5. Validate ↔ language-server parity (#678): for every registered schema revision, one-fault variants of a valid object (a required field missing, an unknown key, a field of another revision, a value outside its vocabulary, a malformed UUID). Every object-schema error `opentide validate` reports, the language server (as `opentide tui` runs it) reports on the same field. An intended difference goes in `KNOWN_DIFFERENCES` with its reason; one that disappears fails the test too. Python's `tests/test_lsp/test_parity.py` held this and went with the Python implementation. Rust holds it twice: `cargo xtask lsp parity --corpus faults` (every fault kind `validate` reports, through the engine; its own tests are in `xtask/src/lsp.rs`) and `crates/opentide-cli/tests/validate_lsp_parity.rs` (the binary's `validate --json` against `opentide_lsp::ObjectFindings`, as `opentide tui` reads it, on four one-fault files). The per-schema-revision variants of the Python test are not ported.
+
+## Platform end-to-end tier (nightly)
+
+Issue #735, rescoped to the Rust codebase. The real `opentide` binary is taken through a rule's whole
+life against a tenant: `validate`, `validate query --live`, a dry run, `deploy`, an independent read
+of the tenant, `drift`, an idempotent redeploy, an update, a tampered rule (`drift`, `drift fix`), a
+rule lost on the tenant, `query`, `backtest`, a disable, a delete, `deploy --prune`, and a bulk
+deploy past `max_changed_rules` (refused, then allowed). Assertions are on the `--json` fields and on
+the tenant's own answer (the product's API, never `opentide`), not on wording. What a pull request
+runs is unchanged: the tier is the nightly's and never gates a merge.
+
+| Where | What | Runs |
+|---|---|---|
+| Stand-in tenants | Sysdig, SentinelOne, CrowdStrike (and the stand-ins the cassettes add) | `platform-e2e.yml` `stand-ins`; by hand `run.py --target stand-ins` |
+| Containers | Elastic 8.19 and 9.5 (Elasticsearch and Kibana), Splunk 9.4 and 10.6, Graylog 6.3 and 7.2 (with OpenSearch and MongoDB), from digest-pinned images | `containers`, one job per version; by hand `E2E_START_CONTAINERS=1 run.py --target elastic-9.5` |
+| Falco | every Sysdig rule opentide generates, loaded by `falco --validate` in 0.40 and 0.45 | `falco`, one job per version |
+| Real tenants | the tenants a secret reaches; a missing secret skips the target | `real-tenants`, the nightly and Run workflow only |
+
+**Where it runs.** `.github/workflows/platform-e2e.yml`: nightly.yml calls it; Run workflow runs it
+with a `target` filter (a target, a group or a Falco version); a pull request that changes
+`scripts/platform_e2e/**`, a cassette's `tenant.py` or the workflow runs it too, without the real
+tenants (a change to the tier is tested by the tier). The CLI is built once (debug) and shared as an
+artifact. `report` merges every job's JSON report and, from `development`, opens or updates **one**
+issue ("Nightly platform e2e: failures", label `platform-e2e`), closing it when a night passes.
+
+**How to run it locally.** The tier is stdlib Python 3.12 and a built binary:
+
+```bash
+export OPENTIDE_BIN=target/debug/opentide-cli          # cargo build -p opentide-cli (and -p xtask:
+export OPENTIDE_XTASK_BIN=target/debug/xtask           #   the stand-ins' route proxy)
+python3 -I scripts/platform_e2e/run.py --list
+python3 -I scripts/platform_e2e/run.py --target stand-ins --report e2e.json
+E2E_START_CONTAINERS=1 python3 -I scripts/platform_e2e/run.py --target graylog-7.2   # Docker, minutes
+python3 -I -m unittest discover -s scripts/platform_e2e/tests                        # the harness's tests
+```
+
+`E2E_START_CONTAINERS=1` starts the product's container with its `start.sh` on free ports and
+removes it at the end; `E2E_CONTAINER_PREFIX` keeps two runs' containers apart. A start takes 3 to
+5 minutes: to iterate, `eval "$(bash scripts/platform_e2e/containers/<product>/start.sh <version>)"`
+once and run the harness against it as often as needed, then `stop.sh`. `scripts/platform_e2e/README.md`
+has the options, how to write a target, and the groups.
+
+**Known failures** are product defects this tier found: a target lists the step and the issue
+(`known_failures`), the step is reported `known_failure` and does not fail the night, and a listed
+step that starts to pass **fails** it until the entry is removed. Today:
+
+| Target | Step | Cause | Issue |
+|---|---|---|---|
+| `graylog-6.3` | `confirm_drift`, `update_drift`, `drift_detect`, `drift_fix`, `drift_missing`, `graylog_aggregation`, `disable_drift`, `delete_drift` | Graylog 6.3 returns no `tags` on an event definition, so `opentide drift` reports every freshly deployed rule drifted (difference `tags`, observed null); Graylog 7.2 passes the same steps | TODO-ISSUE |
+| `splunk-9.4` | none, but its container starts with a version 3 server certificate (`E2E_SPLUNK_CERT=v3`) | Splunk 9.4's default certificate is X.509 version 1, which `opentide` refuses even with `ssl = false`; a fix is in its own pull request, and the workaround is removed with it | |

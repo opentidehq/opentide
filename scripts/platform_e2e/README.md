@@ -14,6 +14,8 @@ export OPENTIDE_BIN=/path/to/target/debug/opentide-cli
 
 python3 -I scripts/platform_e2e/run.py --list
 python3 -I scripts/platform_e2e/run.py --target sysdig-stand-in
+python3 -I scripts/platform_e2e/run.py --target stand-ins        # a group (below)
+E2E_START_CONTAINERS=1 python3 -I scripts/platform_e2e/run.py --target elastic-9.5   # Docker
 python3 -I scripts/platform_e2e/run.py --target all --report e2e.json --rules 8
 
 python3 -I -m unittest discover -s scripts/platform_e2e/tests   # the harness's own tests
@@ -21,7 +23,7 @@ python3 -I -m unittest discover -s scripts/platform_e2e/tests   # the harness's 
 
 | Option / variable | Meaning |
 |---|---|
-| `--target NAME` | A target to run; repeatable; `all` runs every registered target. `--list` shows them and whether each can run here. |
+| `--target NAME` | A target or a group to run ([Groups](#groups)); repeatable; `all` runs every registered target. `--list` shows them, their groups and whether each can run here. |
 | `--rules N` | Rules of the main lifecycle (default 6, at least 5: each step's role needs its own rule). |
 | `--bulk-rules N` | Rules of the bulk stress (default 60: over `max_changed_rules`, 50). |
 | `--report FILE` | The JSON report (below). A summary is printed on stdout either way. |
@@ -30,8 +32,9 @@ python3 -I -m unittest discover -s scripts/platform_e2e/tests   # the harness's 
 | `OPENTIDE_XTASK_BIN` | A built `xtask`, for the route proxy (else `cargo xtask route-proxy`). |
 | `OPENTIDE_E2E_REQUIRED=1` | A target whose prerequisites are missing fails the run (the nightly sets it for the targets it provisions); otherwise it is reported `skipped`. |
 
-Exit status: `0` every step of every target passed or was skipped; `1` a step failed, a target
-could not be attached, or (under `OPENTIDE_E2E_REQUIRED=1`) a target was skipped; `2` usage.
+Exit status: `0` every step of every target passed, was skipped or is a listed known failure; `1` a
+step failed, a listed known failure passed (its entry is stale), a target could not be attached, or
+(under `OPENTIDE_E2E_REQUIRED=1`) a target was skipped; `2` usage.
 
 ## The lifecycle
 
@@ -161,6 +164,12 @@ capability that is claimed and fails is a finding, one that is not claimed is a 
 | `tamper_delete` | `tamper(rule, "delete")` works |
 | `recreates_lost` | a deploy creates again a rule the tenant lost (Sysdig's `sysdig_rule_recreated`); without it the rule fails and the id is dropped by hand |
 | `counts_writes` | `write_count()` is exact, so "sent nothing" can be proved |
+| `prune_by_diff` | the platform keeps no state (Sentinel, Elastic, Splunk): `deploy --prune` finds a deleted rule file only in the run's diff, so the `prune` step deploys without `--all` |
+
+`Session.actions` names what `opentide` reports for a rule it creates or updates: `create` and
+`update` where the platform reads before it writes, `upsert` in the dry run's plan for Elastic
+(whose result rows then say `create` or `update`) and in every row for Splunk. Override the keys
+(`plan_create`, `plan_update`, `create`, `update`) that differ.
 
 ### Extra steps
 
@@ -210,3 +219,107 @@ that prefix: on a real tenant it is what keeps the run from touching anything el
 | `crowdstrike-stand-in` | `tests/cassettes/crowdstrike/tenant.py` behind the route proxy | `crowdstrike_stop_bound_removed` (#3580, PR #3978): a rule with a stop bound is deployed, the bound removed from the file, the deploy deletes and recreates it (new vendor id, the tenant's start kept, state updated); unchanged sends nothing |
 | `sentinel_one-stand-in` | `tests/cassettes/sentinel_one/tenant.py` through `url` | |
 | `sysdig-stand-in` | `tests/cassettes/sysdig/tenant.py` through `url` | `sysdig_falco_definitions`: Falco macros and lists (create, update, unchanged, append, delete) and `--retire-definitions` |
+| `elastic-8.19`, `elastic-9.5` | Elasticsearch and Kibana in containers (`containers/elastic`), Kibana KQL rules in the space `e2e` | `elastic_rule_types` (an ES\|QL and an EQL rule: created as their type, in sync, deleted), `live_rejects_bad_query` |
+| `splunk-9.4`, `splunk-10.6` | Splunk Enterprise in a container (`containers/splunk`), saved searches of the `search` app | `live_rejects_bad_query` |
+| `graylog-6.3`, `graylog-7.2` | Graylog, OpenSearch and MongoDB in containers (`containers/graylog`), Filter & Aggregation event definitions on the stream `sysmon` | `graylog_aggregation` (group by, a count condition and a notification), `live_rejects_bad_query` |
+
+## Groups
+
+`run.py --target <group>` runs every member; the workflow names its jobs' targets this way. A
+target is in a group when its **name ends in `-stand-in`** (`stand-ins`), when its **name ends in
+`-tenant`** (`real-tenants`: a real tenant that secrets reach, skipped when they are not set), or
+when its `groups` attribute names it (the container targets: `containers` and the product,
+`elastic`, `splunk`, `graylog`). A new stand-in or real-tenant target joins its group by its name;
+nothing else is registered (`targets/__init__.py`). A group that has no member yet is empty, not
+unknown: it runs nothing and passes. `plan.py` is the same expansion for the workflow.
+
+## Known failures
+
+A defect this tier finds in the product is not fixed here, and must not make every night red. The
+target lists it:
+
+```python
+known_failures = {
+    "confirm_drift": "Graylog 6.3 returns no tags on an event definition, so a freshly deployed rule "
+    "is reported drifted: https://github.com/opentidehq/opentide/issues/NNNN",
+}
+```
+
+A listed step that **fails** is reported `known_failure` (its failures stay in the report, the run
+passes); a listed step that **passes** is reported `fixed_known_failure` and **fails the run**, so
+that the entry is removed the day the defect is fixed (as the oracles' stale exceptions are). A
+listed step that is skipped is left alone, and a name that is no step of the lifecycle or of the
+target's extras is a `ValueError` (the target is reported unable to run). The nightly's issue
+lists known failures apart from what fails.
+
+## Container targets
+
+`targets/{elastic,splunk,graylog}_container.py` run the lifecycle against the product's own
+container. Each pair is the floor and the newest line: Elastic 8.19 and 9.5, Splunk 9.4 and 10.6,
+Graylog 6.3 and 7.2 (the full versions and image digests are in `containers/<product>/images.txt`;
+`start.sh` takes the full version, the target is named after the line and refuses a container of
+another one). Who starts the container depends on where the run is (`targets/_containers.py`):
+
+| Where | How |
+|---|---|
+| CI (`platform-e2e.yml`) | the job runs `containers/<product>/start.sh <version>` first and feeds its `export` lines to `$GITHUB_ENV`, secrets masked; the target finds `E2E_<PRODUCT>_*` in the environment; `stop.sh` runs in an `if: always()` step |
+| a laptop, one command | `E2E_START_CONTAINERS=1 run.py --target elastic-9.5`: the target runs `start.sh` on free ports and `stop.sh` at the end, whatever happened. `E2E_CONTAINER_PREFIX` (default `opentide-e2e`) prefixes the container names, so that a second run does not touch the first's |
+| a laptop, by hand | `eval "$(bash containers/<product>/start.sh <version>)"`, then `run.py --target ...` as many times as needed, then `stop.sh` (a start takes 3 to 5 minutes, so this is how to iterate) |
+
+Without a container and without `E2E_START_CONTAINERS=1`, or without Docker, a target is `skipped`
+(a failure in CI, where `OPENTIDE_E2E_REQUIRED=1`). Memory: Elastic with Kibana about 4 GB,
+Splunk 2 GB, Graylog with OpenSearch and MongoDB 3 GB; run one at a time on a small machine. The
+tenant is read and changed through the product's own API by `vendor/<product>.py` (stdlib only;
+`vendor/cli.py` is its command line, for debugging a run by hand), never through `opentide`.
+
+Known today:
+
+* **Splunk 9.4's default server certificate is X.509 version 1**, which `opentide` refuses even
+  with `ssl = false` (`UnsupportedCertVersion`): a product bug with a fix in its own pull request.
+  Until it lands the 9.4 target starts its container with `E2E_SPLUNK_CERT=v3` (a version 3
+  certificate from the container's own CA): `start_environment` in `splunk_container.py`, which the
+  workflow reads through the target's matrix row. Remove it with the fix and the target then
+  covers the default certificate.
+* Splunk refuses searches (HTTP 503) below 5000 MB of free disk: `start.sh` lowers the threshold
+  and, only on a machine with less free, restarts splunkd so that it applies.
+
+## Falco
+
+`containers/falco/run.sh` is not a lifecycle target: Sysdig Secure cannot be self-hosted and Falco
+has no tenant to deploy to. It compiles the request `opentide deploy --dry-run --platform sysdig`
+makes for every rule of the repository's corpora, writes them as a Falco rules file (with the default
+rules and the plugins') and loads it in Falco 0.40 and 0.45 with `falco --validate`. It is its own job
+in `platform-e2e.yml` (`falco`, a matrix of the versions of `containers/falco/pins.json`), runs
+the same way by hand (`OPENTIDE=... bash containers/falco/run.sh 0.45.2`), and the nightly's
+issue counts its job's result. `plan.py` knows `falco` and `falco-<version>` in the workflow's
+`target` filter.
+
+## The nightly workflow
+
+`.github/workflows/platform-e2e.yml` (nightly.yml calls it; Run workflow runs it with a `target`
+filter; a pull request that changes `scripts/platform_e2e/**`, `tests/cassettes/*/tenant.py` or the
+workflow runs it without the real tenants):
+
+```text
+plan ──┬─ build (opentide-cli, xtask) ─┬─ stand-ins
+       │                               ├─ containers (matrix: one job per product and version)
+       │                               ├─ falco (matrix: 0.45.2, 0.40.0)
+       │                               └─ real-tenants (not on a pull request)
+       └──────────────────────────────────────── report (not on a pull request) needs all
+```
+
+`plan.py` turns the filter into the matrices (`elastic`, `splunk-9.4`, `falco-0.45.2`, `containers`,
+`stand-ins`, `real-tenants`, `all`). Every job uploads its JSON report as `e2e-report-*` whether it
+passed or not. `report` runs `report.py`: it merges the reports and the jobs' results into one
+Markdown summary (the step summary and the issue body) and, from `development` only, opens or
+comments on **one** issue titled "Nightly platform e2e: failures" (label `platform-e2e`) when
+something failed, and closes it when a night passes. Failing means: a step failed, a known failure
+passed, a target could not run, or a job failed. A real tenant without its secrets is skipped, not
+failing; a known failure is listed and not failing. `OPENTIDE_E2E_REQUIRED=1` is set on every
+job but `real-tenants`.
+
+Secrets (all optional; the nightly passes them by name): `OPENTIDE_CBC_URL`, `OPENTIDE_CBC_ORG_KEY`
+and `OPENTIDE_CBC_TOKEN` (the Carbon Black Cloud tenant, shared with `oracle.yml`) and the real
+tenants' `OPENTIDE_E2E_*_TENANT` placeholders declared in the workflow. The container jobs need
+none: `start.sh` generates their passwords and tokens, and masks them in the log.
+
