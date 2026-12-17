@@ -2833,7 +2833,7 @@ impl<'a> Walk<'a> {
             Some(Data::Or { mixed, .. }) if kind == K::AndExpression => *mixed = true,
             _ => {}
         }
-        if parent == Some(K::SourceFile) && matches!(kind, K::Statement | K::ForeachStatement) {
+        if matches!(kind, K::Statement | K::ForeachStatement) {
             if kind == K::ForeachStatement && self.queries == 0 {
                 frame.data = Data::Position;
             }
