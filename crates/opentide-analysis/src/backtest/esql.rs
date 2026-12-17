@@ -9,7 +9,7 @@
 //! # Shape
 //!
 //! A query is [`QueryShape::RowWise`] when it reads documents with `FROM` and every command of its
-//! own pipeline works on one row at a time: [`ROW_WISE_COMMANDS`] (`WHERE`, `EVAL`, `KEEP`,
+//! own pipeline works on one row at a time: `ROW_WISE_COMMANDS` (`WHERE`, `EVAL`, `KEEP`,
 //! `DROP`, `RENAME`, `DISSECT`, `GROK`, `ENRICH`). `METADATA _id` after `FROM` changes the
 //! columns, not the rows. The list is of what is safe, not of what is known to be unsafe: a command
 //! that is not on it is [`QueryShape::Aggregating`], and so is a command the grammar does not
