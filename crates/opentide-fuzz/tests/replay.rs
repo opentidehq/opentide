@@ -105,10 +105,6 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
     outcome
 }
 
-/// The targets with no saved input yet: `tide` has no corpus of its own
-/// here (the object files of `crates/testdata/objects/` are for #2774).
-const NO_SAVED_INPUTS: &[&str] = &["tide"];
-
 fn saved_inputs(name: &str) {
     if !saved::selected_by_environment(name) {
         return;
@@ -118,9 +114,9 @@ fn saved_inputs(name: &str) {
     let corpus = saved::corpus_from_environment();
     let inputs = saved::inputs(name, corpus.as_deref(), &known);
     // A target whose directory was renamed or emptied would pass with nothing
-    // replayed: only the targets listed here have no saved input.
+    // replayed: every target has saved inputs.
     assert!(
-        !inputs.is_empty() || NO_SAVED_INPUTS.contains(&name),
+        !inputs.is_empty(),
         "{name}: no saved input found: seeds/{name}/, regressions/{name}/ and the corpora hold none"
     );
     let outcome = replay(target, &inputs, &known);
