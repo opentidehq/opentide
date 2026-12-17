@@ -120,8 +120,9 @@ fn to_server_log(bytes: &[u8]) {
 }
 
 /// Runs the command line with the arguments (after `--json`): the command in
-/// this process, or a script in a test.
-pub type Runner<'a> = dyn Fn(&[String]) -> Result<Run, String> + 'a;
+/// this process, or a script in a test. A run that wrote no document is its
+/// [`Run`] with `document: null`, never an error of its own.
+pub type Runner<'a> = dyn Fn(&[String]) -> Run + 'a;
 
 /// The tool's arguments, read.
 ///
@@ -161,7 +162,7 @@ fn tool_when(args: &Args<'_>, context: &Context<'_>, enabled: bool) -> Result<Js
     backtest_rule(
         &request,
         enabled,
-        &|argv| Ok(run_command(argv, context)),
+        &|argv| run_command(argv, context),
         &to_server_log,
     )
 }
@@ -304,9 +305,10 @@ pub fn backtest_rule(
         document,
         exit_code,
         stderr,
-    } = run(&argv)?;
+    } = run(&argv);
     // The run's log goes to the server's log: the name of a job that may
-    // remain on a tenant is there and nowhere in the result.
+    // remain on a tenant is there and nowhere in the result. A run that wrote
+    // no result has its log there too, before the call reports it failed.
     if !stderr.is_empty() {
         log(&stderr);
     }
@@ -545,11 +547,11 @@ mod tests {
                 enabled,
                 &|argv| {
                     self.seen.borrow_mut().push(argv.to_vec());
-                    Ok(Run {
+                    Run {
                         document: self.document.clone(),
                         exit_code: self.exit_code,
                         stderr: self.stderr.clone(),
-                    })
+                    }
                 },
                 &|bytes| self.logged.borrow_mut().extend_from_slice(bytes),
             )
@@ -1280,12 +1282,10 @@ mod tests {
                 ..request()
             },
             true,
-            &|_| {
-                Ok(Run {
-                    document: Json::Array(Vec::new()),
-                    exit_code: 3,
-                    stderr: Vec::new(),
-                })
+            &|_| Run {
+                document: Json::Array(Vec::new()),
+                exit_code: 3,
+                stderr: Vec::new(),
             },
             &|_| {},
         )
@@ -1295,15 +1295,13 @@ mod tests {
             "command_failed: opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 \
              wrote no result (exit code 3)"
         );
-        let error =
-            backtest_rule(&request(), true, &|_| Err("boom".to_owned()), &|_| {}).unwrap_err();
-        assert_eq!(error, "boom");
     }
 
     /// What a run printed is its document: the object it printed whatever its
     /// exit code; nothing printed is `interrupted` only for exit code 130, and
     /// otherwise no document (`null`), which `backtest_rule` reports as
-    /// `command_failed`, as it does a document that is not an object.
+    /// `command_failed`, as it does a document that is not an object, after
+    /// the run's standard error has gone to the server's log.
     #[test]
     fn a_run_that_printed_no_document_is_interrupted_only_at_exit_130() {
         let printed = br#"{"ok": false, "status": "failed", "exit_code": 130}"#;
@@ -1331,23 +1329,28 @@ mod tests {
         assert_eq!(document_of(b"", 1), Json::Null);
         assert_eq!(document_of(b"not json", 0), Json::Null);
         assert_eq!(document_of(b"[1]", 2), Json::Null);
+        let logged = RefCell::new(Vec::new());
         let error = backtest_rule(
             &request(),
             true,
-            &|_| {
-                Ok(Run {
-                    document: document_of(b"", 70),
-                    exit_code: 70,
-                    stderr: Vec::new(),
-                })
+            &|_| Run {
+                document: document_of(b"", 70),
+                exit_code: 70,
+                stderr: "opentide: the tenant ‘lab’ refused the job\n"
+                    .as_bytes()
+                    .to_vec(),
             },
-            &|_| {},
+            &|bytes| logged.borrow_mut().extend_from_slice(bytes),
         )
         .unwrap_err();
         assert_eq!(
             error,
             "command_failed: opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 \
              --plan wrote no result (exit code 70)"
+        );
+        assert_eq!(
+            String::from_utf8(logged.into_inner()).unwrap(),
+            "opentide: the tenant ‘lab’ refused the job\n"
         );
     }
 

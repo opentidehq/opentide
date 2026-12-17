@@ -732,6 +732,8 @@ fn apply(
             strategies: strategies.clone(),
             uuids: group.uuids,
             platform: Some(platform),
+            // No `keep_deprecated`: a fix's run is never `--all`, so its
+            // default (`!all`, `deploy_send::routing`) keeps a deprecated rule.
             // No `skip_promotion`: a fix never rewrites a rule file, and a run
             // that names its rules (`uuids`, `definitions`) never promotes
             // (`deploy_send::reading::promotes`).

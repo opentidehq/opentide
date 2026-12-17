@@ -627,9 +627,12 @@ pub fn compare(
     let owned = owned_of(&workspace)?;
     let platforms = distinct(&args.platforms);
     check_tenants(args, &owned, registry)?;
-    // No `cwd`: the plan shows only its warnings' paths from it, and drift
-    // reports none of the plan's warnings (a rule file that does not load
-    // fails the plan).
+    // No `cwd`: the plan reads it to resolve a selection's relative `--file`
+    // values, and drift selects by no uuid or file; and to shorten the paths
+    // in its `warnings`, and drift reads none of them (`plan_failure` reads
+    // the usage, `message`, `code` and `diagnostics`; `expectations` reads
+    // `changes` and `payloads`). Should drift ever show the plan's warnings,
+    // set it: an empty `cwd` would show their paths whole.
     let request = Request {
         strategies: run_strategies(args),
         all: true,
