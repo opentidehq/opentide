@@ -2025,6 +2025,31 @@ impl crate::connector::Auditor for Graylog {
 mod tests {
     use super::*;
 
+    /// Only Graylog's own defaults are excused: `config.event_limit: 0` and a
+    /// template provider's `exclude_empty_fields: true` under `field_spec`,
+    /// each part of that path needed.
+    #[test]
+    fn only_graylogs_own_defaults_are_excused() {
+        let limit = "config.event_limit";
+        assert!(is_default(limit, &Json::Int(0)));
+        assert!(is_default(limit, &Json::Float(0.0)));
+        assert!(!is_default(limit, &Json::Int(7)));
+        assert!(!is_default(limit, &Json::Float(7.0)));
+        assert!(!is_default("config.limit", &Json::Int(0)));
+        assert!(!is_default("config.limit", &Json::Float(0.0)));
+        let excluded = "field_spec.state.providers[0].exclude_empty_fields";
+        assert!(is_default(excluded, &Json::Bool(true)));
+        assert!(!is_default(excluded, &Json::Bool(false)));
+        assert!(!is_default(excluded, &Json::Int(0)));
+        for path in [
+            "config.state.providers[0].exclude_empty_fields",
+            "field_spec.state.templates[0].exclude_empty_fields",
+            "field_spec.state.providers[0].require_values",
+        ] {
+            assert!(!is_default(path, &Json::Bool(true)), "{path}");
+        }
+    }
+
     /// A request body with no event definition is refused with the text the
     /// deploy has always reported; a delete reads nothing from its body.
     #[test]

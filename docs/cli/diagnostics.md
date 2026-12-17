@@ -57,6 +57,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_tenant_unreachable`](#bitdefender_tenant_unreachable) | A call to the GravityZone tenant got no answer, so no further rule deploys to it. |
 | [`bitdefender_yara_ascii`](#bitdefender_yara_ascii) | A Bitdefender YARA signature holds a character that is not ASCII. |
 | [`bitdefender_yara_size`](#bitdefender_yara_size) | A Bitdefender YARA signature is longer than 30,000 characters. |
+| [`carbon_black_report_collision`](#carbon_black_report_collision) | Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach. |
+| [`carbon_black_report_removed`](#carbon_black_report_removed) | A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name. |
 | [`cbc_unknown_field`](#cbc_unknown_field) | A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field. |
 | [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a known relation. |
 | [`changed_diff`](#changed_diff) | `share push --changed` could not calculate which objects changed. |
@@ -1587,6 +1589,48 @@ configurations:
 
 Shorten the signature: drop comments and unused strings, or split its rules across several Tide rules, then run `opentide validate` again.
 
+## carbon_black_report_collision
+
+Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on the `carbon_black_cloud` block of each rule involved (carbon-black-cloud-1.0, 1.4). A rule's report is titled with the rule's `name`, trimmed, and is found by that title in its watchlist (the block's `watchlist`, else the tenant's `setup.watchlist`). Two such rules would each overwrite the other's report. Every block with a query counts, whatever its status: a retirement deletes the report of its title.
+
+### Example
+
+```yaml
+# rule-a.yaml: name: Encoded PowerShell
+# rule-b.yaml:
+name: Encoded PowerShell
+configurations:
+  carbon_black_cloud:
+    status: PRODUCTION
+    query: process_cmdline:"-enc"
+```
+
+### How to fix
+
+Rename one of the rules, or give one block another `watchlist`.
+
+## carbon_black_report_removed
+
+A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `carbon_black_cloud` block (carbon-black-cloud-1.0, 1.4), and by its `configuration` check on a `[[modifiers]]` entry of `platforms/carbon_black_cloud.toml` that writes `report`. Through opentide 1.3, `report` named the report a rule's IOC went to, and several rules could share one. A shared report holds one description, so rules sharing it could never all be in sync. Now each rule's report is titled with the rule's `name` and holds the rule's IOC alone.
+
+### Example
+
+```yaml
+configurations:
+  carbon_black_cloud:
+    status: PRODUCTION
+    query: process_name:cmd.exe
+    report: Shared detections     # removed
+```
+
+### How to fix
+
+Run `opentide migrate carbon-black-report --apply`, or delete the key. On its next deploy the rule creates its own report and takes its IOC out of the report it shared, which is deleted once its last IOC has left.
+
 ## cbc_unknown_field
 
 A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field.
@@ -2860,7 +2904,7 @@ Fix what Datadog names, then run `opentide validate query --live --platform data
 
 The rule a deployment state names no longer exists on the Datadog tenant.
 
-Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Under a DELETION or a DISABLEMENT status, the stored id answered `404`, or `isDeleted: true`. There is nothing to delete or disable, so the id is removed from the deployment state.
+Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Under a DELETION or a DISABLEMENT status, the stored id's read answered `isDeleted: true`, or a `404` (to the read, the update or the `DELETE`) that the org's custom rules, listed after it (`GET /api/v2/security_monitoring/rules`, every page), confirm: the complete listing lacks the id. There is nothing to delete or disable, so the id is removed from the deployment state. A `404` the listing does not confirm (it still holds the id, or a page fails) is not this warning: Datadog's `404` body does not name the rule, so it may be a route's, and the rule fails (`datadog_request_failed`) and keeps its id.
 
 ### Example
 
@@ -4653,7 +4697,7 @@ Narrow the query or raise the threshold, check the context tables it reads, then
 
 A rule to disable or delete was already gone from Exabeam, so its id was removed.
 
-Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). Under `DISABLEMENT`, the `PUT` answered `404`; under `DELETION`, the `DELETE` did, and the rule's row is `skipped`, `already gone from the tenant`. Deploy creates nothing and removes the binding from `.opentide/states/deployment/`. A `404` from a wrong route (a tenant `url` that is not the API's) reads the same.
+Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). Under `DISABLEMENT`, the `PUT` answered `404`; under `DELETION`, the `DELETE` did. Either way the tenant's rule list (`GET /correlation-rules/v2/rules`, unfiltered) holds no rule of the recorded id. A deletion's row is `skipped`, `already gone from the tenant`. Deploy creates nothing and removes the binding from `.opentide/states/deployment/`. A `404` the list does not confirm (it still holds the id, the listing fails, or it is not a list of rules) is not this warning: a wrong route (a tenant `url` that is not the API's) answers `404` too, so the rule fails (`exabeam_request_failed`) and keeps its id.
 
 ### Example
 
@@ -4663,7 +4707,7 @@ exabeam_rule_missing: the recorded rule no longer exists on the tenant; its id i
 
 ### How to fix
 
-Commit the updated deployment state. Nothing else is needed: the rule is not on the tenant. If every rule of a tenant reports it, check that tenant's `url`.
+Commit the updated deployment state. Nothing else is needed: the rule is not on the tenant.
 
 ## exabeam_rule_recreated
 
@@ -5865,7 +5909,7 @@ Match the producer by its name, which opentide derives the same way on every ins
 
 The Google SecOps rule a binding names no longer exists, and the rule is being retired.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT`, reading or updating the recorded rule answered 404. Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. An instance or location that does not exist may answer `NOT_FOUND` too, and reads the same; a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API) is not this warning: it fails the rule and keeps the binding.
+Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT`, reading or updating the recorded rule answered 404. Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
 
 ### Example
 

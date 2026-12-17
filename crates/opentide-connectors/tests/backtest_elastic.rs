@@ -325,6 +325,8 @@ async fn the_run_count_follows_the_interval_and_is_at_least_one() {
         // No interval, or one that is not a duration: Kibana's 5 minutes.
         ("", 6),
         ("soon", 6),
+        ("0s", 6),
+        ("0m", 6),
     ] {
         let stand = Stand::new().await;
         preview_with(&stand, "preview_ok", "alerts_three").await;
@@ -1400,6 +1402,59 @@ async fn grouped_lucene_bins_carry_their_group_and_say_when_buckets_were_left_ou
         aggs["terms"],
         json!([{"field": "host.name"}, {"field": "user.name"}])
     );
+}
+
+/// Grouped bins are truncated when a bin's groups left one document out or
+/// more, and not when every bin's groups left none.
+#[tokio::test]
+async fn grouped_lucene_bins_that_left_nothing_out_are_whole() {
+    for (other, truncated) in [(0, false), (1, true)] {
+        let stand = Stand::new().await;
+        let (_, mut body) = fixture("lucene_bins_grouped");
+        body["aggregations"]["bins"]["buckets"][1]["groups"]["sum_other_doc_count"] = json!(other);
+        stand.post_body(LOGS_SEARCH, body).await;
+        let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+        let got = bins(
+            &stand,
+            &bins_request(
+                LanguageId::Lucene,
+                &["host.name", "user.name"],
+                span,
+                Duration::from_secs(300),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.bins.len(), 3, "left out {other}");
+        assert_eq!(got.truncated, truncated, "left out {other}");
+    }
+}
+
+/// More bins than a search keeps are cut to it and truncated; exactly as
+/// many are whole.
+#[tokio::test]
+async fn lucene_bins_past_the_limit_are_truncated() {
+    for (count, truncated) in [(MAX_ROWS, false), (MAX_ROWS + 1, true)] {
+        let stand = Stand::new().await;
+        let buckets: Vec<Value> = (0..count)
+            .map(|i| json!({"key": 1_796_119_200_000_u64 + i * 300_000, "doc_count": 1}))
+            .collect();
+        stand
+            .post_body(
+                LOGS_SEARCH,
+                json!({"aggregations": {"bins": {"buckets": buckets}}}),
+            )
+            .await;
+        let span = window("2026-12-01T10:00:00Z", "2027-02-01T10:00:00Z");
+        let got = bins(
+            &stand,
+            &bins_request(LanguageId::Lucene, &[], span, Duration::from_secs(300)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.truncated, truncated, "{count}");
+        assert_eq!(got.bins.len() as u64, MAX_ROWS, "{count}");
+    }
 }
 
 #[tokio::test]
