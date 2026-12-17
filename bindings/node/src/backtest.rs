@@ -918,6 +918,45 @@ mod tests {
         assert!(given_with(|given| given.now = Some(When::Date(Some(1.0e12)))).is_ok());
     }
 
+    /// A SentinelOne rule, as `test/backtest.test.mjs` plans it.
+    const RULE: &str = "name: Example\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  \
+        schema: rule::1.1\nconfigurations:\n  sentinel_one:\n    status: RELEASE\n    \
+        name: Example\n    severity: HIGH\n    condition:\n      type: Single Event\n      \
+        single_event:\n        query: event.type = \"Process Creation\"\n";
+
+    /// `planned` is the plan's document as text, in the command's key order;
+    /// a platform with no backtest is the facade's `operation_unsupported`.
+    #[test]
+    fn a_plan_is_the_plans_document_as_text() {
+        let rule = Rule::from_yaml(RULE).unwrap();
+        let options = Options::default()
+            .window(Window::Days(14))
+            .now("2026-12-14T05:00:00Z".parse().unwrap());
+        let text = planned(&rule, "sentinel_one", &options).unwrap();
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(document["plan"], "estimate");
+        assert_eq!(document["fidelity"], "estimated");
+        assert_eq!(
+            document["window"],
+            serde_json::json!({
+                "from": "2026-11-30T00:00:00Z", "to": "2026-12-14T00:00:00Z", "days": 14
+            })
+        );
+        assert_eq!(document["queries"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            document["queries"][0]["text"],
+            "event.type = \"Process Creation\""
+        );
+        // The command's order: `plan` first, `warnings` last.
+        assert!(text.starts_with("{\"plan\":\"estimate\","), "{text}");
+        assert!(
+            text.ends_with(",\"warnings\":[\"streaming_reads_the_clock\"]}"),
+            "{text}"
+        );
+        let refused = planned(&rule, "sysdig", &options).unwrap_err();
+        assert_eq!(refused.code, "operation_unsupported");
+    }
+
     #[test]
     fn the_plan_interface_names_the_keys_of_the_plans_document() {
         let document: serde_json::Value = serde_json::from_str(PLAN).unwrap();

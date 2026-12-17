@@ -194,6 +194,23 @@ pub fn engine_findings(report: &Json) -> (Vec<Json>, Json) {
     (found, report["stats"]["queries_checked"].clone())
 }
 
+/// The workspace at `dir`, as `--repo <dir>` opens it: `dir` is the
+/// repository root, never a workspace above it. No working directory: the
+/// reports name files from the root, and a relative `dir` is taken from the
+/// process's own.
+fn open_at(dir: &Path) -> Result<Workspace> {
+    Workspace::open(
+        Arc::new(OsFs),
+        opentide_workspace::Options {
+            roots: RootOptions {
+                repo: Some(dir.to_path_buf()),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .map_err(|error| anyhow!("{}: open: {error}", dir.display()))
+}
+
 /// What the Rust `validate` reports for `command` in the workspace at `dir`:
 /// its report, as `validate --json` writes it, and how many CrowdStrike
 /// queries and HarfangLab YARA rules it checked.
@@ -206,19 +223,7 @@ pub fn rust_report(dir: &Path, command: &[String]) -> Result<(Json, usize, usize
     let args = super::approved::parse_args(command)
         .filter(|args| args.fix.is_none())
         .ok_or_else(|| anyhow!("`{}` is not a checking validate", command.join(" ")))?;
-    let workspace = Workspace::open(
-        Arc::new(OsFs),
-        opentide_workspace::Options {
-            roots: RootOptions {
-                repo: Some(dir.to_path_buf()),
-                repo_root_env: None,
-                tide_workspace_env: None,
-                cwd: dir.to_path_buf(),
-                ..RootOptions::default()
-            },
-        },
-    )
-    .map_err(|error| anyhow!("{}: open: {error}", dir.display()))?;
+    let workspace = open_at(dir)?;
     let counting = CountingQueries::default();
     let validation = workspace.validate(&Options {
         check: args.check,
@@ -262,19 +267,7 @@ pub fn rust_lint(dir: &Path, command: &[String]) -> Result<Vec<Json>> {
     if command.len() != 1 || command[0] != "lint" {
         return Err(anyhow!("`{}` is not a plain lint", command.join(" ")));
     }
-    let workspace = Workspace::open(
-        Arc::new(OsFs),
-        opentide_workspace::Options {
-            roots: RootOptions {
-                repo: Some(dir.to_path_buf()),
-                repo_root_env: None,
-                tide_workspace_env: None,
-                cwd: dir.to_path_buf(),
-                ..RootOptions::default()
-            },
-        },
-    )
-    .map_err(|error| anyhow!("{}: open: {error}", dir.display()))?;
+    let workspace = open_at(dir)?;
     let queries = opentide_cli::queries::EngineLintQueries::install(&OsFs, workspace.root());
     let report = workspace.lint(
         None,
@@ -443,6 +436,31 @@ mod tests {
             refused.to_string(),
             "`validate --fix` is not a checking validate"
         );
+    }
+
+    /// `rust_report` checks the workspace at `dir`, not one above it: a
+    /// `dir` with no marker below a workspace has nothing to check.
+    #[test]
+    fn rust_report_reads_the_workspace_at_dir_never_one_above_it() {
+        let top = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(top.path().join(".git")).unwrap();
+        std::fs::create_dir_all(top.path().join("objects/rules")).unwrap();
+        std::fs::write(
+            top.path().join("objects/rules/a.yaml"),
+            "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: \
+             rule::1.1\nconfigurations:\n  crowdstrike:\n    query: |\n      \
+             #event_simpleName=ProcessRollup2\n",
+        )
+        .unwrap();
+        let bare = top.path().join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        let (report, crowdstrike, yara) = rust_report(&bare, &["validate".to_owned()]).unwrap();
+        assert_eq!(report["stats"]["objects_checked"], json!(0), "{report}");
+        assert_eq!((crowdstrike, yara), (0, 0));
+        // The workspace above, checked itself, has its rule.
+        let (report, crowdstrike, _) = rust_report(top.path(), &["validate".to_owned()]).unwrap();
+        assert_eq!(report["stats"]["objects_checked"], json!(1), "{report}");
+        assert_eq!(crowdstrike, 1);
     }
 
     /// `rust_lint` is the Rust `lint`'s queries check on a workspace on disk:
