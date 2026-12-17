@@ -429,6 +429,12 @@ fn a_full_run_creates_the_callee_first_records_both_and_a_second_run_writes_noth
         .position(|line| line.ends_with("/conf-macros/outer%281%29"))
         .unwrap();
     assert!(first_create < outer_read, "{lines:?}");
+    // The summary counts the macros as macros, not rules (#3554).
+    let message = document.get("message").and_then(Json::as_str).unwrap();
+    assert!(
+        message.starts_with("Applied 2 macros to 1 tenant · 2 created"),
+        "{message}"
+    );
     let outer = stand.stanza("search", "outer(1)").unwrap();
     assert_eq!(outer["content"]["args"], "u");
     assert_eq!(outer["content"]["description"], "Outer.");
@@ -466,6 +472,38 @@ fn a_full_run_creates_the_callee_first_records_both_and_a_second_run_writes_noth
     );
     assert!(stand.lines().iter().all(|line| line.starts_with("GET ")));
     assert!(!err.contains(TOKEN));
+}
+
+/// Git hiding the macros' state folder alone refuses a create before any
+/// write: the identity deploy would record could never be committed
+/// (deployment-state 1.19, `deployment_state_ignored`).
+#[test]
+fn a_create_whose_macros_state_is_hidden_by_gitignore_is_refused_as_ignored() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(CHAIN);
+    std::fs::write(
+        ws.path().join(".gitignore"),
+        ".opentide/states/splunk-macros/\n",
+    )
+    .unwrap();
+    let (code, document, err) = json_run(&stand, ws.path(), &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let Some(Json::Array(raw)) = document.get("results") else {
+        panic!("{}", document.to_compact())
+    };
+    let inner = raw
+        .iter()
+        .find(|row| row.get("id").and_then(Json::as_str) == Some("splunk_macro/search/inner"))
+        .unwrap();
+    let error = inner.get("error").and_then(Json::as_str).unwrap();
+    assert!(error.contains("deployment_state_ignored"), "{error}");
+    assert!(
+        stand.lines().iter().all(|line| !line.starts_with("POST")),
+        "{:?}",
+        stand.lines()
+    );
+    assert!(state(ws.path()).is_none());
 }
 
 #[test]

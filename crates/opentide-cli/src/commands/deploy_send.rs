@@ -1899,6 +1899,64 @@ mod tests {
         result
     }
 
+    /// A Splunk search macro and a Falco definition are counted apart from the
+    /// rules, each once whatever the number of tenants it went to.
+    #[test]
+    fn the_outcome_line_counts_macros_and_definitions_apart_from_rules() {
+        let splunk_macro = |tenant: &str, id: &str| {
+            let mut row = result("deployed", "create", Some(tenant), id);
+            row.splunk_macro = Some(log::MacroRow {
+                app: "search".to_owned(),
+                arity: 0,
+                callers: None,
+            });
+            row
+        };
+        let definition = |id: &str| {
+            let mut row = result("deployed", "update", Some("t"), id);
+            row.definition = Some(log::Definition {
+                kind: "list",
+                append: false,
+                referrers: None,
+            });
+            row
+        };
+        let rule = result("deployed", "upsert", Some("t"), "r");
+        let line = |results: &[RuleResult]| outcome_message(results, 0.0, false);
+        assert_eq!(
+            line(&[
+                splunk_macro("t", "splunk_macro/search/a"),
+                splunk_macro("t", "splunk_macro/search/b"),
+                rule.clone(),
+            ]),
+            "Applied 1 rule and 2 macros to 1 tenant · 2 created, 1 created or updated · 0 failed, 0 not attempted · 0.0s"
+        );
+        assert!(
+            line(&[
+                splunk_macro("t", "splunk_macro/search/a"),
+                splunk_macro("u", "splunk_macro/search/a"),
+            ])
+            .starts_with("Applied 1 macro to 2 tenants · "),
+        );
+        assert!(
+            line(&[definition("macro/x/false"), definition("list/y/false")])
+                .starts_with("Applied 2 Falco definitions to 1 tenant · "),
+        );
+        assert!(
+            line(&[
+                rule.clone(),
+                splunk_macro("t", "splunk_macro/search/a"),
+                definition("list/y/false"),
+            ])
+            .starts_with("Applied 1 rule, 1 macro and 1 Falco definition to 1 tenant · "),
+        );
+        // A macro that failed is not applied; a run that applied nothing
+        // still says so in rules.
+        let mut failed = splunk_macro("t", "splunk_macro/search/a");
+        failed.status = "failed";
+        assert!(line(&[failed]).starts_with("Applied 0 rules to 0 tenants · "));
+    }
+
     #[test]
     fn the_outcome_line_counts_what_was_sent() {
         let results = vec![

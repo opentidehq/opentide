@@ -254,6 +254,41 @@ pub(super) fn run_summary(
     members
 }
 
+/// What a passing run applied, each kind counted once whatever the number of
+/// tenants it went to: `2 rules`, `1 rule and 2 macros`, `3 Falco
+/// definitions`. A Splunk search macro and a Sysdig Falco macro or list are
+/// not rules, so they are counted apart from them; a kind the run sent none
+/// of is left out, and `0 rules` stands for a run that sent nothing.
+fn applied_text(sent: &[&RuleResult]) -> String {
+    let distinct = |pick: &dyn Fn(&RuleResult) -> bool| {
+        let mut ids: Vec<&str> = sent
+            .iter()
+            .filter(|result| pick(result))
+            .map(|result| result.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.len()
+    };
+    let rules = distinct(&|result| result.splunk_macro.is_none() && result.definition.is_none());
+    let macros = distinct(&|result| result.splunk_macro.is_some());
+    let definitions = distinct(&|result| result.definition.is_some());
+    let mut kinds: Vec<String> = Vec::new();
+    if rules > 0 || (macros == 0 && definitions == 0) {
+        kinds.push(plural(rules, "rule", None));
+    }
+    if macros > 0 {
+        kinds.push(plural(macros, "macro", None));
+    }
+    if definitions > 0 {
+        kinds.push(plural(definitions, "Falco definition", None));
+    }
+    match kinds.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => kinds.concat(),
+    }
+}
+
 /// The run's last line, for a pass and for a failure alike (`outcome_message`).
 pub(super) fn outcome_message(results: &[RuleResult], seconds: f64, failed: bool) -> String {
     let counts = run_counts(results);
@@ -266,9 +301,6 @@ pub(super) fn outcome_message(results: &[RuleResult], seconds: f64, failed: bool
         done.push(format!("{} skipped", counts["skipped"]));
     }
     let sent: Vec<&RuleResult> = results.iter().filter(|r| r.status == "deployed").collect();
-    let mut rules: Vec<&str> = sent.iter().map(|r| r.id.as_str()).collect();
-    rules.sort_unstable();
-    rules.dedup();
     let mut tenants: Vec<(&str, &str)> = sent
         .iter()
         .filter_map(|r| {
@@ -291,7 +323,7 @@ pub(super) fn outcome_message(results: &[RuleResult], seconds: f64, failed: bool
     } else {
         parts.push(format!(
             "Applied {} to {}",
-            plural(rules.len(), "rule", None),
+            applied_text(&sent),
             plural(tenants.len(), "tenant", None)
         ));
         if !done.is_empty() {
