@@ -15,12 +15,13 @@
 //! syntax error), Datadog's (none of 4,000 fixed-seed clean draws, nor of the
 //! nightly's corpus, has one), Lucene's in each dialect (none of 11,236
 //! clean draws of 12,000 a dialect, once a range bound no longer wrote an
-//! escaped space, which Lucene's `RANGE_GOOP` ends at) and EQL's (none of
-//! 54,387, once a sequence written `with maxspan` before `by`, the builder's
-//! mistake the generator makes on purpose, counts as drawn wrong). KQL's and
-//! SPL's write some that do not parse without a flaw, and ES|QL's a few (3 in
-//! 18,084), so a check there would fail on the generator. YARA's are held to
-//! more (below).
+//! escaped space, which Lucene's `RANGE_GOOP` ends at), EQL's (none of 54,387,
+//! once a sequence written `with maxspan` before `by`, the builder's mistake the
+//! generator makes on purpose, counts as drawn wrong) and ES|QL's (none of
+//! 105,929, once a command the catalog does not have counts as drawn wrong, and
+//! `HIGHLIGHT` and `FILLNULL` read their `ON` names in a subquery). KQL's and
+//! SPL's write some that do not parse without a flaw, so a check there would
+//! fail on the generator. YARA's are held to more (below).
 //!
 //! YARA's generator knows more (`yara_drawn`): it writes from the engine's own
 //! catalogue and grammar, so a file with no flaw has no error at all under the
@@ -50,7 +51,7 @@ use opentide_core::{Severity, codes};
 
 use super::Setting;
 use crate::generate::query::combine::Flaw;
-use crate::generate::query::{cql, datadog, eql, kuery, lucene, yara};
+use crate::generate::query::{cql, datadog, eql, esql, kuery, lucene, yara};
 use crate::known;
 use crate::oracles;
 
@@ -62,6 +63,7 @@ pub fn exercise(language: LanguageId, setting: &Setting, bytes: &[u8], query: &s
         LanguageId::Kuery => kuery::drawn(u),
         LanguageId::Datadog => datadog::drawn(u),
         LanguageId::Eql => eql::drawn(u),
+        LanguageId::Esql => esql::drawn(u, setting.stack),
         LanguageId::Lucene => lucene_drawn(bytes, query),
         LanguageId::Yara => {
             let drawn = yara::drawn_for(u, setting.platform);
@@ -317,6 +319,15 @@ mod tests {
         let (query, _) = eql::drawn(&mut Unstructured::new(&clean));
         assert_eq!(failure(LanguageId::Eql, &clean, &query), None);
         let message = failure(LanguageId::Eql, &clean, "process where (").expect("another text");
+        assert!(message.starts_with("[clean_draw]"), "{message}");
+        // ES|QL's too.
+        let clean = (0u8..=255)
+            .map(|b| vec![b; 64])
+            .find(|bytes| !esql::drawn(&mut Unstructured::new(bytes), None).1)
+            .expect("bytes");
+        let (query, _) = esql::drawn(&mut Unstructured::new(&clean), None);
+        assert_eq!(failure(LanguageId::Esql, &clean, &query), None);
+        let message = failure(LanguageId::Esql, &clean, "FROM a | WHERE (").expect("another");
         assert!(message.starts_with("[clean_draw]"), "{message}");
         // A language with no promise held passes anything.
         assert_eq!(failure(LanguageId::Kql, &clean, "T | where ("), None);

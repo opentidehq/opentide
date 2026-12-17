@@ -520,6 +520,7 @@ const NAMED: &[(LanguageId, &str, u8, &[&str])] = &[
     (LanguageId::Esql, "unknown-command", 0, &["| no_such_"]),
     (LanguageId::Esql, "serverless-dedup", 4, &["| dedup"]),
     (LanguageId::Esql, "metadata-fields", 0, &[" metadata "]),
+    (LanguageId::Esql, "promql-call", 3, &["promql ", "(", ")"]),
     (
         LanguageId::Eql,
         "sequence-maxspan",
