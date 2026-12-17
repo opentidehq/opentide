@@ -36,7 +36,7 @@ use crate::queries::EngineQueries;
 /// the Falco entries of a Sysdig rule (or its memberships), by name, the
 /// entries the deploy's own plan sends
 /// (`deploy_definitions::entries_sent_with_rule`); the search macros of a
-/// Splunk rule, by [`macro_name`], those the deploy's own plan writes with it
+/// Splunk rule, by `macro_name`, those the deploy's own plan writes with it
 /// (`deploy_macros::macros_sent_with_rule`). `None` for a rule whose file
 /// does not read: every object of the tenant is taken as sent.
 #[derive(Default)]
