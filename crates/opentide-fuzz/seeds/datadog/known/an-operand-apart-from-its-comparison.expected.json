@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@x:> 3",
+    "diagnostics": [
+      {
+        "code": "datadog_parse_error",
+        "severity": "error",
+        "range": "0:5-0:6",
+        "message": "Datadog search syntax error near `3`: expected a number or a term right after the comparison operator"
+      }
+    ],
+    "tokens": [
+      "0:0-0:2 property",
+      "0:2-0:3 operator",
+      "0:3-0:4 operator",
+      "0:5-0:6 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
