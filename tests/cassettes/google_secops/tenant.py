@@ -1,58 +1,60 @@
 """A stateful stand-in Google Security Operations (Chronicle API v1) tenant.
 
-Started on a free loopback port (printed on the first line of stdout). A tenant reaches it
-with ``endpoint = "http://127.0.0.1:<port>"`` in its ``setup`` (the connector sends to
-``endpoint`` instead of ``https://<location>-chronicle.googleapis.com``) and a service-account
-key whose ``token_uri`` is ``http://127.0.0.1:<port>/token`` (see ``test_google_secops_tenant.py``,
-which builds one from the throwaway key the connector's own tests use). Application Default
-Credentials work too: an ``authorized_user`` file with the same ``token_uri``, named by
+Started on a free loopback port (printed on the first line of stdout). A tenant reaches it with
+``endpoint = "http://127.0.0.1:<port>"`` in its ``setup`` (the connector sends to ``endpoint``
+instead of ``https://<location>-chronicle.googleapis.com``) and a service-account key whose
+``token_uri`` is ``http://127.0.0.1:<port>/token`` (see ``test_google_secops_tenant.py``, which
+builds one from the throwaway key the connector's own tests use). Application Default Credentials
+work too: an ``authorized_user`` file with the same ``token_uri``, named by
 ``GOOGLE_APPLICATION_CREDENTIALS``.
 
 Authentication, as Google's token endpoint does it:
 
-- ``POST /token`` (form encoded): ``grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`` with
-  an ``assertion`` JWT whose ``iss`` is ``GSO_STAND_IN_CLIENT_EMAIL`` (default
+- ``POST /token`` (form encoded): ``grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`` with an
+  ``assertion`` JWT whose ``iss`` is ``GSO_STAND_IN_CLIENT_EMAIL`` (default
   ``deploy@acme.iam.gserviceaccount.com``), ``aud`` is this ``/token`` URL, ``scope`` is
   ``https://www.googleapis.com/auth/cloud-platform`` and ``exp`` is in the future; or
-  ``grant_type=refresh_token`` with ``GSO_STAND_IN_REFRESH_TOKEN`` (default ``stand-in-refresh``) and
-  client id/secret ``stand-in-client``/``stand-in-secret``. Answers
-  ``{"access_token", "expires_in": 3599, "token_type": "Bearer"}`` or ``400 invalid_grant``.
-  **The JWT signature is not verified** (no RSA in the standard library).
+  ``grant_type=refresh_token`` with ``GSO_STAND_IN_REFRESH_TOKEN`` (default ``stand-in-refresh``)
+  and client id/secret ``stand-in-client``/``stand-in-secret``. Answers ``{"access_token",
+  "expires_in": 3599, "token_type": "Bearer"}`` or ``400 invalid_grant``. **The JWT signature is not
+  verified** (no RSA in the standard library).
 - Every API call needs ``Authorization: Bearer <token it issued>``; else ``401`` with Google's
   ``{"error": {"code": 401, "message": ..., "status": "UNAUTHENTICATED"}}``.
 
-Chronicle API v1, under ``/v1/projects/{p}/locations/{l}/instances/{i}`` (any instance; the
-rules of each are kept apart):
+Chronicle API v1, under ``/v1/projects/{p}/locations/{l}/instances/{i}`` (any instance; the rules of
+each are kept apart):
 
-- ``POST :verifyRuleText`` ``{ruleText}`` -> ``{"success", "compilationDiagnostics", "allowedRunFrequencies"}``
-  after a structural check of the YARA-L text (a ``rule name {`` header, ``events:`` and
-  ``condition:`` sections, balanced braces, condition variables declared in ``events``).
+- ``POST :verifyRuleText`` ``{ruleText}`` -> ``{"success", "compilationDiagnostics",
+  "allowedRunFrequencies"}`` after a structural check of the YARA-L text (a ``rule name {`` header,
+  ``events:`` and ``condition:`` sections, balanced braces, condition variables declared in
+  ``events``).
 - ``POST /rules`` ``{text, scope?}`` -> the rule (``name`` ``.../rules/ru_<uuid>``, ``revisionId``,
   ``displayName``, ``text``, ``etag``, ``type``, ``createTime``, ``compilationState``); the text is
-  verified first (``400 INVALID_ARGUMENT``); a rule name already used is ``409 ALREADY_EXISTS``;
-  its deployment starts ``enabled: false, alerting: false, archived: false``.
-- ``GET /rules/{id}?view=FULL``, ``PATCH /rules/{id}?updateMask=text|scope`` (an ``etag`` that is not
-  current is ``409 ABORTED``; an archived rule is ``400 FAILED_PRECONDITION``),
-  ``DELETE /rules/{id}`` (``force`` is accepted and ignored), ``GET /rules?pageSize&pageToken``
-  (``rules`` and ``nextPageToken``; at most ``STAND_IN_PAGE_MAX``, default 1000, a page).
-- ``GET|PATCH /rules/{id}/deployment`` (``updateMask`` of ``enabled``, ``alerting``, ``runFrequency``,
-  ``archived``): a rule with a ``match`` section allows ``HOURLY``/``DAILY``, a single-event rule also
-  ``LIVE``; an archived rule cannot be enabled and a rule must be disabled to be archived.
-- ``GET :udmSearch`` (``query``, ``queryDialect=YL2``, ``timeRange.*``, ``limit``) over a generated UDM
-  stream (one event every three minutes for 30 days before start); filter searches only
+  verified first (``400 INVALID_ARGUMENT``); a rule name already used is ``409 ALREADY_EXISTS``; its
+  deployment starts ``enabled: false, alerting: false, archived: false``.
+- ``GET /rules/{id}?view=FULL``, ``PATCH /rules/{id}?updateMask=text|scope`` (an ``etag`` that is
+  not current is ``409 ABORTED``; an archived rule is ``400 FAILED_PRECONDITION``), ``DELETE
+  /rules/{id}`` (``force`` is accepted and ignored), ``GET /rules?pageSize&pageToken`` (``rules``
+  and ``nextPageToken``; at most ``STAND_IN_PAGE_MAX``, default 1000, a page).
+- ``GET|PATCH /rules/{id}/deployment`` (``updateMask`` of ``enabled``, ``alerting``,
+  ``runFrequency``, ``archived``): a rule with a ``match`` section allows ``HOURLY``/``DAILY``, a
+  single-event rule also ``LIVE``; an archived rule cannot be enabled and a rule must be disabled to
+  be archived.
+- ``GET :udmSearch`` (``query``, ``queryDialect=YL2``, ``timeRange.*``, ``limit``) over a generated
+  UDM stream (one event every three minutes for 30 days before start); filter searches only
   (``metadata.event_type = "X" and principal.hostname =~ /re/``).
-- ``POST /v1alpha/.../legacy:legacyRunTestRule`` ``{text, timeRange, maxResults}``: a streamed answer
-  (a JSON array of messages) with one detection per generated event the rule's ``events`` conditions
-  match.
+- ``POST /v1alpha/.../legacy:legacyRunTestRule`` ``{text, timeRange, maxResults}``: a streamed
+  answer (a JSON array of messages) with one detection per generated event the rule's ``events``
+  conditions match.
 
-Out of band (no token): ``POST /__stand-in/reset``, ``GET /__stand-in/state``,
-``POST /__stand-in/tamper`` with ``{"id": "ru_...", "text"?: ..., "deployment"?: {...}}`` (a console edit)
+Out of band (no token): ``POST /__stand-in/reset``, ``GET /__stand-in/state``, ``POST
+/__stand-in/tamper`` with ``{"id": "ru_...", "text"?: ..., "deployment"?: {...}}`` (a console edit)
 or ``{"id": ..., "delete": true}``.
 
-Known differences from Chronicle: no rule revisions (``revisionId`` changes, old ones cannot be read), no
-detections, no ``force`` semantics, no quota; the YARA-L check is far smaller than Google's compiler;
-``udmSearch`` has no statistics and ``legacyRunTestRule`` counts one detection per matching event whatever
-the ``match`` window. Standard library only.
+Known differences from Chronicle: no rule revisions (``revisionId`` changes, old ones cannot be
+read), no detections, no ``force`` semantics, no quota; the YARA-L check is far smaller than
+Google's compiler; ``udmSearch`` has no statistics and ``legacyRunTestRule`` counts one detection
+per matching event whatever the ``match`` window. Standard library only.
 """
 
 from __future__ import annotations
@@ -95,7 +97,7 @@ def google_error(status: int, code: str, message: str) -> tuple[int, dict[str, A
 # --- YARA-L ----------------------------------------------------------------
 
 HEADER = re.compile(r"\brule\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
-SECTION = re.compile(r"^\s*(meta|events|match|outcome|condition|options):", re.M)
+SECTION = re.compile(r"^\s*(meta|events|match|outcome|condition|options):", re.MULTILINE)
 
 
 def sections(text: str) -> dict[str, str]:
@@ -130,14 +132,25 @@ def verify_text(text: Any) -> tuple[list[dict[str, Any]], bool]:
             line = text[: text.find(variable, text.find("condition:"))].count("\n") + 1
             errors.append(diag(f"undeclared variable {variable}", line, 1))
     if "match" in parts and not re.search(r"\bover\s+\d+\s*[smhd]\b", parts["match"]):
-        errors.append(diag("a match section needs `over <window>`", text[: text.find("match:")].count("\n") + 1, 1))
+        errors.append(
+            diag(
+                "a match section needs `over <window>`",
+                text[: text.find("match:")].count("\n") + 1,
+                1,
+            )
+        )
     return errors, "match" in parts
 
 
 def diag(message: str, line: int, column: int) -> dict[str, Any]:
     return {
         "message": message,
-        "position": {"startLine": line, "startColumn": column, "endLine": line, "endColumn": column + 1},
+        "position": {
+            "startLine": line,
+            "startColumn": column,
+            "endLine": line,
+            "endColumn": column + 1,
+        },
         "severity": "ERROR",
     }
 
@@ -170,7 +183,13 @@ def udm_at(k: int) -> dict[str, Any]:
     }
     if kind == "PROCESS_LAUNCH":
         event["target"] = {
-            "process": {"file": {"fullPath": "C:\\Windows\\System32\\cmd.exe" if k % 8 == 1 else "C:\\Tools\\a.exe"}}
+            "process": {
+                "file": {
+                    "fullPath": "C:\\Windows\\System32\\cmd.exe"
+                    if k % 8 == 1
+                    else "C:\\Tools\\a.exe"
+                }
+            }
         }
     elif kind == "NETWORK_CONNECTION":
         event["target"] = {"ip": [f"203.0.113.{k % 90}"], "port": 443}
@@ -211,28 +230,35 @@ CLAUSE = re.compile(
 )
 
 
-def udm_predicate(conditions: str):  # noqa: ANN201
-    """A predicate for ``a = "x" and b =~ /y/`` conditions; ``None`` for a condition it cannot read."""
-    clauses = [c for c in re.split(r"\s+and\s+|\n", conditions, flags=re.I) if c.strip()]
+def udm_predicate(conditions: str):
+    """A predicate for ``a = "x" and b =~ /y/`` conditions; ``None`` for a condition it cannot
+    read."""
+    clauses = [c for c in re.split(r"\s+and\s+|\n", conditions, flags=re.IGNORECASE) if c.strip()]
     tests = []
     for clause in clauses:
         found = CLAUSE.match(clause)
         if not found:
             return None
         path, operator, operand, nocase = found.groups()
-        flags = re.I if nocase else 0
+        flags = re.IGNORECASE if nocase else 0
         if operand.startswith("/"):
-            regex = re.compile(operand[1:-1], flags | re.I if operator == "=~" else flags)
+            regex = re.compile(operand[1:-1], flags | re.IGNORECASE if operator == "=~" else flags)
             test = (lambda p, r: lambda e: any(r.search(v) for v in get_path(e, p)))(path, regex)
         else:
             literal = operand[1:-1]
             if operator == "=~":
                 regex = re.compile(literal, flags)
-                test = (lambda p, r: lambda e: any(r.search(v) for v in get_path(e, p)))(path, regex)
-            else:
-                test = (lambda p, v, f: lambda e: any((x.lower() == v.lower()) if f else x == v for x in get_path(e, p)))(
-                    path, literal, bool(nocase)
+                test = (lambda p, r: lambda e: any(r.search(v) for v in get_path(e, p)))(
+                    path, regex
                 )
+            else:
+                test = (
+                    lambda p, v, f: (
+                        lambda e: any(
+                            (x.lower() == v.lower()) if f else x == v for x in get_path(e, p)
+                        )
+                    )
+                )(path, literal, bool(nocase))
         if operator == "!=":
             test = (lambda t: lambda e: not t(e))(test)
         tests.append(test)
@@ -242,13 +268,13 @@ def udm_predicate(conditions: str):  # noqa: ANN201
 def parse_time(value: Any, default: datetime) -> datetime:
     if isinstance(value, str):
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+            return datetime.fromisoformat(value).astimezone(UTC)
         except ValueError:
             pass
     return default
 
 
-def stream(start: datetime, end: datetime):  # noqa: ANN201
+def stream(start: datetime, end: datetime):
     newest, oldest = min(end, STARTED), max(start, STARTED - SPAN)
     for k in range(int(newest.timestamp() // STEP), -int(-oldest.timestamp() // STEP) - 1, -1):
         yield k, udm_at(k)
@@ -267,7 +293,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         if os.environ.get("STAND_IN_LOG"):
-            sys.stderr.write(f"{time.strftime('%H:%M:%S')} {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
+            sys.stderr.write(
+                f"{time.strftime('%H:%M:%S')} {self.command} {self.path} -> "
+                f"{args[1] if len(args) > 1 else ''}\n"
+            )
 
     def _send(self, status: int, payload: object | None = None) -> None:
         body = b"" if payload is None else json.dumps(payload).encode()
@@ -288,7 +317,9 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
         if os.environ.get("STAND_IN_LOG") == "2":
-            sys.stderr.write(f"  request {self.command} {self.path}: {raw[:600].decode(errors='replace')}\n")
+            sys.stderr.write(
+                f"  request {self.command} {self.path}: {raw[:600].decode(errors='replace')}\n"
+            )
         return raw
 
     def _json(self, raw: bytes) -> Any:
@@ -312,7 +343,11 @@ class Handler(BaseHTTPRequestHandler):
         header = self.headers.get("Authorization") or ""
         token = header[7:] if header.startswith("Bearer ") else ""
         if TOKENS.get(token, 0) < time.time():
-            self._fail(401, "UNAUTHENTICATED", "Request had invalid authentication credentials. Expected OAuth 2 access token.")
+            self._fail(
+                401,
+                "UNAUTHENTICATED",
+                "Request had invalid authentication credentials. Expected OAuth 2 access token.",
+            )
             return
         match = INSTANCE.match(path)
         if not match:
@@ -343,12 +378,17 @@ class Handler(BaseHTTPRequestHandler):
                 elif not str(claims.get("aud", "")).endswith(f"{host}{TOKEN}"):
                     problem = "Invalid JWT: audience is not this token endpoint"
                 elif claims.get("exp", 0) < time.time():
-                    problem = "Invalid JWT: Token must be a short-lived token and in a reasonable timeframe"
+                    problem = "Invalid JWT: Token must be a short-lived token and in a reasonable timeframe"  # noqa: E501 -- Google's own text
         elif form.get("grant_type") == "refresh_token":
-            if form.get("refresh_token") != REFRESH_TOKEN or form.get("client_secret") != "stand-in-secret":
+            if (
+                form.get("refresh_token") != REFRESH_TOKEN
+                or form.get("client_secret") != "stand-in-secret"
+            ):
                 problem = "Bad Request"
         else:
-            self._send(400, {"error": "unsupported_grant_type", "error_description": "Invalid grant_type"})
+            self._send(
+                400, {"error": "unsupported_grant_type", "error_description": "Invalid grant_type"}
+            )
             return
         if problem:
             self._send(400, {"error": "invalid_grant", "error_description": problem})
@@ -359,7 +399,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- API ---------------------------------------------------------------
 
-    def _dispatch(self, method: str, version: str, instance: str, rest: str, query: dict[str, str], raw: bytes) -> None:
+    def _dispatch(
+        self, method: str, version: str, instance: str, rest: str, query: dict[str, str], raw: bytes
+    ) -> None:
         store = RULES.setdefault(instance, {})
         body = self._json(raw)
         if body is None:
@@ -405,11 +447,17 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._fail(404, "NOT_FOUND", f"Method not found: {method} {rest}")
 
-    def _create(self, instance: str, store: dict[str, dict[str, Any]], body: dict[str, Any]) -> None:
+    def _create(
+        self, instance: str, store: dict[str, dict[str, Any]], body: dict[str, Any]
+    ) -> None:
         text = body.get("text")
         errors, multi = verify_text(text)
         if errors:
-            self._fail(400, "INVALID_ARGUMENT", "compilation failed: " + "; ".join(e["message"] for e in errors))
+            self._fail(
+                400,
+                "INVALID_ARGUMENT",
+                "compilation failed: " + "; ".join(e["message"] for e in errors),
+            )
             return
         name = rule_name(text)
         if any(e["rule"]["displayName"] == name for e in store.values()):
@@ -448,7 +496,11 @@ class Handler(BaseHTTPRequestHandler):
     def _list(self, instance: str, store: dict[str, dict[str, Any]], query: dict[str, str]) -> None:
         try:
             size = int(query.get("pageSize") or 100)
-            offset = int(base64.urlsafe_b64decode(query["pageToken"] + "==").decode()) if query.get("pageToken") else 0
+            offset = (
+                int(base64.urlsafe_b64decode(query["pageToken"] + "==").decode())
+                if query.get("pageToken")
+                else 0
+            )
         except ValueError:
             self._fail(400, "INVALID_ARGUMENT", "invalid pageSize or pageToken")
             return
@@ -457,10 +509,14 @@ class Handler(BaseHTTPRequestHandler):
         page = rules[offset : offset + size]
         payload: dict[str, Any] = {"rules": page} if page else {}
         if offset + size < len(rules):
-            payload["nextPageToken"] = base64.urlsafe_b64encode(str(offset + size).encode()).decode().rstrip("=")
+            payload["nextPageToken"] = (
+                base64.urlsafe_b64encode(str(offset + size).encode()).decode().rstrip("=")
+            )
         self._send(200, payload)
 
-    def _patch_rule(self, entry: dict[str, Any], query: dict[str, str], body: dict[str, Any]) -> None:
+    def _patch_rule(
+        self, entry: dict[str, Any], query: dict[str, str], body: dict[str, Any]
+    ) -> None:
         rule, deployment = entry["rule"], entry["deployment"]
         mask = query.get("updateMask", "")
         if mask not in {"text", "scope"}:
@@ -470,12 +526,20 @@ class Handler(BaseHTTPRequestHandler):
             self._fail(409, "ABORTED", "The rule was modified by another request; read it again")
             return
         if deployment["archived"]:
-            self._fail(400, "FAILED_PRECONDITION", "Archived rules cannot be edited; unarchive the rule first")
+            self._fail(
+                400,
+                "FAILED_PRECONDITION",
+                "Archived rules cannot be edited; unarchive the rule first",
+            )
             return
         if mask == "text":
             errors, multi = verify_text(body.get("text"))
             if errors:
-                self._fail(400, "INVALID_ARGUMENT", "compilation failed: " + "; ".join(e["message"] for e in errors))
+                self._fail(
+                    400,
+                    "INVALID_ARGUMENT",
+                    "compilation failed: " + "; ".join(e["message"] for e in errors),
+                )
                 return
             rule["text"] = body["text"]
             rule["displayName"] = rule_name(body["text"])
@@ -491,19 +555,35 @@ class Handler(BaseHTTPRequestHandler):
         rule["etag"] = secrets.token_hex(8)
         self._send(200, rule)
 
-    def _patch_deployment(self, entry: dict[str, Any], query: dict[str, str], body: dict[str, Any]) -> None:
+    def _patch_deployment(
+        self, entry: dict[str, Any], query: dict[str, str], body: dict[str, Any]
+    ) -> None:
         rule, deployment = entry["rule"], entry["deployment"]
         fields = [f for f in query.get("updateMask", "").split(",") if f]
-        if not fields or any(f not in {"enabled", "alerting", "runFrequency", "archived"} for f in fields):
-            self._fail(400, "INVALID_ARGUMENT", "updateMask must name enabled, alerting, runFrequency or archived")
+        if not fields or any(
+            f not in {"enabled", "alerting", "runFrequency", "archived"} for f in fields
+        ):
+            self._fail(
+                400,
+                "INVALID_ARGUMENT",
+                "updateMask must name enabled, alerting, runFrequency or archived",
+            )
             return
         wanted = {f: body.get(f) for f in fields}
         if "runFrequency" in wanted and wanted["runFrequency"] not in rule["allowedRunFrequencies"]:
-            self._fail(400, "INVALID_ARGUMENT", f"runFrequency {wanted['runFrequency']} is not allowed for this rule")
+            self._fail(
+                400,
+                "INVALID_ARGUMENT",
+                f"runFrequency {wanted['runFrequency']} is not allowed for this rule",
+            )
             return
         merged = {**deployment, **{k: v for k, v in wanted.items() if v is not None}}
         if merged["archived"] and (merged["enabled"] or merged["alerting"]):
-            self._fail(400, "FAILED_PRECONDITION", "A rule must be disabled (enabled and alerting off) to be archived or while archived")
+            self._fail(
+                400,
+                "FAILED_PRECONDITION",
+                "A rule must be disabled (enabled and alerting off) to be or stay archived",
+            )
             return
         if merged["alerting"] and not merged["enabled"]:
             self._fail(400, "FAILED_PRECONDITION", "A rule cannot alert while it is not enabled")
@@ -515,7 +595,11 @@ class Handler(BaseHTTPRequestHandler):
         text = query.get("query", "")
         predicate = udm_predicate(text)
         if not text.strip() or predicate is None or "match:" in text:
-            self._fail(400, "INVALID_ARGUMENT", "the stand-in reads filter searches only: path = \"value\" and path =~ /re/")
+            self._fail(
+                400,
+                "INVALID_ARGUMENT",
+                'the stand-in reads filter searches only: path = "value" and path =~ /re/',
+            )
             return
         start = parse_time(query.get("timeRange.startTime"), datetime.now(UTC) - timedelta(hours=1))
         end = parse_time(query.get("timeRange.endTime"), datetime.now(UTC))
@@ -534,7 +618,10 @@ class Handler(BaseHTTPRequestHandler):
         text = body.get("text")
         errors, _multi = verify_text(text)
         if errors:
-            self._send(200, [{"error": {"code": 3, "message": "compilation failed: " + errors[0]["message"]}}])
+            self._send(
+                200,
+                [{"error": {"code": 3, "message": "compilation failed: " + errors[0]["message"]}}],
+            )
             return
         events_section = sections(text).get("events", "")
         predicate = udm_predicate(events_section)
@@ -549,7 +636,9 @@ class Handler(BaseHTTPRequestHandler):
         for k, event in stream(start, end):
             if predicate(event):
                 at = event["metadata"]["eventTimestamp"]
-                detections.append({"id": f"de_stand-in-{k}", "type": "RULE_DETECTION", "detectionTime": at})
+                detections.append(
+                    {"id": f"de_stand-in-{k}", "type": "RULE_DETECTION", "detectionTime": at}
+                )
         message: dict[str, Any] = {"progressPercent": 100, "detections": detections[:cap]}
         if len(detections) > cap:
             message["tooManyDetections"] = True

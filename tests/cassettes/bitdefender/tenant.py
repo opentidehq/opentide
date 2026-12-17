@@ -1,36 +1,38 @@
 """A stateful stand-in Bitdefender GravityZone tenant: the Incidents API's custom rules.
 
-Started on a free loopback port (printed on the first line of stdout). A tenant reaches it
-with ``url = "http://127.0.0.1:<port>/api"`` in its ``setup`` (the connector posts to
+Started on a free loopback port (printed on the first line of stdout). A tenant reaches it with
+``url = "http://127.0.0.1:<port>/api"`` in its ``setup`` (the connector posts to
 ``<url>/v1.0/jsonrpc/incidents``), ``api_key = "$VAR"`` where ``$VAR`` holds
-``GRAVITYZONE_STAND_IN_KEY`` (default ``gz-stand-in-key``) and ``key_type`` ``personal`` (HTTP Basic, the
-key as the user name) or ``service`` (``X-API-Key``).
+``GRAVITYZONE_STAND_IN_KEY`` (default ``gz-stand-in-key``) and ``key_type`` ``personal`` (HTTP
+Basic, the key as the user name) or ``service`` (``X-API-Key``).
 
 JSON-RPC 2.0, ``POST /api/v1.0/jsonrpc/incidents``; every answer echoes the request ``id``:
 
-- A wrong or missing key is HTTP ``401`` with ``error.code`` ``-32001``; a body that is not JSON-RPC is
-  ``-32600``; an unknown method ``-32601`` (``STAND_IN_NO_INCIDENTS=1`` makes every method that, as an
-  on-premises console does); bad parameters ``-32602`` with the reason in ``error.data.details``.
-- ``createCustomRule`` ``{type: 1, subtype: 0|1, name, description, tags, settings, targets?, companyId?,
-  returnRuleId}``: ``result`` is the 24-hex rule id (``true`` without ``returnRuleId``). A name already used in
-  the company is ``-32602`` with ``details`` "A rule with this name already exists". More than 50 YARA rules
-  (subtype 1) is refused, as GravityZone does.
-- ``updateCustomRule`` ``{ruleId, type, name?, description?, tags?, settings?, targets?}``: a member sent is
-  replaced (``settings`` whole), one left out is kept; ``result: true``; an unknown ``ruleId`` is ``-32002``.
+- A wrong or missing key is HTTP ``401`` with ``error.code`` ``-32001``; a body that is not JSON-RPC
+  is ``-32600``; an unknown method ``-32601`` (``STAND_IN_NO_INCIDENTS=1`` makes every method that,
+  as an on-premises console does); bad parameters ``-32602`` with the reason in
+  ``error.data.details``.
+- ``createCustomRule`` ``{type: 1, subtype: 0|1, name, description, tags, settings, targets?,
+  companyId?, returnRuleId}``: ``result`` is the 24-hex rule id (``true`` without ``returnRuleId``).
+  A name already used in the company is ``-32602`` with ``details`` "A rule with this name already
+  exists". More than 50 YARA rules (subtype 1) is refused, as GravityZone does.
+- ``updateCustomRule`` ``{ruleId, type, name?, description?, tags?, settings?, targets?}``: a member
+  sent is replaced (``settings`` whole), one left out is kept; ``result: true``; an unknown
+  ``ruleId`` is ``-32002``.
 - ``deleteCustomRule`` ``{ruleId, type}``: ``result: true``; unknown ``-32002``.
-- ``getCustomRulesList`` ``{type: 1, page, perPage}``: ``result`` ``{page, perPage, pagesCount, total, items}``
-  with ``perPage`` at most ``STAND_IN_PAGE_MAX`` (default 100). Without ``type: 1`` it lists the
-  (always empty) exclusions.
+- ``getCustomRulesList`` ``{type: 1, page, perPage}``: ``result`` ``{page, perPage, pagesCount,
+  total, items}`` with ``perPage`` at most ``STAND_IN_PAGE_MAX`` (default 100). Without ``type: 1``
+  it lists the (always empty) exclusions.
 
-Out of band (no key): ``POST /__stand-in/reset``, ``GET /__stand-in/state``,
-``POST /__stand-in/tamper`` ``{"id", "merge": {...}}`` (a console edit) or ``{"id", "delete": true}``.
+Out of band (no key): ``POST /__stand-in/reset``, ``GET /__stand-in/state``, ``POST
+/__stand-in/tamper`` ``{"id", "merge": {...}}`` (a console edit) or ``{"id", "delete": true}``.
 
-Known differences from GravityZone: ``STAND_IN_RATE_LIMIT=n`` answers every n-th call ``-32003``; the stand-in
-does not enforce GravityZone's five-creates-a-minute limit (the connector paces itself to it, so a bulk of
-60 creates takes twelve minutes of wall clock whatever the tenant does); the settings check is structural
-(a Basic rule needs a ``target`` and a ``criteriaList``, a YARA rule a ``yaraQuery``); ``enableAutomaticActions``
-is derived from ``automaticActions`` as GravityZone derives it; exclusions (``type: 2``) are not served. Standard
-library only.
+Known differences from GravityZone: ``STAND_IN_RATE_LIMIT=n`` answers every n-th call ``-32003``;
+the stand-in does not enforce GravityZone's five-creates-a-minute limit (the connector paces itself
+to it, so a bulk of 60 creates takes twelve minutes of wall clock whatever the tenant does); the
+settings check is structural (a Basic rule needs a ``target`` and a ``criteriaList``, a YARA rule a
+``yaraQuery``); ``enableAutomaticActions`` is derived from ``automaticActions`` as GravityZone
+derives it; exclusions (``type: 2``) are not served. Standard library only.
 """
 
 from __future__ import annotations
@@ -72,7 +74,9 @@ def invalid(details: str) -> RpcError:
     return RpcError(-32602, "Invalid params", details)
 
 
-def check_rule(params: dict[str, Any], *, creating: bool, current: dict[str, Any] | None = None) -> None:
+def check_rule(
+    params: dict[str, Any], *, creating: bool, current: dict[str, Any] | None = None
+) -> None:
     if params.get("type") != 1:
         raise invalid("type must be 1 (custom rules); exclusions are not managed here")
     if creating:
@@ -98,15 +102,25 @@ def check_rule(params: dict[str, Any], *, creating: bool, current: dict[str, Any
             if not isinstance(settings.get("criteriaList"), list) or not settings["criteriaList"]:
                 raise invalid("settings.criteriaList needs at least one criterion")
             for index, criterion in enumerate(settings["criteriaList"]):
-                if not isinstance(criterion, dict) or not {"field", "relation", "value"} <= set(criterion):
+                if not isinstance(criterion, dict) or not {"field", "relation", "value"} <= set(
+                    criterion
+                ):
                     raise invalid(f"settings.criteriaList[{index}] needs field, relation and value")
-            if settings.get("target") not in {"process", "file", "network", "registry", "user", "module"}:
+            if settings.get("target") not in {
+                "process",
+                "file",
+                "network",
+                "registry",
+                "user",
+                "module",
+            }:
                 raise invalid("settings.target is not a target GravityZone knows")
         elif subtype == 1 and not isinstance(settings.get("yaraQuery"), str):
             raise invalid("settings.yaraQuery is required for a YARA rule")
         actions = settings.get("automaticActions")
         if actions is not None and (
-            not isinstance(actions, list) or any(not isinstance(a, dict) or "type" not in a for a in actions)
+            not isinstance(actions, list)
+            or any(not isinstance(a, dict) or "type" not in a for a in actions)
         ):
             raise invalid("settings.automaticActions entries need a type")
 
@@ -134,7 +148,9 @@ class Handler(BaseHTTPRequestHandler):
         if os.environ.get("STAND_IN_LOG"):
             sys.stderr.write(f"{self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
 
-    def _send(self, status: int, payload: object | None = None, headers: dict[str, str] | None = None) -> None:
+    def _send(
+        self, status: int, payload: object | None = None, headers: dict[str, str] | None = None
+    ) -> None:
         body = b"" if payload is None else json.dumps(payload).encode()
         self.send_response(status)
         if body:
@@ -149,7 +165,11 @@ class Handler(BaseHTTPRequestHandler):
         data = {"details": error.details} if error.details else {}
         self._send(
             status,
-            {"jsonrpc": "2.0", "id": request_id, "error": {"code": error.code, "message": error.message, "data": data}},
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": error.code, "message": error.message, "data": data},
+            },
         )
 
     def _key_ok(self) -> bool:
@@ -183,7 +203,11 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(raw)
         except ValueError:
             request = None
-        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or "method" not in request:
+        if (
+            not isinstance(request, dict)
+            or request.get("jsonrpc") != "2.0"
+            or "method" not in request
+        ):
             self._rpc_error(200, None, RpcError(-32600, "Invalid Request"))
             return
         request_id = request.get("id")
@@ -197,7 +221,11 @@ class Handler(BaseHTTPRequestHandler):
             if limited:
                 self._send(
                     200,
-                    {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32003, "message": "Too many requests"}},
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {"code": -32003, "message": "Too many requests"},
+                    },
                     {"Retry-After": "1"},
                 )
                 return
@@ -218,7 +246,10 @@ class Handler(BaseHTTPRequestHandler):
             name = params["name"]
             if any(r["name"].lower() == name.lower() for r in RULES.values()):
                 raise invalid("A rule with this name already exists in the company")
-            if params["subtype"] == 1 and sum(1 for r in RULES.values() if r["subtype"] == 1) >= YARA_LIMIT:
+            if (
+                params["subtype"] == 1
+                and sum(1 for r in RULES.values() if r["subtype"] == 1) >= YARA_LIMIT
+            ):
                 raise invalid(f"At most {YARA_LIMIT} YARA rules are allowed in a company")
             rule_id = secrets.token_hex(12)
             RULES[rule_id] = {
@@ -245,7 +276,8 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             check_rule(params, creating=False, current=rule)
             if "name" in params and any(
-                r["id"] != rule["id"] and r["name"].lower() == params["name"].lower() for r in RULES.values()
+                r["id"] != rule["id"] and r["name"].lower() == params["name"].lower()
+                for r in RULES.values()
             ):
                 raise invalid("A rule with this name already exists in the company")
             for key in ("name", "description", "tags", "targets"):
@@ -296,7 +328,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     for key, value in (body.get("merge") or {}).items():
                         if key == "settings" and isinstance(value, dict):
-                            rule["settings"] = with_derived({**rule["settings"], **value}, rule["subtype"])
+                            rule["settings"] = with_derived(
+                                {**rule["settings"], **value}, rule["subtype"]
+                            )
                         else:
                             rule[key] = value
                     self._send(200, rule)

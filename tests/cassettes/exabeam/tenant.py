@@ -1,41 +1,41 @@
 """A stateful stand-in Exabeam New-Scale SIEM tenant: correlation rules and Search.
 
-Started on a free loopback port (printed on the first line of stdout). A tenant
-reaches it with ``api_url = "http://127.0.0.1:<port>"`` in its ``setup`` (the connector
-sends to ``api_url`` instead of ``https://api.<region>.exabeam.cloud``), with
-``client_id`` and ``client_secret`` set to ``EXABEAM_STAND_IN_CLIENT_ID`` and
-``EXABEAM_STAND_IN_CLIENT_SECRET`` (defaults ``stand-in-id`` and ``stand-in-secret``).
+Started on a free loopback port (printed on the first line of stdout). A tenant reaches it with
+``api_url = "http://127.0.0.1:<port>"`` in its ``setup`` (the connector sends to ``api_url`` instead
+of ``https://api.<region>.exabeam.cloud``), with ``client_id`` and ``client_secret`` set to
+``EXABEAM_STAND_IN_CLIENT_ID`` and ``EXABEAM_STAND_IN_CLIENT_SECRET`` (defaults ``stand-in-id`` and
+``stand-in-secret``).
 
 - ``POST /auth/v1/token``: ``{client_id, client_secret, grant_type: client_credentials}`` ->
-  ``{"access_token", "token_type": "Bearer", "expires_in"}``; wrong credentials are
-  ``401 {"error": "invalid_client"}``. A token lives ``STAND_IN_TOKEN_TTL`` seconds
-  (default 14400); an expired or unknown token is ``401`` with ``"token expired"`` in the
-  body, which the connector answers with one new token.
-- ``GET /correlation-rules/v2/rules[?nameContains=]``: one JSON array, no paging (as
-  Exabeam answers it), every rule or those whose name holds the text, case-insensitively.
-- ``POST /correlation-rules/v2/rules``: validates the body (a name of at most 128 characters,
-  unique ignoring case; ``severity`` none..critical; ``sequencesConfig.sequences`` each with
-  a ``name``, a ``query`` that parses as Exabeam Query Language and a ``condition``), stores it,
-  answers ``200`` with the rule plus ``id`` (a UUID), ``createdAt``, ``updatedAt``, ``author``,
-  ``type``, ``autoDisabled: false``.
+  ``{"access_token", "token_type": "Bearer", "expires_in"}``; wrong credentials are ``401 {"error":
+  "invalid_client"}``. A token lives ``STAND_IN_TOKEN_TTL`` seconds (default 14400); an expired or
+  unknown token is ``401`` with ``"token expired"`` in the body, which the connector answers with
+  one new token.
+- ``GET /correlation-rules/v2/rules[?nameContains=]``: one JSON array, no paging (as Exabeam answers
+  it), every rule or those whose name holds the text, case-insensitively.
+- ``POST /correlation-rules/v2/rules``: validates the body (a name of at most 128 characters, unique
+  ignoring case; ``severity`` none..critical; ``sequencesConfig.sequences`` each with a ``name``, a
+  ``query`` that parses as Exabeam Query Language and a ``condition``), stores it, answers ``200``
+  with the rule plus ``id`` (a UUID), ``createdAt``, ``updatedAt``, ``author``, ``type``,
+  ``autoDisabled: false``.
 - ``GET|PUT|DELETE /correlation-rules/v2/rules/{id}``: ``PUT`` replaces the whole rule (a member
-  left out is gone, as the connector assumes), ``DELETE`` is ``204``; an unknown id is
-  ``404 {"errors": [{"code": "NOT_FOUND", ...}]}``. A bad body is
-  ``400 {"errors": [{"code", "message", "fields"}], "traceId"}``.
-- ``POST /search/v2/events``: ``{filter, fields, startTime, endTime, limit}`` over a generated
-  event stream (one event a minute for 30 days before the stand-in started),
-  answering ``{"rows": [...], "totalRows": n}``; the filter is Exabeam Query Language
-  (``field:"value"``, ``field:("a", "b")``, ``RGX``/``RGXi``, ``[a.b.c.d/n]``, ``AND``/``OR``/``NOT``,
-  parentheses, ``*`` wildcards); one that does not parse is ``400``. ``limit`` is capped at 3000.
+  left out is gone, as the connector assumes), ``DELETE`` is ``204``; an unknown id is ``404
+  {"errors": [{"code": "NOT_FOUND", ...}]}``. A bad body is ``400 {"errors": [{"code", "message",
+  "fields"}], "traceId"}``.
+- ``POST /search/v2/events``: ``{filter, fields, startTime, endTime, limit}`` over a generated event
+  stream (one event a minute for 30 days before the stand-in started), answering ``{"rows": [...],
+  "totalRows": n}``; the filter is Exabeam Query Language (``field:"value"``, ``field:("a", "b")``,
+  ``RGX``/``RGXi``, ``[a.b.c.d/n]``, ``AND``/``OR``/``NOT``, parentheses, ``*`` wildcards); one that
+  does not parse is ``400``. ``limit`` is capped at 3000.
 
-Out of band (no token): ``POST /__stand-in/reset``, ``GET /__stand-in/state``,
-``POST /__stand-in/tamper`` ``{"id", "merge": {...}}`` or ``{"id", "delete": true}``.
+Out of band (no token): ``POST /__stand-in/reset``, ``GET /__stand-in/state``, ``POST
+/__stand-in/tamper`` ``{"id", "merge": {...}}`` or ``{"id", "delete": true}``.
 
 Known differences from Exabeam: no 100-requests-a-minute limit (``STAND_IN_RATE_LIMIT=n`` answers
-every n-th authenticated call ``429`` with ``Retry-After: 1``), the rule validation is a subset,
-the 409 "feature not enabled" answer is available only with ``STAND_IN_FEATURE_OFF=1``,
-the search language is a practical subset (no functions beyond RGX/RGXi, no ``SELECT``
-clauses beyond a leading ``SELECT ... WHERE``). Standard library only.
+every n-th authenticated call ``429`` with ``Retry-After: 1``), the rule validation is a subset, the
+409 "feature not enabled" answer is available only with ``STAND_IN_FEATURE_OFF=1``, the search
+language is a practical subset (no functions beyond RGX/RGXi, no ``SELECT`` clauses beyond a leading
+``SELECT ... WHERE``). Standard library only.
 """
 
 from __future__ import annotations
@@ -113,11 +113,14 @@ def unquote_text(token: str) -> str:
 
 
 def wildcard(pattern: str) -> re.Pattern[str]:
-    return re.compile("^" + ".*".join(re.escape(p) for p in pattern.split("*")) + "$", re.I)
+    return re.compile(
+        "^" + ".*".join(re.escape(p) for p in pattern.split("*")) + "$", re.IGNORECASE
+    )
 
 
-def compile_filter(text: str):  # noqa: ANN201
-    """A predicate over event dicts for the query text; raises ``Refused`` when it does not parse."""
+def compile_filter(text: str):
+    """A predicate over event dicts for the query text; raises ``Refused`` when it does not
+    parse."""
     text = text.strip()
     select = re.match(r"(?is)^SELECT\s+.*?\s+WHERE\s+(.*)$", text)
     if select:
@@ -135,7 +138,7 @@ def compile_filter(text: str):  # noqa: ANN201
         position[0] += 1
         return token
 
-    def parse_or():  # noqa: ANN202
+    def parse_or():
         left = parse_and()
         while peek() is not None and peek().upper() == "OR":
             take()
@@ -143,7 +146,7 @@ def compile_filter(text: str):  # noqa: ANN201
             left = (lambda a, b: lambda e: a(e) or b(e))(left, right)
         return left
 
-    def parse_and():  # noqa: ANN202
+    def parse_and():
         left = parse_not()
         while peek() is not None and peek() != ")" and peek().upper() != "OR":
             if peek().upper() == "AND":
@@ -152,14 +155,14 @@ def compile_filter(text: str):  # noqa: ANN201
             left = (lambda a, b: lambda e: a(e) and b(e))(left, right)
         return left
 
-    def parse_not():  # noqa: ANN202
+    def parse_not():
         if peek() is not None and peek().upper() == "NOT":
             take()
             inner = parse_not()
             return lambda e: not inner(e)
         return parse_atom()
 
-    def parse_atom():  # noqa: ANN202
+    def parse_atom():
         token = take()
         if token == "(":
             inner = parse_or()
@@ -173,7 +176,7 @@ def compile_filter(text: str):  # noqa: ANN201
         needle = unquote_text(token).lower()
         return lambda e: any(needle in str(v).lower() for v in e.values())
 
-    def parse_field(name: str):  # noqa: ANN202
+    def parse_field(name: str):
         values = [parse_value()] if peek() != "(" else parse_value_list()
         return lambda e: (name in e) and any(v(str(e[name])) for v in values)
 
@@ -187,7 +190,7 @@ def compile_filter(text: str):  # noqa: ANN201
             raise Refused("INVALID_QUERY", "unbalanced parentheses in a value list", ["query"])
         return values
 
-    def parse_value():  # noqa: ANN202
+    def parse_value():
         token = take()
         if token.startswith("RGX") and peek() == "(":
             ignore_case = token == "RGXi"
@@ -196,9 +199,11 @@ def compile_filter(text: str):  # noqa: ANN201
             if take() != ")":
                 raise Refused("INVALID_QUERY", "RGX( is not closed", ["query"])
             try:
-                regex = re.compile(pattern, re.I if ignore_case else 0)
+                regex = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
             except re.error as error:
-                raise Refused("INVALID_QUERY", f"invalid regular expression: {error}", ["query"]) from error
+                raise Refused(
+                    "INVALID_QUERY", f"invalid regular expression: {error}", ["query"]
+                ) from error
             return lambda v: regex.search(v) is not None
         if token.startswith("["):
             cidr = token[1:-1].strip()
@@ -241,7 +246,9 @@ def event_at(k: int) -> dict[str, Any]:
         "approxLogTime": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "user": USERS[k % 5],
         "host": f"host-{k % 6}",
-        "src_ip": ("198.51.100.7" if kind == 0 else f"198.51.100.{k % 60}") if kind in {0, 1} else f"10.1.{k % 8}.{k % 200}",
+        "src_ip": ("198.51.100.7" if kind == 0 else f"198.51.100.{k % 60}")
+        if kind in {0, 1}
+        else f"10.1.{k % 8}.{k % 200}",
     }
     if kind == 0:
         event.update(activity_type="app-login", outcome="fail")
@@ -255,14 +262,18 @@ def event_at(k: int) -> dict[str, Any]:
             process_command_line="powershell -enc AAAA" if k % 8 == 2 else "cmd /c dir",
         )
     else:
-        event.update(activity_type="network-session", process_name="powershell.exe", dest_ip=f"203.0.113.{k % 90}")
+        event.update(
+            activity_type="network-session",
+            process_name="powershell.exe",
+            dest_ip=f"203.0.113.{k % 90}",
+        )
     return event
 
 
 def parse_time(value: Any, default: datetime) -> datetime:
     if isinstance(value, str):
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+            return datetime.fromisoformat(value).astimezone(UTC)
         except ValueError:
             pass
     return default
@@ -283,23 +294,47 @@ def validate_rule(body: Any, *, skip_id: str | None = None) -> None:
         if rule_id != skip_id and rule["name"].lower() == name.lower():
             raise Refused("DUPLICATE_NAME", "a rule with this name already exists", ["name"])
     if body.get("severity") not in SEVERITIES:
-        raise Refused("INVALID_SEVERITY", f"severity must be one of {sorted(SEVERITIES)}", ["severity"])
+        raise Refused(
+            "INVALID_SEVERITY", f"severity must be one of {sorted(SEVERITIES)}", ["severity"]
+        )
     if not isinstance(body.get("enabled"), bool):
         raise Refused("INVALID_ENABLED", "enabled must be true or false", ["enabled"])
     config = body.get("sequencesConfig")
-    if not isinstance(config, dict) or not isinstance(config.get("sequences"), list) or not config["sequences"]:
-        raise Refused("INVALID_SEQUENCES", "sequencesConfig.sequences needs at least one sequence", ["sequencesConfig"])
+    if (
+        not isinstance(config, dict)
+        or not isinstance(config.get("sequences"), list)
+        or not config["sequences"]
+    ):
+        raise Refused(
+            "INVALID_SEQUENCES",
+            "sequencesConfig.sequences needs at least one sequence",
+            ["sequencesConfig"],
+        )
     for index, sequence in enumerate(config["sequences"]):
-        if not isinstance(sequence, dict) or not sequence.get("name") or not isinstance(sequence.get("condition"), dict):
+        if (
+            not isinstance(sequence, dict)
+            or not sequence.get("name")
+            or not isinstance(sequence.get("condition"), dict)
+        ):
             raise Refused(
-                "INVALID_SEQUENCE", f"sequence {index} needs a name and a condition", [f"sequencesConfig.sequences[{index}]"]
+                "INVALID_SEQUENCE",
+                f"sequence {index} needs a name and a condition",
+                [f"sequencesConfig.sequences[{index}]"],
             )
         if not isinstance(sequence.get("query"), str):
-            raise Refused("INVALID_QUERY", f"sequence {index} needs a query", [f"sequencesConfig.sequences[{index}].query"])
+            raise Refused(
+                "INVALID_QUERY",
+                f"sequence {index} needs a query",
+                [f"sequencesConfig.sequences[{index}].query"],
+            )
         try:
             compile_filter(sequence["query"])
         except Refused as error:
-            raise Refused(error.code, f"sequence {index}: {error.message}", [f"sequencesConfig.sequences[{index}].query"]) from error
+            raise Refused(
+                error.code,
+                f"sequence {index}: {error.message}",
+                [f"sequencesConfig.sequences[{index}].query"],
+            ) from error
 
 
 def stored(body: dict[str, Any], rule_id: str, created: str) -> dict[str, Any]:
@@ -332,9 +367,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         if os.environ.get("STAND_IN_LOG"):
-            sys.stderr.write(f"{time.strftime('%H:%M:%S')} {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
+            sys.stderr.write(
+                f"{time.strftime('%H:%M:%S')} {self.command} {self.path} -> "
+                f"{args[1] if len(args) > 1 else ''}\n"
+            )
 
-    def _send(self, status: int, payload: object | None = None, headers: dict[str, str] | None = None) -> None:
+    def _send(
+        self, status: int, payload: object | None = None, headers: dict[str, str] | None = None
+    ) -> None:
         body = b"" if payload is None else json.dumps(payload).encode()
         self.send_response(status)
         if body:
@@ -357,7 +397,10 @@ class Handler(BaseHTTPRequestHandler):
     def _not_found(self, what: str = "rule") -> None:
         self._send(
             404,
-            {"errors": [{"code": "NOT_FOUND", "message": f"{what} not found"}], "traceId": secrets.token_hex(8)},
+            {
+                "errors": [{"code": "NOT_FOUND", "message": f"{what} not found"}],
+                "traceId": secrets.token_hex(8),
+            },
         )
 
     def _body(self) -> Any:
@@ -377,12 +420,17 @@ class Handler(BaseHTTPRequestHandler):
         if expires is None or expires < time.time():
             self._send(
                 401,
-                {"message": "token expired" if expires is not None else "invalid token", "traceId": "stand-in"},
+                {
+                    "message": "token expired" if expires is not None else "invalid token",
+                    "traceId": "stand-in",
+                },
                 {"WWW-Authenticate": 'Bearer error="invalid_token"'},
             )
             return False
         if FEATURE_OFF:
-            self._send(409, {"message": "Feature is not enabled for subscription", "traceId": "stand-in"})
+            self._send(
+                409, {"message": "Feature is not enabled for subscription", "traceId": "stand-in"}
+            )
             return False
         if RATE_LIMIT:
             with LOCK:
@@ -436,7 +484,9 @@ class Handler(BaseHTTPRequestHandler):
             or body.get("client_secret") != CLIENT_SECRET
             or body.get("grant_type") != "client_credentials"
         ):
-            self._send(401, {"error": "invalid_client", "error_description": "Invalid client credentials"})
+            self._send(
+                401, {"error": "invalid_client", "error_description": "Invalid client credentials"}
+            )
             return
         token = secrets.token_urlsafe(24)
         TOKENS[token] = time.time() + TOKEN_TTL
@@ -471,8 +521,12 @@ class Handler(BaseHTTPRequestHandler):
         limit = max(1, min(int(body.get("limit") or 100), MAX_ROWS))
         fields = body.get("fields") or ["*"]
         group_by = body.get("groupBy") or []
-        counts = [m.group(1) for f in fields if (m := re.fullmatch(r"(?i)COUNT\(\*\)\s+AS\s+(\w+)", f))]
-        plain = [f for f in fields if f not in {"*"} and not re.fullmatch(r"(?i)COUNT\(\*\)\s+AS\s+\w+", f)]
+        counts = [
+            m.group(1) for f in fields if (m := re.fullmatch(r"(?i)COUNT\(\*\)\s+AS\s+(\w+)", f))
+        ]
+        plain = [
+            f for f in fields if f != "*" and not re.fullmatch(r"(?i)COUNT\(\*\)\s+AS\s+\w+", f)
+        ]
         newest, oldest = min(end, STARTED), max(start, STARTED - SPAN)
         k_high, k_low = int(newest.timestamp() // STEP), -int(-oldest.timestamp() // STEP)
         matched = (event_at(k) for k in range(k_high, k_low - 1, -1))
@@ -486,8 +540,8 @@ class Handler(BaseHTTPRequestHandler):
             if not group_by:
                 groups = groups or {(): 0}
             for key, number in groups.items():
-                row = dict(zip(group_by, key))
-                row.update({name: number for name in counts})
+                row = dict(zip(group_by, key, strict=False))
+                row.update(dict.fromkeys(counts, number))
                 rows.append(row)
             total = len(rows)
             rows = rows[:limit]
@@ -496,7 +550,9 @@ class Handler(BaseHTTPRequestHandler):
             for event in matched:
                 total += 1
                 if len(rows) < limit:
-                    rows.append(event if fields == ["*"] else {f: event[f] for f in plain if f in event})
+                    rows.append(
+                        event if fields == ["*"] else {f: event[f] for f in plain if f in event}
+                    )
         self._send(200, {"rows": rows, "totalRows": total})
 
     def _out_of_band(self, method: str, path: str) -> None:
@@ -508,7 +564,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"rules": list(RULE_STORE.values())})
             elif path == TAMPER and method == "POST":
                 body = self._body()
-                rule = RULE_STORE.get(str((body or {}).get("id"))) if isinstance(body, dict) else None
+                rule = (
+                    RULE_STORE.get(str((body or {}).get("id"))) if isinstance(body, dict) else None
+                )
                 if rule is None:
                     self._send(404, {"detail": "no such rule"})
                 elif body.get("delete"):

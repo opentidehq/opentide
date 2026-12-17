@@ -1,53 +1,49 @@
 """A stateful stand-in Datadog tenant: Cloud SIEM rules and Logs, as opentide calls them.
 
-Started on a free loopback port (printed on the first line of stdout). A tenant
-reaches it with ``api_url = "http://127.0.0.1:<port>"`` in its ``setup``: the
-Datadog connector sends to ``api_url`` when it is set, so no routing proxy is needed.
-The keys it accepts are ``DD_STAND_IN_API_KEY`` and ``DD_STAND_IN_APP_KEY`` (defaults
-``dd-api-key`` and ``dd-app-key``); any other pair is ``403 {"errors": ["Forbidden"]}``,
-Datadog's answer to a key it does not know.
+Started on a free loopback port (printed on the first line of stdout). A tenant reaches it with
+``api_url = "http://127.0.0.1:<port>"`` in its ``setup``: the Datadog connector sends to ``api_url``
+when it is set, so no routing proxy is needed. The keys it accepts are ``DD_STAND_IN_API_KEY`` and
+``DD_STAND_IN_APP_KEY`` (defaults ``dd-api-key`` and ``dd-app-key``); any other pair is ``403
+{"errors": ["Forbidden"]}``, Datadog's answer to a key it does not know.
 
 Cloud SIEM (``/api/v2/security_monitoring``), kept in memory:
 
-- ``POST /rules/validation``: ``204`` for a rule body that holds a name, queries and
-  cases whose conditions name only queries of the rule, ``400 {"errors": [...]}`` else.
-- ``POST /rules``: validates, stores, answers ``200`` with the rule as Datadog holds it
-  (``id`` like ``abc-def-ghi``, ``version`` 1, ``isDefault``, ``isDeleted``, ``createdAt``,
-  ``defaultTags``, and each query's ``hasOptionalGroupByFields``/``metrics``).
-- ``GET /rules/{id}``: the rule, or ``404 {"errors": ["Not Found"]}`` (the body names
-  no rule, as Datadog's does). A deleted rule is gone.
-- ``PUT /rules/{id}``: a partial update (a member left out is kept), ``version``
-  bumped; a ``version`` that is not the stored one is ``409``.
-- ``DELETE /rules/{id}``: ``204``; a second one is ``404``. Default rules (``isDefault``)
-  are refused with ``403``.
-- ``GET /rules?page[size]=&page[number]=``: ``{"data": [...], "meta": {"page": ...}}``,
-  at most ``STAND_IN_PAGE_MAX`` (default 100, Datadog's) rules a page; page numbers
-  start at 0.
+- ``POST /rules/validation``: ``204`` for a rule body that holds a name, queries and cases whose
+  conditions name only queries of the rule, ``400 {"errors": [...]}`` else.
+- ``POST /rules``: validates, stores, answers ``200`` with the rule as Datadog holds it (``id`` like
+  ``abc-def-ghi``, ``version`` 1, ``isDefault``, ``isDeleted``, ``createdAt``, ``defaultTags``, and
+  each query's ``hasOptionalGroupByFields``/``metrics``).
+- ``GET /rules/{id}``: the rule, or ``404 {"errors": ["Not Found"]}`` (the body names no rule, as
+  Datadog's does). A deleted rule is gone.
+- ``PUT /rules/{id}``: a partial update (a member left out is kept), ``version`` bumped; a
+  ``version`` that is not the stored one is ``409``.
+- ``DELETE /rules/{id}``: ``204``; a second one is ``404``. Default rules (``isDefault``) are
+  refused with ``403``.
+- ``GET /rules?page[size]=&page[number]=``: ``{"data": [...], "meta": {"page": ...}}``, at most
+  ``STAND_IN_PAGE_MAX`` (default 100, Datadog's) rules a page; page numbers start at 0.
 
-Logs (a read-only generated log stream, one event every three minutes for 30 days
-before the stand-in started, all deterministic):
+Logs (a read-only generated log stream, one event every three minutes for 30 days before the
+stand-in started, all deterministic):
 
-- ``POST /api/v2/logs/events/search``: ``filter.query`` (Datadog search syntax:
-  ``source:``, ``@attr.path:``, ``*`` wildcards, ``AND``/``OR``/``NOT``/``-``, parentheses,
-  quotes; a query it cannot parse is ``400``), ``filter.from``/``to``, ``page.limit``,
-  ``page.cursor``; answers ``data`` and ``meta.page.after``.
-- ``POST /api/v2/logs/analytics/aggregate``: a ``count`` ``timeseries`` (``interval``,
-  ``group_by``) or ``total`` compute, as the backtest sends it.
+- ``POST /api/v2/logs/events/search``: ``filter.query`` (Datadog search syntax: ``source:``,
+  ``@attr.path:``, ``*`` wildcards, ``AND``/``OR``/``NOT``/``-``, parentheses, quotes; a query it
+  cannot parse is ``400``), ``filter.from``/``to``, ``page.limit``, ``page.cursor``; answers
+  ``data`` and ``meta.page.after``.
+- ``POST /api/v2/logs/analytics/aggregate``: a ``count`` ``timeseries`` (``interval``, ``group_by``)
+  or ``total`` compute, as the backtest sends it.
 - ``GET /api/v1/logs/config/indexes``: one index with 15 days of retention.
 
 Out of band, for a harness that tampers with the tenant (no keys needed):
 
 - ``POST /__stand-in/reset``: forgets every rule.
 - ``GET /__stand-in/state``: every rule, deleted ones included.
-- ``POST /__stand-in/tamper`` ``{"id": ..., "merge": {...}}`` merges members into the
-  stored rule (what a console edit does; ``version`` is bumped), ``{"id": ..., "delete": true}``
-  deletes it.
+- ``POST /__stand-in/tamper`` ``{"id": ..., "merge": {...}}`` merges members into the stored rule
+  (what a console edit does; ``version`` is bumped), ``{"id": ..., "delete": true}`` deletes it.
 
-Known differences from Datadog: no rate limit (``STAND_IN_RATE_LIMIT=n`` answers ``429``
-with ``X-RateLimit-Reset: 1`` to every n-th call that carries keys), no signals, no
-historical jobs (``/siem-historical-detections``, so ``native_jobs`` is not served), no
-Terraform or default rules, validation is a structural subset of Datadog's. Standard
-library only.
+Known differences from Datadog: no rate limit (``STAND_IN_RATE_LIMIT=n`` answers ``429`` with
+``X-RateLimit-Reset: 1`` to every n-th call that carries keys), no signals, no historical jobs
+(``/siem-historical-detections``, so ``native_jobs`` is not served), no Terraform or default rules,
+validation is a structural subset of Datadog's. Standard library only.
 """
 
 from __future__ import annotations
@@ -121,7 +117,11 @@ def refusals(body: Any, *, partial: bool = False) -> list[str]:
                 errors.append(f"{key} is required")
     if "name" in body and (not isinstance(body["name"], str) or not body["name"].strip()):
         errors.append("name must be a non-empty string")
-    if body.get("type", "log_detection") not in {"log_detection", "workload_security", "signal_correlation"}:
+    if body.get("type", "log_detection") not in {
+        "log_detection",
+        "workload_security",
+        "signal_correlation",
+    }:
         errors.append(f"type: unknown rule type {body.get('type')!r}")
     queries = body.get("queries")
     if queries is not None and (not isinstance(queries, list) or not queries):
@@ -145,10 +145,12 @@ def refusals(body: Any, *, partial: bool = False) -> list[str]:
                 "high",
                 "critical",
             }:
-                errors.append(f"cases[{index}].status must be one of info, low, medium, high, critical")
+                errors.append(
+                    f"cases[{index}].status must be one of info, low, medium, high, critical"
+                )
                 continue
             condition = case.get("condition")
-            if condition and "third_party" != (body.get("options") or {}).get("detectionMethod"):
+            if condition and (body.get("options") or {}).get("detectionMethod") != "third_party":
                 for word in CONDITION_NAME.findall(str(condition)):
                     if word not in names and word.lower() not in {"then", "and", "or"}:
                         errors.append(f"cases[{index}].condition refers to unknown query {word!r}")
@@ -185,7 +187,7 @@ def stored_form(body: dict[str, Any], version: int, rule_id: str, created: int) 
             "updatedAt": now_ms(),
             "creationAuthorId": 1,
             "updateAuthorId": 1,
-            "hasExtendedTitle": False,
+            "hasExtendedTitle": bool(body.get("hasExtendedTitle", False)),
             "defaultTags": [],
         }
     )
@@ -288,10 +290,12 @@ def tokenize(text: str) -> list[str]:
 
 
 def wildcard(pattern: str) -> re.Pattern[str]:
-    return re.compile("^" + ".*".join(re.escape(part) for part in pattern.split("*")) + "$", re.I)
+    return re.compile(
+        "^" + ".*".join(re.escape(part) for part in pattern.split("*")) + "$", re.IGNORECASE
+    )
 
 
-def compile_query(text: str):  # noqa: ANN201
+def compile_query(text: str):
     """A predicate over events for Datadog's search syntax (a practical subset)."""
     tokens = tokenize(text)
     position = [0]
@@ -304,7 +308,7 @@ def compile_query(text: str):  # noqa: ANN201
         position[0] += 1
         return token
 
-    def parse_or():  # noqa: ANN202
+    def parse_or():
         left = parse_and()
         while peek() == "OR":
             take()
@@ -312,7 +316,7 @@ def compile_query(text: str):  # noqa: ANN201
             left = (lambda a, b: lambda e: a(e) or b(e))(left, right)
         return left
 
-    def parse_and():  # noqa: ANN202
+    def parse_and():
         left = parse_not()
         while peek() is not None and peek() not in {"OR", ")"}:
             if peek() == "AND":
@@ -321,7 +325,7 @@ def compile_query(text: str):  # noqa: ANN201
             left = (lambda a, b: lambda e: a(e) and b(e))(left, right)
         return left
 
-    def parse_not():  # noqa: ANN202
+    def parse_not():
         token = peek()
         if token is None or token in {"OR", "AND", ")"}:
             raise ValueError("the query ends where a term is expected")
@@ -335,7 +339,7 @@ def compile_query(text: str):  # noqa: ANN201
             return lambda e: not inner(e)
         return parse_atom()
 
-    def parse_atom():  # noqa: ANN202
+    def parse_atom():
         token = take()
         if token == "(":
             inner = parse_or()
@@ -374,13 +378,13 @@ def parse_time(value: Any, default: datetime) -> datetime:
                 return datetime.now(UTC) + timedelta(seconds=seconds)
             return datetime.now(UTC)
         try:
-            return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
+            return datetime.fromisoformat(text).astimezone(UTC)
         except ValueError:
             pass
     return default
 
 
-def events_between(start: datetime, end: datetime):  # noqa: ANN201
+def events_between(start: datetime, end: datetime):
     """Generated events in [start, end], newest first, none from after the stand-in began."""
     newest = min(end, STARTED)
     oldest = max(start, STARTED - SPAN)
@@ -394,7 +398,9 @@ def interval_seconds(text: str) -> int:
     found = re.fullmatch(r"(\d+)([smhdw])", text or "")
     if not found:
         raise ValueError(f"interval {text!r} is not a duration such as 5m")
-    return int(found.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[found.group(2)]
+    return (
+        int(found.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[found.group(2)]
+    )
 
 
 # --- the server ---------------------------------------------------------------
@@ -410,9 +416,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         if os.environ.get("STAND_IN_LOG"):
-            sys.stderr.write(f"{time.strftime('%H:%M:%S')} {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
+            sys.stderr.write(
+                f"{time.strftime('%H:%M:%S')} {self.command} {self.path} -> "
+                f"{args[1] if len(args) > 1 else ''}\n"
+            )
 
-    def _send(self, status: int, payload: object | None = None, headers: dict[str, str] | None = None) -> None:
+    def _send(
+        self, status: int, payload: object | None = None, headers: dict[str, str] | None = None
+    ) -> None:
         body = b"" if payload is None else json.dumps(payload).encode()
         self.send_response(status)
         if body:
@@ -453,8 +464,6 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _route(self, method: str) -> None:
-        if os.environ.get("STAND_IN_LOG"):
-            sys.stderr.write(f"{time.strftime('%H:%M:%S')} arrived {method} {self.path} len={self.headers.get('Content-Length')} te={self.headers.get('Transfer-Encoding')}\n")
         parts = urlsplit(self.path)
         path = parts.path
         query = parse_qs(parts.query)
@@ -483,7 +492,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path == INDEXES and method == "GET":
                 self._send(
                     200,
-                    {"indexes": [{"name": "main", "num_retention_days": 15, "num_flex_logs_retention_days": 0}]},
+                    {
+                        "indexes": [
+                            {
+                                "name": "main",
+                                "num_retention_days": 15,
+                                "num_flex_logs_retention_days": 0,
+                            }
+                        ]
+                    },
                 )
             else:
                 self._error(404, "Not Found")
@@ -530,13 +547,15 @@ class Handler(BaseHTTPRequestHandler):
             self._error(403, "Default rules cannot be changed")
             return
         if "version" in body and body["version"] != rule["version"]:
-            self._error(409, f"Rule version {body['version']} is not the current version {rule['version']}")
+            self._error(
+                409, f"Rule version {body['version']} is not the current version {rule['version']}"
+            )
             return
         errors = refusals(body, partial=True)
         if errors:
             self._error(400, *errors)
             return
-        merged = {key: value for key, value in rule.items()}
+        merged = dict(rule.items())
         for key, value in body.items():
             if key == "version":
                 continue
@@ -565,16 +584,23 @@ class Handler(BaseHTTPRequestHandler):
             {
                 "data": page,
                 "meta": {
-                    "page": {"total_count": len(everything), "total_filtered_count": len(everything)}
+                    "page": {
+                        "total_count": len(everything),
+                        "total_filtered_count": len(everything),
+                    }
                 },
             },
         )
 
-    def _search_filter(self, body: Any):  # noqa: ANN202
+    def _search_filter(self, body: Any):
         if not isinstance(body, dict) or not isinstance(body.get("filter"), dict):
             self._send(
                 400,
-                {"errors": [{"status": "400", "title": "Bad Request", "detail": "filter is required"}]},
+                {
+                    "errors": [
+                        {"status": "400", "title": "Bad Request", "detail": "filter is required"}
+                    ]
+                },
             )
             return None
         flt = body["filter"]
@@ -583,7 +609,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(
                 400,
-                {"errors": [{"status": "400", "title": "Bad Request", "detail": f"Invalid query: {error}"}]},
+                {
+                    "errors": [
+                        {
+                            "status": "400",
+                            "title": "Bad Request",
+                            "detail": f"Invalid query: {error}",
+                        }
+                    ]
+                },
             )
             return None
         start = parse_time(flt.get("from"), datetime.now(UTC) - timedelta(minutes=15))
@@ -604,7 +638,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(
                     400,
-                    {"errors": [{"status": "400", "title": "Bad Request", "detail": "Invalid cursor"}]},
+                    {
+                        "errors": [
+                            {"status": "400", "title": "Bad Request", "detail": "Invalid cursor"}
+                        ]
+                    },
                 )
                 return
         matched = (e for e in events_between(start, end) if predicate(e))
@@ -630,10 +668,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         predicate, start, end = found
         computes = (body or {}).get("compute") or []
-        if not computes or not isinstance(computes[0], dict) or computes[0].get("aggregation") != "count":
+        if (
+            not computes
+            or not isinstance(computes[0], dict)
+            or computes[0].get("aggregation") != "count"
+        ):
             self._send(
                 400,
-                {"errors": [{"status": "400", "title": "Bad Request", "detail": "compute needs a count"}]},
+                {
+                    "errors": [
+                        {"status": "400", "title": "Bad Request", "detail": "compute needs a count"}
+                    ]
+                },
             )
             return
         compute = computes[0]
@@ -647,7 +693,8 @@ class Handler(BaseHTTPRequestHandler):
             if not facets:
                 groups = {(): len(matched)}
             buckets = [
-                {"by": dict(zip(facets, key)), "computes": {"c0": count}} for key, count in groups.items()
+                {"by": dict(zip(facets, key, strict=False)), "computes": {"c0": count}}
+                for key, count in groups.items()
             ]
         else:
             try:
@@ -661,19 +708,19 @@ class Handler(BaseHTTPRequestHandler):
             series: dict[tuple[str, ...], dict[int, int]] = {}
             for event in matched:
                 key = tuple((lookup(event, f) or [""])[0] for f in facets)
-                stamp = int(
-                    datetime.fromisoformat(event["attributes"]["timestamp"].replace("Z", "+00:00")).timestamp()
-                )
+                stamp = int(datetime.fromisoformat(event["attributes"]["timestamp"]).timestamp())
                 slot = stamp // width * width
                 series.setdefault(key, {})
                 series[key][slot] = series[key].get(slot, 0) + 1
             buckets = [
                 {
-                    "by": dict(zip(facets, key)),
+                    "by": dict(zip(facets, key, strict=False)),
                     "computes": {
                         "c0": [
                             {
-                                "time": datetime.fromtimestamp(slot, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "time": datetime.fromtimestamp(slot, UTC).strftime(
+                                    "%Y-%m-%dT%H:%M:%SZ"
+                                ),
                                 "value": count,
                             }
                             for slot, count in sorted(slots.items())
@@ -682,7 +729,10 @@ class Handler(BaseHTTPRequestHandler):
                 }
                 for key, slots in series.items()
             ]
-        self._send(200, {"data": {"buckets": buckets}, "meta": {"status": "done", "request_id": "stand-in"}})
+        self._send(
+            200,
+            {"data": {"buckets": buckets}, "meta": {"status": "done", "request_id": "stand-in"}},
+        )
 
     def _out_of_band(self, method: str, path: str) -> None:
         with LOCK:
@@ -693,7 +743,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"rules": list(RULE_STORE.values())})
             elif path == TAMPER and method == "POST":
                 body = self._body()
-                rule = RULE_STORE.get(str((body or {}).get("id"))) if isinstance(body, dict) else None
+                rule = (
+                    RULE_STORE.get(str((body or {}).get("id"))) if isinstance(body, dict) else None
+                )
                 if rule is None:
                     self._send(404, {"detail": "no such rule"})
                 elif body.get("delete"):
