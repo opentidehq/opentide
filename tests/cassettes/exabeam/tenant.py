@@ -495,7 +495,8 @@ class Handler(BaseHTTPRequestHandler):
     def _one(self, method: str, rule_id: str, body: Any) -> None:
         rule = RULE_STORE.get(rule_id)
         if rule is None:
-            self._not_found()
+            # Exabeam's answer names the rule (the connector tells a rule's 404 from a route's by it).
+            self._not_found(f"rule {rule_id}")
         elif method == "GET":
             self._send(200, rule)
         elif method == "PUT":
