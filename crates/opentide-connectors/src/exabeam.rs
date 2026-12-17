@@ -1201,7 +1201,7 @@ async fn run(
     let stored = match session.update_rule(rule_id, &rule.body).await {
         Ok(stored) => stored,
         Err(Failure::Api(error)) if error.not_found() => {
-            return recreate(session, rule, outcome).await;
+            return recreate(session, rule, rule_id, &error, outcome).await;
         }
         Err(Failure::Api(error)) => {
             outcome.failure = Some(failed(&error));
@@ -1358,14 +1358,21 @@ async fn create_unnamed(
     Ok(())
 }
 
-/// The bound rule is gone (`PUT` 404): create it again, or forget it under
-/// a DISABLEMENT.
+/// The bound rule *rule_id* answered `404` (*error*) to the `PUT`: create
+/// it again, or, under a DISABLEMENT, forget it once the tenant's rule list
+/// confirms it gone ([`unconfirmed_gone`], #3849).
 async fn recreate(
     session: &Session<'_>,
     rule: &RuleDeploy,
+    rule_id: &str,
+    error: &ApiError,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     if rule.disable {
+        if let Some(failure) = unconfirmed_gone(session, rule_id, error).await? {
+            outcome.failure = Some(failure);
+            return Ok(());
+        }
         outcome.warnings.push(missing());
         outcome.state = IdChange::Forget;
         return Ok(());
@@ -1381,15 +1388,13 @@ async fn recreate(
     create(session, rule, outcome).await
 }
 
-/// `exabeam_rule_missing`: the bound rule answered `404` to a DISABLEMENT's
-/// `PUT` or a DELETION's `DELETE`, and its id is forgotten.
-/// Why a `DELETE` answered `404` (*error*) does not show the rule
-/// *rule_id* gone, or `None` when the tenant's unfiltered rule list
-/// ([`Session::all_rules`]) holds no rule of that id (#3849). A route
-/// answers `404` too, and a `--prune` delete has no body, so no name to look
-/// up: the list is matched on `id`. A list that holds the id, fails, or is
-/// not a list of rules fails the rule (`exabeam_request_failed`), and its id
-/// is kept.
+/// Why a DELETION's `DELETE` or a DISABLEMENT's `PUT` answered `404`
+/// (*error*) does not show the rule *rule_id* gone, or `None` when the
+/// tenant's unfiltered rule list ([`Session::all_rules`]) holds no rule of
+/// that id (#3849). A route answers `404` too, and a `--prune` delete has no
+/// body, so no name to look up: the list is matched on `id`. A list that
+/// holds the id, fails, or is not a list of rules fails the rule
+/// (`exabeam_request_failed`), and its id is kept.
 ///
 /// # Errors
 ///
@@ -1424,6 +1429,10 @@ async fn unconfirmed_gone(
     )))
 }
 
+/// `exabeam_rule_missing`: the bound rule answered `404` to a DISABLEMENT's
+/// `PUT` or a DELETION's `DELETE`, and the tenant's rule list confirmed it
+/// gone ([`unconfirmed_gone`] found nothing against it), so its id is
+/// forgotten.
 fn missing() -> Event {
     Event::new(
         "exabeam_rule_missing",
