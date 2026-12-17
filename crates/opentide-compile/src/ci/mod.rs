@@ -206,11 +206,34 @@ pub struct Options {
     /// merge), so the backtest step maps a read-only credential and not the
     /// deploy one. A platform with no entry uses [`Options::credentials`].
     pub backtest_credentials: IndexMap<String, Vec<String>>,
+    /// The tenants that accept both `PREVIEW` and `RELEASE`, as
+    /// `<platform>/<tenant>` ([`tenants_accepting_both`]): the staging and the
+    /// production deploy both write them (#3680). GitLab's deploy jobs then
+    /// share one lock ([`Self::shared_lock`]); GitHub and Azure cannot, and
+    /// `setup ci` warns ([`shared_tenants_warning`]).
+    pub shared_tenants: Vec<String>,
     /// What sits between the markers of the pipeline's user-owned region
     /// ([`USER_BEGIN`], [`USER_END`]), as [`user_region`] read it from the
     /// file being replaced; `None` for an empty region.
     pub user_region: Option<String>,
 }
+
+impl Options {
+    /// Whether a tenant is written by two deploy jobs, or read by the drift
+    /// job while the other strategy's deploy writes it: a tenant accepts both
+    /// strategies, and the pull-request deploy is generated (`--staging`) or
+    /// the drift run reads `PREVIEW` tenants beside the production deploy.
+    /// Without either, every tenant has one writer and every lock is its own.
+    pub fn shared_lock(&self) -> bool {
+        !self.shared_tenants.is_empty()
+            && (self.staging
+                || (self.drift && self.drift_options.strategy == DriftStrategy::Preview))
+    }
+}
+
+/// The resource group GitLab's deploy jobs and drift job share when
+/// [`Options::shared_lock`] holds.
+pub const SHARED_RESOURCE_GROUP: &str = "opentide-deploy";
 
 /// Why a pipeline could not be rendered: a template that does not render,
 /// which is a bug.
@@ -1316,6 +1339,70 @@ pub fn tenants_of(text: &str) -> Vec<toml::Value> {
     }
 }
 
+/// Whether a tenant, as a platform file writes it, accepts both `PREVIEW` and
+/// `RELEASE`: no `strategies` (the default), or a list, or one string, that
+/// names both, trimmed and in any case, as `opentide deploy` reads them
+/// (`plan::Tenant::from_config`). A `strategies` that is neither a list nor a
+/// string names none.
+pub fn accepts_both(tenant: &toml::Value) -> bool {
+    let named: Vec<&str> = match tenant.get("strategies") {
+        None => return true,
+        Some(toml::Value::String(text)) => vec![text.as_str()],
+        Some(toml::Value::Array(items)) => items.iter().filter_map(toml::Value::as_str).collect(),
+        Some(_) => return false,
+    };
+    crate::strategy::DEPLOYABLE.into_iter().all(|strategy| {
+        named
+            .iter()
+            .any(|text| text.trim().eq_ignore_ascii_case(strategy.name()))
+    })
+}
+
+/// The tenants of `platform`'s file that accept both strategies, as
+/// `<platform>/<tenant>`, in file order.
+pub fn tenants_accepting_both(platform: &str, text: &str) -> Vec<String> {
+    tenants_of(text)
+        .iter()
+        .filter(|tenant| accepts_both(tenant))
+        .map(|tenant| {
+            let name = tenant
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("(unnamed)");
+            format!("{platform}/{name}")
+        })
+        .collect()
+}
+
+/// What `setup ci` says when a GitHub or Azure pipeline has two jobs that
+/// write a tenant under no lock in common ([`Options::shared_lock`]): the
+/// tenants, the race, and the fix. `None` on GitLab, where the jobs share
+/// one lock, and when no tenant is shared.
+pub fn shared_tenants_warning(options: &Options) -> Option<String> {
+    if options.provider == Provider::GitLab || !options.shared_lock() {
+        return None;
+    }
+    let (provider, why) = match options.provider {
+        Provider::GitHub => (
+            "GitHub Actions",
+            "the staging and production deploy jobs each hold a concurrency group of their own, so neither waits for the other",
+        ),
+        _ => (
+            "Azure Pipelines",
+            "the staging and production environments each hold their own Exclusive Lock check, which YAML cannot share",
+        ),
+    };
+    let race = if options.staging {
+        "the pull-request deploy and the production deploy can write them at the same time, and the last write wins"
+    } else {
+        "the production deploy can write them while the PREVIEW drift run reads them, and the run can report drift that is not"
+    };
+    Some(format!(
+        "{} accept both PREVIEW and RELEASE, so {race}: on {provider} {why}. List one strategy in each tenant's `strategies` (PREVIEW for a staging tenant, RELEASE for a production one) and give each strategy its own tenant",
+        options.shared_tenants.join(", "),
+    ))
+}
+
 /// Whether a platform file configures at least one tenant: then its
 /// [`tenant_variables`], even none, are the credentials its jobs map.
 pub fn has_tenants(text: &str) -> bool {
@@ -1951,7 +2038,9 @@ fn values(options: &Options) -> Value {
         azure_drift_fix => azure_drift_fix(options),
         drift_site => if options.drift_options.strategy == DriftStrategy::Preview { "staging" } else { "production" },
         drift_preview_only => options.drift_options.strategy == DriftStrategy::Preview,
-        drift_resource_group => if options.drift_options.strategy == DriftStrategy::Preview { "opentide-staging" } else { "opentide-production" },
+        drift_resource_group => if options.shared_lock() { SHARED_RESOURCE_GROUP } else if options.drift_options.strategy == DriftStrategy::Preview { "opentide-staging" } else { "opentide-production" },
+        staging_resource_group => if options.shared_lock() { SHARED_RESOURCE_GROUP } else { "opentide-staging" },
+        production_resource_group => if options.shared_lock() { SHARED_RESOURCE_GROUP } else { "opentide-production" },
         drift_environment => if options.drift_options.strategy == DriftStrategy::Preview { "staging/drift" } else { "production" },
         gitlab_drift_script => gitlab_drift_script(options),
         deploy_workflow => Provider::GitHub.path().rsplit('/').next().unwrap_or_default(),
@@ -2179,6 +2268,7 @@ mod tests {
             backtest: false,
             backtest_platforms: Vec::new(),
             backtest_credentials: IndexMap::new(),
+            shared_tenants: Vec::new(),
             user_region: None,
         }
     }
@@ -2223,6 +2313,179 @@ mod tests {
                 "{header}"
             );
         }
+    }
+
+    /// A tenant accepts both strategies when it names none, or both, as
+    /// `opentide deploy` reads the names (trimmed, any case, a list or one
+    /// string); one name, an empty list, or a value of another type does not.
+    #[test]
+    fn a_tenant_accepts_both_strategies_by_default_or_by_naming_both() {
+        let tenant = |line: &str| {
+            toml::Value::Table(
+                format!("name = \"t\"\n{line}")
+                    .parse::<toml::Table>()
+                    .unwrap(),
+            )
+        };
+        for (line, both) in [
+            ("", true),
+            ("strategies = [\"PREVIEW\", \"RELEASE\"]", true),
+            ("strategies = [\"release\", \" Preview \"]", true),
+            ("strategies = [\"RELEASE\", \"PREVIEW\", \"RELEASE\"]", true),
+            ("strategies = [\"PREVIEW\"]", false),
+            ("strategies = [\"RELEASE\"]", false),
+            ("strategies = \" preview \"", false),
+            ("strategies = \"PREVIEW, RELEASE\"", false),
+            ("strategies = []", false),
+            ("strategies = 2", false),
+            ("strategies = [\"PREVIEW\", 2]", false),
+        ] {
+            assert_eq!(accepts_both(&tenant(line)), both, "{line:?}");
+        }
+    }
+
+    /// Each such tenant is named `<platform>/<tenant>`, in file order, and
+    /// only those; a file that is not TOML names none.
+    #[test]
+    fn the_tenants_accepting_both_are_named_with_their_platform() {
+        let file = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\nstrategies = [\"RELEASE\"]\n\n[[tenants]]\nname = \"lab\"\n\n[[tenants]]\nname = \"both\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\n[[tenants]]\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n";
+        assert_eq!(
+            tenants_accepting_both("sentinel", file),
+            ["sentinel/lab", "sentinel/both", "sentinel/(unnamed)"]
+        );
+        assert!(tenants_accepting_both("sentinel", "not toml [").is_empty());
+        assert!(tenants_accepting_both("sentinel", "[platform]\nenabled = true\n").is_empty());
+    }
+
+    /// The lock is shared only where two jobs write or read a shared tenant:
+    /// the pull-request deploy is generated, or the drift run reads
+    /// `PREVIEW` tenants (either scope of drift races with the staging
+    /// deploy, but then `staging` already holds).
+    #[test]
+    fn the_lock_is_shared_only_where_two_jobs_reach_a_shared_tenant() {
+        let mut options = options(Provider::GitLab);
+        options.shared_tenants = vec!["sentinel/lab".into()];
+        for (staging, drift, strategy, shared) in [
+            (true, false, DriftStrategy::Release, true),
+            (true, true, DriftStrategy::Release, true),
+            (true, true, DriftStrategy::Preview, true),
+            (false, true, DriftStrategy::Preview, true),
+            (false, true, DriftStrategy::Release, false),
+            (false, false, DriftStrategy::Preview, false),
+            (false, false, DriftStrategy::Release, false),
+        ] {
+            options.staging = staging;
+            options.drift = drift;
+            options.drift_options.strategy = strategy;
+            assert_eq!(
+                options.shared_lock(),
+                shared,
+                "staging {staging}, drift {drift}, {strategy:?}"
+            );
+            options.shared_tenants.clear();
+            assert!(!options.shared_lock(), "no shared tenant");
+            options.shared_tenants = vec!["sentinel/lab".into()];
+        }
+    }
+
+    /// GitLab's staging and production deploy jobs hold one group when a
+    /// tenant accepts both strategies (#3680), and their own otherwise.
+    #[test]
+    fn gitlab_deploy_jobs_share_one_resource_group_for_a_shared_tenant() {
+        let group_of = |written: &str, job: &str| -> String {
+            let (_, rest) = written.split_once(job).unwrap();
+            let line = rest
+                .lines()
+                .find(|line| line.starts_with("  resource_group: "))
+                .unwrap();
+            line.trim_start_matches("  resource_group: ").to_owned()
+        };
+        let mut gitlab = options(Provider::GitLab);
+        let own = render(&gitlab).unwrap();
+        assert_eq!(group_of(&own, "\ndeploy_staging:\n"), "opentide-staging");
+        assert_eq!(
+            group_of(&own, "\ndeploy_production:\n"),
+            "opentide-production"
+        );
+        assert!(!own.contains("resource_group: opentide-deploy\n"), "{own}");
+
+        gitlab.shared_tenants = vec!["sentinel/lab".into()];
+        let shared = render(&gitlab).unwrap();
+        assert_eq!(group_of(&shared, "\ndeploy_staging:\n"), "opentide-deploy");
+        assert_eq!(
+            group_of(&shared, "\ndeploy_production:\n"),
+            "opentide-deploy"
+        );
+        assert!(!shared.contains("opentide-staging"), "{shared}");
+        assert!(!shared.contains("opentide-production"), "{shared}");
+
+        // Without the staging job nothing else writes the tenant.
+        gitlab.staging = false;
+        let alone = render(&gitlab).unwrap();
+        assert_eq!(
+            group_of(&alone, "\ndeploy_production:\n"),
+            "opentide-production"
+        );
+    }
+
+    /// GitHub and Azure keep their locks whatever the tenants accept: the
+    /// production job in no concurrency group (specifications#43), the
+    /// pipeline byte for byte the one without a shared tenant.
+    #[test]
+    fn github_and_azure_pipelines_do_not_change_for_a_shared_tenant() {
+        for provider in [Provider::GitHub, Provider::Azure] {
+            let plain = options(provider);
+            let mut shared = plain.clone();
+            shared.shared_tenants = vec!["sentinel/lab".into()];
+            assert_eq!(
+                render(&plain).unwrap(),
+                render(&shared).unwrap(),
+                "{provider:?}"
+            );
+            assert!(!render(&shared).unwrap().contains("resource_group"));
+        }
+    }
+
+    /// GitHub and Azure warn, once, naming each tenant, the race and the
+    /// fix; GitLab does not, since its jobs share a lock; nor does a
+    /// workspace without a shared tenant or without a second writer.
+    #[test]
+    fn github_and_azure_warn_for_a_shared_tenant_and_gitlab_does_not() {
+        let mut github = options(Provider::GitHub);
+        assert_eq!(shared_tenants_warning(&github), None);
+        github.shared_tenants = vec!["sentinel/lab".into(), "splunk/main".into()];
+        let message = shared_tenants_warning(&github).unwrap();
+        assert!(
+            message.starts_with("sentinel/lab, splunk/main accept both PREVIEW and RELEASE, so the pull-request deploy and the production deploy can write them at the same time, and the last write wins: on GitHub Actions the staging and production deploy jobs each hold a concurrency group of their own"),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("List one strategy in each tenant's `strategies` (PREVIEW for a staging tenant, RELEASE for a production one) and give each strategy its own tenant"),
+            "{message}"
+        );
+
+        let mut azure = options(Provider::Azure);
+        azure.shared_tenants = vec!["sentinel/lab".into()];
+        let message = shared_tenants_warning(&azure).unwrap();
+        assert!(message.contains("on Azure Pipelines the staging and production environments each hold their own Exclusive Lock check"), "{message}");
+
+        let mut gitlab = options(Provider::GitLab);
+        gitlab.shared_tenants = vec!["sentinel/lab".into()];
+        assert_eq!(shared_tenants_warning(&gitlab), None);
+
+        // Production alone, with a RELEASE drift run: one writer.
+        azure.staging = false;
+        assert_eq!(shared_tenants_warning(&azure), None);
+        // Production beside a PREVIEW drift run: the drift run is the second.
+        azure.drift = true;
+        azure.drift_options.strategy = DriftStrategy::Preview;
+        let message = shared_tenants_warning(&azure).unwrap();
+        assert!(
+            message.contains(
+                "so the production deploy can write them while the PREVIEW drift run reads them"
+            ),
+            "{message}"
+        );
     }
 
     /// A Library variable group makes Azure's `variables:` a list, since a

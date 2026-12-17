@@ -49,6 +49,7 @@ fn options(provider: Provider, drift: bool) -> Options {
         backtest: false,
         backtest_platforms: Vec::new(),
         backtest_credentials: IndexMap::new(),
+        shared_tenants: Vec::new(),
         user_region: None,
     }
 }
@@ -863,6 +864,74 @@ fn gitlab_holds_the_resource_group_and_environment_of_the_tenants_in_scope() {
             .get("name")
             .and_then(Json::as_str);
         assert_eq!(name, Some(environment), "{strategy:?}");
+    }
+}
+
+/// A tenant that accepts both strategies is written by the staging and the
+/// production deploy: GitLab's drift job holds their one group, in either
+/// scope, so it never reads the tenant halfway through a write (#3680).
+#[test]
+fn gitlab_drift_holds_the_shared_deploy_group_for_a_tenant_that_accepts_both() {
+    for strategy in [DriftStrategy::Release, DriftStrategy::Preview] {
+        let mut options = with(Provider::GitLab, |drift| drift.strategy = strategy);
+        options.shared_tenants = vec!["sentinel/lab".to_owned()];
+        let text = text_of(&options);
+        let document = data(&text);
+        let group = |job: &str| {
+            document
+                .get(job)
+                .and_then(|job| job.get("resource_group"))
+                .and_then(Json::as_str)
+                .map(str::to_owned)
+        };
+        for job in ["drift", "deploy_staging", "deploy_production"] {
+            assert_eq!(
+                group(job).as_deref(),
+                Some("opentide-deploy"),
+                "{job} {strategy:?}"
+            );
+        }
+        // The environment follows the scope as before.
+        let environment = document
+            .get("drift")
+            .and_then(|job| job.get("environment"))
+            .and_then(|environment| environment.get("name"))
+            .and_then(Json::as_str);
+        let want = if strategy == DriftStrategy::Preview {
+            "staging/drift"
+        } else {
+            "production"
+        };
+        assert_eq!(environment, Some(want), "{strategy:?}");
+    }
+
+    // With no staging deploy, only a `PREVIEW` drift run is a second job on
+    // the tenant: a `RELEASE` run keeps the production group of its own.
+    for (strategy, drift_group, production_group) in [
+        (DriftStrategy::Preview, "opentide-deploy", "opentide-deploy"),
+        (
+            DriftStrategy::Release,
+            "opentide-production",
+            "opentide-production",
+        ),
+    ] {
+        let mut options = with(Provider::GitLab, |drift| drift.strategy = strategy);
+        options.staging = false;
+        options.shared_tenants = vec!["sentinel/lab".to_owned()];
+        let document = data(&text_of(&options));
+        let group = |job: &str| {
+            document
+                .get(job)
+                .and_then(|job| job.get("resource_group"))
+                .and_then(Json::as_str)
+                .map(str::to_owned)
+        };
+        assert_eq!(group("drift").as_deref(), Some(drift_group), "{strategy:?}");
+        assert_eq!(
+            group("deploy_production").as_deref(),
+            Some(production_group),
+            "{strategy:?}"
+        );
     }
 }
 
