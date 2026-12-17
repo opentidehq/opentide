@@ -11,8 +11,7 @@ established; see "Unverified" in the pull request that added them.
 ## Layout
 
 ```text
-compiled.json                the body a deploy hands the Deployer (own report)
-compiled/shared-report.json  the same rule, its report shared with other rules
+compiled.json                the body a deploy hands the Deployer
 held/<case>.json             the report `GET .../reports/<id>` answers; `null`
                              when the watchlist holds no report of that title
 expected/<case>.json         {"state", "in_sync", "differences"}
@@ -40,10 +39,15 @@ is `drifted`.
 | `timestamp_is_the_deploys_own` | read-form quirk: the report's `timestamp` is the deploy's | `in_sync` |
 | `tags_in_another_order` | read-form quirk: tags are a set | `in_sync` |
 | `members_the_tenant_writes` | read-form quirk: members a deploy sends back whole (`link`, `visibility`), an IOC without its `field` | `in_sync` |
-| `shared_report_as_deployed` | a report shared with another rule: its IOC and tags are kept | `in_sync` |
-| `shared_report_ioc_order` | IOC order is not drift | `in_sync` |
-| `shared_report_keeps_a_higher_severity` | a shared report keeps the severity another rule raised | `in_sync` |
-| `shared_report_ioc_removed_by_hand` | the rule's IOC taken out of a shared report | `drifted` |
-| `shared_report_description_of_another_rule` | a deploy writes its own rule's description over a shared report's | `drifted` |
-| `shared_disabled_ioc_still_held` | a disabled rule whose IOC is still in a shared report | `lingering` |
-| `shared_disabled_ioc_gone` | a disabled rule whose IOC is out of the shared report | `in_sync` |
+| `ioc_member_set_on_the_tenant` | member added on the tenant (the IOC's `field`), which the deploy's `PUT` drops | `drifted` |
+| `another_ioc_in_the_report` | the report holds another IOC after the rule's: a rule's report holds its IOC alone (#3619) | `drifted` |
+| `another_ioc_before_the_rules` | the same, before the rule's: IOC order is not drift | `drifted` |
+| `another_ioc_in_place_of_the_rules` | the report titled with the rule's name holds another IOC and not the rule's | `drifted` |
+| `shared_report_description_of_another_rule` | the rule's own report as a 1.3 shared report titled with its name left it: another rule's description, an extra tag and that rule's IOC beside its own, all three overwritten by a deploy | `drifted` |
+| `disabled_report_holds_another_ioc` | a disabled rule's report, holding another IOC too: the disable deletes it | `lingering` |
+
+Through opentide 1.3 a block's `report` could name a report other rules shared;
+the cases of such a report (`compiled/shared-report.json` and `shared_*`) went
+with the key (platform-carbon-black-cloud 1.4, #3619), but for
+`shared_report_description_of_another_rule`, which now holds the report such a
+sharing left under the rule's own title.

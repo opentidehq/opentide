@@ -42,7 +42,8 @@ fn severity(name: &str) -> Result<i64, CompileError> {
 pub struct Report {
     /// The rule's UUID, its IOC's id.
     pub uuid: String,
-    /// The rule's name, trimmed.
+    /// The rule's name, trimmed: its report's title. Each rule is its own
+    /// report (platform-carbon-black-cloud 1.4, #3619).
     pub name: String,
     /// The rule's description, trimmed.
     pub description: String,
@@ -56,8 +57,6 @@ pub struct Report {
     pub severity: i64,
     /// The block's watchlist, else the tenant's.
     pub watchlist: String,
-    /// The block's report, else the rule's name.
-    pub report: String,
 }
 
 /// The report `rule` deploys on `tenant`, or `None` for a block with no
@@ -109,7 +108,6 @@ pub fn report(
         tags,
         severity: severity(alert_severity)?,
         watchlist: watchlist(block.watchlist.as_ref(), deploy::setup(tenant, "watchlist")),
-        report: set(block.report.as_ref()).map_or_else(|| name.clone(), str::to_owned),
         name,
     }))
 }
@@ -131,7 +129,7 @@ pub type Compiled = Option<Report>;
 
 /// The body a deploy sends the Deployer for the `compiled` report: its
 /// fields (`uuid`, `name`, `description`, `query`, `tags`, `severity`,
-/// `watchlist`, `report`) in the order serde_json's sorted map writes them,
+/// `watchlist`) in the order serde_json's sorted map writes them,
 /// or `null` for no report. Whether the report is deployed or its IOC
 /// retired is the request's operation, not the body's.
 pub fn deploy_body(compiled: &Compiled) -> Json {
@@ -142,7 +140,6 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
     body.insert("description".into(), report.description.clone().into());
     body.insert("name".into(), report.name.clone().into());
     body.insert("query".into(), report.query.clone().into());
-    body.insert("report".into(), report.report.clone().into());
     body.insert("severity".into(), Json::Int(report.severity));
     body.insert(
         "tags".into(),
@@ -203,7 +200,7 @@ fn writes(
         Json::Array(vec![report.query.clone().into()]),
     );
     let mut body = Object::new();
-    body.insert("title".into(), report.report.clone().into());
+    body.insert("title".into(), report.name.clone().into());
     body.insert("description".into(), report.description.clone().into());
     body.insert("severity".into(), Json::Int(report.severity));
     body.insert(
@@ -263,7 +260,6 @@ mod tests {
             tags: vec!["STAGING".into(), " t1059 ".into()],
             severity: 8,
             watchlist: "W".into(),
-            report: "Ré 😀".into(),
         }
     }
 
@@ -280,7 +276,6 @@ mod tests {
             "tags": report.tags,
             "severity": report.severity,
             "watchlist": report.watchlist,
-            "report": report.report,
         });
         assert_eq!(
             deploy_body(&Some(report)).to_compact(),
@@ -289,8 +284,9 @@ mod tests {
         assert_eq!(deploy_body(&None), Json::Null);
     }
 
-    /// The dry run's writes are the deploy's report: its IOC, title and
-    /// tags (trimmed); none when it is retired; a failure with no watchlist.
+    /// The dry run's writes are the deploy's report: its IOC, title (the
+    /// rule's name) and tags (trimmed); none when it is retired; a failure
+    /// with no watchlist.
     #[test]
     fn the_writes_are_the_reports() {
         let tenant = Tenant::default();

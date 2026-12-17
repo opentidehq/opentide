@@ -1,0 +1,17 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "expected": null,
+      "kind": "added",
+      "observed": {
+        "id": "99999999-8888-4777-8666-555555555555",
+        "match_type": "query",
+        "values": [
+          "process_name:other.exe"
+        ]
+      },
+      "path": "iocs_v2.99999999-8888-4777-8666-555555555555"
+    }
+  ]
+}

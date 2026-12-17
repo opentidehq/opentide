@@ -65,7 +65,7 @@ fn a_rule_on_its_tenant_has_the_body_a_deploy_hands_the_deployer() {
     assert_eq!(
         body("    query: process_name:cmd.exe\n", "t").as_deref(),
         Some(
-            r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe","report":"CB","severity":3,"tags":["STAGING"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Tenant List"}"#
+            r#"{"description":"A rule.","name":"CB","query":"process_name:cmd.exe","severity":3,"tags":["STAGING"],"uuid":"00000000-0000-4000-8005-0000000006e1","watchlist":"Tenant List"}"#
         )
     );
 }

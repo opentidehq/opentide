@@ -2266,13 +2266,10 @@ fn a_defender_severity_the_block_sets_is_written_there_by_name() {
 }
 
 #[test]
-fn a_carbon_black_entry_of_another_rule_or_a_shared_reports_severity_is_not_written() {
-    let (path, config) = setup(
-        "carbon_black_cloud",
-        "url = \"https://cbc.example/\"\norg_key = \"ORG\"\nwatchlist = \"Tenant List\"\n",
-    );
+fn a_carbon_black_entry_of_another_rule_is_not_written_and_the_severity_is() {
+    let (path, config) = carbon_black_setup();
     let (ws, _) = workspace_with(&[], &[(&path, &config)]);
-    // Another rule's IOC in the same report.
+    // Another rule's IOC in the rule's report.
     let held = r#"{"iocs_v2":{"99999999-2222-4333-8444-555555555555":{"values":["a"]}}}"#;
     let finding = rule(
         "carbon_black_cloud",
@@ -2284,26 +2281,13 @@ fn a_carbon_black_entry_of_another_rule_or_a_shared_reports_severity_is_not_writ
     let write_back = plan(&ws, &[finding], &options());
     assert!(write_back.files().is_empty());
     assert_eq!(codes(&write_back), ["not_own_entry"]);
-    // A report the block names other than the rule's own is shared: its
-    // severity is the highest of its rules'.
-    let (ws, _) = workspace_with(
-        &[(
-            "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
-            "    status: STAGING\n",
-            "    status: STAGING\n    report: Shared Report\n",
-        )],
-        &[(&path, &config)],
+    // #3619: the report is the rule's alone, so its severity is the rule's:
+    // a tenant modifier no longer puts it in a report other rules share.
+    assert!(carbon_black_severity(&path, &config, None).is_empty());
+    let modified = format!(
+        "{config}\n[[modifiers]]\nconditions = {{ tenants = [\"prod\"] }}\nset = {{ tags = [\"x\"] }}\n"
     );
-    let finding = rule(
-        "carbon_black_cloud",
-        CBC_UUID,
-        State::Drifted,
-        json(r#"{"severity":8}"#),
-        &["severity"],
-    );
-    let write_back = plan(&ws, &[finding], &options());
-    assert!(write_back.files().is_empty(), "{:?}", write_back.files());
-    assert_eq!(codes(&write_back), ["shared_block"]);
+    assert!(carbon_black_severity(&path, &modified, None).is_empty());
 }
 
 fn carbon_black_setup() -> (String, String) {
@@ -2315,11 +2299,11 @@ fn carbon_black_setup() -> (String, String) {
 
 fn carbon_black_severity(path: &str, config: &str, rule_edit: Option<&str>) -> Vec<&'static str> {
     let edits: Vec<(&str, &str, &str)> = rule_edit
-        .map(|report| {
+        .map(|block| {
             (
                 "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
                 "    status: STAGING\n",
-                report,
+                block,
             )
         })
         .into_iter()
@@ -2336,94 +2320,15 @@ fn carbon_black_severity(path: &str, config: &str, rule_edit: Option<&str>) -> V
 }
 
 #[test]
-fn a_report_a_tenant_modifier_sets_is_shared_though_the_rule_does_not_say_so() {
+fn a_configuration_that_does_not_load_refuses_the_carbon_black_severity() {
     let (path, config) = carbon_black_setup();
-    assert!(carbon_black_severity(&path, &config, None).is_empty());
-    // For `prod` a `[[modifiers]]` entry puts the rule in a shared report.
-    let modified = format!(
-        "{config}\n[[modifiers]]\nconditions = {{ tenants = [\"prod\"] }}\nset = {{ report = \"Shared Report\" }}\n"
-    );
-    assert_eq!(
-        carbon_black_severity(&path, &modified, None),
-        ["shared_block"]
-    );
-}
-
-#[test]
-fn a_report_that_differs_from_the_name_by_white_space_is_another_report() {
-    // The connector compares the report as written with the trimmed name,
-    // so a trailing space names another (shared) report.
-    let (path, config) = carbon_black_setup();
-    let codes = carbon_black_severity(
-        &path,
-        &config,
-        Some("    status: STAGING\n    report: \"Carbon Black Lucene Rule \"\n"),
-    );
-    assert_eq!(codes, ["shared_block"]);
-    // The very name is the rule's own report.
-    let own = carbon_black_severity(
-        &path,
-        &config,
-        Some("    status: STAGING\n    report: Carbon Black Lucene Rule\n"),
-    );
-    assert!(own.is_empty(), "{own:?}");
-}
-
-#[test]
-fn a_modifier_that_cannot_apply_refuses_the_carbon_black_severity() {
-    let (path, config) = carbon_black_setup();
-    // A `prefix` on a list: the modifier cannot apply to the rule, so the
-    // block as the deploy sends it is unknown.
+    // A `prefix` on a list: the configuration does not load, so whether the
+    // block is shared between tenants is not known.
     let broken = format!(
         "{config}\n[[modifiers]]\nconditions = {{ tenants = [\"prod\"] }}\n[modifiers.prefix]\ntags = \"x\"\n"
     );
-    let edit = (
-        "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
-        "    status: STAGING\n",
-        "    status: STAGING\n    tags: [a]\n",
-    );
-    let (ws, _) = workspace_with(&[edit], &[(&path, &broken)]);
-    let severity = rule(
-        "carbon_black_cloud",
-        CBC_UUID,
-        State::Drifted,
-        json(r#"{"severity":3}"#),
-        &["severity"],
-    );
-    let write_back = plan(&ws, &[severity], &options());
-    assert!(write_back.files().is_empty(), "{:?}", write_back.files());
-    assert_eq!(codes(&write_back), ["config_unreadable"]);
-    // The refusal is the sent block's own, which names the configuration's
-    // fault: the later check of the platform's tenants refuses with the
-    // same code and says something else.
-    let reason = &write_back.not_expressible[0].reason;
-    assert!(
-        reason.contains("the configuration does not load"),
-        "{reason}"
-    );
-    assert!(!reason.contains("tenants of"), "{reason}");
-    // A modifier the configuration accepts but the rule cannot take: a
-    // `prefix` on a `report` the rule holds as a list.
-    let applied = format!(
-        "{config}\n[[modifiers]]\nconditions = {{ tenants = [\"prod\"] }}\n[modifiers.prefix]\nreport = \"x\"\n"
-    );
-    let edit = (
-        "/ws/objects/rules/rule-0005-carbon-black-lucene.yaml",
-        "    status: STAGING\n",
-        "    status: STAGING\n    report: [a]\n",
-    );
-    let (ws, _) = workspace_with(&[edit], &[(&path, &applied)]);
-    let severity = rule(
-        "carbon_black_cloud",
-        CBC_UUID,
-        State::Drifted,
-        json(r#"{"severity":3}"#),
-        &["severity"],
-    );
-    let write_back = plan(&ws, &[severity], &options());
-    assert_eq!(codes(&write_back), ["config_unreadable"]);
-    let reason = &write_back.not_expressible[0].reason;
-    assert!(reason.contains("is not text"), "{reason}");
+    let codes = carbon_black_severity(&path, &broken, Some("    status: STAGING\n    tags: [a]\n"));
+    assert_eq!(codes, ["config_unreadable"]);
 }
 
 /// A drift policy check that finds `drift.toml` wrong.

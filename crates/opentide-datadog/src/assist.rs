@@ -44,7 +44,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
     let parent = token.parent()?;
     // The field's text, in place: an attribute or a tag key is its pieces.
     let name = |field: &SyntaxNode| {
-        let text = crate::check::trimmed(field);
+        let text = field.text_range();
         source.get(usize::from(text.start())..usize::from(text.end()))
     };
     if let Some(attribute) = ast::Attribute::cast(parent.clone()) {
