@@ -736,7 +736,7 @@ impl<'a> Refusal<'a> {
 }
 
 /// What a refused native Elastic call says: the request, the status and the
-/// excerpt of Elastic's answer, as [`Refusal`] made them. `None` for any other
+/// excerpt of Elastic's answer, as the refusal made them. `None` for any other
 /// error, which says nothing of Elastic's words.
 #[must_use]
 pub fn refused_call(error: &ConnectorError) -> Option<String> {
