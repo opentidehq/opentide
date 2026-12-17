@@ -893,7 +893,7 @@ const WRITABLE: [&str; 13] = [
     "expiration",
     "networkQuarantine",
     "treatAsThreat",
-    "coolOffSetting",
+    "coolOffSettings",
     "correlationParams",
 ];
 
@@ -937,8 +937,8 @@ const SCOPES: [(&str, &str); 3] = [
 ///   difference, whichever side it is;
 /// - a member of `held` that is neither writable nor in `SELF_WRITTEN` and
 ///   has a value is a difference (a member the model does not know, or
-///   `coolOffSettings` where the connector writes `coolOffSetting`: the
-///   console may ignore what is sent under the other name);
+///   `coolOffSetting`, which SentinelOne's API does not name: the connector
+///   writes `coolOffSettings`, [#3599]);
 /// - the scope: `sent.filter` must name exactly one id in exactly one of
 ///   `accountIds`, `siteIds`, `groupIds`, and `held` must carry that id as
 ///   `accountId`, `siteId` or `groupId` and no other of the three. A
@@ -958,10 +958,14 @@ const SCOPES: [(&str, &str); 3] = [
 /// `treatAsThreat`, `coolOffSettings`, `correlationParams`, `accountId`,
 /// `siteId`, `groupId`, `scope`, `createdAt`, `updatedAt`, `creator`,
 /// `creatorId`, `lastAlertTime`, `generatedAlerts`) and `PUT
-/// /cloud-detection/rules/{id}`. That reference is served from the console
-/// (`<console>/api-doc/`) behind a sign-in, so these names are from it as
-/// recalled, not re-fetched here, and no repository cassette records the read.
+/// /cloud-detection/rules/{id}`. The reference is served from the console
+/// (`<console>/api-doc/`) behind a sign-in; `coolOffSettings` (plural, #3599) is
+/// confirmed from SentinelOne's published copy of it and its detection-as-code
+/// examples (sources in `opentide-compile`'s `sentinel_one::body`), and no
+/// repository cassette records the read, so the other names are as recalled.
 /// Where the read's form is uncertain this errs towards `false`.
+///
+/// [#3599]: https://github.com/opentidehq/opentide/issues/3599
 pub fn unchanged(held: &Json, sent: &Json) -> bool {
     let (Some(held), Some(sent)) = (held.as_object(), sent.as_object()) else {
         return false;
@@ -1288,8 +1292,8 @@ pub fn sent_by_update(request: &AuditRequest) -> Option<&Json> {
 /// The fields of *held* that [`unchanged`] rejects against *sent*, each where
 /// it is: the walk of [`unchanged`], member by member. A member the tenant
 /// holds that the update does not send, and the model does not know as
-/// SentinelOne's own, is [`Kind::Added`] (`coolOffSettings` where the deploy
-/// writes `coolOffSetting`, [#3599]); a scope id the tenant holds that is not
+/// SentinelOne's own, is [`Kind::Added`] (`coolOffSetting` where the deploy
+/// writes `coolOffSettings`, [#3599]); a scope id the tenant holds that is not
 /// the one written is where it is.
 ///
 /// [#3599]: https://github.com/opentidehq/opentide/issues/3599
@@ -1705,7 +1709,7 @@ mod tests {
     const SENT: &str = r#"{"data":{"expirationMode":"Temporary","name":"N","description":"D",
         "queryType":"correlation","severity":"High","status":"Active","networkQuarantine":false,
         "treatAsThreat":"Malicious","queryLang":"2.0","expiration":"2027-01-01T00:00:00.000000Z",
-        "coolOffSetting":{"renotifyMinutes":30},
+        "coolOffSettings":{"renotifyMinutes":30},
         "correlationParams":{"entity":"host","matchInOrder":true,"timeWindow":{"windowMinutes":60},
         "subQueries":[{"matchesRequired":1,"subQuery":"a"},{"matchesRequired":2,"subQuery":"b"}]}},
         "filter":{"siteIds":["77"]}}"#;
@@ -1717,7 +1721,7 @@ mod tests {
         "siteName":"S","groupId":null,"expirationMode":"Temporary","name":"N","description":"D",
         "queryType":"correlation","severity":"High","status":"Active","networkQuarantine":false,
         "treatAsThreat":"Malicious","queryLang":"2.0","expiration":"2027-01-01T00:00:00.000000Z",
-        "s1ql":null,"coolOffSetting":{"renotifyMinutes":30},
+        "s1ql":null,"coolOffSettings":{"renotifyMinutes":30},
         "correlationParams":{"entity":"host","matchInOrder":true,"timeWindow":{"windowMinutes":60},
         "subQueries":[{"matchesRequired":1,"subQuery":"a"},{"matchesRequired":2,"subQuery":"b"}]}}"#;
 
@@ -1753,7 +1757,7 @@ mod tests {
             ("expiration", json(r#""2027-01-01T00:00:00Z""#)),
             ("networkQuarantine", json("true")),
             ("treatAsThreat", json(r#""Suspicious""#)),
-            ("coolOffSetting", json(r#"{"renotifyMinutes":31}"#)),
+            ("coolOffSettings", json(r#"{"renotifyMinutes":31}"#)),
             ("correlationParams", json(r#"{"entity":"user"}"#)),
         ];
         for (key, value) in flipped {
@@ -1802,19 +1806,19 @@ mod tests {
         // Member order is not a difference; a member the tenant adds in an object is.
         let reordered = r#"{"renotifyMinutes":30}"#;
         assert!(unchanged(
-            &held_with(|h| _ = h.put("coolOffSetting".into(), json(reordered))),
+            &held_with(|h| _ = h.put("coolOffSettings".into(), json(reordered))),
             &json(SENT)
         ));
         assert!(!unchanged(
             &held_with(|h| _ = h.put(
-                "coolOffSetting".into(),
+                "coolOffSettings".into(),
                 json(r#"{"renotifyMinutes":30,"x":1}"#)
             )),
             &json(SENT)
         ));
         let nulled = r#"{"renotifyMinutes":30,"x":null}"#;
         assert!(unchanged(
-            &held_with(|h| _ = h.put("coolOffSetting".into(), json(nulled))),
+            &held_with(|h| _ = h.put("coolOffSettings".into(), json(nulled))),
             &json(SENT)
         ));
     }
@@ -1822,18 +1826,18 @@ mod tests {
     #[test]
     fn a_writable_member_the_body_omits_is_a_difference() {
         let sent = sent_with(|d| {
-            _ = d.take("coolOffSetting");
+            _ = d.take("coolOffSettings");
             _ = d.take("expiration");
         });
         assert!(!unchanged(&json(HELD), &sent));
         let held = held_with(|h| {
-            _ = h.take("coolOffSetting");
+            _ = h.take("coolOffSettings");
             _ = h.take("expiration");
         });
         assert!(unchanged(&held, &sent));
         // `null` is as missing as a missing member.
         let nulls = held_with(|h| {
-            _ = h.put("coolOffSetting".into(), Json::Null);
+            _ = h.put("coolOffSettings".into(), Json::Null);
             _ = h.put("expiration".into(), Json::Null);
         });
         assert!(unchanged(&nulls, &sent));
@@ -1843,8 +1847,8 @@ mod tests {
     fn numbers_compare_by_value_never_through_f64() {
         let cool = |held: &str, sent: &str| {
             unchanged(
-                &held_with(|h| _ = h.put("coolOffSetting".into(), json(held))),
-                &sent_with(|d| _ = d.put("coolOffSetting".into(), json(sent))),
+                &held_with(|h| _ = h.put("coolOffSettings".into(), json(held))),
+                &sent_with(|d| _ = d.put("coolOffSettings".into(), json(sent))),
             )
         };
         assert!(cool(
@@ -1924,10 +1928,11 @@ mod tests {
 
     #[test]
     fn a_member_the_model_does_not_know_is_a_difference_unless_null() {
-        // The console's plural spelling of the cool-off is not what is written.
-        let plural =
-            held_with(|h| _ = h.put("coolOffSettings".into(), json(r#"{"renotifyMinutes":30}"#)));
-        assert!(!unchanged(&plural, &json(SENT)));
+        // The singular spelling of the cool-off is no member (#3599): a tenant
+        // that holds it, beside the written plural, is a difference.
+        let singular =
+            held_with(|h| _ = h.put("coolOffSetting".into(), json(r#"{"renotifyMinutes":30}"#)));
+        assert!(!unchanged(&singular, &json(SENT)));
         let extra = held_with(|h| _ = h.put("somethingNew".into(), json("1")));
         assert!(!unchanged(&extra, &json(SENT)));
         let null = held_with(|h| _ = h.put("somethingNew".into(), Json::Null));
@@ -2153,12 +2158,13 @@ mod tests {
     }
 
     #[test]
-    fn differences_agree_with_unchanged_on_a_cool_off_the_console_names_in_the_plural() {
-        // #3599: if the console answers `coolOffSettings`, the written
-        // `coolOffSetting` is gone and the plural is a member nobody sent.
+    fn differences_agree_with_unchanged_on_a_cool_off_held_under_the_singular_name() {
+        // #3599: `coolOffSettings` is the member; if a tenant holds the value
+        // under `coolOffSetting`, the written plural is gone and the singular
+        // is a member nobody sent.
         let held = held_with(|held| {
-            let cool = held.shift_remove("coolOffSetting").unwrap();
-            held.insert("coolOffSettings".into(), cool);
+            let cool = held.shift_remove("coolOffSettings").unwrap();
+            held.insert("coolOffSetting".into(), cool);
         });
         assert!(!unchanged(&held, &json(SENT)));
         let paths: Vec<_> = differences(&held, &json(SENT))
@@ -2168,8 +2174,8 @@ mod tests {
         assert_eq!(
             paths,
             [
-                ("coolOffSetting".to_owned(), Kind::Missing),
-                ("coolOffSettings".to_owned(), Kind::Added),
+                ("coolOffSettings".to_owned(), Kind::Missing),
+                ("coolOffSetting".to_owned(), Kind::Added),
             ]
         );
     }

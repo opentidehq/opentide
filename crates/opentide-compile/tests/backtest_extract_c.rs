@@ -479,8 +479,8 @@ fn downgrading_non_production_signals_changes_no_model() {
     assert_eq!(with, without);
 }
 
-/// The vendor's members (`coolOffSetting`, `coolOffSettings`) are not the
-/// block's key: a block that has only them has no cool-off.
+/// The vendor's member (`coolOffSettings`; the singular `coolOffSetting` is
+/// no member) is not the block's key: a block that has only them has no cool-off.
 #[test]
 fn the_vendors_cool_off_members_are_not_read() {
     let extracted = fixture("sentinel_one", "the_vendors_cool_off_member_is_not_read").unwrap();
