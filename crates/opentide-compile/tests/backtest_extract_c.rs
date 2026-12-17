@@ -555,7 +555,7 @@ enum Expect {
 }
 
 /// Each search and what it reads, in the groups of the test below.
-const SPLUNK_RISK_CASES: [(&str, Expect); 107] = [
+const SPLUNK_RISK_CASES: [(&str, Expect); 110] = [
     // The risk index and data model, read from the tree.
     ("index=risk | stats count", Expect::Risk),
     ("index = risk | stats count", Expect::Risk),
@@ -662,6 +662,10 @@ const SPLUNK_RISK_CASES: [(&str, Expect); 107] = [
     ),
     ("index=* sourcetype=stash*", Expect::Unresolved),
     ("index=* sourcetype IN (stash)", Expect::Unresolved),
+    // A parenthesised list after `=` is the same list, one level down.
+    ("index=* sourcetype=(main, stash)", Expect::Unresolved),
+    ("index=* sourcetype=(main, \"st?sh\")", Expect::Unresolved),
+    ("index=* sourcetype=(main, other)", Expect::Replayed),
     (
         "index=* sourcetype IN (main, \"st?sh\")",
         Expect::Unresolved,

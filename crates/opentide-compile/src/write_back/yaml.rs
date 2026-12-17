@@ -522,7 +522,7 @@ impl Cx<'_> {
         let len = self.source.len();
         let mut count = 0;
         let mut cursor = end;
-        while cursor < len {
+        loop {
             let line_start = cursor + 1;
             if line_start >= len {
                 break;
