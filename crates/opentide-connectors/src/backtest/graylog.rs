@@ -1530,4 +1530,29 @@ mod tests {
             "{error:?}"
         );
     }
+
+    #[test]
+    fn only_a_whole_lower_case_hex_stream_id_is_kept_from_the_denial() {
+        let id = "0123456789abcdef01234567";
+        let body = serde_json::json!({
+            "type": "MissingStreamPermission",
+            "streams": [
+                "abc",
+                "zzzzzzzzzzzzzzzzzzzzzzzz",
+                "0123456789ABCDEF01234567",
+                id,
+                "0123456789abcdef012345678",
+                7,
+            ],
+        });
+        assert_eq!(
+            denied_streams_of(body.to_string().as_bytes()),
+            Some(vec![id.to_owned()])
+        );
+        let none = serde_json::json!({
+            "type": "MissingStreamPermission",
+            "streams": ["abc", "zzzzzzzzzzzzzzzzzzzzzzzz"],
+        });
+        assert_eq!(denied_streams_of(none.to_string().as_bytes()), None);
+    }
 }

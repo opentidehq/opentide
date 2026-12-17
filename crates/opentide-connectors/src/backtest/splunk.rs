@@ -1734,6 +1734,11 @@ mod tests {
             "1.2.3",
             "12a",
             "1.a",
+            // ten decimals that parse as a small number, and a sign in the
+            // fraction that parse takes for one
+            "1.0000000001",
+            "1.+5",
+            "+1.5",
             "now",
             "٣٤",
             "99999999999999999999",

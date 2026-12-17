@@ -4069,6 +4069,16 @@ fn a_run_by_run_plan_returns_the_same_tallies() {
 }
 
 #[test]
+fn a_sampled_replay_keeps_no_grouping_values_however_many_were_asked() {
+    // It saw only some of the runs: its keys would be the sample's, not the
+    // tenant's.
+    let rig = Rig::new("samples-sampled");
+    let measured = run_samples(&sampled_fake(), &rig, &sampled_plan(), &NoCache, 5);
+    assert_eq!(measured.samples, []);
+    assert_eq!(measured.samples_asked, 5);
+}
+
+#[test]
 fn no_samples_asked_means_none_kept() {
     let fake = fake_of(GROUPED);
     let rig = Rig::new("samples-none");

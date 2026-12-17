@@ -426,6 +426,23 @@ mod tests {
     use super::*;
     use opentide_workspace::{MemoryFs, Options as WsOptions, RootOptions};
 
+    #[test]
+    fn a_failed_write_says_whether_the_files_before_it_were_put_back() {
+        let io = |not_restored: Vec<PathBuf>| ApplyError::Io {
+            path: PathBuf::from("a.yaml"),
+            error: "disk full".to_owned(),
+            not_restored,
+        };
+        assert_eq!(
+            io(Vec::new()).to_string(),
+            "a.yaml cannot be written: disk full (the files written before it were put back)"
+        );
+        assert_eq!(
+            io(vec![PathBuf::from("b.yaml"), PathBuf::from("c.yaml")]).to_string(),
+            "a.yaml cannot be written: disk full; these files could not be put back and hold the new text: b.yaml, c.yaml"
+        );
+    }
+
     fn workspace(extra: &[(&str, Vec<u8>)]) -> (Workspace, Arc<MemoryFs>) {
         let fs = Arc::new(MemoryFs::new());
         fs.create_dir("/ws/.opentide/configurations/platforms");

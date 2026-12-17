@@ -59,9 +59,15 @@
 //! Kibana returns for the privilege, is [`ConnectorError::Forbidden`], so the
 //! executor falls back to the replay below with fidelity `replayed` (or, for a
 //! rule that has none, [`ConnectorError::Unsupported`] is the result's reason).
+//! Kibana also checks `read` on the concrete backing indices,
+//! `.internal.preview.alerts-security.alerts-<space>-*`, before it runs the
+//! preview, and answers `200` with its own "Missing "read" privileges" log
+//! error when either is missing (#3877).
 //! A `401` is [`ConnectorError::Authentication`]: nothing falls back from it.
 //! Kibana's log has no error code, so the log error is told by its text: it
-//! must say `security_exception` or `unauthorized` and name the preview index.
+//! must say `security_exception` or `unauthorized`, or be Kibana's "missing
+//! ... privileges" message, and name the preview index (`.preview.alerts`,
+//! which `.internal.preview.alerts` contains, or `preview-index`).
 //!
 //! # The replay
 //!
@@ -1060,8 +1066,11 @@ impl Logs {
                 PLATFORM,
                 tenant,
                 format!(
-                    "Elastic's rule preview on {tenant} needs the preview index privilege, \
-                     which the credential lacks"
+                    "Elastic's rule preview on {tenant} needs `read` on the preview indices \
+                     `.preview.alerts-security.alerts-{space}` and \
+                     `.internal.preview.alerts-security.alerts-{space}-*`, and `create_index` \
+                     and `write` on the first, which the credential lacks",
+                    space = refusal.client.space
                 ),
             ));
         }
@@ -1083,14 +1092,20 @@ impl Logs {
     }
 }
 
-/// Whether a log error says the credential cannot write the preview index.
-/// Kibana's log carries no error code, so this reads the text: it must say it
-/// is a security failure and name the preview index. A rule error that only
-/// mentions the index is a rule error.
+/// Whether a log error says the credential lacks a privilege on the preview
+/// indices. Kibana's log carries no error code, so this reads the text: it
+/// must say it is a security failure (`security_exception`, `unauthorized`) or
+/// that privileges are missing (Kibana's own `Missing "read" privileges for
+/// the ".preview.alerts-security.alerts" or ".internal.preview.alerts-security.alerts"
+/// indices`, which it answers with `200` before the preview runs), and name the
+/// preview index. A rule error that only mentions the index, or only a
+/// privilege, is a rule error.
 fn is_privilege_error(text: &str) -> bool {
     let text = text.to_lowercase();
-    (text.contains("security_exception") || text.contains("unauthorized"))
-        && (text.contains(".preview.alerts") || text.contains("preview-index"))
+    let security = text.contains("security_exception")
+        || text.contains("unauthorized")
+        || (text.contains("missing") && text.contains("privilege"));
+    security && (text.contains(".preview.alerts") || text.contains("preview-index"))
 }
 
 /// Whether a warning is Kibana's "reached the maximum alert limit".
@@ -1916,6 +1931,46 @@ mod tests {
         assert!(!is_privilege_error(&format!("the query reads {index}")));
         assert!(!is_privilege_error("security_exception on logs-*"));
         assert!(!is_privilege_error(""));
+    }
+
+    /// Kibana 9.2's own answer, verbatim, when the credential lacks `read` on
+    /// the preview alias or its `.internal` backing indices (#3877).
+    const KIBANA_MISSING_PRIVILEGES: &str = "Missing \"read\" privileges for the \
+        \".preview.alerts-security.alerts\" or \".internal.preview.alerts-security.alerts\" \
+        indices. Without these privileges you cannot use the Rule Preview feature.";
+
+    #[test]
+    fn kibanas_missing_privileges_message_is_a_privilege_error() {
+        assert!(is_privilege_error(KIBANA_MISSING_PRIVILEGES));
+        let preview = json!({"logs": [
+            {"errors": [KIBANA_MISSING_PRIVILEGES], "warnings": [], "duration": 0}
+        ]});
+        assert_eq!(
+            scan_logs(&preview),
+            Logs {
+                privilege: true,
+                ..Logs::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_privilege_word_without_the_preview_index_or_the_index_without_one_is_a_rule_error() {
+        // Missing and privilege words, but no preview index.
+        assert!(!is_privilege_error(
+            "Missing \"read\" privileges for the \"logs-*\" index"
+        ));
+        // Only one of the two words.
+        assert!(!is_privilege_error(
+            "Missing field on .preview.alerts-security.alerts-default"
+        ));
+        assert!(!is_privilege_error(
+            "privilege escalation rule on .preview.alerts-security.alerts-default"
+        ));
+        // The `.internal` backing index alone names the preview index too.
+        assert!(is_privilege_error(
+            "Missing \"read\" privileges for \".internal.preview.alerts-security.alerts-soc-000001\""
+        ));
     }
 
     #[test]

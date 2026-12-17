@@ -696,6 +696,19 @@ mod tests {
         assert_eq!(K::PIPE.describe(), "`|`");
         assert_eq!(K::IDENT.describe(), "a name");
         assert_eq!(K::EOF.describe(), "end of input");
+        for (kind, spelled) in [
+            (K::QUOTED_IDENT, "a name"),
+            (K::STRING, "a string"),
+            (K::NUMBER, "a number"),
+            (K::TYPED_LITERAL, "a typed literal"),
+            (K::HINT_NAME, "a hint such as `hint.strategy`"),
+            (K::BOOLEAN, "`true` or `false`"),
+            (K::CMP_OP, "a comparison operator"),
+            (K::SET_OP, "`in`, `has_any` or another set operator"),
+            (K::BETWEEN_OP, "`between`"),
+        ] {
+            assert_eq!(kind.describe(), spelled, "{kind:?}");
+        }
     }
 
     /// The nodes of `kql.ungram` (a rule that is not a choice of nodes) are

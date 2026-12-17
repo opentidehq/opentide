@@ -473,9 +473,8 @@ impl CarbonBlackBacktest {
         found: &mut Found,
     ) -> Result<Polled, ConnectorError> {
         let tenant = &cx.tenant.label.tenant;
-        let deadline = tokio::time::Instant::now()
-            .checked_add(self.job)
-            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_hours(24 * 365));
+        // A `job` the clock cannot add has no deadline.
+        let deadline = tokio::time::Instant::now().checked_add(self.job);
         let url = format!("{results}?start=0&rows=0");
         loop {
             let Some(answer) = self
@@ -515,7 +514,7 @@ impl CarbonBlackBacktest {
                 found.available = Some(0);
                 return Ok(Polled::Empty);
             }
-            if tokio::time::Instant::now() >= deadline {
+            if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                 found.truncated = true;
                 return Ok(Polled::Late);
             }

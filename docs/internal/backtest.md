@@ -186,8 +186,9 @@ also checks every request a backtest sent at runtime.
 
 **The least privilege an Elastic backtest needs** (for 09 and 18 to collect): native: the Kibana read feature
 for Security (detection rules), `read` on the rule's indices, and `create_index`, `write` and `read` on
-`.preview.alerts-security.alerts-<space>`, which a read-only credential lacks (its `403`, or the preview log's
-security error, is `ConnectorError::Forbidden`, and the executor falls back to the replay the planner attached to
+`.preview.alerts-security.alerts-<space>`, and `read` on `.internal.preview.alerts-security.alerts-<space>-*`
+(Kibana checks both), which a read-only credential lacks (its `403`, the preview log's
+security error, or Kibana's own `Missing "read" privileges` log, is `ConnectorError::Forbidden`, and the executor falls back to the replay the planner attached to
 the native plan, `specs/backtest.md` 1.9; a rule with none, Kibana KQL and EQL sequences, is `unsupported`, and a
 `401` stays `Authentication`, `unreachable`). Replay: `read` and
 `view_index_metadata` on the rule's indices, nothing else.

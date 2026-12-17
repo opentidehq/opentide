@@ -1049,4 +1049,14 @@ mod tests {
         far_more.insert("totalRows".into(), Json::Int(i64::MAX));
         assert!(Page::of(&Json::Object(far_more), "t").unwrap().full());
     }
+
+    #[test]
+    fn a_count_cell_is_a_whole_number_of_either_kind_and_never_negative() {
+        assert_eq!(cell_count(Some(&Json::Int(7))), Some(7));
+        assert_eq!(cell_count(Some(&Json::UInt(7))), Some(7));
+        assert_eq!(cell_count(Some(&Json::UInt(u64::MAX))), Some(u64::MAX));
+        assert_eq!(cell_count(Some(&Json::Int(-1))), None);
+        assert_eq!(cell_count(Some(&Json::Str("7".into()))), None);
+        assert_eq!(cell_count(None), None);
+    }
 }

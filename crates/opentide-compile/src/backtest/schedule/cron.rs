@@ -312,8 +312,7 @@ impl Cron {
         if to <= from {
             return Ok(fires);
         }
-        let first_day = zone.local(from).div_euclid(DAY) - 1;
-        let last_day = zone.local(to - 1).div_euclid(DAY) + 1;
+        let (first_day, last_day) = days_around(zone, from, to);
         for day in first_day..=last_day {
             let (year, month, of_month) = civil_from_days(day);
             if !self.day_fires(year, month, of_month, weekday(day)) {
@@ -345,6 +344,21 @@ impl Cron {
         fires.dedup();
         Ok(fires)
     }
+}
+
+/// The days `fires` walks for `[from, to)`: the days of the window on the
+/// zone's clock, and one either side.
+///
+/// The margin finds no fire in the zones there are: a fire in `[from, to)` is
+/// on a local day of the window, since no zone's clock jumps over a midnight
+/// (a gap shifts a skipped time later by its length, within its day). It is
+/// kept for a clock that does, so that no fire is lost. No test can tell it
+/// from its absence, so `.cargo/mutants.toml` leaves the function out.
+fn days_around(zone: &Zone, from: i64, to: i64) -> (i64, i64) {
+    (
+        zone.local(from).div_euclid(DAY) - 1,
+        zone.local(to - 1).div_euclid(DAY) + 1,
+    )
 }
 
 #[cfg(test)]

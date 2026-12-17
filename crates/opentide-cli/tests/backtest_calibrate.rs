@@ -539,6 +539,40 @@ fn a_rule_deployed_unchanged_is_compared_with_the_store() {
     );
 }
 
+/// Rule 1 reaches both tenants of the platform and rule 2 names one: each rule
+/// is counted once on each tenant it reaches, and none on a tenant it does not.
+#[test]
+fn two_tenants_of_one_platform_count_each_rule_once() {
+    let on_both = block("PRODUCTION", 4625).replace(
+        "status: PRODUCTION\n",
+        "status: PRODUCTION\n    tenants: [both]\n",
+    );
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &on_both)),
+    ]);
+    let scripted = Scripted::new(&[(4688, 2), (4625, 2)], true);
+    scripted.real(1, Ok(28));
+    scripted.real(2, Ok(28));
+    let both = Args {
+        tenants: Vec::new(),
+        ..calibrate()
+    };
+    let report = run_in(ws.path(), &scripted, &both);
+    let mut rows = statuses(&report);
+    rows.sort();
+    assert_eq!(
+        rows,
+        vec![
+            row(1, "both", "calibrated"),
+            row(1, "prod", "calibrated"),
+            row(2, "both", "calibrated")
+        ]
+    );
+    let asked = scripted.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+}
+
 /// Three rules, the backtest 28 each, the store 28, 14 and 56: the errors are
 /// 0, 1 and 0.5, so the median is 0.5 and the p90 0.9 (rank 1.8 between 0.5
 /// and 1), and the ratio is 84 over 98. The furthest is the rule that is 100%

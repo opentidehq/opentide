@@ -696,7 +696,8 @@ fn run_by_run_parts(
     let schedule = &input.extracted.schedule;
     let aggregating = input.shape != QueryShape::RowWise;
     let anchors = match (schedule.every(), aggregating) {
-        (Some(every), true) if context.phases > 1 => phase::anchors(every, context.phases),
+        // `anchors` is the epoch's alone for one phase (or none).
+        (Some(every), true) => phase::anchors(every, context.phases),
         _ => vec![Duration::ZERO],
     };
     if context.phases > 1 && anchors.len() == 1 {

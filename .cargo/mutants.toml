@@ -97,4 +97,5 @@ exclude_re = [
     "opentide-schema/src/configuration/backtest\\.rs:\\d+:\\d+: replace == with != in read_layer$",
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::SUBQUERY \\| K::TOSCALAR_EXPR \\| K::MATERIALIZE_EXPRESSION in shape_of$",
     "^bindings/node/src/backtest\\.rs:\\d+:\\d+: replace stringify -> ",
+    "opentide-compile/src/backtest/schedule/cron\\.rs:\\d+:\\d+: replace [-+] with [-+*/] in days_around$",
 ]
