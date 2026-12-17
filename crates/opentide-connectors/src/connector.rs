@@ -444,6 +444,15 @@ impl DeployOutcome {
 /// a retirement the tenant answers `404`, and forgets the rule's binding.
 pub const RULE_GONE: &str = "rule_gone";
 
+/// How many `DELETE`s a deploy sends a SentinelOne rule the console still
+/// lists after a `200` that matched it
+/// ([`crate::sentinel_one::SentinelOne::delete_unless_gone`]), and how many
+/// times a CrowdStrike deploy reads a rule the tenant lists as being deleted
+/// ([`crate::crowdstrike::Session::delete_detection_rule`]) (#3849). A rule
+/// still listed after them fails and keeps its id: the next run sends its
+/// `DELETE` again.
+pub const DELETE_PASSES: usize = 3;
+
 /// The event of a deploy that wrote nothing: the tenant already held the
 /// rule as the request has it, in every field the request sends
 /// ([`DeployOutcome::unchanged`], #1711).

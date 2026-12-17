@@ -1157,7 +1157,7 @@ fn recurrence_problem(recurrence: Node<'_>) -> Option<String> {
         return Some("every is day, week, month or days".to_owned());
     };
     for name in ["from", "to"] {
-        if !text(field(recurrence, name)).is_some_and(|time| patterns().0.is_match(time)) {
+        if !text(field(recurrence, name)).is_some_and(recurrence_time_ok) {
             return Some(format!(
                 "{name} is a UTC time written H:MMZ or HH:MMZ, such as 08:00Z"
             ));

@@ -4,7 +4,8 @@
 //! `tests/fixtures/tide_corpus` and of the VS Code fixture workspace, each as
 //! it is on disk, and every `[[difference]]` of
 //! `tests/oracle/objects_cases.toml` and `tests/oracle/platform_cases.toml`
-//! has its CHANGELOG.md entry. When one
+//! has its entry in CHANGELOG.md or in a fragment of `changelog.d/` or
+//! `crates/changelog.d/` (the next release folds those in). When one
 //! fails, run `objects_table.py` (or write the entry).
 
 use std::collections::BTreeSet;
@@ -89,9 +90,64 @@ struct Difference {
     changelog: String,
 }
 
+/// The release notes a `[[difference]]`'s `changelog` lead may be in:
+/// CHANGELOG.md, and the fragments of `changelog.d/` and
+/// `crates/changelog.d/` that the next release folds into it.
+fn release_notes() -> Vec<(String, String)> {
+    let root = repo();
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    let mut notes = vec![("CHANGELOG.md".to_owned(), read(&root.join("CHANGELOG.md")))];
+    for folder in ["changelog.d", "crates/changelog.d"] {
+        let mut fragments: Vec<String> = std::fs::read_dir(root.join(folder))
+            .unwrap_or_else(|error| panic!("{folder}: {error}"))
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| is_fragment(name))
+            .collect();
+        fragments.sort();
+        for name in fragments {
+            let text = read(&root.join(folder).join(&name));
+            notes.push((format!("{folder}/{name}"), text));
+        }
+    }
+    notes
+}
+
+/// Whether the file *name* of a changelog folder is a fragment: Markdown,
+/// and not the folder's README.md.
+fn is_fragment(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        && name != "README.md"
+}
+
+#[test]
+fn a_fragment_is_a_markdown_file_besides_the_readme() {
+    assert!(is_fragment(
+        "3619-carbon-black-one-rule-one-report.breaking.md"
+    ));
+    assert!(!is_fragment("README.md"));
+    assert!(!is_fragment("3619-x.breaking.txt"));
+    assert!(!is_fragment(".gitkeep"));
+}
+
+#[test]
+fn the_release_notes_are_the_changelog_then_the_fragments() {
+    let notes = release_notes();
+    assert_eq!(notes[0].0, "CHANGELOG.md");
+    for (name, _) in &notes[1..] {
+        assert!(
+            name.starts_with("changelog.d/") || name.starts_with("crates/changelog.d/"),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn each_difference_has_its_changelog_entry() {
-    let changelog = std::fs::read_to_string(repo().join("CHANGELOG.md")).unwrap();
+    let notes = release_notes();
     let mut differences = Vec::new();
     for text in [CASES, PLATFORM_CASES] {
         let cases: Cases = toml::from_str(text).unwrap();
@@ -100,8 +156,15 @@ fn each_difference_has_its_changelog_entry() {
     }
     let missing: Vec<String> = differences
         .iter()
-        .filter(|difference| !changelog.contains(&difference.changelog))
+        .filter(|difference| {
+            !notes
+                .iter()
+                .any(|(_, text)| text.contains(&difference.changelog))
+        })
         .map(|difference| format!("{}: {:?}", difference.id, difference.changelog))
         .collect();
-    assert!(missing.is_empty(), "CHANGELOG.md has no {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "neither CHANGELOG.md nor a changelog.d fragment has {missing:?}"
+    );
 }

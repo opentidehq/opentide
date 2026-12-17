@@ -1136,11 +1136,10 @@ fn node_at<'n>(document: Node<'n>, path: &[String]) -> Option<Node<'n>> {
 fn shown_value(document: Node<'_>, path: &[String]) -> Option<String> {
     let node = node_at(document, path)?;
     let text = match node.value() {
-        // TOML's spelling, not YAML's `.inf`.
+        // TOML's spelling, not YAML's `.inf`: Rust writes an infinity as
+        // `inf` and `-inf` already, but a NaN as `NaN`.
         Value::Float(number) if number.is_nan() => "nan".to_owned(),
-        Value::Float(number) if number.is_infinite() => {
-            if number > 0.0 { "inf" } else { "-inf" }.to_owned()
-        }
+        Value::Float(number) if number.is_infinite() => number.to_string(),
         _ => repr::node(node),
     };
     Some(if text.chars().count() > 60 {

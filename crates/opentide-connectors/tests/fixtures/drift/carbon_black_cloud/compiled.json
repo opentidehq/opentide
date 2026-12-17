@@ -2,7 +2,6 @@
   "description": "cmd.exe starting powershell.exe.",
   "name": "Suspicious PowerShell",
   "query": "process_name:powershell.exe AND parent_name:cmd.exe",
-  "report": "Suspicious PowerShell",
   "severity": 8,
   "tags": [
     "PRODUCTION",

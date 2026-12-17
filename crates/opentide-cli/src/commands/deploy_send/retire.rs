@@ -201,17 +201,19 @@ impl Sender<'_, '_> {
 }
 
 /// Whether a retirement *platform*'s connector fails with `404` answers that
-/// the rule is gone: on Microsoft Defender and SentinelOne, whose delete
-/// takes any `404` for the rule's, and on a plugin. The other built-in
-/// platforms report their own "no such rule" as gone
+/// the rule is gone: on Microsoft Defender, whose delete takes any `404` for
+/// the rule's, and on a plugin. The other built-in platforms report their
+/// own "no such rule" as gone
 /// ([`RULE_GONE`](opentide_connectors::connector::RULE_GONE)), so a `404`
 /// that fails their delete is the route's (Graylog's read, Sysdig's policy
-/// listing): the retirement fails and the binding is kept (#3910).
+/// listing, a SentinelOne or CrowdStrike read that did not confirm the rule
+/// gone): the retirement fails and the binding is kept (#3910, #3849).
 fn a_404_is_gone(platform: &str) -> bool {
     match PlatformId::parse(platform) {
-        None | Some(PlatformId::MicrosoftDefender | PlatformId::SentinelOne) => true,
+        None | Some(PlatformId::MicrosoftDefender) => true,
         Some(
-            PlatformId::Sentinel
+            PlatformId::SentinelOne
+            | PlatformId::Sentinel
             | PlatformId::Splunk
             | PlatformId::Crowdstrike
             | PlatformId::Harfanglab

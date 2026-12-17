@@ -47,7 +47,8 @@ fn misplaced_option(parent: &DriftArgs) -> Option<&'static str> {
 }
 
 impl Run<'_> {
-    /// Runs `setup`, `doctor`, `migrate vocab-scope` or `tui`; the exit code,
+    /// Runs `setup`, `doctor`, `migrate vocab-scope`, `migrate
+    /// carbon-black-report` or `tui`; the exit code,
     /// `None` where `command` is none of them.
     pub(super) fn workspace_command(
         &self,
@@ -65,6 +66,14 @@ impl Run<'_> {
                 command: Some(MigrateCommand::VocabScope(args)),
             }) => crate::commands::migrate::run(
                 &crate::commands::migrate::Args::from(args),
+                self.globals.repo.as_deref(),
+                self.env,
+                &self.cwd,
+            ),
+            RootCommand::Migrate(MigrateArgs {
+                command: Some(MigrateCommand::CarbonBlackReport(args)),
+            }) => crate::commands::migrate_carbon_black::run(
+                args.into(),
                 self.globals.repo.as_deref(),
                 self.env,
                 &self.cwd,

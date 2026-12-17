@@ -426,14 +426,6 @@
           "description": "Lucene query. Multiline in YAML. Deploy joins lines with spaces.",
           "type": "string"
         },
-        "report": {
-          "description": "Report title. Deploy uses the Tide rule name when omitted.",
-          "markdownDescription": "Report title. Deploy uses the Tide rule `name` when omitted.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "schema": {
           "description": "Platform schema identifier, for example platform::sentinel::1.0.",
           "markdownDescription": "Platform schema identifier, for example `platform::sentinel::1.0`.",
