@@ -568,7 +568,7 @@ mod tests {
             ("take.expected.json", &written(SEED, &[], &[])),
         ]);
         std::fs::create_dir(dir.path().join("sub")).expect("a folder");
-        std::fs::write(dir.path().join("sub/x"), SEED).expect("a seed");
+        std::fs::write(dir.path().join("sub").join("x"), SEED).expect("a seed");
         std::fs::create_dir(dir.path().join(".hidden")).expect("a hidden folder");
         for mode in [Mode::Check, Mode::Update] {
             let failures = check("kql", dir.path(), mode);
@@ -579,25 +579,24 @@ mod tests {
                 "{failures:?}"
             );
         }
-        assert!(!dir.path().join("sub/x.expected.json").exists());
+        assert!(!dir.path().join("sub").join("x.expected.json").exists());
 
         // `seeds/<target>/` with `known/` in it, and `regressions/<target>/`.
         let root = tempfile::tempdir().expect("a scratch folder");
         let (seeds, regressions) = (root.path().join("seeds"), root.path().join("regressions"));
         let known = seeds.join("known");
-        for folder in [
-            known.join("sub"),
-            seeds.join("deep/er"),
-            regressions.clone(),
-        ] {
+        // Joined a component at a time: the answers are listed with the platform's separator,
+        // and a `deep/er` string would carry a `/` that Windows does not print.
+        let deep = seeds.join("deep").join("er");
+        for folder in [known.join("sub"), deep.clone(), regressions.clone()] {
             std::fs::create_dir_all(folder).expect("folders");
         }
         for file in [
             known.join("k.expected.json"),
-            known.join("sub/s.expected.json"),
+            known.join("sub").join("s.expected.json"),
             seeds.join("plain"),
             seeds.join("plain.expected.json"),
-            seeds.join("deep/er/d.expected.json"),
+            deep.join("d.expected.json"),
             regressions.join("r.expected.json"),
             regressions.join("r"),
         ] {
@@ -606,7 +605,7 @@ mod tests {
         let found = strays_in(&[seeds.clone(), regressions.clone()], &known);
         let named: Vec<bool> = [
             regressions.join("r.expected.json"),
-            seeds.join("deep/er/d.expected.json"),
+            deep.join("d.expected.json"),
             seeds.join("plain.expected.json"),
         ]
         .iter()

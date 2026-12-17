@@ -151,9 +151,11 @@ UNREACHED: tuple[Unreached, ...] = (
     ),
     Unreached(
         "crates/opentide-kql/src/inspect.rs",
-        ("debug_parse", "conformance", "accessor_visits"),
+        ("debug_parse", "accessor_visits"),
         "the tree snapshots (`tests/trees.rs`) and the conformance tests; the targets read "
-        "KQL's tree through `inspect::tree` and `lex_spans`",
+        "KQL's tree through `inspect::tree` and `lex_spans`, and its conformance through "
+        "`inspect::conformance` (the `conformance` check, `findings/kql.rs`, so the replay "
+        "kills its mutants and the sample keeps it)",
     ),
     Unreached(
         "crates/opentide-eql/src/parser.rs",
