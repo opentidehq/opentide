@@ -598,7 +598,14 @@ async fn another_404_is_a_refusal_not_no_alerts() {
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Elastic refused the preview alerts on elastic-soc (HTTP 404)"
+        "Elastic refused the preview alerts on elastic-soc: \
+         POST /.preview.alerts-security.alerts-default/_search answered HTTP 404"
+    );
+    assert_eq!(
+        error.text(),
+        "Elastic refused the preview alerts on elastic-soc: \
+         POST /.preview.alerts-security.alerts-default/_search answered HTTP 404: \
+         {\"error\":{\"reason\":\"vendor-words\",\"type\":\"resource_not_found_exception\"},\"status\":404}"
     );
 }
 
@@ -609,7 +616,8 @@ async fn a_day_with_no_readable_key_is_an_error_not_a_dropped_day() {
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Elastic answered the preview alerts on elastic-soc with a body that cannot be read"
+        "Elastic answered the preview alerts on elastic-soc with a body that cannot be read: \
+         POST /.preview.alerts-security.alerts-default/_search answered HTTP 200"
     );
 }
 
@@ -620,7 +628,8 @@ async fn a_preview_with_no_id_is_an_error() {
     let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Elastic answered the rule preview on elastic-soc with a body that cannot be read"
+        "Elastic answered the rule preview on elastic-soc with a body that cannot be read: \
+         POST /api/detection_engine/rules/preview answered HTTP 200"
     );
 }
 
@@ -883,9 +892,19 @@ async fn a_rule_the_preview_refuses_is_a_refusal_in_fixed_words() {
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "Elastic refused the rule preview on elastic-soc (HTTP 400)"
+        "Elastic refused the rule preview on elastic-soc: \
+         POST /api/detection_engine/rules/preview answered HTTP 400"
     );
-    assert_no_vendor_words(&error);
+    // Kibana's own reason, which names what it refused, is the detail.
+    let ConnectorError::Refused { detail, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        detail.as_deref(),
+        Some(
+            "{\"message\":\"vendor-words-must-not-reach-a-result: invalid rule\",\"status_code\":400}"
+        )
+    );
 }
 
 #[tokio::test]
@@ -918,9 +937,124 @@ async fn an_error_in_the_previews_log_is_a_refusal_not_a_count() {
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "Elastic reported an error running the rule preview on elastic-soc"
+        "Elastic reported an error running the rule preview on elastic-soc: \
+         POST /api/detection_engine/rules/preview answered HTTP 200"
     );
-    assert!(!error.to_string().contains("shadow-1"));
+    let ConnectorError::Refused { detail, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(detail.as_deref(), Some("Error: ml job shadow-1 not found"));
+}
+
+/// The refused call is named for a space too (#3877): the preview's path has
+/// the space's prefix, and the quote is Kibana's own reason.
+#[tokio::test]
+async fn a_400_on_the_preview_in_a_space_names_the_spaces_path_and_kibanas_reason() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    Mock::given(method("POST"))
+        .and(path("/s/soc/api/detection_engine/rules/preview"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "statusCode": 400,
+            "error": "Bad Request",
+            "message": "[request body]: invalid value for \"from\"",
+        })))
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    let ConnectorError::Refused { detail, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        detail.as_deref(),
+        Some(
+            "{\"error\":\"Bad Request\",\"message\":\"[request body]: invalid value for \\\"from\\\"\",\"statusCode\":400}"
+        )
+    );
+    assert_eq!(
+        error.text(),
+        "Elastic refused the rule preview on elastic-soc: \
+         POST /s/soc/api/detection_engine/rules/preview answered HTTP 400: \
+         {\"error\":\"Bad Request\",\"message\":\"[request body]: invalid value for \\\"from\\\"\",\"statusCode\":400}"
+    );
+    // The host, the scheme and the key are in no word of it.
+    for text in [error.text(), format!("{error:?}")] {
+        assert!(!text.contains("127.0.0.1"), "{text}");
+        assert!(!text.contains("http://"), "{text}");
+        assert!(!text.contains("elastic-key"), "{text}");
+    }
+}
+
+/// A 400 on the alerts' `_search` names that search, in the space's preview
+/// index, and masks the key an answer echoes.
+#[tokio::test]
+async fn a_400_on_the_alert_search_in_a_space_names_the_search_and_masks_the_key() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post("/s/soc/api/detection_engine/rules/preview", "preview_ok")
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/.preview.alerts-security.alerts-soc/_search"))
+        .respond_with(ResponseTemplate::new(400).set_body_string(
+            "{\"error\": {\"type\": \"parsing_exception\",\n   \"reason\": \"bad header ApiKey elastic-key\"}}",
+        ))
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_eq!(
+        error.text(),
+        "Elastic refused the preview alerts on elastic-soc: \
+         POST /.preview.alerts-security.alerts-soc/_search answered HTTP 400: \
+         {\"error\": {\"type\": \"parsing_exception\", \"reason\": \"bad header ApiKey ***\"}}"
+    );
+    assert!(!format!("{error:?}").contains("elastic-key"));
+}
+
+/// A body that is not JSON is named by its request, its status and what it
+/// says, on one line.
+#[tokio::test]
+async fn an_unreadable_body_on_the_preview_names_the_request_and_quotes_the_page() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    Mock::given(method("POST"))
+        .and(path("/s/soc/api/detection_engine/rules/preview"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("<html>\n  <title>Sign in</title>\n</html>\n"),
+        )
+        .mount(&stand.server)
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert_eq!(
+        error.text(),
+        "Elastic answered the rule preview on elastic-soc with a body that cannot be read: \
+         POST /s/soc/api/detection_engine/rules/preview answered HTTP 200: \
+         <html> <title>Sign in</title> </html>"
+    );
+}
+
+/// An excerpt is bounded: 300 characters (never a cut character) and a mark
+/// of the cut; a body of exactly 300 is whole, and an empty one has no detail.
+#[tokio::test]
+async fn the_quote_of_a_refusal_is_bounded_and_an_empty_answer_has_none() {
+    let long = "é".repeat(301);
+    let exact = "é".repeat(300);
+    for (body, quoted) in [
+        (long, Some(format!("{}…", "é".repeat(300)))),
+        (exact.clone(), Some(exact)),
+        (String::new(), None),
+    ] {
+        let stand = Stand::new().await;
+        Mock::given(method("POST"))
+            .and(path(PREVIEW))
+            .respond_with(ResponseTemplate::new(400).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+        let ConnectorError::Refused { detail, .. } = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(detail, &quoted);
+    }
 }
 
 #[tokio::test]

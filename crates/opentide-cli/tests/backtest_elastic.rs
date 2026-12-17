@@ -154,6 +154,28 @@ fn a_forbidden_preview_of_a_kql_rule_is_unsupported_with_the_reason() {
     assert_ne!(reason, "query_rejected", "{result:?}");
 }
 
+/// A preview the tenant refuses with a `400` is `unreachable` with the cause
+/// `query_rejected`, which names the refused request, its status and Kibana's
+/// reason, and no key (#3877).
+#[test]
+fn a_preview_refused_with_a_400_names_the_refused_call_in_its_cause() {
+    let (result, asked) = measure(KQL, 400);
+    assert!(
+        asked.iter().any(|path| path.ends_with("rules/preview")),
+        "{asked:?}"
+    );
+    assert_eq!(text(&result, "status"), Some("unreachable"), "{result:?}");
+    assert_eq!(
+        text(&result, "cause"),
+        Some(
+            "query_rejected: Elastic refused the rule preview on siem: \
+             POST /api/detection_engine/rules/preview answered HTTP 400: \
+             {\"message\":\"vendor words\",\"statusCode\":400}"
+        ),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn an_unaccepted_credential_is_unreachable_whatever_the_rule() {
     for block in [LUCENE, KQL] {

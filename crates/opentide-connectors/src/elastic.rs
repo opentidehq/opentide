@@ -719,6 +719,21 @@ impl Client {
         .await
     }
 
+    /// Where `preview_rule` posts: the space's prefix included.
+    pub(crate) fn preview_url(&self) -> String {
+        format!("{}/api/detection_engine/rules/preview", self.kibana_base)
+    }
+
+    /// *text*, said by *answer*, as a refusal may quote it: the request's
+    /// credentials and this tenant's API key masked by `***`.
+    pub(crate) fn quotable(&self, answer: &Answer, text: &str) -> String {
+        let keyed = match &self.api_key {
+            Some(key) => opentide_core::mask::mask_secrets(text, &[key.as_str()], "***"),
+            None => text.to_owned(),
+        };
+        answer.credentials.mask_text(&keyed)
+    }
+
     /// `preview_rule`: the payload with `invocationCount` and `timeframeEnd`.
     pub(crate) async fn preview_rule(
         &self,
@@ -731,7 +746,7 @@ impl Client {
         let mut body = payload.as_object().cloned().unwrap_or_default();
         body.insert("invocationCount".into(), Json::Int(invocation_count));
         body.insert("timeframeEnd".into(), Json::Str(timeframe_end.to_owned()));
-        let url = format!("{}/api/detection_engine/rules/preview", self.kibana_base);
+        let url = self.preview_url();
         self.call_for(
             cx,
             crate::transport::Method::POST,
