@@ -1,0 +1,184 @@
+# Job snippets for the nightly platform end-to-end tier: Elastic Security and
+# Splunk Enterprise in real containers. NOT a live workflow (the .txt keeps
+# actionlint and the workflow tests away): the orchestrator pastes the jobs
+# under `jobs:` of the workflow that runs the tier (a `workflow_call` of
+# nightly.yml, like oracle.yml), with the harness's own step in place of the
+# `Smoke` step (it runs scripts/platform_e2e/containers/<p>/smoke.sh today).
+#
+# What each job does: build the real `opentide` binary once (`e2e-binary`),
+# start the platform's containers from the digest-pinned images, wait for them,
+# create the tenant's credentials and seed events (start.sh prints the `export`
+# lines, which go to the job's environment, secrets masked), run the smoke or
+# the harness against them, keep the logs, and always remove the containers.
+#
+# Pins, copied from the repository's workflows (oracle.yml, bench.yml):
+#   actions/checkout          3d3c42e5aac5ba805825da76410c181273ba90b1  v7.0.1
+#   actions/setup-python      6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  v7.1.0
+#   actions/upload-artifact   cf430e030ddbb5b0abf93d22962f4752f3646cd9  v7.0.2
+#   actions/download-artifact 9000827ccba6bdab643e8b6fd33ac0654aef8333  v8.0.2
+#   Swatinem/rust-cache       d1527c8f67ef9af357290475d4af4b0fab8f12e0  v2.9.3
+#
+# Image digests (also in containers/*/images.txt, which start.sh reads: bump
+# both together; `docker inspect --format '{{index .RepoDigests 0}}' <ref>`):
+#   docker.elastic.co/elasticsearch/elasticsearch:9.5.6  sha256:79b4f1de4c15e6eca824723086a51e5934406d614d410cc11be77748cafac537
+#   docker.elastic.co/kibana/kibana:9.5.6                sha256:c7ed45da5c3cfea020fc6c99ce027f4d21d19dab330379c5115d5eb95f6ecebc
+#   docker.elastic.co/elasticsearch/elasticsearch:8.19.25 sha256:5bfdf4313b9bc05c0d46fe219d6e67710eb0c7654ed6c275167bdf9beefc56f0
+#   docker.elastic.co/kibana/kibana:8.19.25              sha256:c6750ac07387a705f0bcb5b351ef2192cf8a66c16ad0080f701dc4181a91480c
+#   splunk/splunk:10.6.1                                 sha256:2a7cf9d2e8a2226773a9fac95b5e0e2cc8752496abfb134a21bdf8f67c9ee44d
+#   splunk/splunk:9.4.18                                 sha256:25cff6092e84af487ac123d4b918d7dcea8296aa74209773a76daa284a5f764d
+# Splunk is pulled from Docker Hub, then from mirror.gcr.io (same manifest, so
+# the digest holds) when Docker Hub answers 429. Starting it accepts the Splunk
+# General Terms for the throwaway container, as oracle.yml's Splunk job does.
+#
+# Open product bug: Splunk 9.4's default server certificate is X.509 version 1,
+# which opentide refuses even with `ssl = false` ("invalid peer certificate:
+# UnsupportedCertVersion"). The 9.4.18 job sets E2E_SPLUNK_CERT=v3 (a version 3
+# certificate signed by the container's own CA) to test the rest; remove it
+# when the product accepts the default certificate, and the job then covers it.
+#
+# Resources: Elastic + Kibana about 4 GB and 3-4 minutes to start; Splunk about
+# 2 GB and 2-3 minutes. ubuntu-latest has 16 GB and 4 cores.
+
+  e2e-binary:
+    name: E2E opentide binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: e2e
+          save-if: ${{ github.event_name == 'schedule' }}
+      # The debug profile builds fastest and the tier tests behaviour, not speed.
+      - run: cargo build --locked -p opentide-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-opentide
+          path: target/debug/opentide-cli
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e-elastic:
+    name: E2E Elastic ${{ matrix.version }}
+    needs: e2e-binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # The spec's floor, and the newest 9.x.
+        version: ["8.19.25", "9.5.6"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-opentide
+          path: bin
+      - name: Put opentide on the PATH
+        run: |
+          install -m 0755 bin/opentide-cli "$RUNNER_TEMP/opentide"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Start Elasticsearch and Kibana
+        shell: bash # with pipefail, so a failed start fails the step
+        run: |
+          bash scripts/platform_e2e/containers/elastic/start.sh "$VERSION" > "$RUNNER_TEMP/elastic.env"
+          # The passwords and the API key never reach a log.
+          grep -E '(PASSWORD|API_KEY)=' "$RUNNER_TEMP/elastic.env" | sed 's/^[^=]*=//' |
+            while IFS= read -r secret; do echo "::add-mask::$secret"; done
+          sed 's/^export //' "$RUNNER_TEMP/elastic.env" >> "$GITHUB_ENV"
+        env:
+          VERSION: ${{ matrix.version }}
+      - name: Smoke
+        # Replace with the harness step once it takes the Elastic target.
+        run: bash scripts/platform_e2e/containers/elastic/smoke.sh
+        env:
+          OPENTIDE: ${{ runner.temp }}/opentide
+          SMOKE_DIR: ${{ runner.temp }}/e2e-smoke
+      - name: Container logs
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-smoke"
+          docker logs opentide-e2e-elastic-es > "$RUNNER_TEMP/e2e-smoke/elasticsearch.log" 2>&1 || true
+          docker logs opentide-e2e-elastic-kibana > "$RUNNER_TEMP/e2e-smoke/kibana.log" 2>&1 || true
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-elastic-${{ matrix.version }}
+          path: ${{ runner.temp }}/e2e-smoke
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Stop Elasticsearch and Kibana
+        if: always()
+        run: bash scripts/platform_e2e/containers/elastic/stop.sh
+
+  e2e-splunk:
+    name: E2E Splunk ${{ matrix.version }}
+    needs: e2e-binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What scripts/engine/oracles/splunk pins.
+          - version: "10.6.1"
+            cert: default
+          # The oldest supported line; see the open bug in the header.
+          - version: "9.4.18"
+            cert: v3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-opentide
+          path: bin
+      - name: Put opentide on the PATH
+        run: |
+          install -m 0755 bin/opentide-cli "$RUNNER_TEMP/opentide"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Start Splunk
+        shell: bash
+        run: |
+          bash scripts/platform_e2e/containers/splunk/start.sh "$VERSION" > "$RUNNER_TEMP/splunk.env"
+          grep -E '(PASSWORD|TOKEN)=' "$RUNNER_TEMP/splunk.env" | sed 's/^[^=]*=//' |
+            while IFS= read -r secret; do echo "::add-mask::$secret"; done
+          sed 's/^export //' "$RUNNER_TEMP/splunk.env" >> "$GITHUB_ENV"
+        env:
+          VERSION: ${{ matrix.version }}
+          E2E_SPLUNK_CERT: ${{ matrix.cert }}
+      - name: Smoke
+        # Replace with the harness step once it takes the Splunk target.
+        run: bash scripts/platform_e2e/containers/splunk/smoke.sh
+        env:
+          OPENTIDE: ${{ runner.temp }}/opentide
+          SMOKE_DIR: ${{ runner.temp }}/e2e-smoke
+      - name: Container logs
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-smoke"
+          docker logs opentide-e2e-splunk > "$RUNNER_TEMP/e2e-smoke/splunk.log" 2>&1 || true
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-splunk-${{ matrix.version }}
+          path: ${{ runner.temp }}/e2e-smoke
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Stop Splunk
+        if: always()
+        run: bash scripts/platform_e2e/containers/splunk/stop.sh
