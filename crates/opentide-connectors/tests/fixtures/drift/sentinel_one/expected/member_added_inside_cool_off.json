@@ -5,7 +5,7 @@
       "expected": null,
       "kind": "added",
       "observed": true,
-      "path": "coolOffSetting.suppress"
+      "path": "coolOffSettings.suppress"
     }
   ]
 }

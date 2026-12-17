@@ -7,7 +7,7 @@
       },
       "kind": "missing",
       "observed": null,
-      "path": "coolOffSetting"
+      "path": "coolOffSettings"
     },
     {
       "expected": null,
@@ -15,7 +15,7 @@
       "observed": {
         "renotifyMinutes": 30
       },
-      "path": "coolOffSettings"
+      "path": "coolOffSetting"
     }
   ]
 }
