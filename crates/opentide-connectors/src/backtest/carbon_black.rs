@@ -316,6 +316,7 @@ impl CarbonBlackBacktest {
             401 | 403 => Err(ConnectorError::authentication(
                 PLATFORM,
                 &tenant,
+                Some(status),
                 format!(
                     "Carbon Black Cloud refused the backtest's API key for {tenant} with HTTP {status}"
                 ),
@@ -440,6 +441,7 @@ impl CarbonBlackBacktest {
                 ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    Some(started.status),
                     format!(
                         "Carbon Black Cloud answered the backtest's search on {tenant} with no job"
                     ),
@@ -492,7 +494,7 @@ impl CarbonBlackBacktest {
                 return Ok(Polled::Cut);
             };
             let Some(page) = answer.read::<Page>() else {
-                return Err(not_a_result(tenant));
+                return Err(not_a_result(tenant, Some(answer.status)));
             };
             found.matched = count(page.num_found.as_ref());
             found.available = count(page.num_available.as_ref());
@@ -571,7 +573,7 @@ impl CarbonBlackBacktest {
                 return Ok(());
             };
             let Some(page) = answer.read::<Page>() else {
-                return Err(not_a_result(tenant));
+                return Err(not_a_result(tenant, Some(answer.status)));
             };
             found.matched = count(page.num_found.as_ref()).or(found.matched);
             let total = count(page.num_available.as_ref()).or(found.available);
@@ -635,6 +637,7 @@ impl CarbonBlackBacktest {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("the backtest of {tenant} reads the event clock only"),
                 None,
             ));
@@ -792,6 +795,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!(
                 "Carbon Black Cloud refused the backtest's API key for {tenant} with HTTP {status}"
             ),
@@ -810,6 +814,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!(
                 "Carbon Black Cloud refused the backtest's search with HTTP {status} on {tenant}"
             ),
@@ -818,10 +823,11 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
     }
 }
 
-fn not_a_result(tenant: &str) -> ConnectorError {
+fn not_a_result(tenant: &str, status: Option<u16>) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        status,
         format!("Carbon Black Cloud answered the backtest's search on {tenant} with no result"),
         None,
     )
@@ -832,6 +838,7 @@ fn unreadable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "Carbon Black Cloud answered the backtest's search on {tenant} with a row that has no readable time"
         ),
@@ -861,6 +868,7 @@ fn search_text(text: &str, language: LanguageId, tenant: &str) -> Result<(), Con
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             format!("the backtest of {tenant} reads Lucene only"),
             None,
         ));
@@ -873,6 +881,7 @@ fn search_text(text: &str, language: LanguageId, tenant: &str) -> Result<(), Con
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             format!(
                 "the backtest cannot read the rule's query on {tenant}: it does not parse or holds no query"
             ),
@@ -922,6 +931,7 @@ impl Backtester for CarbonBlackBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!(
                     "Carbon Black Cloud has no count per bin to read on {tenant}: the backtest reads rows"
                 ),
@@ -941,6 +951,7 @@ impl Backtester for CarbonBlackBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    None,
                     format!("the backtest has no count query for the sources on {tenant}"),
                     None,
                 ));
@@ -961,7 +972,7 @@ impl Backtester for CarbonBlackBacktest {
                 if found.truncated && found.matched.is_none() {
                     continue;
                 }
-                let matched = found.matched.ok_or_else(|| not_a_result(&tenant))?;
+                let matched = found.matched.ok_or_else(|| not_a_result(&tenant, None))?;
                 events = events.saturating_add(matched);
             }
             Ok(SourceEvents { events, partial })
@@ -978,6 +989,7 @@ impl Backtester for CarbonBlackBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("Carbon Black Cloud has no native backtest to run on {tenant}"),
                 None,
             ))

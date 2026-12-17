@@ -91,6 +91,8 @@ pub enum DefenderError {
     Authentication {
         /// What Entra ID answered.
         detail: String,
+        /// The HTTP status Entra ID answered, `None` where it answered none.
+        status: Option<u16>,
     },
     /// Graph refused a rule call (create, update or delete).
     #[error("{message}")]
@@ -99,6 +101,8 @@ pub enum DefenderError {
         message: String,
         /// Graph's answer, as text.
         context: Option<String>,
+        /// The HTTP status Graph answered, `None` where it answered none.
+        status: Option<u16>,
     },
     /// The tenant could not be reached, or the run was cancelled.
     #[error(transparent)]
@@ -112,15 +116,18 @@ impl DefenderError {
     pub fn into_connector(self, tenant: &str) -> ConnectorError {
         match self {
             Self::Connector(error) => error,
-            Self::Authentication { detail } => ConnectorError::Authentication {
+            Self::Authentication { detail, status } => ConnectorError::Authentication {
                 platform: PLATFORM.into(),
                 tenant: tenant.to_owned(),
                 message: "Cannot authenticate with the tenant configuration".into(),
                 detail: Some(detail),
+                status,
             },
-            Self::Refused { message, context } => {
-                ConnectorError::refused(PLATFORM, tenant, message, context)
-            }
+            Self::Refused {
+                message,
+                context,
+                status,
+            } => ConnectorError::refused(PLATFORM, tenant, status, message, context),
         }
     }
 }
@@ -145,12 +152,16 @@ impl Default for MicrosoftDefender {
 fn authentication(error: ConnectorError) -> DefenderError {
     match error {
         ConnectorError::Authentication {
-            message, detail, ..
+            message,
+            detail,
+            status,
+            ..
         } => DefenderError::Authentication {
             detail: match detail {
                 Some(said) => format!("{message}: {said}"),
                 None => message,
             },
+            status,
         },
         other => DefenderError::Connector(other),
     }
@@ -232,6 +243,7 @@ impl MicrosoftDefender {
                 tenant: cx.tenant.label.tenant.clone(),
                 address: GRAPH_HOST.into(),
                 reason: format!("listing the detection rules: {error}"),
+                status: None,
             })
         };
         let mut links = crate::paging::NextLinks::new(DETECTION_RULES_ENDPOINT).map_err(refused)?;
@@ -253,6 +265,7 @@ impl MicrosoftDefender {
                         cx.tenant.label.tenant, answer.status
                     ),
                     context: None,
+                    status: Some(answer.status),
                 });
             }
             let Some((items, link)) = page_of(&answer) else {
@@ -264,6 +277,7 @@ impl MicrosoftDefender {
                         "listing the detection rules: {}",
                         answer.not_json_page().unwrap_or_default()
                     ),
+                    status: Some(answer.status),
                 }));
             };
             rules.extend(items);
@@ -291,6 +305,7 @@ impl MicrosoftDefender {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                None,
                 format!(
                     "advanced hunting keeps {MAX_LOOKBACK_DAYS} days of data: start the window after {}",
                     utc_z(oldest)
@@ -329,6 +344,7 @@ impl MicrosoftDefender {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("Graph did not answer the hunting query on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
@@ -389,6 +405,7 @@ fn hunting_failure(answer: &Answer, tenant: &str) -> ConnectorError {
         return ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!(
                 "Graph refused the hunting query with HTTP 403{code} on {tenant}: the app \
                  registration needs ThreatHunting.Read.All: {detail}"
@@ -407,6 +424,7 @@ fn hunting_failure(answer: &Answer, tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        Some(status),
         format!("Graph refused the hunting query with HTTP {status}{code} on {tenant}"),
         Some(detail),
     )

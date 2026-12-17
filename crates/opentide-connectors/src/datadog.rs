@@ -1444,6 +1444,9 @@ pub struct TenantFailure {
     pub message: String,
     /// The connector's error, when the tenant did not answer.
     pub error: Option<Box<ConnectorError>>,
+    /// The HTTP status of the answer that failed the tenant, `None` where
+    /// none came.
+    pub status: Option<u16>,
 }
 
 impl TenantFailure {
@@ -1453,21 +1456,25 @@ impl TenantFailure {
                 code: error.code,
                 message: error.to_string(),
                 error: None,
+                status: error.http_status(),
             },
             Failure::Api(error) => Self {
                 code: UNREACHABLE,
                 message: error.to_string(),
                 error: None,
+                status: Some(error.status),
             },
             Failure::RateLimited(message) => Self {
                 code: RATE_LIMITED,
                 message,
                 error: None,
+                status: Some(429),
             },
             Failure::NoAnswer(error) => Self {
                 code: UNREACHABLE,
                 message: error.text(),
                 error: Some(Box::new(error)),
+                status: None,
             },
         }
     }
@@ -1476,7 +1483,7 @@ impl TenantFailure {
     pub fn into_error(self, tenant: &str) -> ConnectorError {
         match self.error {
             Some(error) => *error,
-            None => ConnectorError::refused(PLATFORM, tenant, self.message, None),
+            None => ConnectorError::refused(PLATFORM, tenant, self.status, self.message, None),
         }
     }
 }
@@ -2005,23 +2012,32 @@ pub async fn check_rule(session: &Session<'_>, body: &Json) -> Result<LiveCheck,
 fn connector_error(failure: Failure, tenant: &str, what: &str) -> ConnectorError {
     match failure {
         Failure::Tenant(error) if error.code == UNAUTHORIZED => {
-            ConnectorError::authentication(PLATFORM, tenant, error.to_string())
+            ConnectorError::authentication(PLATFORM, tenant, error.http_status(), error.to_string())
         }
-        Failure::Tenant(error) => {
-            ConnectorError::refused(PLATFORM, tenant, error.to_string(), None)
-        }
+        Failure::Tenant(error) => ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            error.http_status(),
+            error.to_string(),
+            None,
+        ),
         Failure::Api(error) => ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(error.status),
             format!(
                 "Datadog could not {what} on {tenant} (HTTP {})",
                 error.status
             ),
             Some(error.detail),
         ),
-        Failure::RateLimited(message) => {
-            ConnectorError::refused(PLATFORM, tenant, format!("{RATE_LIMITED}: {message}"), None)
-        }
+        Failure::RateLimited(message) => ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            Some(429),
+            format!("{RATE_LIMITED}: {message}"),
+            None,
+        ),
         Failure::NoAnswer(error) => error,
     }
 }
@@ -2109,8 +2125,8 @@ async fn search(
     timeout: Duration,
 ) -> Result<Page, ConnectorError> {
     let tenant = session.tenant().to_owned();
-    let refused = |message: String, detail: Option<String>| {
-        ConnectorError::refused(PLATFORM, &tenant, message, detail)
+    let refused = |status: u16, message: String, detail: Option<String>| {
+        ConnectorError::refused(PLATFORM, &tenant, Some(status), message, detail)
     };
     let reply = match session.search(body, Some(timeout)).await {
         Ok(reply) => reply,
@@ -2120,15 +2136,18 @@ async fn search(
     match reply.answer.status {
         200 => reply.answer.read::<Page>().ok_or_else(|| {
             refused(
+                200,
                 format!("Datadog did not answer the search with JSON on {tenant}"),
                 None,
             )
         }),
         400 => Err(refused(
+            400,
             format!("Datadog refused the query on {tenant}"),
             Some(api_error(&action, &reply.answer).detail),
         )),
         status => Err(refused(
+            status,
             format!("Datadog answered HTTP {status} to the search on {tenant}"),
             Some(api_error(&action, &reply.answer).detail),
         )),
@@ -2374,6 +2393,8 @@ impl Deployer for Datadog {
                     DeployError::from(ConnectorError::refused(
                         PLATFORM,
                         tenant,
+                        // Found before any request: no answer.
+                        None,
                         format!("the compiled body is not JSON: {error}"),
                         None,
                     ))

@@ -239,6 +239,7 @@ impl Scripted {
             .push((tenant.clone(), kind, text.to_owned()));
         if self.refusing.lock().unwrap().contains(&tenant) {
             return Err(ConnectorError::Refused {
+                status: None,
                 platform: "sentinel".into(),
                 tenant,
                 message: "the tenant will not run this query".into(),

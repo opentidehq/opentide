@@ -230,11 +230,13 @@ fn coded(code: &str, error: ConnectorError) -> ConnectorError {
             tenant,
             detail,
             message,
+            status,
         } => ConnectorError::Refused {
             platform,
             tenant,
             detail,
             message: format!("{code}: {message}"),
+            status,
         },
         other => other,
     }

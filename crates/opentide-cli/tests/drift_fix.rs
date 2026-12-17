@@ -157,6 +157,7 @@ impl Deployer for Scripted {
                 Err(ConnectorError::refused(
                     "datadog",
                     &tenant,
+                    None,
                     "PUT https://x failed with HTTP 400 BadRequest: no",
                     None,
                 ))

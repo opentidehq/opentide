@@ -203,7 +203,9 @@ impl ExabeamBacktest {
     ) -> Result<Sent, ConnectorError> {
         let reply = match session.search(body, None).await {
             Ok(reply) => reply,
-            Err(Failure::Tenant(error)) => return Err(tenant_failure(error.code, tenant, session)),
+            Err(Failure::Tenant(error)) => {
+                return Err(tenant_failure(error.code, error.status, tenant, session));
+            }
             Err(Failure::Api(error)) => return Err(status_failure(error.status, tenant)),
             Err(Failure::NoAnswer(
                 ConnectorError::Timeout { .. } | ConnectorError::QueryTimedOut { .. },
@@ -215,6 +217,7 @@ impl ExabeamBacktest {
                 ConnectorError::refused(
                     PLATFORM,
                     tenant,
+                    Some(200),
                     format!("Exabeam answered the backtest's search on {tenant} with no JSON"),
                     None,
                 )
@@ -243,7 +246,7 @@ impl ExabeamBacktest {
         match session.token(false).await {
             Ok(_) => {}
             Err(Failure::Tenant(error)) => {
-                return Err(tenant_failure(error.code, &tenant, &session));
+                return Err(tenant_failure(error.code, error.status, &tenant, &session));
             }
             Err(Failure::Api(error)) => return Err(status_failure(error.status, &tenant)),
             Err(Failure::NoAnswer(
@@ -356,6 +359,7 @@ impl ExabeamBacktest {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("the backtest's bin on {tenant} is shorter than a second"),
                 None,
             ));
@@ -426,6 +430,7 @@ impl ExabeamBacktest {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("the backtest has no Exabeam count query for the sources on {tenant}"),
                 None,
             ));
@@ -518,6 +523,7 @@ impl Backtester for ExabeamBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("Exabeam has no native backtest to run on {tenant}"),
                 None,
             ))
@@ -538,6 +544,7 @@ fn filter_of<'a>(
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             format!("the backtest's Exabeam query on {tenant} {why}"),
             None,
         )
@@ -737,20 +744,28 @@ fn unreadable(tenant: &str) -> ConnectorError {
         tenant: tenant.to_owned(),
         address: format!("POST {}", opentide_compile::exabeam::SEARCH_PATH),
         reason: "the answer to the backtest's search has no rows it can read".to_owned(),
+        status: None,
     }
 }
 
 /// A tenant refusal, by the connector's code.
-fn tenant_failure(code: &str, tenant: &str, session: &Session<'_>) -> ConnectorError {
+fn tenant_failure(
+    code: &str,
+    status: Option<u16>,
+    tenant: &str,
+    session: &Session<'_>,
+) -> ConnectorError {
     match code {
         UNAUTHORIZED => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            status,
             format!("Exabeam refused the credentials of {tenant}"),
         ),
         FEATURE_UNAVAILABLE => ConnectorError::refused(
             PLATFORM,
             tenant,
+            status,
             format!("the subscription of {tenant} does not include the search API"),
             None,
         ),
@@ -763,6 +778,7 @@ fn tenant_failure(code: &str, tenant: &str, session: &Session<'_>) -> ConnectorE
         _ => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            status,
             format!("Exabeam refused the backtest on {tenant}"),
         ),
     }
@@ -782,6 +798,7 @@ fn status_failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Exabeam refused the backtest's search with HTTP {status} on {tenant}"),
             None,
         )

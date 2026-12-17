@@ -15,7 +15,7 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use opentide_compile::Json;
-use opentide_connectors::connector::{AuditRequest, Expect, TenantContext, audit_with_status};
+use opentide_connectors::connector::{AuditRequest, Expect, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::transport::{
@@ -253,7 +253,7 @@ fn reason(row: &Row, endpoint: &str, status: u16) -> String {
         compiled: Some(body.clone()),
         body,
     };
-    match block_on(audit_with_status(auditor, cx, &request)).unwrap() {
+    match block_on(auditor.audit(cx, &request)).unwrap() {
         Err(error) => error.reason(),
         Ok(audit) => format!("read: {:?}", audit.state),
     }

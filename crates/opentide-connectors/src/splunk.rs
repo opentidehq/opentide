@@ -182,6 +182,7 @@ impl Reply {
             return Err(ConnectorError::authentication(
                 PLATFORM,
                 tenant,
+                Some(status),
                 format!("Splunk refused the credential (HTTP 401){reason}"),
             ));
         }
@@ -200,6 +201,7 @@ impl Reply {
         Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Splunk refused the query on {tenant}"),
             detail,
         ))
@@ -990,6 +992,7 @@ impl Splunk {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &cx.tenant.label.tenant,
+                    Some(reply.answer.status),
                     format!(
                         "Splunk did not answer server/info on {} (HTTP {})",
                         cx.tenant.label.tenant, reply.answer.status
@@ -1023,6 +1026,7 @@ impl Splunk {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &cx.tenant.label.tenant,
+                Some(second.answer.status),
                 format!(
                     "Splunk on {} answered server/info with the version {version:?}",
                     cx.tenant.label.tenant
@@ -1072,6 +1076,7 @@ impl Splunk {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &cx.tenant.label.tenant,
+                Some(reply.answer.status),
                 format!("Found multiple entities named {name:?}; please specify a namespace."),
                 None,
             ));
@@ -1105,6 +1110,7 @@ impl Splunk {
                 ConnectorError::refused(
                     PLATFORM,
                     &cx.tenant.label.tenant,
+                    Some(reply.answer.status),
                     format!("Splunk created no saved search named {name:?}"),
                     None,
                 )
@@ -1566,6 +1572,7 @@ impl Splunk {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                Some(reply.answer.status),
                 format!(
                     "Splunk refused the search on {tenant} (HTTP {})",
                     reply.answer.status
@@ -1579,6 +1586,7 @@ impl Splunk {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                Some(reply.answer.status),
                 format!("Splunk refused the search on {tenant}"),
                 Some(errors),
             ));
@@ -1696,9 +1704,20 @@ fn refused_call(cx: TenantContext<'_>, reply: &Reply) -> ConnectorError {
 /// [`refused_call`] on *tenant*.
 fn call_refusal(tenant: &str, reply: &Reply) -> ConnectorError {
     if reply.answer.status == 401 {
-        return ConnectorError::authentication(PLATFORM, tenant, reply.http_error());
+        return ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            Some(reply.answer.status),
+            reply.http_error(),
+        );
     }
-    ConnectorError::refused(PLATFORM, tenant, reply.http_error(), None)
+    ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        Some(reply.answer.status),
+        reply.http_error(),
+        None,
+    )
 }
 
 /// An HTML page, which the REST API never sends: a

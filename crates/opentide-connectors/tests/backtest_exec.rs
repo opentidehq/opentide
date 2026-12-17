@@ -968,7 +968,7 @@ fn no_request_follows_the_one_that_found_the_tenant_down() {
 fn each_failure_class_has_a_fixed_reason() {
     let cases: [(ConnectorError, &str); 5] = [
         (
-            ConnectorError::authentication("sentinel", "t", "refused"),
+            ConnectorError::authentication("sentinel", "t", None, "refused"),
             "credentials",
         ),
         (
@@ -1013,6 +1013,7 @@ fn a_rejected_query_is_not_an_unreachable_tenant() {
             Err(ConnectorError::refused(
                 "sentinel",
                 "t",
+                None,
                 "Failed to resolve table",
                 Some("Foo".into()),
             ))
@@ -2128,6 +2129,7 @@ fn gateway(status: u16) -> ConnectorError {
 
 fn answer_unreadable() -> ConnectorError {
     ConnectorError::Answer {
+        status: None,
         platform: "sentinel".into(),
         tenant: "t".into(),
         address: "https://x".into(),
@@ -2206,7 +2208,7 @@ fn an_unreadable_answer_is_partial_and_not_an_unreachable_tenant() {
 #[test]
 fn a_refused_credential_is_the_tenants_failure_with_the_credentials_reason() {
     let mut fake = Fake::new(limits(1, None, 500_000));
-    fake.rows = Box::new(|_, _| Err(ConnectorError::authentication("sentinel", "t", "401")));
+    fake.rows = Box::new(|_, _| Err(ConnectorError::authentication("sentinel", "t", None, "401")));
     let rig = Rig::new("refused-credential");
     let error = run_all(&fake, &rig, &two_chunks(), None, &NoCache).unwrap_err();
     assert!(matches!(error, ExecError::Connector(_)));
@@ -2221,6 +2223,7 @@ fn a_refused_source_count_drops_source_events_and_keeps_the_replay() {
         Err(ConnectorError::refused(
             "sentinel",
             "t",
+            None,
             "no such table",
             None,
         ))
@@ -2239,7 +2242,13 @@ fn a_refused_self_check_run_is_skipped_and_the_others_still_check() {
     let mut fake = Fake::new(limits(1, None, 500_000));
     fake.rows = Box::new(|n, request| match n {
         0 => Ok(ok_rows(THREE_DAYS)),
-        1 => Err(ConnectorError::refused("sentinel", "t", "bad query", None)),
+        1 => Err(ConnectorError::refused(
+            "sentinel",
+            "t",
+            None,
+            "bad query",
+            None,
+        )),
         // The other checks read their own days of the folded rows.
         _ => Ok(Rows {
             observations: THREE_DAYS
@@ -2263,7 +2272,13 @@ fn a_refused_self_check_run_does_not_hide_a_mismatch_in_another() {
     let mut fake = Fake::new(limits(1, None, 500_000));
     fake.rows = Box::new(|n, _| match n {
         0 => Ok(ok_rows(THREE_DAYS)),
-        1 => Err(ConnectorError::refused("sentinel", "t", "bad query", None)),
+        1 => Err(ConnectorError::refused(
+            "sentinel",
+            "t",
+            None,
+            "bad query",
+            None,
+        )),
         _ => Ok(Rows::default()),
     });
     let rig = Rig::new("refused-check-mismatch");
@@ -2278,7 +2293,7 @@ fn the_error_class_does_not_depend_on_which_failure_arrives_first() {
         let mut fake = Fake::new(limits(5, None, 500_000));
         fake.rows = Box::new(move |n, _| {
             let down = Err(unreachable());
-            let refused = Err(ConnectorError::refused("sentinel", "t", "bad", None));
+            let refused = Err(ConnectorError::refused("sentinel", "t", None, "bad", None));
             match (n, first_is_down) {
                 (0, true) | (1, false) => down,
                 _ => refused,
@@ -3210,7 +3225,7 @@ fn a_source_query_that_was_dropped_or_lost_leaves_data_presence_unsaid_even_besi
     type Loss = fn() -> ConnectorError;
     let losses: [(&str, Loss); 3] = [
         ("refused", || {
-            ConnectorError::refused("sentinel", "t", "no table", None)
+            ConnectorError::refused("sentinel", "t", None, "no table", None)
         }),
         ("504", || inconclusive(504)),
         ("500", || inconclusive(500)),
@@ -3250,7 +3265,9 @@ fn a_dropped_source_beside_events_still_shows_data_is_present() {
                 partial: false,
             })
         } else {
-            Err(ConnectorError::refused("sentinel", "t", "no table", None))
+            Err(ConnectorError::refused(
+                "sentinel", "t", None, "no table", None,
+            ))
         }
     });
     let measured = run_all(
@@ -3348,7 +3365,7 @@ fn a_refused_or_lost_retention_request_means_no_clip_and_not_a_failed_run() {
     type Failure = fn() -> ConnectorError;
     let cases: [(&str, Failure); 3] = [
         ("refused", || {
-            ConnectorError::refused("sentinel", "t", "no", None)
+            ConnectorError::refused("sentinel", "t", None, "no", None)
         }),
         ("504", || inconclusive(504)),
         ("500", || inconclusive(500)),
@@ -3370,7 +3387,7 @@ fn a_refused_or_lost_retention_request_means_no_clip_and_not_a_failed_run() {
 #[test]
 fn a_refused_credential_on_the_retention_request_still_ends_the_run() {
     let error = run_retention("retention-auth", || {
-        ConnectorError::authentication("sentinel", "t", "401")
+        ConnectorError::authentication("sentinel", "t", None, "401")
     })
     .unwrap_err();
     assert_eq!(error.reason(), "credentials");
@@ -3771,7 +3788,8 @@ fn a_retention_that_fails_is_unknown() {
     for (name, error) in [
         (
             "refused",
-            (|| ConnectorError::refused("sentinel", "t", "no", None)) as fn() -> ConnectorError,
+            (|| ConnectorError::refused("sentinel", "t", None, "no", None))
+                as fn() -> ConnectorError,
         ),
         ("429", || inconclusive(429)),
         ("500", || inconclusive(500)),
@@ -3871,7 +3889,7 @@ fn a_retention_the_block_names_is_known_when_the_tenants_read_fails_and_says_not
     };
     let failing = RetentionFails {
         inner: fake_of(THREE_DAYS),
-        error: || ConnectorError::refused("sentinel", "t", "no", None),
+        error: || ConnectorError::refused("sentinel", "t", None, "no", None),
     };
     let asked = on_paused_clock(execute_with(
         &failing,
@@ -4486,6 +4504,7 @@ fn a_credential_the_tenant_does_not_accept_is_not_replayed() {
         Err(ConnectorError::authentication(
             "elastic",
             "prod",
+            None,
             "Elastic refused the credential for the rule preview on prod (HTTP 401)",
         ))
     });

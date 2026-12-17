@@ -712,6 +712,7 @@ impl SplunkBacktest {
             401 | 403 => Err(ConnectorError::authentication(
                 PLATFORM,
                 &tenant,
+                Some(status),
                 format!("Splunk refused the backtest's token for {tenant} with HTTP {status}"),
             )),
             // The gateway's own limit.
@@ -1006,6 +1007,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Splunk refused the backtest's search with HTTP {status} on {tenant}"),
             None,
         )
@@ -1017,6 +1019,7 @@ fn no_result(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Splunk answered the backtest's search on {tenant} with no result"),
         None,
     )
@@ -1027,6 +1030,7 @@ fn ended(tenant: &str, how: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Splunk's search for the backtest on {tenant} {how}"),
         None,
     )
@@ -1037,6 +1041,7 @@ fn unreadable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Splunk answered the backtest's search on {tenant} with a row that cannot be read"),
         None,
     )
@@ -1047,6 +1052,7 @@ fn unplaceable(tenant: &str, error: &TextError) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("the backtest will not send the rule's search on {tenant}: {error}"),
         None,
     )
@@ -1613,6 +1619,7 @@ impl Backtester for SplunkBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    None,
                     format!("the backtest has no SPL count query for the sources on {tenant}"),
                     None,
                 ));
@@ -1640,6 +1647,7 @@ impl Backtester for SplunkBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("Splunk has no native backtest to run on {tenant}"),
                 None,
             ))

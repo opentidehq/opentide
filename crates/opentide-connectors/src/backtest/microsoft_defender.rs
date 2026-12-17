@@ -585,6 +585,7 @@ impl DefenderBacktest {
                             return Err(ConnectorError::authentication(
                                 PLATFORM,
                                 &tenant,
+                                Some(401),
                                 format!("Graph refused the token for {tenant} with HTTP 401"),
                             ));
                         }
@@ -622,6 +623,7 @@ impl DefenderBacktest {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                Some(answer.status),
                 format!("Graph answered the backtest's query on {tenant} with no result"),
                 None,
             ));
@@ -662,9 +664,10 @@ impl DefenderBacktest {
             // Entra's own words (its error and description) never reach a
             // result: the class, with fixed text.
             .map_err(|error| match error {
-                ConnectorError::Authentication { .. } => ConnectorError::authentication(
+                ConnectorError::Authentication { status, .. } => ConnectorError::authentication(
                     PLATFORM,
                     &tenant,
+                    status,
                     format!("Entra ID refused the backtest's credentials for {tenant}"),
                 ),
                 other => other,
@@ -945,6 +948,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         return ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(403),
             format!(
                 "Graph refused the backtest's query with HTTP 403 on {tenant}: the app \
                  registration needs ThreatHunting.Read.All"
@@ -963,6 +967,7 @@ fn failure(status: u16, tenant: &str) -> ConnectorError {
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Graph refused the backtest's query with HTTP {status} on {tenant}"),
             None,
         )
@@ -990,6 +995,7 @@ fn unplaceable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "the backtest cannot place the ingestion-time filter in the rule's query on {tenant}: it does not parse or holds no query"
         ),
@@ -1002,6 +1008,7 @@ fn unreadable(tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "Graph answered the backtest's query on {tenant} with a row that has no readable time"
         ),
@@ -1058,6 +1065,7 @@ impl Backtester for DefenderBacktest {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    None,
                     format!("the backtest has no KQL count query for the sources on {tenant}"),
                     None,
                 ));
@@ -1097,6 +1105,7 @@ impl Backtester for DefenderBacktest {
             Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
+                None,
                 format!("Microsoft Defender has no native backtest to run on {tenant}"),
                 None,
             ))

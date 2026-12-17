@@ -296,6 +296,7 @@ impl AlertStore for Scripted {
                 Some(Err(())) => Err(ConnectorError::Refused {
                     platform: "sentinel".into(),
                     tenant: "prod".into(),
+                    status: None,
                     message: "vendor words that no report may print".into(),
                     detail: None,
                 }),
@@ -835,7 +836,12 @@ fn a_store_the_credential_may_not_read_is_no_alert_store_and_a_refused_key_is_un
         ConnectorError::unsupported("sentinel", "prod", "vendor words that no report may print")
     });
     scripted.real_fails(3, || {
-        ConnectorError::authentication("sentinel", "prod", "vendor words that no report may print")
+        ConnectorError::authentication(
+            "sentinel",
+            "prod",
+            None,
+            "vendor words that no report may print",
+        )
     });
     scripted.real(4, Ok(28));
     let report = run_in(ws.path(), &scripted, &calibrate());

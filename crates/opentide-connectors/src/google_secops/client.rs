@@ -442,6 +442,8 @@ impl<'a> Client<'a> {
             tenant: self.tenant().to_owned(),
             message: error.to_string(),
             detail: None,
+            // Never sent: the tenant answered nothing.
+            status: None,
         }
         .into()
     }
@@ -512,6 +514,7 @@ impl<'a> Client<'a> {
                         answer.status
                     ),
                     detail: None,
+                    status: Some(answer.status),
                 },
             )));
         }

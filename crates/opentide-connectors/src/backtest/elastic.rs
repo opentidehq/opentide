@@ -490,6 +490,7 @@ async fn resolve_scope(
             return Err(ConnectorError::authentication(
                 PLATFORM,
                 &cx.tenant.label.tenant,
+                Some(401),
                 format!(
                     "Elastic refused the credential for the data view read on {} (HTTP 401)",
                     cx.tenant.label.tenant
@@ -737,6 +738,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         401 => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Elastic refused the credential for the {what} on {tenant} (HTTP {status})"),
         ),
         // A credential it knows but that may not do this: a plan that needs less
@@ -756,6 +758,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         status => ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Elastic refused the {what} on {tenant} (HTTP {status})"),
             None,
         ),
@@ -830,7 +833,13 @@ impl<'a> Refusal<'a> {
     }
 
     fn refused(&self, message: String, said: &str) -> ConnectorError {
-        ConnectorError::refused(PLATFORM, self.tenant, message, self.quote(said))
+        ConnectorError::refused(
+            PLATFORM,
+            self.tenant,
+            Some(self.answer.status),
+            message,
+            self.quote(said),
+        )
     }
 
     /// *said* on one line, masked, cut at [`QUOTE_CHARS`] characters; `None`
@@ -871,6 +880,7 @@ fn unreadable(tenant: &str, what: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Elastic answered the {what} on {tenant} with a body that cannot be read"),
         None,
     )

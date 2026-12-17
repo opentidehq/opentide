@@ -385,6 +385,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         401 | 403 => ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Graylog refused the credential for the {what} on {tenant} (HTTP {status})"),
         ),
         status if is_inconclusive(status) => ConnectorError::inconclusive(
@@ -397,6 +398,7 @@ fn failure(tenant: &str, what: &str, status: u16) -> ConnectorError {
         status => ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(status),
             format!("Graylog refused the {what} on {tenant} (HTTP {status})"),
             None,
         ),
@@ -420,6 +422,7 @@ fn unsupported(tenant: &str, message: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("{message} (graylog '{tenant}')"),
         None,
     )
@@ -430,6 +433,7 @@ fn unreadable(tenant: &str, what: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("Graylog answered the {what} on {tenant} with a body that cannot be read"),
         None,
     )
@@ -484,6 +488,7 @@ fn stream_ids(cx: TenantContext<'_>, aliases: &[String]) -> Result<Vec<String>, 
     Err(ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!(
             "graylog_alias_unknown: stream alias(es) {} are not in tenant {tenant}'s stream_ids \
              table",
@@ -616,6 +621,7 @@ impl GraylogBacktest {
                         ids.join(", ")
                     ),
                     detail: Some(format!("{STREAM_PERMISSION}{}", ids.join(","))),
+                    status: Some(answer.status),
                 });
             }
             return Err(failure(&tenant, what, answer.status));

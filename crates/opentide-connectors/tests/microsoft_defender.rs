@@ -352,6 +352,7 @@ fn defender_a_refused_sign_in_fails_the_tenant() {
     use opentide_connectors::connector::{DeployError, DeployScope};
     let refused = DefenderError::Authentication {
         detail: "AADSTS7000215: Invalid client secret".into(),
+        status: Some(401),
     };
     let failure = DeployError::from(refused.into_connector("soc"));
     assert_eq!(failure.scope, DeployScope::Tenant);
@@ -360,6 +361,13 @@ fn defender_a_refused_sign_in_fails_the_tenant() {
         failure.failure.field("detail"),
         Some("AADSTS7000215: Invalid client secret")
     );
+    assert!(matches!(
+        failure.into_connector(),
+        ConnectorError::Authentication {
+            status: Some(401),
+            ..
+        }
+    ));
 }
 
 /// A sign-in Entra ID answers without a token, and without refusing the

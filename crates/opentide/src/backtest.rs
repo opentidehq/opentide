@@ -932,6 +932,7 @@ mod tests {
         let failure = ExecError::Connector(ConnectorError::authentication(
             "datadog",
             "prod",
+            None,
             "the tenant refused the credential",
         ));
         let plain = exec_error(failure, "datadog");
@@ -940,6 +941,7 @@ mod tests {
             error: Box::new(ExecError::Connector(ConnectorError::authentication(
                 "datadog",
                 "prod",
+                None,
                 "the tenant refused the credential",
             ))),
             jobs: vec!["opentide backtest: Rule [run-1]".to_owned()],

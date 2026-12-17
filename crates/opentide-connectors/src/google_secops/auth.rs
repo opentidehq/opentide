@@ -407,7 +407,9 @@ impl std::fmt::Debug for Authorizer {
     }
 }
 
-fn unauthorized(cx: TenantContext<'_>, message: String) -> CodedError {
+/// The tenant's credentials refused: *status* is the HTTP status of the
+/// token endpoint's answer, `None` where it sent none.
+fn unauthorized(cx: TenantContext<'_>, status: Option<u16>, message: String) -> CodedError {
     CodedError::new(
         TENANT_UNAUTHORIZED,
         ConnectorError::Authentication {
@@ -415,6 +417,7 @@ fn unauthorized(cx: TenantContext<'_>, message: String) -> CodedError {
             tenant: cx.tenant.label.tenant.clone(),
             message: format!("{TENANT_UNAUTHORIZED}: {message}"),
             detail: None,
+            status,
         },
     )
 }
@@ -429,6 +432,8 @@ pub fn credentials_missing(tenant: &str, error: &LoadError) -> CodedError {
             tenant: tenant.to_owned(),
             message: format!("{CREDENTIALS_MISSING}: {}", error.0),
             detail: None,
+            // No credential was read, so nothing was sent.
+            status: None,
         },
     )
 }
@@ -560,6 +565,7 @@ impl Authorizer {
             Err(error) => {
                 return Err(unauthorized(
                     cx,
+                    error.status(),
                     format!("tenant {tenant}: Google's token endpoint did not answer ({error})"),
                 ));
             }
@@ -614,12 +620,14 @@ impl Authorizer {
             if answer.status == 200 {
                 return Err(unauthorized(
                     cx,
+                    Some(answer.status),
                     format!("tenant {tenant}: the credentials gave no access token"),
                 ));
             }
             let reason = refusal_reason(answer);
             return Err(unauthorized(
                 cx,
+                Some(answer.status),
                 format!("tenant {tenant}: Google refused the credentials ({reason})"),
             ));
         };
@@ -690,6 +698,7 @@ async fn metadata_answer(cx: TenantContext<'_>, host: &str) -> Result<Answer, Co
                 "HTTP {} without Metadata-Flavor: Google, so not a metadata server",
                 response.status().as_u16()
             ),
+            status: Some(response.status().as_u16()),
         });
     }
     let status = response.status().as_u16();
