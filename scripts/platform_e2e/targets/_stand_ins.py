@@ -19,8 +19,10 @@ import dataclasses
 import http.client
 import http.server
 import json
+import os
 import re
 import socketserver
+import sys
 import threading
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -106,6 +108,8 @@ class Recorder:
                     status, data, out_headers = 502, str(error).encode(), []
                 finally:
                     connection.close()
+                if os.environ.get("OPENTIDE_E2E_TRACE"):
+                    print(f"  [{self.command} {self.path[:150]} -> {status}]", file=sys.stderr, flush=True)
                 with recorder._lock:
                     recorder.seen.append(
                         Seen(

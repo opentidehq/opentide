@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
@@ -36,7 +37,9 @@ from urllib.parse import parse_qsl, urlsplit
 SYSTEM = "/api/system"
 VALIDATE = "/api/search/validate"
 MESSAGES = "/api/search/messages"
+AGGREGATE = "/api/search/aggregate"
 DEFINITIONS = "/api/events/definitions"
+LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
 RESET = "/__stand-in/reset"
 STATE = "/__stand-in/state"
 TAMPER = "/__stand-in/tamper"
@@ -77,6 +80,13 @@ MESSAGES_HELD: list[dict[str, Any]] = [
         "EventID": "1",
     },
 ]
+
+if LIFECYCLE:
+    # `STAND_IN_LIFECYCLE=1`: the held messages are recent, so a search of the last hours finds them.
+    _NOW = datetime.now(UTC)
+    for _age, _message in zip((30, 90), MESSAGES_HELD, strict=False):
+        _stamp = _NOW - timedelta(minutes=_age)
+        _message["timestamp"] = _stamp.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -133,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
         if definition_id:
             held = DEFINITIONS_HELD.get(definition_id)
             if held is None:
-                self._answer(404, {"message": "Event definition not found", "type": "ApiError"})
+                self._answer(404, {"message": missing(definition_id), "type": "ApiError"})
                 return
             self._answer(200, self._held(definition_id, held))
             return
@@ -221,10 +231,27 @@ class Handler(BaseHTTPRequestHandler):
         if parts.path == MESSAGES:
             self._search(body)
             return
+        if parts.path == AGGREGATE and LIFECYCLE:
+            self._aggregate(body)
+            return
         if parts.path == DEFINITIONS:
             self._create(body, dict(parse_qsl(parts.query)))
             return
         self._answer(404, {"message": "Not found."})
+
+    def _aggregate(self, body: dict[str, Any]) -> None:
+        """``POST /api/search/aggregate`` (``STAND_IN_LIFECYCLE=1``): a count over the held messages.
+
+        The messages the stand-in holds are of 2026-10-26, so a window of the lifecycle's holds none
+        and every count is a table without rows (Graylog answers no bucket for an empty window).
+        """
+        if not balanced(str(body.get("query") or "")):
+            self._answer(400, {"message": "Cannot parse query", "type": "ApiError"})
+            return
+        group_by = [g.get("field") for g in body.get("group_by") or [] if isinstance(g, dict)]
+        schema = [{"name": f"grouping: {f}", "field": f} for f in group_by]
+        schema.append({"name": "count()", "function": "count()"})
+        self._answer(200, {"schema": schema, "datarows": []})
 
     def _verdict(self, query: str) -> None:
         if not balanced(query):
@@ -276,7 +303,19 @@ class Handler(BaseHTTPRequestHandler):
         )
         size = body.get("size")
         limit = size if isinstance(size, int) and size > 0 else len(MESSAGES_HELD)
-        rows = [[message.get(field, "-") for field in fields] for message in MESSAGES_HELD[:limit]]
+        held = MESSAGES_HELD
+        offset = 0
+        if LIFECYCLE:
+            # `STAND_IN_LIFECYCLE=1`: the search honours the window, the order and the offset, so a
+            # backtest that pages stops when the pages do (the recorded scenarios hold both messages).
+            window = body.get("timerange") or {}
+            low, high = str(window.get("from") or ""), str(window.get("to") or "~")
+            held = [m for m in held if low <= m["timestamp"] <= high]
+            held = sorted(held, key=lambda m: m["timestamp"], reverse=body.get("sort_order") != "asc")
+            offset = body.get("from") if isinstance(body.get("from"), int) else 0
+        rows = [
+            [message.get(field, "-") for field in fields] for message in held[offset : offset + limit]
+        ]
         self._answer(
             200,
             {
@@ -336,7 +375,7 @@ class Handler(BaseHTTPRequestHandler):
             self._answer(400, {"message": "Immutable entity cannot be modified"})
             return
         if definition_id not in DEFINITIONS_HELD:
-            self._answer(404, {"message": "Event definition not found"})
+            self._answer(404, {"message": missing(definition_id)})
             return
         DEFINITIONS_HELD[definition_id] = body
         SCHEDULES[definition_id] = (
@@ -361,6 +400,13 @@ class Handler(BaseHTTPRequestHandler):
         DEFINITIONS_HELD.pop(definition_id, None)
         SCHEDULES.pop(definition_id, None)
         self._answer(204, None)
+
+
+def missing(definition_id: str) -> str:
+    """Graylog's words for an absent definition (the recorded scenarios hold a shorter text)."""
+    if LIFECYCLE:
+        return f"Event definition <{definition_id}> doesn't exist"
+    return "Event definition not found"
 
 
 def balanced(query: str) -> bool:

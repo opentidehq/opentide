@@ -24,6 +24,7 @@ from harness import (
     DRIFT_FIX,
     KEEPS_IDS,
     PRUNE,
+    RECREATES_LOST,
     TAMPER_DELETE,
     AttachContext,
     Observed,
@@ -59,6 +60,7 @@ class BitdefenderSession(StandInSession):
         DELETE,
         PRUNE,
         KEEPS_IDS,
+        RECREATES_LOST,
         TAMPER_DELETE,
     }
     # No LIVE_VALIDATE (`supported: false`), QUERY (no query runner) or BACKTEST (none); no UNCHANGED
