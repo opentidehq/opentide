@@ -6,12 +6,12 @@
 //!
 //! I/O-free, like the rest of this crate, and read off the language's parse
 //! tree, never its text. One file per language (`kql`, `spl`, `cql`,
-//! `exabeam`, `lucene`, and `datadog` for its source filter alone) holds that language's three functions and [`source`]
-//! the shared type; the functions below dispatch on [`LanguageId`]. Issues 06a
-//! (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source filter for all) filled
-//! the bodies of their own files. Where a function cannot tell, it answers the
-//! cautious thing: a query of unknown shape, text that cannot be rebased, no
-//! source filter.
+//! `exabeam`, `lucene`, `esql` and `eql`, and `datadog` and `yaral` for their source filter alone)
+//! holds that language's three functions and [`source`] the shared type; the functions below
+//! dispatch on [`LanguageId`]. Issues 06a (KQL, SPL) and 06b (CQL, Exabeam, Lucene; the source
+//! filter for all) filled the bodies of their own files, and issue 3836 those of ES|QL and EQL
+//! (shape, time and rebase, no source filter). Where a function cannot tell, it answers the
+//! cautious thing: a query of unknown shape, text that cannot be rebased, no source filter.
 //!
 //! A language with no file here (the rest of [`LanguageId`]) has no analysis:
 //! [`QueryShape::Unknown`], never rebased, no source filter. SentinelOne's
@@ -23,6 +23,8 @@ use opentide_core::LanguageId;
 mod classify;
 pub mod cql;
 pub mod datadog;
+pub mod eql;
+pub mod esql;
 pub mod exabeam;
 pub mod kql;
 pub mod lucene;
@@ -107,6 +109,8 @@ pub fn classify(language: LanguageId, text: &str) -> QueryShape {
         LanguageId::Cql => cql::classify(text),
         LanguageId::Exabeam => exabeam::classify(text),
         LanguageId::Lucene => lucene::classify(text),
+        LanguageId::Esql => esql::classify(text),
+        LanguageId::Eql => eql::classify(text),
         _ => QueryShape::Unknown,
     }
 }
@@ -120,6 +124,8 @@ pub fn time_relative(language: LanguageId, text: &str) -> bool {
         LanguageId::Cql => cql::time_relative(text),
         LanguageId::Exabeam => exabeam::time_relative(text),
         LanguageId::Lucene => lucene::time_relative(text),
+        LanguageId::Esql => esql::time_relative(text),
+        LanguageId::Eql => eql::time_relative(text),
         _ => false,
     }
 }
@@ -138,6 +144,8 @@ pub fn rebase(
         LanguageId::Cql => cql::rebase(text, now),
         LanguageId::Exabeam => exabeam::rebase(text, now),
         LanguageId::Lucene => lucene::rebase(text, now),
+        LanguageId::Esql => esql::rebase(text, now),
+        LanguageId::Eql => eql::rebase(text, now),
         _ => Err(NotRebasable::Unsupported),
     }
 }
@@ -146,7 +154,7 @@ pub fn rebase(
 /// rule's source filter alone, before the detection logic; `None` when they
 /// cannot be told.
 ///
-/// Lucene has none, and so has every language with no arm here: a Lucene query is the rule's
+/// Lucene, ES|QL and EQL have none, and so has every language with no arm here: a Lucene query is the rule's
 /// detection logic, so counting it would report a rule that is correctly quiet as `no_data`. The
 /// stream (Graylog) or watchlist (Carbon Black) is the block's setting, which each backtester
 /// counts on its own, or says it cannot.
@@ -173,13 +181,7 @@ mod tests {
     }
 
     /// The languages with no file here, which have no analysis.
-    const WITHOUT_FILES: [LanguageId; 5] = [
-        LanguageId::Esql,
-        LanguageId::Eql,
-        LanguageId::Kuery,
-        LanguageId::Falco,
-        LanguageId::Yara,
-    ];
+    const WITHOUT_FILES: [LanguageId; 3] = [LanguageId::Kuery, LanguageId::Falco, LanguageId::Yara];
 
     #[test]
     fn the_shape_of_a_query_is_unknown_in_a_language_with_no_file() {
@@ -301,6 +303,69 @@ mod tests {
         );
         // The query is the detection logic: there is no source to count from the text.
         assert_eq!(source_filter(LanguageId::Lucene, "a:b"), None);
+    }
+
+    #[test]
+    fn esql_is_dispatched_to_its_file() {
+        let query = "FROM logs-* METADATA _id | WHERE a == 1 | KEEP _id, @timestamp";
+        assert_eq!(classify(LanguageId::Esql, query), QueryShape::RowWise);
+        assert_eq!(
+            classify(LanguageId::Esql, "FROM logs-* | STATS c = COUNT(*)"),
+            QueryShape::Aggregating
+        );
+        assert_eq!(
+            classify(LanguageId::Esql, "FROM logs-* | WHERE"),
+            QueryShape::Unknown
+        );
+        assert!(!time_relative(LanguageId::Esql, query));
+        assert!(time_relative(
+            LanguageId::Esql,
+            "FROM logs-* | WHERE @timestamp > NOW() - 1 hour"
+        ));
+        assert_eq!(
+            rebase(LanguageId::Esql, query, now()),
+            Ok(Rebase::Rewritten {
+                text: query.to_owned(),
+                substitutions: 0
+            })
+        );
+        assert_eq!(
+            rebase(
+                LanguageId::Esql,
+                "FROM logs-* | WHERE @timestamp > NOW() - 1 hour",
+                now()
+            ),
+            Err(NotRebasable::Unsupported)
+        );
+        assert_eq!(source_filter(LanguageId::Esql, query), None);
+    }
+
+    #[test]
+    fn eql_is_dispatched_to_its_file() {
+        let query = "process where process.name == \"mimikatz.exe\"";
+        assert_eq!(classify(LanguageId::Eql, query), QueryShape::RowWise);
+        assert_eq!(
+            classify(LanguageId::Eql, "process where true | head 5"),
+            QueryShape::Aggregating
+        );
+        assert_eq!(
+            classify(LanguageId::Eql, "process where"),
+            QueryShape::Unknown
+        );
+        assert!(!time_relative(LanguageId::Eql, query));
+        assert!(time_relative(LanguageId::Eql, "process where"));
+        assert_eq!(
+            rebase(LanguageId::Eql, query, now()),
+            Ok(Rebase::Rewritten {
+                text: query.to_owned(),
+                substitutions: 0
+            })
+        );
+        assert_eq!(
+            rebase(LanguageId::Eql, "process where", now()),
+            Err(NotRebasable::Malformed)
+        );
+        assert_eq!(source_filter(LanguageId::Eql, query), None);
     }
 
     #[test]

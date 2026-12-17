@@ -1,4 +1,5 @@
-//! `backtest`'s classification of KQL and SPL (issue 06a) and of CQL, Exabeam and Lucene (06b):
+//! `backtest`'s classification of KQL and SPL (issue 06a), of CQL, Exabeam and Lucene (06b) and of
+//! ES|QL and EQL (issue 3836):
 //! the public rules of the corpus, each classified without a panic with the share of each class
 //! pinned (a changed share is a reviewed diff), the source filter of each, and a property over
 //! arbitrary text.
@@ -200,6 +201,24 @@ fn the_carbon_black_rules_of_the_corpus_are_classified_with_these_shares() {
     assert_eq!(sources_and_clocks(LanguageId::Lucene, &rules), (0, 0));
 }
 
+#[test]
+fn the_eql_rules_of_the_corpus_are_classified_with_these_shares() {
+    let rules = rules("eql", ".eql");
+    assert_eq!(rules.len(), 12, "the corpus has gained or lost rules");
+    // Every rule is `any where <condition>`: one event query, which folds.
+    assert_eq!(shares(LanguageId::Eql, &rules), (12, 0, 0));
+    assert_eq!(sources_and_clocks(LanguageId::Eql, &rules), (0, 0));
+}
+
+#[test]
+fn the_esql_rules_of_the_corpus_are_classified_with_these_shares() {
+    let rules = rules("esql", ".esql");
+    assert_eq!(rules.len(), 12, "the corpus has gained or lost rules");
+    // Every rule is `FROM ... | WHERE ...` with no aggregation or limit: one pipeline of filters.
+    assert_eq!(shares(LanguageId::Esql, &rules), (12, 0, 0));
+    assert_eq!(sources_and_clocks(LanguageId::Esql, &rules), (0, 0));
+}
+
 /// Every `source_filter` of the corpus, per language, as its sources.
 fn all_sources(language: LanguageId, rules: &[(String, String)]) -> Vec<(String, Vec<String>)> {
     rules
@@ -215,7 +234,7 @@ proptest! {
 
     #[test]
     fn no_text_panics_any_language(text in "\\PC{0,200}") {
-        for language in [LanguageId::Cql, LanguageId::Exabeam, LanguageId::Lucene] {
+        for language in [LanguageId::Cql, LanguageId::Exabeam, LanguageId::Lucene, LanguageId::Esql, LanguageId::Eql] {
             let _ = classify(language, &text);
             let _ = time_relative(language, &text);
             let _ = rebase(language, &text, "2026-12-04T01:00:00Z".parse().unwrap());
@@ -279,6 +298,51 @@ proptest! {
             }
             if filter.is_some() {
                 prop_assert!(rebased != Err(NotRebasable::Malformed), "{:?} `{}`", language, text);
+            }
+        }
+    }
+
+    #[test]
+    fn no_pipeline_of_esql_or_eql_words_panics_and_the_answers_agree(
+        words in proptest::collection::vec(
+            prop::sample::select(vec![
+                "FROM", "logs-*", "METADATA", "_id", "|", "WHERE", "EVAL", "KEEP", "DROP", "STATS",
+                "LIMIT", "SORT", "a", "==", "1", "NOW()", "?_tstart", "(", ")", "\"x\"", "AND",
+                "process", "any", "where", "sequence", "[", "]", "by", "with", "maxspan=5m", "head",
+                "5", "sample", "join", "like~", ",", "not", "//", "/*", "*/",
+            ]),
+            0..30,
+        )
+    ) {
+        let text = words.join(" ");
+        for language in [LanguageId::Esql, LanguageId::Eql] {
+            let shape = classify(language, &text);
+            let relative = time_relative(language, &text);
+            let rebased = rebase(language, &text, "2026-12-04T01:00:00Z".parse().unwrap());
+            match rebased {
+                // Text that is no query is not told, and might read the clock.
+                Err(NotRebasable::Malformed) => {
+                    prop_assert_eq!(shape, QueryShape::Unknown, "{:?} `{}`", language, text);
+                    prop_assert!(relative, "{:?} `{}`", language, text);
+                }
+                // A query that reads the clock is told, and is not rewritten.
+                Err(NotRebasable::Unsupported) => {
+                    prop_assert!(relative, "{:?} `{}`", language, text);
+                    prop_assert!(shape != QueryShape::Unknown, "{:?} `{}`", language, text);
+                }
+                Err(other) => prop_assert!(false, "{language:?} `{text}`: {other}"),
+                // A query that reads no clock is its own rebase.
+                Ok(Rebase::Rewritten { text: same, substitutions }) => {
+                    prop_assert_eq!(same, text.clone());
+                    prop_assert_eq!(substitutions, 0);
+                    prop_assert!(!relative, "{:?} `{}`", language, text);
+                    prop_assert!(shape != QueryShape::Unknown, "{:?} `{}`", language, text);
+                }
+                Ok(Rebase::JobParameter) => prop_assert!(false, "{language:?} `{text}`"),
+            }
+            // EQL has no clock: only text that is no query is time-relative.
+            if language == LanguageId::Eql {
+                prop_assert_eq!(relative, shape == QueryShape::Unknown, "`{}`", text);
             }
         }
     }
