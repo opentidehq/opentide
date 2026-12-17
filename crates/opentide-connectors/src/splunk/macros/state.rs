@@ -227,20 +227,26 @@ pub fn parse_state(bytes: &[u8], tenant: &str, path: &Path) -> Result<MacroState
     Ok(state)
 }
 
-/// *tenant*'s state file in the workspace at *root*; none recorded is an empty
-/// state.
+/// *tenant*'s state file in the workspace at *root*; none recorded (no file)
+/// is an empty state.
 ///
 /// # Errors
 ///
-/// [`parse_state`]'s.
+/// [`parse_state`]'s, and `deployment_state_shape` for a file that exists
+/// but cannot be read: taking it for an empty state would recreate what it
+/// records, retire nothing and overwrite it on the next record.
 pub fn load_state(
     fs: &dyn FileSystem,
     root: &Path,
     tenant: &str,
 ) -> Result<MacroState, StateError> {
     let path = state_path(root, tenant);
-    let Ok(bytes) = fs.read(&path) else {
-        return Ok(MacroState::empty(tenant));
+    let bytes = match fs.read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(MacroState::empty(tenant));
+        }
+        Err(error) => return Err(shape(&path, &format!("cannot be read: {error}"))),
     };
     parse_state(&bytes, tenant, &path)
 }
@@ -283,6 +289,26 @@ mod tests {
 
     fn entry(app: &str, name: &str, arity: usize) -> StateEntry {
         StateEntry::new(&Identity::new(app, name, arity), Sharing::App, None)
+    }
+
+    #[test]
+    fn a_missing_file_is_an_empty_state_and_an_unreadable_one_an_error() {
+        let fs = MemoryFs::new();
+        let root = Path::new("/ws");
+        assert_eq!(
+            load_state(&fs, root, "prod").unwrap(),
+            MacroState::empty("prod")
+        );
+        // A directory where the file should be cannot be read: refused, not
+        // taken for no state.
+        fs.create_dir(state_path(root, "prod"));
+        let error = load_state(&fs, root, "prod").unwrap_err();
+        assert_eq!(error.code, "deployment_state_shape");
+        assert!(
+            error.message.contains("cannot be read"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]
