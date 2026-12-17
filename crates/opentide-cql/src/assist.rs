@@ -804,6 +804,23 @@ mod tests {
         assert_eq!(argument_name(""), None);
     }
 
+    /// A function is for queries when its contexts list `query` or list
+    /// nothing; one for parsers or stored events alone is not.
+    #[test]
+    fn a_function_is_for_queries_when_its_contexts_say_so_or_say_nothing() {
+        let mut f = function("f");
+        assert!(f.in_queries());
+        for (contexts, in_queries) in [
+            (&["query"][..], true),
+            (&["parser", "query"][..], true),
+            (&["parser"][..], false),
+            (&["stored-event", "live-query"][..], false),
+        ] {
+            f.contexts = contexts.iter().map(|c| (*c).to_owned()).collect();
+            assert_eq!(f.in_queries(), in_queries, "{contexts:?}");
+        }
+    }
+
     #[test]
     fn the_function_items_leave_out_what_a_query_cannot_use() {
         let catalog = Catalog::cached();
@@ -822,7 +839,7 @@ mod tests {
                 assert!(!listed.contains(&f.name), "{what} {}", f.name);
             }
         }
-        // A parser-only function is `in_queries` when `removed`; the others stay out.
+        // A parser-only function stays out.
         if let Some(f) = parser_only {
             assert!(!listed.contains(&f.name), "parser-only {}", f.name);
         }
