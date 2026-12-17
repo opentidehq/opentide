@@ -3,7 +3,9 @@
 //!
 //! `<target>_saved` runs each input [`saved`] finds for the target: the
 //! language corpora, `seeds/`, `regressions/` and `$OPENTIDE_FUZZ_CORPUS`. A
-//! failure names the file. The inputs `known.toml` lists must fail.
+//! failure names the file. The inputs `known.toml` lists must fail, and each
+//! known seed (`seeds/<target>/known/`) must answer what its expected file
+//! holds (`opentide_fuzz::expected`).
 //! `<target>_random` runs [`random`]: 2 s of arbtest, seeded by the target's
 //! name under `CI`.
 //!
@@ -15,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use opentide_fuzz::known::{self, Scope};
 use opentide_fuzz::saved::{self, Input, Known};
-use opentide_fuzz::{Target, all, find, random};
+use opentide_fuzz::{Target, all, expected, find, random};
 
 /// The fuzzer's `-timeout` in CI is 10 s per input; a debug build gets more. A random run's
 /// watchdog allows an input the same.
@@ -124,13 +126,24 @@ fn saved_inputs(name: &str) {
     let outcome = replay(target, &inputs, &known);
     eprintln!("{name}: {} saved inputs", outcome.ran);
     known::report(name);
+    // The known seeds' answers (`seeds/<name>/known/`): each must be the one its
+    // expected file holds.
+    let answers = expected::check(
+        name,
+        &expected::folder(name),
+        expected::mode_from_environment(),
+    );
+    // An expected answer anywhere else is read by nothing: a failure, not a
+    // file skipped.
+    let answers = [answers, expected::strays(name)].concat();
     assert!(
-        outcome.failed.is_empty() && outcome.mended.is_empty(),
-        "{name}: {} of {} saved inputs failed:\n{}\n{}",
-        outcome.failed.len(),
+        outcome.failed.is_empty() && outcome.mended.is_empty() && answers.is_empty(),
+        "{name}: {} of {} saved inputs failed:\n{}\n{}\n{}",
+        outcome.failed.len() + answers.len(),
         outcome.ran,
         outcome.failed.join("\n"),
         outcome.mended.join("\n"),
+        answers.join("\n"),
     );
 }
 

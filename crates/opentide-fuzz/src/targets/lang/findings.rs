@@ -18,6 +18,7 @@ use super::{EXTRA_MAX_INPUT, Setting};
 mod cql;
 mod datadog;
 mod eql;
+mod esql;
 mod exabeam;
 mod lucene;
 mod spl;
@@ -31,6 +32,7 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Cql => cql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Datadog => datadog::exercise(text, &response.diagnostics, setting),
         LanguageId::Eql => eql::exercise(text, &response.diagnostics, &response.tokens),
+        LanguageId::Esql => esql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Spl => spl::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Lucene => lucene::exercise(text, &response.tokens),
         LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
