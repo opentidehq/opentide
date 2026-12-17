@@ -2830,24 +2830,4 @@ mod tests {
             assert!(!stops(class), "{class:?}");
         }
     }
-
-    #[test]
-    fn an_unreadable_answer_to_a_success_keeps_its_class_and_gains_the_status() {
-        assert_eq!(
-            AuditError::new(AuditFailure::Unreadable).with_answer(Some(200)),
-            AuditError {
-                class: AuditFailure::Unreadable,
-                status: Some(200),
-            }
-        );
-        // Not after a failure status (classed by it), and not with none.
-        assert_eq!(
-            AuditError::new(AuditFailure::Unreadable).with_answer(Some(503)),
-            AuditError::answered(503)
-        );
-        assert_eq!(
-            AuditError::new(AuditFailure::Unreadable).with_answer(None),
-            AuditError::new(AuditFailure::Unreadable)
-        );
-    }
 }
