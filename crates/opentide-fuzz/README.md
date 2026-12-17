@@ -175,8 +175,11 @@ under the setting the seed's bytes draw (`src/targets/lang/answer.rs`): each fin
 severity, range (`line:character`, UTF-16 from 0), message and suggestion, each highlight token's
 range and capture, and the requests' answers. Nothing timed or counted is in it.
 `<target>_saved` fails when the answer differs, naming the first place
-(`answer.diagnostics[0].message: expected "…", got "…"`), and when a seed has no expected file or
-an expected file no seed. To write or rewrite them, as insta's review does:
+(`answer.diagnostics[0].message: expected "…", got "…"`; a long string is shown 40 characters
+on each side of where it parts, with that character's number), when a seed has no expected file
+or its file no answer yet, when an expected file has no seed, and when a folder sits in `known/`
+or an `.expected.json` anywhere else in the target's seeds or regressions (nothing would read it).
+To write or rewrite them, as insta's review does:
 
 ```bash
 OPENTIDE_FUZZ_UPDATE_ANSWERS=1 cargo nextest run -p opentide-fuzz --test replay cql_saved

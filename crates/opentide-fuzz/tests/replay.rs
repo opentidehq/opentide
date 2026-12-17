@@ -133,6 +133,9 @@ fn saved_inputs(name: &str) {
         &expected::folder(name),
         expected::mode_from_environment(),
     );
+    // An expected answer anywhere else is read by nothing: a failure, not a
+    // file skipped.
+    let answers = [answers, expected::strays(name)].concat();
     assert!(
         outcome.failed.is_empty() && outcome.mended.is_empty() && answers.is_empty(),
         "{name}: {} of {} saved inputs failed:\n{}\n{}\n{}",
