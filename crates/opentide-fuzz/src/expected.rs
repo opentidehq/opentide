@@ -5,8 +5,8 @@
 //! changes one check's verdict on one construct (a finding's message, a token's
 //! role, a label completion offers) keeps every such shape, and only a known
 //! answer tells it from the code. A **known seed** is a saved input of a
-//! language target in `seeds/<target>/known/<name>`, replayed like every seed,
-//! with a sibling `<name>.expected.json`:
+//! language target or of `tide` in `seeds/<target>/known/<name>`, replayed
+//! like every seed, with a sibling `<name>.expected.json`:
 //!
 //! ```json
 //! {
@@ -110,12 +110,21 @@ struct Expected<T> {
 
 /// The answer `target` gives for the saved input `bytes`, with the positional
 /// requests at `at`; `None` for a target that gives none (only the language
-/// targets do).
+/// targets and `tide` do).
 #[must_use]
 pub fn answer(target: &str, bytes: &[u8], offsets: Offsets<'_>) -> Option<Answer> {
-    let reading = crate::targets::lang::reading(target, bytes)?;
     // As `Target::call` holds it: a target that changes the process's catalogs
     // runs alone.
+    if target == "tide" {
+        let document = crate::targets::tide::document(bytes);
+        let _held = crate::global::hold(target);
+        return Some(crate::targets::lang::answer::of_document(
+            opentide_analysis::LanguageId::TideYaml,
+            &document,
+            offsets,
+        ));
+    }
+    let reading = crate::targets::lang::reading(target, bytes)?;
     let _held = crate::global::hold(target);
     crate::targets::lang::answer::of(&reading, offsets)
 }
@@ -370,7 +379,7 @@ pub fn check(target: &str, dir: &Path, mode: Mode) -> Vec<String> {
         };
         let Some(got) = answer(target, &bytes, offsets) else {
             failures.push(format!(
-                "{}: the {target} target gives no known answer (only the language targets do)",
+                "{}: the {target} target gives no known answer (only the language targets and `tide` do)",
                 seed.display()
             ));
             continue;
@@ -727,10 +736,10 @@ mod tests {
 
     #[test]
     fn a_target_that_is_no_language_has_no_known_answer() {
-        assert!(answer("tide", b"name: x", Offsets::default()).is_none());
+        assert!(answer("config", b"name: x", Offsets::default()).is_none());
         let dir = folder_with(&[("x", "name: x")]);
         for mode in [Mode::Check, Mode::Update] {
-            let failures = check("tide", dir.path(), mode);
+            let failures = check("config", dir.path(), mode);
             assert_eq!(failures.len(), 1, "{failures:?}");
             assert!(
                 failures[0].contains("gives no known answer"),

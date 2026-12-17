@@ -151,8 +151,9 @@ Each target has two tests:
 
 The checks hold what is true of every input; a known seed holds one input's answer itself, so a
 change to one check's verdict on one construct (a finding's message, a token's role, a label
-completion offers) fails the replay. A known seed is a saved input of a language target in
-`seeds/<target>/known/<name>` (replayed like every seed), with `<name>.expected.json` beside it:
+completion offers) fails the replay. A known seed is a saved input of a language target, or of
+`tide`, in `seeds/<target>/known/<name>` (replayed like every seed), with `<name>.expected.json`
+beside it:
 
 ```json
 {
@@ -173,7 +174,11 @@ completion offers) fails the replay. A known seed is a saved input of a language
 and completion at (apart, as a list of every function is long). `answer` is the language's engine
 under the setting the seed's bytes draw (`src/targets/lang/answer.rs`): each finding's code,
 severity, range (`line:character`, UTF-16 from 0), message and suggestion, each highlight token's
-range and capture, and the requests' answers. Nothing timed or counted is in it.
+range and capture, and the requests' answers. Nothing timed or counted is in it. A `tide` seed
+(mode byte `0`, then the object file) is answered by the document API instead (`answer::of_document`:
+`opentide_analysis::analyze`, `hover`, `signature_help`, `completions` over a workspace of that one
+file), with no `setting`: the checks a query gets only inside an object, under its
+`configurations` (the ECS checks of an Elastic block's query, Sysdig's Falco context), are held there.
 `<target>_saved` fails when the answer differs, naming the first place
 (`answer.diagnostics[0].message: expected "…", got "…"`; a long string is shown 40 characters
 on each side of where it parts, with that character's number), when a seed has no expected file

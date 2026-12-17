@@ -17,7 +17,7 @@ replay, `known.toml`, `FORMAT`.
 | `src/input.rs` | `rest` and `text`: how a target reads its bytes (the longest valid UTF-8 prefix for text) |
 | `src/bin/fuzz-render.rs` | Reads saved inputs of the language targets as the targets read them (`targets::lang::rendered`) and prints each query's text and dialect as a JSON line: the weekly differentials feed other parsers and the last release with the nightly's corpus (`.github/workflows/engine-fuzz-weekly.yml`) |
 | `src/saved.rs` | The saved inputs of a target (language corpora without their first line, `seeds/`, `regressions/`, `$OPENTIDE_FUZZ_CORPUS`) and `known.toml` |
-| `src/expected.rs`, `src/targets/lang/answer.rs` | Known answers: the known seeds of `seeds/<target>/known/` held to their `<name>.expected.json` (the engine's findings, tokens, hover, signature help and completion for that input), and `OPENTIDE_FUZZ_UPDATE_ANSWERS=1`, which rewrites them (refused under `CI`) |
+| `src/expected.rs`, `src/targets/lang/answer.rs` | Known answers: the known seeds of `seeds/<target>/known/` held to their `<name>.expected.json` (the engine's findings, tokens, hover, signature help and completion for that input; for `tide`, the document API's for the object file), and `OPENTIDE_FUZZ_UPDATE_ANSWERS=1`, which rewrites them (refused under `CI`) |
 | `src/random.rs` | arbtest runs: seeded by the name under `CI`, a failure prints its seed |
 | `tests/replay.rs` | `<target>_saved` and `<target>_random` for every target, from one macro |
 | `tests/corpus.rs`, `tests/faults.rs` | What the replay reads; the faults `semantic` and `from_node` found, each named |
