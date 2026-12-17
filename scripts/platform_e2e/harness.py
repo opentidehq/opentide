@@ -38,7 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # Capabilities
 # --------------------------------------------------------------------------------------------
 
-#: ``validate query --live`` reaches the tenant (the platform's tenant check is not ``supported: false``).
+#: ``validate query --live`` reaches the tenant (the tenant check is not ``supported: false``).
 LIVE_VALIDATE = "live_validate"
 #: ``opentide query`` runs on the platform.
 QUERY = "query"
@@ -54,11 +54,11 @@ DISABLE = "disable"
 DELETE = "delete"
 #: ``deploy --prune`` retires the rule whose file is gone.
 PRUNE = "prune"
-#: A redeploy of a rule the tenant already holds reports ``unchanged`` (the deploy reads before it writes).
+#: A redeploy of a rule the tenant already holds reports ``unchanged`` (read before write).
 UNCHANGED = "unchanged"
 #: The platform assigns the rule's id, kept in ``.opentide/states/deployment/<uuid>.json``.
 KEEPS_IDS = "keeps_ids"
-#: ``Session.tamper(rule, "delete")`` removes the rule on the tenant, so drift reports it ``missing``.
+#: ``Session.tamper(rule, "delete")`` removes the rule on the tenant: drift reports ``missing``.
 TAMPER_DELETE = "tamper_delete"
 #: A deploy creates again a rule the tenant lost (its recorded id answers ``404``): Sysdig's
 #: ``sysdig_rule_recreated``. Without it the rule fails (``sentinel_one_rule_not_found``) and the
@@ -232,7 +232,7 @@ class Session(abc.ABC):
 
     @abc.abstractmethod
     def render_rule(self, rule: RuleSpec) -> str:
-        """The rule file's YAML (``rule::1.0``) for *rule*, its platform block at ``rule.status``."""
+        """The rule file's YAML (``rule::1.0``) for *rule*, its platform block at its status."""
 
     # -- the tenant, read and changed without opentide -------------------------------------
 
@@ -248,7 +248,7 @@ class Session(abc.ABC):
 
     @abc.abstractmethod
     def count(self, prefix: str) -> int:
-        """How many rules on the tenant carry a name that starts with *prefix* (duplicates included)."""
+        """How many rules on the tenant have a name starting with *prefix* (duplicates counted)."""
 
     @abc.abstractmethod
     def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
@@ -320,15 +320,15 @@ class Target(abc.ABC):
     def prerequisites(self) -> str | None:
         """Why this target cannot run here, or ``None`` when it can.
 
-        Checked before :meth:`attach`: Docker missing, a binary absent, a secret unset. A target that
-        cannot run is reported ``skipped`` with this text and fails the run only when
+        Checked before :meth:`attach`: Docker missing, a binary absent, a secret unset. A
+        target that cannot run is reported ``skipped`` with this text and fails the run only when
         ``OPENTIDE_E2E_REQUIRED=1``.
         """
         return None
 
     @abc.abstractmethod
     def attach(self, context: AttachContext) -> contextlib.AbstractContextManager[Session]:
-        """Bring the tenant up (or attach to one) and yield its :class:`Session`; tear it down on exit.
+        """Bring the tenant up (or attach to one), yield its :class:`Session`, tear it down on exit.
 
         Must clean up what it started when the body raises, and must not leave a process behind
         (use :class:`StandIn`, or ``context.stack``, which unwinds in reverse order).
@@ -339,11 +339,11 @@ class Target(abc.ABC):
 class AttachContext:
     """What :meth:`Target.attach` is given."""
 
-    #: A directory the target may write into (logs, a CA, a container's data); removed after the run.
+    #: A directory the target may write into (logs, a CA, container data); removed after the run.
     workdir: Path
     #: The ``--rules`` count (a target may size a tenant by it).
     rules: int
-    log: Callable[[str], None] = lambda message: print(message, file=sys.stderr)  # noqa: E731
+    log: Callable[[str], None] = lambda message: print(message, file=sys.stderr)
     #: Unwound when the session ends, after :meth:`Session.cleanup` (``enter_context`` processes,
     #: ``callback`` hooks).
     stack: contextlib.ExitStack = dataclasses.field(default_factory=contextlib.ExitStack)
@@ -438,7 +438,7 @@ class StandIn:
         headers: Mapping[str, str] | None = None,
         form: Mapping[str, str] | None = None,
     ) -> tuple[int, Any]:
-        """One request to the stand-in; the status and the parsed JSON body (``None`` when empty)."""
+        """One request to the stand-in: the status and the parsed JSON body (``None`` if empty)."""
         return http_call(f"{self.url}{path}", method, body, headers, form)
 
 
@@ -534,7 +534,9 @@ class RouteProxy:
         )
         try:
             # `cargo xtask` may compile first: give it time.
-            line = _first_line(process, "route-proxy", float(os.environ.get("OPENTIDE_E2E_XTASK_WAIT", "900")))
+            line = _first_line(
+                process, "route-proxy", float(os.environ.get("OPENTIDE_E2E_XTASK_WAIT", "900"))
+            )
             info = json.loads(line)
             yield cls(process, str(info["proxy"]), Path(info["ca"]))
         finally:
@@ -671,7 +673,11 @@ class Command:
         """The command as the report holds it: argv, exit, and stdout/stderr cut to *limit*."""
 
         def cut(text: str) -> str:
-            return text if len(text) <= limit else text[:limit] + f"... [{len(text) - limit} more bytes]"
+            return (
+                text
+                if len(text) <= limit
+                else text[:limit] + f"... [{len(text) - limit} more bytes]"
+            )
 
         return {
             "argv": self.argv,
@@ -723,7 +729,7 @@ class Opentide:
         self.history: list[Command] = []
 
     def run(self, *args: str, timeout: float | None = None) -> Command:
-        """``opentide --json <args>`` in the workspace; the command is recorded in :attr:`history`."""
+        """``opentide --json <args>`` in the workspace, recorded in :attr:`history`."""
         argv = [self.binary, "--json", *args]
         started = time.monotonic()
         timed_out = False
@@ -738,13 +744,22 @@ class Opentide:
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout or self.timeout,
+                check=False,
             )
             code, out, err = done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired as expired:
             timed_out = True
             code = None
-            out = (expired.stdout or b"").decode("utf-8", "replace") if isinstance(expired.stdout, bytes) else (expired.stdout or "")
-            err = (expired.stderr or b"").decode("utf-8", "replace") if isinstance(expired.stderr, bytes) else (expired.stderr or "")
+            out = (
+                (expired.stdout or b"").decode("utf-8", "replace")
+                if isinstance(expired.stdout, bytes)
+                else (expired.stdout or "")
+            )
+            err = (
+                (expired.stderr or b"").decode("utf-8", "replace")
+                if isinstance(expired.stderr, bytes)
+                else (expired.stderr or "")
+            )
         seconds = time.monotonic() - started
         parsed: Any = None
         if out.strip():

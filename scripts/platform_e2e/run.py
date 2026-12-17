@@ -27,12 +27,12 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-# `python3 -I` leaves the script's directory off sys.path: add it last, so the standard library wins.
+# `python3 -I` leaves the script's directory off sys.path: add it last, the standard library wins.
 sys.path.append(str(Path(__file__).resolve().parent))
 
-import harness  # noqa: E402
-import lifecycle  # noqa: E402
-import targets  # noqa: E402
+import harness
+import lifecycle
+import targets
 
 
 def log(message: str) -> None:
@@ -71,23 +71,24 @@ def run_target(
     cleanup_error: str | None = None
     try:
         try:
-            with context.stack:
-                with target.attach(context) as session:
-                    log(f"[{target.name}] attached; prefix {options.prefix}")
-                    report["notes"] = session.notes()
-                    workspace = harness.Workspace(work / "workspace", session.platform)
-                    runner = harness.Opentide(exe, workspace, session.env, work / "home")
-                    cycle = lifecycle.Lifecycle(session, runner, workspace, options, log)
-                    try:
-                        steps = cycle.run_all()
-                    finally:
-                        cleanup_error = _cleanup(session, options.prefix)
-        except Exception:  # noqa: BLE001 -- attaching failed: the target failed, the run goes on
+            with context.stack, target.attach(context) as session:
+                log(f"[{target.name}] attached; prefix {options.prefix}")
+                report["notes"] = session.notes()
+                workspace = harness.Workspace(work / "workspace", session.platform)
+                runner = harness.Opentide(exe, workspace, session.env, work / "home")
+                cycle = lifecycle.Lifecycle(session, runner, workspace, options, log)
+                try:
+                    steps = cycle.run_all()
+                finally:
+                    cleanup_error = _cleanup(session, options.prefix)
+        except Exception:
             error = traceback.format_exc(limit=8)
             log(f"[{target.name}] could not run:\n{error}")
         cleanup = lifecycle.StepResult(
             name="cleanup",
-            status=lifecycle.FAILED if cleanup_error else (lifecycle.PASSED if session else lifecycle.SKIPPED),
+            status=lifecycle.FAILED
+            if cleanup_error
+            else (lifecycle.PASSED if session else lifecycle.SKIPPED),
             reason="" if session else "the tenant was never attached",
             failures=[cleanup_error] if cleanup_error else [],
             checks=1 if session else 0,
@@ -120,7 +121,7 @@ def _cleanup(session: harness.Session, prefix: str) -> str | None:
     try:
         session.cleanup(prefix)
         left = session.count(prefix)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return "cleanup raised:\n" + traceback.format_exc(limit=6)
     if left:
         return f"cleanup left {left} rule(s) named {prefix!r} on the tenant"
@@ -137,29 +138,54 @@ def _headline(failure: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """The command line."""
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--target", action="append", default=[], help="a target to run (repeatable); `all` runs every registered target")
-    parser.add_argument("--list", action="store_true", help="list the targets and whether each can run here")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--target",
+        action="append",
+        default=[],
+        help="a target to run (repeatable); `all` runs every registered target",
+    )
+    parser.add_argument(
+        "--list", action="store_true", help="list the targets and whether each can run here"
+    )
     parser.add_argument("--report", metavar="FILE", help="write the JSON report here")
-    parser.add_argument("--rules", type=int, default=6, help="rules of the main lifecycle (default 6, at least 5)")
-    parser.add_argument("--bulk-rules", type=int, default=0, help="rules of the bulk stress (default: one more than max_changed_rules, 10 more; raised to --rules when larger)")
-    parser.add_argument("--keep-workspace", action="store_true", help="keep each run's temporary workspace")
+    parser.add_argument(
+        "--rules", type=int, default=6, help="rules of the main lifecycle (default 6, at least 5)"
+    )
+    parser.add_argument(
+        "--bulk-rules",
+        type=int,
+        default=0,
+        help="rules of the bulk stress (default: 10 more than max_changed_rules, at least --rules)",
+    )
+    parser.add_argument(
+        "--keep-workspace", action="store_true", help="keep each run's temporary workspace"
+    )
     args = parser.parse_args(argv)
 
     registry = targets.registry()
     if args.list:
         for name, target in sorted(registry.items()):
             reason = target.prerequisites()
-            print(f"{name}\t{'ready' if reason is None else 'skipped: ' + reason}\t{target.description}")
+            print(
+                f"{name}\t{'ready' if reason is None else 'skipped: ' + reason}"
+                f"\t{target.description}"
+            )
         return 0
     if not args.target:
         parser.error("name a target with --target (or --list)")
     names = sorted(registry) if "all" in args.target else args.target
     unknown = [n for n in names if n not in registry]
     if unknown:
-        parser.error(f"unknown target(s) {', '.join(unknown)}; known: {', '.join(sorted(registry))}")
+        parser.error(
+            f"unknown target(s) {', '.join(unknown)}; known: {', '.join(sorted(registry))}"
+        )
     if args.rules < 5:
-        parser.error("--rules must be at least 5: each step of the lifecycle needs a rule of its own")
+        parser.error(
+            "--rules must be at least 5: each step of the lifecycle needs a rule of its own"
+        )
 
     required = os.environ.get("OPENTIDE_E2E_REQUIRED") == "1"
     exe, why = binary()
@@ -194,7 +220,10 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.report).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         log(f"report written to {args.report}")
     for report in reports:
-        print(f"{report['target']}: {report['status']}" + (f" ({report['reason']})" if report.get("reason") else ""))
+        print(
+            f"{report['target']}: {report['status']}"
+            + (f" ({report['reason']})" if report.get("reason") else "")
+        )
         for step in report.get("steps", []):
             mark = {"passed": "ok  ", "failed": "FAIL", "skipped": "skip"}[step["status"]]
             tail = step["reason"] if step["status"] == "skipped" else ""

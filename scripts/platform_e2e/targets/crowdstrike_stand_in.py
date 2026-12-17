@@ -27,8 +27,6 @@ from harness import (
     KEEPS_IDS,
     PRUNE,
     QUERY,
-    STATUS_DISABLED,
-    STATUS_REMOVED,
     TAMPER_DELETE,
     UNCHANGED,
     AttachContext,
@@ -39,7 +37,6 @@ from harness import (
     Session,
     StandIn,
     Target,
-    http_call,
 )
 
 HOST = "api.eu-1.crowdstrike.com"
@@ -56,14 +53,26 @@ class CrowdstrikeSession(Session):
     platform = "crowdstrike"
     tenant = "lab"
     capabilities = frozenset(
-        {DRIFT, DRIFT_FIX, DISABLE, DELETE, PRUNE, UNCHANGED, KEEPS_IDS, TAMPER_DELETE, COUNTS_WRITES, QUERY, BACKTEST}
+        {
+            DRIFT,
+            DRIFT_FIX,
+            DISABLE,
+            DELETE,
+            PRUNE,
+            UNCHANGED,
+            KEEPS_IDS,
+            TAMPER_DELETE,
+            COUNTS_WRITES,
+            QUERY,
+            BACKTEST,
+        }
     )
     query_for_test = "#event_simpleName=ProcessRollup2"
     platform_toml = (
-        "[platform]\nenabled = true\nname = \"CrowdStrike stand-in\"\n\n"
-        "[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n"
-        "[tenants.setup]\nssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\n"
-        "client_secret = \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n"
+        '[platform]\nenabled = true\nname = "CrowdStrike stand-in"\n\n'
+        '[[tenants]]\nname = "lab"\nstrategies = ["PREVIEW", "RELEASE"]\n'
+        '[tenants.setup]\nssl = true\napi = "EU-1"\nclient_id = "opentide-client"\n'
+        'client_secret = "$CROWDSTRIKE_CLIENT_SECRET"\ncustomer_id = "0123456789ABCDEF-12"\n'
     )
 
     def __init__(self, stand_in: StandIn, secret: str, proxy_env: dict[str, str]) -> None:
@@ -78,7 +87,10 @@ class CrowdstrikeSession(Session):
         return RuleSpec(
             uuid=self.new_uuid(prefix, index),
             name=f"{prefix} rule {index:04d}",
-            query=f"#event_simpleName=ProcessRollup2 FileName=\"tool{index:04d}-r{revision}.exe\" | groupBy([aid])",
+            query=(
+                f'#event_simpleName=ProcessRollup2 FileName="tool{index:04d}-r{revision}.exe"'
+                " | groupBy([aid])"
+            ),
             severity=REVISION_SEVERITY[revision % len(REVISION_SEVERITY)],
             index=index,
             revision=revision,
@@ -88,16 +100,19 @@ class CrowdstrikeSession(Session):
         start, end = rule.extra.get("start"), rule.extra.get("end")
         schedule = "      frequency: 1h\n      lookback: 2h\n"
         if start:
-            schedule += f"      start: \"{start}\"\n"
+            schedule += f'      start: "{start}"\n'
         if end:
-            schedule += f"      end: \"{end}\"\n"
+            schedule += f'      end: "{end}"\n'
         query = rule.query.replace("\\", "\\\\").replace('"', '\\"')
         return (
-            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.0\n  version: {rule.revision + 1}\n"
+            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.0\n"
+            f"  version: {rule.revision + 1}\n"
             "  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n"
-            f"description: Platform lifecycle rule {rule.index}.\nresponse:\n  alert_severity: {rule.severity}\n"
-            f"configurations:\n  crowdstrike:\n    status: {rule.status}\n    query: \"{query}\"\n"
-            f"    details:\n      trigger: verbose\n      outcome: detection\n    schedule:\n{schedule}"
+            f"description: Platform lifecycle rule {rule.index}.\n"
+            f"response:\n  alert_severity: {rule.severity}\n"
+            f'configurations:\n  crowdstrike:\n    status: {rule.status}\n    query: "{query}"\n'
+            "    details:\n      trigger: verbose\n      outcome: detection\n"
+            f"    schedule:\n{schedule}"
         )
 
     # -- the tenant, through Falcon's API ---------------------------------------------------
@@ -163,7 +178,9 @@ class CrowdstrikeSession(Session):
             raise RuntimeError(f"cannot tamper with {rule.name}: not on the tenant")
         remote = held[0]["rule_id"]
         if mode == "delete":
-            status, body = self.stand_in.http("DELETE", f"{RULES}?ids={remote}", headers=self._auth())
+            status, body = self.stand_in.http(
+                "DELETE", f"{RULES}?ids={remote}", headers=self._auth()
+            )
         else:
             patch = [{"id": remote, "search": {"filter": "#event_simpleName=Tampered"}}]
             status, body = self.stand_in.http("PATCH", RULES, patch, headers=self._auth())
@@ -196,17 +213,31 @@ def stop_bound_removed(run: Any) -> None:
     """A rule with a stop bound, the bound removed from the file: delete, create again (#3580)."""
     session: CrowdstrikeSession = run.session
     (rule,) = run.new_rules(1, 900)
-    bounded = dataclasses.replace(rule, extra={"start": "2026-01-02T03:04:05Z", "end": "2099-01-01T00:00:00Z"})
+    bounded = dataclasses.replace(
+        rule, extra={"start": "2026-01-02T03:04:05Z", "end": "2099-01-01T00:00:00Z"}
+    )
     run.write_rules([bounded])
     run.workspace.commit("e2e: a rule with a stop bound")
     created = run.deploy("--all")
-    run.require(created.exit_code == 0, "the bounded rule deploys", exit_code=created.exit_code, message=created.get("message"))
+    run.require(
+        created.exit_code == 0,
+        "the bounded rule deploys",
+        exit_code=created.exit_code,
+        message=created.get("message"),
+    )
     before = session.read(bounded)
     run.require(before.present, "the bounded rule is on the tenant")
     raw = before.raw[0]
-    run.expect(raw["operation"].get("stop_on") == "2099-01-01T00:00:00Z", "the tenant holds the stop bound", operation=raw["operation"])
+    run.expect(
+        raw["operation"].get("stop_on") == "2099-01-01T00:00:00Z",
+        "the tenant holds the stop bound",
+        operation=raw["operation"],
+    )
     old_id = before.vendor_id
-    run.expect(run.workspace.bound_id(bounded.uuid, session.tenant) == old_id, "deployment state records its id")
+    run.expect(
+        run.workspace.bound_id(bounded.uuid, session.tenant) == old_id,
+        "deployment state records its id",
+    )
     run.workspace.commit("e2e: deployment state")
     run.expect_in_sync(run.drift(), "with the stop bound")
 
@@ -214,8 +245,15 @@ def stop_bound_removed(run: Any) -> None:
     writes = session.write_count()
     again = run.deploy("--all")
     row = run.results_by_uuid(again).get(bounded.uuid, {})
-    run.expect(row.get("action") == "unchanged", "an unchanged bound rule is reported unchanged", row=row)
-    run.expect(session.write_count() == writes, "and nothing was sent to the tenant", before=writes, after=session.write_count())
+    run.expect(
+        row.get("action") == "unchanged", "an unchanged bound rule is reported unchanged", row=row
+    )
+    run.expect(
+        session.write_count() == writes,
+        "and nothing was sent to the tenant",
+        before=writes,
+        after=session.write_count(),
+    )
 
     # The bound leaves the file.
     free = dataclasses.replace(bounded, extra={"start": "2026-01-02T03:04:05Z"})
@@ -223,33 +261,69 @@ def stop_bound_removed(run: Any) -> None:
     run.workspace.commit("e2e: remove the stop bound")
     drift = run.drift()
     found = {f["uuid"]: f for f in drift.get("findings", default=[]) or []}
-    run.expect(found.get(bounded.uuid, {}).get("state") == "drifted", "drift reports the held stop bound", found=found.get(bounded.uuid))
+    run.expect(
+        found.get(bounded.uuid, {}).get("state") == "drifted",
+        "drift reports the held stop bound",
+        found=found.get(bounded.uuid),
+    )
     paths = [d.get("path") for d in found.get(bounded.uuid, {}).get("differences", [])]
     run.expect("operation.stop_on" in paths, "at operation.stop_on", paths=paths)
 
     command = run.deploy()
-    run.expect(command.exit_code == 0, "the deploy exits 0", exit_code=command.exit_code, message=command.get("message"))
+    run.expect(
+        command.exit_code == 0,
+        "the deploy exits 0",
+        exit_code=command.exit_code,
+        message=command.get("message"),
+    )
     row = run.results_by_uuid(command).get(bounded.uuid, {})
-    run.expect(row.get("status") == "deployed" and row.get("action") == "update", "the rule is deployed as an update", row=row)
+    run.expect(
+        row.get("status") == "deployed" and row.get("action") == "update",
+        "the rule is deployed as an update",
+        row=row,
+    )
     after = session.read(free)
     run.require(after.present, "the rule is on the tenant again")
     run.expect(after.vendor_id != old_id, "with a new vendor id", old=old_id, new=after.vendor_id)
-    run.expect(session.count(run.prefix + " rule 0900") == 1, "exactly one rule of that name: the old one was deleted")
-    run.expect(not session.read_by_id(old_id).present, "the old id is gone from the tenant", old=old_id)
+    run.expect(
+        session.count(run.prefix + " rule 0900") == 1,
+        "exactly one rule of that name: the old one was deleted",
+    )
+    run.expect(
+        not session.read_by_id(old_id).present, "the old id is gone from the tenant", old=old_id
+    )
     operation = after.raw[0]["operation"]
     run.expect(not operation.get("stop_on"), "the new rule has no stop bound", operation=operation)
-    run.expect(operation.get("start_on") == "2026-01-02T03:04:05Z", "the start bound the file sets is kept", operation=operation)
-    run.expect(run.workspace.bound_id(bounded.uuid, session.tenant) == after.vendor_id, "deployment state records the new id", recorded=run.workspace.bound_id(bounded.uuid, session.tenant))
-    run.expect(row.get("external_id") == after.vendor_id, "the result reports the new id", external_id=row.get("external_id"), tenant=after.vendor_id)
+    run.expect(
+        operation.get("start_on") == "2026-01-02T03:04:05Z",
+        "the start bound the file sets is kept",
+        operation=operation,
+    )
+    run.expect(
+        run.workspace.bound_id(bounded.uuid, session.tenant) == after.vendor_id,
+        "deployment state records the new id",
+        recorded=run.workspace.bound_id(bounded.uuid, session.tenant),
+    )
+    run.expect(
+        row.get("external_id") == after.vendor_id,
+        "the result reports the new id",
+        external_id=row.get("external_id"),
+        tenant=after.vendor_id,
+    )
     run.workspace.commit("e2e: deployment state")
     run.expect_in_sync(run.drift(), "after the recreation")
 
-    # And a block with no start at all: the tenant's own start is kept, no drift (the start is not drift).
+    # And a block with no start at all: the tenant's own start is kept, no drift (it is not drift).
     nostart = dataclasses.replace(session.updated(free), extra={})
     run.write_rules([nostart])
     run.workspace.commit("e2e: remove the start bound")
     command = run.deploy()
-    run.expect(command.exit_code == 0, "a removed start deploys", exit_code=command.exit_code, message=command.get("message"))
+    run.expect(
+        command.exit_code == 0,
+        "a removed start deploys",
+        exit_code=command.exit_code,
+        message=command.get("message"),
+    )
     kept = session.read(nostart).raw[0]["operation"].get("start_on")
     run.expect(kept == "2026-01-02T03:04:05Z", "the tenant keeps its start", start=kept)
     run.workspace.commit("e2e: deployment state")
@@ -261,7 +335,9 @@ class CrowdstrikeStandIn(Target):
     """The CrowdStrike stand-in behind the route proxy."""
 
     name = "crowdstrike-stand-in"
-    description = "CrowdStrike Falcon: tests/cassettes/crowdstrike/tenant.py behind `cargo xtask route-proxy`"
+    description = (
+        "CrowdStrike Falcon: tests/cassettes/crowdstrike/tenant.py behind `cargo xtask route-proxy`"
+    )
 
     def prerequisites(self) -> str | None:
         if RouteProxy.command() is None:
@@ -271,7 +347,9 @@ class CrowdstrikeStandIn(Target):
     @contextlib.contextmanager
     def attach(self, context: AttachContext) -> Iterator[CrowdstrikeSession]:
         secret = secrets.token_hex(16)
-        with StandIn.start("crowdstrike", {"CROWDSTRIKE_CLIENT_SECRET": secret}, sys.executable) as stand_in:
+        with StandIn.start(
+            "crowdstrike", {"CROWDSTRIKE_CLIENT_SECRET": secret}, sys.executable
+        ) as stand_in:
             proxy = context.route_proxy({HOST: stand_in.url})
             yield CrowdstrikeSession(stand_in, secret, proxy.env)
 

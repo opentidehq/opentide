@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import secrets
 import sys
 from collections.abc import Iterator
@@ -52,16 +51,29 @@ class SysdigSession(Session):
 
     platform = "sysdig"
     tenant = "lab"
-    capabilities = frozenset({DRIFT, DRIFT_FIX, DISABLE, DELETE, PRUNE, UNCHANGED, KEEPS_IDS, TAMPER_DELETE, RECREATES_LOST, COUNTS_WRITES})
+    capabilities = frozenset(
+        {
+            DRIFT,
+            DRIFT_FIX,
+            DISABLE,
+            DELETE,
+            PRUNE,
+            UNCHANGED,
+            KEEPS_IDS,
+            TAMPER_DELETE,
+            RECREATES_LOST,
+            COUNTS_WRITES,
+        }
+    )
 
     def __init__(self, stand_in: StandIn, token: str) -> None:
         self.stand_in = stand_in
         self.token = token
         self.env = {"SYSDIG_SECURE_API_TOKEN": token}
         self.base_toml = (
-            "[platform]\nenabled = true\nname = \"Sysdig stand-in\"\n\n"
-            "[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n"
-            f"[tenants.setup]\nurl = \"{stand_in.url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+            '[platform]\nenabled = true\nname = "Sysdig stand-in"\n\n'
+            '[[tenants]]\nname = "lab"\nstrategies = ["PREVIEW", "RELEASE"]\n'
+            f'[tenants.setup]\nurl = "{stand_in.url}"\napi_token = "$SYSDIG_SECURE_API_TOKEN"\n'
             f"policies = [{{ id = {POLICY_ID} }}]\n"
         )
         self.platform_toml = self.base_toml
@@ -87,11 +99,14 @@ class SysdigSession(Session):
     def render_rule(self, rule: RuleSpec) -> str:
         condition = rule.query.replace("\\", "\\\\").replace('"', '\\"')
         return (
-            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.0\n  version: {rule.revision + 1}\n"
+            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.0\n"
+            f"  version: {rule.revision + 1}\n"
             "  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n"
-            f"description: Platform lifecycle rule {rule.index}.\nresponse:\n  alert_severity: {rule.severity}\n"
-            f"configurations:\n  sysdig:\n    schema: platform::sysdig::1.0\n    status: {rule.status}\n"
-            f"    condition: \"{condition}\"\n    tags: [container]\n"
+            f"description: Platform lifecycle rule {rule.index}.\n"
+            f"response:\n  alert_severity: {rule.severity}\n"
+            "configurations:\n  sysdig:\n    schema: platform::sysdig::1.0\n"
+            f"    status: {rule.status}\n"
+            f'    condition: "{condition}"\n    tags: [container]\n'
         )
 
     # -- the tenant, through the platform's API ----------------------------------------------
@@ -130,13 +145,17 @@ class SysdigSession(Session):
         )
 
     def count(self, prefix: str) -> int:
-        return sum(1 for rule in self._admin()["rules"] if str(rule.get("name", "")).startswith(prefix))
+        return sum(
+            1 for rule in self._admin()["rules"] if str(rule.get("name", "")).startswith(prefix)
+        )
 
     def _leave_policies(self, name: str) -> None:
         for policy in self._policies():
             if name in policy.get("ruleNames", []):
                 names = [n for n in policy["ruleNames"] if n != name]
-                status, body = self._call("PUT", f"/api/v2/policies/{policy['id']}", {**policy, "ruleNames": names})
+                status, body = self._call(
+                    "PUT", f"/api/v2/policies/{policy['id']}", {**policy, "ruleNames": names}
+                )
                 if status != 200:
                     raise RuntimeError(f"leaving policy {policy['id']} answered {status}: {body}")
 
@@ -150,7 +169,9 @@ class SysdigSession(Session):
             status, body = self._call("DELETE", f"/api/secure/rules/{current['id']}")
         else:
             edited = json.loads(json.dumps(current))
-            edited["details"]["condition"]["condition"] = 'spawned_process and proc.name = "tampered"'
+            edited["details"]["condition"]["condition"] = (
+                'spawned_process and proc.name = "tampered"'
+            )
             status, body = self._call("PUT", f"/api/secure/rules/{current['id']}", edited)
         if status not in (200, 204):
             raise RuntimeError(f"tamper ({mode}) answered {status}: {body}")
@@ -211,23 +232,32 @@ def _definitions_toml(base: str, entries: str) -> str:
 
 
 def falco_definitions(run: Any) -> None:
-    """Falco macros and lists: create, update, unchanged, append delete, ``--retire-definitions``."""
+    """Falco macros and lists: create, update, unchanged, append, ``--retire-definitions``."""
     session: SysdigSession = run.session
     stem = run.prefix.replace("-", "_")
-    shells, spawn, hook = f"{stem}_shells", f"{stem}_spawn", f"{stem}_spawn"
+    shells, spawn = f"{stem}_shells", f"{stem}_spawn"
     base = session.base_toml
 
-    def entries(*, items: str = '"bash", "sh"', condition: str = "proc.name in ({shells})", append: bool = True) -> str:
+    def entries(
+        *,
+        items: str = '"bash", "sh"',
+        condition: str = "proc.name in ({shells})",
+        append: bool = True,
+    ) -> str:
         text = (
             f'[[lists]]\nname = "{shells}"\ntenants = ["lab"]\nitems = [{items}]\n\n'
-            f'[[macros]]\nname = "{spawn}"\ntenants = ["lab"]\ncondition = "{condition.format(shells=shells)}"\n'
+            f'[[macros]]\nname = "{spawn}"\ntenants = ["lab"]\n'
+            f'condition = "{condition.format(shells=shells)}"\n'
         )
         if append:
-            text += f'\n[[macros]]\nname = "{spawn}"\ntenants = ["lab"]\nappend = true\ncondition = "and container"\n'
+            text += f'\n[[macros]]\nname = "{spawn}"\ntenants = ["lab"]\n'
+            text += 'append = true\ncondition = "and container"\n'
         return text
 
     def write(toml_text: str) -> None:
-        run.workspace.write(f".opentide/configurations/platforms/{session.platform}.toml", toml_text)
+        run.workspace.write(
+            f".opentide/configurations/platforms/{session.platform}.toml", toml_text
+        )
         run.workspace.commit("e2e: falco definitions")
 
     def sysdig_rows(command: Any) -> dict[str, dict[str, Any]]:
@@ -242,20 +272,47 @@ def falco_definitions(run: Any) -> None:
 
     # 1. the dry run shows one row per entry, then a full run creates them.
     dry = run.deploy("--all", "--dry-run")
-    run.expect(dry.exit_code == 0, "the dry run with definitions exits 0", exit_code=dry.exit_code, message=dry.get("message"))
+    run.expect(
+        dry.exit_code == 0,
+        "the dry run with definitions exits 0",
+        exit_code=dry.exit_code,
+        message=dry.get("message"),
+    )
     rows = sysdig_rows(dry)
-    run.expect(set(rows) >= {f"list/{shells}", f"macro/{spawn}", f"macro/{spawn}/append"}, "one row per entry", rows=sorted(rows))
-    run.expect(all(row.get("action") == "create" for row in rows.values()), "each is a create", rows={k: v.get("action") for k, v in rows.items()})
+    run.expect(
+        set(rows) >= {f"list/{shells}", f"macro/{spawn}", f"macro/{spawn}/append"},
+        "one row per entry",
+        rows=sorted(rows),
+    )
+    run.expect(
+        all(row.get("action") == "create" for row in rows.values()),
+        "each is a create",
+        rows={k: v.get("action") for k, v in rows.items()},
+    )
     run.expect(not session.definitions(run.prefix), "the dry run created nothing on the tenant")
     done = run.deploy("--all")
-    run.expect(done.exit_code == 0, "the deploy with definitions exits 0", exit_code=done.exit_code, message=done.get("message"))
-    held = {(d["kind"], d["name"], bool(d.get("append"))): d for d in session.definitions(run.prefix)}
-    run.expect(set(held) == {("list", shells, False), ("macro", spawn, False), ("macro", spawn, True)}, "the tenant holds the list, the macro and its append", held=sorted(map(str, held)))
+    run.expect(
+        done.exit_code == 0,
+        "the deploy with definitions exits 0",
+        exit_code=done.exit_code,
+        message=done.get("message"),
+    )
+    held = {
+        (d["kind"], d["name"], bool(d.get("append"))): d for d in session.definitions(run.prefix)
+    }
+    run.expect(
+        set(held) == {("list", shells, False), ("macro", spawn, False), ("macro", spawn, True)},
+        "the tenant holds the list, the macro and its append",
+        held=sorted(map(str, held)),
+    )
     state_path = f".opentide/states/sysdig-falco/{session.tenant}.json"
     state_file = run.workspace.root / state_path
     run.expect(state_file.is_file(), "the tenant's Falco state file is written", path=state_path)
     if state_file.is_file():
-        recorded = {(e["kind"], e["name"], e["append"]): str(e["id"]) for e in json.loads(state_file.read_text())["entries"]}
+        recorded = {
+            (e["kind"], e["name"], e["append"]): str(e["id"])
+            for e in json.loads(state_file.read_text())["entries"]
+        }
         ids = {k: str(v["id"]) for k, v in held.items()}
         run.expect(recorded == ids, "it records each entry's id", recorded=recorded, tenant=ids)
     run.expect(session.read(named).present, "the rule that names the macro is deployed")
@@ -266,18 +323,38 @@ def falco_definitions(run: Any) -> None:
     again = run.deploy("--all")
     unchanged = {k: v.get("action") for k, v in sysdig_rows(again).items()}
     run.expect(again.exit_code == 0, "a redeploy exits 0", exit_code=again.exit_code)
-    run.expect(all(a == "unchanged" for a in unchanged.values()) and unchanged, "unchanged entries are reported unchanged", rows=unchanged)
-    run.expect(session.write_count() == writes, "a redeploy sends no write", before=writes, after=session.write_count())
+    run.expect(
+        all(a == "unchanged" for a in unchanged.values()) and unchanged,
+        "unchanged entries are reported unchanged",
+        rows=unchanged,
+    )
+    run.expect(
+        session.write_count() == writes,
+        "a redeploy sends no write",
+        before=writes,
+        after=session.write_count(),
+    )
 
     # 3. a changed list is updated in place (the same id, the next version).
-    before = {k: v for k, v in held.items()}
+    before = dict(held)
     write(_definitions_toml(base, entries(items='"bash", "sh", "zsh"')))
     updated = run.deploy("--all")
-    run.expect(updated.exit_code == 0, "an update exits 0", exit_code=updated.exit_code, message=updated.get("message"))
-    after = {(d["kind"], d["name"], bool(d.get("append"))): d for d in session.definitions(run.prefix)}
+    run.expect(
+        updated.exit_code == 0,
+        "an update exits 0",
+        exit_code=updated.exit_code,
+        message=updated.get("message"),
+    )
+    after = {
+        (d["kind"], d["name"], bool(d.get("append"))): d for d in session.definitions(run.prefix)
+    }
     list_key = ("list", shells, False)
     run.expect(after[list_key]["id"] == before[list_key]["id"], "the list keeps its id")
-    run.expect(after[list_key]["items"]["items"] == ["bash", "sh", "zsh"], "and holds the new items", items=after[list_key].get("items"))
+    run.expect(
+        after[list_key]["items"]["items"] == ["bash", "sh", "zsh"],
+        "and holds the new items",
+        items=after[list_key].get("items"),
+    )
     run.expect(after[list_key]["version"] == before[list_key]["version"] + 1, "at the next version")
     run.workspace.commit("e2e: deployment state")
     run.expect_in_sync(run.drift(), "with definitions")
@@ -285,9 +362,18 @@ def falco_definitions(run: Any) -> None:
     # 4. the append leaves the file: it is deleted; the base stays.
     write(_definitions_toml(base, entries(append=False)))
     removed = run.deploy("--all")
-    run.expect(removed.exit_code == 0, "removing an append exits 0", exit_code=removed.exit_code, message=removed.get("message"))
+    run.expect(
+        removed.exit_code == 0,
+        "removing an append exits 0",
+        exit_code=removed.exit_code,
+        message=removed.get("message"),
+    )
     kinds = {(d["kind"], d["name"], bool(d.get("append"))) for d in session.definitions(run.prefix)}
-    run.expect(("macro", spawn, True) not in kinds, "the append is deleted on the tenant", kinds=sorted(map(str, kinds)))
+    run.expect(
+        ("macro", spawn, True) not in kinds,
+        "the append is deleted on the tenant",
+        kinds=sorted(map(str, kinds)),
+    )
     run.expect(("macro", spawn, False) in kinds, "its base stays")
     run.workspace.commit("e2e: deployment state")
 
@@ -297,25 +383,54 @@ def falco_definitions(run: Any) -> None:
     run.write_rules([named_free])
     run.workspace.commit("e2e: the rule stops naming the macro")
     plain = run.deploy("--all")
-    run.expect(plain.exit_code == 0, "a full run with bases left exits 0", exit_code=plain.exit_code, message=plain.get("message"))
+    run.expect(
+        plain.exit_code == 0,
+        "a full run with bases left exits 0",
+        exit_code=plain.exit_code,
+        message=plain.get("message"),
+    )
     still = {(d["kind"], d["name"]) for d in session.definitions(run.prefix)}
-    run.expect({("list", shells), ("macro", spawn)} <= still, "without --retire-definitions the bases stay on the tenant", still=sorted(still))
-    retirable = [r for r in (plain.get("changes", default=[]) or []) if r.get("action") == "retirable"]
+    run.expect(
+        {("list", shells), ("macro", spawn)} <= still,
+        "without --retire-definitions the bases stay on the tenant",
+        still=sorted(still),
+    )
+    retirable = [
+        r for r in (plain.get("changes", default=[]) or []) if r.get("action") == "retirable"
+    ]
     run.expect(len(retirable) == 2, "both are reported retirable", rows=retirable)
     run.workspace.commit("e2e: deployment state")
 
-    # 6. --retire-definitions deletes a base only after the checks hold: the tenant needs a committed snapshot.
+    # 6. --retire-definitions deletes a base only after the checks hold (a committed snapshot).
     refused = run.deploy("--all", "--retire-definitions")
     codes = json.dumps(refused.json)
-    run.expect("sysdig_falco_unverified" in codes or refused.exit_code != 0, "no snapshot: the bases are not retired", exit_code=refused.exit_code)
+    run.expect(
+        "sysdig_falco_unverified" in codes or refused.exit_code != 0,
+        "no snapshot: the bases are not retired",
+        exit_code=refused.exit_code,
+    )
     run.expect(len(session.definitions(run.prefix)) == 2, "so both are still on the tenant")
     sync = run.run("sync", "sysdig", "--tenant", session.tenant)
-    run.expect(sync.exit_code == 0, "sync sysdig writes the snapshot", exit_code=sync.exit_code, message=sync.get("message"))
+    run.expect(
+        sync.exit_code == 0,
+        "sync sysdig writes the snapshot",
+        exit_code=sync.exit_code,
+        message=sync.get("message"),
+    )
     run.workspace.commit("e2e: sysdig snapshot")
     retire = run.deploy("--all", "--retire-definitions")
-    run.expect(retire.exit_code == 0, "--retire-definitions exits 0", exit_code=retire.exit_code, message=retire.get("message"))
+    run.expect(
+        retire.exit_code == 0,
+        "--retire-definitions exits 0",
+        exit_code=retire.exit_code,
+        message=retire.get("message"),
+    )
     left = session.definitions(run.prefix)
-    run.expect(not left, "both bases are retired from the tenant", left=[(d["kind"], d["name"]) for d in left])
+    run.expect(
+        not left,
+        "both bases are retired from the tenant",
+        left=[(d["kind"], d["name"]) for d in left],
+    )
     run.expect(not state_file.is_file(), "and the state file is gone with its last entry")
     run.workspace.commit("e2e: deployment state")
     run.expect_in_sync(run.drift(), "after retiring the definitions")
@@ -332,14 +447,17 @@ class SysdigStandIn(Target):
     """The Sysdig Secure stand-in."""
 
     name = "sysdig-stand-in"
-    description = "Sysdig Secure: tests/cassettes/sysdig/tenant.py, reached through the tenant's url"
+    description = (
+        "Sysdig Secure: tests/cassettes/sysdig/tenant.py, reached through the tenant's url"
+    )
 
     @contextlib.contextmanager
     def attach(self, context: AttachContext) -> Iterator[SysdigSession]:
         token = secrets.token_hex(16)
-        with StandIn.start("sysdig", {"SYSDIG_SECURE_API_TOKEN": token}, sys.executable) as stand_in:
+        with StandIn.start(
+            "sysdig", {"SYSDIG_SECURE_API_TOKEN": token}, sys.executable
+        ) as stand_in:
             yield SysdigSession(stand_in, token)
 
 
-_ = re
 TARGETS = [SysdigStandIn()]

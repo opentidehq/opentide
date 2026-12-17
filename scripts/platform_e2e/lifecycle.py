@@ -185,7 +185,9 @@ class Lifecycle:
 
     def deploy(self, *args: str, strategy: str = "RELEASE") -> Command:
         """``deploy --strategy RELEASE <args>`` on the session's platform."""
-        return self.run("deploy", "--strategy", strategy, "--platform", self.session.platform, *args)
+        return self.run(
+            "deploy", "--strategy", strategy, "--platform", self.session.platform, *args
+        )
 
     def results_by_uuid(self, command: Command) -> dict[str, dict[str, Any]]:
         """The ``results`` rows of a deploy document by rule uuid (the row's ``id``)."""
@@ -193,7 +195,7 @@ class Lifecycle:
         return {row.get("id"): row for row in rows if isinstance(row, dict)}
 
     def changes_by_uuid(self, command: Command) -> dict[str, dict[str, Any]]:
-        """The ``changes`` rows (the plan) by uuid; Falco definition rows have none and are left out."""
+        """The ``changes`` rows (the plan) by uuid; Falco definition rows have none (left out)."""
         rows = command.get("changes", default=[]) or []
         return {row["uuid"]: row for row in rows if isinstance(row, dict) and row.get("uuid")}
 
@@ -223,7 +225,14 @@ class Lifecycle:
         summary = command.get("summary", default={}) or {}
         bad = {
             key: summary.get(key)
-            for key in ("drifted", "missing", "lingering", "not_deployed", "unreadable", "not_reached")
+            for key in (
+                "drifted",
+                "missing",
+                "lingering",
+                "not_deployed",
+                "unreadable",
+                "not_reached",
+            )
             if summary.get(key)
         }
         self.expect(not bad, f"{what}: drift counts nothing out of step", counts=bad)
@@ -259,7 +268,11 @@ class Lifecycle:
                     seen=seen.severity,
                 )
             if enabled is not None and seen.enabled is not None:
-                self.expect(seen.enabled is enabled, f"{where} is {'enabled' if enabled else 'disabled'}", seen=seen.enabled)
+                self.expect(
+                    seen.enabled is enabled,
+                    f"{where} is {'enabled' if enabled else 'disabled'}",
+                    seen=seen.enabled,
+                )
 
     def remember_ids(self, rules: list[RuleSpec]) -> None:
         """Remember the vendor id the tenant gives each rule."""
@@ -303,7 +316,11 @@ class Lifecycle:
         command = self.run("validate")
         self.expect(command.exit_code == 0, "validate exits 0", exit_code=command.exit_code)
         self.expect(command.get("ok") is True, "validate: ok")
-        self.expect(command.get("summary", "errors") == 0, "validate: no error", summary=command.get("summary"))
+        self.expect(
+            command.get("summary", "errors") == 0,
+            "validate: no error",
+            summary=command.get("summary"),
+        )
         self.expect(
             (command.get("summary", "objects", default=0) or 0) >= len(self.rules),
             "validate checked every rule",
@@ -311,7 +328,9 @@ class Lifecycle:
 
     def step_validate_query_live(self) -> None:
         command = self.run("validate", "query", "--live", "--platform", self.session.platform)
-        self.expect(command.exit_code == 0, "validate query --live exits 0", exit_code=command.exit_code)
+        self.expect(
+            command.exit_code == 0, "validate query --live exits 0", exit_code=command.exit_code
+        )
         self.expect(command.get("ok") is True, "validate query --live: ok")
 
     def step_review(self) -> None:
@@ -320,7 +339,12 @@ class Lifecycle:
         self.expect(command.get("dry_run") is True, "dry run says so")
         planned = set((command.get("plan", default={}) or {}).get(self.session.platform, []))
         want = {rule.uuid for rule in self.rules}
-        self.expect(planned == want, "the plan holds every rule and no other", missing=sorted(want - planned), extra=sorted(planned - want))
+        self.expect(
+            planned == want,
+            "the plan holds every rule and no other",
+            missing=sorted(want - planned),
+            extra=sorted(planned - want),
+        )
         changes = self.changes_by_uuid(command)
         actions = {uuid: row.get("action") for uuid, row in changes.items()}
         self.expect(
@@ -328,25 +352,46 @@ class Lifecycle:
             "the plan creates every rule",
             actions=_count(actions.values()),
         )
-        self.expect(command.get("summary", "create") == len(want), "the plan's tally counts every create", summary=command.get("summary"))
-        self.expect(self.session.count(self.prefix) == 0, "a dry run sent nothing: the tenant holds no rule")
+        self.expect(
+            command.get("summary", "create") == len(want),
+            "the plan's tally counts every create",
+            summary=command.get("summary"),
+        )
+        self.expect(
+            self.session.count(self.prefix) == 0, "a dry run sent nothing: the tenant holds no rule"
+        )
 
     def step_deploy(self) -> None:
         command = self.deploy("--all")
-        self.expect(command.exit_code == 0, "deploy exits 0", exit_code=command.exit_code, message=command.get("message"))
+        self.expect(
+            command.exit_code == 0,
+            "deploy exits 0",
+            exit_code=command.exit_code,
+            message=command.get("message"),
+        )
         rows = self.results_by_uuid(command)
         want = {rule.uuid for rule in self.rules}
         self.expect(set(rows) >= want, "every rule has a result", missing=sorted(want - set(rows)))
         for rule in self.rules:
             row = rows.get(rule.uuid, {})
             self.expect(
-                row.get("status") == "deployed" and row.get("action") == "create" and not row.get("error"),
+                row.get("status") == "deployed"
+                and row.get("action") == "create"
+                and not row.get("error"),
                 f"{rule.name}: created",
                 row=_short(row),
             )
-        self.expect(command.get("summary", "create") == len(want), "the tally counts every create", summary=command.get("summary"))
+        self.expect(
+            command.get("summary", "create") == len(want),
+            "the tally counts every create",
+            summary=command.get("summary"),
+        )
         self.expect(command.get("summary", "failed") == 0, "no rule failed")
-        self.expect(self.session.count(self.prefix) == len(want), "the tenant holds exactly the rules sent", count=self.session.count(self.prefix))
+        self.expect(
+            self.session.count(self.prefix) == len(want),
+            "the tenant holds exactly the rules sent",
+            count=self.session.count(self.prefix),
+        )
         self.check_shards(self.rules)
         self.remember_ids(self.rules)
         self.workspace.commit("e2e: deployment state")
@@ -362,21 +407,46 @@ class Lifecycle:
         command = self.deploy("--all")
         self.expect(command.exit_code == 0, "redeploy exits 0", exit_code=command.exit_code)
         rows = self.results_by_uuid(command)
-        actions = {uuid: row.get("action") for uuid, row in rows.items() if uuid in {r.uuid for r in self.rules}}
-        self.expect(not any(a == "create" for a in actions.values()), "a redeploy creates nothing", actions=_count(actions.values()))
+        actions = {
+            uuid: row.get("action")
+            for uuid, row in rows.items()
+            if uuid in {r.uuid for r in self.rules}
+        }
+        self.expect(
+            not any(a == "create" for a in actions.values()),
+            "a redeploy creates nothing",
+            actions=_count(actions.values()),
+        )
         if self.session.has(UNCHANGED):
             self.expect(
                 all(a == "unchanged" for a in actions.values()) and len(actions) == len(self.rules),
                 "a redeploy reports every rule unchanged",
                 actions=_count(actions.values()),
             )
-            self.expect(command.get("summary", "unchanged") == len(self.rules), "the tally counts every rule unchanged", summary=command.get("summary"))
+            self.expect(
+                command.get("summary", "unchanged") == len(self.rules),
+                "the tally counts every rule unchanged",
+                summary=command.get("summary"),
+            )
         if before is not None and self.session.has(UNCHANGED):
-            self.expect(self.session.write_count() == before, "a redeploy sent no write to the tenant", before=before, after=self.session.write_count())
-        self.expect(self.session.count(self.prefix) == len(self.rules), "still one rule per rule file on the tenant")
+            self.expect(
+                self.session.write_count() == before,
+                "a redeploy sent no write to the tenant",
+                before=before,
+                after=self.session.write_count(),
+            )
+        self.expect(
+            self.session.count(self.prefix) == len(self.rules),
+            "still one rule per rule file on the tenant",
+        )
         for rule in self.rules:
             seen = self.session.read(rule)
-            self.expect(seen.vendor_id == self.ids.get(rule.uuid), f"{rule.name}: the vendor id did not change", before=self.ids.get(rule.uuid), after=seen.vendor_id)
+            self.expect(
+                seen.vendor_id == self.ids.get(rule.uuid),
+                f"{rule.name}: the vendor id did not change",
+                before=self.ids.get(rule.uuid),
+                after=seen.vendor_id,
+            )
         self.check_shards(self.rules)
 
     def _subset(self) -> list[RuleSpec]:
@@ -386,22 +456,41 @@ class Lifecycle:
         subset = self._subset()
         for rule in subset:
             new = self.session.updated(rule)
-            self.expect(new.query != rule.query or new.severity != rule.severity, "an update changes the rule")
+            self.expect(
+                new.query != rule.query or new.severity != rule.severity,
+                "an update changes the rule",
+            )
             self.replace(rule, new)
         changed = [r for r in self.rules if r.revision > 0]
         self.write_rules(changed)
         self.workspace.commit("e2e: update a subset")
         # No --all: the deploy reads the files the last commit changed.
         command = self.deploy()
-        self.expect(command.exit_code == 0, "deploy of the changed rules exits 0", exit_code=command.exit_code)
+        self.expect(
+            command.exit_code == 0,
+            "deploy of the changed rules exits 0",
+            exit_code=command.exit_code,
+        )
         planned = set((command.get("plan", default={}) or {}).get(self.session.platform, []))
-        self.expect(planned == {r.uuid for r in changed}, "only the changed rules are deployed", planned=len(planned), changed=len(changed))
+        self.expect(
+            planned == {r.uuid for r in changed},
+            "only the changed rules are deployed",
+            planned=len(planned),
+            changed=len(changed),
+        )
         rows = self.results_by_uuid(command)
         for rule in changed:
             row = rows.get(rule.uuid, {})
-            self.expect(row.get("action") == "update" and row.get("status") == "deployed", f"{rule.name}: updated", row=_short(row))
+            self.expect(
+                row.get("action") == "update" and row.get("status") == "deployed",
+                f"{rule.name}: updated",
+                row=_short(row),
+            )
         self.confirm_on_tenant(self.rules, what="after update")
-        self.expect(self.session.count(self.prefix) == len(self.rules), "an update adds no rule on the tenant")
+        self.expect(
+            self.session.count(self.prefix) == len(self.rules),
+            "an update adds no rule on the tenant",
+        )
         self.check_shards(self.rules)
         self.workspace.commit("e2e: deployment state")
 
@@ -413,50 +502,103 @@ class Lifecycle:
         self.session.tamper(target, "edit")
         seen = self.session.read(target)
         self.expect(
-            self.session.normalise_query(seen.query) != self.session.normalise_query(target.query) or seen.enabled is not True,
+            self.session.normalise_query(seen.query) != self.session.normalise_query(target.query)
+            or seen.enabled is not True,
             "the tamper changed the rule on the tenant",
             seen=_short(seen.brief()),
         )
         command = self.drift()
         self.expect(command.exit_code == 1, "drift exits 1", exit_code=command.exit_code)
-        self.expect(command.get("failure", "code") == "drift_found", "drift's failure is drift_found", failure=command.get("failure"))
+        self.expect(
+            command.get("failure", "code") == "drift_found",
+            "drift's failure is drift_found",
+            failure=command.get("failure"),
+        )
         findings = command.get("findings", default=[]) or []
         found = {f.get("uuid"): f for f in findings if f.get("kind") == "rule"}
-        self.expect(set(found) == {target.uuid}, "drift names the tampered rule and no other", found=sorted(found))
-        self.expect(found.get(target.uuid, {}).get("state") == "drifted", "the tampered rule is drifted", state=found.get(target.uuid, {}).get("state"))
+        self.expect(
+            set(found) == {target.uuid},
+            "drift names the tampered rule and no other",
+            found=sorted(found),
+        )
+        self.expect(
+            found.get(target.uuid, {}).get("state") == "drifted",
+            "the tampered rule is drifted",
+            state=found.get(target.uuid, {}).get("state"),
+        )
         self.expect(bool(found.get(target.uuid, {}).get("differences")), "drift lists what differs")
 
     def step_drift_fix(self) -> None:
         target = self.rules[-1]
         # Normally `drift_detect` tampered with the rule; the fix does not depend on its verdict.
-        if self.session.normalise_query(self.session.read(target).query) == self.session.normalise_query(target.query):
+        if self.session.normalise_query(
+            self.session.read(target).query
+        ) == self.session.normalise_query(target.query):
             self.session.tamper(target, "edit")
         dry = self.run("drift", "fix", "--platform", self.session.platform, "--to", "tenant")
         self.expect(dry.exit_code == 0, "drift fix without --yes exits 0", exit_code=dry.exit_code)
-        self.expect(self.session.normalise_query(self.session.read(target).query) != self.session.normalise_query(target.query), "drift fix without --yes writes nothing")
-        command = self.run("drift", "fix", "--platform", self.session.platform, "--to", "tenant", "--yes")
-        self.expect(command.exit_code == 0, "drift fix --yes exits 0", exit_code=command.exit_code, message=command.get("message"))
-        fixes = [f for f in (command.get("fixes", default=[]) or []) if f.get("uuid") == target.uuid]
-        self.expect(len(fixes) == 1 and fixes[0].get("result") == "applied", "the fix of the tampered rule was applied", fixes=_short(fixes))
+        self.expect(
+            self.session.normalise_query(self.session.read(target).query)
+            != self.session.normalise_query(target.query),
+            "drift fix without --yes writes nothing",
+        )
+        command = self.run(
+            "drift", "fix", "--platform", self.session.platform, "--to", "tenant", "--yes"
+        )
+        self.expect(
+            command.exit_code == 0,
+            "drift fix --yes exits 0",
+            exit_code=command.exit_code,
+            message=command.get("message"),
+        )
+        fixes = [
+            f for f in (command.get("fixes", default=[]) or []) if f.get("uuid") == target.uuid
+        ]
+        self.expect(
+            len(fixes) == 1 and fixes[0].get("result") == "applied",
+            "the fix of the tampered rule was applied",
+            fixes=_short(fixes),
+        )
         self.confirm_on_tenant(self.rules, what="after drift fix")
         self.expect_in_sync(self.drift(), "after drift fix")
-        self.expect(self.session.count(self.prefix) == len(self.rules), "the fix leaves one rule per file")
+        self.expect(
+            self.session.count(self.prefix) == len(self.rules), "the fix leaves one rule per file"
+        )
         self.check_shards(self.rules)
         self.workspace.commit("e2e: deployment state")
 
     def step_drift_missing(self) -> None:
         target = self.rules[-1]
         self.session.tamper(target, "delete")
-        self.expect(not self.session.read(target).present, "the tamper deleted the rule on the tenant")
+        self.expect(
+            not self.session.read(target).present, "the tamper deleted the rule on the tenant"
+        )
         command = self.drift()
         self.expect(command.exit_code == 1, "drift exits 1", exit_code=command.exit_code)
-        found = {f.get("uuid"): f for f in (command.get("findings", default=[]) or []) if f.get("kind") == "rule"}
-        self.expect(found.get(target.uuid, {}).get("state") == "missing", "the deleted rule is missing", found=_short(found))
-        fix = self.run("drift", "fix", "--platform", self.session.platform, "--to", "tenant", "--yes")
+        found = {
+            f.get("uuid"): f
+            for f in (command.get("findings", default=[]) or [])
+            if f.get("kind") == "rule"
+        }
+        self.expect(
+            found.get(target.uuid, {}).get("state") == "missing",
+            "the deleted rule is missing",
+            found=_short(found),
+        )
+        fix = self.run(
+            "drift", "fix", "--platform", self.session.platform, "--to", "tenant", "--yes"
+        )
         if self.session.has(RECREATES_LOST):
-            self.expect(fix.exit_code == 0, "drift fix of a missing rule exits 0", exit_code=fix.exit_code, message=fix.get("message"))
+            self.expect(
+                fix.exit_code == 0,
+                "drift fix of a missing rule exits 0",
+                exit_code=fix.exit_code,
+                message=fix.get("message"),
+            )
             self.confirm_on_tenant(self.rules, what="after fixing a missing rule")
-            self.expect(self.session.count(self.prefix) == len(self.rules), "the fix creates the rule once")
+            self.expect(
+                self.session.count(self.prefix) == len(self.rules), "the fix creates the rule once"
+            )
             self.expect_in_sync(self.drift(), "after fixing a missing rule")
             self.check_shards(self.rules)
             self.workspace.commit("e2e: deployment state")
@@ -464,21 +606,45 @@ class Lifecycle:
             # The platform does not create again a rule it lost: the deploy fails that rule by name
             # and sends nothing that would duplicate it; the user forgets the id (below).
             mine = [f for f in (fix.get("fixes", default=[]) or []) if f.get("uuid") == target.uuid]
-            self.expect(fix.exit_code == 1, "drift fix cannot bring a lost rule back: exit 1", exit_code=fix.exit_code, message=fix.get("message"))
-            self.expect(len(mine) == 1 and mine[0].get("result") == "failed", "the lost rule's fix failed", fix=_short(mine))
-            self.expect(not self.session.read(target).present, "and the rule is not created behind the recorded id")
-            self.expect(self.session.count(self.prefix) == len(self.rules) - 1, "no duplicate was created")
+            self.expect(
+                fix.exit_code == 1,
+                "drift fix cannot bring a lost rule back: exit 1",
+                exit_code=fix.exit_code,
+                message=fix.get("message"),
+            )
+            self.expect(
+                len(mine) == 1 and mine[0].get("result") == "failed",
+                "the lost rule's fix failed",
+                fix=_short(mine),
+            )
+            self.expect(
+                not self.session.read(target).present,
+                "and the rule is not created behind the recorded id",
+            )
+            self.expect(
+                self.session.count(self.prefix) == len(self.rules) - 1, "no duplicate was created"
+            )
         if not self.session.read(target).present:
             # The fix could not bring the rule back (reported above). Recover the way a user would,
             # so that the steps after this one test what they test: forget the lost id and deploy.
             self.note(recovered_by_hand=True)
-            self.expect(not self.session.has(RECREATES_LOST), "a platform that recreates lost rules needs no recovery by hand")
-            shard = self.workspace.root / ".opentide" / "states" / "deployment" / f"{target.uuid}.json"
+            self.expect(
+                not self.session.has(RECREATES_LOST),
+                "a platform that recreates lost rules needs no recovery by hand",
+            )
+            shard = (
+                self.workspace.root / ".opentide" / "states" / "deployment" / f"{target.uuid}.json"
+            )
             if shard.is_file():
                 shard.unlink()
             self.workspace.commit("e2e: forget the id of the lost rule")
             again = self.deploy("--all")
-            self.expect(again.exit_code == 0, "a deploy creates the lost rule once its id is forgotten", exit_code=again.exit_code, message=again.get("message"))
+            self.expect(
+                again.exit_code == 0,
+                "a deploy creates the lost rule once its id is forgotten",
+                exit_code=again.exit_code,
+                message=again.get("message"),
+            )
             self.expect(self.session.read(target).present, "the lost rule is on the tenant again")
             self.expect(self.session.count(self.prefix) == len(self.rules), "exactly once")
             self.check_shards(self.rules)
@@ -486,22 +652,58 @@ class Lifecycle:
 
     def step_query(self) -> None:
         platform, tenant = self.session.platform, self.session.tenant
-        adhoc = self.run("query", "--platform", platform, "--tenant", tenant, self.session.query_for_test)
-        self.expect(adhoc.exit_code == 0, "query exits 0", exit_code=adhoc.exit_code, message=adhoc.get("message"))
+        adhoc = self.run(
+            "query", "--platform", platform, "--tenant", tenant, self.session.query_for_test
+        )
+        self.expect(
+            adhoc.exit_code == 0,
+            "query exits 0",
+            exit_code=adhoc.exit_code,
+            message=adhoc.get("message"),
+        )
         result = (adhoc.get("results", default=[{}]) or [{}])[0]
-        self.expect(result.get("status") == "ok", "the tenant answered the query", result=_short(result))
-        self.expect((result.get("row_count") or 0) >= 1, "the query returned rows", row_count=result.get("row_count"))
+        self.expect(
+            result.get("status") == "ok", "the tenant answered the query", result=_short(result)
+        )
+        self.expect(
+            (result.get("row_count") or 0) >= 1,
+            "the query returned rows",
+            row_count=result.get("row_count"),
+        )
         rule = self.rules[0]
         by_rule = self.run("query", "--platform", platform, "--tenant", tenant, "--rule", rule.uuid)
-        self.expect(by_rule.exit_code == 0, "query --rule exits 0", exit_code=by_rule.exit_code, message=by_rule.get("message"))
-        self.expect(by_rule.get("results", 0, "status") == "ok", "the rule's query ran", result=_short(by_rule.get("results")))
+        self.expect(
+            by_rule.exit_code == 0,
+            "query --rule exits 0",
+            exit_code=by_rule.exit_code,
+            message=by_rule.get("message"),
+        )
+        self.expect(
+            by_rule.get("results", 0, "status") == "ok",
+            "the rule's query ran",
+            result=_short(by_rule.get("results")),
+        )
 
     def step_backtest(self) -> None:
         platform = self.session.platform
         plan = self.run("backtest", "--plan", "--uuid", self.rules[0].uuid, "--platform", platform)
         self.expect(plan.exit_code == 0, "backtest --plan exits 0", exit_code=plan.exit_code)
-        command = self.run("backtest", "--uuid", self.rules[0].uuid, "--platform", platform, "--window", "1d", "--no-base")
-        self.expect(command.exit_code in (0, 1), "backtest exits 0 or 1 (a gate verdict), not 2", exit_code=command.exit_code, message=command.get("message"))
+        command = self.run(
+            "backtest",
+            "--uuid",
+            self.rules[0].uuid,
+            "--platform",
+            platform,
+            "--window",
+            "1d",
+            "--no-base",
+        )
+        self.expect(
+            command.exit_code in (0, 1),
+            "backtest exits 0 or 1 (a gate verdict), not 2",
+            exit_code=command.exit_code,
+            message=command.get("message"),
+        )
         result = (command.get("results", default=[{}]) or [{}])[0]
         self.expect(
             result.get("status") != "unreachable",
@@ -510,7 +712,11 @@ class Lifecycle:
             cause=result.get("cause"),
             reason=result.get("reason"),
         )
-        self.expect((result.get("queries_sent") or 0) >= 1, "the replay sent a query", result=_short(result.get("queries_sent")))
+        self.expect(
+            (result.get("queries_sent") or 0) >= 1,
+            "the replay sent a query",
+            result=_short(result.get("queries_sent")),
+        )
 
     def step_disable(self) -> None:
         rule = self.rules[1]
@@ -519,15 +725,31 @@ class Lifecycle:
         self.write_rules([disabled])
         self.workspace.commit("e2e: disable a rule")
         command = self.deploy()
-        self.expect(command.exit_code == 0, "deploy of a DISABLEMENT status exits 0", exit_code=command.exit_code, message=command.get("message"))
+        self.expect(
+            command.exit_code == 0,
+            "deploy of a DISABLEMENT status exits 0",
+            exit_code=command.exit_code,
+            message=command.get("message"),
+        )
         row = self.results_by_uuid(command).get(rule.uuid, {})
-        self.expect(row.get("action") == "disable" and row.get("status") == "deployed", f"{rule.name}: disabled", row=_short(row))
+        self.expect(
+            row.get("action") == "disable" and row.get("status") == "deployed",
+            f"{rule.name}: disabled",
+            row=_short(row),
+        )
         seen = self.session.read(rule)
         self.expect(seen.present, f"{rule.name}: a disabled rule stays on the tenant")
-        self.expect(seen.enabled is False, f"{rule.name}: it is disabled on the tenant", seen=_short(seen.brief()))
+        self.expect(
+            seen.enabled is False,
+            f"{rule.name}: it is disabled on the tenant",
+            seen=_short(seen.brief()),
+        )
         others = [r for r in self.rules if r.uuid != rule.uuid and r.status == "PRODUCTION"]
         for other in others:
-            self.expect(self.session.read(other).enabled is not False, f"{other.name}: the others stay enabled")
+            self.expect(
+                self.session.read(other).enabled is not False,
+                f"{other.name}: the others stay enabled",
+            )
         self.workspace.commit("e2e: deployment state")
 
     def step_disable_drift(self) -> None:
@@ -540,9 +762,18 @@ class Lifecycle:
         self.write_rules([removed])
         self.workspace.commit("e2e: delete a rule")
         command = self.deploy()
-        self.expect(command.exit_code == 0, "deploy of a DELETION status exits 0", exit_code=command.exit_code, message=command.get("message"))
+        self.expect(
+            command.exit_code == 0,
+            "deploy of a DELETION status exits 0",
+            exit_code=command.exit_code,
+            message=command.get("message"),
+        )
         row = self.results_by_uuid(command).get(rule.uuid, {})
-        self.expect(row.get("action") == "delete" and row.get("status") == "deployed", f"{rule.name}: deleted", row=_short(row))
+        self.expect(
+            row.get("action") == "delete" and row.get("status") == "deployed",
+            f"{rule.name}: deleted",
+            row=_short(row),
+        )
         self.expect(not self.session.read(rule).present, f"{rule.name}: gone from the tenant")
         self.check_shards([rule], present=False)
         self.workspace.commit("e2e: deployment state")
@@ -556,18 +787,36 @@ class Lifecycle:
         self.workspace.commit("e2e: remove a rule file")
         before = self.session.count(self.prefix)
         plain = self.deploy("--all")
-        self.expect(plain.exit_code == 0, "a deploy without --prune exits 0", exit_code=plain.exit_code)
-        self.expect(self.session.read(rule).present, "without --prune the rule of a removed file stays on the tenant")
+        self.expect(
+            plain.exit_code == 0, "a deploy without --prune exits 0", exit_code=plain.exit_code
+        )
+        self.expect(
+            self.session.read(rule).present,
+            "without --prune the rule of a removed file stays on the tenant",
+        )
         self.expect(self.session.count(self.prefix) == before, "without --prune nothing is deleted")
         dry = self.deploy("--all", "--prune", "--dry-run")
         self.expect(dry.exit_code == 0, "--prune dry run exits 0", exit_code=dry.exit_code)
         row = self.changes_by_uuid(dry).get(rule.uuid, {})
-        self.expect(row.get("action") == "delete" and row.get("retired") is True, "the plan retires the rule of the removed file", row=_short(row))
+        self.expect(
+            row.get("action") == "delete" and row.get("retired") is True,
+            "the plan retires the rule of the removed file",
+            row=_short(row),
+        )
         self.expect(self.session.read(rule).present, "the --prune dry run deletes nothing")
         command = self.deploy("--all", "--prune")
-        self.expect(command.exit_code == 0, "deploy --prune exits 0", exit_code=command.exit_code, message=command.get("message"))
+        self.expect(
+            command.exit_code == 0,
+            "deploy --prune exits 0",
+            exit_code=command.exit_code,
+            message=command.get("message"),
+        )
         row = self.results_by_uuid(command).get(rule.uuid, {})
-        self.expect(row.get("action") == "delete" and row.get("status") == "deployed", f"{rule.name}: retired", row=_short(row))
+        self.expect(
+            row.get("action") == "delete" and row.get("status") == "deployed",
+            f"{rule.name}: retired",
+            row=_short(row),
+        )
         self.expect(not self.session.read(rule).present, f"{rule.name}: gone from the tenant")
         self.check_shards([rule], present=False)
         self.rules = [r for r in self.rules if r.uuid != rule.uuid]
@@ -581,33 +830,67 @@ class Lifecycle:
         before = self.session.count(self.prefix)
         writes = self.session.write_count() if self.session.has(COUNTS_WRITES) else None
         refused = self.deploy()
-        self.expect(refused.exit_code == 2, "a deploy over max_changed_rules exits 2", exit_code=refused.exit_code)
-        self.expect(refused.get("failure", "code") == "deploy_bulk_refused", "its failure is deploy_bulk_refused", failure=refused.get("failure"))
-        self.expect(refused.get("failure", "argument") == "--allow-bulk", "it names --allow-bulk", failure=refused.get("failure"))
+        self.expect(
+            refused.exit_code == 2,
+            "a deploy over max_changed_rules exits 2",
+            exit_code=refused.exit_code,
+        )
+        self.expect(
+            refused.get("failure", "code") == "deploy_bulk_refused",
+            "its failure is deploy_bulk_refused",
+            failure=refused.get("failure"),
+        )
+        self.expect(
+            refused.get("failure", "argument") == "--allow-bulk",
+            "it names --allow-bulk",
+            failure=refused.get("failure"),
+        )
         tenants = refused.get("bulk", "tenants", default=[]) or []
         self.expect(
-            bool(tenants) and tenants[0].get("changes", 0) >= count and refused.get("bulk", "limit") == BULK_LIMIT,
+            bool(tenants)
+            and tenants[0].get("changes", 0) >= count
+            and refused.get("bulk", "limit") == BULK_LIMIT,
             "bulk lists the tenant, its changes and the limit",
             bulk=_short(refused.get("bulk")),
         )
-        self.expect(self.session.count(self.prefix) == before, "a refused bulk deploy sent nothing: the tenant is as it was")
+        self.expect(
+            self.session.count(self.prefix) == before,
+            "a refused bulk deploy sent nothing: the tenant is as it was",
+        )
         if writes is not None:
             self.expect(self.session.write_count() == writes, "a refused bulk deploy sent no write")
         dry = self.deploy("--dry-run")
-        self.expect(dry.exit_code == 0, "a dry run over the limit still exits 0", exit_code=dry.exit_code)
+        self.expect(
+            dry.exit_code == 0, "a dry run over the limit still exits 0", exit_code=dry.exit_code
+        )
         self.expect(bool(dry.get("bulk")), "the dry run says the guard would stop a real run")
         allowed = self.deploy("--allow-bulk")
-        self.expect(allowed.exit_code == 0, "deploy --allow-bulk exits 0", exit_code=allowed.exit_code, message=allowed.get("message"))
+        self.expect(
+            allowed.exit_code == 0,
+            "deploy --allow-bulk exits 0",
+            exit_code=allowed.exit_code,
+            message=allowed.get("message"),
+        )
         rows = self.results_by_uuid(allowed)
         done = [u for u in (b.uuid for b in bulk) if rows.get(u, {}).get("status") == "deployed"]
-        self.expect(len(done) == count, "every bulk rule was deployed", deployed=len(done), wanted=count)
-        self.expect(self.session.count(self.prefix) == before + count, "the tenant holds every bulk rule", count=self.session.count(self.prefix))
+        self.expect(
+            len(done) == count, "every bulk rule was deployed", deployed=len(done), wanted=count
+        )
+        self.expect(
+            self.session.count(self.prefix) == before + count,
+            "the tenant holds every bulk rule",
+            count=self.session.count(self.prefix),
+        )
         self.confirm_on_tenant([bulk[0], bulk[count // 2], bulk[-1]], what="bulk sample")
         self.check_shards(bulk[:3] + bulk[-3:])
         self.workspace.commit("e2e: deployment state")
         # A second run changes nothing: `--all` is exempt from the guard and sends nothing new.
         again = self.deploy("--all")
-        self.expect(again.exit_code == 0, "--all over the limit needs no --allow-bulk", exit_code=again.exit_code)
+        self.expect(
+            again.exit_code == 0,
+            "--all over the limit needs no --allow-bulk",
+            exit_code=again.exit_code,
+        )
         self.expect(self.session.count(self.prefix) == before + count, "and creates nothing again")
 
     # ---------------------------------------------------------------- the runner
@@ -622,7 +905,7 @@ class Lifecycle:
             body()
         except StepAbort:
             pass
-        except Exception:  # noqa: BLE001 -- a bug in the step or the target is a failed step, not a crash
+        except Exception:
             self._failures.append("exception: " + traceback.format_exc(limit=6))
         result.seconds = round(time.monotonic() - started, 3)
         result.checks = self._checks
@@ -644,18 +927,31 @@ class Lifecycle:
         """Every step in :data:`PLAN` order, the target's extras after the drift steps."""
         ordered: list[tuple[str, tuple[str, ...], Any, Callable[[], None]]] = []
         for plan in PLAN:
-            ordered.append((plan.name, plan.needs, plan.capability, getattr(self, f"step_{plan.name}")))
+            ordered.append(
+                (plan.name, plan.needs, plan.capability, getattr(self, f"step_{plan.name}"))
+            )
             if plan.name == "drift_missing":
                 for extra in self.extras.values():
-                    ordered.append((extra.name, tuple(extra.needs), extra.capability, self._bind_extra(extra)))
+                    ordered.append(
+                        (extra.name, tuple(extra.needs), extra.capability, self._bind_extra(extra))
+                    )
         results: list[StepResult] = []
         for name, needs, capability, body in ordered:
-            blocked = next((n for n in needs if self.results.get(n) is None or self.results[n].status != PASSED), None)
+            blocked = next(
+                (
+                    n
+                    for n in needs
+                    if self.results.get(n) is None or self.results[n].status != PASSED
+                ),
+                None,
+            )
             capabilities = (capability,) if isinstance(capability, str) else tuple(capability or ())
             lacking = [c for c in capabilities if not self.session.has(c)]
             if blocked is not None:
                 have = self.results.get(blocked)
-                result = self._skip(name, f"needs step {blocked!r}, which {have.status if have else 'did not run'}")
+                result = self._skip(
+                    name, f"needs step {blocked!r}, which {have.status if have else 'did not run'}"
+                )
             elif lacking:
                 result = self._skip(name, f"the target has no capability {', '.join(lacking)}")
             else:
@@ -663,9 +959,18 @@ class Lifecycle:
                 result = self._run_step(name, body)
             self.results[name] = result
             results.append(result)
-            self.log(f"  step {name}: {result.status}" + (f" ({result.reason})" if result.reason else ""))
+            self.log(
+                f"  step {name}: {result.status}" + (f" ({result.reason})" if result.reason else "")
+            )
             for failure in result.failures[:6]:
-                self.log("      - " + (failure.splitlines()[-1] if failure.startswith("exception:") else failure.splitlines()[0])[:300])
+                self.log(
+                    "      - "
+                    + (
+                        failure.splitlines()[-1]
+                        if failure.startswith("exception:")
+                        else failure.splitlines()[0]
+                    )[:300]
+                )
         return results
 
     def _bind_extra(self, extra: ExtraStep) -> Callable[[], None]:

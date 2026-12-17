@@ -43,10 +43,22 @@ class SentinelOneSession(Session):
 
     platform = "sentinel_one"
     tenant = "lab"
-    # `UNCHANGED` is absent on purpose: see the README ("what a target may leave out") and the report's
+    # `UNCHANGED` is absent on purpose: see the README ("what a target may leave out"), the report's
     # `idempotence` step, which then checks that a redeploy creates nothing and keeps every id.
     capabilities = frozenset(
-        {LIVE_VALIDATE, QUERY, BACKTEST, DRIFT, DRIFT_FIX, DISABLE, DELETE, PRUNE, KEEPS_IDS, TAMPER_DELETE, COUNTS_WRITES}
+        {
+            LIVE_VALIDATE,
+            QUERY,
+            BACKTEST,
+            DRIFT,
+            DRIFT_FIX,
+            DISABLE,
+            DELETE,
+            PRUNE,
+            KEEPS_IDS,
+            TAMPER_DELETE,
+            COUNTS_WRITES,
+        }
     )
     query_for_test = "src.process.name = 'cmd.exe'"
 
@@ -55,10 +67,10 @@ class SentinelOneSession(Session):
         self.token = token
         self.env = {"S1_API_TOKEN": token}
         self.platform_toml = (
-            "[platform]\nenabled = true\nname = \"SentinelOne stand-in\"\n\n"
-            "[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n"
-            f"[tenants.setup]\nurl = \"{stand_in.url}\"\naccount_id = {ACCOUNT}\n"
-            "api_token = \"$S1_API_TOKEN\"\n"
+            '[platform]\nenabled = true\nname = "SentinelOne stand-in"\n\n'
+            '[[tenants]]\nname = "lab"\nstrategies = ["PREVIEW", "RELEASE"]\n'
+            f'[tenants.setup]\nurl = "{stand_in.url}"\naccount_id = {ACCOUNT}\n'
+            'api_token = "$S1_API_TOKEN"\n'
         )
 
     # -- rules ----------------------------------------------------------------------------
@@ -75,12 +87,14 @@ class SentinelOneSession(Session):
 
     def render_rule(self, rule: RuleSpec) -> str:
         return (
-            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.0\n  version: {rule.revision + 1}\n"
+            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.0\n"
+            f"  version: {rule.revision + 1}\n"
             "  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n"
-            f"description: Platform lifecycle rule {rule.index}.\nresponse:\n  alert_severity: {rule.severity}\n"
+            f"description: Platform lifecycle rule {rule.index}.\n"
+            f"response:\n  alert_severity: {rule.severity}\n"
             f"configurations:\n  sentinel_one:\n    status: {rule.status}\n    condition:\n"
             "      type: Single Event\n      single_event:\n"
-            f"        query: \"{rule.query}\"\n"
+            f'        query: "{rule.query}"\n'
             "    response:\n      treat_as_threat: Malicious\n      network_quarantine: false\n"
         )
 
@@ -131,7 +145,23 @@ class SentinelOneSession(Session):
         if mode == "delete":
             self._delete(str(current["id"]))
             return
-        data = {k: v for k, v in current.items() if k not in ("id", "createdAt", "updatedAt", "creator", "creatorId", "generatedAlerts", "scope", "accountId", "siteId", "groupId")}
+        data = {
+            k: v
+            for k, v in current.items()
+            if k
+            not in (
+                "id",
+                "createdAt",
+                "updatedAt",
+                "creator",
+                "creatorId",
+                "generatedAlerts",
+                "scope",
+                "accountId",
+                "siteId",
+                "groupId",
+            )
+        }
         data["s1ql"] = "src.process.name = 'tampered.exe'"
         status, answer = self.stand_in.http(
             "PUT",
@@ -163,7 +193,9 @@ class SentinelOneStandIn(Target):
     """The SentinelOne stand-in."""
 
     name = "sentinel_one-stand-in"
-    description = "SentinelOne: tests/cassettes/sentinel_one/tenant.py, reached through the tenant's url"
+    description = (
+        "SentinelOne: tests/cassettes/sentinel_one/tenant.py, reached through the tenant's url"
+    )
 
     @contextlib.contextmanager
     def attach(self, context: AttachContext) -> Iterator[SentinelOneSession]:

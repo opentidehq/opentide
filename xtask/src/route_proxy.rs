@@ -29,8 +29,10 @@ use opentide_cassette::{Mode, Proxy, Redaction};
 
 /// `cargo xtask route-proxy`.
 #[derive(Args)]
-#[command(after_help = "Exit status: 0 stopped (standard input closed), 2 usage error or the \
-    proxy could not start. Killed by a signal otherwise.")]
+#[command(
+    after_help = "Exit status: 0 stopped (standard input closed), 2 usage error or the \
+    proxy could not start. Killed by a signal otherwise."
+)]
 pub struct RouteProxyArgs {
     /// Send HOST (`api.eu-1.crowdstrike.com`, or `host:port`) to the stand-in
     /// at URL (`http://127.0.0.1:8123`); repeatable
@@ -82,10 +84,9 @@ pub fn run(args: &RouteProxyArgs) -> Result<u8> {
         Redaction::default(),
     )
     .map_err(|error| anyhow!("the proxy did not start: {error}"))?;
-    let ca = args
-        .ca_out
-        .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("route-proxy-{}.pem", std::process::id())));
+    let ca = args.ca_out.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("route-proxy-{}.pem", std::process::id()))
+    });
     std::fs::write(&ca, proxy.ca_pem()).with_context(|| format!("write {}", ca.display()))?;
     let url = proxy.url();
     let port: u16 = url

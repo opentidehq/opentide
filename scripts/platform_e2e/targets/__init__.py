@@ -19,6 +19,8 @@ def registry() -> dict[str, Target]:
         module = importlib.import_module(f"targets.{info.name}")
         for target in getattr(module, "TARGETS", []):
             if target.name in found:
-                raise RuntimeError(f"target {target.name!r} is registered twice (module {info.name})")
+                raise RuntimeError(
+                    f"target {target.name!r} is registered twice (module {info.name})"
+                )
             found[target.name] = target
     return found
