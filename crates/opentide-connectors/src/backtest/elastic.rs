@@ -1541,6 +1541,10 @@ fn observations(
     })
 }
 
+/// Why an ES|QL query whose `@timestamp` is gone cannot be replayed: its rows
+/// have no time, and a count has nothing to bucket.
+const NO_ES_QL_TIME: &str = "the ES|QL query does not keep `@timestamp`, so its rows have no time";
+
 /// The rows of an ES|QL answer: `columns` and `values`.
 fn esql_rows(
     value: &Value,
@@ -1561,10 +1565,7 @@ fn esql_rows(
         .ok_or_else(|| unreadable(tenant, "ES|QL replay"))?;
     let position = |name: &str| names.iter().position(|column| *column == name);
     let Some(time) = position("@timestamp") else {
-        return Err(unsupported(
-            tenant,
-            "the ES|QL query does not keep `@timestamp`, so its rows have no time",
-        ));
+        return Err(unsupported(tenant, NO_ES_QL_TIME));
     };
     let id = position("_id");
     let columns: Vec<Option<usize>> = request.columns.iter().map(|c| position(c)).collect();
@@ -1605,6 +1606,14 @@ async fn bins(cx: TenantContext<'_>, request: &BinsRequest) -> Result<Bins, Conn
     let width = request.bin.as_secs();
     if width == 0 || request.bin.subsec_nanos() != 0 {
         return Err(unsupported(tenant, "a bin is a whole number of seconds"));
+    }
+    // Read off the parse tree before any request: a query that no longer has
+    // `@timestamp` (a `KEEP` without it, a `DROP` or `RENAME` of it) would
+    // answer 400 to the `BUCKET` below.
+    if request.language == LanguageId::Esql
+        && opentide_esql::removes_column(&request.text, "@timestamp")
+    {
+        return Err(unsupported(tenant, NO_ES_QL_TIME));
     }
     let client = client(cx)?;
     let origin = request.span.start.as_second();

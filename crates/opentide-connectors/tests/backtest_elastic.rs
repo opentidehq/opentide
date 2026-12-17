@@ -1704,6 +1704,45 @@ async fn esql_bins_from_a_span_that_starts_inside_a_bin_are_refused() {
 }
 
 #[tokio::test]
+async fn esql_bins_of_a_query_that_lost_its_time_are_refused_before_any_request() {
+    let stand = Stand::new().await;
+    stand.post("/_query", "esql_bins").await;
+    let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    for text in [
+        "FROM logs-* | KEEP host.name",
+        "FROM logs-* | KEEP host.*",
+        "FROM logs-* | DROP @timestamp",
+        "FROM logs-* | DROP @time*",
+        "FROM logs-* | RENAME @timestamp AS t",
+        "FROM logs-* | WHERE process.name == \"cmd.exe\" | EVAL x = 1 | DROP *",
+    ] {
+        let mut request = bins_request(LanguageId::Esql, &[], span, Duration::from_secs(300));
+        request.text = text.to_owned();
+        let error = bins(&stand, &request).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the ES|QL query does not keep `@timestamp`, so its rows have no time (elastic 'elastic-soc')",
+            "{text}"
+        );
+    }
+    assert!(stand.received().await.is_empty());
+    // A query that still has it, or whose columns are unknown, is counted.
+    for text in [
+        "FROM logs-* | KEEP @timestamp, host.name",
+        "FROM logs-* | KEEP *",
+        "FROM logs-* | DROP host.name",
+        "FROM logs-* | RENAME host.name AS h",
+        "FROM logs-* | WHERE m == \"DROP @timestamp\"",
+    ] {
+        let mut request = bins_request(LanguageId::Esql, &[], span, Duration::from_secs(300));
+        request.text = text.to_owned();
+        bins(&stand, &request)
+            .await
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
+}
+
+#[tokio::test]
 async fn a_bin_is_a_whole_number_of_seconds_and_not_zero() {
     let stand = Stand::new().await;
     let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
