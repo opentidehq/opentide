@@ -1540,13 +1540,15 @@ fn cbc_writes() -> Json {
     .unwrap()
 }
 
-/// The request `opentide drift` makes of a rule of the parity fixtures: the
-/// dry run's writes as its `body`, the compile's deploy body as `compiled`.
-fn cbc_request(variant: Option<&str>, expect: Expect, disabled: bool) -> AuditRequest {
-    let compiled = match variant {
-        Some(variant) => fixture("carbon_black_cloud", &format!("compiled/{variant}")),
-        None => fixture("carbon_black_cloud", "compiled"),
-    };
+/// The request `opentide drift` makes of the rule of the parity fixtures:
+/// the dry run's writes as its `body`, the compile's deploy body as
+/// `compiled`.
+fn cbc_request(expect: Expect, disabled: bool) -> AuditRequest {
+    cbc_request_of(fixture("carbon_black_cloud", "compiled"), expect, disabled)
+}
+
+/// [`cbc_request`] of the deploy body *compiled*.
+fn cbc_request_of(compiled: Json, expect: Expect, disabled: bool) -> AuditRequest {
     AuditRequest {
         rule_id: "11111111-2222-4333-8444-555555555555".into(),
         expect,
@@ -1554,6 +1556,20 @@ fn cbc_request(variant: Option<&str>, expect: Expect, disabled: bool) -> AuditRe
         body: cbc_writes(),
         compiled: Some(compiled),
     }
+}
+
+/// A second rule beside the parity fixtures' (its name and uuid), and its
+/// own report as a deploy left it (`report-2`).
+fn cbc_second_rule() -> (Json, serde_json::Value) {
+    let uuid = "22222222-3333-4444-8555-666666666666";
+    let mut compiled = as_value(&fixture("carbon_black_cloud", "compiled"));
+    compiled["name"] = serde_json::json!("Encoded PowerShell");
+    compiled["uuid"] = serde_json::json!(uuid);
+    let mut report = held("as_deployed");
+    report["id"] = serde_json::json!("report-2");
+    report["title"] = serde_json::json!("Encoded PowerShell");
+    report["iocs_v2"][0]["id"] = serde_json::json!(uuid);
+    (serde_json::from_value(compiled).unwrap(), report)
 }
 
 /// The tenant holds the watchlist `opentide`, with the reports `ids`.
@@ -1602,18 +1618,19 @@ async fn a_run_reads_the_watchlist_once_and_each_report_once_and_writes_nothing(
     cbc_watchlist(&stand, &["report-other", "report-1", "report-2"]).await;
     cbc_report(&stand, "report-other", 200, other_report()).await;
     cbc_report(&stand, "report-1", 200, held("as_deployed")).await;
-    cbc_report(&stand, "report-2", 200, held("shared_report_as_deployed")).await;
+    let (second, its_report) = cbc_second_rule();
+    cbc_report(&stand, "report-2", 200, its_report).await;
     let platform = carbon_black::CarbonBlack::default();
-    for (variant, expect) in [
-        (None, Expect::Present),
-        (Some("shared-report"), Expect::Present),
-    ] {
+    for compiled in [fixture("carbon_black_cloud", "compiled"), second] {
         for _ in 0..3 {
             let audit = stand
-                .audit(&platform, &cbc_request(variant, expect, false))
+                .audit(
+                    &platform,
+                    &cbc_request_of(compiled.clone(), Expect::Present, false),
+                )
                 .await
                 .unwrap();
-            assert_eq!(audit.state, AuditState::InSync, "{variant:?}");
+            assert_eq!(audit.state, AuditState::InSync, "{compiled:?}");
         }
     }
     let received = stand.received().await;
@@ -1646,14 +1663,14 @@ async fn a_second_run_reads_the_tenant_afresh_after_begin_run() {
     platform.begin_run();
     for _ in 0..3 {
         stand
-            .audit(&platform, &cbc_request(None, Expect::Present, false))
+            .audit(&platform, &cbc_request(Expect::Present, false))
             .await
             .unwrap();
     }
     assert_eq!(watchlists(stand.received().await), 1, "one run, one read");
     platform.begin_run();
     stand
-        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .audit(&platform, &cbc_request(Expect::Present, false))
         .await
         .unwrap();
     assert_eq!(watchlists(stand.received().await), 2, "two runs, two reads");
@@ -1667,7 +1684,7 @@ async fn a_tenant_is_never_served_from_another_tenants_reads() {
     cbc_watchlist(&first, &["report-1"]).await;
     cbc_report(&first, "report-1", 200, held("as_deployed")).await;
     let audit = first
-        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .audit(&platform, &cbc_request(Expect::Present, false))
         .await
         .unwrap();
     assert_eq!(audit.state, AuditState::InSync);
@@ -1681,7 +1698,7 @@ async fn a_tenant_is_never_served_from_another_tenants_reads() {
     let audit = second
         .audit(
             &carbon_black::CarbonBlack::default(),
-            &cbc_request(None, Expect::Present, false),
+            &cbc_request(Expect::Present, false),
         )
         .await
         .unwrap();
@@ -1697,7 +1714,7 @@ async fn the_states_a_read_gives_a_rule() {
     cbc_report(&stand, "report-other", 200, other_report()).await;
     cbc_report(&stand, "report-1", 200, held("description_edited_by_hand")).await;
     let audit = stand
-        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .audit(&platform, &cbc_request(Expect::Present, false))
         .await
         .unwrap();
     assert_eq!(audit.state, AuditState::Drifted);
@@ -1705,7 +1722,7 @@ async fn the_states_a_read_gives_a_rule() {
     // A rule expected gone, REMOVED or disabled, lingers while its report is held.
     for (expect, disabled) in [(Expect::Absent, false), (Expect::Present, true)] {
         let audit = stand
-            .audit(&platform, &cbc_request(None, expect, disabled))
+            .audit(&platform, &cbc_request(expect, disabled))
             .await
             .unwrap();
         assert_eq!(audit.state, AuditState::Lingering, "{expect:?} {disabled}");
@@ -1716,18 +1733,18 @@ async fn the_states_a_read_gives_a_rule() {
     cbc_report(&stand, "report-other", 200, other_report()).await;
     let platform = carbon_black::CarbonBlack::default();
     let missing = stand
-        .audit(&platform, &cbc_request(None, Expect::Present, false))
+        .audit(&platform, &cbc_request(Expect::Present, false))
         .await
         .unwrap();
     assert_eq!(missing.state, AuditState::Missing);
     for (expect, disabled) in [(Expect::Absent, false), (Expect::Present, true)] {
         let audit = stand
-            .audit(&platform, &cbc_request(None, expect, disabled))
+            .audit(&platform, &cbc_request(expect, disabled))
             .await
             .unwrap();
         assert_eq!(audit.state, AuditState::InSync, "{expect:?} {disabled}");
     }
-    let mut elsewhere = cbc_request(None, Expect::Present, false);
+    let mut elsewhere = cbc_request(Expect::Present, false);
     if let Json::Object(body) = &mut elsewhere.body {
         body.insert("watchlist".into(), "nonexistent".into());
     }
@@ -1783,7 +1800,7 @@ async fn a_failed_read_is_its_class_and_status_never_the_vendors_text() {
         let error = stand
             .audit(
                 &carbon_black::CarbonBlack::default(),
-                &cbc_request(None, Expect::Present, false),
+                &cbc_request(Expect::Present, false),
             )
             .await
             .unwrap_err();
@@ -1800,7 +1817,7 @@ async fn a_failed_read_is_its_class_and_status_never_the_vendors_text() {
     let error = stand
         .audit(
             &carbon_black::CarbonBlack::default(),
-            &cbc_request(None, Expect::Present, false),
+            &cbc_request(Expect::Present, false),
         )
         .await
         .unwrap_err();
@@ -1868,7 +1885,7 @@ async fn an_answer_the_auditor_cannot_interpret_is_unreadable() {
             let error = stand
                 .audit(
                     &carbon_black::CarbonBlack::default(),
-                    &cbc_request(None, expect, disabled),
+                    &cbc_request(expect, disabled),
                 )
                 .await
                 .unwrap_err();
@@ -1891,7 +1908,7 @@ async fn an_answer_the_auditor_cannot_interpret_is_unreadable() {
 #[tokio::test]
 async fn a_request_without_the_deploy_body_is_unreadable_and_asks_nothing() {
     let stand = Stand::carbon_black().await;
-    let mut placeholder = cbc_request(None, Expect::Present, false);
+    let mut placeholder = cbc_request(Expect::Present, false);
     if let Some(Json::Object(body)) = &mut placeholder.compiled {
         body.insert("watchlist".into(), "<tenant:watchlist>".into());
     }
@@ -1940,7 +1957,7 @@ async fn a_report_id_is_one_encoded_segment_of_a_read() {
     let audit = stand
         .audit(
             &carbon_black::CarbonBlack::default(),
-            &cbc_request(None, Expect::Present, false),
+            &cbc_request(Expect::Present, false),
         )
         .await
         .unwrap();

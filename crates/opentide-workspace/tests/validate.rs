@@ -3210,6 +3210,203 @@ mod validate {
         );
     }
 
+    /// #3619: a Carbon Black Cloud block that still sets `report` fails with
+    /// its own code, at the key, with the step that removes it; the model's
+    /// unknown-key error is not reported beside it. Another platform's
+    /// `report` key is that platform's business.
+    #[test]
+    fn a_carbon_black_block_that_sets_report_is_carbon_black_report_removed() {
+        let fs = workspace();
+        let block =
+            |extra: &str| format!("    status: STAGING\n    query: process_name:cmd.exe\n{extra}");
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(
+                U1,
+                "A",
+                "carbon_black_cloud",
+                &block("    report: Partagé 😀\n"),
+            ),
+        );
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "B", "carbon_black_cloud", &block("    report:\n")),
+        );
+        fs.write(
+            "/ws/objects/rules/c.yaml",
+            rule_with(U3, "C", "carbon_black_cloud", &block("")),
+        );
+        let validation = run(&fs, &Options::default());
+        assert_eq!(on(&validation, "carbon_black_report_removed"), [U1, U2]);
+        in_own_file(&validation, "carbon_black_report_removed", &FILES);
+        let finding = with_code(&validation, "carbon_black_report_removed")[0];
+        assert_eq!(finding.severity, Severity::Error);
+        assert_eq!(
+            finding.field_path,
+            ["configurations", "carbon_black_cloud", "report"]
+        );
+        assert_eq!(
+            finding.message,
+            "report was removed from the Carbon Black Cloud block: each rule deploys as its own \
+             report, titled with its name, and holds its IOC alone"
+        );
+        assert_eq!(
+            finding.suggestion.as_deref(),
+            Some("Run 'opentide migrate carbon-black-report --apply', or delete the key")
+        );
+        assert!(
+            with_code(&validation, "schema_validation").iter().all(|d| d
+                .field_path
+                .last()
+                .map(String::as_str)
+                != Some("report")),
+            "{:?}",
+            with_code(&validation, "schema_validation")
+        );
+        assert!(validation.failed);
+        // A block that is not a mapping has no key to remove.
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "A", "carbon_black_cloud", "    - report\n"),
+        );
+        assert_eq!(
+            on(
+                &run(&fs, &Options::default()),
+                "carbon_black_report_removed"
+            ),
+            [U2]
+        );
+        // A `[[modifiers]]` entry that writes it fails the configuration
+        // check with the same code, at the modifier's key.
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "B", "carbon_black_cloud", &block("")),
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            "[platform]\nenabled = true\n\n[[modifiers]]\nconditions = { default = true }\n\
+             prefix = { report = \"[Staging] \" }\n",
+        );
+        let configured = run(&fs, &Options::default());
+        let found = with_code(&configured, "carbon_black_report_removed");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].field_path.iter().rev().take(2).collect::<Vec<_>>(),
+            ["report", "prefix"]
+        );
+        assert!(configured.failed);
+    }
+
+    /// #3619: two rules of one name collide in one watchlist on a tenant both
+    /// reach, on each rule's block, whatever their statuses; another
+    /// watchlist, a tenant only one reaches, or another name is no collision.
+    #[test]
+    fn two_carbon_black_rules_that_land_in_one_report_collide() {
+        let fs = workspace();
+        let block = |status: &str, extra: &str| {
+            format!("    status: {status}\n    query: process_name:cmd.exe\n{extra}")
+        };
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "Same", "carbon_black_cloud", &block("STAGING", "")),
+        );
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(
+                U2,
+                " Same ",
+                "carbon_black_cloud",
+                &block("DISABLED", "    watchlist: opentide\n"),
+            ),
+        );
+        fs.write(
+            "/ws/objects/rules/c.yaml",
+            rule_with(
+                U3,
+                "Same",
+                "carbon_black_cloud",
+                &block("STAGING", "    watchlist: elsewhere\n"),
+            ),
+        );
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\n[tenants.setup]\n\
+             watchlist = \"opentide\"\n",
+        );
+        let validation = run(&fs, &Options::default());
+        assert_eq!(on(&validation, "carbon_black_report_collision"), [U1, U2]);
+        in_own_file(&validation, "carbon_black_report_collision", &FILES);
+        let finding = with_code(&validation, "carbon_black_report_collision")
+            .into_iter()
+            .find(|d| d.object_uuid == U1)
+            .unwrap();
+        assert_eq!(finding.severity, Severity::Error);
+        assert_eq!(finding.field_path, ["configurations", "carbon_black_cloud"]);
+        assert_eq!(
+            finding.message,
+            format!(
+                "Carbon Black Cloud rule(s) {U2} also deploy to the report \"Same\" in the \
+                 watchlist \"opentide\" of the tenant \"prod\": each rule is its own report, \
+                 titled with its name"
+            )
+        );
+        assert_eq!(
+            finding.context.get("value").and_then(|v| v.as_str()),
+            Some("Same")
+        );
+        assert!(validation.failed);
+        // In scope alone, a rule is still compared with every rule.
+        let selection = only(U2);
+        let alone = run(
+            &fs,
+            &Options {
+                selection: Some(&selection),
+                ..Options::default()
+            },
+        );
+        assert_eq!(on(&alone, "carbon_black_report_collision"), [U2]);
+        // The tenant's watchlist is another: the rules land apart.
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\n[tenants.setup]\n\
+             watchlist = \"elsewhere\"\n",
+        );
+        assert_eq!(
+            on(
+                &run(&fs, &Options::default()),
+                "carbon_black_report_collision"
+            ),
+            [U1, U3]
+        );
+        // A modifier that sends every block to one watchlist on `prod` puts
+        // the three rules in one report.
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\n[tenants.setup]\n\
+             watchlist = \"elsewhere\"\n\n[[modifiers]]\nconditions = { tenants = [\"prod\"] }\n\
+             set = { watchlist = \"one\" }\n",
+        );
+        assert_eq!(
+            on(
+                &run(&fs, &Options::default()),
+                "carbon_black_report_collision"
+            ),
+            [U1, U2, U3]
+        );
+        // Renamed: no collision for it.
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "Other", "carbon_black_cloud", &block("STAGING", "")),
+        );
+        assert_eq!(
+            on(
+                &run(&fs, &Options::default()),
+                "carbon_black_report_collision"
+            ),
+            [U2, U3]
+        );
+    }
+
     #[test]
     fn two_google_secops_blocks_with_one_rule_name_are_a_duplicate() {
         let fs = workspace();

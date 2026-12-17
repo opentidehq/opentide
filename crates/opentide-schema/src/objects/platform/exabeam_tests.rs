@@ -576,6 +576,37 @@ fn durations() {
     assert_eq!(unit_name('w'), "weeks");
 }
 
+/// A recurrence time is UTC, `H:MMZ` or `HH:MMZ`, 0:00 to 23:59, and the
+/// schedule check refuses one that is not, in `from` and in `to`.
+#[test]
+fn a_recurrence_time_is_hours_and_minutes_in_utc() {
+    for (text, ok) in [
+        ("8:00Z", true),
+        ("08:00Z", true),
+        ("0:00Z", true),
+        ("19:30Z", true),
+        ("23:59Z", true),
+        ("24:00Z", false),
+        ("20:60Z", false),
+        ("8:0Z", false),
+        ("08:00", false),
+        ("08:00z", false),
+        ("08:00+01:00", false),
+        ("108:00Z", false),
+        ("8am", false),
+        ("", false),
+    ] {
+        assert_eq!(recurrence_time_ok(text), ok, "{text:?}");
+    }
+    for (from, to) in [("24:00Z", "18:00Z"), ("08:00Z", "18:00")] {
+        assert_eq!(
+            codes(&json!({"schedule": [{"every": "day", "from": from, "to": to}]})),
+            BTreeSet::from(["exabeam_schedule"]),
+            "{from} {to}"
+        );
+    }
+}
+
 #[test]
 fn context_tables() {
     for (query, found) in [

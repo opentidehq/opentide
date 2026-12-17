@@ -685,6 +685,16 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
+/// `opentide migrate carbon-black-report`.
+#[derive(Debug, Args)]
+pub struct MigrateCarbonBlackReportArgs {
+    #[arg(
+        long = "apply",
+        help = "Rewrite the rules and the platform file (default: dry-run report)"
+    )]
+    pub apply: bool,
+}
+
 /// The options `opentide drift` and `opentide drift fix` share: what the
 /// comparison reads and where its report goes.
 #[derive(Debug, Args)]
@@ -2208,7 +2218,7 @@ pub enum RootCommand {
     #[command(
         name = "migrate",
         about = "Rewrite objects for a newer opentide model",
-        after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply",
+        after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply\n  $ opentide migrate carbon-black-report --apply",
         subcommand_required = true,
         subcommand_value_name = "COMMAND"
     )]
@@ -2353,6 +2363,13 @@ pub enum MigrateCommand {
         after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply"
     )]
     VocabScope(MigrateVocabScopeArgs),
+    #[command(
+        name = "carbon-black-report",
+        about = "Remove the Carbon Black Cloud block's report key",
+        long_about = "Remove the Carbon Black Cloud block's report key.\n\nEach rule deploys as its own report, titled with its name, so a block that\nstill sets report no longer validates (carbon_black_report_removed). The\nkey's lines are deleted and nothing else; a file that cannot be edited so\nis left as it is, reported, and exits 1.",
+        after_help = "Examples:\n  $ opentide migrate carbon-black-report\n  $ opentide migrate carbon-black-report --apply"
+    )]
+    CarbonBlackReport(MigrateCarbonBlackReportArgs),
 }
 
 /// The subcommands of `opentide setup`.

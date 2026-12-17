@@ -4977,6 +4977,146 @@ exit: 0
       "title": "LiveRuleCheckModel",
       "type": "object"
     },
+    "MigrateCarbonBlackReportResult": {
+      "additionalProperties": true,
+      "description": "``opentide migrate carbon-black-report``: the Carbon Black Cloud block's removed `report` key taken out of each rule.",
+      "properties": {
+        "applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Files",
+          "type": "array"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failed_files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Failed Files",
+          "type": "object"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "scanned": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scanned"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "MigrateCarbonBlackReportResult",
+      "type": "object"
+    },
     "MigrateStateError": {
       "additionalProperties": true,
       "properties": {
@@ -17990,7 +18130,8 @@ exit: 0
       "path": "migrate",
       "runs_alone": false,
       "subcommands": [
-        "vocab-scope"
+        "vocab-scope",
+        "carbon-black-report"
       ],
       "summary": "Rewrite objects for a newer opentide model"
     },
@@ -18062,6 +18203,45 @@ exit: 0
       "runs_alone": true,
       "subcommands": [],
       "summary": "Re-prefix stage-scoped vocabulary values"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide migrate carbon-black-report",
+      "group": false,
+      "help": "Remove the Carbon Black Cloud block's report key.\n\nEach rule deploys as its own report, titled with its name, so a block that\nstill sets report no longer validates (carbon_black_report_removed). The\nkey's lines are deleted and nothing else; a file that cannot be edited so\nis left as it is, reported, and exits 1.",
+      "name": "carbon-black-report",
+      "options": [
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--apply"
+          ],
+          "help": "Rewrite the rules and the platform file (default: dry-run report)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "apply",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MigrateCarbonBlackReportResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "migrate carbon-black-report",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Remove the Carbon Black Cloud block's report key"
     },
     {
       "arguments": [],
@@ -18490,14 +18670,14 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "64 commands",
+  "message": "65 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 64,
+    "commands": 65,
     "groups": 17
   },
   "version": "0.28.1"

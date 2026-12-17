@@ -265,6 +265,122 @@ mod tests {
         });
     }
 
+    /// A number from a Python int or float is itself; an int too large for an
+    /// `f64` is `usage_invalid_value` naming the option, never the
+    /// `OverflowError` of the conversion; a value that is no number is
+    /// Python's own error.
+    #[test]
+    fn a_real_number_too_large_for_a_float_is_a_usage_error() {
+        Python::initialize();
+        Python::attach(|py| {
+            let value = |code: &std::ffi::CStr| py.eval(code, None, None).unwrap();
+            assert_eq!(real("timeout", &value(c"1.5")).unwrap(), 1.5);
+            assert_eq!(real("timeout", &value(c"7")).unwrap(), 7.0);
+            assert_eq!(
+                real("timeout", &value(c"2**1000")).unwrap(),
+                2f64.powi(1000)
+            );
+            for huge in [c"2**1024", c"-(2**1024)", c"10**400"] {
+                let error = real("budget_daily_mean", &value(huge)).unwrap_err();
+                assert!(
+                    !error.is_instance_of::<pyo3::exceptions::PyOverflowError>(py),
+                    "{huge:?}: {error}"
+                );
+                assert_eq!(
+                    code_and_message(py, &error),
+                    (
+                        "usage_invalid_value".to_owned(),
+                        "budget_daily_mean: is too large a number".to_owned()
+                    ),
+                    "{huge:?}"
+                );
+            }
+            let error = real("timeout", &value(c"'x'")).unwrap_err();
+            assert!(
+                error.is_instance_of::<pyo3::exceptions::PyTypeError>(py),
+                "{error}"
+            );
+        });
+    }
+
+    /// `backtest_pending_jobs` is the facade's list: a Datadog historical
+    /// job this process is creating is named from before its create is
+    /// answered. The tenant here is a socket on loopback that takes every
+    /// request and answers none, so the job stays pending for the test.
+    #[test]
+    fn the_pending_jobs_are_the_jobs_this_process_has_not_seen_deleted() {
+        use opentide::connectors::{ConnectOptions, Connection, TenantConfig};
+        use std::time::{Duration, Instant};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        // Every connection is held open and never answered.
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().flatten() {
+                held.push(stream);
+            }
+        });
+        assert_eq!(pending_jobs(), Vec::<String>::new());
+        let tenant = TenantConfig::new(
+            "datadog",
+            "pending-jobs",
+            [
+                ("api_url", url),
+                ("api_key", "$DD_API_KEY".to_owned()),
+                ("app_key", "$DD_APP_KEY".to_owned()),
+            ],
+        )
+        .with_native_jobs(true);
+        let connection = Connection::open(
+            &tenant,
+            &ConnectOptions::default().environment([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]),
+        )
+        .unwrap();
+        let rule = rule(
+            "name: Impossible logins\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  \
+             schema: rule::1.1\nconfigurations:\n  datadog:\n    schema: platform::datadog::1.0\n    \
+             status: PRODUCTION\n    queries:\n      - query: \"source:okta\"\n        \
+             group_by: [\"@usr.name\"]\n    detection:\n      window: 5m\n    cases:\n      \
+             - condition: \"a > 5\"\n        status: high\n",
+            None,
+        )
+        .unwrap();
+        let compiled = serde_json::json!({
+            "name": "Impossible logins", "type": "log_detection", "isEnabled": true,
+            "message": "alert", "tags": [],
+            "queries": [{ "query": "source:okta", "name": "a", "aggregation": "count",
+                          "groupByFields": ["@usr.name"] }],
+            "cases": [{ "name": "c", "status": "high", "condition": "a > 5", "notifications": [] }],
+            "options": { "evaluationWindow": 300, "keepAlive": 3600 },
+            "groupSignalsBy": ["@usr.name"],
+        });
+        let options = BacktestOptions::default()
+            .window(BacktestWindow::Days(3))
+            .now("2026-12-04T01:00:00Z".parse().unwrap())
+            .compiled(compiled.to_string());
+        // Left running: it ends with the test's process.
+        opentide::connectors::runtime()
+            .unwrap()
+            .spawn(async move { connection.backtest(&rule, &options).await });
+        // The facade names the job once the create is sent; the binding's
+        // list is then the facade's.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let pending = loop {
+            let pending = backtest::pending_jobs();
+            if !pending.is_empty() || Instant::now() > deadline {
+                break pending;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert!(
+            pending[0].starts_with("opentide backtest: Impossible logins ["),
+            "{pending:?}"
+        );
+        assert_eq!(pending_jobs(), pending);
+    }
+
     /// The count a range-checked `u64` narrows to is itself, up to `u32`'s
     /// largest, and that largest past it.
     #[test]

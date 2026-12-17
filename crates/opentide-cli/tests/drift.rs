@@ -326,6 +326,92 @@ fn the_markdown_report_is_written_for_an_issue_and_drift_can_be_allowed() {
     assert!(text.contains("## Never recorded as deployed (6)"), "{text}");
 }
 
+/// `--format json` prints the document alone, indented, as the whole of
+/// stdout; with `--output` it is the file's text, and the run prints the
+/// text body (one line per rule not in sync) and names the file. `text`, the
+/// default, prints the body only.
+#[test]
+fn the_json_format_is_the_document_on_stdout_or_in_the_output_file() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::new(Mutex::new(Vec::new())),
+        }))
+        .unwrap();
+    let json = Args {
+        format: Some("json".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &json, &registry);
+    let document = Json::Object(report.outcome.data.clone());
+    assert_eq!(
+        report.whole_stdout.as_deref(),
+        Some(opentide_cli::json::document_text(&document, true).as_str())
+    );
+    assert!(report.body.is_empty(), "{:?}", report.body);
+    assert_eq!(*at(&document, "summary/drifted"), Json::from(1usize));
+
+    let written = Args {
+        output: Some("drift.json".into()),
+        ..json
+    };
+    let report = run(ws.path(), &written, &registry);
+    assert_eq!(report.whole_stdout, None);
+    assert!(!report.body.is_empty());
+    let path = ws.path().join("drift.json");
+    assert_eq!(
+        *at(&Json::Object(report.outcome.data.clone()), "output"),
+        Json::str(path.to_string_lossy().as_ref())
+    );
+    let mut document = report.outcome.data.clone();
+    document.shift_remove("output");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        opentide_cli::json::document_text(&Json::Object(document), true)
+    );
+
+    let text = Args {
+        format: Some("text".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &text, &registry);
+    assert_eq!(report.whole_stdout, None);
+    assert!(!report.body.is_empty());
+}
+
+/// A rule file that does not load stops the run before anything is read: the
+/// plan fails, so drift exits 2 with the file and the cause, never a pass over
+/// the rules it could not compare, and no tenant is asked.
+#[test]
+fn a_rule_file_that_does_not_load_stops_the_run() {
+    let ws = workspace();
+    std::fs::write(
+        ws.path().join("objects/rules/broken.yaml"),
+        "name: [never closed\n",
+    )
+    .unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::clone(&asked),
+        }))
+        .unwrap();
+    let report = run(ws.path(), &Args::default(), &registry);
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "yaml_parse");
+    assert!(
+        failure
+            .message
+            .starts_with("drift needs the deploy plan: objects/rules/broken.yaml:2:1: "),
+        "{}",
+        failure.message
+    );
+    assert!(asked.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_platform_without_read_back_is_unsupported_never_a_pass() {
     let ws = workspace();

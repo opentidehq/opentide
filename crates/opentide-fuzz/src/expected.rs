@@ -131,8 +131,58 @@ fn file_text(offsets: Offsets<'_>, answer: &Answer) -> String {
     format!("{text}\n")
 }
 
+/// How many characters of a value a difference shows on each side of where the
+/// two values part (a hover is kilobytes long; a changed space in it is one).
+const WINDOW: usize = 40;
+
+/// The characters of `chars` within [`WINDOW`] of the character `at`, as a JSON
+/// string, `…` where they were cut.
+fn window(chars: &[char], at: usize) -> String {
+    let start = at.saturating_sub(WINDOW);
+    let end = at.saturating_add(WINDOW).min(chars.len());
+    let mut shown = String::new();
+    if start > 0 {
+        shown.push('…');
+    }
+    shown.extend(chars.get(start..end).unwrap_or_default());
+    if end < chars.len() {
+        shown.push('…');
+    }
+    Value::String(shown).to_string()
+}
+
+/// `value` as JSON, its first `2 × WINDOW` characters only when it is longer,
+/// with its length.
+fn brief(value: &Value) -> String {
+    let text = value.to_string();
+    let length = text.chars().count();
+    if length <= 2 * WINDOW {
+        return text;
+    }
+    let head: String = text.chars().take(2 * WINDOW).collect();
+    format!("{head}… ({length} characters)")
+}
+
+/// Two strings that differ, when either is too long to show whole: both cut
+/// to the window around the first character they differ at, and where it is.
+fn strings_apart(at: &str, want: &str, got: &str) -> Option<String> {
+    let (want, got): (Vec<char>, Vec<char>) = (want.chars().collect(), got.chars().collect());
+    if want.len().max(got.len()) <= 2 * WINDOW {
+        return None;
+    }
+    let from = want.iter().zip(&got).take_while(|(w, g)| w == g).count();
+    Some(format!(
+        "{at}: expected {}, got {} (from character {from}; {} characters, not {})",
+        window(&want, from),
+        window(&got, from),
+        got.len(),
+        want.len()
+    ))
+}
+
 /// Where `got` first differs from `want`, as a path below `at` (`.key`, `[i]`),
-/// with both values; `None` when they are equal.
+/// with both values (a long one cut to the 40 characters on each side of
+/// where they part); `None` when they are equal.
 #[must_use]
 pub fn first_difference(at: &str, want: &Value, got: &Value) -> Option<String> {
     match (want, got) {
@@ -144,8 +194,8 @@ pub fn first_difference(at: &str, want: &Value, got: &Value) -> Option<String> {
                 let path = format!("{at}.{key}");
                 match (want.get(key), got.get(key)) {
                     (Some(w), Some(g)) => first_difference(&path, w, g),
-                    (Some(w), None) => Some(format!("{path}: expected {w}, got nothing")),
-                    (None, Some(g)) => Some(format!("{path}: expected nothing, got {g}")),
+                    (Some(w), None) => Some(format!("{path}: expected {}, got nothing", brief(w))),
+                    (None, Some(g)) => Some(format!("{path}: expected nothing, got {}", brief(g))),
                     (None, None) => None,
                 }
             })
@@ -158,12 +208,14 @@ pub fn first_difference(at: &str, want: &Value, got: &Value) -> Option<String> {
                 .find_map(|(i, (w, g))| first_difference(&format!("{at}[{i}]"), w, g))
                 .or_else(|| match (want.get(common), got.get(common)) {
                     (Some(w), _) => Some(format!(
-                        "{at}[{common}]: expected {w}, got nothing ({} items, not {})",
+                        "{at}[{common}]: expected {}, got nothing ({} items, not {})",
+                        brief(w),
                         got.len(),
                         want.len()
                     )),
                     (None, Some(g)) => Some(format!(
-                        "{at}[{common}]: expected nothing, got {g} ({} items, not {})",
+                        "{at}[{common}]: expected nothing, got {} ({} items, not {})",
+                        brief(g),
                         got.len(),
                         want.len()
                     )),
@@ -171,24 +223,35 @@ pub fn first_difference(at: &str, want: &Value, got: &Value) -> Option<String> {
                 })
         }
         _ if want == got => None,
-        _ => Some(format!("{at}: expected {want}, got {got}")),
+        (Value::String(w), Value::String(g)) => {
+            strings_apart(at, w, g).or_else(|| Some(format!("{at}: expected {want}, got {got}")))
+        }
+        _ => Some(format!(
+            "{at}: expected {}, got {}",
+            brief(want),
+            brief(got)
+        )),
     }
 }
 
-/// The known seeds of `dir` and the expected answers beside them, each sorted:
-/// the hidden files left out.
-fn listed(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+/// The known seeds of `dir` and the expected answers beside them, each sorted,
+/// the hidden files left out, and the folders in it (none belong there: a seed
+/// in one would be replayed with no answer checked).
+fn listed(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
     let mut seeds = Vec::new();
     let mut expected = Vec::new();
+    let mut folders = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         let hidden = path
             .file_name()
             .is_none_or(|name| name.to_string_lossy().starts_with('.'));
-        if hidden || path.is_dir() {
+        if hidden {
             continue;
         }
-        if is_expected(&path) {
+        if path.is_dir() {
+            folders.push(path);
+        } else if is_expected(&path) {
             expected.push(path);
         } else {
             seeds.push(path);
@@ -196,7 +259,56 @@ fn listed(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
     seeds.sort();
     expected.sort();
-    (seeds, expected)
+    folders.sort();
+    (seeds, expected, folders)
+}
+
+/// The expected answers below `roots` but outside `known` itself (`known`'s
+/// own folders are [`check`]'s): no check reads them, and the replay does not
+/// read them as inputs either, so each is a failure, not a file skipped.
+#[must_use]
+pub fn strays_in(roots: &[PathBuf], known: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending: Vec<PathBuf> = roots.to_vec();
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path == known {
+                continue;
+            }
+            if path.is_dir() {
+                pending.push(path);
+            } else if is_expected(&path) {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+        .into_iter()
+        .map(|path| {
+            format!(
+                "{}: an expected answer outside {}: only a known seed's answer is checked; \
+                 move the seed and its answer there",
+                path.display(),
+                known.display()
+            )
+        })
+        .collect()
+}
+
+/// [`strays_in`] for `target`'s saved inputs in the crate: `seeds/<target>/`
+/// and `regressions/<target>/`, outside [`folder`].
+#[must_use]
+pub fn strays(target: &str) -> Vec<String> {
+    let dir = saved::crate_dir();
+    strays_in(
+        &[
+            dir.join("seeds").join(target),
+            dir.join("regressions").join(target),
+        ],
+        &folder(target),
+    )
 }
 
 /// The expected answer of the seed at `seed`.
@@ -214,8 +326,16 @@ fn expected_of(seed: &Path) -> PathBuf {
 /// When a seed cannot be read, or an answer cannot be written.
 #[must_use]
 pub fn check(target: &str, dir: &Path, mode: Mode) -> Vec<String> {
-    let (seeds, expected) = listed(dir);
+    let (seeds, expected, folders) = listed(dir);
     let mut failures = Vec::new();
+    for folder in &folders {
+        failures.push(format!(
+            "{}: a folder among the known seeds: its seeds are replayed but no answer of theirs \
+             is checked; put them in {} itself",
+            folder.display(),
+            dir.display()
+        ));
+    }
     for orphan in expected
         .iter()
         .filter(|path| !seeds.iter().any(|seed| expected_of(seed) == **path))
@@ -270,6 +390,11 @@ pub fn check(target: &str, dir: &Path, mode: Mode) -> Vec<String> {
             }
             Mode::Check if !present => failures.push(format!(
                 "{}: no expected answer beside it ({}): write one with `{update}`, then read it",
+                seed.display(),
+                path.display()
+            )),
+            Mode::Check if file.answer.is_null() => failures.push(format!(
+                "{}: no answer written yet in {}: write it with `{update}`, then read it",
                 seed.display(),
                 path.display()
             )),
@@ -353,6 +478,142 @@ mod tests {
         assert_eq!(first_difference("x", &json!([]), &json!([])), None);
     }
 
+    /// A long string that drifts shows the window around where it parts, both
+    /// sides, and where: not both values whole.
+    #[test]
+    fn a_long_string_that_differs_is_shown_around_the_difference() {
+        let want = format!("{}é tail", "a".repeat(100));
+        let got = format!("{}é  tail", "a".repeat(100));
+        let found = first_difference("answer.hover", &json!(want), &json!(got));
+        let a38 = "a".repeat(38);
+        assert_eq!(
+            found.as_deref(),
+            Some(
+                format!(
+                    "answer.hover: expected \"…{a38}é tail\", got \"…{a38}é  tail\" \
+                     (from character 102; 107 characters, not 106)"
+                )
+                .as_str()
+            )
+        );
+        // Parting at the start: no cut before, a cut after.
+        let found = first_difference(
+            "s",
+            &json!(format!("x{}", "b".repeat(90))),
+            &json!(format!("y{}", "b".repeat(90))),
+        );
+        let b39 = "b".repeat(39);
+        assert_eq!(
+            found.as_deref(),
+            Some(
+                format!(
+                    "s: expected \"x{b39}…\", got \"y{b39}…\" (from character 0; 91 characters, not 91)"
+                )
+                .as_str()
+            )
+        );
+        // At the limit (80 characters) a string is shown whole.
+        let (w, g) = ("c".repeat(80), format!("{}d", "c".repeat(79)));
+        assert_eq!(
+            first_difference("s", &json!(w), &json!(g)),
+            Some(format!("s: expected \"{w}\", got \"{g}\""))
+        );
+    }
+
+    /// A long value that is there on one side only is cut to its start, with its
+    /// length; a short one is shown whole.
+    #[test]
+    fn a_long_value_on_one_side_only_is_cut_to_its_start() {
+        let long = json!({ "hover": "h".repeat(100) });
+        let shown: String = long.to_string().chars().take(80).collect();
+        assert_eq!(
+            first_difference("answer", &json!([]), &json!([long.clone()])),
+            Some(format!(
+                "answer[0]: expected nothing, got {shown}… (112 characters) (1 items, not 0)"
+            ))
+        );
+        assert_eq!(
+            first_difference("answer", &json!({"a": long}), &json!({})),
+            Some(format!(
+                "answer.a: expected {shown}… (112 characters), got nothing"
+            ))
+        );
+        assert_eq!(
+            first_difference("answer", &json!(1), &json!({"hover": "h".repeat(100)})),
+            Some(format!("answer: expected 1, got {shown}… (112 characters)"))
+        );
+        // 80 characters exactly: whole.
+        let eighty = json!("e".repeat(78));
+        assert_eq!(
+            first_difference("a", &json!({}), &json!({ "k": eighty })),
+            Some(format!("a.k: expected nothing, got {eighty}"))
+        );
+    }
+
+    /// A folder among the known seeds, and an expected answer anywhere but
+    /// there, fail: neither is skipped without a word.
+    #[test]
+    fn a_folder_in_known_and_an_answer_outside_it_fail() {
+        let dir = folder_with(&[
+            ("take", SEED),
+            ("take.expected.json", &written(SEED, &[], &[])),
+        ]);
+        std::fs::create_dir(dir.path().join("sub")).expect("a folder");
+        std::fs::write(dir.path().join("sub/x"), SEED).expect("a seed");
+        std::fs::create_dir(dir.path().join(".hidden")).expect("a hidden folder");
+        for mode in [Mode::Check, Mode::Update] {
+            let failures = check("kql", dir.path(), mode);
+            assert_eq!(failures.len(), 1, "{mode:?}: {failures:?}");
+            assert!(
+                failures[0].contains("sub")
+                    && failures[0].contains("a folder among the known seeds"),
+                "{failures:?}"
+            );
+        }
+        assert!(!dir.path().join("sub/x.expected.json").exists());
+
+        // `seeds/<target>/` with `known/` in it, and `regressions/<target>/`.
+        let root = tempfile::tempdir().expect("a scratch folder");
+        let (seeds, regressions) = (root.path().join("seeds"), root.path().join("regressions"));
+        let known = seeds.join("known");
+        for folder in [
+            known.join("sub"),
+            seeds.join("deep/er"),
+            regressions.clone(),
+        ] {
+            std::fs::create_dir_all(folder).expect("folders");
+        }
+        for file in [
+            known.join("k.expected.json"),
+            known.join("sub/s.expected.json"),
+            seeds.join("plain"),
+            seeds.join("plain.expected.json"),
+            seeds.join("deep/er/d.expected.json"),
+            regressions.join("r.expected.json"),
+            regressions.join("r"),
+        ] {
+            std::fs::write(file, "{}").expect("a file");
+        }
+        let found = strays_in(&[seeds.clone(), regressions.clone()], &known);
+        let named: Vec<bool> = [
+            regressions.join("r.expected.json"),
+            seeds.join("deep/er/d.expected.json"),
+            seeds.join("plain.expected.json"),
+        ]
+        .iter()
+        .zip(&found)
+        .map(|(path, line)| {
+            line.starts_with(&format!("{}: an expected answer outside", path.display()))
+        })
+        .collect();
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(named, [true, true, true], "{found:?}");
+        // The crate's own folders hold none.
+        for target in ["kql", "cql", "yara"] {
+            assert_eq!(strays(target), Vec::<String>::new(), "{target}");
+        }
+    }
+
     /// A folder of known seeds, for one test.
     fn folder_with(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("a scratch folder");
@@ -408,7 +669,14 @@ mod tests {
     fn an_update_writes_the_answer_and_keeps_the_offsets() {
         let stale = "{\n  \"at\": [9],\n  \"complete\": [4]\n}\n";
         let dir = folder_with(&[("take", SEED), ("take.expected.json", stale)]);
-        assert_eq!(check("kql", dir.path(), Mode::Check).len(), 1);
+        let failures = check("kql", dir.path(), Mode::Check);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        // No answer yet is said as such, not as an answer that differs from `null`.
+        assert!(
+            failures[0].contains("no answer written yet") && failures[0].contains(UPDATE_VARIABLE),
+            "{failures:?}"
+        );
+        assert!(!failures[0].contains("expected null"), "{failures:?}");
         assert_eq!(check("kql", dir.path(), Mode::Update), Vec::<String>::new());
         let text = std::fs::read_to_string(dir.path().join("take.expected.json")).expect("read");
         assert_eq!(text, written(SEED, &[9], &[4]));

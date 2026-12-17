@@ -524,6 +524,48 @@ fn a_rule_within_budget_is_measured_and_passes() {
     assert_eq!(report.outcome.summary["within"], Json::Int(1));
 }
 
+/// A Splunk search is measured as its tenant runs it: the tenant's
+/// `allow_skew` stretches each run's lookback as the deploy writes it, so an
+/// hourly run of a one-hour lookback stretched by 100% reads two hours, and an
+/// event is seen by two runs.
+#[test]
+fn a_splunk_search_is_measured_with_its_tenants_skew() {
+    let measured = |skew: &str| {
+        let ws = workspace(
+            &[(
+                "a",
+                rule(
+                    1,
+                    "  splunk:\n    status: PRODUCTION\n    query: index=main EventCode=4688\n    scheduling:\n      schedule:\n        cron: '0 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n",
+                ),
+            )],
+            "",
+        );
+        write(
+            ws.path(),
+            ".opentide/configurations/platforms/splunk.toml",
+            &SPLUNK.replace("app = \"search\"\n", &format!("app = \"search\"\n{skew}")),
+        );
+        let scripted = Scripted::new(&[(0, 2)]).on("splunk");
+        let report = run_in(
+            ws.path(),
+            &scripted,
+            &all(),
+            &[("SPLUNK_TOKEN", "splunk-secret-value")],
+            false,
+        );
+        assert_eq!(
+            rows(&report),
+            vec![row(1, "soc", "within", "off")],
+            "{:?}",
+            results(&report)
+        );
+        results(&report)[0].get("alerts").cloned()
+    };
+    assert_eq!(measured(""), Some(Json::Int(28)));
+    assert_eq!(measured("allow_skew = \"100%\"\n"), Some(Json::Int(42)));
+}
+
 /// Over the budget's mean and peak at `breach = "error"`: `over`, level
 /// `error`, exit 1 with `backtest_over_budget`, each breached limit named.
 #[test]

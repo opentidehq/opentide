@@ -16,6 +16,7 @@ use std::time::Duration;
 use opentide_cassette::Cassette;
 use opentide_cassette::cassette::{Body, Interaction, Request, Response};
 use opentide_compile::json::{Json, Object};
+use opentide_connectors::connector::{Audit, AuditRequest, AuditState, Auditor, Expect};
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::splunk::{self, Splunk};
 use support::Replayed;
@@ -169,5 +170,60 @@ fn the_stanza_is_read_once_per_run() {
     let connector = Splunk::new();
     assert_eq!(apply(&connector, &tenant), Some(false));
     assert_eq!(apply(&connector, &tenant), Some(false));
+    assert_eq!(tenant.verify(), Vec::new());
+}
+
+/// What `opentide drift` audits for the rule of [`email_on`]: the dry run's
+/// writes (the name, then the settings), expected on the tenant.
+fn audited(tenant: &Replayed) -> Audit {
+    let write = |members: Object| {
+        Json::Object(
+            [("body".to_owned(), Json::Object(members))]
+                .into_iter()
+                .collect(),
+        )
+    };
+    let named: Object = [("name".to_owned(), Json::Str(NAME.into()))]
+        .into_iter()
+        .collect();
+    let request = AuditRequest {
+        rule_id: "id".into(),
+        expect: Expect::Present,
+        disabled: false,
+        body: Json::Array(vec![write(named), write(email_on())]),
+        compiled: None,
+    };
+    block_on(async { Splunk::new().audit(tenant.cx(), &request).await })
+        .unwrap()
+        .unwrap()
+}
+
+/// The audit reads the action's stanza as the deploy does: the saved search's
+/// own subject is not the one a deploy would leave, so the rule has drifted
+/// there, where the deploy writes it.
+#[test]
+fn the_audit_compares_an_omitted_parameter_with_the_configured_default() {
+    let tenant = tenant(vec![saved(), stanza()]);
+    let audit = audited(&tenant);
+    assert_eq!(audit.state, AuditState::Drifted);
+    let paths: Vec<&str> = audit
+        .differences
+        .iter()
+        .map(|difference| difference.path.as_str())
+        .collect();
+    // One key, its dots escaped.
+    assert_eq!(paths, [r"action\.email\.subject"]);
+    assert_eq!(tenant.verify(), Vec::new());
+}
+
+/// Where the tenant does not answer for the action, the saved search's own
+/// subject stands: in sync.
+#[test]
+fn the_audit_keeps_the_tenants_parameter_where_the_action_has_no_answer() {
+    let not_found = r#"<response><messages><msg type="ERROR">Could not find object id=email</msg></messages></response>"#;
+    let tenant = tenant(vec![saved(), get(ALERT_ACTION, 404, not_found)]);
+    let audit = audited(&tenant);
+    assert_eq!(audit.state, AuditState::InSync);
+    assert!(audit.differences.is_empty());
     assert_eq!(tenant.verify(), Vec::new());
 }

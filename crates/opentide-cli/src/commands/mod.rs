@@ -37,6 +37,7 @@ mod interrupt;
 pub(crate) mod lint;
 pub(crate) mod lsp;
 pub(crate) mod migrate;
+pub(crate) mod migrate_carbon_black;
 pub(crate) mod migrate_state;
 pub(crate) mod new;
 pub(crate) mod plugin;
