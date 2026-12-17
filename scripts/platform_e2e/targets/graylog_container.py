@@ -1,0 +1,266 @@
+"""Graylog (with OpenSearch and MongoDB) in the real containers of ``containers/graylog``.
+
+Two targets, the floor and the newest line: ``graylog-6.3`` and ``graylog-7.2``. The rules are
+Filter & Aggregation event definitions on the stream ``sysmon`` that ``start.sh`` creates; the
+tenant is read and changed through Graylog's REST API as the container's ``admin``
+(``vendor/graylog.py``), never through the access token ``opentide`` deploys with.
+
+Graylog gives each definition an id of its own, which ``opentide`` records in the deployment state;
+it never looks a definition up by title. The lifecycle's reads go by title (the rule's name, which
+is unique per run), and the state's id is checked against what Graylog holds.
+
+``known_failures`` of a line are product defects found by this tier: the step, the cause and the
+issue. A step listed there that starts to pass fails the run until the entry is removed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+from collections.abc import Iterator
+from typing import Any
+
+from harness import (
+    BACKTEST,
+    DELETE,
+    DISABLE,
+    DRIFT,
+    DRIFT_FIX,
+    KEEPS_IDS,
+    LIVE_VALIDATE,
+    PRUNE,
+    QUERY,
+    RECREATES_LOST,
+    TAMPER_DELETE,
+    AttachContext,
+    ExtraStep,
+    Observed,
+    RuleSpec,
+    Session,
+    Target,
+)
+from vendor import graylog
+
+from targets import _containers
+
+PRODUCT = _containers.Product(
+    directory="graylog",
+    repository="graylog/graylog",
+    version_variable="E2E_GRAYLOG_VERSION",
+    required=(
+        "E2E_GRAYLOG_URL",
+        "E2E_GRAYLOG_TOKEN",
+        "E2E_GRAYLOG_ADMIN_PASSWORD",
+        "E2E_GRAYLOG_STREAM",
+        "E2E_GRAYLOG_STREAM_ID",
+        "E2E_GRAYLOG_NOTIFICATION",
+        "E2E_GRAYLOG_NOTIFICATION_ID",
+    ),
+    port_variables=("E2E_GRAYLOG_PORT", "E2E_GRAYLOG_GELF_PORT"),
+)
+
+SEVERITIES = ["High", "Medium", "Low", "Critical"]
+
+
+class GraylogSession(Session):
+    """The default scope of one Graylog."""
+
+    platform = "graylog"
+    tenant = "lab"
+    capabilities = frozenset(
+        {
+            LIVE_VALIDATE,
+            QUERY,
+            BACKTEST,
+            DRIFT,
+            DRIFT_FIX,
+            DISABLE,
+            DELETE,
+            PRUNE,
+            KEEPS_IDS,
+            RECREATES_LOST,
+            TAMPER_DELETE,
+        }
+    )
+    query_for_test = "EventID:1 AND image_lc:/.*mshta\\.exe/"
+
+    def __init__(self, exports: dict[str, str]) -> None:
+        self.exports = exports
+        self.env = {"GRAYLOG_TOKEN": exports["E2E_GRAYLOG_TOKEN"]}
+        stream, notification = exports["E2E_GRAYLOG_STREAM"], exports["E2E_GRAYLOG_NOTIFICATION"]
+        self.platform_toml = (
+            '[platform]\nenabled = true\nname = "Graylog"\n\n'
+            '[[tenants]]\nname = "lab"\nstrategies = ["PREVIEW", "RELEASE"]\n'
+            f'[tenants.setup]\nssl = false\nurl = "{exports["E2E_GRAYLOG_URL"]}"\n'
+            'token = "$GRAYLOG_TOKEN"\nallow_leading_wildcard = false\n'
+            f'streams = ["{stream}"]\ntags = ["managed-by-opentide"]\n\n'
+            f'[tenants.setup.stream_ids]\n{stream} = "{exports["E2E_GRAYLOG_STREAM_ID"]}"\n\n'
+            f"[tenants.setup.notification_ids]\n{notification} = "
+            f'"{exports["E2E_GRAYLOG_NOTIFICATION_ID"]}"\n'
+        )
+
+    # -- rules ------------------------------------------------------------------------------
+
+    def make_rule(self, prefix: str, index: int, revision: int = 0) -> RuleSpec:
+        return RuleSpec(
+            uuid=self.new_uuid(prefix, index),
+            name=f"{prefix} rule {index:04d}",
+            query=f"EventID:1 AND user_lc:tool{index:04d}r{revision}",
+            severity=SEVERITIES[revision % len(SEVERITIES)],
+            index=index,
+            revision=revision,
+        )
+
+    def render_rule(self, rule: RuleSpec) -> str:
+        return (
+            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.1\n"
+            f"  version: {rule.revision + 1}\n"
+            '  created: "2026-01-01"\n  modified: "2026-01-02"\n  tlp: clear\n'
+            f"description: Platform lifecycle rule {rule.index}.\n"
+            f"response:\n  alert_severity: {rule.severity}\n"
+            "configurations:\n  graylog:\n    enabled: true\n    schema: platform::graylog::1.0\n"
+            f"    status: {rule.status}\n    name: {rule.name}\n"
+            + (
+                "    schedule: {every: 5m, window: 15m}\n"
+                "    aggregation:\n      group_by: source\n      condition: count() >= 1\n"
+                "    event_fields:\n      host: source\n"
+                f"    event_key: host\n    grace_period: 30m\n    notifications: "
+                f"{self.exports['E2E_GRAYLOG_NOTIFICATION']}\n"
+                if rule.extra.get("aggregation")
+                else '    schedule: {cron: "0 */10 * * * ?", window: 10m, timezone: UTC}\n'
+                "    event_limit: 50\n"
+            )
+            + f"    query: '{rule.query}'\n"
+        )
+
+    # -- the tenant, through Graylog's API ----------------------------------------------------
+
+    def read(self, rule: RuleSpec) -> Observed:
+        found = graylog.get_rule(self.exports, "title", title=rule.name)
+        if found is None:
+            return Observed(present=False)
+        return Observed(
+            present=True,
+            enabled=found["enabled"],
+            query=found["query"],
+            name=found["name"],
+            vendor_id=found["vendor_id"],
+            raw=found["raw"],
+        )
+
+    def count(self, prefix: str) -> int:
+        return len(graylog.list_rules(self.exports, prefix))
+
+    def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
+        if mode == "delete":
+            found = graylog.get_rule(self.exports, "title", title=rule.name)
+            if found is not None:
+                graylog.delete_rule(self.exports, found["vendor_id"])
+        else:
+            graylog.tamper(self.exports, "title", "query", title=rule.name)
+
+    def cleanup(self, prefix: str) -> None:
+        graylog.delete_all(self.exports, prefix)
+
+    #: A query Graylog's own parser refuses (an unclosed parenthesis).
+    bad_query = "EventID:1 AND (image_lc:"
+
+    def extra_steps(self) -> list[ExtraStep]:
+        return [
+            ExtraStep("graylog_aggregation", aggregation),
+            ExtraStep(
+                "live_rejects_bad_query",
+                _containers.live_rejects_bad_query,
+                capability=LIVE_VALIDATE,
+            ),
+        ]
+
+    def notes(self) -> dict[str, Any]:
+        return {
+            "graylog_version": self.exports.get("E2E_GRAYLOG_VERSION"),
+            "url": self.exports.get("E2E_GRAYLOG_URL"),
+        }
+
+
+def aggregation(run: Any) -> None:
+    """A Filter & Aggregation rule (group by, a condition, a notification) is created as one, held
+    as the repository has it (drift), then deleted."""
+    session = run.session
+    rule = dataclasses.replace(
+        session.make_rule(run.prefix, 6000),
+        query="EventID:1 AND image_lc:/.*powershell\\.exe/",
+        extra={"aggregation": True},
+    )
+    run.write_rules([rule])
+    run.workspace.commit("e2e: an aggregation rule")
+    command = run.deploy()
+    run.expect(command.exit_code == 0, "deploy exits 0", exit_code=command.exit_code)
+    row = run.results_by_uuid(command).get(rule.uuid, {})
+    run.expect(row.get("status") == "deployed", "the aggregation rule is deployed", row=row)
+    held = graylog.get_rule(session.exports, "title", title=rule.name)
+    run.expect(held is not None and held["enabled"], "Graylog holds it, scheduled")
+    config = (held or {}).get("raw", {}).get("config", {})
+    run.expect(
+        config.get("group_by") == ["source"], "grouped by source", group_by=config.get("group_by")
+    )
+    run.expect(bool(config.get("series")), "with a series for the count condition")
+    run.expect(
+        bool((held or {}).get("raw", {}).get("notifications") or []),
+        "and a notification",
+    )
+    run.expect_in_sync(run.drift(), "after the aggregation rule")
+    gone = rule.with_status("REMOVED")
+    run.write_rules([gone])
+    run.workspace.commit("e2e: delete it")
+    run.deploy()
+    run.expect(not session.read(rule).present, "the aggregation rule is deleted")
+
+
+class GraylogContainer(Target):
+    """Graylog of one line (``6.3``, ``7.2``) in containers."""
+
+    groups = ("containers", "graylog")
+
+    def __init__(self, minor: str, known_failures: dict[str, str] | None = None) -> None:
+        self.minor = minor
+        self.name = f"graylog-{minor}"
+        self.description = f"Graylog {minor}.x with OpenSearch and MongoDB in containers"
+        self.known_failures = known_failures or {}
+
+    def job_entry(self) -> dict[str, str]:
+        return _containers.job_entry(self.name, PRODUCT, self.minor)
+
+    def prerequisites(self) -> str | None:
+        return _containers.prerequisites(PRODUCT, self.minor)
+
+    @contextlib.contextmanager
+    def attach(self, context: AttachContext) -> Iterator[GraylogSession]:
+        with _containers.container(context, PRODUCT, self.minor) as exports:
+            yield GraylogSession(exports)
+
+
+_TAGS_6_3 = (
+    "Graylog 6.3 returns no `tags` on an event definition, so `opentide drift` reports a freshly "
+    "deployed rule drifted (difference `tags`: expected the opentide tags, observed null); "
+    "TODO-ISSUE"
+)
+
+TARGETS = [
+    GraylogContainer(
+        "6.3",
+        known_failures=dict.fromkeys(
+            (
+                "confirm_drift",
+                "update_drift",
+                "drift_detect",
+                "drift_fix",
+                "drift_missing",
+                "graylog_aggregation",
+                "disable_drift",
+                "delete_drift",
+            ),
+            _TAGS_6_3,
+        ),
+    ),
+    GraylogContainer("7.2"),
+]

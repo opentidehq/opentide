@@ -161,6 +161,11 @@ def tamper(env: Mapping[str, str], rule_ref: str, what: str = "severity") -> dic
     return {"field": what, "before": before, "after": after}
 
 
+def delete_rule(env: Mapping[str, str], rule: Mapping[str, Any]) -> None:
+    """Delete one saved search as `list_rules` or `get_rule` returned it (a 404 is fine)."""
+    _call(env, "DELETE", rule["edit"], ok=(404,))
+
+
 def delete_all(env: Mapping[str, str], prefix: str = "") -> int:
     """Delete every saved search `list_rules(env, prefix)` finds (an empty
     prefix is refused: it would take Splunk's own); returns how many."""

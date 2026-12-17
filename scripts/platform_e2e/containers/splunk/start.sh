@@ -109,7 +109,19 @@ wait_for 120 "index $index" create_index
 
 # Splunk refuses searches (HTTP 503) and stops indexing below 5000 MB of free
 # disk. A throwaway instance on a small runner needs less.
-sp POST /services/server/settings/settings -d minFreeSpace=1000 >/dev/null
+# (The properties endpoint writes server.conf's [diskUsage] itself; the settings
+# endpoint read back 1000 while the search dispatcher still held 5000.)
+sp POST /services/properties/server/diskUsage -d minFreeSpace=1000 >/dev/null
+# splunkd reads the setting at start: a machine with 5000 MB or more free needs
+# nothing more, a smaller one (a developer's laptop) restarts splunkd so that
+# searches are not refused (HTTP 503, "minimum free disk space (5000MB)").
+free_mb="$(docker exec "$name" df -m --output=avail /opt/splunk/var | tail -1 | tr -d ' ')"
+if [ "${free_mb:-0}" -lt 5000 ]; then
+  log "only ${free_mb} MB free: restarting splunkd to apply minFreeSpace"
+  docker exec -u splunk "$name" /opt/splunk/bin/splunk restart >&2
+  sleep 5
+  wait_for 600 "splunkd (restarted)" up
+fi
 
 sp POST /services/admin/token-auth/tokens_auth -d disabled=false >/dev/null
 opentide_password="e2e-$(rand_hex 12)"

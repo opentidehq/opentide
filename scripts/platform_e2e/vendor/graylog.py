@@ -254,6 +254,11 @@ def tamper(
     return {"field": what, "before": before, "after": after}
 
 
+def delete_rule(env: Mapping[str, str], definition_id: str) -> None:
+    """Delete the definition with this id (a 404 is fine)."""
+    _call(env, "DELETE", f"/api/events/definitions/{definition_id}", ok=(404,))
+
+
 def delete_all(env: Mapping[str, str], prefix: str = "") -> int:
     """Delete every definition `list_rules(env, prefix)` finds; returns how many."""
     rules = list_rules(env, prefix)

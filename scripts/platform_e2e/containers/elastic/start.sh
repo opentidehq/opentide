@@ -10,7 +10,7 @@
 #   - security on (HTTP, no TLS: the Elastic connector's `ssl` only matters
 #     for https) with generated passwords, and a Basic licence. ELASTIC_TRIAL=1
 #     starts a 30-day trial licence instead, for a rule type that needs one
-#     (machine learning, for example); no rule type opentide's smoke script
+#     (machine learning, for example); no rule type the harness's Elastic target
 #     deploys does;
 #   - the Kibana space E2E_ELASTIC_SPACE (default `e2e`);
 #   - a role, a user and an API key for opentide: Kibana `all` in that space

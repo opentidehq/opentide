@@ -149,6 +149,17 @@ def tamper(env: Mapping[str, str], rule_ref: str, what: str = "severity") -> dic
     return {"field": what, "before": before, "after": after}
 
 
+def delete_rule(env: Mapping[str, str], rule_ref: str) -> bool:
+    """Delete the rule `rule_ref`; False when Kibana had none."""
+    status, _ = _call(
+        env,
+        "DELETE",
+        "/api/detection_engine/rules?" + urlencode({"rule_id": rule_ref}),
+        ok=(404,),
+    )
+    return status != 404
+
+
 def delete_all(env: Mapping[str, str], prefix: str = "") -> int:
     """Delete every rule `list_rules(env, prefix)` finds; returns how many."""
     rules = list_rules(env, prefix)

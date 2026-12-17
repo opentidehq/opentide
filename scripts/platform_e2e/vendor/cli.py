@@ -1,7 +1,7 @@
-"""Command line over the vendor modules, for a person debugging a run and for
-the smoke scripts:
+"""Command line over the vendor modules, for a person debugging a run (the
+harness uses the modules directly):
 
-    python3 -I vendor/cli.py <elastic|splunk> get <rule_ref>        (exit 3 if absent)
+    python3 -I vendor/cli.py <elastic|splunk|graylog> get <rule_ref>        (exit 3 if absent)
     python3 -I vendor/cli.py <platform> list [prefix]
     python3 -I vendor/cli.py <platform> tamper <rule_ref> [what]
     python3 -I vendor/cli.py <platform> delete-all [prefix]

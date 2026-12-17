@@ -1,0 +1,220 @@
+"""Splunk Enterprise in the real container of ``containers/splunk``.
+
+Two targets: ``splunk-9.4`` (the oldest supported line) and ``splunk-10.6``. The rules are saved
+searches of the stock ``search`` app; the tenant is read and changed through splunkd's REST API as
+``admin`` (``vendor/splunk.py``), never through the token ``opentide`` deploys with.
+
+``opentide`` writes a saved search whether or not it exists (an "upsert") and marks it with a last
+description line ``opentide rule <uuid>``; a saved search has no id of its own, so the lifecycle
+claims neither ``KEEPS_IDS`` nor, until the deploy reads before it writes, ``UNCHANGED``
+(see ``SplunkSession.capabilities``).
+
+**Splunk 9.4's default server certificate is X.509 version 1**, which ``opentide`` refuses even with
+``ssl = false`` (``UnsupportedCertVersion``). A product bug being fixed on its own: until it is, the
+9.4 target starts its container with ``E2E_SPLUNK_CERT=v3`` (a version 3 certificate signed by the
+container's own CA, ``containers/splunk/start.sh``). Remove ``start_environment`` below when the
+product accepts the default certificate; the target then covers it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Iterator
+from typing import Any
+
+from harness import (
+    BACKTEST,
+    DELETE,
+    DISABLE,
+    DRIFT,
+    DRIFT_FIX,
+    LIVE_VALIDATE,
+    PRUNE,
+    PRUNE_BY_DIFF,
+    QUERY,
+    RECREATES_LOST,
+    TAMPER_DELETE,
+    AttachContext,
+    ExtraStep,
+    Observed,
+    RuleSpec,
+    Session,
+    Target,
+)
+from vendor import splunk
+
+from targets import _containers
+
+#: ``alert.severity`` by the rule model's severity (Splunk: 1 debug .. 6 critical).
+SEVERITY_NUMBER = {"Informational": "2", "Low": "3", "Medium": "4", "High": "5", "Critical": "6"}
+NUMBER_SEVERITY = {number: name for name, number in SEVERITY_NUMBER.items()}
+SEVERITIES = ["High", "Medium", "Low", "Critical"]
+
+#: What every product line needs; the 9.4 line adds the certificate workaround (module doc).
+_REQUIRED = (
+    "E2E_SPLUNK_BASE",
+    "E2E_SPLUNK_URL",
+    "E2E_SPLUNK_PORT",
+    "E2E_SPLUNK_TOKEN",
+    "E2E_SPLUNK_PASSWORD",
+)
+
+
+def product(minor: str) -> _containers.Product:
+    """The Splunk container's description; the 9.4 line starts with a version 3 certificate."""
+    return _containers.Product(
+        directory="splunk",
+        repository="splunk/splunk",
+        version_variable="E2E_SPLUNK_VERSION",
+        required=_REQUIRED,
+        port_variables=("E2E_SPLUNK_PORT",),
+        start_environment={"E2E_SPLUNK_CERT": "v3"} if minor == "9.4" else {},
+    )
+
+
+class SplunkSession(Session):
+    """The ``search`` app of one Splunk."""
+
+    platform = "splunk"
+    tenant = "lab"
+    capabilities = frozenset(
+        {
+            LIVE_VALIDATE,
+            QUERY,
+            BACKTEST,
+            DRIFT,
+            DRIFT_FIX,
+            DISABLE,
+            DELETE,
+            PRUNE,
+            PRUNE_BY_DIFF,
+            RECREATES_LOST,
+            TAMPER_DELETE,
+        }
+    )
+    #: A saved search is written whether or not it exists: every row says `upsert`.
+    actions = dict.fromkeys(("plan_create", "plan_update", "create", "update"), "upsert")
+    query_for_test = "index=e2e EventCode=4688 | stats count by NewProcessName"
+
+    def __init__(self, exports: dict[str, str]) -> None:
+        self.exports = exports
+        self.env = {"E2E_SPLUNK_TOKEN": exports["E2E_SPLUNK_TOKEN"]}
+        self.platform_toml = (
+            '[platform]\nenabled = true\nname = "Splunk Enterprise"\n\n'
+            '[[tenants]]\nname = "lab"\nstrategies = ["PREVIEW", "RELEASE"]\n'
+            "[tenants.setup]\nssl = false\n"
+            f'url = "{exports["E2E_SPLUNK_URL"]}"\nport = "{exports["E2E_SPLUNK_PORT"]}"\n'
+            f'token = "$E2E_SPLUNK_TOKEN"\napp = "{exports.get("E2E_SPLUNK_APP", "search")}"\n'
+        )
+
+    # -- rules ------------------------------------------------------------------------------
+
+    def make_rule(self, prefix: str, index: int, revision: int = 0) -> RuleSpec:
+        return RuleSpec(
+            uuid=self.new_uuid(prefix, index),
+            name=f"{prefix} rule {index:04d}",
+            query=(
+                f"index=e2e EventCode=4688 NewProcessName=powershell.exe "
+                f'SubjectUserName="tool{index:04d}-r{revision}"'
+            ),
+            severity=SEVERITIES[revision % len(SEVERITIES)],
+            index=index,
+            revision=revision,
+        )
+
+    def render_rule(self, rule: RuleSpec) -> str:
+        return (
+            f"name: {rule.name}\nmetadata:\n  uuid: {rule.uuid}\n  schema: rule::1.1\n"
+            f"  version: {rule.revision + 1}\n"
+            "  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n"
+            f"description: Platform lifecycle rule {rule.index}.\n"
+            f"response:\n  alert_severity: {rule.severity}\n"
+            "configurations:\n  splunk:\n"
+            f"    status: {rule.status}\n    query: {rule.query}\n"
+            '    scheduling:\n      schedule:\n        cron: "*/5 * * * *"\n'
+            "      timerange:\n        earliest: -1h\n        latest: now\n"
+        )
+
+    # -- the tenant, through splunkd ----------------------------------------------------------
+
+    def _named(self, name: str) -> list[dict[str, Any]]:
+        return [r for r in splunk.list_rules(self.exports, name) if r["name"] == name]
+
+    def read(self, rule: RuleSpec) -> Observed:
+        found = self._named(rule.name)
+        if not found:
+            return Observed(present=False)
+        held = found[0]
+        return Observed(
+            present=True,
+            enabled=held["enabled"],
+            query=held["query"],
+            name=held["name"],
+            severity=NUMBER_SEVERITY.get(str(held["severity"])),
+            vendor_id=None,
+            raw=found,
+        )
+
+    def count(self, prefix: str) -> int:
+        return sum(
+            1
+            for r in splunk.list_rules(self.exports, prefix)
+            if (r["name"] or "").startswith(prefix)
+        )
+
+    def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
+        if mode == "delete":
+            for found in self._named(rule.name):
+                splunk.delete_rule(self.exports, found)
+        else:
+            splunk.tamper(self.exports, rule.uuid, "query")
+
+    def cleanup(self, prefix: str) -> None:
+        for found in splunk.list_rules(self.exports, prefix):
+            if (found["name"] or "").startswith(prefix):
+                splunk.delete_rule(self.exports, found)
+
+    #: A search splunkd's own parser refuses.
+    bad_query = "index=e2e EventCode=4688 | stats count by | where ("
+
+    def extra_steps(self) -> list[ExtraStep]:
+        return [
+            ExtraStep(
+                "live_rejects_bad_query",
+                _containers.live_rejects_bad_query,
+                capability=LIVE_VALIDATE,
+            )
+        ]
+
+    def notes(self) -> dict[str, Any]:
+        return {
+            "splunk_version": self.exports.get("E2E_SPLUNK_VERSION"),
+            "management": self.exports.get("E2E_SPLUNK_BASE"),
+            "certificate": self.exports.get("E2E_SPLUNK_CERT", "default"),
+        }
+
+
+class SplunkContainer(Target):
+    """Splunk Enterprise of one line (``9.4``, ``10.6``) in a container."""
+
+    groups = ("containers", "splunk")
+
+    def __init__(self, minor: str, known_failures: dict[str, str] | None = None) -> None:
+        self.minor = minor
+        self.name = f"splunk-{minor}"
+        self.description = f"Splunk Enterprise {minor}.x in a container"
+        self.known_failures = known_failures or {}
+
+    def job_entry(self) -> dict[str, str]:
+        return _containers.job_entry(self.name, product(self.minor), self.minor)
+
+    def prerequisites(self) -> str | None:
+        return _containers.prerequisites(product(self.minor), self.minor)
+
+    @contextlib.contextmanager
+    def attach(self, context: AttachContext) -> Iterator[SplunkSession]:
+        with _containers.container(context, product(self.minor), self.minor) as exports:
+            yield SplunkSession(exports)
+
+
+TARGETS = [SplunkContainer("9.4"), SplunkContainer("10.6")]

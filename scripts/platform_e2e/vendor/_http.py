@@ -47,9 +47,9 @@ def call(
 ) -> tuple[int, bytes]:
     """Send one request; return (status, body). A status of 400 or more raises
     VendorError, except the statuses in `ok` (a 404 a caller expects)."""
-    req = urllib.request.Request(url, data=body, method=method, headers=dict(headers))  # noqa: S310 -- http(s) URLs of the harness's own containers
+    req = urllib.request.Request(url, data=body, method=method, headers=dict(headers))
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx) as response:  # noqa: S310 -- same
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         data = error.read()
