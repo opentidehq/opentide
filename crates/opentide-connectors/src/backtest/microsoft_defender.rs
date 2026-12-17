@@ -1363,4 +1363,10 @@ mod tests {
         assert_eq!(PACED_REQUESTS, 30);
         assert_eq!(Endpoints::default().hunting, HUNTING_QUERY_ENDPOINT);
     }
+
+    #[test]
+    fn a_meter_prints_its_limits_and_never_what_a_tenant_spent() {
+        let meter = Meter::new(Duration::from_secs(90), Duration::from_mins(15));
+        assert_eq!(format!("{meter:?}"), "Meter { limits: [(90s, 900s)], .. }");
+    }
 }
