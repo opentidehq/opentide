@@ -732,8 +732,9 @@ fn apply(
             strategies: strategies.clone(),
             uuids: group.uuids,
             platform: Some(platform),
-            // A fix never rewrites a rule file: no promotion.
-            skip_promotion: true,
+            // No `skip_promotion`: a fix never rewrites a rule file, and a run
+            // that names its rules (`uuids`, `definitions`) never promotes
+            // (`deploy_send::reading::promotes`).
             tenants: vec![tenant.clone()],
             definitions: group.definitions,
             ..deploy_send::Args::default()
