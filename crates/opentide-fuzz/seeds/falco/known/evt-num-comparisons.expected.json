@@ -1,0 +1,48 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "evt.num <= 0 or evt.num <= 1 or evt.num < 1 or evt.num >= 1 or evt.num != 0 or evt.num in (0)",
+    "diagnostics": [
+      {
+        "code": "falco_no_evttype",
+        "severity": "warning",
+        "range": "0:0-0:93",
+        "message": "the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:8-0:10 operator",
+      "0:11-0:12 number",
+      "0:13-0:15 keyword",
+      "0:16-0:23 property",
+      "0:24-0:26 operator",
+      "0:27-0:28 number",
+      "0:29-0:31 keyword",
+      "0:32-0:39 property",
+      "0:40-0:41 operator",
+      "0:42-0:43 number",
+      "0:44-0:46 keyword",
+      "0:47-0:54 property",
+      "0:55-0:57 operator",
+      "0:58-0:59 number",
+      "0:60-0:62 keyword",
+      "0:63-0:70 property",
+      "0:71-0:73 operator",
+      "0:74-0:75 number",
+      "0:76-0:78 keyword",
+      "0:79-0:86 property",
+      "0:87-0:89 keyword",
+      "0:90-0:91 punctuation.bracket",
+      "0:91-0:92 number",
+      "0:92-0:93 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

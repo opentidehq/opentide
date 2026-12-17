@@ -1,0 +1,96 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "getopt((proc.name, proc.pname), \"nt:\")[t] = x or getopt(proc.args)[t] = x or join(\",\", (proc.name, proc.pname)) = a or join(proc.name, proc.pname) = a",
+    "diagnostics": [
+      {
+        "code": "falco_transformer",
+        "severity": "error",
+        "range": "0:49-0:69",
+        "message": "filter error: transformer 'getopt' does not support field arguments"
+      },
+      {
+        "code": "falco_transformer",
+        "severity": "error",
+        "range": "0:119-0:146",
+        "message": "join() second argument must be a list"
+      },
+      {
+        "code": "falco_newer_syntax",
+        "severity": "warning",
+        "range": "0:0-0:41",
+        "message": "`getopt()` needs libsinsp 0.25.0 or later: an older Falco or Sysdig agent refuses the rule"
+      },
+      {
+        "code": "falco_newer_syntax",
+        "severity": "warning",
+        "range": "0:49-0:69",
+        "message": "`getopt()` needs libsinsp 0.25.0 or later: an older Falco or Sysdig agent refuses the rule"
+      },
+      {
+        "code": "falco_newer_syntax",
+        "severity": "warning",
+        "range": "0:77-0:111",
+        "message": "`join()` needs libsinsp 0.24.0 or later: an older Falco or Sysdig agent refuses the rule"
+      },
+      {
+        "code": "falco_newer_syntax",
+        "severity": "warning",
+        "range": "0:119-0:146",
+        "message": "`join()` needs libsinsp 0.24.0 or later: an older Falco or Sysdig agent refuses the rule"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 function.builtin",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:17 property",
+      "0:17-0:18 punctuation.delimiter",
+      "0:19-0:29 property",
+      "0:29-0:30 punctuation.bracket",
+      "0:30-0:31 punctuation.delimiter",
+      "0:32-0:37 string",
+      "0:37-0:38 punctuation.bracket",
+      "0:38-0:39 punctuation.bracket",
+      "0:39-0:40 string",
+      "0:40-0:41 punctuation.bracket",
+      "0:42-0:43 operator",
+      "0:44-0:45 string",
+      "0:46-0:48 keyword",
+      "0:49-0:56 function.builtin",
+      "0:56-0:65 property",
+      "0:65-0:66 punctuation.bracket",
+      "0:66-0:67 punctuation.bracket",
+      "0:67-0:68 string",
+      "0:68-0:69 punctuation.bracket",
+      "0:70-0:71 operator",
+      "0:72-0:73 string",
+      "0:74-0:76 keyword",
+      "0:77-0:82 function.builtin",
+      "0:82-0:85 string",
+      "0:85-0:86 punctuation.delimiter",
+      "0:87-0:88 punctuation.bracket",
+      "0:88-0:97 property",
+      "0:97-0:98 punctuation.delimiter",
+      "0:99-0:109 property",
+      "0:109-0:110 punctuation.bracket",
+      "0:110-0:111 punctuation.bracket",
+      "0:112-0:113 operator",
+      "0:114-0:115 string",
+      "0:116-0:118 keyword",
+      "0:119-0:124 function.builtin",
+      "0:124-0:133 property",
+      "0:133-0:134 punctuation.delimiter",
+      "0:135-0:145 property",
+      "0:145-0:146 punctuation.bracket",
+      "0:147-0:148 operator",
+      "0:149-0:150 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

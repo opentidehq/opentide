@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sysdig",
+      "profile": "rule"
+    },
+    "text": "and proc.name = bash",
+    "diagnostics": [
+      {
+        "code": "falco_append_condition",
+        "severity": "error",
+        "range": "0:0-0:3",
+        "message": "a condition that starts with `and` or `or` only extends another rule's: set `append_to_rule`, or remove the leading operator"
+      }
+    ],
+    "tokens": [
+      "0:0-0:3 keyword",
+      "0:4-0:13 property",
+      "0:14-0:15 operator",
+      "0:16-0:20 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
