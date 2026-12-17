@@ -2018,7 +2018,7 @@ exit: 0
     },
     {
       "code": "splunk_macro_depth",
-      "meaning": "Expanding a Splunk rule's macro call nests deeper than 16 macros."
+      "meaning": "Expanding a Splunk rule's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes."
     },
     {
       "code": "splunk_macro_duplicate",
