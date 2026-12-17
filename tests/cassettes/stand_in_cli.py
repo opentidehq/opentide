@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -202,6 +203,10 @@ class Workspace:
             *extra,
         )
 
+    def prune(self) -> Run:
+        """The run that retires the rules whose file the last commit deleted (a diff)."""
+        return self.run("deploy", "--platform", self.platform, "--strategy", "RELEASE", "--prune")
+
     def drift(self, *extra: str) -> Run:
         return self.run("drift", "--platform", self.platform, *extra)
 
@@ -216,11 +221,12 @@ def workspace(platform: str, toml: str, env: dict[str, str]) -> Iterator[Workspa
 
 
 def set_status(text: str, status: str) -> str:
-    """The rule file *text* with its platform block's ``status:`` changed."""
-    out, done = [], False
+    """The rule file *text* with the ``status:`` of its platform block changed."""
+    out, seen, done = [], False, False
     for line in text.splitlines(keepends=True):
         stripped = line.lstrip()
-        if not done and stripped.startswith("status:"):
+        seen = seen or line.startswith("configurations:")
+        if seen and not done and stripped.startswith("status:"):
             line = f"{line[: len(line) - len(stripped)]}status: {status}\n"
             done = True
         out.append(line)
@@ -229,12 +235,12 @@ def set_status(text: str, status: str) -> str:
 
 def clone_rule(text: str, index: int, uuid_prefix: str = "00000000-0000-4000-9000-") -> str:
     """A copy of the rule file *text* with its own uuid and name (for bulk runs)."""
-    import re
-
     old = re.search(r"uuid: (\S+)", text)
     name = re.search(r"^name: (.*)$", text, re.MULTILINE)
     assert old is not None and name is not None
+    value = name.group(1)
+    suffix = f" bulk {index:03d}"
+    quote = value[-1] if value[-1:] in ("'", '"') else ""
+    renamed = value[: len(value) - len(quote)] + suffix + quote
     out = text.replace(old.group(1), f"{uuid_prefix}{index:012d}")
-    return re.sub(
-        r"^name: .*$", f"name: {name.group(1)} bulk {index:03d}", out, count=1, flags=re.MULTILINE
-    )
+    return re.sub(r"^name: .*$", lambda _: f"name: {renamed}", out, count=1, flags=re.MULTILINE)

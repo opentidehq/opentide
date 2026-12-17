@@ -16,6 +16,7 @@ Standard library only; deterministic answers.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sys
@@ -253,6 +254,17 @@ EXPORTED: list[dict[str, Any]] = [
 ]
 
 
+SEED = copy.deepcopy(STORE)
+RESET = "/__stand-in/reset"
+STATE_PATH = "/__stand-in/state"
+TAMPER = "/__stand-in/tamper"
+#: ``STAND_IN_LIFECYCLE=1``: ``_find`` lists the rules the tenant holds (what a deploy wrote, and
+#: the seeded ones) in place of the fixed set ``generate extract`` exports, and a new rule never
+#: takes a held rule's ``id`` (the recorded scenarios rely on ``kb-<count + 1>``, which a delete
+#: makes reuse a held id), and every field a ``_field_caps`` asks for is mapped (a keyword).
+LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "elastic-tenant"
     sys_version = ""
@@ -292,10 +304,42 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         return parts.path, parse_qs(parts.query)
 
+    def _out_of_band(self, method: str, path: str) -> None:
+        """``reset`` (the seeded rules again), ``state`` and ``tamper`` (a console edit)."""
+        if path == RESET and method == "POST":
+            STORE.clear()
+            STORE.update(copy.deepcopy(SEED))
+            self._json(200, {"reset": True})
+        elif path == STATE_PATH and method == "GET":
+            self._json(200, {"rules": list(STORE.values())})
+        elif path == TAMPER and method == "POST":
+            change = self._read() or {}
+            rule = STORE.get(str(change.get("rule_id")))
+            if rule is None:
+                self._json(404, {"detail": "no such rule"})
+            elif change.get("delete"):
+                del STORE[rule["rule_id"]]
+                self._json(200, {"deleted": rule["rule_id"]})
+            else:
+                rule.update(change.get("merge") or {})
+                self._json(200, rule)
+        else:
+            self._json(404, {"detail": "no such stand-in route"})
+
     def do_GET(self) -> None:
+        if self.path.startswith("/__stand-in/"):
+            self._out_of_band("GET", urlsplit(self.path).path)
+            return
         if not self._authorised():
             return
         path, query = self._parts()
+        if path == RULES + "/_find" and LIFECYCLE:
+            page = int(query.get("page", ["1"])[0])
+            per_page = int(query.get("per_page", ["20"])[0])
+            held = [STORE[key] for key in sorted(STORE)]
+            data = held[(page - 1) * per_page : page * per_page]
+            self._json(200, {"page": page, "perPage": per_page, "total": len(held), "data": data})
+            return
         if path == RULES + "/_find":
             page = int(query.get("page", ["1"])[0])
             per_page = int(query.get("per_page", ["20"])[0])
@@ -333,19 +377,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"indices": [], "fields": {}})
                 return
             found = {name: FIELD_CAPS[name] for name in fields if name in FIELD_CAPS}
+            if LIFECYCLE:
+                # Any other field is mapped (a keyword), as the sources of a real tenant map theirs.
+                for name in (n for n in fields if n and n not in found):
+                    kind = (
+                        "date" if name.endswith(("timestamp", "ingested", "created")) else "keyword"
+                    )
+                    found[name] = {kind: {"type": kind, "searchable": True, "aggregatable": True}}
             self._json(200, {"indices": sources.split(","), "fields": found})
         else:
             self._json(404, {"message": "no such resource"})
 
     def do_POST(self) -> None:
         global PREVIEWS
+        if self.path.startswith("/__stand-in/"):
+            self._out_of_band("POST", urlsplit(self.path).path)
+            return
         if not self._authorised():
             return
         path, _ = self._parts()
         body = self._read()
         if path == RULES:
             rule_id = body.get("rule_id", "")
-            STORE[rule_id] = {"id": f"kb-{len(STORE) + 1}", **body}
+            number = len(STORE) + 1
+            while LIFECYCLE and any(held["id"] == f"kb-{number}" for held in STORE.values()):
+                number += 1  # a delete left a gap: never reuse a held rule's id
+            STORE[rule_id] = {"id": f"kb-{number}", **body}
             self._json(200, STORE[rule_id])
         elif path == PREVIEW:
             PREVIEWS += 1

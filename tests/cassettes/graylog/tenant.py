@@ -38,6 +38,8 @@ VALIDATE = "/api/search/validate"
 MESSAGES = "/api/search/messages"
 DEFINITIONS = "/api/events/definitions"
 RESET = "/__stand-in/reset"
+STATE = "/__stand-in/state"
+TAMPER = "/__stand-in/tamper"
 
 #: The host that runs Graylog 6.3, so one recording holds both body shapes.
 OLD_HOST = "graylog-63.invalid"
@@ -52,6 +54,13 @@ IDS = [
 ]
 #: Held definitions, by id.
 DEFINITIONS_HELD: dict[str, dict[str, Any]] = {}
+#: The scheduling of each held definition (``ENABLED``/``DISABLED``): the ``?schedule=`` of the
+#: call that wrote it. A ``GET`` answers it as ``state``.
+SCHEDULES: dict[str, str] = {}
+#: Ids generated past the three above, so a bulk never reuses one.
+MADE = [0]
+#: Definitions a ``GET`` list answers per page (Graylog's ``per_page`` default is 15).
+LIST_PER_PAGE = 15
 
 #: A message the search answers with, newest first.
 MESSAGES_HELD: list[dict[str, Any]] = [
@@ -118,8 +127,51 @@ class Handler(BaseHTTPRequestHandler):
         entity = body.get("entity")
         return entity if isinstance(entity, dict) else body
 
+    def _read_definitions(self, parts: Any) -> None:
+        """``GET /api/events/definitions[/{id}]``: the held definitions, as Graylog answers them."""
+        definition_id = parts.path[len(DEFINITIONS) :].strip("/")
+        if definition_id:
+            held = DEFINITIONS_HELD.get(definition_id)
+            if held is None:
+                self._answer(404, {"message": "Event definition not found", "type": "ApiError"})
+                return
+            self._answer(200, self._held(definition_id, held))
+            return
+        query = dict(parse_qsl(parts.query))
+        page = max(1, int(query.get("page") or 1))
+        per_page = max(1, int(query.get("per_page") or LIST_PER_PAGE))
+        ids = sorted(DEFINITIONS_HELD)
+        chunk = ids[(page - 1) * per_page : page * per_page]
+        self._answer(
+            200,
+            {
+                "total": len(ids),
+                "page": page,
+                "per_page": per_page,
+                "count": len(chunk),
+                "query": query.get("query", ""),
+                "event_definitions": [self._held(i, DEFINITIONS_HELD[i]) for i in chunk],
+            },
+        )
+
+    @staticmethod
+    def _held(definition_id: str, definition: dict[str, Any]) -> dict[str, Any]:
+        state = SCHEDULES.get(definition_id, "ENABLED")
+        return {"id": definition_id, **definition, "state": state}
+
     def do_GET(self) -> None:
-        if urlsplit(self.path).path != SYSTEM:
+        path = urlsplit(self.path).path
+        if path == STATE:
+            self._answer(
+                200,
+                {"definitions": [self._held(i, d) for i, d in sorted(DEFINITIONS_HELD.items())]},
+            )
+            return
+        if path == DEFINITIONS or path.startswith(DEFINITIONS + "/"):
+            if self._authorised():
+                self._read_definitions(urlsplit(self.path))
+            return
+        if path != SYSTEM:
             self._answer(404, {"message": "Not found."})
             return
         if not self._authorised():
@@ -139,7 +191,26 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         if parts.path == RESET:
             DEFINITIONS_HELD.clear()
+            SCHEDULES.clear()
+            MADE[0] = 0
             self._answer(200, {"reset": True})
+            return
+        if parts.path == TAMPER:
+            # A console edit: ``{"id", "merge": {...}}``, ``{"id", "state": "DISABLED"}`` or
+            # ``{"id", "delete": true}``.
+            change = self._body()
+            definition_id = str(change.get("id"))
+            if definition_id not in DEFINITIONS_HELD:
+                self._answer(404, {"detail": "no such definition"})
+            elif change.get("delete"):
+                del DEFINITIONS_HELD[definition_id]
+                SCHEDULES.pop(definition_id, None)
+                self._answer(200, {"deleted": definition_id})
+            else:
+                DEFINITIONS_HELD[definition_id].update(change.get("merge") or {})
+                if change.get("state") in ("ENABLED", "DISABLED"):
+                    SCHEDULES[definition_id] = change["state"]
+                self._answer(200, self._held(definition_id, DEFINITIONS_HELD[definition_id]))
             return
         if not self._authorised():
             return
@@ -156,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
         self._answer(404, {"message": "Not found."})
 
     def _verdict(self, query: str) -> None:
-        if query.count("(") != query.count(")"):
+        if not balanced(query):
             self._answer(
                 200,
                 {
@@ -244,7 +315,12 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         definition_id = IDS[len(DEFINITIONS_HELD) % len(IDS)]
+        while definition_id in DEFINITIONS_HELD:
+            # The three ids above are used first, as ever; a fourth definition gets a new id.
+            MADE[0] += 1
+            definition_id = f"65f1c0de2a3b4c5d6e7f{MADE[0] + 0x8093:04x}"
         DEFINITIONS_HELD[definition_id] = definition
+        SCHEDULES[definition_id] = "ENABLED"
         self._answer(201, {"id": definition_id, **definition})
 
     def do_PUT(self) -> None:
@@ -263,6 +339,9 @@ class Handler(BaseHTTPRequestHandler):
             self._answer(404, {"message": "Event definition not found"})
             return
         DEFINITIONS_HELD[definition_id] = body
+        SCHEDULES[definition_id] = (
+            "DISABLED" if parts_query_schedule(self.path) == "false" else "ENABLED"
+        )
         self._answer(200, {"id": definition_id, **body})
 
     def do_DELETE(self) -> None:
@@ -280,7 +359,37 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         DEFINITIONS_HELD.pop(definition_id, None)
+        SCHEDULES.pop(definition_id, None)
         self._answer(204, None)
+
+
+def balanced(query: str) -> bool:
+    """Whether the parentheses of *query* balance, outside quotes, escapes and ``/regex/``."""
+    depth, i, quote = 0, 0, ""
+    while i < len(query):
+        char = query[i]
+        if char == "\\":
+            i += 2
+            continue
+        if quote:
+            quote = "" if char == quote else quote
+        elif char == '"':
+            quote = char
+        elif char == "/" and query[max(i - 1, 0)] == ":":
+            quote = "/"
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+        i += 1
+    return depth == 0
+
+
+def parts_query_schedule(path: str) -> str:
+    """The ``schedule`` query parameter of a request target (``true``, ``false`` or empty)."""
+    return dict(parse_qsl(urlsplit(path).query)).get("schedule", "")
 
 
 def main() -> None:
