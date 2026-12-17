@@ -1694,6 +1694,11 @@ mod tests {
             "0 0 0 ? * L-2",
             "0 0 0 L/2 * ?",
             "0 0 0 15W/2 * ?",
+            // `?` is Quartz's, and of a day field only
+            "0 0 ? * *",
+            "0 0 * * ?",
+            "0 ? 0 ? * 2",
+            "0 0 0 ? ? 2",
         ] {
             assert_eq!(
                 not_modelled(&cron_of(expression), &window),
@@ -1717,6 +1722,55 @@ mod tests {
                 Duration::ZERO
             ),
             vec!["2026-12-01T07:15:00Z", "2026-12-03T07:15:00Z"]
+        );
+    }
+
+    #[test]
+    fn a_daily_rule_keeps_the_starts_second() {
+        let window = win("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=DAILY", Some("2026-11-01T07:15:30")),
+                &window,
+                Duration::ZERO
+            ),
+            vec!["2026-12-01T07:15:30Z", "2026-12-02T07:15:30Z"]
+        );
+    }
+
+    #[test]
+    fn a_weekly_rule_every_third_week_counts_its_weeks_from_the_starts() {
+        // Wednesday 2026-12-02: the weeks of Monday 11-30, 12-21 and 2027-01-11
+        let window = win("2026-12-01T00:00:00Z", "2027-01-20T00:00:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=WEEKLY;INTERVAL=3", Some("2026-12-02T09:00:00")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-02T09:00:00Z",
+                "2026-12-23T09:00:00Z",
+                "2027-01-13T09:00:00Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_minutely_series_that_began_years_ago_is_walked_from_the_window_on() {
+        // walked from its start, its 14 million minutes would pass the most periods
+        let window = win("2026-12-01T00:00:00Z", "2026-12-01T00:03:00Z");
+        assert_eq!(
+            times(
+                &rule_of("FREQ=MINUTELY", Some("2000-01-01T00:00:00")),
+                &window,
+                Duration::ZERO
+            ),
+            vec![
+                "2026-12-01T00:00:00Z",
+                "2026-12-01T00:01:00Z",
+                "2026-12-01T00:02:00Z"
+            ]
         );
     }
 
