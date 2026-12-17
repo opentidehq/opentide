@@ -2960,6 +2960,23 @@ target_s = 0.03
         assert_eq!(outcome.previous, Some(median_label(["b", "c", "a"])));
     }
 
+    /// The RSS noise floor (`noise_floor_rss_mib`, 2 MiB) is in bytes: a
+    /// 1.5 MiB rise on 5 MiB passes under it, a 4 MiB rise fails over it.
+    #[test]
+    fn the_previous_rss_is_held_to_the_floor_in_mebibytes() {
+        let previous = rust_at(0.50, 5.0, AFTER - 1);
+        let within = check(&budgets(), &rust_at(0.50, 6.5, AFTER), Some(&previous));
+        assert!(within.passed(), "{:?}", within.failures);
+        let over = check(&budgets(), &rust_at(0.50, 9.0, AFTER), Some(&previous));
+        assert_eq!(
+            over.failures,
+            [format!(
+                "validate_clean: peak RSS 9.0 MiB is +80.0% against {} 5.0 MiB (more than 10%)",
+                last_result()
+            )]
+        );
+    }
+
     /// The median is of the report's CPU model's results alone, however
     /// many newer ones another CPU has; with fewer than three on it, the
     /// last one on it is the reference.
