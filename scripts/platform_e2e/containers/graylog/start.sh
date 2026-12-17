@@ -49,7 +49,7 @@ gl_name="$e2e_prefix-graylog"
 url="http://127.0.0.1:$port"
 
 pin() { # <ref>: the image to run, from the registry, by digest
-  pull_image "$(image_pin "$here/images.txt" "$1")" "$registry/$1"
+  pull_image "$(image_pin "$here/images.txt" "$1")" "$registry/$1" "mirror.gcr.io/$1"
 }
 mongo_image="$(pin mongo:7.0)"
 os_image="$(pin opensearchproject/opensearch:2.19.1)"

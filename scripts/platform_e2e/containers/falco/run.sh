@@ -49,7 +49,7 @@ print("" if v is None else v["image"] + " " + v["digest"])' "$here/pins.json" "$
   read -r image digest <<<"$pin"
   # The image is pulled by digest; falco_load.py runs it from the local copy
   # under docker.io's name, so a mirror's copy is retagged to it.
-  pulled="$(pull_image "$digest" "$registry/$image")"
+  pulled="$(pull_image "$digest" "$registry/$image" "mirror.gcr.io/$image")"
   [ "$pulled" = "$image@$digest" ] || docker tag "$pulled" "$image@$digest" 2>/dev/null || true
 done
 
