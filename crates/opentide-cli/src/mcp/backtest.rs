@@ -120,8 +120,9 @@ fn to_server_log(bytes: &[u8]) {
 }
 
 /// Runs the command line with the arguments (after `--json`): the command in
-/// this process, or a script in a test.
-pub type Runner<'a> = dyn Fn(&[String]) -> Result<Run, String> + 'a;
+/// this process, or a script in a test. A run that wrote no document is its
+/// [`Run`] with `document: null`, never an error of its own.
+pub type Runner<'a> = dyn Fn(&[String]) -> Run + 'a;
 
 /// The tool's arguments, read.
 ///
@@ -304,9 +305,10 @@ pub fn backtest_rule(
         document,
         exit_code,
         stderr,
-    } = run(&argv)?;
+    } = run(&argv);
     // The run's log goes to the server's log: the name of a job that may
-    // remain on a tenant is there and nowhere in the result.
+    // remain on a tenant is there and nowhere in the result. A run that wrote
+    // no result has its log there too, before the call reports it failed.
     if !stderr.is_empty() {
         log(&stderr);
     }
@@ -414,9 +416,9 @@ fn live_step(request: &BacktestRule) -> Json {
         put("samples", Json::Int(request.samples.min(MAX_SAMPLES)));
     }
     put("live", Json::Bool(true));
+    // Only a plan that was not asked for (`plan` is false) shows this step.
     let live = BacktestRule {
         live: true,
-        plan: false,
         ..request.clone()
     };
     let (argv, _) = command(&live);
@@ -438,7 +440,7 @@ fn live_step(request: &BacktestRule) -> Json {
 
 /// The command, run in this process with `argv` (after `--json`): its
 /// document whole, the envelope included, and its exit code.
-fn run_command(argv: &[String], context: &Context<'_>) -> Result<Run, String> {
+fn run_command(argv: &[String], context: &Context<'_>) -> Run {
     let mut full = vec!["--json".to_owned()];
     if let Some(repo) = context.repo {
         full.push("--repo".to_owned());
@@ -457,36 +459,34 @@ fn run_command(argv: &[String], context: &Context<'_>) -> Result<Run, String> {
         false,
         context.interrupt.cloned().unwrap_or_default(),
     );
-    let text = String::from_utf8_lossy(&captured.stdout);
-    match Json::parse(text.trim()) {
-        Ok(document @ Json::Object(_)) => Ok(Run {
-            document,
-            exit_code: captured.exit_code,
-            stderr: captured.stderr,
-        }),
-        // A run stopped before it printed (the client's cancel reached it at
-        // once, exit code 130) is the run path's `interrupted`, as data: the
-        // same code a run stopped mid-way has, never a pass.
-        _ if captured.exit_code == INTERRUPTED_EXIT => Ok(Run {
-            document: Json::object([
-                ("ok", Json::Bool(false)),
-                ("status", Json::str("failed")),
-                (
-                    "failure",
-                    Json::object([
-                        ("code", Json::str("interrupted")),
-                        ("message", Json::str("interrupted")),
-                    ]),
-                ),
-            ]),
-            exit_code: captured.exit_code,
-            stderr: captured.stderr,
-        }),
-        _ => Err(format!(
-            "command_failed: opentide {} wrote no result (exit code {})",
-            argv.join(" "),
-            captured.exit_code
-        )),
+    Run {
+        document: document_of(&captured.stdout, captured.exit_code),
+        exit_code: captured.exit_code,
+        stderr: captured.stderr,
+    }
+}
+
+/// The document a run printed on `stdout`, read as [`backtest_rule`] reads
+/// it: the JSON object, or `null` for a run that printed none (which
+/// `backtest_rule` reports as `command_failed`). A run stopped before it
+/// printed (the client's cancel reached it at once, exit code 130) is the run
+/// path's `interrupted`, as data: the same code a run stopped mid-way has,
+/// never a pass.
+fn document_of(stdout: &[u8], exit_code: i32) -> Json {
+    match Json::parse(String::from_utf8_lossy(stdout).trim()) {
+        Ok(document @ Json::Object(_)) => document,
+        _ if exit_code == INTERRUPTED_EXIT => Json::object([
+            ("ok", Json::Bool(false)),
+            ("status", Json::str("failed")),
+            (
+                "failure",
+                Json::object([
+                    ("code", Json::str("interrupted")),
+                    ("message", Json::str("interrupted")),
+                ]),
+            ),
+        ]),
+        _ => Json::Null,
     }
 }
 
@@ -547,11 +547,11 @@ mod tests {
                 enabled,
                 &|argv| {
                     self.seen.borrow_mut().push(argv.to_vec());
-                    Ok(Run {
+                    Run {
                         document: self.document.clone(),
                         exit_code: self.exit_code,
                         stderr: self.stderr.clone(),
-                    })
+                    }
                 },
                 &|bytes| self.logged.borrow_mut().extend_from_slice(bytes),
             )
@@ -1282,12 +1282,10 @@ mod tests {
                 ..request()
             },
             true,
-            &|_| {
-                Ok(Run {
-                    document: Json::Array(Vec::new()),
-                    exit_code: 3,
-                    stderr: Vec::new(),
-                })
+            &|_| Run {
+                document: Json::Array(Vec::new()),
+                exit_code: 3,
+                stderr: Vec::new(),
             },
             &|_| {},
         )
@@ -1297,9 +1295,63 @@ mod tests {
             "command_failed: opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 \
              wrote no result (exit code 3)"
         );
-        let error =
-            backtest_rule(&request(), true, &|_| Err("boom".to_owned()), &|_| {}).unwrap_err();
-        assert_eq!(error, "boom");
+    }
+
+    /// What a run printed is its document: the object it printed whatever its
+    /// exit code; nothing printed is `interrupted` only for exit code 130, and
+    /// otherwise no document (`null`), which `backtest_rule` reports as
+    /// `command_failed`, as it does a document that is not an object, after
+    /// the run's standard error has gone to the server's log.
+    #[test]
+    fn a_run_that_printed_no_document_is_interrupted_only_at_exit_130() {
+        let printed = br#"{"ok": false, "status": "failed", "exit_code": 130}"#;
+        assert_eq!(
+            document_of(printed, INTERRUPTED_EXIT),
+            Json::parse(std::str::from_utf8(printed).unwrap()).unwrap()
+        );
+        assert_eq!(
+            document_of(b"  {\"ok\": true}\n", 0),
+            Json::object([("ok", Json::Bool(true))])
+        );
+        let interrupted = Json::object([
+            ("ok", Json::Bool(false)),
+            ("status", Json::str("failed")),
+            (
+                "failure",
+                Json::object([
+                    ("code", Json::str("interrupted")),
+                    ("message", Json::str("interrupted")),
+                ]),
+            ),
+        ]);
+        assert_eq!(document_of(b"", INTERRUPTED_EXIT), interrupted);
+        assert_eq!(document_of(b"[1]", INTERRUPTED_EXIT), interrupted);
+        assert_eq!(document_of(b"", 1), Json::Null);
+        assert_eq!(document_of(b"not json", 0), Json::Null);
+        assert_eq!(document_of(b"[1]", 2), Json::Null);
+        let logged = RefCell::new(Vec::new());
+        let error = backtest_rule(
+            &request(),
+            true,
+            &|_| Run {
+                document: document_of(b"", 70),
+                exit_code: 70,
+                stderr: "opentide: the tenant ‘lab’ refused the job\n"
+                    .as_bytes()
+                    .to_vec(),
+            },
+            &|bytes| logged.borrow_mut().extend_from_slice(bytes),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "command_failed: opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 \
+             --plan wrote no result (exit code 70)"
+        );
+        assert_eq!(
+            String::from_utf8(logged.into_inner()).unwrap(),
+            "opentide: the tenant ‘lab’ refused the job\n"
+        );
     }
 
     #[test]

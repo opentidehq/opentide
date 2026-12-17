@@ -256,3 +256,59 @@ pub(super) fn promote(
     }
     Ok(Some(promoted))
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_compile::strategy::StatusStrategy;
+    use opentide_workspace::sysdig_falco::{Key, Kind};
+
+    use super::{Args, promotes};
+    use crate::env::Env;
+
+    /// A run that names its rules never promotes, `--skip-promotion` or
+    /// not: `drift fix`'s narrowed deploys rely on it to leave the rule files
+    /// alone. Only a run that reads the push's changes does.
+    #[test]
+    fn only_a_run_that_reads_the_pushs_changes_promotes() {
+        let push = Env::from_pairs([
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "push"),
+            ("GITHUB_REF", "refs/heads/main"),
+            (opentide_compile::git::DEFAULT_BRANCH_ENV, "main"),
+        ]);
+        let release = [StatusStrategy::Release];
+        assert!(promotes(&Args::default(), &release, &push));
+        let skipped = Args {
+            skip_promotion: true,
+            ..Args::default()
+        };
+        assert!(!promotes(&skipped, &release, &push));
+        let all = Args {
+            all: true,
+            ..Args::default()
+        };
+        assert!(!promotes(&all, &release, &push));
+        let uuids = Args {
+            uuids: vec!["00000000-0000-4000-8051-000000000002".to_owned()],
+            ..Args::default()
+        };
+        assert!(!promotes(&uuids, &release, &push));
+        let files = Args {
+            files: vec!["objects/rules/a.yaml".to_owned()],
+            ..Args::default()
+        };
+        assert!(!promotes(&files, &release, &push));
+        let definitions = Args {
+            definitions: vec![(
+                "eu3".to_owned(),
+                Key {
+                    kind: Kind::Macro,
+                    name: "shell_procs".to_owned(),
+                    append: false,
+                },
+            )],
+            ..Args::default()
+        };
+        assert!(!promotes(&definitions, &release, &push));
+    }
+}

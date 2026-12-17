@@ -555,4 +555,49 @@ mod tests {
         assert_eq!(summary["unsupported"], Json::Int(1));
         assert_eq!(summary["excluded"], Json::Int(0));
     }
+
+    /// What was left out is counted per reason, and the rows not compared per
+    /// outcome, each name once with its count, in name order.
+    #[test]
+    fn what_was_left_out_and_not_compared_is_counted_by_name() {
+        let excluded = |n: u32, reason: Reason| Excluded {
+            rule: rule(n),
+            platform: None,
+            tenant: None,
+            reason,
+        };
+        let not_compared = |n: u32, outcome: Outcome| Row {
+            outcome,
+            fidelity: None,
+            backtest: None,
+            real: None,
+            ..row(n, 0, 0)
+        };
+        let shown = calibration(
+            vec![
+                row(1, 10, 10),
+                not_compared(2, Outcome::Unsupported),
+                not_compared(3, Outcome::Unreachable),
+                not_compared(4, Outcome::Unsupported),
+                not_compared(5, Outcome::Unsupported),
+                not_compared(6, Outcome::NoData),
+            ],
+            vec![
+                excluded(7, Reason::NotDeployed),
+                excluded(8, Reason::Changed),
+                excluded(9, Reason::NotDeployed),
+            ],
+        );
+        assert_eq!(
+            left_out(&shown),
+            [
+                "Left out: changed 1, not_deployed 2",
+                "Not compared: no_data 1, unreachable 1, unsupported 3",
+            ]
+        );
+        assert_eq!(
+            left_out(&calibration(vec![row(1, 10, 10)], Vec::new())),
+            Vec::<String>::new()
+        );
+    }
 }
