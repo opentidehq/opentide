@@ -181,7 +181,8 @@ fn strings_apart(at: &str, want: &str, got: &str) -> Option<String> {
 }
 
 /// Where `got` first differs from `want`, as a path below `at` (`.key`, `[i]`),
-/// with both values (a long one cut: [`WINDOW`]); `None` when they are equal.
+/// with both values (a long one cut to the 40 characters on each side of
+/// where they part); `None` when they are equal.
 #[must_use]
 pub fn first_difference(at: &str, want: &Value, got: &Value) -> Option<String> {
     match (want, got) {
