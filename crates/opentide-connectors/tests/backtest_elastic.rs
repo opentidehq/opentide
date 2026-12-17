@@ -250,6 +250,57 @@ async fn the_preview_is_sent_with_the_compiled_rule_the_end_and_the_run_count() 
     stand.native(&native_request(rule(), 0)).await.unwrap();
 }
 
+/// A tenant in a non-default Kibana space (#3877): the preview is
+/// `POST /s/<space>/api/detection_engine/rules/preview`, as Kibana's API
+/// documents, and its alerts are read from the space's own preview index.
+#[tokio::test]
+async fn a_preview_in_a_non_default_space_is_sent_to_the_spaces_path_and_index() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post("/s/soc/api/detection_engine/rules/preview", "preview_ok")
+        .await;
+    stand
+        .post(
+            "/.preview.alerts-security.alerts-soc/_search",
+            "alerts_three",
+        )
+        .await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(total(&got), 3);
+    assert_eq!(
+        stand.received().await,
+        [
+            "POST /s/soc/api/detection_engine/rules/preview",
+            "POST /.preview.alerts-security.alerts-soc/_search"
+        ]
+    );
+}
+
+/// A space that never previewed a rule has no preview index yet (Kibana makes
+/// it with the first alert a preview raises): Elasticsearch's 404 for the
+/// space's own index is no alerts, not a refusal (#3877).
+#[tokio::test]
+async fn a_new_spaces_missing_preview_index_is_no_alerts_not_a_refusal() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post("/s/soc/api/detection_engine/rules/preview", "preview_ok")
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/.preview.alerts-security.alerts-soc/_search"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": {
+                "type": "index_not_found_exception",
+                "reason": "no such index [.preview.alerts-security.alerts-soc]",
+            },
+            "status": 404,
+        })))
+        .mount(&stand.server)
+        .await;
+    let got = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert!(got.counted.is_empty());
+    assert!(!got.truncated);
+}
+
 #[tokio::test]
 async fn the_alerts_are_counted_by_preview_id_within_the_calls_runs_per_utc_day() {
     let stand = Stand::new().await;
