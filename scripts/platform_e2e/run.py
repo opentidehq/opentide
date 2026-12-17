@@ -1,6 +1,7 @@
 """Run the nightly platform lifecycle against one or more targets.
 
     python3 -I scripts/platform_e2e/run.py --target crowdstrike-stand-in [--target ...]
+    python3 -I scripts/platform_e2e/run.py --target stand-ins        # a group
     python3 -I scripts/platform_e2e/run.py --list
     python3 -I scripts/platform_e2e/run.py --target sysdig-stand-in --report e2e.json --rules 8
 
@@ -8,8 +9,9 @@ Environment: ``OPENTIDE_BIN`` (the binary under test), ``OPENTIDE_E2E_REQUIRED=1
 prerequisites are missing fails the run instead of being skipped), ``OPENTIDE_XTASK_BIN`` (a built
 ``xtask`` for the route proxy; else ``cargo xtask``). ``README.md`` has the rest.
 
-Exit status: 0 every step of every target passed or was skipped; 1 a step failed (or a target
-could not be attached, or a skipped target under ``OPENTIDE_E2E_REQUIRED=1``); 2 a usage error.
+Exit status: 0 every step of every target passed, was skipped or is a listed known failure; 1 a
+step failed, a listed known failure passed (the entry is stale), a target could not be attached, or
+a target was skipped under ``OPENTIDE_E2E_REQUIRED=1``; 2 a usage error.
 """
 
 from __future__ import annotations
@@ -76,7 +78,9 @@ def run_target(
                 report["notes"] = session.notes()
                 workspace = harness.Workspace(work / "workspace", session.platform)
                 runner = harness.Opentide(exe, workspace, session.env, work / "home")
-                cycle = lifecycle.Lifecycle(session, runner, workspace, options, log)
+                cycle = lifecycle.Lifecycle(
+                    session, runner, workspace, options, log, target.known_failures
+                )
                 try:
                     steps = cycle.run_all()
                 finally:
@@ -100,7 +104,7 @@ def run_target(
             log(f"[{target.name}] workspace kept at {work}")
         else:
             shutil.rmtree(work, ignore_errors=True)
-    failed = [s for s in steps if s.status == lifecycle.FAILED]
+    failed = [s for s in steps if s.status in lifecycle.FAILING]
     report["seconds"] = round(time.monotonic() - started, 2)
     report["prefix"] = options.prefix
     report["steps"] = [s.report() for s in steps]
@@ -145,7 +149,8 @@ def main(argv: list[str] | None = None) -> int:
         "--target",
         action="append",
         default=[],
-        help="a target to run (repeatable); `all` runs every registered target",
+        help="a target or a group of targets (stand-ins, real-tenants, containers, elastic, "
+        "splunk, graylog) to run (repeatable); `all` runs every registered target",
     )
     parser.add_argument(
         "--list", action="store_true", help="list the targets and whether each can run here"
@@ -171,17 +176,19 @@ def main(argv: list[str] | None = None) -> int:
             reason = target.prerequisites()
             print(
                 f"{name}\t{'ready' if reason is None else 'skipped: ' + reason}"
-                f"\t{target.description}"
+                f"\t{','.join(targets.groups_of(target))}\t{target.description}"
             )
         return 0
     if not args.target:
         parser.error("name a target with --target (or --list)")
-    names = sorted(registry) if "all" in args.target else args.target
-    unknown = [n for n in names if n not in registry]
+    names, unknown = targets.expand(args.target, registry)
     if unknown:
         parser.error(
-            f"unknown target(s) {', '.join(unknown)}; known: {', '.join(sorted(registry))}"
+            f"unknown target(s) or group(s) {', '.join(unknown)}; targets: "
+            f"{', '.join(sorted(registry))}; groups: {', '.join(targets.groups(registry))}"
         )
+    if not names:
+        log(f"no target in {', '.join(args.target)}: nothing to run")
     if args.rules < 5:
         parser.error(
             "--rules must be at least 5: each step of the lifecycle needs a rule of its own"
@@ -200,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         reports.append(run_target(target, exe, options, args.keep_workspace))
 
-    failed = [r for r in reports if r["status"] == "failed"]
+    failed = [r for r in reports if r["status"] == lifecycle.FAILED]
     skipped = [r for r in reports if r["status"] == "skipped"]
     document = {
         "schema": "opentide.platform-e2e::1",
@@ -214,6 +221,11 @@ def main(argv: list[str] | None = None) -> int:
             "passed": sum(r["status"] == "passed" for r in reports),
             "failed": len(failed),
             "skipped": len(skipped),
+            "known_failures": sum(
+                step["status"] == lifecycle.KNOWN_FAILURE
+                for r in reports
+                for step in r.get("steps", [])
+            ),
         },
     }
     if args.report:
@@ -225,8 +237,14 @@ def main(argv: list[str] | None = None) -> int:
             + (f" ({report['reason']})" if report.get("reason") else "")
         )
         for step in report.get("steps", []):
-            mark = {"passed": "ok  ", "failed": "FAIL", "skipped": "skip"}[step["status"]]
-            tail = step["reason"] if step["status"] == "skipped" else ""
+            mark = {
+                lifecycle.PASSED: "ok  ",
+                lifecycle.FAILED: "FAIL",
+                lifecycle.SKIPPED: "skip",
+                lifecycle.KNOWN_FAILURE: "known",
+                lifecycle.FIXED_KNOWN_FAILURE: "FIXED",
+            }[step["status"]]
+            tail = step["reason"] if step["status"] != lifecycle.PASSED else ""
             print(f"    {mark} {step['name']} {tail}".rstrip())
             for failure in step.get("failures", []):
                 print(f"         - {_headline(failure)}")

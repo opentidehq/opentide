@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from harness import (
@@ -28,6 +28,7 @@ from harness import (
     KEEPS_IDS,
     LIVE_VALIDATE,
     PRUNE,
+    PRUNE_BY_DIFF,
     QUERY,
     RECREATES_LOST,
     STATUS_DISABLED,
@@ -43,6 +44,12 @@ from harness import (
 )
 
 PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
+#: A listed known failure (``Target.known_failures``) that failed as expected: reported only.
+KNOWN_FAILURE = "known_failure"
+#: A listed known failure that passed: the entry is stale, so it fails the run until it is removed.
+FIXED_KNOWN_FAILURE = "fixed_known_failure"
+#: The statuses that fail a target.
+FAILING = frozenset({FAILED, FIXED_KNOWN_FAILURE})
 
 #: ``deploy``'s default ``max_changed_rules``.
 BULK_LIMIT = 50
@@ -130,6 +137,7 @@ class Lifecycle:
         workspace: Workspace,
         options: Options,
         log: Callable[[str], None],
+        known_failures: Mapping[str, str] | None = None,
     ) -> None:
         self.session = session
         self.opentide = opentide
@@ -147,6 +155,12 @@ class Lifecycle:
         #: Vendor ids by uuid before a step, for "the id did not change" checks.
         self.ids: dict[str, str] = {}
         self.extras = {extra.name: extra for extra in session.extra_steps()}
+        self.known_failures = dict(known_failures or {})
+        unknown = sorted(set(self.known_failures) - {p.name for p in PLAN} - set(self.extras))
+        if unknown:
+            raise ValueError(
+                f"known_failures names no step of the lifecycle or of the target: {unknown}"
+            )
 
     # ---------------------------------------------------------------- recording
 
@@ -348,12 +362,12 @@ class Lifecycle:
         changes = self.changes_by_uuid(command)
         actions = {uuid: row.get("action") for uuid, row in changes.items()}
         self.expect(
-            all(actions.get(uuid) == "create" for uuid in want),
-            "the plan creates every rule",
+            all(actions.get(uuid) == self.session.actions["plan_create"] for uuid in want),
+            f"the plan {self.session.actions['plan_create']}s every rule",
             actions=_count(actions.values()),
         )
         self.expect(
-            command.get("summary", "create") == len(want),
+            command.get("summary", self.session.actions["plan_create"]) == len(want),
             "the plan's tally counts every create",
             summary=command.get("summary"),
         )
@@ -376,13 +390,13 @@ class Lifecycle:
             row = rows.get(rule.uuid, {})
             self.expect(
                 row.get("status") == "deployed"
-                and row.get("action") == "create"
+                and row.get("action") == self.session.actions["create"]
                 and not row.get("error"),
                 f"{rule.name}: created",
                 row=_short(row),
             )
         self.expect(
-            command.get("summary", "create") == len(want),
+            command.get("summary", self.session.actions["create"]) == len(want),
             "the tally counts every create",
             summary=command.get("summary"),
         )
@@ -412,11 +426,12 @@ class Lifecycle:
             for uuid, row in rows.items()
             if uuid in {r.uuid for r in self.rules}
         }
-        self.expect(
-            not any(a == "create" for a in actions.values()),
-            "a redeploy creates nothing",
-            actions=_count(actions.values()),
-        )
+        if self.session.actions["create"] != self.session.actions["update"]:
+            self.expect(
+                not any(a == self.session.actions["create"] for a in actions.values()),
+                "a redeploy creates nothing",
+                actions=_count(actions.values()),
+            )
         if self.session.has(UNCHANGED):
             self.expect(
                 all(a == "unchanged" for a in actions.values()) and len(actions) == len(self.rules),
@@ -482,7 +497,8 @@ class Lifecycle:
         for rule in changed:
             row = rows.get(rule.uuid, {})
             self.expect(
-                row.get("action") == "update" and row.get("status") == "deployed",
+                row.get("action") == self.session.actions["update"]
+                and row.get("status") == "deployed",
                 f"{rule.name}: updated",
                 row=_short(row),
             )
@@ -786,7 +802,9 @@ class Lifecycle:
         self.workspace.remove_rule(rule)
         self.workspace.commit("e2e: remove a rule file")
         before = self.session.count(self.prefix)
-        plain = self.deploy("--all")
+        # Where no state is kept, only the run whose diff deleted the file can find the rule.
+        scope = () if self.session.has(PRUNE_BY_DIFF) else ("--all",)
+        plain = self.deploy(*scope)
         self.expect(
             plain.exit_code == 0, "a deploy without --prune exits 0", exit_code=plain.exit_code
         )
@@ -795,7 +813,7 @@ class Lifecycle:
             "without --prune the rule of a removed file stays on the tenant",
         )
         self.expect(self.session.count(self.prefix) == before, "without --prune nothing is deleted")
-        dry = self.deploy("--all", "--prune", "--dry-run")
+        dry = self.deploy(*scope, "--prune", "--dry-run")
         self.expect(dry.exit_code == 0, "--prune dry run exits 0", exit_code=dry.exit_code)
         row = self.changes_by_uuid(dry).get(rule.uuid, {})
         self.expect(
@@ -804,7 +822,7 @@ class Lifecycle:
             row=_short(row),
         )
         self.expect(self.session.read(rule).present, "the --prune dry run deletes nothing")
-        command = self.deploy("--all", "--prune")
+        command = self.deploy(*scope, "--prune")
         self.expect(
             command.exit_code == 0,
             "deploy --prune exits 0",
@@ -941,7 +959,8 @@ class Lifecycle:
                 (
                     n
                     for n in needs
-                    if self.results.get(n) is None or self.results[n].status != PASSED
+                    if self.results.get(n) is None
+                    or self.results[n].status not in (PASSED, FIXED_KNOWN_FAILURE)
                 ),
                 None,
             )
@@ -956,7 +975,7 @@ class Lifecycle:
                 result = self._skip(name, f"the target has no capability {', '.join(lacking)}")
             else:
                 self.log(f"  step {name} ...")
-                result = self._run_step(name, body)
+                result = self._known(name, self._run_step(name, body))
             self.results[name] = result
             results.append(result)
             self.log(
@@ -972,6 +991,26 @@ class Lifecycle:
                     )[:300]
                 )
         return results
+
+    def _known(self, name: str, result: StepResult) -> StepResult:
+        """*result* of step *name* judged against the target's known failures.
+
+        A listed step that failed is a ``known_failure`` (its failures stay in the report); one
+        that passed is a ``fixed_known_failure``, which fails the run so that the entry goes.
+        """
+        reason = self.known_failures.get(name)
+        if reason is None:
+            return result
+        if result.status == FAILED:
+            result.status = KNOWN_FAILURE
+            result.reason = reason
+        elif result.status == PASSED:
+            result.status = FIXED_KNOWN_FAILURE
+            result.reason = (
+                f"step {name!r} passed but is listed in known_failures ({reason}): "
+                "the defect is fixed, remove the entry"
+            )
+        return result
 
     def _bind_extra(self, extra: ExtraStep) -> Callable[[], None]:
         return lambda: extra.run(self)

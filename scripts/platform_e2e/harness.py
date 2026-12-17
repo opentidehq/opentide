@@ -56,6 +56,10 @@ DELETE = "delete"
 PRUNE = "prune"
 #: A redeploy of a rule the tenant already holds reports ``unchanged`` (read before write).
 UNCHANGED = "unchanged"
+#: ``deploy --prune`` finds a deleted rule file only in the run's diff (the platform keeps no
+#: state: Sentinel, Elastic, Splunk), so the prune step deploys without ``--all``. Needs
+#: :data:`PRUNE`.
+PRUNE_BY_DIFF = "prune_by_diff"
 #: The platform assigns the rule's id, kept in ``.opentide/states/deployment/<uuid>.json``.
 KEEPS_IDS = "keeps_ids"
 #: ``Session.tamper(rule, "delete")`` removes the rule on the tenant: drift reports ``missing``.
@@ -78,6 +82,7 @@ ALL_CAPABILITIES = frozenset(
         DISABLE,
         DELETE,
         PRUNE,
+        PRUNE_BY_DIFF,
         UNCHANGED,
         KEEPS_IDS,
         TAMPER_DELETE,
@@ -208,6 +213,17 @@ class Session(abc.ABC):
     query_for_test: str = ""
     #: Extra files of the workspace, path (relative to its root) to text.
     extra_files: Mapping[str, str] = {}
+    #: The ``action`` ``opentide`` reports for a rule it creates and for one it updates, in the
+    #: dry run's plan (``plan_*``) and in a deploy's result rows. A platform that reads before it
+    #: writes says ``create`` and ``update`` everywhere; one that writes without reading plans an
+    #: ``upsert`` (Elastic, Splunk), which a result row reads as ``create`` or ``update`` only where
+    #: the platform tells (docs/cli/deploy.md). Override the keys that differ.
+    actions: Mapping[str, str] = {
+        "plan_create": "create",
+        "plan_update": "update",
+        "create": "create",
+        "update": "update",
+    }
 
     # -- rules the repository holds --------------------------------------------------------
 
@@ -316,6 +332,24 @@ class Target(abc.ABC):
     name: str
     #: One line for ``--list``.
     description: str = ""
+    #: Groups this target belongs to, besides the ones its name gives it (``targets/__init__.py``:
+    #: ``-stand-in`` is ``stand-ins``, ``-tenant`` is ``real-tenants``). ``run.py --target <group>``
+    #: runs every member.
+    groups: tuple[str, ...] = ()
+    #: Steps that fail today for a reason that is a known product defect: ``{step name: "why, and
+    #: the issue's URL"}``. A listed step that fails is reported ``known_failure`` and does not fail
+    #: the run; a listed step that *passes* is reported ``fixed_known_failure`` and fails the run,
+    #: so that the entry is removed when the defect is fixed (like the oracles' stale exceptions).
+    #: A skipped step is left alone. Names must be steps of the lifecycle or of the target's extras.
+    known_failures: Mapping[str, str] = {}
+
+    def job_entry(self) -> dict[str, str] | None:
+        """The workflow matrix's row for a target that needs a job of its own, else ``None``.
+
+        A container target's is ``{target, product, version, start_env}``, which the job's
+        ``start.sh`` takes.
+        """
+        return None
 
     def prerequisites(self) -> str | None:
         """Why this target cannot run here, or ``None`` when it can.
