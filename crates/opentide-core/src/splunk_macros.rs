@@ -19,6 +19,16 @@ use crate::Severity;
 /// `splunk_macro_depth`.
 pub const DEPTH_LIMIT: usize = 16;
 
+/// How many calls the expansion of one search may expand, counting those a
+/// stop undoes: past it, the outermost call being expanded stops with
+/// `splunk_macro_depth`. Keeps a fan-out (each macro calling the next many
+/// times) from growing exponentially within [`DEPTH_LIMIT`].
+pub const CALL_LIMIT: usize = 10_000;
+
+/// How many bytes the expansion of one search may add to it: past it, the
+/// outermost call being expanded stops with `splunk_macro_depth`.
+pub const SIZE_LIMIT: usize = 1 << 20;
+
 /// The text an `iseval` macro's call stands for in an expansion, before its
 /// name: its result is computed by Splunk and unknown offline.
 pub const ISEVAL_PLACEHOLDER: &str = "opentide_iseval_";
@@ -665,6 +675,11 @@ struct Expander<'a> {
     workspace: &'a MacroWorkspace,
     tenant: &'a Tenant,
     catalogue: Catalogue<'a>,
+    /// The search's own length: [`SIZE_LIMIT`] counts what is added to it.
+    search: usize,
+    /// The calls expanded so far in the search, those undone by a stop too:
+    /// [`CALL_LIMIT`] bounds the work, not only what is kept.
+    spent: std::cell::Cell<usize>,
 }
 
 /// Why an outermost call is not expanded at all.
@@ -675,9 +690,11 @@ struct Stop {
 
 impl Expander<'_> {
     /// A call to a macro already being expanded is a cycle; one nested
-    /// deeper than [`DEPTH_LIMIT`] stops the expansion too.
+    /// deeper than [`DEPTH_LIMIT`], or one past the search's budget
+    /// ([`CALL_LIMIT`], [`SIZE_LIMIT`]), stops the expansion too.
     fn guard(
         &self,
+        out: &Expanded,
         stack: &[Identity],
         chain: &[String],
         identity: &Identity,
@@ -705,6 +722,18 @@ impl Expander<'_> {
                 ),
             });
         }
+        let added = out.text.len().saturating_sub(self.search);
+        if self.spent.get() >= CALL_LIMIT || added >= SIZE_LIMIT {
+            return Err(Stop {
+                code: crate::codes::SPLUNK_MACRO_DEPTH,
+                message: format!(
+                    "the expansion of `{}` on tenant '{}' grows past {CALL_LIMIT} calls or {SIZE_LIMIT} bytes",
+                    chain.first().map_or(stanza, String::as_str),
+                    self.tenant.name
+                ),
+            });
+        }
+        self.spent.set(self.spent.get() + 1);
         Ok(())
     }
 
@@ -775,48 +804,64 @@ impl Expander<'_> {
                 m.app_on(&self.tenant.app).to_owned(),
             );
             let stanza = m.stanza();
-            self.guard(stack, chain, &identity, &stanza)?;
-            let start = out.text.len();
-            chain.push(stanza);
-            if m.iseval {
-                out.text.push('"');
-                out.text.push_str(ISEVAL_PLACEHOLDER);
-                out.text.push_str(&m.name);
-                out.text.push('"');
-            } else {
-                let body = substitute(&m.definition, &m.args, &call.args);
+            let mark = (out.text.len(), out.pieces.len(), out.findings.len());
+            let mut result = self.guard(out, stack, chain, &identity, &stanza);
+            if result.is_ok() {
+                chain.push(stanza);
                 stack.push(identity);
-                let mark = (out.text.len(), out.pieces.len(), out.findings.len());
-                let inner = self.write(&body, out, stack, chain, Some(&at));
+                result = self.body(m, &call.args, out, stack, chain, &at);
                 stack.pop();
-                if let Err(stop) = inner {
-                    chain.pop();
-                    if outer.is_some() {
-                        return Err(stop);
-                    }
-                    // The outermost call stays as written.
-                    out.text.truncate(mark.0);
-                    out.pieces.truncate(mark.1);
-                    out.findings.truncate(mark.2);
-                    out.findings.push(CallFinding {
-                        span: at,
-                        code: stop.code,
-                        severity: Severity::Error,
-                        message: stop.message,
+                if result.is_ok() {
+                    out.pieces.push(Piece {
+                        range: mark.0..out.text.len(),
+                        call: at.clone(),
+                        chain: chain.clone(),
                     });
-                    out.text.push_str(written);
-                    continue;
                 }
+                chain.pop();
             }
-            out.pieces.push(Piece {
-                range: start..out.text.len(),
-                call: at,
-                chain: chain.clone(),
-            });
-            chain.pop();
+            if let Err(stop) = result {
+                if outer.is_some() {
+                    return Err(stop);
+                }
+                // The outermost call stays as written.
+                out.text.truncate(mark.0);
+                out.pieces.truncate(mark.1);
+                out.findings.truncate(mark.2);
+                out.findings.push(CallFinding {
+                    span: at,
+                    code: stop.code,
+                    severity: Severity::Error,
+                    message: stop.message,
+                });
+                out.text.push_str(written);
+            }
         }
         out.text.push_str(text.get(copied..).unwrap_or_default());
         Ok(())
+    }
+
+    /// Writes what a call to `m` with `args` expands to: an `iseval`
+    /// macro's placeholder, or its substituted definition with the calls in
+    /// it expanded (`m` is on top of `stack` and `chain`).
+    fn body(
+        &self,
+        m: &Macro,
+        args: &[String],
+        out: &mut Expanded,
+        stack: &mut Vec<Identity>,
+        chain: &mut Vec<String>,
+        at: &Range<usize>,
+    ) -> Result<(), Stop> {
+        if m.iseval {
+            out.text.push('"');
+            out.text.push_str(ISEVAL_PLACEHOLDER);
+            out.text.push_str(&m.name);
+            out.text.push('"');
+            return Ok(());
+        }
+        let body = substitute(&m.definition, &m.args, args);
+        self.write(&body, out, stack, chain, Some(at))
     }
 
     /// A finding at the outermost call `at`; inside an expansion, the
@@ -849,8 +894,9 @@ impl Expander<'_> {
 /// its definition, its arguments substituted, and the calls in it expanded
 /// the same way in the tenant's app; an `iseval` macro's call by
 /// `"opentide_iseval_<name>"`; a call the catalogue alone knows, or that
-/// does not resolve, stays as written. A cycle or an expansion deeper than
-/// [`DEPTH_LIMIT`] leaves its outermost call as written.
+/// does not resolve, stays as written. A cycle, an expansion deeper than
+/// [`DEPTH_LIMIT`], or one past the search's budget ([`CALL_LIMIT`] calls,
+/// [`SIZE_LIMIT`] bytes) leaves its outermost call as written.
 #[must_use]
 pub fn expand(
     search: &str,
@@ -862,6 +908,8 @@ pub fn expand(
         workspace,
         tenant,
         catalogue,
+        search: search.len(),
+        spent: std::cell::Cell::new(0),
     };
     let mut out = Expanded::default();
     // The outermost level never stops: a stop is caught at its call.

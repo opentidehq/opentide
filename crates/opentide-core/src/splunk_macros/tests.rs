@@ -292,6 +292,79 @@ fn cycles_and_depth_stop_at_the_outermost_call() {
 }
 
 #[test]
+fn a_fan_out_stops_at_the_budget_at_the_outermost_call() {
+    let prod = tenant("prod", "search");
+    // 12 macros, each calling the next 8 times: 8^11 calls within the depth
+    // limit, which must stop at the budget rather than exhaust memory.
+    let macros: Vec<Macro> = (0..12)
+        .map(|i| {
+            if i < 11 {
+                let call = format!("`m{}` ", i + 1);
+                mac(&format!("m{i}"), &[], &call.repeat(8))
+            } else {
+                mac(&format!("m{i}"), &[], "end")
+            }
+        })
+        .collect();
+    let ws = workspace(macros);
+    let started = std::time::Instant::now();
+    let out = expand("index=main `m0` | stats count", &ws, &prod, &none);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(out.text, "index=main `m0` | stats count");
+    assert!(out.pieces.is_empty());
+    let found: Vec<(&str, Range<usize>)> = out
+        .findings
+        .iter()
+        .map(|f| (f.code, f.span.clone()))
+        .collect();
+    assert_eq!(found, [("splunk_macro_depth", 11..15)]);
+    assert!(out.findings[0].message.contains("grows past"));
+
+    // Within the budget, a smaller fan-out expands in full.
+    let small = workspace(vec![
+        mac("a", &[], &"`b` ".repeat(8)),
+        mac("b", &[], &"`c` ".repeat(8)),
+        mac("c", &[], "x"),
+    ]);
+    let out = expand("`a`", &small, &prod, &none);
+    assert!(out.findings.is_empty());
+    assert_eq!(out.pieces.len(), 1 + 8 + 64);
+}
+
+#[test]
+fn outermost_calls_past_the_search_budget_stay_as_written() {
+    let prod = tenant("prod", "search");
+    // Each `a` expands 1 + 8 + 64 + 512 = 585 calls: the 18th outermost call
+    // passes CALL_LIMIT, and it and the rest stay as written.
+    let ws = workspace(vec![
+        mac("a", &[], &"`b` ".repeat(8)),
+        mac("b", &[], &"`c` ".repeat(8)),
+        mac("c", &[], &"`d` ".repeat(8)),
+        mac("d", &[], "x"),
+    ]);
+    let search = "`a` ".repeat(20);
+    let out = expand(&search, &ws, &prod, &none);
+    let kept = CALL_LIMIT / 585;
+    assert_eq!(out.outermost().count(), kept);
+    assert_eq!(out.findings.len(), 20 - kept);
+    assert!(out.findings.iter().all(|f| f.code == "splunk_macro_depth"));
+    assert!(out.text.ends_with(&"`a` ".repeat(20 - kept)));
+}
+
+#[test]
+fn a_large_expansion_stops_at_the_size_limit() {
+    let prod = tenant("prod", "search");
+    let big = "x".repeat(SIZE_LIMIT / 4 + 1);
+    let ws = workspace(vec![mac("a", &[], &"`b` ".repeat(8)), mac("b", &[], &big)]);
+    let out = expand("`a`", &ws, &prod, &none);
+    assert_eq!(out.text, "`a`");
+    assert_eq!(
+        out.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["splunk_macro_depth"]
+    );
+}
+
+#[test]
 fn a_nested_unknown_call_is_reported_at_the_outermost_call_and_stays() {
     let prod = tenant("prod", "search");
     let ws = workspace(vec![mac("a", &[], "x `nope` `bad(`")]);

@@ -3926,7 +3926,7 @@ pub mod codes {
         SPLUNK_MACRO_NOT_VISIBLE = "splunk_macro_not_visible"
             => "A Splunk search calls a macro that is shared only in another app of the tenant, so the rule's saved search cannot see it.";
         SPLUNK_MACRO_DEPTH = "splunk_macro_depth"
-            => "The expansion of a Splunk search's macro call nests deeper than 16 macros.";
+            => "The expansion of a Splunk search's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes.";
         SPLUNK_MACRO_EXPANSION = "splunk_macro_expansion"
             => "A Splunk search does not parse with its macro calls expanded: the SPL engine's error falls in what a call expands to, and is reported at the call.";
         // A tenant's `[tenants.backtest]` table (specifications `backtest` 1.0).
