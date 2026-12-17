@@ -271,6 +271,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status: int, payload: object | None = None) -> None:
         body = b"" if payload is None else json.dumps(payload).encode()
+        if os.environ.get("STAND_IN_LOG") == "2":
+            sys.stderr.write(f"  response {status}: {body[:600].decode()}\n")
         self.send_response(status)
         if body:
             self.send_header("Content-Type", "application/json")
@@ -284,7 +286,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _raw(self) -> bytes:
         length = int(self.headers.get("Content-Length") or 0)
-        return self.rfile.read(length) if length else b""
+        raw = self.rfile.read(length) if length else b""
+        if os.environ.get("STAND_IN_LOG") == "2":
+            sys.stderr.write(f"  request {self.command} {self.path}: {raw[:600].decode(errors='replace')}\n")
+        return raw
 
     def _json(self, raw: bytes) -> Any:
         if not raw:

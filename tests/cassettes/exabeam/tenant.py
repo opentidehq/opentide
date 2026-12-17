@@ -23,7 +23,7 @@ sends to ``api_url`` instead of ``https://api.<region>.exabeam.cloud``), with
   ``404 {"errors": [{"code": "NOT_FOUND", ...}]}``. A bad body is
   ``400 {"errors": [{"code", "message", "fields"}], "traceId"}``.
 - ``POST /search/v2/events``: ``{filter, fields, startTime, endTime, limit}`` over a generated
-  event stream (one event every three minutes for 30 days before the stand-in started),
+  event stream (one event a minute for 30 days before the stand-in started),
   answering ``{"rows": [...], "totalRows": n}``; the filter is Exabeam Query Language
   (``field:"value"``, ``field:("a", "b")``, ``RGX``/``RGXi``, ``[a.b.c.d/n]``, ``AND``/``OR``/``NOT``,
   parentheses, ``*`` wildcards); one that does not parse is ``400``. ``limit`` is capped at 3000.
@@ -227,7 +227,7 @@ def compile_filter(text: str):  # noqa: ANN201
     return predicate
 
 
-STEP = 180
+STEP = 60
 SPAN = timedelta(days=30)
 USERS = ["alice", "bob", "carol", "dave", "erin"]
 
@@ -238,9 +238,10 @@ def event_at(k: int) -> dict[str, Any]:
     kind = k % 4
     event: dict[str, Any] = {
         "@timestamp": when.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "approxLogTime": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "user": USERS[k % 5],
         "host": f"host-{k % 6}",
-        "src_ip": f"198.51.100.{k % 60}" if kind in {0, 1} else f"10.1.{k % 8}.{k % 200}",
+        "src_ip": ("198.51.100.7" if kind == 0 else f"198.51.100.{k % 60}") if kind in {0, 1} else f"10.1.{k % 8}.{k % 200}",
     }
     if kind == 0:
         event.update(activity_type="app-login", outcome="fail")
@@ -460,6 +461,8 @@ class Handler(BaseHTTPRequestHandler):
     def _search(self, body: Any) -> None:
         if not isinstance(body, dict) or not isinstance(body.get("filter"), str):
             raise Refused("INVALID_QUERY", "filter is required", ["filter"])
+        if os.environ.get("STAND_IN_LOG") == "2":
+            sys.stderr.write("search " + json.dumps(body) + "\n")
         predicate = compile_filter(body["filter"])
         start = parse_time(body.get("startTime"), datetime.now(UTC) - timedelta(minutes=15))
         end = parse_time(body.get("endTime"), datetime.now(UTC))
@@ -467,17 +470,33 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused("INVALID_TIME", "endTime is before startTime", ["endTime"])
         limit = max(1, min(int(body.get("limit") or 100), MAX_ROWS))
         fields = body.get("fields") or ["*"]
+        group_by = body.get("groupBy") or []
+        counts = [m.group(1) for f in fields if (m := re.fullmatch(r"(?i)COUNT\(\*\)\s+AS\s+(\w+)", f))]
+        plain = [f for f in fields if f not in {"*"} and not re.fullmatch(r"(?i)COUNT\(\*\)\s+AS\s+\w+", f)]
         newest, oldest = min(end, STARTED), max(start, STARTED - SPAN)
         k_high, k_low = int(newest.timestamp() // STEP), -int(-oldest.timestamp() // STEP)
+        matched = (event_at(k) for k in range(k_high, k_low - 1, -1))
+        matched = (e for e in matched if predicate(e))
         rows: list[dict[str, Any]] = []
-        total = 0
-        for k in range(k_high, k_low - 1, -1):
-            event = event_at(k)
-            if not predicate(event):
-                continue
-            total += 1
-            if len(rows) < limit:
-                rows.append(event if fields == ["*"] else {f: event[f] for f in fields if f in event})
+        if counts:
+            groups: dict[tuple[Any, ...], int] = {}
+            for event in matched:
+                key = tuple(event.get(g) for g in group_by)
+                groups[key] = groups.get(key, 0) + 1
+            if not group_by:
+                groups = groups or {(): 0}
+            for key, number in groups.items():
+                row = dict(zip(group_by, key))
+                row.update({name: number for name in counts})
+                rows.append(row)
+            total = len(rows)
+            rows = rows[:limit]
+        else:
+            total = 0
+            for event in matched:
+                total += 1
+                if len(rows) < limit:
+                    rows.append(event if fields == ["*"] else {f: event[f] for f in plain if f in event})
         self._send(200, {"rows": rows, "totalRows": total})
 
     def _out_of_band(self, method: str, path: str) -> None:
