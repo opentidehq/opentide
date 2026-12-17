@@ -37,6 +37,7 @@ import json
 import os
 import re
 import sys
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -44,6 +45,9 @@ from urllib.parse import parse_qs, urlsplit
 #: ``STAND_IN_PAGE_SIZE=n``: the rule list comes in pages of n rules (``$skipToken`` is the offset)
 #: instead of the recorded one rule, then the rest.
 PAGE_SIZE = int(os.environ.get("STAND_IN_PAGE_SIZE") or 0)
+#: ``STAND_IN_LIFECYCLE=1``: the backtest's own queries are answered (the oldest record, the rows and
+#: the bins of a span), which the recorded scenarios never send.
+LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
 TOKEN = "arm-access-token-for-the-stand-in"
 LOGIN = "https://login.microsoftonline.com"
 RULES: dict[str, dict[str, Any]] = {}
@@ -246,6 +250,55 @@ def _openid(tenant: str) -> dict[str, Any]:
     }
 
 
+SPAN = re.compile(r"opentide_at >= datetime\(([^)]+)\) and opentide_at < datetime\(([^)]+)\)")
+
+
+def _time(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _replay(text: str) -> dict[str, Any] | None:
+    """The answer to a backtest's query (``LIFECYCLE``), or ``None`` for any other query.
+
+    The oldest record of the workspace (thirty days back); for a span, one event at its middle (the
+    rows) or one bin at its start with a count of one (the bins). Columns are the ones the query names,
+    bracket quoted, after ``opentide_at`` (or ``opentide_bin``, ``opentide_count``).
+    """
+    if "summarize opentide_oldest" in text:
+        oldest = _stamp(datetime.now(UTC) - timedelta(days=30))
+        table = {
+            "name": "PrimaryResult",
+            "columns": [{"name": "opentide_oldest", "type": "datetime"}],
+            "rows": [[oldest]],
+        }
+        return {"tables": [table]}
+    span = SPAN.search(text)
+    if span is None:
+        return None
+    start, end = _time(span.group(1)), _time(span.group(2))
+    tail = text.rsplit("\n", 1)[-1]
+    if "summarize opentide_count" in tail:
+        extras = re.findall(r"\['([^']+)'\]", tail)
+        columns = [("opentide_count", "long"), ("opentide_bin", "datetime")] + [
+            (name, "string") for name in extras
+        ]
+        row: list[Any] = [1, _stamp(start)] + [f"{name.lower()}-1" for name in extras]
+    else:
+        extras = re.findall(r"\['([^']+)'\]", tail)
+        columns = [("opentide_at", "datetime")] + [(name, "string") for name in extras]
+        row = [_stamp(start + (end - start) / 2)] + [f"{name.lower()}-1" for name in extras]
+    table = {
+        "name": "PrimaryResult",
+        "columns": [{"name": name, "type": kind} for name, kind in columns],
+        "rows": [row],
+    }
+    return {"tables": [table]}
+
+
 def _rows(names: list[str], count: int) -> list[list[Any]]:
     values = {
         "TimeGenerated": "2026-10-27T07:5{n}:00Z",
@@ -391,6 +444,10 @@ class Handler(BaseHTTPRequestHandler):
                         }
                     },
                 )
+                return
+            replay = _replay(text) if LIFECYCLE else None
+            if replay is not None:
+                self._send(200, replay)
                 return
             project = re.search(r"\|\s*project\s+([^|\n]+)", text)
             names = (
