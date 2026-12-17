@@ -734,3 +734,36 @@ candidate = '''[{"method":"POST","url":"/threathunter/watchlistmgr/v3/orgs/ORG2K
 reason = "The block's `report` key is removed (carbon-black-cloud 1.4): a rule's report is titled with the rule's name, so the corpus rule lost `report: Shared Report` and its report is \"Carbon Black Full\". opentide 0.23.0 recorded the rule with the key, titled \"Shared Report\"; the rest of the body is the same."
 issue = "https://github.com/opentidehq/opentide/issues/3619"
 changelog = "**Carbon Black Cloud: each rule is its own report, and the block's `report` key is removed**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000402"
+platform = "sentinel_one"
+what = "tenant:account"
+recorded = '''[{"method":"PUT","url":"https://s1-account.example.org/web/api/v2.1/cloud-detection/rules/888","body":{"data":{"expirationMode":"Permanent","name":"SentinelOne Correlation","description":"SentinelOne Correlation for the compile corpus.","queryType":"correlation","severity":"Low","status":"Disabled","networkQuarantine":false,"treatAsThreat":"UNDEFINED","queryLang":"2.0","coolOffSetting":{"renotifyMinutes":120},"correlationParams":{"entity":"Endpoint","matchInOrder":true,"subQueries":[{"matchesRequired":5,"subQuery":"EventType = \"Login\""},{"matchesRequired":1,"subQuery":"EventType = \"Process Creation\""}],"timeWindow":{"windowMinutes":120}}},"filter":{"accountIds":["7"]}}}]'''
+candidate = '''[{"method":"PUT","url":"https://s1-account.example.org/web/api/v2.1/cloud-detection/rules/888","body":{"data":{"expirationMode":"Permanent","name":"SentinelOne Correlation","description":"SentinelOne Correlation for the compile corpus.","queryType":"correlation","severity":"Low","status":"Disabled","networkQuarantine":false,"treatAsThreat":"UNDEFINED","queryLang":"2.0","coolOffSettings":{"renotifyMinutes":120},"correlationParams":{"entity":"Endpoint","matchInOrder":true,"subQueries":[{"matchesRequired":5,"subQuery":"EventType = \"Login\""},{"matchesRequired":1,"subQuery":"EventType = \"Process Creation\""}],"timeWindow":{"windowMinutes":120}}},"filter":{"accountIds":["7"]}}}]'''
+reason = "SentinelOne's Cloud Detection rules API names the cool-off member `coolOffSettings` (PostRuleSchema in the Management Console API reference SentinelOne publishes in github.com/Sentinel-One/ai-siem, and `coolOffSettings.renotifyMinutes` in github.com/Sentinel-One/detection-as-code). opentide 0.23.0 wrote `coolOffSetting`, which is no member and which a console may drop. The value, `renotifyMinutes: N`, is the same."
+issue = "https://github.com/opentidehq/opentide/issues/3599"
+changelog = "**SentinelOne: a rule's cool-off is sent as `coolOffSettings`, the member SentinelOne's API names**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000401"
+platform = "sentinel_one"
+what = "tenant:site"
+recorded = '''[{"method":"PUT","url":"https://s1.example.org/web/api/v2.1/cloud-detection/rules/777","body":{"data":{"expirationMode":"Temporary","name":"S1 Single Override","description":"Overridden description","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Process Creation\" AND TgtProcName = \"rundll32.exe\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSetting":{"renotifyMinutes":30}},"filter":{"siteIds":["42"]}}}]'''
+candidate = '''[{"method":"PUT","url":"https://s1.example.org/web/api/v2.1/cloud-detection/rules/777","body":{"data":{"expirationMode":"Temporary","name":"S1 Single Override","description":"Overridden description","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Process Creation\" AND TgtProcName = \"rundll32.exe\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSettings":{"renotifyMinutes":30}},"filter":{"siteIds":["42"]}}}]'''
+reason = "SentinelOne's Cloud Detection rules API names the cool-off member `coolOffSettings` (PostRuleSchema in the Management Console API reference SentinelOne publishes in github.com/Sentinel-One/ai-siem, and `coolOffSettings.renotifyMinutes` in github.com/Sentinel-One/detection-as-code). opentide 0.23.0 wrote `coolOffSetting`, which is no member and which a console may drop. The value, `renotifyMinutes: N`, is the same."
+issue = "https://github.com/opentidehq/opentide/issues/3599"
+changelog = "**SentinelOne: a rule's cool-off is sent as `coolOffSettings`, the member SentinelOne's API names**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000401"
+platform = "sentinel_one"
+what = "tenant:account"
+recorded = '''[{"method":"POST","url":"https://s1-account.example.org/web/api/v2.1/cloud-detection/rules","body":{"data":{"expirationMode":"Temporary","name":"S1 Single Override","description":"Overridden description","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Process Creation\" AND TgtProcName = \"rundll32.exe\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSetting":{"renotifyMinutes":30}},"filter":{"accountIds":["7"]}}}]'''
+candidate = '''[{"method":"POST","url":"https://s1-account.example.org/web/api/v2.1/cloud-detection/rules","body":{"data":{"expirationMode":"Temporary","name":"S1 Single Override","description":"Overridden description","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Process Creation\" AND TgtProcName = \"rundll32.exe\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSettings":{"renotifyMinutes":30}},"filter":{"accountIds":["7"]}}}]'''
+reason = "SentinelOne's Cloud Detection rules API names the cool-off member `coolOffSettings` (PostRuleSchema in the Management Console API reference SentinelOne publishes in github.com/Sentinel-One/ai-siem, and `coolOffSettings.renotifyMinutes` in github.com/Sentinel-One/detection-as-code). opentide 0.23.0 wrote `coolOffSetting`, which is no member and which a console may drop. The value, `renotifyMinutes: N`, is the same."
+issue = "https://github.com/opentidehq/opentide/issues/3599"
+changelog = "**SentinelOne: a rule's cool-off is sent as `coolOffSettings`, the member SentinelOne's API names**"

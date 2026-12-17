@@ -234,7 +234,7 @@ exit: 0
     },
     "BacktestCalibrationExcluded": {
       "additionalProperties": true,
-      "description": "A rule, or a rule on a tenant, left out of the comparison. `reason` is `changed`, `not_deployed`, `not_enabled`, `history_unavailable` or `version_unreadable`.",
+      "description": "A rule, or a rule on a tenant, left out of the comparison. `reason` is `changed`, `not_deployed`, `not_enabled`, `history_unavailable`, `version_unreadable` or `closed_in_bulk`.",
       "properties": {
         "platform": {
           "anyOf": [
@@ -253,7 +253,8 @@ exit: 0
             "not_deployed",
             "not_enabled",
             "history_unavailable",
-            "version_unreadable"
+            "version_unreadable",
+            "closed_in_bulk"
           ],
           "title": "Reason",
           "type": "string"

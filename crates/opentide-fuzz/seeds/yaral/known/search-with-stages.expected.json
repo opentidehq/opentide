@@ -1,0 +1,46 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "stage s { $e.x = 1 match: $e.x over 1h } $e.y = 2 order: $e.y desc limit: 10",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:5 keyword",
+      "0:6-0:7 type",
+      "0:8-0:9 punctuation.bracket",
+      "0:10-0:12 variable",
+      "0:12-0:13 punctuation.delimiter",
+      "0:13-0:14 property",
+      "0:15-0:16 operator",
+      "0:17-0:18 number",
+      "0:19-0:24 keyword",
+      "0:24-0:25 punctuation.delimiter",
+      "0:26-0:28 variable",
+      "0:28-0:29 punctuation.delimiter",
+      "0:29-0:30 property",
+      "0:31-0:35 keyword",
+      "0:36-0:38 number",
+      "0:39-0:40 punctuation.bracket",
+      "0:41-0:43 variable",
+      "0:43-0:44 punctuation.delimiter",
+      "0:44-0:45 property",
+      "0:46-0:47 operator",
+      "0:48-0:49 number",
+      "0:50-0:55 keyword",
+      "0:55-0:56 punctuation.delimiter",
+      "0:57-0:59 variable",
+      "0:59-0:60 punctuation.delimiter",
+      "0:60-0:61 property",
+      "0:62-0:66 keyword",
+      "0:67-0:72 keyword",
+      "0:72-0:73 punctuation.delimiter",
+      "0:74-0:76 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

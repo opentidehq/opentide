@@ -1065,6 +1065,24 @@ mod tests {
     }
 
     #[test]
+    fn a_negated_group_is_no_source_and_the_term_after_it_is() {
+        assert_eq!(
+            sources("NOT (index=a OR index=b) index=c"),
+            found(&["c"], "index=c | stats count")
+        );
+        assert_eq!(sources("NOT (index=a OR index=b)"), None);
+        // the negation is of the one group, not of what follows it
+        assert_eq!(
+            sources("NOT (index=a OR index=b) (index=c OR index=d)"),
+            found(&["c", "d"], "(index=c OR index=d) | stats count")
+        );
+        assert_eq!(
+            sources("NOT index IN (a, b) index=c"),
+            found(&["c"], "index=c | stats count")
+        );
+    }
+
+    #[test]
     fn two_terms_of_one_field_cannot_be_summed_by_one_count() {
         assert_eq!(sources("index=a index=b"), None);
         assert_eq!(sources("(index=a OR index=b) index=c"), None);
@@ -1079,6 +1097,22 @@ mod tests {
     #[test]
     fn a_group_that_is_not_only_one_field_ored_is_no_source() {
         assert_eq!(sources("(index=a OR sourcetype=b) host=x"), None);
+        // an explicit AND, or a NOT, between two terms of one field is not an OR
+        assert_eq!(sources("(index=a AND index=b) host=x"), None);
+        assert_eq!(sources("(index=a NOT index=b) host=x"), None);
+        assert_eq!(
+            sources("(index=a AND index=b) sourcetype=s"),
+            found(&["s"], "sourcetype=s | stats count")
+        );
+        assert_eq!(
+            sources("(index=a OR index=b) sourcetype=s"),
+            found(
+                &["a", "b"],
+                "(index=a OR index=b) sourcetype=s | stats count"
+            )
+        );
+        // only an uppercase `OR` is the operator: Splunk reads `or` as a word
+        assert_eq!(sources("(index=a or index=b)"), None);
         assert_eq!(
             sources("(index=a AND host=x) sourcetype=s"),
             found(&["s"], "sourcetype=s | stats count")

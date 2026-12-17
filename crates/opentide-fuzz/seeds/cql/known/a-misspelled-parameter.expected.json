@@ -1,0 +1,36 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "groupBy(feild=x)",
+    "diagnostics": [
+      {
+        "code": "cql_unknown_parameter",
+        "severity": "error",
+        "range": "0:8-0:13",
+        "message": "`groupBy` has no parameter `feild`",
+        "suggestion": "field"
+      },
+      {
+        "code": "cql_missing_parameter",
+        "severity": "error",
+        "range": "0:0-0:7",
+        "message": "`groupBy` needs `field`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 function.builtin",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:13 variable",
+      "0:13-0:14 operator",
+      "0:14-0:15 property",
+      "0:15-0:16 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

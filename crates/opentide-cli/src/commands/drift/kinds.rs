@@ -99,6 +99,13 @@ fn tenants_in_scope<'a>(
         .collect()
 }
 
+/// Whether the run reads Sysdig's other kinds: `--platform` names it or names
+/// no platform, and the workspace enables it.
+fn compares_platform(only_platforms: &[String], enabled: &[String]) -> bool {
+    (only_platforms.is_empty() || only_platforms.iter().any(|only| only == PLATFORM))
+        && enabled.iter().any(|name| name == PLATFORM)
+}
+
 /// The objects of the other kinds the run compares: the Falco entries the
 /// file defines, the memberships of each rule the dry run plans for Sysdig,
 /// and the policy names of the tenant setups.
@@ -116,11 +123,7 @@ pub fn items(
     root: &Path,
     rules: &[Expected],
 ) -> Vec<Item> {
-    if (!only_platforms.is_empty() && !only_platforms.iter().any(|only| only == PLATFORM))
-        || !plan::enabled_with(&owned.config, &[])
-            .iter()
-            .any(|name| name == PLATFORM)
-    {
+    if !compares_platform(only_platforms, &plan::enabled_with(&owned.config, &[])) {
         return Vec::new();
     }
     let in_scope = tenants_in_scope(owned, tenants, strategies);
@@ -449,6 +452,28 @@ mod tests {
             key: None,
             policies: Some(vec![102, 103]),
         }
+    }
+
+    /// `--platform` narrows the kinds to Sysdig's (or leaves them all), and a
+    /// workspace that does not enable Sysdig has none to read.
+    #[test]
+    fn the_kinds_are_read_when_sysdig_is_named_or_no_platform_is_and_it_is_enabled() {
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let enabled = names(&["datadog", "sysdig"]);
+        assert!(compares_platform(&[], &enabled));
+        assert!(compares_platform(&names(&["sysdig"]), &enabled));
+        assert!(compares_platform(&names(&["datadog", "sysdig"]), &enabled));
+        assert!(!compares_platform(&names(&["datadog"]), &enabled));
+        // Not enabled: nothing to read, named or not.
+        let datadog = names(&["datadog"]);
+        assert!(!compares_platform(&[], &datadog));
+        assert!(!compares_platform(&names(&["sysdig"]), &datadog));
+        assert!(!compares_platform(&[], &[]));
     }
 
     /// A Sysdig rule that deployment state binds is read as the membership

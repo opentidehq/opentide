@@ -210,15 +210,6 @@ impl Run<'_> {
             delete: fix.delete,
             yes: fix.yes,
         };
-        let lines = crate::commands::deploy_send::Lines {
-            sink: self.host.log_sink.clone(),
-            console: self.console(self.host.stderr_tty),
-            silent: matches!(self.mode, Mode::Json | Mode::Mcp),
-            quiet: self.globals.quiet,
-            progress: crate::render::progress::Progress::from_env(self.env).enabled(),
-            terminal: self.mode == Mode::Human && self.host.stderr_tty,
-            live: None,
-        };
         crate::commands::drift_fix::run(
             &args,
             &Context {
@@ -229,7 +220,7 @@ impl Run<'_> {
                 version: &self.host.version,
                 interrupted,
                 now: jiff::Timestamp::now(),
-                lines,
+                lines: self.send_lines(),
                 debug: self.globals.debug,
             },
         )

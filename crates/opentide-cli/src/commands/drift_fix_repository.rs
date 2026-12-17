@@ -418,9 +418,9 @@ pub fn apply_write_back(
         Ok(_) => {
             for (index, position) in pending.fixes.iter().enumerate() {
                 let fix = &mut fixes[*position];
-                if fix.result == Resolved::Planned
-                    && pending.write_back.outcome(index) == Outcome::Resolved
-                {
+                // `settle` left a fix `planned` exactly when the engine
+                // resolves it whole: the outcome alone says what was written.
+                if pending.write_back.outcome(index) == Outcome::Resolved {
                     fix.result = Resolved::Applied;
                 }
             }

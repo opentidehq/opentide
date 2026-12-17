@@ -912,7 +912,7 @@ and #3650). `Extracted` has no field for that and gets none: `extract` answers `
   `entity` (`model.group_by`, which `correlate` keys on, so hosts A and B never correlate together). Sub-queries
   with different `matches_required` are unsupported: the largest under-counts one that needs fewer, the smallest
   over-counts one that needs more. Spans go through `bounded`. `cool_off` is read from the block's own `cool_off` key,
-  never from the console's `coolOffSetting` or `coolOffSettings` (opentide#3599), `""` and `null` are none, and it is
+  never from the console's `coolOffSettings` (opentide#3599), `""` and `null` are none, and it is
   per entity for a `Correlation`. For a `Single Event` it is modelled for the whole rule, which is the direction of
   the error if the vendor's cool-off is per endpoint: a multi-host rule is then under-counted. RFC A.7 does not say
   which, so it stays whole-rule and says so in `unverified`, which `--plan` prints.

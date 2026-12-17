@@ -6,7 +6,7 @@
     "tests/cassettes/sentinel_one/client.py",
     "deploy"
   ],
-  "digest": "sha256:4c39ff10079185a17dc4a5d38c3e08d8159f73c7e88ec7cfb7d4908676b04b03",
+  "digest": "sha256:3502b97e1d248ab561c77a1200f24e05205030b6b3c4391f9231cbf36257a036",
   "interactions": [
     {
       "request": {
@@ -22,7 +22,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"data\": {\"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSetting\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}, \"filter\": {\"siteIds\": [\"77\"]}}"
+        "body": "{\"data\": {\"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSettings\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}, \"filter\": {\"siteIds\": [\"77\"]}}"
       },
       "response": {
         "status": 200,
@@ -36,7 +36,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"data\": {\"id\": \"1900000000000000001\", \"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSetting\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}}"
+        "body": "{\"data\": {\"id\": \"1900000000000000001\", \"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSettings\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}}"
       }
     },
     {
@@ -84,7 +84,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"data\": {\"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSetting\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}, \"filter\": {\"siteIds\": [\"77\"]}}"
+        "body": "{\"data\": {\"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSettings\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}, \"filter\": {\"siteIds\": [\"77\"]}}"
       },
       "response": {
         "status": 200,
@@ -98,7 +98,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"data\": {\"id\": \"1900000000000000001\", \"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSetting\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}}"
+        "body": "{\"data\": {\"id\": \"1900000000000000001\", \"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSettings\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}}"
       }
     },
     {
@@ -115,7 +115,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"data\": {\"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSetting\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}, \"filter\": {\"siteIds\": [\"77\"]}}"
+        "body": "{\"data\": {\"expirationMode\": \"Permanent\", \"name\": \"SentinelOne rule 41 \\u2014 \\u00dcn\\u00efcode\", \"description\": \"Rule 41 of the SentinelOne connector's cassettes.\", \"queryType\": \"correlation\", \"severity\": \"High\", \"status\": \"Active\", \"networkQuarantine\": false, \"treatAsThreat\": \"Malicious\", \"queryLang\": \"2.0\", \"coolOffSettings\": {\"renotifyMinutes\": 30}, \"correlationParams\": {\"entity\": \"host\", \"matchInOrder\": true, \"subQueries\": [{\"matchesRequired\": 1, \"subQuery\": \"EventType = \\\"Process Create\\\"\"}, {\"matchesRequired\": 2, \"subQuery\": \"src.process.name = 'cmd.exe'\"}], \"timeWindow\": {\"windowMinutes\": 60}}}, \"filter\": {\"siteIds\": [\"77\"]}}"
       },
       "response": {
         "status": 404,

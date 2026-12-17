@@ -1,6 +1,6 @@
 {
   "data": {
-    "coolOffSetting": {
+    "coolOffSettings": {
       "renotifyMinutes": 30
     },
     "correlationParams": {

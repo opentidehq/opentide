@@ -479,8 +479,8 @@ fn downgrading_non_production_signals_changes_no_model() {
     assert_eq!(with, without);
 }
 
-/// The vendor's members (`coolOffSetting`, `coolOffSettings`) are not the
-/// block's key: a block that has only them has no cool-off.
+/// The vendor's member (`coolOffSettings`; the singular `coolOffSetting` is
+/// no member) is not the block's key: a block that has only them has no cool-off.
 #[test]
 fn the_vendors_cool_off_members_are_not_read() {
     let extracted = fixture("sentinel_one", "the_vendors_cool_off_member_is_not_read").unwrap();
@@ -555,7 +555,7 @@ enum Expect {
 }
 
 /// Each search and what it reads, in the groups of the test below.
-const SPLUNK_RISK_CASES: [(&str, Expect); 107] = [
+const SPLUNK_RISK_CASES: [(&str, Expect); 110] = [
     // The risk index and data model, read from the tree.
     ("index=risk | stats count", Expect::Risk),
     ("index = risk | stats count", Expect::Risk),
@@ -662,6 +662,10 @@ const SPLUNK_RISK_CASES: [(&str, Expect); 107] = [
     ),
     ("index=* sourcetype=stash*", Expect::Unresolved),
     ("index=* sourcetype IN (stash)", Expect::Unresolved),
+    // A parenthesised list after `=` is the same list, one level down.
+    ("index=* sourcetype=(main, stash)", Expect::Unresolved),
+    ("index=* sourcetype=(main, \"st?sh\")", Expect::Unresolved),
+    ("index=* sourcetype=(main, other)", Expect::Replayed),
     (
         "index=* sourcetype IN (main, \"st?sh\")",
         Expect::Unresolved,

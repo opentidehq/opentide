@@ -17,7 +17,7 @@ use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_compile::backtest::Observation;
 use opentide_connectors::backtest::{
-    AlertStore, Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows,
+    AlertStore, Backtester, Bins, BinsRequest, Closures, Limits, NativeAlerts, NativeRequest, Rows,
     RowsRequest, SourceEvents, SourceRequest,
 };
 use opentide_connectors::connector::{BoxFuture, Platform, TenantContext, TimeWindow};
@@ -153,6 +153,9 @@ struct Scripted {
     real: Arc<Mutex<HashMap<String, Result<u64, ()>>>>,
     /// The store's typed failure by rule id, which wins over `real`.
     failures: Arc<Mutex<HashMap<String, Failure>>>,
+    /// What the store shows of how a rule's alerts were closed, by rule id; a
+    /// rule not listed is one the store cannot show (`None`).
+    closed: Arc<Mutex<HashMap<String, Result<Closures, Failure>>>>,
     /// What the store was asked.
     asked: Arc<Mutex<Vec<StoreAsked>>>,
     /// Whether the platform has an alert store.
@@ -168,6 +171,7 @@ impl Scripted {
             searches: Arc::default(),
             real: Arc::default(),
             failures: Arc::default(),
+            closed: Arc::default(),
             asked: Arc::default(),
             has_store,
             platform: "sentinel",
@@ -201,6 +205,19 @@ impl Scripted {
     /// The store fails for rule `n` with the error `make` builds.
     fn real_fails(&self, n: u32, make: Failure) {
         self.failures.lock().unwrap().insert(uuid(n), make);
+    }
+
+    /// The store shows that `peak` of rule `n`'s `alerts` were closed together.
+    fn closed(&self, n: u32, alerts: u64, peak: u64) {
+        self.closed
+            .lock()
+            .unwrap()
+            .insert(uuid(n), Ok(Closures { alerts, peak }));
+    }
+
+    /// The store's read of how rule `n`'s alerts were closed fails.
+    fn closed_fails(&self, n: u32, make: Failure) {
+        self.closed.lock().unwrap().insert(uuid(n), Err(make));
     }
 
     fn real(&self, n: u32, count: Result<u64, ()>) {
@@ -283,6 +300,21 @@ impl AlertStore for Scripted {
                     detail: None,
                 }),
                 None => Ok(0),
+            }
+        })
+    }
+
+    fn closures<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        rule_id: &'a str,
+        _window: &'a TimeWindow,
+    ) -> BoxFuture<'a, Result<Option<Closures>, ConnectorError>> {
+        Box::pin(async move {
+            match self.closed.lock().unwrap().get(rule_id) {
+                Some(Ok(closures)) => Ok(Some(*closures)),
+                Some(Err(make)) => Err(make()),
+                None => Ok(None),
             }
         })
     }
@@ -813,6 +845,126 @@ fn an_unreachable_store_is_unreachable_and_says_no_vendor_words() {
         text(&list(&report, "rules")[0], "cause"),
         "alert_store_unreachable"
     );
+    let printed =
+        opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
+    assert!(!printed.contains("vendor words"), "{printed}");
+}
+
+/// A rule whose alerts the store shows were closed in bulk (10 or more together,
+/// and more than half of its alerts) is left out as `closed_in_bulk`, with its
+/// platform and tenant, and is in no statistic: its real count says how many
+/// alerts were closed, not how many the engine raised. The rules whose alerts
+/// were not (9 together; exactly half; a store that cannot show it) are compared.
+#[test]
+fn a_rule_whose_alerts_were_closed_in_bulk_is_excluded_and_the_others_are_compared() {
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &block("PRODUCTION", 4689))),
+        ("c", rule(3, &block("PRODUCTION", 4690))),
+        ("d", rule(4, &block("PRODUCTION", 4691))),
+    ]);
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2), (4690, 2), (4691, 2)], true);
+    for n in 1..=4 {
+        scripted.real(n, Ok(28));
+    }
+    // Rule 1: 20 of 28 closed together. Rule 2: 9 together (below the floor).
+    // Rule 3: 14 of 28 together, exactly half. Rule 4: nothing scripted, so the
+    // store cannot show how its alerts were closed.
+    scripted.closed(1, 28, 20);
+    scripted.closed(2, 28, 9);
+    scripted.closed(3, 28, 14);
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(left_out(&report), vec![(1, "closed_in_bulk".to_owned())]);
+    let left = &list(&report, "excluded")[0];
+    assert_eq!(text(left, "platform"), "sentinel");
+    assert_eq!(text(left, "tenant"), "prod");
+    assert_eq!(
+        statuses(&report),
+        vec![
+            row(2, "prod", "calibrated"),
+            row(3, "prod", "calibrated"),
+            row(4, "prod", "calibrated"),
+        ]
+    );
+    let group = &list(&report, "calibration")[0];
+    assert_eq!(group.get("rules").unwrap(), &Json::Int(3));
+    let summary = report.outcome.data["summary"].as_object().unwrap();
+    assert_eq!(summary["calibrated"], Json::Int(3));
+    assert_eq!(summary["excluded"], Json::Int(1));
+}
+
+/// The exclusion is per rule on a tenant that was measured: a rule closed in
+/// bulk does not move the statistics of a platform whose only compared rule is
+/// the one that was not.
+#[test]
+fn the_statistics_leave_out_a_rule_closed_in_bulk() {
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &block("PRODUCTION", 4689))),
+    ]);
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)], true);
+    // Rule 1 would be far off (1 against 28) were it counted.
+    scripted.real(1, Ok(1));
+    scripted.real(2, Ok(28));
+    scripted.closed(1, 1, 1);
+    scripted.closed(2, 28, 0);
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    // One alert closed alone is not a bulk close: both are compared.
+    assert_eq!(left_out(&report), vec![]);
+    assert_eq!(
+        list(&report, "calibration")[0].get("rules").unwrap(),
+        &Json::Int(2)
+    );
+    scripted.closed(1, 12, 12);
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    assert_eq!(left_out(&report), vec![(1, "closed_in_bulk".to_owned())]);
+    let group = &list(&report, "calibration")[0];
+    assert_eq!(group.get("rules").unwrap(), &Json::Int(1));
+    assert!(close(number(group, "ratio"), 1.0));
+    assert!(close(number(group, "median_abs_error"), 0.0));
+}
+
+/// A store that fails to say how the alerts were closed is the store's failure,
+/// classed as a failed count is, with none of the vendor's words: never a rule
+/// compared as though it were not closed in bulk.
+#[test]
+fn a_failing_closing_read_is_the_stores_failure_and_never_a_comparison() {
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &block("PRODUCTION", 4689))),
+        ("c", rule(3, &block("PRODUCTION", 4690))),
+    ]);
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2), (4690, 2)], true);
+    for n in 1..=3 {
+        scripted.real(n, Ok(28));
+    }
+    scripted.closed_fails(1, || {
+        ConnectorError::forbidden("sentinel", "prod", "vendor words that no report may print")
+    });
+    scripted.closed_fails(2, || {
+        ConnectorError::inconclusive(
+            "sentinel",
+            "prod",
+            503,
+            "vendor words that no report may print".to_owned(),
+            None,
+        )
+    });
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        statuses(&report),
+        vec![
+            row(1, "prod", "unsupported"),
+            row(2, "prod", "unreachable"),
+            row(3, "prod", "calibrated"),
+        ]
+    );
+    let rules = list(&report, "rules");
+    assert_eq!(text(&rules[0], "cause"), "no_alert_store");
+    assert_eq!(text(&rules[1], "cause"), "alert_store_unreachable");
+    assert_eq!(rules[0].get("real").unwrap(), &Json::Null);
     let printed =
         opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
     assert!(!printed.contains("vendor words"), "{printed}");

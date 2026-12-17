@@ -1,10 +1,10 @@
 {
   "accountId": "1900000000000000010",
   "accountName": "Account",
-  "coolOffSetting": null,
-  "coolOffSettings": {
+  "coolOffSetting": {
     "renotifyMinutes": 30
   },
+  "coolOffSettings": null,
   "correlationParams": null,
   "createdAt": "2026-11-02T09:14:07.123456Z",
   "creator": "opentide",

@@ -1,0 +1,49 @@
+{
+  "at": [
+    48,
+    34
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  events:\n    re.replace($e.x, \"a\n  b, ",
+    "diagnostics": [
+      {
+        "code": "yaral_parse_error",
+        "severity": "error",
+        "range": "2:21-3:4",
+        "message": "the YARA-L text does not parse at `\"a`: expected an expression"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:8 keyword",
+      "1:8-1:9 punctuation.delimiter",
+      "2:4-2:6 type",
+      "2:6-2:7 punctuation.delimiter",
+      "2:7-2:14 function.builtin",
+      "2:14-2:15 punctuation.bracket",
+      "2:15-2:17 variable",
+      "2:17-2:18 punctuation.delimiter",
+      "2:18-2:19 property",
+      "2:19-2:20 punctuation.delimiter",
+      "3:3-3:4 punctuation.delimiter"
+    ],
+    "at": [
+      {
+        "offset": 48,
+        "signature": "re.replace(stringText, replaceRegex, replacementText) [2]"
+      },
+      {
+        "offset": 34,
+        "signature": "re.replace(stringText, replaceRegex, replacementText) [0]"
+      }
+    ],
+    "complete": []
+  }
+}

@@ -5655,6 +5655,7 @@
         },
         "description": {
           "description": "Alert description format.",
+          "maxLength": 5000,
           "type": [
             "string",
             "null"
@@ -8409,6 +8410,7 @@
         "title": {
           "description": "Alert display-name format. Empty leaves the Sentinel default. The rule name is still the analytics-rule display name.",
           "markdownDescription": "Alert display-name format. Empty leaves the Sentinel default. The rule `name` is still the\nanalytics-rule display name.",
+          "maxLength": 256,
           "type": [
             "string",
             "null"

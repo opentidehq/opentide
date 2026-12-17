@@ -355,6 +355,83 @@ fn the_tenants_own_variables_are_mapped() {
     assert!(!azure.contains(" PATH:"), "{azure}");
 }
 
+/// A tenant that accepts both strategies (no `strategies`, or both) is
+/// written by the staging and the production deploy (#3680): GitLab's jobs
+/// share one resource group and `setup ci` says nothing; GitHub and Azure
+/// cannot share a lock, so `setup ci` warns once, naming the tenant. A tenant
+/// that names one strategy has one writer: no warning, the groups of old.
+#[test]
+fn a_tenant_that_accepts_both_strategies_gets_one_gitlab_lock_and_a_warning_elsewhere() {
+    let (_scratch, ws) = tide_corpus();
+    let file = ws.join(".opentide/configurations/platforms/crowdstrike.toml");
+    let tenant = |strategies: &str| {
+        format!(
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"falcon\"\n{strategies}[tenants.setup]\napi = \"https://api.crowdstrike.invalid\"\ncustomer_id = \"$FALCON_CID\"\nclient_id = \"$FALCON_ID\"\nclient_secret = \"$FALCON_SECRET\"\n"
+        )
+    };
+    let words = ["--default-branch", "main", "--yes"];
+    let warns =
+        |stderr: &str| stderr.contains("crowdstrike/falcon accept both PREVIEW and RELEASE");
+    let groups = |ws: &Path| {
+        let gitlab = std::fs::read_to_string(ws.join(".gitlab-ci.yml")).unwrap();
+        (
+            gitlab
+                .matches("  resource_group: opentide-deploy\n")
+                .count(),
+            gitlab
+                .matches("  resource_group: opentide-staging\n")
+                .count(),
+            gitlab
+                .matches("  resource_group: opentide-production\n")
+                .count(),
+        )
+    };
+
+    for strategies in ["", "strategies = [\"PREVIEW\", \"RELEASE\"]\n"] {
+        std::fs::write(&file, tenant(strategies)).unwrap();
+        let (code, stdout, stderr) =
+            opentide(&ws, &[&["setup", "ci", "gitlab"][..], &words].concat());
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(!warns(&stderr), "{stderr}");
+        assert_eq!(groups(&ws), (2, 0, 0), "{strategies:?}");
+        for provider in ["github", "azure"] {
+            let (code, stdout, stderr) =
+                opentide(&ws, &[&["setup", "ci", provider][..], &words].concat());
+            assert_eq!(code, 0, "{stdout}{stderr}");
+            assert_eq!(
+                stderr.matches("crowdstrike/falcon accept both").count(),
+                1,
+                "{provider} {strategies:?}: {stderr}"
+            );
+            assert!(
+                stderr.contains("List one strategy in each tenant's `strategies`"),
+                "{stderr}"
+            );
+        }
+    }
+
+    for strategies in ["strategies = [\"RELEASE\"]\n", "strategies = \"PREVIEW\"\n"] {
+        std::fs::write(&file, tenant(strategies)).unwrap();
+        for provider in ["gitlab", "github", "azure"] {
+            let (code, stdout, stderr) =
+                opentide(&ws, &[&["setup", "ci", provider][..], &words].concat());
+            assert_eq!(code, 0, "{stdout}{stderr}");
+            assert!(!warns(&stderr), "{provider} {strategies:?}: {stderr}");
+        }
+        assert_eq!(groups(&ws), (0, 1, 1), "{strategies:?}");
+    }
+
+    // No pull-request deploy and no drift run: one writer, whatever the
+    // tenant accepts.
+    std::fs::write(&file, tenant("")).unwrap();
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[&["setup", "ci", "github", "--no-staging"][..], &words].concat(),
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!warns(&stderr), "{stderr}");
+}
+
 /// A Sentinel tenant that signs in with GitHub's OpenID Connect token names
 /// the two `ACTIONS_ID_TOKEN_REQUEST_*` variables the runner gives a job with
 /// `id-token: write`: `setup ci` warns about the permission, not "rename it",

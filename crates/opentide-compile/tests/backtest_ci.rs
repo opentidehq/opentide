@@ -46,6 +46,7 @@ fn options(provider: Provider, platforms: &[&str], available: &[&str]) -> Option
         backtest: true,
         backtest_platforms: available.iter().map(|name| (*name).to_owned()).collect(),
         backtest_credentials: IndexMap::new(),
+        shared_tenants: Vec::new(),
         user_region: None,
     }
 }

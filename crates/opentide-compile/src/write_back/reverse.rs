@@ -1477,6 +1477,46 @@ mod tests {
     }
 
     #[test]
+    fn a_value_that_is_no_whole_number_is_never_looked_up_in_a_numbered_table() {
+        // Graylog's table holds 0: a value that is no number must not read as it.
+        let priority = &GRAYLOG[1];
+        for held in [
+            Json::Bool(true),
+            Json::Null,
+            Json::Float(2.5),
+            Json::Str("high".into()),
+        ] {
+            let refusal = priority.text(&held).unwrap_err();
+            assert_eq!(refusal.code, "outside_schema", "{held:?}");
+            assert!(
+                refusal.reason.contains("a value of another type"),
+                "{held:?}: {}",
+                refusal.reason
+            );
+        }
+        // A whole number the table lacks says which one.
+        let refusal = priority.text(&Json::Int(9)).unwrap_err();
+        assert!(refusal.reason.contains("holds 9 for"), "{}", refusal.reason);
+        // The same through a shared table of numbers (Splunk's), and an
+        // integer range (its own).
+        let severity = &SPLUNK[1];
+        assert!(
+            severity
+                .shared_text(&Json::Bool(false))
+                .unwrap_err()
+                .reason
+                .contains("a value of another type")
+        );
+        assert!(
+            severity
+                .text(&Json::Bool(false))
+                .unwrap_err()
+                .reason
+                .contains("a value of another type")
+        );
+    }
+
+    #[test]
     fn a_sysdig_priority_reads_as_its_upper_case_name_with_info_for_informational() {
         let canon = SYSDIG[0].canon.expect("Sysdig's priority has a reading");
         let text = |held: &str| canon(&Json::Str(held.into()));

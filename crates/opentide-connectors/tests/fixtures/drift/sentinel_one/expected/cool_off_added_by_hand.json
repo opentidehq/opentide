@@ -7,7 +7,7 @@
       "observed": {
         "renotifyMinutes": 15
       },
-      "path": "coolOffSetting"
+      "path": "coolOffSettings"
     }
   ]
 }
