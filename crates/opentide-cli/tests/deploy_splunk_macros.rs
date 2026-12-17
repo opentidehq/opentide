@@ -86,6 +86,10 @@ impl Stand {
             .cloned()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per endpoint of the stand-in, as Splunk answers it"
+    )]
     fn answer(&self, request: &Request) -> (u16, Value) {
         let mut held = self.0.lock().unwrap();
         let method = request.method().as_str().to_owned();
@@ -95,16 +99,7 @@ impl Stand {
             .body()
             .map(|body| url::form_urlencoded::parse(body).into_owned().collect())
             .unwrap_or_default();
-        let parts: Vec<String> = path
-            .split('/')
-            .skip(1)
-            .map(|part| {
-                url::form_urlencoded::parse(format!("x={part}").as_bytes())
-                    .next()
-                    .map(|(_, value)| value.into_owned())
-                    .unwrap_or_default()
-            })
-            .collect();
+        let parts = segments(&path);
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         held.clock += 1;
         let updated = format!("2026-12-17T10:00:{:02}+00:00", held.clock);
@@ -136,21 +131,7 @@ impl Stand {
                         json!({"messages": [{"type": "ERROR", "text": "Bad definition"}]}),
                     );
                 }
-                let entry = json!({
-                    "name": stanza,
-                    "updated": updated,
-                    "content": {
-                        "definition": form.get("definition").cloned().unwrap_or_default(),
-                        "args": form.get("args").cloned().unwrap_or_default(),
-                        "iseval": form.get("iseval").cloned().unwrap_or_default(),
-                        "validation": form.get("validation").cloned().unwrap_or_default(),
-                        "errormsg": form.get("errormsg").cloned().unwrap_or_default(),
-                        "description": form.get("description").cloned().unwrap_or_default(),
-                        "disabled": "0",
-                    },
-                    "acl": {"app": app, "owner": "nobody", "sharing": "app", "removable": "1",
-                            "perms": {"read": ["*"], "write": ["admin"]}},
-                });
+                let entry = created(app, &stanza, &form, &updated);
                 held.stanzas
                     .insert(((*app).to_owned(), stanza.clone()), entry.clone());
                 (201, json!({"entry": [entry]}))
@@ -230,6 +211,39 @@ impl Stand {
             ),
         }
     }
+}
+
+/// The path's segments, percent-decoded.
+fn segments(path: &str) -> Vec<String> {
+    path.split('/')
+        .skip(1)
+        .map(|part| {
+            url::form_urlencoded::parse(format!("x={part}").as_bytes())
+                .next()
+                .map(|(_, value)| value.into_owned())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// The stanza a create of *form* makes, as Splunk answers it.
+fn created(app: &str, stanza: &str, form: &BTreeMap<String, String>, updated: &str) -> Value {
+    let field = |key: &str| form.get(key).cloned().unwrap_or_default();
+    json!({
+        "name": stanza,
+        "updated": updated,
+        "content": {
+            "definition": field("definition"),
+            "args": field("args"),
+            "iseval": field("iseval"),
+            "validation": field("validation"),
+            "errormsg": field("errormsg"),
+            "description": field("description"),
+            "disabled": "0",
+        },
+        "acl": {"app": app, "owner": "nobody", "sharing": "app", "removable": "1",
+                "perms": {"read": ["*"], "write": ["admin"]}},
+    })
 }
 
 impl Transport for Stand {

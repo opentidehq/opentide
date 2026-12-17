@@ -586,6 +586,59 @@ fn bulk_guard(
     Err(Box::new(result))
 }
 
+/// The run's Falco definitions for Sysdig and search macros for Splunk,
+/// planned for the rules each platform's tenants get.
+fn definitions_and_macros(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    targets: &routing::Targets,
+) -> Result<(deploy_definitions::Run, deploy_macros::Run), Box<CommandResult>> {
+    let rules_of = |platform: &str| targets.get(platform).cloned().unwrap_or_default();
+    let definitions = falco_definitions(
+        args,
+        workspace,
+        owned,
+        runs,
+        &rules_of(deploy_definitions::PLATFORM),
+    )?;
+    let macros = splunk_macros(
+        args,
+        cx,
+        workspace,
+        owned,
+        runs,
+        &rules_of(deploy_macros::PLATFORM),
+    )?;
+    Ok((definitions, macros))
+}
+
+/// Each platform the run sends to: those it deploys, then those it only
+/// retires on, then those that only have Falco definitions or Splunk macros
+/// to send.
+fn send_order(
+    deployment: &IndexMap<String, Vec<String>>,
+    found: &super::deploy_retire::Found,
+    definitions: &deploy_definitions::Run,
+    macros: &deploy_macros::Run,
+) -> IndexMap<String, Vec<String>> {
+    let mut order = deployment.clone();
+    for platform in found.platforms() {
+        order.entry(platform).or_default();
+    }
+    if !definitions.is_empty() {
+        order
+            .entry(deploy_definitions::PLATFORM.to_owned())
+            .or_default();
+    }
+    if !macros.is_empty() {
+        order.entry(deploy_macros::PLATFORM.to_owned()).or_default();
+    }
+    order
+}
+
 /// A run that sends: checks the run's options, plans, compiles, sends each
 /// rule and builds the result. An `Err` is a result that ends the run
 /// before anything is sent.
@@ -632,16 +685,8 @@ fn deploy(
     tenantless(args, &owned, &deployment, refused, &plan_payload)?;
     let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
     routing::only_tenants(&mut targets, &args.tenants);
-    let sysdig_rules = targets
-        .get(deploy_definitions::PLATFORM)
-        .cloned()
-        .unwrap_or_default();
-    let definitions = falco_definitions(args, workspace, &owned, &runs, &sysdig_rules)?;
-    let splunk_rules = targets
-        .get(deploy_macros::PLATFORM)
-        .cloned()
-        .unwrap_or_default();
-    let macros = splunk_macros(args, cx, workspace, &owned, &runs, &splunk_rules)?;
+    let (definitions, macros) =
+        definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
     let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
     changes.extend(
         found
@@ -657,20 +702,7 @@ fn deploy(
     .concat();
     changes.extend(definitions.changes());
     changes.extend(macros.changes());
-    // Each platform the run sends to: those it deploys, then those it only
-    // retires on.
-    let mut order: IndexMap<String, Vec<String>> = deployment.clone();
-    for platform in found.platforms() {
-        order.entry(platform).or_default();
-    }
-    if !definitions.is_empty() {
-        order
-            .entry(deploy_definitions::PLATFORM.to_owned())
-            .or_default();
-    }
-    if !macros.is_empty() {
-        order.entry(deploy_macros::PLATFORM.to_owned()).or_default();
-    }
+    let order = send_order(&deployment, &found, &definitions, &macros);
     bulk_guard(args, cx, &owned, &guarded)?;
     // The Sysdig rules the run replaces, read before it sends anything and
     // writes the bindings (#3509).
@@ -698,8 +730,7 @@ fn deploy(
         &compile_cx,
         &runs,
         &sentinel_warned,
-        &definitions,
-        &macros,
+        (&definitions, &macros),
     );
     let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
     let seconds = started.elapsed().as_secs_f64();

@@ -485,26 +485,32 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             });
         }
         if full {
-            for recorded in &state.entries {
-                let identity = recorded.identity();
-                if items
-                    .iter()
-                    .any(|item| item.tenant == tenant.name && item.identity == identity)
-                {
-                    continue;
-                }
-                items.push(Item {
-                    tenant: tenant.name.clone(),
-                    identity,
-                    want: None,
-                    recorded: Some(recorded.clone()),
-                });
-            }
+            left_the_file(&mut items, &tenant.name, &state);
         }
     }
     let snapshots = snapshot_calls(workspace, &items);
     run.items = order(items, &run.resolver, &snapshots);
     run
+}
+
+/// A full run's items for the macros the state file records on *tenant* and
+/// the file no longer holds for it: to retire, or to report retirable.
+fn left_the_file(items: &mut Vec<Item>, tenant: &str, state: &MacroState) {
+    for recorded in &state.entries {
+        let identity = recorded.identity();
+        if items
+            .iter()
+            .any(|item| item.tenant == tenant && item.identity == identity)
+        {
+            continue;
+        }
+        items.push(Item {
+            tenant: tenant.to_owned(),
+            identity,
+            want: None,
+            recorded: Some(recorded.clone()),
+        });
+    }
 }
 
 /// What a rule's calls resolve against in this run: the file's enabled

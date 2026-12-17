@@ -73,8 +73,10 @@ pub(super) fn sender<'s, 'c>(
     compile: &'s opentide_compile::Context<'s>,
     runs: &'s [StatusStrategy],
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
-    definitions: &'s super::super::deploy_definitions::Run,
-    macros: &'s super::super::deploy_macros::Run,
+    (definitions, macros): (
+        &'s super::super::deploy_definitions::Run,
+        &'s super::super::deploy_macros::Run,
+    ),
 ) -> Sender<'s, 'c> {
     Sender {
         cx,
