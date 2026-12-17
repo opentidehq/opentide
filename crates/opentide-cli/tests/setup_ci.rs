@@ -1407,6 +1407,32 @@ fn bad_drift_options_are_refused_and_stale_ones_are_dropped() {
         "{}",
         header_of(&main)
     );
+    // With the run turned off, its recorded options are dropped, and not
+    // checked against the repository: nothing is said of a platform it no
+    // longer enables.
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &[
+            "setup",
+            "ci",
+            "github",
+            "--drift",
+            "--drift-platform",
+            "sentinel",
+            "--yes",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let text = std::fs::read_to_string(&main).unwrap();
+    std::fs::write(
+        &main,
+        text.replacen("--drift-platform sentinel", "--drift-platform datadog", 1),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = opentide(&ws, &["setup", "ci", "github", "--no-drift", "--yes"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!stderr.contains("dropping --drift-platform"), "{stderr}");
+    assert!(!header_of(&main).contains("drift"), "{}", header_of(&main));
 }
 
 /// The `setup` group takes the same options and hands them to its CI step.
