@@ -274,12 +274,8 @@ tenant is read and changed through the product's own API by `vendor/<product>.py
 
 Known today:
 
-* **Splunk 9.4's default server certificate is X.509 version 1**, which `opentide` refuses even
-  with `ssl = false` (`UnsupportedCertVersion`): a product bug with a fix in its own pull request.
-  Until it lands the 9.4 target starts its container with `E2E_SPLUNK_CERT=v3` (a version 3
-  certificate from the container's own CA): `start_environment` in `splunk_container.py`, which the
-  workflow reads through the target's matrix row. Remove it with the fix and the target then
-  covers the default certificate.
+* **Splunk 9.4's default server certificate is X.509 version 1**: the 9.4 target runs with it,
+  which holds `ssl = false` to accepting one (it once failed with `UnsupportedCertVersion`).
 * Splunk refuses searches (HTTP 503) below 5000 MB of free disk: `start.sh` lowers the threshold
   and, only on a machine with less free, restarts splunkd so that it applies.
 

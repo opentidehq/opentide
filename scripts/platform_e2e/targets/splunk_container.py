@@ -9,11 +9,9 @@ description line ``opentide rule <uuid>``; a saved search has no id of its own, 
 claims neither ``KEEPS_IDS`` nor, until the deploy reads before it writes, ``UNCHANGED``
 (see ``SplunkSession.capabilities``).
 
-**Splunk 9.4's default server certificate is X.509 version 1**, which ``opentide`` refuses even with
-``ssl = false`` (``UnsupportedCertVersion``). A product bug being fixed on its own: until it is, the
-9.4 target starts its container with ``E2E_SPLUNK_CERT=v3`` (a version 3 certificate signed by the
-container's own CA, ``containers/splunk/start.sh``). Remove ``start_environment`` below when the
-product accepts the default certificate; the target then covers it.
+**Splunk 9.4's default server certificate is X.509 version 1.** The 9.4 target starts its
+container with it, so the run proves that ``ssl = false`` accepts it (``containers/splunk/start.sh``
+can still make a version 3 one with ``E2E_SPLUNK_CERT=v3``, for debugging).
 """
 
 from __future__ import annotations
@@ -68,7 +66,6 @@ def product(minor: str) -> _containers.Product:
         version_variable="E2E_SPLUNK_VERSION",
         required=_REQUIRED,
         port_variables=("E2E_SPLUNK_PORT",),
-        start_environment={"E2E_SPLUNK_CERT": "v3"} if minor == "9.4" else {},
     )
 
 

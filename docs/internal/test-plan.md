@@ -169,4 +169,3 @@ step that starts to pass **fails** it until the entry is removed. Today:
 | Target | Step | Cause | Issue |
 |---|---|---|---|
 | `graylog-6.3` | `confirm_drift`, `update_drift`, `drift_detect`, `drift_fix`, `drift_missing`, `graylog_aggregation`, `disable_drift`, `delete_drift` | Graylog 6.3 returns no `tags` on an event definition, so `opentide drift` reports every freshly deployed rule drifted (difference `tags`, observed null); Graylog 7.2 passes the same steps | [#3994](https://github.com/opentidehq/opentide/issues/3994) |
-| `splunk-9.4` | none, but its container starts with a version 3 server certificate (`E2E_SPLUNK_CERT=v3`) | Splunk 9.4's default certificate is X.509 version 1, which `opentide` refuses even with `ssl = false`; a fix is in its own pull request, and the workaround is removed with it | |
