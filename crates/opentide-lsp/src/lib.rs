@@ -25,6 +25,7 @@ mod models;
 mod protocol;
 pub mod server;
 mod session;
+mod splunk_config;
 #[cfg(target_os = "wasi")]
 mod stdin;
 mod timing;
