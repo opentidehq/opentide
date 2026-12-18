@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import os
 from collections.abc import Iterator
 from typing import Any
 
@@ -41,7 +42,7 @@ from harness import (
 )
 from vendor import graylog
 
-from targets import _containers
+from targets import _containers, _graylog_diag, _graylog_env, _graylog_ops, _graylog_steps
 
 PRODUCT = _containers.Product(
     directory="graylog",
@@ -55,6 +56,12 @@ PRODUCT = _containers.Product(
         "E2E_GRAYLOG_STREAM_ID",
         "E2E_GRAYLOG_NOTIFICATION",
         "E2E_GRAYLOG_NOTIFICATION_ID",
+        "E2E_GRAYLOG_TOKEN_B",
+        "E2E_GRAYLOG_TOKEN_READER",
+        "E2E_GRAYLOG_TOKEN_SCOPED",
+        "E2E_GRAYLOG_STREAM2_ID",
+        "E2E_GRAYLOG_STREAM_QUIET_ID",
+        "E2E_GRAYLOG_NOTIFICATION2_ID",
     ),
     port_variables=("E2E_GRAYLOG_PORT", "E2E_GRAYLOG_GELF_PORT"),
 )
@@ -166,14 +173,24 @@ class GraylogSession(Session):
     bad_query = "EventID:1 AND (image_lc:"
 
     def extra_steps(self) -> list[ExtraStep]:
-        return [
+        steps = [
             ExtraStep("graylog_aggregation", aggregation),
             ExtraStep(
                 "live_rejects_bad_query",
                 _containers.live_rejects_bad_query,
                 capability=LIVE_VALIDATE,
             ),
+            *_graylog_steps.extra_steps(),
+            *_graylog_ops.extra_steps(),
+            *_graylog_diag.extra_steps(),
+            *_graylog_env.extra_steps(),
         ]
+        # `E2E_GRAYLOG_STEPS=a,b`: only these extra steps (a debugging aid for one step).
+        only = os.environ.get("E2E_GRAYLOG_STEPS")
+        if only:
+            keep = set(only.split(","))
+            steps = [step for step in steps if step.name in keep]
+        return steps
 
     def notes(self) -> dict[str, Any]:
         return {
@@ -225,7 +242,20 @@ class GraylogContainer(Target):
         self.minor = minor
         self.name = f"graylog-{minor}"
         self.description = f"Graylog {minor}.x with OpenSearch and MongoDB in containers"
-        self.known_failures = known_failures or {}
+        self._known_failures = known_failures or {}
+
+    @property
+    def known_failures(self) -> dict[str, str]:  # type: ignore[override]
+        """The known failures; with ``E2E_GRAYLOG_STEPS`` set only those of the steps kept."""
+        only = os.environ.get("E2E_GRAYLOG_STEPS")
+        if not only:
+            return self._known_failures
+        keep = set(only.split(","))
+        return {
+            name: why
+            for name, why in self._known_failures.items()
+            if not name.startswith("graylog_") or name in keep
+        }
 
     def job_entry(self) -> dict[str, str]:
         return _containers.job_entry(self.name, PRODUCT, self.minor)
@@ -245,22 +275,65 @@ _TAGS_6_3 = (
     "https://github.com/opentidehq/opentide/issues/3994"
 )
 
+_TODO = "TODO-ISSUE: "
+
+#: Defects of every Graylog line (each is a step of its own, which holds only that defect).
+_COMMON = {
+    "graylog_drift_series_defaults": _TODO
+    + "a freshly deployed aggregation whose condition calls `avg` or `percentage` is drifted: "
+    "Graylog writes `whole_number: false` and `strategy: COUNT` on the series, which drift "
+    "reports as `added` (the specification lists only `event_limit` and `exclude_empty_fields`)",
+    "graylog_drift_stream_order": _TODO
+    + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
+    "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
+    "as ordered lists",
+    "graylog_permissions_documented": _TODO
+    + "the permissions documented as the least privilege (eventdefinitions create, read, edit, "
+    "delete and streams read) are not enough: deploy reads `GET /api/system` first, which needs "
+    "`system:read`",
+    "graylog_regex_quote": _TODO
+    + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
+    "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
+    "graylog_ghost_notification": _TODO
+    + "a notification id Graylog does not know is accepted: the definition is created; "
+    "`graylog_definition_invalid` (HTTP 400) is documented",
+    "graylog_immutable_update": _TODO
+    + "updating a definition outside the default scope is Graylog's HTTP 500 \"Entity scope "
+    'cannot be modified.", reported as `graylog_request_failed`, not '
+    "`graylog_definition_immutable`",
+}
+
+_BACKTEST_6_3 = (
+    _TODO + "`opentide backtest` of a Graylog 6.3 is `unreachable` (`query_rejected`) for "
+    'every rule: its count per day groups by `{"field": "timestamp", "timeunit": "1d"}` on '
+    '`POST /api/search/aggregate`, and 6.3 answers HTTP 400 "Unable to map property timeunit. '
+    'Known properties include: field, limit"'
+)
+
 TARGETS = [
     GraylogContainer(
         "6.3",
-        known_failures=dict.fromkeys(
-            (
-                "confirm_drift",
-                "update_drift",
-                "drift_detect",
-                "drift_fix",
-                "drift_missing",
-                "graylog_aggregation",
-                "disable_drift",
-                "delete_drift",
+        known_failures={
+            **_COMMON,
+            "graylog_backtest_counts": _BACKTEST_6_3,
+            "graylog_drift_fresh_rule": _TAGS_6_3
+            + "; the same for the ATT&CK ids (`description`, `field_spec.attack_techniques`), the "
+            "event summary template and the Informational priority, which an older server holds "
+            "in another shape",
+            **dict.fromkeys(
+                (
+                    "confirm_drift",
+                    "update_drift",
+                    "drift_detect",
+                    "drift_fix",
+                    "drift_missing",
+                    "graylog_aggregation",
+                    "disable_drift",
+                    "delete_drift",
+                ),
+                _TAGS_6_3,
             ),
-            _TAGS_6_3,
-        ),
+        },
     ),
-    GraylogContainer("7.2"),
+    GraylogContainer("7.2", known_failures=dict(_COMMON)),
 ]
