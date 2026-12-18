@@ -575,3 +575,86 @@ fn an_object_reference_in_capitals_goes_to_its_object_and_is_listed_by_it() {
         .collect();
     assert!(uris.contains(&CAPS_RULE), "{refs}");
 }
+
+/// #4072: an objective that writes its UUID only at the top level is indexed
+/// by `validate`, which owns its definitions to it; and a definition whose
+/// `uuid` is a number is a definition there. The editor names the same
+/// owner: hover, go to definition, references and completion work on both.
+#[test]
+fn a_top_level_only_objective_and_a_numeric_definition_are_in_the_library() {
+    let mut lsp = open_all();
+    let top_uri = "file:///w/objects/objectives/0-top.yaml";
+    let top = format!(
+        "name: Top Level\nuuid: 00000000-0000-4000-8002-0000000000c1\nmetadata:\n  schema: objective::1.1\n  tlp: red\nobjective:\n  signals:\n    - name: Only top\n      uuid: {S3}\n      severity: Low\n    - name: Number\n      uuid: 5\n"
+    );
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": top_uri, "languageId": "opentide-yaml", "version": 1, "text": top } }),
+    );
+    let consumer = consumer();
+    // `consumer` defines S3 too, and sorts after `0-top`: the top-level
+    // objective owns it.
+    let at = span(&consumer, S3, 0);
+    let hover = lsp.request("textDocument/hover", position(CONSUMER, at, 5));
+    assert_eq!(
+        hover["result"]["contents"]["value"],
+        format!(
+            "**Only top** (signal)\n\n`{S3}`\n\nOwner: **Top Level** · severity `Low` · TLP `red`"
+        )
+    );
+    let def = lsp.request("textDocument/definition", position(CONSUMER, at, 5));
+    assert_eq!(
+        def["result"],
+        json!({ "uri": top_uri, "range": range(span(&top, S3, 0)) })
+    );
+    let refs = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": { "uri": top_uri },
+            "position": { "line": 8, "character": 12 },
+            "context": { "includeDeclaration": true }
+        }),
+    );
+    let uris: Vec<&str> = refs["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["uri"].as_str())
+        .collect();
+    assert!(uris.contains(&top_uri), "{refs}");
+    assert!(uris.contains(&CONSUMER), "{refs}");
+    // Completion offers both its signals, the number as `5`.
+    let typing_uri = "file:///w/objects/objectives/d-typing.yaml";
+    let typing = "name: Typing\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a4\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": typing_uri, "languageId": "opentide-yaml", "version": 1, "text": typing } }),
+    );
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": typing_uri }, "position": { "line": 6, "character": 13 } }),
+    );
+    let items = reply["result"]
+        .as_array()
+        .or_else(|| reply["result"]["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let offered: Vec<(&str, &str)> = items
+        .iter()
+        .filter(|i| {
+            i["label"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("Top Level::"))
+        })
+        .map(|i| {
+            (
+                i["label"].as_str().unwrap(),
+                i["insertText"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [("Top Level::Only top", S3), ("Top Level::Number", "5")]
+    );
+}

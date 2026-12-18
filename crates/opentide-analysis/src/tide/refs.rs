@@ -84,7 +84,10 @@ pub fn object_refs(source: &str, body: Node<'_>, own: &str) -> Vec<ObjectRef> {
 
 fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<Step>, String)>) {
     match value.value() {
-        Value::Str(text) => {
+        // A string, or a number as `validate` reads it: a name
+        // (`uuid: 5` defines a signal there), written as YAML prints it.
+        Value::Str(_) | Value::Int(_) | Value::Float(_) => {
+            let text = crate::tide::signals::scalar_text(value);
             if text != own && !text.trim().is_empty() && is_reference(path) {
                 let steps = path
                     .iter()
@@ -93,7 +96,7 @@ fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<
                         Step::Index(i) => Step::Index(*i),
                     })
                     .collect();
-                out.push((steps, text.to_string()));
+                out.push((steps, text.into_owned()));
             }
         }
         Value::Seq(items) => {

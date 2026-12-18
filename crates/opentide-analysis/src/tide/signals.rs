@@ -12,15 +12,18 @@ use crate::tide::IndexedObject;
 use crate::tide::refs::ObjectRef;
 use crate::tide::yaml_path::YamlCursor;
 use opentide_core::tree::Node;
+use opentide_core::tree::Value;
 use opentide_core::{CompletionItem, Range};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A signal definition of the library.
 #[derive(Debug, Clone)]
 pub struct SignalDef<'a> {
-    /// The UUID as the owner's file writes it.
-    pub uuid: &'a str,
+    /// The UUID as the owner's file writes it: a string as itself, a number
+    /// as `validate` prints it (`uuid: 5` is `5`, [`scalar_text`]).
+    pub uuid: Cow<'a, str>,
     pub name: &'a str,
     pub description: &'a str,
     pub severity: &'a str,
@@ -102,15 +105,62 @@ impl SignalRefKind {
     }
 }
 
-/// A signal definition entry: it has a `uuid` that holds a name (a string that
-/// is not empty, as `validate` reads it: a padded one is a name) and is no
-/// binding. An entry that holds a `reuse` is a binding, whatever else it
-/// carries.
-fn definition_uuid(item: Node<'_>) -> Option<&str> {
-    if item.get("reuse").is_some() {
+/// Whether a node holds a name, as `validate` reads an identifier
+/// (`opentide_workspace::index::holds_name`): a string that is not empty, or a
+/// number. Whitespace is part of the name (a padded UUID is a name), and `null`,
+/// a boolean, a sequence and a mapping are none. The parity test
+/// (`tests/signal_library_parity.rs`) holds the two to each other.
+pub(crate) fn holds_name(node: Node<'_>) -> bool {
+    match node.value() {
+        Value::Str(text) | Value::Datetime(text) => !text.is_empty(),
+        Value::Int(_) | Value::Float(_) => true,
+        Value::Null | Value::Bool(_) | Value::Seq(_) | Value::Map(_) => false,
+    }
+}
+
+/// A scalar as its text, borrowed where it is a string: what `validate`
+/// compares and prints (`opentide_workspace::index::scalar_text`), the node's
+/// `Display`, so `uuid: 5` is `5` and `uuid: 0x1F` is `31`.
+pub(crate) fn scalar_text(node: Node<'_>) -> Cow<'_, str> {
+    match node.value() {
+        Value::Str(text) | Value::Datetime(text) => Cow::Borrowed(text),
+        _ => Cow::Owned(node.to_string()),
+    }
+}
+
+/// The UUID `root` claims: its `metadata.uuid`, when that holds a name
+/// (`opentide_workspace::index::metadata_uuid_node`).
+pub(crate) fn metadata_uuid(root: Node<'_>) -> Option<Cow<'_, str>> {
+    root.get("metadata")
+        .filter(|metadata| metadata.entries().is_some())
+        .and_then(|metadata| metadata.get("uuid"))
+        .filter(|uuid| holds_name(*uuid))
+        .map(scalar_text)
+}
+
+/// The UUID an objective's signals belong to, and whether the object claims
+/// it: its `metadata.uuid` (which the object claims), else a top-level `uuid`
+/// that holds a name (the identifier `validate` indexes the object under,
+/// which claims nothing), else none (`opentide_workspace::index::owner_uuid`).
+pub(crate) fn owner_uuid(root: Node<'_>) -> Option<(Cow<'_, str>, bool)> {
+    metadata_uuid(root).map(|uuid| (uuid, true)).or_else(|| {
+        root.get("uuid")
+            .filter(|uuid| holds_name(*uuid))
+            .map(|uuid| (scalar_text(uuid), false))
+    })
+}
+
+/// A signal definition entry: a mapping with a `uuid` that holds a name (a
+/// string that is not empty, as `validate` reads it: a padded one is a name,
+/// and a number is one) and no binding. An entry that holds a `reuse` is a
+/// binding, whatever else it carries.
+fn definition_uuid(item: Node<'_>) -> Option<Cow<'_, str>> {
+    if item.entries().is_none() || item.get("reuse").is_some() {
         return None;
     }
-    item.get("uuid")?.as_str().filter(|u| !u.is_empty())
+    item.get("uuid")
+        .filter(|uuid| holds_name(*uuid))
+        .map(scalar_text)
 }
 
 fn definitions_of(object: &IndexedObject) -> Vec<SignalDef<'_>> {
@@ -213,7 +263,7 @@ pub struct SignalLibrary<'a> {
     object_claims: HashMap<String, &'a IndexedObject>,
     signals: Vec<SignalDef<'a>>,
     /// The library's signals by the UUID as written.
-    exact: HashMap<&'a str, usize>,
+    exact: HashMap<String, usize>,
     /// The same by `to_lowercase`d UUID; the last of two that fold together.
     folded: HashMap<String, usize>,
 }
@@ -278,16 +328,21 @@ impl<'a> SignalLibrary<'a> {
         let mut object_claims = HashMap::new();
         let mut signals = Vec::new();
         for &(object, family) in &members {
-            // An object claims its `metadata.uuid` (`IndexedObject::uuid`),
-            // never a top-level `uuid`.
-            if !object.uuid.is_empty() && claimed.insert(claim_key(&object.uuid)) {
+            // An object claims its `metadata.uuid`, never a top-level `uuid`
+            // (`IndexedObject::uuid_claimed`): an objective with only the
+            // latter is indexed, and owns its definitions, but its own UUID
+            // is no claim.
+            if object.uuid_claimed
+                && !object.uuid.is_empty()
+                && claimed.insert(claim_key(&object.uuid))
+            {
                 object_claims.insert(claim_key(&object.uuid), object);
             }
             if family != "objective" {
                 continue;
             }
             for def in definitions_of(object) {
-                if claimed.insert(claim_key(def.uuid)) {
+                if claimed.insert(claim_key(&def.uuid)) {
                     signals.push(def);
                 }
             }
@@ -295,12 +350,12 @@ impl<'a> SignalLibrary<'a> {
         let exact = signals
             .iter()
             .enumerate()
-            .map(|(at, def)| (def.uuid, at))
+            .map(|(at, def)| (def.uuid.to_string(), at))
             .collect();
         let folded = signals
             .iter()
             .enumerate()
-            .map(|(at, def)| (fold(def.uuid), at))
+            .map(|(at, def)| (fold(&def.uuid), at))
             .collect();
         Self {
             workspace,
@@ -433,7 +488,7 @@ pub fn signal_markdown(def: &SignalDef<'_>) -> String {
     let mut md = format!(
         "**{}** (signal)\n\n{}\n\nOwner: **{}**",
         escape(def.name),
-        code(def.uuid),
+        code(&def.uuid),
         escape(&def.owner.name)
     );
     if !def.severity.is_empty() {
@@ -573,18 +628,18 @@ pub fn reuse_completions(
         library
             .signals()
             .iter()
-            .filter(|def| !buffer.defined.contains(&fold(def.uuid)))
+            .filter(|def| !buffer.defined.contains(&fold(&def.uuid)))
             .filter(|def| {
                 buffer
                     .own
                     .as_ref()
                     .is_none_or(|own| fold(&def.owner.uuid) != fold(own))
             })
-            .filter(|def| !bound.contains(&fold(def.uuid)))
+            .filter(|def| !bound.contains(&fold(&def.uuid)))
             .filter(|def| {
                 let label = format!("{}::{}", def.owner.name, def.name).to_lowercase();
                 lowered.is_empty()
-                    || fold(def.uuid).starts_with(&lowered)
+                    || fold(&def.uuid).starts_with(&lowered)
                     || label.contains(&lowered)
             })
             .map(|def| {
@@ -597,7 +652,7 @@ pub fn reuse_completions(
                     .with_detail(detail)
                     .with_docs(signal_markdown(def))
                     .with_filter_text(format!("{} {label}", def.uuid))
-                    .with_insert_text(def.uuid)
+                    .with_insert_text(def.uuid.to_string())
             })
             .collect(),
     )
@@ -621,14 +676,8 @@ impl Buffer {
             return Self::default();
         };
         let root = body.node();
-        let own = root
-            .get("metadata")
-            .and_then(|m| m.get("uuid"))
-            .and_then(Node::as_str)
-            .filter(|uuid| !uuid.is_empty())
-            .or_else(|| root.get("uuid").and_then(Node::as_str))
-            .filter(|uuid| !uuid.is_empty())
-            .map(str::to_owned);
+        // The owner of its definitions, as `validate` names it.
+        let own = owner_uuid(root).map(|(uuid, _)| uuid.into_owned());
         let mut buffer = Self {
             own,
             ..Self::default()
@@ -639,10 +688,10 @@ impl Buffer {
             .and_then(Node::items)
             .unwrap_or_default();
         for item in items {
-            if let Some(uuid) = item.get("reuse").and_then(Node::as_str) {
-                buffer.bound.insert(fold(uuid));
+            if let Some(uuid) = item.get("reuse").filter(|uuid| holds_name(*uuid)) {
+                buffer.bound.insert(fold(&scalar_text(uuid)));
             } else if let Some(uuid) = definition_uuid(item) {
-                buffer.defined.insert(fold(uuid));
+                buffer.defined.insert(fold(&uuid));
             }
         }
         buffer
@@ -720,7 +769,7 @@ mod tests {
         let library = signal_library(&workspace);
         let seen: Vec<(&str, &str, &str)> = library
             .iter()
-            .map(|d| (d.name, d.uuid, d.owner.path.as_str()))
+            .map(|d| (d.name, &*d.uuid, d.owner.path.as_str()))
             .collect();
         assert_eq!(seen, [("alpha", A, "/w/a.yaml"), ("bee", B, "/w/b.yaml")]);
         assert_eq!(library[1].position, 1);
@@ -738,20 +787,25 @@ mod tests {
     }
 
     #[test]
-    fn bindings_empty_and_non_text_uuids_are_not_definitions() {
+    fn bindings_empty_and_non_name_uuids_are_not_definitions() {
+        // A number is a name (`validate` reads `uuid: 5` as a definition);
+        // an empty string, a boolean, `null` and a collection are not.
         let signals = format!(
-            "    - reuse: {A}\n    - name: blank\n      uuid: ''\n    - name: number\n      uuid: 5\n{}",
+            "    - reuse: {A}\n    - name: blank\n      uuid: ''\n    - name: flag\n      uuid: true\n    - name: nothing\n      uuid:\n    - name: list\n      uuid: [1]\n    - name: number\n      uuid: 5\n{}",
             def("real", B)
         );
         let o = objective("/w/o.yaml", 3, "objective::1.1", "", &signals);
         let workspace = [o];
         let library = signal_library(&workspace);
-        assert_eq!(library.len(), 1);
         // The position counts every entry of the list.
-        assert_eq!((library[0].name, library[0].position), ("real", 3));
+        let seen: Vec<(&str, &str, usize)> = library
+            .iter()
+            .map(|d| (d.name, &*d.uuid, d.position))
+            .collect();
+        assert_eq!(seen, [("number", "5", 5), ("real", B, 6)]);
         assert_eq!(
-            library[0].uuid_range().unwrap().start,
-            opentide_core::Position::new(12, 12)
+            library[1].uuid_range().unwrap().start,
+            opentide_core::Position::new(18, 12)
         );
     }
 
@@ -1396,6 +1450,194 @@ mod tests {
         let library = SignalLibrary::new(&alone);
         assert_eq!(library.signals().len(), 1);
         assert!(library.signals()[0].uuid_range().is_none());
+    }
+
+    /// An objective that writes its UUID at the top level only (#4072):
+    /// `validate` indexes it under that identifier, and its definitions are
+    /// the library's, owned by it, claimed in the file's place in index order.
+    fn top_level_only(path: &str, uuid: &str, signals: &str) -> IndexedObject {
+        index_object(
+            path,
+            &format!(
+                "name: Top\nuuid: {uuid}\nmetadata:\n  schema: objective::1.1\nobjective:\n  signals:\n{signals}"
+            ),
+        )
+        .expect("an objective with a top-level uuid is indexed")
+    }
+
+    #[test]
+    fn an_objective_with_only_a_top_level_uuid_owns_its_definitions() {
+        let top_uuid = "00000000-0000-4000-8002-0000000000a1";
+        let top = top_level_only("/w/a.yaml", top_uuid, &(def("alpha", A) + &def("bee", B)));
+        assert_eq!(top.uuid, top_uuid);
+        assert!(!top.uuid_claimed, "a top-level uuid is no claim");
+        // A twin of A in a later file does not take it, and the library
+        // names the top-level objective: the owner `validate` names.
+        let twin = objective("/w/b.yaml", 2, "objective::1.1", "", &def("twin", A));
+        let workspace = [twin, top];
+        let library = SignalLibrary::new(&workspace);
+        let owners: Vec<(&str, &str)> = library
+            .signals()
+            .iter()
+            .map(|d| (&*d.uuid, d.owner.uuid.as_str()))
+            .collect();
+        assert_eq!(owners, [(A, top_uuid), (B, top_uuid)]);
+        // Its hover, definition and references work as for any owner.
+        let def_a = library.signal(A).unwrap();
+        assert_eq!(def_a.owner.path, "/w/a.yaml");
+        assert!(def_a.uuid_range().is_some());
+        let refs = library.refs(A, true);
+        assert!(
+            refs.iter()
+                .any(|(o, r)| o.path == "/w/a.yaml" && r.field_path == "objective.signals.0.uuid")
+        );
+        assert!(refs.iter().any(|(o, _)| o.path == "/w/b.yaml"));
+        let source = "name: c\nobjective:\n  signals:\n    - reuse: ";
+        let cursor = yaml_cursor(source, source.len());
+        assert!(signal_hover(&cursor, A, &workspace, (source, source.len())).is_some());
+        // Completion offers its signals, labelled with its name.
+        let labels = complete(
+            "name: c\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000009\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ",
+            "objective::1.1",
+            &workspace,
+        )
+        .unwrap();
+        assert_eq!(labels, ["Top::alpha", "Top::bee"]);
+    }
+
+    #[test]
+    fn a_top_level_uuid_claims_nothing_and_a_metadata_uuid_wins_over_it() {
+        let top_uuid = "00000000-0000-4000-8002-0000000000a1";
+        // The objective's own top-level UUID is no claim: a definition (its
+        // own, here) and a threat may have it, and a signal is found.
+        let top = top_level_only("/w/a.yaml", top_uuid, &def("self", top_uuid));
+        let library_of = |workspace: &[IndexedObject]| {
+            let library = SignalLibrary::new(workspace);
+            (
+                library.signal(top_uuid).map(|d| d.name.to_owned()),
+                matches!(library.resolve(top_uuid), Some(Claim::Object(_))),
+            )
+        };
+        assert_eq!(
+            library_of(std::slice::from_ref(&top)),
+            (Some("self".to_owned()), false)
+        );
+        let threat = plain("/w/t.yaml", "threat", top_uuid);
+        assert_eq!(library_of(&[top, threat]), (None, true));
+        // With both written, the objective is `metadata.uuid`'s, which it
+        // claims, and owns its signals under.
+        let both = index_object(
+            "/w/b.yaml",
+            &format!(
+                "name: Both\nuuid: {top_uuid}\nmetadata:\n  uuid: {B}\n  schema: objective::1.1\nobjective:\n  signals:\n{}",
+                def("bee", C)
+            ),
+        )
+        .unwrap();
+        assert_eq!((both.uuid.as_str(), both.uuid_claimed), (B, true));
+        let workspace = [both];
+        let library = SignalLibrary::new(&workspace);
+        assert_eq!(library.signal(C).unwrap().owner.uuid, B);
+        assert!(matches!(library.resolve(B), Some(Claim::Object(_))));
+    }
+
+    #[test]
+    fn a_number_is_a_definition_and_a_claim_as_validate_prints_it() {
+        let numbers = "    - name: five\n      uuid: 5\n    - name: half\n      uuid: 1.5\n    - name: hex\n      uuid: 0x1F\n";
+        let first = objective("/w/a.yaml", 1, "objective::1.1", "", numbers);
+        // A later string `5` and a binding of the number.
+        let later = objective(
+            "/w/b.yaml",
+            2,
+            "objective::1.1",
+            "",
+            &format!("{}    - reuse: 5\n", def("again", "5")),
+        );
+        let workspace = [later, first];
+        let library = SignalLibrary::new(&workspace);
+        let seen: Vec<(&str, &str, &str)> = library
+            .signals()
+            .iter()
+            .map(|d| (d.name, &*d.uuid, d.owner.path.as_str()))
+            .collect();
+        // The scalar's `Display`, which `validate` compares and prints.
+        assert_eq!(
+            seen,
+            [
+                ("five", "5", "/w/a.yaml"),
+                ("half", "1.5", "/w/a.yaml"),
+                ("hex", "31", "/w/a.yaml")
+            ]
+        );
+        assert!(matches!(library.resolve("5"), Some(Claim::Signal(d)) if d.name == "five"));
+        // The range of the number is placed where it is written.
+        assert_eq!(
+            library.signal("5").unwrap().uuid_range().unwrap().start,
+            opentide_core::Position::new(7, 12)
+        );
+        // Its binding is a reference to it, and the twin, the declaration's.
+        let places: Vec<(&str, &str)> = library
+            .refs("5", false)
+            .into_iter()
+            .map(|(o, r)| (o.path.as_str(), r.field_path.as_str()))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("/w/b.yaml", "objective.signals.0.uuid"),
+                ("/w/b.yaml", "objective.signals.1.reuse"),
+            ]
+        );
+        // An object whose `metadata.uuid` is a number is indexed and claims it.
+        let numbered = index_object(
+            "/w/n.yaml",
+            "name: n\nmetadata:\n  uuid: 7\n  schema: threat::1.0\n",
+        )
+        .unwrap();
+        assert_eq!((numbered.uuid.as_str(), numbered.uuid_claimed), ("7", true));
+    }
+
+    #[test]
+    fn completion_leaves_out_a_bound_or_defined_number_and_the_owners_top_level_uuid() {
+        let numbers = "    - name: five\n      uuid: 5\n    - name: six\n      uuid: 6\n";
+        let owner = objective("/w/a.yaml", 1, "objective::1.1", "", numbers);
+        let workspace = [owner];
+        let head = "name: c\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000009\n  schema: objective::1.1\nobjective:\n  signals:\n";
+        assert_eq!(
+            complete(
+                &format!("{head}    - reuse: "),
+                "objective::1.1",
+                &workspace
+            )
+            .unwrap(),
+            ["O1::five", "O1::six"]
+        );
+        // Bound already, as a number.
+        assert_eq!(
+            complete(
+                &format!("{head}    - reuse: 5\n    - reuse: "),
+                "objective::1.1",
+                &workspace
+            )
+            .unwrap(),
+            ["O1::six"]
+        );
+        // The buffer's own definition of 6, and its owner's top-level uuid.
+        assert_eq!(
+            complete(
+                &format!("{head}    - uuid: 6\n    - reuse: "),
+                "objective::1.1",
+                &workspace
+            )
+            .unwrap(),
+            ["O1::five"]
+        );
+        let own = "name: c\nuuid: 00000000-0000-4000-8002-000000000001\nmetadata:\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+        assert!(
+            complete(own, "objective::1.1", &workspace)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

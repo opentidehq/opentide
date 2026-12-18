@@ -72,6 +72,9 @@ splunk-macros = ["dep:opentide-workspace"]
 [dev-dependencies]
 # The fuzz targets (crates/opentide-fuzz) assert that no parse took a repair (`repairs`).
 opentide-parse.workspace = true
+# The signal library the editor builds is held to the one `validate` builds
+# (`tests/signal_library_parity.rs`): the workspace crate is the layer below.
+opentide-workspace.workspace = true
 serde_json.workspace = true
 insta.workspace = true
 proptest.workspace = true

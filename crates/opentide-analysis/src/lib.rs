@@ -84,7 +84,11 @@ pub trait WorkspaceHost {
     /// with their families. The signal library claims for those files only,
     /// so a hover or completion names the owner `validate` names. `None`
     /// (the default): every object of the index counts, under the family
-    /// its schema names.
+    /// its schema names. That is the answer for a document no workspace root
+    /// holds (there is no configuration to name object folders, and no
+    /// `validate` to agree with) and for a root whose configuration does not
+    /// resolve (`validate` stops there); a host with a root gives the scope as
+    /// soon as the configuration says it, not once the workspace has loaded.
     fn signal_scope(&self) -> Option<crate::tide::SignalScope> {
         None
     }

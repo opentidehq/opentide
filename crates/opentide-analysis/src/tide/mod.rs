@@ -860,7 +860,14 @@ pub struct IndexEntry {
     pub path: String,
     /// The schema family (`rule`, `objective`, `threat`).
     pub object_type: String,
+    /// The object's identifier: its `metadata.uuid`, else a top-level `uuid`
+    /// (what `validate` names the owner of an objective's signals by),
+    /// as `validate` prints it (a number as YAML writes it).
     pub uuid: String,
+    /// Whether the object claims [`uuid`](Self::uuid) (RFC 0011): `true` for
+    /// its `metadata.uuid`, `false` for a top-level `uuid` that stands in for
+    /// it, which indexes the object but claims nothing.
+    pub uuid_claimed: bool,
     pub name: String,
     /// The object's root node.
     pub body: NodeRef,
@@ -898,6 +905,7 @@ impl IndexedObject {
                 .unwrap_or_default()
                 .to_string(),
             uuid,
+            uuid_claimed: true,
             body,
             name_range: Range::point(0, 0),
             refs,
@@ -2067,7 +2075,11 @@ pub fn index_value(path: &str, source: &str, value: NodeRef) -> Option<IndexedOb
 fn index_value_lines(path: &str, source: &str, value: NodeRef) -> Option<IndexedObject> {
     let root = value.node();
     let meta = root.get("metadata")?;
-    let uuid = meta.get("uuid")?.as_str()?.to_string();
+    // The identifier `validate` indexes the object under, and names the owner
+    // of its signals by (`signals::owner_uuid`): the `metadata.uuid`, else a
+    // top-level `uuid`. A number is a name, as it is there.
+    let (uuid, uuid_claimed) = signals::owner_uuid(root)?;
+    let uuid = uuid.into_owned();
     let schema = meta.get("schema")?.as_str().unwrap_or("").to_string();
     let object_type = schema.split("::").next()?.to_string();
     let name = root.get("name")?.as_str().unwrap_or("").to_string();
@@ -2077,6 +2089,7 @@ fn index_value_lines(path: &str, source: &str, value: NodeRef) -> Option<Indexed
         object_type,
         name_range: name_range(source, &name),
         uuid,
+        uuid_claimed,
         name,
         body: value,
         schema,
