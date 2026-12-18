@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "x := count() | foo",
+    "diagnostics": [
+      {
+        "code": "cql_free_text_after_aggregate",
+        "severity": "error",
+        "range": "0:15-0:18",
+        "message": "free-text search cannot follow an aggregate function: filter on a field, or move it before the aggregate"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:2-0:4 operator",
+      "0:5-0:10 function.builtin",
+      "0:10-0:11 punctuation.bracket",
+      "0:11-0:12 punctuation.bracket",
+      "0:13-0:14 operator.pipe",
+      "0:15-0:18 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

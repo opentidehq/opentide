@@ -1,0 +1,12 @@
+# Source: https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.3/detections/create-event-based-detections-in-splunk-enterprise-security
+# Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: trigger.type unset is one notable per run that returns a result (a deploy leaves alert.digest_mode at its default of 1, specs/backtest.md 1.10); nothing is unverified
+block:
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      lookback: 1h
+  trigger:
+    severity: 3

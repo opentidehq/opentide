@@ -49,11 +49,38 @@ impl FileSystem for Overlay {
     }
 
     fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        if self.held(path).is_some() {
+            return Ok(EntryKind::File);
+        }
         OsFs.kind(path)
     }
 
     fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
-        OsFs.read_dir(path)
+        // A held file that is not on the disk (a rule only an inflight shard
+        // holds) is listed with its folder's entries.
+        let folder = OsFs.resolve(path);
+        let listed = OsFs.read_dir(path);
+        let mut entries = listed.as_ref().map(Clone::clone).unwrap_or_default();
+        let before = entries.len();
+        for held in self.files.keys() {
+            let Some(name) = held.file_name() else {
+                continue;
+            };
+            if held.parent() == Some(folder.as_path())
+                && !entries.iter().any(|entry| entry.file_name == name)
+            {
+                entries.push(DirEntry {
+                    name: name.to_string_lossy().into_owned(),
+                    file_name: name.to_owned(),
+                    kind: EntryKind::File,
+                    symlink: false,
+                });
+            }
+        }
+        match listed {
+            Err(error) if entries.len() == before => Err(error),
+            _ => Ok(entries),
+        }
     }
 
     fn resolve(&self, path: &Path) -> PathBuf {
@@ -247,6 +274,35 @@ mod tests {
         assert_eq!(overlay.read_dir(dir.path()).unwrap().len(), 2);
         // Nothing reached the disk.
         assert_eq!(std::fs::read(&held).unwrap(), b"status: STAGING\n");
+    }
+
+    /// A folder the disk does not have lists the files held in it, and is an
+    /// error, as on the disk, when it holds none: a folder that does not
+    /// exist is never read as an empty one.
+    #[test]
+    fn a_folder_missing_from_the_disk_lists_its_held_files_or_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("rules");
+        let held = missing.join("new.yaml");
+        let overlay = Overlay::new([(held, b"status: PREVIEW\n".to_vec())]);
+        let names: Vec<String> = overlay
+            .read_dir(&missing)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, ["new.yaml"]);
+        let error = overlay.read_dir(&dir.path().join("other")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        // A folder of the disk with nothing held in it lists the disk's files.
+        std::fs::write(dir.path().join("on-disk.yaml"), "").unwrap();
+        let names: Vec<String> = overlay
+            .read_dir(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, ["on-disk.yaml"]);
     }
 
     fn github(reference: &str, extra: &[(&str, &str)]) -> Env {

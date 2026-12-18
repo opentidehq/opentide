@@ -1,0 +1,84 @@
+{
+  "macros": [
+    {
+      "app": "DA-ESS-ContentUpdate",
+      "args": [
+        "object"
+      ],
+      "definition": "rename $object$.* AS *",
+      "description": "Strip the data model object prefix after tstats.",
+      "disabled": false,
+      "errormsg": "",
+      "iseval": false,
+      "name": "drop_dm_object_name",
+      "owner": "nobody",
+      "removable": false,
+      "sharing": "global",
+      "stanza": "drop_dm_object_name(1)",
+      "validation": ""
+    },
+    {
+      "app": "Splunk_SA_CIM",
+      "args": [],
+      "definition": "()",
+      "description": "",
+      "disabled": false,
+      "errormsg": "",
+      "iseval": false,
+      "name": "cim_Endpoint_indexes",
+      "owner": "nobody",
+      "removable": false,
+      "sharing": "global",
+      "stanza": "cim_Endpoint_indexes",
+      "validation": ""
+    },
+    {
+      "app": "corp_soc",
+      "args": [],
+      "definition": "index=soc",
+      "description": "",
+      "disabled": false,
+      "errormsg": "",
+      "iseval": false,
+      "name": "soc_private_helper",
+      "owner": "nobody",
+      "removable": true,
+      "sharing": "app",
+      "stanza": "soc_private_helper",
+      "validation": ""
+    },
+    {
+      "app": "search",
+      "args": [
+        "user",
+        "process"
+      ],
+      "definition": "`corp_windows_process` user=\"$user$\" process_name=\"$process$\"",
+      "description": "Process creations by one user on the corporate Windows hosts.",
+      "disabled": false,
+      "errormsg": "process must not be empty",
+      "iseval": false,
+      "name": "corp_process_by_user",
+      "owner": "nobody",
+      "removable": true,
+      "sharing": "app",
+      "stanza": "corp_process_by_user(2)",
+      "validation": "len(\"$process$\") > 0"
+    },
+    {
+      "app": "search",
+      "args": [],
+      "definition": "index=wineventlog EventCode=4688",
+      "description": "Windows process creation events. Owner: detection engineering.",
+      "disabled": false,
+      "errormsg": "",
+      "iseval": false,
+      "name": "corp_windows_process",
+      "owner": "nobody",
+      "removable": true,
+      "sharing": "global",
+      "stanza": "corp_windows_process",
+      "validation": ""
+    }
+  ]
+}

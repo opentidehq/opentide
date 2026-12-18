@@ -123,6 +123,29 @@ pub fn rule_for_tenant<'r>(
     Ok(Cow::Owned(sent))
 }
 
+/// `rule` with its `platform` block's `status` set to `status`: the rule as a
+/// run of the strategy that status maps to would compile it (`opentide
+/// backtest` measures a rule as released, so a `DEVELOPMENT` rule is compiled
+/// as a `PRODUCTION` one, where a platform's body follows the strategy). The
+/// rule itself when it has no such block.
+pub fn with_status(rule: &crate::Rule, platform: &PlatformKey, status: &str) -> crate::Rule {
+    let Some(whole @ Json::Object(block)) = rule.block(platform.as_str()) else {
+        return rule.clone();
+    };
+    let mut changed = block.clone();
+    changed.insert("status".to_owned(), Json::Str(status.to_owned()));
+    let before = whole.clone();
+    let after = Json::Object(changed);
+    let mut released = rule.clone();
+    sync_node(&mut released.node, platform.as_str(), &before, &after);
+    if let Json::Object(document) = &mut released.data
+        && let Some(Json::Object(configurations)) = document.get_mut("configurations")
+    {
+        configurations.insert(platform.as_str().to_owned(), after);
+    }
+    released
+}
+
 /// Makes the rule's node (`Rule::node`) say what its JSON now says: each key
 /// of the platform block that `after` changed from `before` takes the
 /// modifier's value as a node.
@@ -252,6 +275,36 @@ mod tests {
         let text = format!("name: R\nconfigurations:\n  sentinel: {block}\n");
         let document = opentide_schema::node::load(&text).unwrap();
         crate::Rule::new(document.root_node().unwrap(), None)
+    }
+
+    /// The status is swapped in the JSON and in the node a compiler reads, the
+    /// other keys and the original rule are untouched, and a rule without the
+    /// block is returned as it is.
+    #[test]
+    fn a_rule_takes_another_status_in_its_data_and_its_node() {
+        let rule = rule("{status: DEVELOPMENT, query: q, tenants: [a]}");
+        let key = PlatformKey::from(PlatformId::Sentinel);
+        let released = with_status(&rule, &key, "PRODUCTION");
+        let block = released.block("sentinel").unwrap();
+        assert_eq!(block.get("status"), Some(&Json::Str("PRODUCTION".into())));
+        assert_eq!(block.get("query"), Some(&Json::Str("q".into())));
+        let node = released.node.node();
+        let status = node
+            .get("configurations")
+            .and_then(|configurations| configurations.get("sentinel"))
+            .and_then(|block| block.get("status"))
+            .and_then(|status| status.as_str().map(str::to_owned));
+        assert_eq!(status.as_deref(), Some("PRODUCTION"));
+        assert_eq!(
+            rule.block("sentinel").unwrap().get("status"),
+            Some(&Json::Str("DEVELOPMENT".into()))
+        );
+        let other = PlatformKey::from(PlatformId::Splunk);
+        assert_eq!(
+            with_status(&rule, &other, "PRODUCTION").data,
+            rule.data,
+            "a rule without the block is unchanged"
+        );
     }
 
     #[test]

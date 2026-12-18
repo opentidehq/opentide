@@ -35,7 +35,7 @@ pub(super) fn unmatched_files(folder: &str, unmatched: &[String]) -> CommandResu
 /// Whether the run would promote statuses (`StatusStrategy.RELEASE in run`
 /// on a push in CI, reading the changed files, without `--skip-promotion`).
 fn promotes(args: &Args, runs: &[StatusStrategy], env: &Env) -> bool {
-    let reads_changes = !args.all && args.uuids.is_empty() && args.files.is_empty();
+    let reads_changes = !args.all && !args.narrowed();
     !args.skip_promotion && super::super::promotion_preview::applies(runs, reads_changes, env)
 }
 
@@ -127,13 +127,14 @@ pub(super) fn scope(
     let fs = workspace.fs().as_ref();
     let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
     let local = plan::local_scope(fs, &rules_dir, &folder);
-    let selecting = !args.uuids.is_empty() || !args.files.is_empty();
+    let selecting = args.narrowed();
     let request = opentide_compile::dry_run::Request {
         strategies: args.strategies.clone(),
         all: args.all,
         uuids: args.uuids.clone(),
         files: args.files.clone(),
         platform: args.platform.clone(),
+        platforms: Vec::new(),
         wide: args.wide,
         keep_deprecated: args.keep_deprecated,
         removed_plan: None,
@@ -180,7 +181,7 @@ pub(super) fn promotion_warnings(
     plan_warnings: &mut Vec<String>,
 ) {
     if !args.skip_promotion {
-        let reads_changes = !args.all && args.uuids.is_empty() && args.files.is_empty();
+        let reads_changes = !args.all && !args.narrowed();
         plan_warnings.extend(super::super::promotion_preview::warnings(
             runs,
             reads_changes,
@@ -254,4 +255,60 @@ pub(super) fn promote(
         return Err(Box::new(failed(&error.to_string())));
     }
     Ok(Some(promoted))
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_compile::strategy::StatusStrategy;
+    use opentide_workspace::sysdig_falco::{Key, Kind};
+
+    use super::{Args, promotes};
+    use crate::env::Env;
+
+    /// A run that names its rules never promotes, `--skip-promotion` or
+    /// not: `drift fix`'s narrowed deploys rely on it to leave the rule files
+    /// alone. Only a run that reads the push's changes does.
+    #[test]
+    fn only_a_run_that_reads_the_pushs_changes_promotes() {
+        let push = Env::from_pairs([
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "push"),
+            ("GITHUB_REF", "refs/heads/main"),
+            (opentide_compile::git::DEFAULT_BRANCH_ENV, "main"),
+        ]);
+        let release = [StatusStrategy::Release];
+        assert!(promotes(&Args::default(), &release, &push));
+        let skipped = Args {
+            skip_promotion: true,
+            ..Args::default()
+        };
+        assert!(!promotes(&skipped, &release, &push));
+        let all = Args {
+            all: true,
+            ..Args::default()
+        };
+        assert!(!promotes(&all, &release, &push));
+        let uuids = Args {
+            uuids: vec!["00000000-0000-4000-8051-000000000002".to_owned()],
+            ..Args::default()
+        };
+        assert!(!promotes(&uuids, &release, &push));
+        let files = Args {
+            files: vec!["objects/rules/a.yaml".to_owned()],
+            ..Args::default()
+        };
+        assert!(!promotes(&files, &release, &push));
+        let definitions = Args {
+            definitions: vec![(
+                "eu3".to_owned(),
+                Key {
+                    kind: Kind::Macro,
+                    name: "shell_procs".to_owned(),
+                    append: false,
+                },
+            )],
+            ..Args::default()
+        };
+        assert!(!promotes(&definitions, &release, &push));
+    }
 }

@@ -519,6 +519,9 @@ pub enum Applied {
     Disabled,
     /// The rule is deleted from the tenant.
     Deleted,
+    /// A deletion found the rule gone already, by the tenant's own "no such
+    /// rule" ([`DeployOutcome::gone`]): nothing was deleted.
+    Gone,
 }
 
 impl Applied {
@@ -531,6 +534,9 @@ impl Applied {
     pub fn of(done: &DeployOutcome) -> Self {
         if done.unchanged() {
             return Self::Unchanged;
+        }
+        if done.operation == Operation::Delete && done.gone() {
+            return Self::Gone;
         }
         match done.operation {
             Operation::Create => Self::Created,
@@ -635,15 +641,19 @@ impl StateChange {
     /// ([`DeployError::partial`]): an id the tenant gave the rule is recorded
     /// (a Sysdig rule created, then refused its runtime policies); a rule to
     /// retire that the tenant had lost is forgotten (Google SecOps's
-    /// `RULE_MISSING` warning, raised before the failure that followed it); a
+    /// `RULE_MISSING` warning, raised before the failure that followed it), and
+    /// so is a CrowdStrike rule deleted to be created again whose create
+    /// failed (`RULE_DELETED`, #3580); a
     /// partial without either says nothing about the rule, so the state stays
     /// as it is.
     #[must_use]
     pub fn of_partial(partial: &DeployOutcome, plan: &Plan<'_>) -> Self {
-        let rule_missing = partial
-            .warnings
-            .iter()
-            .any(|warning| warning.code == crate::google_secops::deploy::RULE_MISSING);
+        let rule_missing = partial.warnings.iter().any(|warning| {
+            matches!(
+                warning.code.as_str(),
+                crate::google_secops::deploy::RULE_MISSING | crate::crowdstrike::RULE_DELETED
+            )
+        });
         Self::decided(partial, plan, Did::Other, true, rule_missing)
     }
 }
@@ -680,9 +690,22 @@ pub enum RuleOutcome {
     /// nothing was deleted, and nothing failed.
     Absent(DeployError),
     /// The tenant cannot take any rule: its other rules are not attempted.
-    TenantFailed(DeployError),
+    TenantFailed {
+        /// The tenant's failure.
+        error: DeployError,
+        /// The change a partial deploy left (#3484): the id of a rule the
+        /// tenant created before it failed is recorded, so the next deploy
+        /// updates that rule instead of creating another.
+        state: StateChange,
+    },
     /// The run was interrupted (Ctrl-C, a cancelled MCP call).
-    Interrupted(DeployError),
+    Interrupted {
+        /// The interruption.
+        error: DeployError,
+        /// The change a partial deploy left, as for
+        /// [`RuleOutcome::TenantFailed`].
+        state: StateChange,
+    },
 }
 
 impl RuleOutcome {
@@ -693,8 +716,10 @@ impl RuleOutcome {
         match self {
             Self::Done { state, .. }
             | Self::Refused { state, .. }
-            | Self::RuleFailed { state, .. } => state,
-            Self::Absent(_) | Self::TenantFailed(_) | Self::Interrupted(_) => &NONE,
+            | Self::RuleFailed { state, .. }
+            | Self::TenantFailed { state, .. }
+            | Self::Interrupted { state, .. } => state,
+            Self::Absent(_) => &NONE,
         }
     }
 }
@@ -717,12 +742,7 @@ pub fn settle(deployed: Result<DeployOutcome, DeployError>, plan: &Plan<'_>) -> 
             done,
         },
         Err(error) if error.scope == DeployScope::Rule => {
-            let state = error
-                .partial
-                .as_deref()
-                .map_or(StateChange::None, |partial| {
-                    StateChange::of_partial(partial, plan)
-                });
+            let state = partial_state(&error, plan);
             if plan
                 .refusal
                 .is_some_and(|refusal| refusal.code == error.failure.code)
@@ -732,9 +752,27 @@ pub fn settle(deployed: Result<DeployOutcome, DeployError>, plan: &Plan<'_>) -> 
                 RuleOutcome::RuleFailed { error, state }
             }
         }
-        Err(error) if error.is_interrupted() => RuleOutcome::Interrupted(error),
-        Err(error) => RuleOutcome::TenantFailed(error),
+        Err(error) if error.is_interrupted() => RuleOutcome::Interrupted {
+            state: partial_state(&error, plan),
+            error,
+        },
+        Err(error) => RuleOutcome::TenantFailed {
+            state: partial_state(&error, plan),
+            error,
+        },
     }
+}
+
+/// The change *error*'s partial deploy leaves ([`StateChange::of_partial`]),
+/// whatever the failure's scope: a rule the tenant created before failing is
+/// recorded (#3484).
+fn partial_state(error: &DeployError, plan: &Plan<'_>) -> StateChange {
+    error
+        .partial
+        .as_deref()
+        .map_or(StateChange::None, |partial| {
+            StateChange::of_partial(partial, plan)
+        })
 }
 
 #[cfg(test)]
@@ -958,6 +996,21 @@ mod tests {
             crate::connector::DeployEvent::new(crate::connector::RULE_UNCHANGED),
         ]);
         assert_eq!(Applied::of(&unchanged), Applied::Unchanged);
+        // A delete the tenant answered with its own "no such rule": gone
+        // already, which is neither a delete nor unchanged. Only a delete is.
+        let gone = || {
+            vec![crate::connector::DeployEvent::new(
+                crate::connector::RULE_GONE,
+            )]
+        };
+        assert_eq!(
+            Applied::of(&done(None, Operation::Delete).with_events(gone())),
+            Applied::Gone
+        );
+        assert_eq!(
+            Applied::of(&done(Some("1"), Operation::Update).with_events(gone())),
+            Applied::Updated
+        );
         // A Datadog update that created its lost rule again (#3415).
         let recreated = done(Some("2"), Operation::Update).with_events(vec![
             crate::connector::DeployEvent::new(crate::datadog::RULE_CREATED),
@@ -1025,7 +1078,7 @@ mod tests {
             Err(DeployError::tenant(DeployFailure::new("c", "m"))),
             &text,
         );
-        assert!(matches!(tenant, RuleOutcome::TenantFailed(_)));
+        assert!(matches!(tenant, RuleOutcome::TenantFailed { .. }));
     }
 
     /// #2939: a partial carries no `IdChange`, whatever its connector built
@@ -1103,6 +1156,51 @@ mod tests {
         ));
     }
 
+    /// #3484: a tenant that fails after the rule was created (a token
+    /// refused on the request after the create) keeps the id the create
+    /// gave, as a rule failure does: otherwise the next deploy creates the
+    /// rule again beside the one already there.
+    #[test]
+    fn a_tenant_that_failed_after_the_tenant_gave_the_rule_an_id_keeps_the_id() {
+        let mut error = DeployError::tenant(DeployFailure::new("tenant_unauthorized", "m"));
+        error.partial = Some(Box::new(done(Some("ru_1"), Operation::Create)));
+        let outcome = settle(Err(error), &plan(None, kept(IdKind::Text)));
+        assert!(
+            matches!(outcome, RuleOutcome::TenantFailed { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            outcome.state(),
+            &StateChange::Record(RemoteId::Text("ru_1".into()))
+        );
+        // In the type the platform keeps.
+        let mut error = DeployError::tenant(DeployFailure::new("tenant_unreachable", "m"));
+        error.partial = Some(Box::new(done(Some("12"), Operation::Create)));
+        let outcome = settle(Err(error), &plan(None, kept(IdKind::Number)));
+        assert_eq!(outcome.state(), &StateChange::Record(RemoteId::Int(12)));
+        // A run interrupted after the create keeps it too.
+        let mut cancelled = DeployError::from(ConnectorError::Cancelled);
+        cancelled.partial = Some(Box::new(done(Some("ru_2"), Operation::Create)));
+        let outcome = settle(Err(cancelled), &plan(None, kept(IdKind::Text)));
+        assert!(
+            matches!(outcome, RuleOutcome::Interrupted { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            outcome.state(),
+            &StateChange::Record(RemoteId::Text("ru_2".into()))
+        );
+        // A tenant's failure with no partial, or one without an id, leaves
+        // the state as it is.
+        let bare = DeployError::tenant(DeployFailure::new("tenant_unauthorized", "m"));
+        let outcome = settle(Err(bare), &plan(Some("a"), kept(IdKind::Text)));
+        assert_eq!(outcome.state(), &StateChange::None);
+        let mut idless = DeployError::tenant(DeployFailure::new("tenant_unauthorized", "m"));
+        idless.partial = Some(Box::new(done(None, Operation::Update)));
+        let outcome = settle(Err(idless), &plan(Some("a"), kept(IdKind::Text)));
+        assert_eq!(outcome.state(), &StateChange::None);
+    }
+
     #[test]
     fn the_refusal_to_recreate_is_a_refusal_when_the_failure_has_its_code() {
         let refusal = DeployFailure::new("refused", "no");
@@ -1130,7 +1228,7 @@ mod tests {
         let cancelled = DeployError::from(ConnectorError::Cancelled);
         assert!(matches!(
             settle(Err(cancelled), &text),
-            RuleOutcome::Interrupted(_)
+            RuleOutcome::Interrupted { .. }
         ));
         // The scope wins: a rule's failure that carries a cancelled error is
         // the rule's.

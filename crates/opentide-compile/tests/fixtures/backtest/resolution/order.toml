@@ -1,0 +1,110 @@
+# File order (Which budget applies, step 2): later overrides win. emea-splunk comes after precise-high, so for a High Splunk rule on
+# splunk-soc-emea the tenant's limits win; elsewhere precise-high applies; [budget] where nothing matches.
+
+
+[config.budget]
+breach = "error"
+
+[[config.overrides]]
+name = "precise-high"
+conditions = { severity = ["High", "Critical"] }
+daily_mean = 2
+daily_peak = 10
+
+[[config.overrides]]
+name = "emea-splunk"
+conditions = { platforms = ["splunk"], tenants = ["splunk-soc-emea"] }
+daily_mean = 10
+daily_peak = 40
+
+[[case]]
+name = "high splunk on emea: later override wins"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-emea"
+[case.expect]
+daily_mean = 10
+daily_peak = 40
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override emea-splunk"
+daily_peak = "override emea-splunk"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "high splunk on us: only precise-high matches"
+rule = "5b8e1c70-3a64-4f0e-9d21-6c4a7e8b2f13"
+platform = "splunk"
+tenant = "splunk-soc-us"
+[case.expect]
+daily_mean = 2
+daily_peak = 10
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override precise-high"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "high sentinel"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 2
+daily_peak = 10
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "override precise-high"
+daily_peak = "override precise-high"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "informational elastic matches nothing"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

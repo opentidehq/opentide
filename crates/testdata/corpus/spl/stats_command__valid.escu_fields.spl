@@ -1,0 +1,2 @@
+``` prod:stats_command valid
+index=main | stats min(-time) as firstTime values(aceFlags) as aceFlags(inheritance) by user

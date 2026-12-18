@@ -1,0 +1,35 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule optional_byte {\n  strings:\n    $a = /ab?c/\n  condition:\n    $a\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_slow_pattern",
+        "severity": "warning",
+        "range": "2:4-2:6",
+        "message": "libyara: string `$a` may slow down scanning (it has no distinctive 2- to 4-byte atom)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:18 type",
+      "0:19-0:20 punctuation.bracket",
+      "1:2-1:9 keyword",
+      "1:9-1:10 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:7-2:8 operator",
+      "2:9-2:15 string",
+      "3:2-3:11 keyword",
+      "3:11-3:12 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

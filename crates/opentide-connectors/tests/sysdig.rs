@@ -13,7 +13,7 @@ mod cassette_support;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cassette_support::{replay, repo, tenant};
+use cassette_support::{repo, tenant};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Owned, Rule, sysdig as compile};
 use opentide_connectors::connector::{Deployer as _, TenantContext};
@@ -113,6 +113,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         failure: None,
         replaces: None,
         landed: landed.iter().map(|write| (*write).to_owned()).collect(),
+        gone: false,
     }
 }
 
@@ -135,7 +136,22 @@ fn update(id: &str) -> Action {
     reason = "the cassette's eleven steps, read in the order they are recorded"
 )]
 fn sysdig_deploy_sends_the_documented_requests() {
-    let replay = replay("sysdig/deploy", &[TOKEN]);
+    // The delete of rule 43 reads it first, to tell it held from gone
+    // (#3849), which the recorded run did not: its read, as the tenant
+    // answered it before (interaction 21), goes before the delete's policy
+    // listing (27).
+    let mut cassette = cassette_support::cassette("sysdig/deploy");
+    let read = cassette.interactions[21].clone();
+    assert_eq!(
+        (
+            read.request.method.as_str(),
+            cassette.interactions[28].request.method.as_str()
+        ),
+        ("GET", "DELETE")
+    );
+    assert!(read.request.url.ends_with("/api/secure/rules/43"));
+    cassette.interactions.insert(27, read);
+    let replay = cassette_support::replay_cassette(cassette, &[TOKEN]);
     let (tenant, http) = tenant(
         &replay,
         "sysdig",
@@ -812,10 +828,10 @@ fn sysdig_a_policy_join_sysdig_refuses_as_unknown_is_a_type_mismatch() {
 #[test]
 fn sysdig_an_unreachable_tenant_is_sysdig_tenant_unreachable() {
     use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
-    // A port nothing listens on: the connection is refused at once.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    // A port nothing listens on: the connection is refused at once. Port 1,
+    // which no server of a test running at the same time can take (below
+    // every ephemeral range), as a port bound and released can be (#3749).
+    let url = "http://127.0.0.1:1";
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(
         "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
@@ -1013,8 +1029,10 @@ fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         // The policy listing, then the name check.
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().unwrap();
+        let mut listener = Some(listener);
+        for answered in 0..2 {
+            let Some(open) = listener.as_ref() else { break };
+            let (mut stream, _) = open.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut request = String::new();
             reader.read_line(&mut request).unwrap();
@@ -1025,9 +1043,15 @@ fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
                     break;
                 }
             }
+            // The listener closes before the name check is answered, so the
+            // create that follows that answer is always refused. Closed any
+            // later, the create's connection can land in the backlog first
+            // and be reset instead, which may have carried the request.
+            if answered == 1 {
+                listener = None;
+            }
             stream.write_all(&raw_answer(&request)).unwrap();
         }
-        // The listener closes with this thread: the create is refused.
     });
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(

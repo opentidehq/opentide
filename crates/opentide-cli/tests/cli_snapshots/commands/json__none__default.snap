@@ -112,6 +112,1067 @@ exit: 0
       "title": "AttackTechnique",
       "type": "object"
     },
+    "BacktestBase": {
+      "additionalProperties": false,
+      "description": "The base version's mean and busiest day, when it was measured.",
+      "properties": {
+        "daily_mean": {
+          "title": "Daily Mean",
+          "type": "number"
+        },
+        "daily_peak": {
+          "$ref": "#/$defs/BacktestPeak",
+          "title": "Daily Peak"
+        }
+      },
+      "required": [
+        "daily_mean",
+        "daily_peak"
+      ],
+      "title": "BacktestBase",
+      "type": "object"
+    },
+    "BacktestBudget": {
+      "additionalProperties": false,
+      "description": "The budget a result was held to, and where each key came from.",
+      "properties": {
+        "breach": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Breach",
+          "type": "string"
+        },
+        "daily_mean": {
+          "title": "Daily Mean",
+          "type": "number"
+        },
+        "daily_peak": {
+          "title": "Daily Peak",
+          "type": "integer"
+        },
+        "estimated_breach": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Estimated Breach",
+          "type": "string"
+        },
+        "from": {
+          "additionalProperties": false,
+          "description": "Per key: `[budget]`, `override <name>`, `exception <name>` or `as breach`",
+          "properties": {
+            "breach": {
+              "type": "string"
+            },
+            "daily_mean": {
+              "type": "string"
+            },
+            "daily_peak": {
+              "type": "string"
+            },
+            "estimated_breach": {
+              "type": "string"
+            },
+            "grandfather": {
+              "type": "string"
+            },
+            "max_increase": {
+              "type": "string"
+            },
+            "unmeasured": {
+              "type": "string"
+            }
+          },
+          "title": "From",
+          "type": "object"
+        },
+        "grandfather": {
+          "title": "Grandfather",
+          "type": "boolean"
+        },
+        "max_increase": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Max Increase"
+        },
+        "unmeasured": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Unmeasured",
+          "type": "string"
+        }
+      },
+      "required": [
+        "daily_mean",
+        "daily_peak",
+        "max_increase",
+        "breach",
+        "unmeasured",
+        "estimated_breach",
+        "grandfather",
+        "from"
+      ],
+      "title": "BacktestBudget",
+      "type": "object"
+    },
+    "BacktestCalibrationExcluded": {
+      "additionalProperties": true,
+      "description": "A rule, or a rule on a tenant, left out of the comparison. `reason` is `changed`, `not_deployed`, `not_enabled`, `history_unavailable`, `version_unreadable` or `closed_in_bulk`.",
+      "properties": {
+        "platform": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Platform"
+        },
+        "reason": {
+          "enum": [
+            "changed",
+            "not_deployed",
+            "not_enabled",
+            "history_unavailable",
+            "version_unreadable",
+            "closed_in_bulk"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "rule": {
+          "additionalProperties": true,
+          "title": "Rule",
+          "type": "object"
+        },
+        "tenant": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Tenant"
+        }
+      },
+      "required": [
+        "rule",
+        "reason"
+      ],
+      "title": "BacktestCalibrationExcluded",
+      "type": "object"
+    },
+    "BacktestCalibrationFurthest": {
+      "additionalProperties": true,
+      "description": "A rule furthest off: its UUID, the tenant, the backtest's and the store's alert counts and the error `|backtest - real| / max(real, 1)`.",
+      "properties": {
+        "backtest": {
+          "title": "Backtest",
+          "type": "integer"
+        },
+        "error": {
+          "title": "Error",
+          "type": "number"
+        },
+        "real": {
+          "title": "Real",
+          "type": "integer"
+        },
+        "rule": {
+          "title": "Rule",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "tenant",
+        "backtest",
+        "real",
+        "error"
+      ],
+      "title": "BacktestCalibrationFurthest",
+      "type": "object"
+    },
+    "BacktestCalibrationGroup": {
+      "additionalProperties": true,
+      "description": "The calibration of one platform at one fidelity. Errors and the ratio are fractions rounded to four decimals (`0.1` is 10%).",
+      "properties": {
+        "fidelity": {
+          "enum": [
+            "native",
+            "replayed",
+            "estimated"
+          ],
+          "title": "Fidelity",
+          "type": "string"
+        },
+        "furthest": {
+          "description": "The rules furthest off, the largest error first, at most five",
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationFurthest"
+          },
+          "title": "Furthest",
+          "type": "array"
+        },
+        "indicative": {
+          "description": "Fewer than 20 rules: indicative only",
+          "title": "Indicative",
+          "type": "boolean"
+        },
+        "median_abs_error": {
+          "description": "Median of |backtest - real| / max(real, 1)",
+          "title": "Median Abs Error",
+          "type": "number"
+        },
+        "p90_abs_error": {
+          "description": "p90 of the same, interpolated between the two nearest ranks",
+          "title": "P90 Abs Error",
+          "type": "number"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Total backtest over total real; null when the store raised nothing",
+          "title": "Ratio"
+        },
+        "real_zero": {
+          "description": "Those rules, listed apart: the rule's UUID, the tenant and the backtest's count",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "backtest": {
+                "type": "integer"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "tenant": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "tenant",
+              "backtest"
+            ],
+            "type": "object"
+          },
+          "title": "Real Zero",
+          "type": "array"
+        },
+        "real_zero_rules": {
+          "description": "Rules whose store count was 0 (counted with the denominator 1)",
+          "title": "Real Zero Rules",
+          "type": "integer"
+        },
+        "rules": {
+          "description": "Rules compared",
+          "title": "Rules",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "platform",
+        "fidelity",
+        "rules",
+        "ratio",
+        "median_abs_error",
+        "p90_abs_error",
+        "furthest"
+      ],
+      "title": "BacktestCalibrationGroup",
+      "type": "object"
+    },
+    "BacktestCalibrationReport": {
+      "additionalProperties": true,
+      "description": "`opentide backtest --calibrate`: the window, one entry per platform and fidelity, every rule that was measured, what was left out and the count of each. A report, never a gate: exit 0.",
+      "properties": {
+        "calibration": {
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationGroup"
+          },
+          "title": "Calibration",
+          "type": "array"
+        },
+        "excluded": {
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationExcluded"
+          },
+          "title": "Excluded",
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/BacktestCalibrationRow"
+          },
+          "title": "Rules",
+          "type": "array"
+        },
+        "summary": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Rules by status (calibrated, unsupported, unreachable, incomplete, no_data) and `excluded`",
+          "title": "Summary",
+          "type": "object"
+        },
+        "window": {
+          "$ref": "#/$defs/BacktestWindow",
+          "title": "Window"
+        }
+      },
+      "required": [
+        "window",
+        "calibration",
+        "rules",
+        "excluded",
+        "summary"
+      ],
+      "title": "BacktestCalibrationReport",
+      "type": "object"
+    },
+    "BacktestCalibrationRow": {
+      "additionalProperties": true,
+      "description": "A rule on a tenant that was measured, compared or not. `status` is `calibrated`, `unsupported`, `unreachable`, `incomplete` or `no_data`; `cause` is a fixed word, never the vendor's text.",
+      "properties": {
+        "backtest": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Backtest"
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cause"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "fidelity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fidelity"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "real": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Real"
+        },
+        "rule": {
+          "additionalProperties": true,
+          "title": "Rule",
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "calibrated",
+            "unsupported",
+            "unreachable",
+            "incomplete",
+            "no_data"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "platform",
+        "tenant",
+        "status"
+      ],
+      "title": "BacktestCalibrationRow",
+      "type": "object"
+    },
+    "BacktestException": {
+      "additionalProperties": false,
+      "description": "The exception that applies to a result or is noted on it.",
+      "properties": {
+        "expires": {
+          "description": "The last day it applies",
+          "title": "Expires",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "owner",
+        "expires"
+      ],
+      "title": "BacktestException",
+      "type": "object"
+    },
+    "BacktestInfo": {
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "fidelity": {
+                "type": "string"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unsupported"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fidelity": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "description": "A platform's backtest capability. The values change as platforms qualify (eleven platforms are available and three unsupported; a platform whose backtester has not shipped reads pending); the shape does not",
+      "properties": {
+        "fidelity": {
+          "description": "The fidelity the platform targets or ships; null exactly where the state is unsupported",
+          "enum": [
+            "native",
+            "replayed",
+            "estimated",
+            null
+          ],
+          "title": "Fidelity"
+        },
+        "state": {
+          "description": "unsupported (no backtest exists), pending (it targets the fidelity and none has shipped) or available",
+          "enum": [
+            "unsupported",
+            "pending",
+            "available"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "fidelity"
+      ],
+      "title": "BacktestInfo",
+      "type": "object"
+    },
+    "BacktestInterval": {
+      "additionalProperties": false,
+      "description": "The 90% intervals of a sampled result.",
+      "properties": {
+        "daily_mean": {
+          "$ref": "#/$defs/BacktestRange",
+          "title": "Daily Mean"
+        },
+        "daily_peak": {
+          "$ref": "#/$defs/BacktestRange",
+          "title": "Daily Peak"
+        }
+      },
+      "required": [
+        "daily_mean",
+        "daily_peak"
+      ],
+      "title": "BacktestInterval",
+      "type": "object"
+    },
+    "BacktestPeak": {
+      "additionalProperties": false,
+      "description": "The busiest whole UTC day.",
+      "properties": {
+        "alerts": {
+          "title": "Alerts",
+          "type": "integer"
+        },
+        "date": {
+          "title": "Date",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "alerts"
+      ],
+      "title": "BacktestPeak",
+      "type": "object"
+    },
+    "BacktestRange": {
+      "additionalProperties": false,
+      "description": "A closed interval of a sampled estimate.",
+      "properties": {
+        "high": {
+          "title": "High",
+          "type": "number"
+        },
+        "low": {
+          "title": "Low",
+          "type": "number"
+        }
+      },
+      "required": [
+        "low",
+        "high"
+      ],
+      "title": "BacktestRange",
+      "type": "object"
+    },
+    "BacktestReport": {
+      "additionalProperties": true,
+      "description": "The window, every result and the count of each status.",
+      "properties": {
+        "results": {
+          "items": {
+            "$ref": "#/$defs/BacktestResult"
+          },
+          "title": "Results",
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/BacktestSummary",
+          "title": "Summary"
+        },
+        "window": {
+          "$ref": "#/$defs/BacktestWindow",
+          "title": "Window"
+        }
+      },
+      "required": [
+        "window",
+        "results",
+        "summary"
+      ],
+      "title": "BacktestReport",
+      "type": "object"
+    },
+    "BacktestResult": {
+      "additionalProperties": true,
+      "description": "One rule on one tenant: what was measured, the budget it was held to, and its status and level.",
+      "properties": {
+        "alerts": {
+          "title": "Alerts",
+          "type": "integer"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestBase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Base"
+        },
+        "breaches": {
+          "items": {
+            "enum": [
+              "daily_mean",
+              "daily_peak",
+              "max_increase"
+            ],
+            "type": "string"
+          },
+          "title": "Breaches",
+          "type": "array"
+        },
+        "budget": {
+          "$ref": "#/$defs/BacktestBudget",
+          "title": "Budget"
+        },
+        "cause": {
+          "description": "Why a tenant was `unreachable`, and the variables to set",
+          "title": "Cause",
+          "type": "string"
+        },
+        "daily": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Daily",
+          "type": "array"
+        },
+        "daily_mean": {
+          "title": "Daily Mean",
+          "type": "number"
+        },
+        "daily_peak": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestPeak"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Daily Peak"
+        },
+        "exception": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestException"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Exception"
+        },
+        "fidelity": {
+          "anyOf": [
+            {
+              "enum": [
+                "native",
+                "replayed",
+                "estimated"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fidelity"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestInterval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Interval"
+        },
+        "level": {
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Level",
+          "type": "string"
+        },
+        "lower_bound": {
+          "items": {
+            "enum": [
+              "truncated",
+              "aborted",
+              "partial",
+              "timed_out",
+              "quota_exhausted"
+            ],
+            "type": "string"
+          },
+          "title": "Lower Bound",
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "enum": [
+              "clipped",
+              "retention_unknown",
+              "sampled",
+              "streaming",
+              "retention_limit",
+              "self_check_mismatch",
+              "time_relative_query",
+              "state_reset",
+              "exception_pending",
+              "exception_expired",
+              "config_changed",
+              "job_may_remain"
+            ],
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "enum": [
+                "native",
+                "folded",
+                "per_run",
+                "estimate"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Plan"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "queries_sent": {
+          "title": "Queries Sent",
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "unchanged",
+                "retired"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "rule": {
+          "$ref": "#/$defs/BacktestRule",
+          "title": "Rule"
+        },
+        "samples": {
+          "description": "Present with `--samples N`",
+          "items": {
+            "$ref": "#/$defs/BacktestSample"
+          },
+          "title": "Samples",
+          "type": "array"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BacktestSchedule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Schedule"
+        },
+        "source_events": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Events"
+        },
+        "status": {
+          "enum": [
+            "skipped",
+            "unreachable",
+            "unsupported",
+            "would_deactivate",
+            "excepted",
+            "grandfathered",
+            "over",
+            "incomplete",
+            "no_data",
+            "within"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        },
+        "window": {
+          "$ref": "#/$defs/BacktestWindow",
+          "title": "Window"
+        }
+      },
+      "required": [
+        "rule",
+        "platform",
+        "tenant",
+        "status",
+        "level",
+        "reason",
+        "fidelity",
+        "plan",
+        "window",
+        "schedule",
+        "alerts",
+        "daily_mean",
+        "daily_peak",
+        "daily",
+        "interval",
+        "source_events",
+        "lower_bound",
+        "notes",
+        "queries_sent",
+        "base",
+        "budget",
+        "breaches",
+        "exception"
+      ],
+      "title": "BacktestResult",
+      "type": "object"
+    },
+    "BacktestRule": {
+      "additionalProperties": false,
+      "description": "The rule a result is about.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "description": "The rule's file, relative to the repository",
+          "title": "Path",
+          "type": "string"
+        },
+        "uuid": {
+          "title": "Uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uuid",
+        "name",
+        "path"
+      ],
+      "title": "BacktestRule",
+      "type": "object"
+    },
+    "BacktestSample": {
+      "additionalProperties": false,
+      "description": "One grouping key of `--samples N` and the alerts it raised. In the JSON and the table only.",
+      "properties": {
+        "alerts": {
+          "title": "Alerts",
+          "type": "integer"
+        },
+        "key": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key",
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "alerts"
+      ],
+      "title": "BacktestSample",
+      "type": "object"
+    },
+    "BacktestSchedule": {
+      "additionalProperties": false,
+      "description": "How often the rule runs, durations written as in `backtest.toml` (`5m`, `2h`, `1d`).",
+      "properties": {
+        "delay": {
+          "title": "Delay",
+          "type": "string"
+        },
+        "every": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Every"
+        },
+        "lookback": {
+          "title": "Lookback",
+          "type": "string"
+        },
+        "runs": {
+          "title": "Runs",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "every",
+        "lookback",
+        "delay",
+        "runs"
+      ],
+      "title": "BacktestSchedule",
+      "type": "object"
+    },
+    "BacktestSummary": {
+      "additionalProperties": false,
+      "description": "How many results have each status, every status listed.",
+      "properties": {
+        "excepted": {
+          "title": "Excepted",
+          "type": "integer"
+        },
+        "grandfathered": {
+          "title": "Grandfathered",
+          "type": "integer"
+        },
+        "incomplete": {
+          "title": "Incomplete",
+          "type": "integer"
+        },
+        "no_data": {
+          "title": "No Data",
+          "type": "integer"
+        },
+        "over": {
+          "title": "Over",
+          "type": "integer"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "unreachable": {
+          "title": "Unreachable",
+          "type": "integer"
+        },
+        "unsupported": {
+          "title": "Unsupported",
+          "type": "integer"
+        },
+        "within": {
+          "title": "Within",
+          "type": "integer"
+        },
+        "would_deactivate": {
+          "title": "Would Deactivate",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "within",
+        "over",
+        "grandfathered",
+        "excepted",
+        "incomplete",
+        "no_data",
+        "unsupported",
+        "unreachable",
+        "would_deactivate",
+        "skipped"
+      ],
+      "title": "BacktestSummary",
+      "type": "object"
+    },
+    "BacktestWindow": {
+      "additionalProperties": false,
+      "description": "A UTC interval of whole days, `[from, to)`: RFC 3339 instants and the days between them.",
+      "properties": {
+        "days": {
+          "title": "Days",
+          "type": "integer"
+        },
+        "from": {
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "days"
+      ],
+      "title": "BacktestWindow",
+      "type": "object"
+    },
     "CatalogDeployment": {
       "additionalProperties": true,
       "description": "One tenant binding in .opentide/states/deployment/.",
@@ -3917,6 +4978,146 @@ exit: 0
       "title": "LiveRuleCheckModel",
       "type": "object"
     },
+    "MigrateCarbonBlackReportResult": {
+      "additionalProperties": true,
+      "description": "``opentide migrate carbon-black-report``: the Carbon Black Cloud block's removed `report` key taken out of each rule.",
+      "properties": {
+        "applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Files",
+          "type": "array"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failed_files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Failed Files",
+          "type": "object"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "scanned": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scanned"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "MigrateCarbonBlackReportResult",
+      "type": "object"
+    },
     "MigrateStateError": {
       "additionalProperties": true,
       "properties": {
@@ -4891,6 +6092,10 @@ exit: 0
     "PlatformInfo": {
       "additionalProperties": true,
       "properties": {
+        "backtest": {
+          "$ref": "#/$defs/BacktestInfo",
+          "description": "The platform's backtest capability: the fidelity it targets and whether a backtester has shipped (its values change as platforms qualify)"
+        },
         "can_deploy": {
           "title": "Can Deploy",
           "type": "boolean"
@@ -9646,6 +10851,215 @@ exit: 0
       "title": "StateBinding",
       "type": "object"
     },
+    "SyncSplunkCounts": {
+      "properties": {
+        "macros": {
+          "title": "Macros",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "macros"
+      ],
+      "title": "SyncSplunkCounts",
+      "type": "object"
+    },
+    "SyncSplunkResult": {
+      "additionalProperties": true,
+      "description": "``opentide sync splunk``: each Splunk tenant's search macros snapshot, written or checked.",
+      "properties": {
+        "check": {
+          "description": "Whether the run was --check: nothing written",
+          "title": "Check",
+          "type": "boolean"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "platform": {
+          "const": "splunk",
+          "title": "Platform",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "tenants": {
+          "items": {
+            "$ref": "#/$defs/SyncSplunkTenant"
+          },
+          "title": "Tenants",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "SyncSplunkResult",
+      "type": "object"
+    },
+    "SyncSplunkTenant": {
+      "description": "One tenant's sync.",
+      "properties": {
+        "changed": {
+          "description": "The files written, or under --check that would be, in the order written",
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed",
+          "type": "array"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncSplunkCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the tenant holds; null when it could not be read"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the tenant failed",
+          "title": "Error"
+        },
+        "folder": {
+          "description": "The snapshot's folder, relative to the workspace",
+          "title": "Folder",
+          "type": "string"
+        },
+        "requests": {
+          "description": "GET requests sent to the tenant",
+          "title": "Requests",
+          "type": "integer"
+        },
+        "seconds": {
+          "title": "Seconds",
+          "type": "number"
+        },
+        "status": {
+          "description": "changed, unchanged, drift (--check) or failed",
+          "enum": [
+            "changed",
+            "unchanged",
+            "drift",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant",
+        "folder",
+        "status",
+        "counts",
+        "changed",
+        "requests",
+        "seconds",
+        "error"
+      ],
+      "title": "SyncSplunkTenant",
+      "type": "object"
+    },
     "SyncSysdigCounts": {
       "properties": {
         "lists": {
@@ -13134,7 +14548,7 @@ exit: 0
           "flags": [
             "--retire-definitions"
           ],
-          "help": "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left the [[macros]] and [[lists]] of platforms/sysdig.toml, once the checks of falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable",
+          "help": "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left the [[macros]] and [[lists]] of platforms/sysdig.toml, and the Splunk search macros that left the [[macros]] of platforms/splunk.toml, once their checks hold on the tenant: a committed snapshot, no failed rule, and nothing that names or calls them. Without it they are only reported retirable",
           "is_flag": true,
           "multiple": false,
           "name": "retire_definitions",
@@ -13222,7 +14636,7 @@ exit: 0
       "arguments": [],
       "deprecated": false,
       "example": "opentide drift",
-      "group": false,
+      "group": true,
       "help": "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read, and 2 when\nthe comparison could not run.",
       "name": "drift",
       "options": [
@@ -13248,10 +14662,10 @@ exit: 0
           "flags": [
             "--platform"
           ],
-          "help": "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+          "help": "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
           "is_flag": false,
-          "multiple": false,
-          "name": "platform",
+          "multiple": true,
+          "name": "platforms",
           "required": false,
           "secondary_flags": [],
           "type": "choice"
@@ -13350,8 +14764,491 @@ exit: 0
       "output_schema": null,
       "path": "drift",
       "runs_alone": true,
-      "subcommands": [],
+      "subcommands": [
+        "fix"
+      ],
       "summary": "Compare each tenant's rules with the repository and report drift"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide drift fix --to tenant --platform sysdig",
+      "group": false,
+      "help": "Resolve what drift found.\n\nRuns the comparison of opentide drift, then resolves each finding in its\ndirection: --to tenant realigns the tenant with the repository through a\nnarrowed opentide deploy of exactly the drifted objects (rules by uuid,\nFalco definitions by key, memberships by the rule's uuid); --to repository\nedits the repository to hold what the tenant holds, for the fields that\nhave a reverse mapping, after opentide validate passes on the edited copy.\nWithout --to, a finding has the direction the drift policy gives it, else\nnone and is only reported. Without --yes it is a dry run: it prints the\nplan and writes nothing. Exits 1 when a finding was left unresolved, a fix\nfailed or an object could not be read, and 2 when the comparison could not\nrun.",
+      "name": "fix",
+      "options": [
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+          "is_flag": false,
+          "multiple": true,
+          "name": "platforms",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Only this tenant, by name (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "tenants",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--strategy"
+          ],
+          "help": "Only the tenants that accept this strategy: PREVIEW or RELEASE (repeatable), or all. Default: both",
+          "is_flag": false,
+          "multiple": true,
+          "name": "strategies",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--kind"
+          ],
+          "help": "Only this object kind (repeatable); `rule` is the one registered",
+          "is_flag": false,
+          "multiple": true,
+          "name": "kinds",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--format"
+          ],
+          "help": "Report format: text, markdown (an issue's body) or json (the report alone)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "format",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--output"
+          ],
+          "help": "Write the --format report to this file instead of stdout",
+          "is_flag": false,
+          "multiple": false,
+          "name": "output",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": [
+            "tenant",
+            "repository",
+            "report"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--to"
+          ],
+          "help": "Resolve every finding in this direction, whatever the drift policy says: tenant (a narrowed deploy), repository (a write-back) or report (list, fix nothing)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "to",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": [
+            "tenant",
+            "repository"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--only"
+          ],
+          "help": "Resolve only the findings whose direction is this one; list the others as excluded",
+          "is_flag": false,
+          "multiple": false,
+          "name": "only",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--delete"
+          ],
+          "help": "Allow the deletions the repository did not ask for (removing a block toward the repository)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "delete",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--yes"
+          ],
+          "help": "Write: without it the run is a dry run that prints the plan and writes nothing",
+          "is_flag": true,
+          "multiple": false,
+          "name": "yes",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        }
+      ],
+      "output_schema": null,
+      "path": "drift fix",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Resolve what drift found: deploy it back to the tenant, or write it back to the repository"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide backtest --changed --plan",
+      "group": false,
+      "help": "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
+      "name": "backtest",
+      "options": [
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "Only this platform (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "platforms",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Only this tenant, by name (repeatable); never adds one a rule does not deploy to",
+          "is_flag": false,
+          "multiple": true,
+          "name": "tenants",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--changed"
+          ],
+          "help": "Measure the rules the change touches against the merge base",
+          "is_flag": true,
+          "multiple": false,
+          "name": "changed",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--all"
+          ],
+          "help": "Measure every rule against its budget",
+          "is_flag": true,
+          "multiple": false,
+          "name": "all",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--file"
+          ],
+          "help": "Measure the rule in this file (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "files",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--uuid"
+          ],
+          "help": "Measure the rule with this UUID (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "uuids",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--window"
+          ],
+          "help": "The window, whole days: 1d to 90d (default: [backtest] window)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "window",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--from"
+          ],
+          "help": "The window's first day (YYYY-MM-DD, UTC); with --to",
+          "is_flag": false,
+          "multiple": false,
+          "name": "from",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--to"
+          ],
+          "help": "The window's end, exclusive (YYYY-MM-DD, UTC); with --from",
+          "is_flag": false,
+          "multiple": false,
+          "name": "to",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--phases"
+          ],
+          "help": "Replay at this many evenly spaced anchors and gate on the highest (default 1)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "phases",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--no-base"
+          ],
+          "help": "Do not measure the base version: no max_increase, no grandfathering, no unchanged check",
+          "is_flag": true,
+          "multiple": false,
+          "name": "no_base",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--as-deployed"
+          ],
+          "help": "Measure each rule where and as its own status deploys it",
+          "is_flag": true,
+          "multiple": false,
+          "name": "as_deployed",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--plan"
+          ],
+          "help": "Print what would be measured and how, with no tenant, credential or network",
+          "is_flag": true,
+          "multiple": false,
+          "name": "plan",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--calibrate"
+          ],
+          "help": "Compare deployed, unchanged rules' backtests with the alerts the platform raised: a report, never a gate",
+          "is_flag": true,
+          "multiple": false,
+          "name": "calibrate",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--samples"
+          ],
+          "help": "Add up to N grouping keys (the noisiest entities) to the JSON and the table",
+          "is_flag": false,
+          "multiple": false,
+          "name": "samples",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--format"
+          ],
+          "help": "Report format: table, json, markdown or sarif",
+          "is_flag": false,
+          "multiple": false,
+          "name": "format",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--output"
+          ],
+          "help": "Write the --format report to this file instead of stdout",
+          "is_flag": false,
+          "multiple": false,
+          "name": "output",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/BacktestReport"
+          },
+          {
+            "$ref": "#/$defs/BacktestCalibrationReport"
+          }
+        ]
+      },
+      "path": "backtest",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Count the alerts a rule would raise over a past window and hold it to its budget"
     },
     {
       "arguments": [],
@@ -14021,7 +15918,7 @@ exit: 0
       "deprecated": false,
       "example": "opentide sync sysdig",
       "group": true,
-      "help": "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names) under .opentide/catalogs/, for\nvalidation and the editor to read. Read-only on the tenant.",
+      "help": "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names; for Splunk: its search macros)\nunder .opentide/catalogs/, for validation and the editor to read.\nRead-only on the tenant.",
       "name": "sync",
       "options": [],
       "output_schema": {
@@ -14030,7 +15927,8 @@ exit: 0
       "path": "sync",
       "runs_alone": false,
       "subcommands": [
-        "sysdig"
+        "sysdig",
+        "splunk"
       ],
       "summary": "Read a tenant's catalogue into the workspace"
     },
@@ -14087,6 +15985,60 @@ exit: 0
       "runs_alone": true,
       "subcommands": [],
       "summary": "Write each Sysdig tenant's policies, macros, lists and rule names into the workspace"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide sync splunk",
+      "group": false,
+      "help": "Write each Splunk tenant's search macros into the workspace\n\nReads each Splunk tenant's macros.conf stanzas (every app, with one GET) and\nwrites its snapshot to .opentide/catalogs/splunk/<tenant>/: macros.json and\nmeta.json, sorted, so a sync shows what changed on the tenant as a git diff.\nValidation resolves a rule's macro calls against it, and deploy reads it\nbefore it retires a macro. A file is written only when it changes. --check\nwrites nothing and exits 1 when the snapshot differs from the tenant.",
+      "name": "splunk",
+      "options": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Tenant to sync (repeatable; default: every Splunk tenant)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "tenant",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--check"
+          ],
+          "help": "Write nothing; exit 1 when the snapshot differs from the tenant",
+          "is_flag": true,
+          "multiple": false,
+          "name": "check",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/SyncSplunkResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "sync splunk",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Write each Splunk tenant's search macros into the workspace"
     },
     {
       "arguments": [],
@@ -14402,6 +16354,121 @@ exit: 0
           "required": false,
           "secondary_flags": [
             "--no-drift"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--backtest"
+          ],
+          "help": "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "backtest",
+          "required": false,
+          "secondary_flags": [
+            "--no-backtest"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": [
+            "RELEASE",
+            "PREVIEW",
+            "all"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-strategy"
+          ],
+          "help": "With --drift, the tenants the nightly run compares: RELEASE (production, the default) or PREVIEW (staging, which holds a pull request's preview). One job holds one environment's credentials and one deploy lock, so `all` is refused. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "drift_strategy",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": [],
+          "envvars": [],
+          "flags": [
+            "--drift-platform"
+          ],
+          "help": "With --drift, a platform the nightly run reads and maps credentials for (repeatable; default: every enabled platform). Replaces what the existing pipeline records",
+          "is_flag": false,
+          "multiple": true,
+          "name": "drift_platform",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-schedule"
+          ],
+          "help": "With --drift, the cron (five fields, UTC) the nightly run starts on (default: 17 3 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "drift_schedule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-issue"
+          ],
+          "help": "The drift run opens, updates and closes one issue (the default, unless the existing pipeline records --no-drift-issue); with --drift only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "drift_issue",
+          "required": false,
+          "secondary_flags": [
+            "--no-drift-issue"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-fix-pr"
+          ],
+          "help": "The drift run writes the findings whose drift policy says `repository` back on a branch and opens a pull request (opentide drift fix --only repository --yes), never a commit to the default branch; needs an opentide release that has `drift fix`; with --drift only. Recorded in the pipeline's header, so a regenerate keeps it",
+          "is_flag": true,
+          "multiple": false,
+          "name": "drift_fix_pr",
+          "required": false,
+          "secondary_flags": [
+            "--no-drift-fix-pr"
           ],
           "type": "boolean"
         },
@@ -15238,6 +17305,121 @@ exit: 0
           "required": false,
           "secondary_flags": [
             "--no-drift"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--backtest"
+          ],
+          "help": "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "backtest",
+          "required": false,
+          "secondary_flags": [
+            "--no-backtest"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": [
+            "RELEASE",
+            "PREVIEW",
+            "all"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-strategy"
+          ],
+          "help": "With --drift, the tenants the nightly run compares: RELEASE (production, the default) or PREVIEW (staging, which holds a pull request's preview). One job holds one environment's credentials and one deploy lock, so `all` is refused. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "drift_strategy",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": [],
+          "envvars": [],
+          "flags": [
+            "--drift-platform"
+          ],
+          "help": "With --drift, a platform the nightly run reads and maps credentials for (repeatable; default: every enabled platform). Replaces what the existing pipeline records",
+          "is_flag": false,
+          "multiple": true,
+          "name": "drift_platform",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-schedule"
+          ],
+          "help": "With --drift, the cron (five fields, UTC) the nightly run starts on (default: 17 3 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "drift_schedule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-issue"
+          ],
+          "help": "The drift run opens, updates and closes one issue (the default, unless the existing pipeline records --no-drift-issue); with --drift only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "drift_issue",
+          "required": false,
+          "secondary_flags": [
+            "--no-drift-issue"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--drift-fix-pr"
+          ],
+          "help": "The drift run writes the findings whose drift policy says `repository` back on a branch and opens a pull request (opentide drift fix --only repository --yes), never a commit to the default branch; needs an opentide release that has `drift fix`; with --drift only. Recorded in the pipeline's header, so a regenerate keeps it",
+          "is_flag": true,
+          "multiple": false,
+          "name": "drift_fix_pr",
+          "required": false,
+          "secondary_flags": [
+            "--no-drift-fix-pr"
           ],
           "type": "boolean"
         },
@@ -16213,7 +18395,8 @@ exit: 0
       "path": "migrate",
       "runs_alone": false,
       "subcommands": [
-        "vocab-scope"
+        "vocab-scope",
+        "carbon-black-report"
       ],
       "summary": "Rewrite objects for a newer opentide model"
     },
@@ -16285,6 +18468,45 @@ exit: 0
       "runs_alone": true,
       "subcommands": [],
       "summary": "Re-prefix stage-scoped vocabulary values"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide migrate carbon-black-report",
+      "group": false,
+      "help": "Remove the Carbon Black Cloud block's report key.\n\nEach rule deploys as its own report, titled with its name, so a block that\nstill sets report no longer validates (carbon_black_report_removed). The\nkey's lines are deleted and nothing else; a file that cannot be edited so\nis left as it is, reported, and exits 1.",
+      "name": "carbon-black-report",
+      "options": [
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--apply"
+          ],
+          "help": "Rewrite the rules and the platform file (default: dry-run report)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "apply",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MigrateCarbonBlackReportResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "migrate carbon-black-report",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Remove the Carbon Black Cloud block's report key"
     },
     {
       "arguments": [],
@@ -16713,15 +18935,15 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "62 commands",
+  "message": "66 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 62,
-    "groups": 16
+    "commands": 66,
+    "groups": 17
   },
   "version": "0.28.1"
 }

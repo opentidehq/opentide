@@ -24,6 +24,13 @@
 //! environment it was recorded in (valgrind, glibc, the architecture), and a
 //! check elsewhere warns.
 //!
+//! A check leaves every run of every pass in [`COUNTS_FILE`], and on GitHub
+//! Actions prints the same document in its log ([`LOG_MARKER`]), so that
+//! `--record-from` writes the budgets from a check that ran on the pinned
+//! runner, by the rules of `--record`, without an `ubuntu-24.04` host of one's
+//! own: the highest run of each pass, and the environment the counts name,
+//! which must be the one the budgets file names.
+//!
 //! Leaving glibc out leaves out what malloc and free do, so each pass has a
 //! second budget, `<pass>_allocations`: how many times the counted pass
 //! enters the allocator ([`ALLOCATORS`]), read as the executions of each
@@ -74,13 +81,22 @@ pub const ALLOCATION_SLACK: u64 = 2;
 pub const PROFILES: &str = "target/throughput";
 
 /// The file in [`PROFILES`] that `--check` leaves behind: every count beside
-/// the budget it was held to (`counts_json`). CI keeps it from each push to
-/// the base branch, and `scripts/ci/throughput_drift.py` reads the last few
-/// (ADR 0014, "Drift").
+/// the budget it was held to, and each of its runs (`counts_json`). CI keeps it
+/// from each push to the base branch, and `scripts/ci/throughput_drift.py`
+/// reads the last few (ADR 0014, "Drift"); `--record-from` records from it.
 pub const COUNTS_FILE: &str = "counts.json";
 
-/// How the counts file is laid out; the drift script refuses another.
+/// How the counts file is laid out; the drift script refuses another. The
+/// runs, the languages asked for and the rows without a budget were added to
+/// it without a change of schema: the drift script reads none of them, and
+/// skips a row whose budget is null.
 pub const COUNTS_SCHEMA: u64 = 1;
+
+/// What starts each line of the counts document a check prints in a GitHub
+/// Actions log: `--record-from` reads the lines after it, whatever the log
+/// puts before it (a timestamp, the job's and the step's names). A passing
+/// check uploads no artifact, so its log is where its counts are.
+pub const LOG_MARKER: &str = "throughput-counts| ";
 
 /// How many times each pass is counted (the default of `--runs`).
 pub const RUNS: usize = 3;
@@ -99,6 +115,12 @@ pub struct ThroughputArgs {
     /// Write the counts as the new budgets.
     #[arg(long)]
     pub record: bool,
+    /// Write the budgets from a check's counts instead of counting: its
+    /// `counts.json`, the folder of its `throughput-profiles` artifact, or its
+    /// job's log. The highest run of each pass, as `--record` writes; refused
+    /// unless the counts were taken in the environment the budgets file names.
+    #[arg(long, value_name = "COUNTS", conflicts_with_all = ["check", "record"])]
+    pub record_from: Option<PathBuf>,
     /// The budgets file.
     #[arg(long, default_value = "tests/bench/instructions.toml")]
     pub budgets: PathBuf,
@@ -106,7 +128,8 @@ pub struct ThroughputArgs {
     #[arg(long = "language")]
     pub languages: Vec<String>,
     /// How many times each pass is counted: the check takes the lowest, a
-    /// record the highest.
+    /// record the highest (with `--record-from`, how many runs each pass of
+    /// the counts must have).
     #[arg(long, default_value_t = RUNS, value_parser = clap::value_parser!(u8).range(1..).map(usize::from))]
     pub runs: usize,
 }
@@ -116,7 +139,10 @@ pub struct ThroughputArgs {
 struct Count {
     language: String,
     key: String,
+    /// The run kept: the lowest for a check, the highest for a record.
     instructions: u64,
+    /// Every run's count, in the order they ran.
+    runs: Vec<u64>,
     bytes: u64,
 }
 
@@ -136,6 +162,10 @@ pub fn main(args: &ThroughputArgs) -> ExitCode {
 /// within their budgets. A check with no budgets file stops before counting,
 /// which takes minutes.
 fn run(args: &ThroughputArgs, profiles: &Path, run_command: Run) -> Result<bool> {
+    if let Some(from) = &args.record_from {
+        record_from(args, from)?;
+        return Ok(true);
+    }
     if !args.record && !args.budgets.exists() {
         bail!(
             "no budgets at {}: record them with `cargo xtask throughput --record`",
@@ -228,9 +258,11 @@ fn counts(args: &ThroughputArgs, profiles: &Path, run: Run) -> Result<Vec<Count>
         {
             Some(kept) if args.record => {
                 kept.instructions = kept.instructions.max(run.instructions);
+                kept.runs.push(run.instructions);
             }
             Some(kept) => {
                 kept.instructions = kept.instructions.min(run.instructions);
+                kept.runs.push(run.instructions);
             }
             None => counts.push(run),
         }
@@ -322,7 +354,18 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
         }
     }
     print!("{report}");
-    write_counts(counts, &budgets, environment);
+    let document = counts_json(
+        counts,
+        &budgets,
+        environment,
+        &std::env::var("GITHUB_SHA").unwrap_or_default(),
+        &args.languages,
+    );
+    write_counts(Path::new(PROFILES), &document);
+    if logs_counts(std::env::var_os("GITHUB_ACTIONS").as_deref()) {
+        // A passing check uploads no artifact: its log carries the counts.
+        print!("{}", counts_log(&document));
+    }
     if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
         // The step summary is a convenience: the table is on stdout too.
         let _ = std::fs::OpenOptions::new()
@@ -336,49 +379,234 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
              under it), an allocator-call count is more than {ALLOCATION_SLACK} off, a count has \
              no budget, or a budget is stale. A rise is a regression: recover it. A fall is a \
              gain, and a rise made on purpose is a cost: in this pull request, record the budgets \
-             again with `cargo xtask throughput --record` (on the image the budgets are recorded \
-             on, `ubuntu-24.04`: docs/engine/THROUGHPUT.md, \"Record the budgets\") and give the \
-             reason in the pull request (ADR 0014)",
+             again on the image they are recorded on, `ubuntu-24.04`: with `cargo xtask \
+             throughput --record` there, or with `--record-from` this run's counts (the \
+             `throughput-profiles` artifact, or this job's log), docs/engine/THROUGHPUT.md, \
+             \"Record the budgets\"; and give the reason in the pull request (ADR 0014)",
             tolerance * 100.0
         );
     }
     Ok(ok)
 }
 
-/// Every count beside its budget, as the drift check reads it. Each file
-/// carries the budget its run was held to, so a record between two runs starts
-/// the drift over instead of reading as a fall.
-fn counts_json(counts: &[Count], budgets: &Budgets, environment: &str, sha: &str) -> String {
+/// Every count beside its budget, as the drift check reads it, with each of
+/// its runs, as `--record-from` reads it. Each file carries the budget its run
+/// was held to, so a record between two runs starts the drift over instead of
+/// reading as a fall; a count with no budget has a null one, which the drift
+/// check skips and a record writes. `languages` are the ones the check was
+/// asked for (none: all of them).
+fn counts_json(
+    counts: &[Count],
+    budgets: &Budgets,
+    environment: &str,
+    sha: &str,
+    languages: &[String],
+) -> String {
     let rows: Vec<serde_json::Value> = counts
         .iter()
-        .filter_map(|c| {
-            let budget = budgets.get(&c.language)?.get(&c.key)?;
-            Some(serde_json::json!({
+        .map(|c| {
+            let budget = budgets.get(&c.language).and_then(|b| b.get(&c.key));
+            serde_json::json!({
                 "language": c.language,
                 "key": c.key,
                 "count": c.instructions,
+                "runs": c.runs,
                 "budget": budget,
-            }))
+            })
         })
         .collect();
     let document = serde_json::json!({
         "schema": COUNTS_SCHEMA,
         "environment": environment,
         "sha": sha,
+        "languages": languages,
         "rows": rows,
     });
     // A `serde_json::Value` always serialises.
     serde_json::to_string_pretty(&document).unwrap_or_default() + "\n"
 }
 
-/// Leaves the counts in [`PROFILES`]. A convenience, like the step summary: a
-/// check does not fail because the file could not be written.
-fn write_counts(counts: &[Count], budgets: &Budgets, environment: &str) {
-    let sha = std::env::var("GITHUB_SHA").unwrap_or_default();
-    let path = Path::new(PROFILES).join(COUNTS_FILE);
-    if let Err(error) = std::fs::write(&path, counts_json(counts, budgets, environment, &sha)) {
+/// Leaves the counts in `dir` (the check's [`PROFILES`]). A convenience, like
+/// the step summary: a check does not fail because the file could not be
+/// written.
+fn write_counts(dir: &Path, document: &str) {
+    let path = dir.join(COUNTS_FILE);
+    if let Err(error) = std::fs::write(&path, document) {
         eprintln!("throughput: not writing {}: {error}", path.display());
     }
+}
+
+/// Whether a check prints its counts in its log: on GitHub Actions
+/// (`GITHUB_ACTIONS=true`), where it has no other way out of a passing job.
+fn logs_counts(github_actions: Option<&std::ffi::OsStr>) -> bool {
+    github_actions.is_some_and(|v| v == "true")
+}
+
+/// The counts document as a check prints it in a GitHub Actions log: folded
+/// in a group, each line after [`LOG_MARKER`].
+fn counts_log(document: &str) -> String {
+    let mut out = String::from(
+        "::group::The counts, for `cargo xtask throughput --record-from` (this log)\n",
+    );
+    for line in document.lines() {
+        out.push_str(LOG_MARKER);
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str("::endgroup::\n");
+    out
+}
+
+/// A counts file, as `--record-from` reads it.
+#[derive(Debug, serde::Deserialize)]
+struct CountsDocument {
+    schema: u64,
+    environment: String,
+    #[serde(default)]
+    sha: String,
+    languages: Vec<String>,
+    rows: Vec<CountsRow>,
+}
+
+/// A row of a counts file.
+#[derive(Debug, serde::Deserialize)]
+struct CountsRow {
+    language: String,
+    key: String,
+    count: u64,
+    runs: Vec<u64>,
+}
+
+/// The counts document at `path`: a counts file, a folder that holds one (a
+/// downloaded `throughput-profiles` artifact), or a log a check printed it in
+/// (the lines after [`LOG_MARKER`]).
+fn read_counts(path: &Path) -> Result<CountsDocument> {
+    let file = if path.is_dir() {
+        path.join(COUNTS_FILE)
+    } else {
+        path.to_owned()
+    };
+    let text =
+        std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+    let logged: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.split_once(LOG_MARKER).map(|(_, rest)| rest))
+        .collect();
+    let json = if logged.is_empty() {
+        text
+    } else {
+        logged.join("\n")
+    };
+    let document: CountsDocument = serde_json::from_str(&json).with_context(|| {
+        format!(
+            "parsing the counts in {} (a check before `--record-from` wrote no runs: \
+             count again)",
+            file.display()
+        )
+    })?;
+    if document.schema != COUNTS_SCHEMA {
+        bail!(
+            "{}: counts of schema {}, this xtask reads {COUNTS_SCHEMA}",
+            file.display(),
+            document.schema
+        );
+    }
+    Ok(document)
+}
+
+/// The budget a row records: its highest run, as `--record` keeps. Refused
+/// when it has not `runs` runs, or when its count is not its lowest run, which
+/// is what a check writes (a file edited by hand).
+fn highest_run(row: &CountsRow, runs: usize) -> Result<u64> {
+    if row.runs.len() != runs {
+        bail!(
+            "{} {}: {} runs, a record takes the highest of {runs} (`--runs`)",
+            row.language,
+            row.key,
+            row.runs.len()
+        );
+    }
+    // Not empty: `--runs` is at least 1.
+    let lowest = row.runs.iter().min().copied().unwrap_or_default();
+    if row.count != lowest {
+        bail!(
+            "{} {}: the count {} is not the lowest of its runs {:?}, as a check writes it",
+            row.language,
+            row.key,
+            row.count,
+            row.runs
+        );
+    }
+    Ok(row.runs.iter().max().copied().unwrap_or_default())
+}
+
+/// Writes the budgets from a check's counts (`--record-from`), by the rules of
+/// `--record`: the highest run of each pass, the whole file anew unless
+/// `--language` names what to merge, and the environment line the counts'
+/// own, which must be the one the budgets file names already (the pinned
+/// image). Nothing is counted.
+fn record_from(args: &ThroughputArgs, from: &Path) -> Result<()> {
+    let document = read_counts(from)?;
+    let text = std::fs::read_to_string(&args.budgets).with_context(|| {
+        format!(
+            "reading {}, whose environment line the counts must match",
+            args.budgets.display()
+        )
+    })?;
+    let Some(pinned) = recorded_environment(&text) else {
+        bail!(
+            "{} names no environment to hold the counts to: record on the pinned image with \
+             `--record`",
+            args.budgets.display()
+        );
+    };
+    if document.environment != pinned {
+        bail!(
+            "the counts were taken on {}, the budgets are recorded on {pinned}: count on the \
+             pinned image (ci.yml's `throughput` job)",
+            document.environment
+        );
+    }
+    if args.languages.is_empty() && !document.languages.is_empty() {
+        bail!(
+            "the counts are of {} alone: record them with `--language`",
+            document.languages.join(", ")
+        );
+    }
+    if let Some(missing) = args
+        .languages
+        .iter()
+        .find(|l| !document.rows.iter().any(|r| &r.language == *l))
+    {
+        bail!("the counts have no {missing:?}");
+    }
+    let counts = document
+        .rows
+        .iter()
+        .filter(|r| args.languages.is_empty() || args.languages.contains(&r.language))
+        .map(|r| {
+            Ok(Count {
+                language: r.language.clone(),
+                key: r.key.clone(),
+                instructions: highest_run(r, args.runs)?,
+                runs: r.runs.clone(),
+                bytes: 0,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if counts.is_empty() {
+        bail!("{}: no counts", from.display());
+    }
+    record(args, &counts, &document.environment)?;
+    println!(
+        "throughput: from the counts of {}",
+        if document.sha.is_empty() {
+            "an unnamed commit"
+        } else {
+            &document.sha
+        }
+    );
+    Ok(())
 }
 
 /// Where the counts are taken: the valgrind and glibc versions and the
@@ -617,12 +845,14 @@ fn count_case(
             language: name.to_owned(),
             key: case.to_owned(),
             instructions,
+            runs: vec![instructions],
             bytes: 0,
         },
         Count {
             language: name.to_owned(),
             key: format!("{case}_allocations"),
             instructions: allocations,
+            runs: vec![allocations],
             bytes: 0,
         },
     ])
@@ -683,12 +913,14 @@ fn count(
             language: language.to_owned(),
             key: format!("{mode}_{set}"),
             instructions,
+            runs: vec![instructions],
             bytes,
         },
         Count {
             language: language.to_owned(),
             key: format!("{mode}_{set}_allocations"),
             instructions: allocations,
+            runs: vec![allocations],
             bytes,
         },
     ])
@@ -845,14 +1077,15 @@ fn budgets_toml(budgets: &Budgets, environment: &str) -> String {
         "# What each language's passes cost (`cargo xtask throughput`, ADR 0014):\n\
          # parse alone and full analysis, over the short corpus and the external\n\
          # public rules. `<pass>` is the bench binary's own instructions in the\n\
-         # counted pass (glibc and the loader left out), held within 3%;\n\
-         # `<pass>_allocations` its entries into the allocator in the counted\n\
-         # pass, held within a few calls. Two tables are not languages:\n\
-         # `[datasets]`, each embedded dataset's first use, and `[modifiers]`, a\n\
-         # deploy plan's modifiers (#3401). Written by\n\
-         # `cargo xtask throughput --record`, the highest of several runs. Record\n\
-         # again when a change lowers counts on purpose, or raises them on purpose\n\
-         # with the reason in its PR.\n",
+         # counted pass (glibc and the loader left out), held within 1% (3% on\n\
+         # another environment than the one below); `<pass>_allocations` its\n\
+         # entries into the allocator in the counted pass, held within a few\n\
+         # calls. Two tables are not languages: `[datasets]`, each embedded\n\
+         # dataset's first use, and `[modifiers]`, a deploy plan's modifiers\n\
+         # (#3401). Written by `cargo xtask throughput --record`, or by\n\
+         # `--record-from` a check's counts, the highest of several runs, never\n\
+         # by hand. Record again when a change lowers counts, or raises them on\n\
+         # purpose with the reason in its PR.\n",
     );
     out.push_str(&format!("{ENVIRONMENT}{environment}\n"));
     for (language, counts) in budgets {
@@ -1036,6 +1269,7 @@ fn=(1)
         let args = ThroughputArgs {
             check,
             record: false,
+            record_from: None,
             budgets: file,
             languages: vec!["kql".into()],
             runs: 1,
@@ -1044,6 +1278,7 @@ fn=(1)
             language: "kql".into(),
             key: "parse_corpus".into(),
             instructions,
+            runs: vec![instructions],
             bytes: 1,
         }];
         super::check(&args, &counts, env).expect("check")
@@ -1104,37 +1339,389 @@ fn=(1)
     }
 
     #[test]
-    fn the_counts_file_holds_each_count_beside_its_budget() {
-        let count = |language: &str, key: &str, instructions: u64| Count {
+    fn the_counts_file_holds_each_count_beside_its_budget_and_its_runs() {
+        let count = |language: &str, key: &str, runs: &[u64]| Count {
             language: language.into(),
             key: key.into(),
-            instructions,
+            instructions: runs.iter().copied().min().unwrap_or_default(),
+            runs: runs.to_vec(),
             bytes: 1,
         };
         let counts = [
-            count("esql", "parse_corpus", 1_026),
-            count("esql", "parse_corpus_allocations", 40),
-            count("kql", "parse_corpus", 5),
+            count("esql", "parse_corpus", &[1_030, 1_026, 1_027]),
+            count("esql", "parse_corpus_allocations", &[40, 40, 40]),
+            count("kql", "parse_corpus", &[5, 6, 7]),
         ];
         let mut budgets = Budgets::new();
         budgets.entry("esql".into()).or_default().extend([
             ("parse_corpus".into(), 1_000),
             ("parse_corpus_allocations".into(), 41),
         ]);
-        let text = counts_json(&counts, &budgets, "valgrind-3.22.0", "abc123");
+        let languages = ["esql".to_owned(), "kql".to_owned()];
+        let text = counts_json(&counts, &budgets, "valgrind-3.22.0", "abc123", &languages);
         assert!(text.ends_with("}\n"));
         let document: serde_json::Value = serde_json::from_str(&text).expect("json");
         assert_eq!(document["schema"], COUNTS_SCHEMA);
         assert_eq!(document["environment"], "valgrind-3.22.0");
         assert_eq!(document["sha"], "abc123");
-        // kql has no budget: nothing to drift from, so no row.
+        assert_eq!(document["languages"], serde_json::json!(["esql", "kql"]));
+        // kql has no budget: a null one, which the drift check skips and a
+        // record writes.
         assert_eq!(
             document["rows"],
             serde_json::json!([
-                {"language": "esql", "key": "parse_corpus", "count": 1_026, "budget": 1_000},
-                {"language": "esql", "key": "parse_corpus_allocations", "count": 40, "budget": 41},
+                {"language": "esql", "key": "parse_corpus", "count": 1_026,
+                 "runs": [1_030, 1_026, 1_027], "budget": 1_000},
+                {"language": "esql", "key": "parse_corpus_allocations", "count": 40,
+                 "runs": [40, 40, 40], "budget": 41},
+                {"language": "kql", "key": "parse_corpus", "count": 5,
+                 "runs": [5, 6, 7], "budget": null},
             ])
         );
+    }
+
+    const PINNED: &str = "valgrind-3.22.0, glibc 2.39, x86_64";
+
+    /// A check's counts, as `counts_json` writes them: (language, key, runs).
+    fn counted(rows: &[(&str, &str, &[u64])], languages: &[&str], environment: &str) -> String {
+        let counts: Vec<Count> = rows
+            .iter()
+            .map(|(language, key, runs)| Count {
+                language: (*language).to_owned(),
+                key: (*key).to_owned(),
+                instructions: runs.iter().copied().min().unwrap_or_default(),
+                runs: runs.to_vec(),
+                bytes: 1,
+            })
+            .collect();
+        let languages: Vec<String> = languages.iter().map(|l| (*l).to_owned()).collect();
+        counts_json(&counts, &Budgets::new(), environment, "f00d", &languages)
+    }
+
+    /// A budgets file recorded on `PINNED`: kql's old budgets and a language
+    /// the counts no longer have.
+    fn pinned_budgets(dir: &Path) -> PathBuf {
+        let file = dir.join("instructions.toml");
+        let mut budgets = Budgets::new();
+        budgets
+            .entry("kql".into())
+            .or_default()
+            .extend([("parse_corpus".into(), 500), ("analyze_corpus".into(), 900)]);
+        budgets
+            .entry("gone".into())
+            .or_default()
+            .insert("parse_corpus".into(), 7);
+        std::fs::write(&file, budgets_toml(&budgets, PINNED)).expect("write");
+        file
+    }
+
+    fn from(budgets: &Path, counts: &Path, languages: &[&str]) -> ThroughputArgs {
+        ThroughputArgs {
+            check: false,
+            record: false,
+            record_from: Some(counts.to_owned()),
+            budgets: budgets.to_owned(),
+            languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+            runs: RUNS,
+        }
+    }
+
+    /// Records `counts` (a file's text) into a fresh pinned budgets file:
+    /// the error, or the file written.
+    fn record_counts(text: &str, languages: &[&str]) -> Result<String, String> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let budgets = pinned_budgets(dir.path());
+        let before = std::fs::read_to_string(&budgets).expect("budgets");
+        let counts = dir.path().join("counts.json");
+        std::fs::write(&counts, text).expect("write");
+        match record_from(&from(&budgets, &counts, languages), &counts) {
+            Ok(()) => Ok(std::fs::read_to_string(&budgets).expect("budgets")),
+            Err(error) => {
+                // A refused record leaves the budgets as they were.
+                assert_eq!(std::fs::read_to_string(&budgets).expect("budgets"), before);
+                Err(format!("{error:#}"))
+            }
+        }
+    }
+
+    /// The budgets file a record of `rows` writes on `PINNED`.
+    fn budgets_of(rows: &[(&str, &str, u64)]) -> String {
+        let mut budgets = Budgets::new();
+        for (language, key, budget) in rows {
+            budgets
+                .entry((*language).to_owned())
+                .or_default()
+                .insert((*key).to_owned(), *budget);
+        }
+        budgets_toml(&budgets, PINNED)
+    }
+
+    #[test]
+    fn a_record_from_counts_writes_each_pass_s_highest_run_anew() {
+        // The highest of three runs wherever it ran (last, first, middle);
+        // a pass with no budget yet is recorded; a language the counts lack
+        // goes from the file, as a whole `--record` drops it.
+        let counts = counted(
+            &[
+                ("kql", "parse_corpus", &[100, 101, 102]),
+                ("kql", "parse_corpus_allocations", &[30, 30, 30]),
+                ("kql", "analyze_corpus", &[205, 200, 201]),
+                ("modifiers", "deploy-plan", &[9, 11, 10]),
+            ],
+            &[],
+            PINNED,
+        );
+        assert_eq!(
+            record_counts(&counts, &[]),
+            Ok(budgets_of(&[
+                ("kql", "analyze_corpus", 205),
+                ("kql", "parse_corpus", 102),
+                ("kql", "parse_corpus_allocations", 30),
+                ("modifiers", "deploy-plan", 11),
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_record_from_a_language_merges_it_into_the_budgets() {
+        let counts = counted(
+            &[
+                ("kql", "parse_corpus", &[100, 101, 102]),
+                ("spl", "parse_corpus", &[40, 41, 42]),
+            ],
+            &[],
+            PINNED,
+        );
+        // kql's counted pass rewritten, its other budget and `gone` kept,
+        // spl not recorded: as `--record --language kql` merges.
+        assert_eq!(
+            record_counts(&counts, &["kql"]),
+            Ok(budgets_of(&[
+                ("gone", "parse_corpus", 7),
+                ("kql", "analyze_corpus", 900),
+                ("kql", "parse_corpus", 102),
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_record_from_reads_a_check_s_job_log() {
+        // `gh run view --log` puts the job's and the step's names and a
+        // timestamp before each line; the log has other lines around.
+        let document = counted(&[("kql", "parse_corpus", &[100, 101, 102])], &[], PINNED);
+        let mut log = String::from(
+            "Throughput (instructions)\tInstruction counts\t2026-12-16T05:12:34.1Z | kql | \
+             parse_corpus | 100 | 1 | 500 | -80.0% **under: record again** |\n",
+        );
+        for line in counts_log(&document).lines() {
+            log.push_str("Throughput (instructions)\tInstruction counts\t2026-12-16T05:12:34.2Z ");
+            log.push_str(line);
+            log.push('\n');
+        }
+        log.push_str("Throughput (instructions)\tPost job\t2026-12-16T05:12:35.0Z done\n");
+        assert_eq!(
+            record_counts(&log, &[]),
+            Ok(budgets_of(&[("kql", "parse_corpus", 102)]))
+        );
+    }
+
+    #[test]
+    fn the_counts_are_left_in_the_folder_as_given() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write_counts(dir.path(), "{\"rows\": []}\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(COUNTS_FILE)).expect("counts"),
+            "{\"rows\": []}\n"
+        );
+        // A folder that is not there: nothing is written, nothing panics.
+        write_counts(&dir.path().join("absent"), "x");
+        assert!(!dir.path().join("absent").exists());
+    }
+
+    #[test]
+    fn a_record_from_reads_the_counts_in_a_downloaded_artifact() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let budgets = pinned_budgets(dir.path());
+        let artifact = dir.path().join("throughput-profiles");
+        std::fs::create_dir_all(&artifact).expect("mkdir");
+        std::fs::write(
+            artifact.join(COUNTS_FILE),
+            counted(&[("kql", "parse_corpus", &[100, 101, 102])], &[], PINNED),
+        )
+        .expect("write");
+        // Through `run`, which counts nothing for it.
+        let args = from(&budgets, &artifact, &[]);
+        assert!(run(&args, dir.path(), &|_| panic!("counted")).expect("record"));
+        assert_eq!(
+            std::fs::read_to_string(&budgets).expect("budgets"),
+            budgets_of(&[("kql", "parse_corpus", 102)])
+        );
+    }
+
+    #[test]
+    fn a_record_from_counts_of_another_environment_is_refused() {
+        let elsewhere = "valgrind-3.26.0, glibc 2.43, x86_64";
+        let counts = counted(&[("kql", "parse_corpus", &[1, 2, 3])], &[], elsewhere);
+        assert_eq!(
+            record_counts(&counts, &[]),
+            Err(format!(
+                "the counts were taken on {elsewhere}, the budgets are recorded on {PINNED}: \
+                 count on the pinned image (ci.yml's `throughput` job)"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_record_from_needs_a_budgets_file_that_names_its_environment() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let counts = dir.path().join("counts.json");
+        std::fs::write(
+            &counts,
+            counted(&[("kql", "parse_corpus", &[1, 2, 3])], &[], PINNED),
+        )
+        .expect("write");
+        let unnamed = dir.path().join("unnamed.toml");
+        std::fs::write(&unnamed, "[kql]\nparse_corpus = 1\n").expect("write");
+        let error = record_from(&from(&unnamed, &counts, &[]), &counts).expect_err("unnamed");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "{} names no environment to hold the counts to: record on the pinned image \
+                 with `--record`",
+                unnamed.display()
+            )
+        );
+        let missing = dir.path().join("missing.toml");
+        let error = record_from(&from(&missing, &counts, &[]), &counts).expect_err("missing");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "reading {}, whose environment line the counts must match",
+                missing.display()
+            )
+        );
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn a_record_from_counts_of_some_languages_must_name_them() {
+        let counts = counted(&[("kql", "parse_corpus", &[1, 2, 3])], &["kql"], PINNED);
+        assert_eq!(
+            record_counts(&counts, &[]),
+            Err("the counts are of kql alone: record them with `--language`".to_owned())
+        );
+        assert_eq!(
+            record_counts(&counts, &["kql"]),
+            Ok(budgets_of(&[
+                ("gone", "parse_corpus", 7),
+                ("kql", "analyze_corpus", 900),
+                ("kql", "parse_corpus", 3),
+            ]))
+        );
+        assert_eq!(
+            record_counts(&counts, &["kql", "spl"]),
+            Err("the counts have no \"spl\"".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_record_from_takes_the_runs_a_record_counts() {
+        // Two runs where a record counts three: not the highest of three.
+        let two = counted(&[("kql", "parse_corpus", &[1, 2])], &[], PINNED);
+        assert_eq!(
+            record_counts(&two, &[]),
+            Err("kql parse_corpus: 2 runs, a record takes the highest of 3 (`--runs`)".to_owned())
+        );
+        let four = counted(&[("kql", "parse_corpus", &[1, 2, 3, 4])], &[], PINNED);
+        assert_eq!(
+            record_counts(&four, &[]),
+            Err("kql parse_corpus: 4 runs, a record takes the highest of 3 (`--runs`)".to_owned())
+        );
+        // A count that is not the lowest of its runs is not a check's.
+        let edited = counted(&[("kql", "parse_corpus", &[5, 6, 7])], &[], PINNED)
+            .replace("\"count\": 5", "\"count\": 6");
+        assert_eq!(
+            record_counts(&edited, &[]),
+            Err(
+                "kql parse_corpus: the count 6 is not the lowest of its runs [5, 6, 7], as a \
+                 check writes it"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_record_from_refuses_counts_it_cannot_read() {
+        // Another schema.
+        let other = counted(&[("kql", "parse_corpus", &[1, 2, 3])], &[], PINNED)
+            .replace("\"schema\": 1", "\"schema\": 2");
+        let error = record_counts(&other, &[]).expect_err("schema");
+        assert!(
+            error.ends_with("counts.json: counts of schema 2, this xtask reads 1"),
+            "{error}"
+        );
+        // A check's counts from before the runs were kept.
+        let old = r#"{"schema": 1, "environment": "x", "sha": "", "rows": [
+            {"language": "kql", "key": "parse_corpus", "count": 1, "budget": 1}]}"#;
+        let error = record_counts(old, &[]).expect_err("old");
+        assert!(
+            error.contains("(a check before `--record-from` wrote no runs: count again): "),
+            "{error}"
+        );
+        // No rows at all.
+        let none = counted(&[], &[], PINNED);
+        let error = record_counts(&none, &[]).expect_err("empty");
+        assert!(error.ends_with("counts.json: no counts"), "{error}");
+    }
+
+    #[test]
+    fn the_logged_counts_are_each_line_after_the_marker_in_a_group() {
+        assert_eq!(
+            counts_log("{\n  \"rows\": []\n}\n"),
+            "::group::The counts, for `cargo xtask throughput --record-from` (this log)\n\
+             throughput-counts| {\n\
+             throughput-counts|   \"rows\": []\n\
+             throughput-counts| }\n\
+             ::endgroup::\n"
+        );
+    }
+
+    #[test]
+    fn a_check_logs_its_counts_on_github_actions_alone() {
+        assert!(logs_counts(Some("true".as_ref())));
+        assert!(!logs_counts(Some("false".as_ref())));
+        assert!(!logs_counts(None));
+    }
+
+    #[test]
+    fn a_record_from_conflicts_with_counting() {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: ThroughputArgs,
+        }
+        let parse = |argv: &[&str]| <Cli as clap::Parser>::try_parse_from(argv);
+        let ok = parse(&["xtask", "--record-from", "c.json", "--language", "kql"]).expect("ok");
+        assert_eq!(ok.args.record_from, Some(PathBuf::from("c.json")));
+        assert!(!ok.args.check && !ok.args.record);
+        for other in ["--check", "--record"] {
+            let error = parse(&["xtask", "--record-from", "c.json", other])
+                .err()
+                .expect("a conflict");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+    }
+
+    #[test]
+    fn the_committed_budgets_are_as_a_record_writes_them() {
+        // Its comments, its layout, its order: what `--record` and
+        // `--record-from` write, so no number in it was typed by hand into a
+        // file a record would not have written.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/bench/instructions.toml");
+        let text = std::fs::read_to_string(&path).expect("budgets");
+        let environment = recorded_environment(&text).expect("an environment line");
+        let budgets = parse_budgets(&text, &path).expect("budgets");
+        assert_eq!(budgets_toml(&budgets, &environment), text);
     }
 
     #[test]
@@ -1252,6 +1839,7 @@ fn=(1)
         ThroughputArgs {
             check: !record,
             record,
+            record_from: None,
             budgets: PathBuf::from("unused.toml"),
             languages: languages.iter().map(|l| (*l).to_owned()).collect(),
             runs: 2,
@@ -1312,6 +1900,15 @@ fn=(1)
                 .iter()
                 .all(|c| c.bytes == if is_table(&c.language) { 0 } else { 50 })
         );
+        // Every run kept, in the order they ran, for `--record-from`.
+        for c in &counts {
+            let runs: &[u64] = if c.key.ends_with("_allocations") {
+                &[3, 3]
+            } else {
+                &[100, 110]
+            };
+            assert_eq!(c.runs, runs, "{} {}", c.language, c.key);
+        }
         assert!(!profiles.join("stale").exists());
         assert!(profiles.join("modifiers.deploy-plan.1.callgrind").exists());
     }
@@ -1332,6 +1929,10 @@ fn=(1)
                     3
                 ),
             ]
+        );
+        assert_eq!(
+            counts.iter().map(|c| c.runs.clone()).collect::<Vec<_>>(),
+            [vec![100, 110], vec![3, 3]]
         );
     }
 
@@ -1396,6 +1997,7 @@ fn=(1)
             language: language.to_owned(),
             key: key.to_owned(),
             instructions: 1000,
+            runs: vec![1000],
             bytes: 8,
         };
         assert_eq!(per_byte(&count("kql", "parse_corpus")), "125");

@@ -122,6 +122,9 @@ pub struct TenantError {
     pub code: &'static str,
     /// What happened.
     pub message: String,
+    /// The HTTP status of the answer that refused the tenant, `None` where
+    /// none came.
+    pub status: Option<u16>,
 }
 
 impl std::fmt::Display for TenantError {
@@ -559,6 +562,7 @@ impl<'a> Session<'a> {
         TenantError {
             code: UNAUTHORIZED,
             message,
+            status: Some(reply.answer.status),
         }
     }
 
@@ -612,16 +616,21 @@ impl<'a> Session<'a> {
             Err(Failure::NoAnswer(ConnectorError::Cancelled)) => {
                 Err(ConnectorError::Cancelled.into())
             }
-            Err(Failure::Api(error)) => Err(self.unreachable(action, &error.to_string()).into()),
-            Err(Failure::NoAnswer(error)) => Err(self.unreachable(action, &error.text()).into()),
+            Err(Failure::Api(error)) => Err(self
+                .unreachable(action, Some(error.status), &error.to_string())
+                .into()),
+            Err(Failure::NoAnswer(error)) => {
+                Err(self.unreachable(action, None, &error.text()).into())
+            }
             Err(Failure::Tenant(error)) => Err(error.into()),
         }
     }
 
-    fn unreachable(&self, action: &str, error: &str) -> TenantError {
+    fn unreachable(&self, action: &str, status: Option<u16>, error: &str) -> TenantError {
         TenantError {
             code: UNREACHABLE,
             message: format!("tenant {}: no token for {action}: {error}", self.tenant()),
+            status,
         }
     }
 
@@ -664,6 +673,7 @@ impl<'a> Session<'a> {
                             &detail
                         }
                     ),
+                    status: Some(status),
                 }
                 .into());
             }
@@ -676,19 +686,64 @@ impl<'a> Session<'a> {
     /// (`rules_named`).
     pub async fn rules_named(&self, name: &str) -> Result<Vec<Object>, Failure> {
         let action = format!("GET {RULES_PATH}?nameContains");
+        Ok(self
+            .listing(&action, &[("nameContains", name)])
+            .await?
+            .into_iter()
+            .filter_map(|rule| match rule {
+                Json::Object(rule) => Some(rule),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// `GET /correlation-rules/v2/rules`, unfiltered: every rule of the
+    /// tenant, under [`Self::rules_named`]'s shape checks, each an object
+    /// with an `id`, which a delete's `404` is confirmed against (#3849).
+    /// Whether Exabeam answers the listing without `nameContains` is not
+    /// verified on a live tenant: a refusal is the listing's failure.
+    ///
+    /// # Errors
+    ///
+    /// The listing's failure, a listing that is not a list of rules, and an
+    /// item that is not an object or has no `id`, as an [`ApiError`].
+    pub async fn all_rules(&self) -> Result<Vec<Object>, Failure> {
+        let action = format!("GET {RULES_PATH}");
+        let listed = self.listing(&action, &[]).await?;
+        let mut rules = Vec::with_capacity(listed.len());
+        for rule in listed {
+            match rule {
+                Json::Object(rule) if rule.contains_key("id") => rules.push(rule),
+                _ => {
+                    return Err(ApiError::new(
+                        action,
+                        200,
+                        "the answer lists a rule that is not an object with an id",
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(rules)
+    }
+
+    /// `GET /correlation-rules/v2/rules` with *query*: the listed items. The
+    /// API answers one array, with no paging; a wrapped list is read only
+    /// under a known key.
+    async fn listing(&self, action: &str, query: &[(&str, &str)]) -> Result<Vec<Json>, Failure> {
         let reply = self
             .request(
                 &crate::transport::Method::GET,
                 RULES_PATH,
-                &[("nameContains", name)],
+                query,
                 None,
                 None,
             )
             .await?;
         if reply.answer.status >= 300 {
-            return Err(api_error(&action, &reply).into());
+            return Err(api_error(action, &reply).into());
         }
-        let mut payload = reply.json(&action)?;
+        let mut payload = reply.json(action)?;
         if let Some(Json::Object(wrapper)) = &payload {
             // A wrapped list is read only under a known key: any other shape
             // is refused, never read as "no rule has this name".
@@ -709,13 +764,7 @@ impl<'a> Session<'a> {
             )
             .into());
         };
-        Ok(rules
-            .into_iter()
-            .filter_map(|rule| match rule {
-                Json::Object(rule) => Some(rule),
-                _ => None,
-            })
-            .collect())
+        Ok(rules)
     }
 
     async fn rule_call(
@@ -882,6 +931,9 @@ pub struct TenantFailure {
     pub message: String,
     /// The connector's error, when the tenant did not answer.
     pub error: Option<Box<ConnectorError>>,
+    /// The HTTP status of the answer that failed the tenant, `None` where
+    /// none came.
+    pub status: Option<u16>,
 }
 
 impl TenantFailure {
@@ -891,16 +943,19 @@ impl TenantFailure {
                 code: error.code,
                 message: error.to_string(),
                 error: None,
+                status: error.status,
             },
             Failure::Api(error) => Self {
                 code: UNREACHABLE,
                 message: error.to_string(),
                 error: None,
+                status: Some(error.status),
             },
             Failure::NoAnswer(error) => Self {
                 code: UNREACHABLE,
                 message: error.text(),
                 error: Some(Box::new(error)),
+                status: None,
             },
         }
     }
@@ -909,7 +964,7 @@ impl TenantFailure {
     pub fn into_error(self, tenant: &str) -> ConnectorError {
         match self.error {
             Some(error) => *error,
-            None => ConnectorError::refused(PLATFORM, tenant, self.message, None),
+            None => ConnectorError::refused(PLATFORM, tenant, self.status, self.message, None),
         }
     }
 }
@@ -1120,16 +1175,27 @@ async fn run(
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
+            // A `404` that the tenant's rule list confirms: Exabeam has no
+            // such rule, so nothing was deleted; the sender skips it
+            // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849).
+            let mut done = "exabeam_rule_deleted";
             match session.delete_rule(rule_id).await {
                 Ok(()) => {}
-                Err(Failure::Api(error)) if error.not_found() => {}
+                Err(Failure::Api(error)) if error.not_found() => {
+                    if let Some(failure) = unconfirmed_gone(session, rule_id, &error).await? {
+                        outcome.failure = Some(failure);
+                        return Ok(());
+                    }
+                    outcome.warnings.push(missing());
+                    done = crate::connector::RULE_GONE;
+                }
                 Err(Failure::Api(error)) => {
                     outcome.failure = Some(failed(&error));
                     return Ok(());
                 }
                 Err(other) => return Err(other),
             }
-            outcome.done = Some(("exabeam_rule_deleted", rule_id.clone()));
+            outcome.done = Some((done, rule_id.clone()));
             outcome.state = IdChange::Forget;
             return Ok(());
         }
@@ -1151,7 +1217,7 @@ async fn run(
     let stored = match session.update_rule(rule_id, &rule.body).await {
         Ok(stored) => stored,
         Err(Failure::Api(error)) if error.not_found() => {
-            return recreate(session, rule, outcome).await;
+            return recreate(session, rule, rule_id, &error, outcome).await;
         }
         Err(Failure::Api(error)) => {
             outcome.failure = Some(failed(&error));
@@ -1308,18 +1374,22 @@ async fn create_unnamed(
     Ok(())
 }
 
-/// The bound rule is gone (`PUT` 404): create it again, or forget it under
-/// a DISABLEMENT.
+/// The bound rule *rule_id* answered `404` (*error*) to the `PUT`: create
+/// it again, or, under a DISABLEMENT, forget it once the tenant's rule list
+/// confirms it gone ([`unconfirmed_gone`], #3849).
 async fn recreate(
     session: &Session<'_>,
     rule: &RuleDeploy,
+    rule_id: &str,
+    error: &ApiError,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     if rule.disable {
-        outcome.warnings.push(Event::new(
-            "exabeam_rule_missing",
-            "the recorded rule no longer exists on the tenant; its id is removed",
-        ));
+        if let Some(failure) = unconfirmed_gone(session, rule_id, error).await? {
+            outcome.failure = Some(failure);
+            return Ok(());
+        }
+        outcome.warnings.push(missing());
         outcome.state = IdChange::Forget;
         return Ok(());
     }
@@ -1332,6 +1402,58 @@ async fn recreate(
         return Ok(());
     }
     create(session, rule, outcome).await
+}
+
+/// Why a DELETION's `DELETE` or a DISABLEMENT's `PUT` answered `404`
+/// (*error*) does not show the rule *rule_id* gone, or `None` when the
+/// tenant's unfiltered rule list ([`Session::all_rules`]) holds no rule of
+/// that id (#3849). A route answers `404` too, and a `--prune` delete has no
+/// body, so no name to look up: the list is matched on `id`. A list that
+/// holds the id, fails, or is not a list of rules fails the rule
+/// (`exabeam_request_failed`), and its id is kept.
+///
+/// # Errors
+///
+/// A listing the tenant refused or that got no answer: the tenant's
+/// failure.
+async fn unconfirmed_gone(
+    session: &Session<'_>,
+    rule_id: &str,
+    error: &ApiError,
+) -> Result<Option<Event>, Failure> {
+    let shown = match session.all_rules().await {
+        Ok(rules)
+            if !rules
+                .iter()
+                .any(|rule| rule.get("id").map(Json::to_text).as_deref() == Some(rule_id)) =>
+        {
+            return Ok(None);
+        }
+        Ok(_) => "the tenant's rule list still holds the rule".to_owned(),
+        Err(Failure::Api(listing)) => {
+            format!("listing the tenant's rules to confirm it gone failed ({listing})")
+        }
+        Err(other) => return Err(other),
+    };
+    Ok(Some(Event::new(
+        crate::tenant_codes::EXABEAM.request_failed,
+        format!(
+            "{}: HTTP 404, which a route answers too, so Exabeam rule {rule_id} is not known \
+             gone: {shown}; its id is kept",
+            error.action
+        ),
+    )))
+}
+
+/// `exabeam_rule_missing`: the bound rule answered `404` to a DISABLEMENT's
+/// `PUT` or a DELETION's `DELETE`, and the tenant's rule list confirmed it
+/// gone ([`unconfirmed_gone`] found nothing against it), so its id is
+/// forgotten.
+fn missing() -> Event {
+    Event::new(
+        "exabeam_rule_missing",
+        "the recorded rule no longer exists on the tenant; its id is removed",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1383,10 +1505,21 @@ fn audit_error(failure: Failure) -> crate::connector::AuditError {
     use crate::connector::{AuditError, AuditFailure};
     match failure {
         Failure::NoAnswer(error) => AuditError::of(&error),
-        Failure::Tenant(error) if error.code == UNAUTHORIZED => {
-            AuditError::new(AuditFailure::Authentication)
-        }
-        Failure::Tenant(_) => AuditError::new(AuditFailure::Setup),
+        Failure::Tenant(error) if error.code == UNAUTHORIZED => AuditError {
+            class: AuditFailure::Authentication,
+            status: error.status,
+        },
+        // A token endpoint that answered `429` or `503` is an unavailable
+        // tenant, classed by its status.
+        Failure::Tenant(error) if error.code == UNREACHABLE => error
+            .status
+            .map_or(AuditError::new(AuditFailure::Setup), AuditError::answered),
+        // The tenant's own settings (the feature is off: `409`) say their
+        // status too.
+        Failure::Tenant(error) => AuditError {
+            class: AuditFailure::Setup,
+            status: error.status,
+        },
         Failure::Api(error) => AuditError::answered(error.status),
     }
 }
@@ -1463,6 +1596,7 @@ pub fn audit_held(
         return Audit {
             state: AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         };
     }
     Audit::of(
@@ -1606,8 +1740,8 @@ async fn search(
     timeout: Duration,
 ) -> Result<Search, ConnectorError> {
     let tenant = session.tenant().to_owned();
-    let refused = |message: String, detail: Option<String>| {
-        ConnectorError::refused(PLATFORM, &tenant, message, detail)
+    let refused = |status: u16, message: String, detail: Option<String>| {
+        ConnectorError::refused(PLATFORM, &tenant, Some(status), message, detail)
     };
     let reply = match session.search(body, Some(timeout)).await {
         Ok(reply) => reply,
@@ -1615,11 +1749,13 @@ async fn search(
             return Err(ConnectorError::authentication(
                 PLATFORM,
                 &tenant,
+                error.status,
                 error.to_string(),
             ));
         }
         Err(Failure::Api(error)) => {
             return Err(refused(
+                error.status,
                 format!("Exabeam could not run the search on {tenant}"),
                 Some(error.detail),
             ));
@@ -1631,15 +1767,18 @@ async fn search(
     match reply.answer.status {
         200 => reply.answer.read::<Search>().ok_or_else(|| {
             refused(
+                200,
                 format!("Exabeam did not answer the search with JSON on {tenant}"),
                 None,
             )
         }),
         400 => Err(refused(
+            400,
             format!("Exabeam refused the query on {tenant}"),
             Some(api_error(&action, &reply).detail),
         )),
         status => Err(refused(
+            status,
             format!("Exabeam answered HTTP {status} to the search on {tenant}"),
             Some(api_error(&action, &reply).detail),
         )),
@@ -1726,6 +1865,8 @@ pub fn rule_check_window(end: jiff::Timestamp) -> crate::connector::TimeWindow {
 #[derive(Debug)]
 pub struct Exabeam {
     pacer: Arc<Pacer>,
+    /// The read-only backtester, on the same pacer.
+    backtest: crate::backtest::exabeam::ExabeamBacktest,
     /// The token of each tenant the deployer reached in this run.
     tokens: Mutex<std::collections::BTreeMap<TenantLabel, Secret>>,
 }
@@ -1745,6 +1886,7 @@ impl Exabeam {
     /// The platform, paced by `pacer`.
     pub fn with_pacer(pacer: Arc<Pacer>) -> Self {
         Self {
+            backtest: crate::backtest::exabeam::ExabeamBacktest::new(Arc::clone(&pacer)),
             pacer,
             tokens: Mutex::new(std::collections::BTreeMap::new()),
         }
@@ -1777,7 +1919,7 @@ impl Exabeam {
 /// else as a deploy reports it.
 fn probe_error(failure: TenantFailure, tenant: &str) -> ConnectorError {
     if failure.code == UNAUTHORIZED {
-        ConnectorError::authentication(PLATFORM, tenant, failure.message)
+        ConnectorError::authentication(PLATFORM, tenant, failure.status, failure.message)
     } else {
         failure.into_error(tenant)
     }
@@ -1863,6 +2005,8 @@ impl Deployer for Exabeam {
                     DeployError::from(ConnectorError::refused(
                         PLATFORM,
                         tenant,
+                        // Found before any request: no answer.
+                        None,
                         format!("the compiled body is not JSON: {error}"),
                         None,
                     ))
@@ -1988,6 +2132,10 @@ impl Platform for Exabeam {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

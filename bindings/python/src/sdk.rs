@@ -10,12 +10,13 @@
 //! A tenant operation returns an awaitable instead, which resolves to that
 //! text ([`tenants`]).
 //! A failure raises [`SdkError`] with `(code, message, detail, scope,
-//! status, fields, partial, more)`: the facade's stable [`opentide::Error::code`], or
+//! status, fields, partial, more, jobs)`: the facade's stable [`opentide::Error::code`], or
 //! `usage_invalid_choice` for an option the command line would refuse;
 //! `detail` is the vendor's own words when a tenant gave a reason, else
 //! `None`. A failed deploy's `scope` (`"rule"` or `"tenant"`), HTTP `status`
 //! and `fields` (pairs, in order) say what it stops and locate it; any other
-//! failure's are `None`, `None` and empty.
+//! failure's are `None`, `None` and empty. A failed backtest's `jobs` are the
+//! names of the jobs that may remain on the tenant (empty otherwise).
 
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -23,6 +24,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 use serde::Serialize;
 
+mod backtest;
 mod tenants;
 
 use opentide::lint::{LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction};
@@ -71,6 +73,7 @@ fn failure(code: &str, message: impl Into<String>) -> PyErr {
         Vec::<(String, String)>::new(),
         None::<String>,
         Vec::<Further>::new(),
+        Vec::<String>::new(),
     ))
 }
 
@@ -109,6 +112,13 @@ fn from_facade(error: &opentide::Error) -> PyErr {
         opentide::Error::Connector { detail, .. } => {
             (detail.clone(), None, None, Vec::new(), None, Vec::new())
         }
+        // A backtest that left a job: the failure's own detail, and the jobs.
+        opentide::Error::Backtest(failed) => match &failed.cause {
+            opentide::Error::Connector { detail, .. } => {
+                (detail.clone(), None, None, Vec::new(), None, Vec::new())
+            }
+            _ => (None, None, None, Vec::new(), None, Vec::new()),
+        },
         opentide::Error::Deploy(failed) => (
             failed.detail.clone(),
             Some(match failed.scope {
@@ -125,6 +135,10 @@ fn from_facade(error: &opentide::Error) -> PyErr {
         ),
         _ => (None, None, None, Vec::new(), None, Vec::new()),
     };
+    let jobs = match error {
+        opentide::Error::Backtest(failed) => failed.jobs.clone(),
+        _ => Vec::new(),
+    };
     SdkError::new_err((
         error.code().to_owned(),
         error.to_string(),
@@ -134,6 +148,7 @@ fn from_facade(error: &opentide::Error) -> PyErr {
         fields,
         partial,
         more,
+        jobs,
     ))
 }
 
@@ -484,7 +499,11 @@ impl<'a> From<&'a LintReport> for LintJson<'a> {
 #[pymodule(submodule, name = "sdk")]
 pub mod module {
     #[pymodule_export]
-    use super::tenants::{Canceller, Connection, TenantConfig, capabilities, platforms};
+    use super::backtest::{pending_jobs, plan};
+    #[pymodule_export]
+    use super::tenants::{
+        BacktestCancel, Canceller, Connection, TenantConfig, capabilities, platforms,
+    };
     #[pymodule_export]
     use super::{Workspace, run_json};
 
@@ -548,5 +567,45 @@ mod tests {
         assert!(matches!(queries_mode(None), Ok(QueriesMode::Error)));
         assert!(matches!(queries_mode(Some("warn")), Ok(QueriesMode::Warn)));
         assert!(matches!(queries_mode(Some("off")), Ok(QueriesMode::Off)));
+    }
+
+    /// A backtest that left a job on the tenant raises the failure's own code,
+    /// message and vendor words, with the job names last (`jobs`).
+    #[test]
+    fn a_backtest_failure_with_a_job_that_may_remain_carries_the_jobs_and_the_detail() {
+        let cause = opentide::Error::Connector {
+            code: "tenant_refused",
+            platform: "datadog".into(),
+            tenant: "prod".into(),
+            message: "datadog: the tenant refused".into(),
+            detail: Some("vendor words".into()),
+        };
+        let error = opentide::Error::Backtest(Box::new(opentide::BacktestFailed::new(
+            cause,
+            vec!["opentide backtest: Rule [run-1]".into()],
+        )));
+        pyo3::Python::initialize();
+        pyo3::Python::attach(|py| {
+            let raised = from_facade(&error);
+            let args = raised.value(py).getattr("args").unwrap();
+            let item = |index: usize| args.get_item(index).unwrap();
+            let code: String = item(0).extract().unwrap();
+            let message: String = item(1).extract().unwrap();
+            let detail: Option<String> = item(2).extract().unwrap();
+            let jobs: Vec<String> = item(8).extract().unwrap();
+            assert_eq!(code, "tenant_refused");
+            assert_eq!(message, "datadog: the tenant refused");
+            assert_eq!(detail.as_deref(), Some("vendor words"));
+            assert_eq!(jobs, ["opentide backtest: Rule [run-1]"]);
+            assert!(!message.contains("run-1"));
+            // Any other error names none.
+            let plain = from_facade(&opentide::Error::Usage {
+                code: "usage_invalid_value",
+                message: "x".into(),
+            });
+            let args = plain.value(py).getattr("args").unwrap();
+            let none: Vec<String> = args.get_item(8).unwrap().extract().unwrap();
+            assert!(none.is_empty());
+        });
     }
 }

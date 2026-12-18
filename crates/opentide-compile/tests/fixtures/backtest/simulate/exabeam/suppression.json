@@ -1,0 +1,141 @@
+{
+  "behaviour": "Exabeam suppression: after a trigger for a group_by value, none for it for `for`; the window ends exactly at its end",
+  "source": "RFC 0023 Appendix A.10 (Exabeam: 'sequences[].threshold per group_by; correlation.within for ordered sequences; suppression (for, group_by)'); Exabeam correlation-rule documentation (https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html names the evaluation delay; the correlation window and suppression instants are not documented, modelled as exclusive ends: unverified). The shared Correlation type has one matches_required for every sequence.",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_event",
+    "group_by": [
+      "user"
+    ],
+    "suppression": {
+      "duration": "1h",
+      "group_by": [
+        "user"
+      ]
+    }
+  },
+  "read": {
+    "lookback": "0s",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "repeats_inside_for_are_suppressed",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:10:00Z",
+          "group": [
+            "u"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:59:00Z",
+          "group": [
+            "u"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "exactly_at_for_triggers_again",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ]
+        },
+        {
+          "at": "2026-12-01T01:00:00Z",
+          "group": [
+            "u"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "another_value_is_not_suppressed",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:01:00Z",
+          "group": [
+            "v"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:02:00Z",
+          "group": [
+            "u"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "a_suppressed_match_does_not_extend_the_window",
+      "runs": [],
+      "observations": [
+        {
+          "at": "2026-12-01T00:00:00Z",
+          "group": [
+            "u"
+          ]
+        },
+        {
+          "at": "2026-12-01T00:30:00Z",
+          "group": [
+            "u"
+          ]
+        },
+        {
+          "at": "2026-12-01T01:00:00Z",
+          "group": [
+            "u"
+          ]
+        }
+      ],
+      "expected": {
+        "daily": [
+          2,
+          0
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "synthetic": true,
+  "answer": {
+    "done": false,
+    "cancelled": true,
+    "events": [
+      {"@timestamp": 1796119200000, "user": "alice", "aid": "a1"},
+      {"@timestamp": 1796119500000, "user": "bob", "aid": "a2"}
+    ]
+  }
+}

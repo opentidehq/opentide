@@ -28,5 +28,3 @@ operations centres (SOCs) and incident response (IR) teams."""
 # status = ["STAGING"]
 # [modifiers.set]
 # tags = ["staging"]
-# [modifiers.prefix]
-# report = "[Staging] "

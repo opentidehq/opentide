@@ -1,0 +1,35 @@
+{
+  "synthetic": "three documents on 2026-12-01 in one run, two of them building blocks (they count toward the run's cap, not as alerts); synthetic: shaped from Elasticsearch's documented search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "took": 3,
+    "timed_out": false,
+    "hits": {
+      "hits": []
+    },
+    "aggregations": {
+      "days": {
+        "buckets": [
+          {
+            "key_as_string": "2026-12-01T00:00:00.000Z",
+            "key": 1796083200000,
+            "doc_count": 3,
+            "counted": {
+              "doc_count": 1
+            }
+          }
+        ]
+      },
+      "busiest_run": {
+        "doc_count_error_upper_bound": 0,
+        "sum_other_doc_count": 0,
+        "buckets": [
+          {
+            "key": "run-1",
+            "doc_count": 3
+          }
+        ]
+      }
+    }
+  }
+}

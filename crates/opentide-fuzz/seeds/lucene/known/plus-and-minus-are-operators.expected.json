@@ -1,0 +1,39 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "+a:(x y) -b:\"p q\"~2 c:/r[eg]x/ d:e*^2 f:g~1",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:1 operator",
+      "0:1-0:2 property",
+      "0:2-0:3 operator",
+      "0:3-0:4 punctuation.bracket",
+      "0:4-0:5 string",
+      "0:6-0:7 string",
+      "0:7-0:8 punctuation.bracket",
+      "0:9-0:10 operator",
+      "0:10-0:11 property",
+      "0:11-0:12 operator",
+      "0:12-0:17 string",
+      "0:17-0:19 number",
+      "0:20-0:21 property",
+      "0:21-0:22 operator",
+      "0:22-0:30 string",
+      "0:31-0:32 property",
+      "0:32-0:33 operator",
+      "0:33-0:35 string",
+      "0:35-0:37 number",
+      "0:38-0:39 property",
+      "0:39-0:40 operator",
+      "0:40-0:41 string",
+      "0:41-0:43 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

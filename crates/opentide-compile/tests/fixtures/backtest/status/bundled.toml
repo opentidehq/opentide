@@ -1,0 +1,133 @@
+# With the bundled configuration (breach = "warning") no status reaches `error` (Statuses and levels): the first release reports and fails nothing.
+# One result per status, under the bundled budget. The test also sweeps a grid of results under it.
+
+[budgets.bundled]
+daily_mean = 5
+daily_peak = 25
+breach = "warning"
+unmeasured = "warning"
+estimated_breach = "warning"
+grandfather = true
+
+[budgets.exception]
+daily_mean = 60
+daily_peak = 150
+breach = "warning"
+unmeasured = "warning"
+estimated_breach = "warning"
+grandfather = true
+
+[[case]]
+name = "skipped"
+budget = "bundled"
+[case.result]
+reason = "unchanged"
+[case.expect]
+status = "skipped"
+level = "off"
+
+[[case]]
+name = "unreachable"
+budget = "bundled"
+[case.result]
+unreachable = true
+[case.expect]
+status = "unreachable"
+level = "warning"
+
+[[case]]
+name = "unsupported"
+budget = "bundled"
+[case.result]
+unsupported = true
+[case.expect]
+status = "unsupported"
+level = "info"
+
+[[case]]
+name = "would_deactivate"
+budget = "bundled"
+[case.result]
+fidelity = "replayed"
+would_deactivate = true
+[case.expect]
+status = "would_deactivate"
+level = "warning"
+
+[[case]]
+name = "excepted"
+budget = "exception"
+budget_without_exception = "bundled"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+exception = "DET-1432"
+[case.expect]
+status = "excepted"
+level = "info"
+
+[[case]]
+name = "grandfathered"
+budget = "bundled"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+base = { daily_mean = 45, daily_peak = 100 }
+[case.expect]
+status = "grandfathered"
+level = "warning"
+
+[[case]]
+name = "over"
+budget = "bundled"
+[case.result]
+fidelity = "replayed"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "warning"
+
+[[case]]
+name = "over, estimated"
+budget = "bundled"
+[case.result]
+fidelity = "estimated"
+daily_mean = 41.2
+daily_peak = 97
+[case.expect]
+status = "over"
+level = "warning"
+
+[[case]]
+name = "incomplete"
+budget = "bundled"
+[case.result]
+fidelity = "replayed"
+lower_bound = ["aborted"]
+[case.expect]
+status = "incomplete"
+level = "warning"
+
+[[case]]
+name = "no_data"
+budget = "bundled"
+[case.result]
+fidelity = "replayed"
+source_events = 0
+[case.expect]
+status = "no_data"
+level = "warning"
+
+[[case]]
+name = "within"
+budget = "bundled"
+[case.result]
+fidelity = "native"
+daily_mean = 3.4
+daily_peak = 11
+[case.expect]
+status = "within"
+level = "off"

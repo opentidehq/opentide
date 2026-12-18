@@ -1,0 +1,16 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "previewId": "prev-0003",
+    "logs": [
+      {
+        "errors": [
+          "Error: security_exception: action [indices:data/write/bulk[s]] is unauthorized for API key id [k1] on indices: [.preview.alerts-security.alerts-default]"
+        ],
+        "warnings": []
+      }
+    ],
+    "isAborted": false
+  }
+}

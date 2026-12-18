@@ -60,6 +60,94 @@ pub fn output_columns(source: &str) -> Option<Vec<String>> {
     columns
 }
 
+/// Whether the query's own pipeline clearly leaves `name` out of its output:
+/// read from the tree, so a string or a comment that mentions it does not
+/// count.
+///
+/// `true` when [`output_columns`] knows the columns and `name` is not among
+/// them, or when the commands show it gone while the columns stay unknown: a
+/// `KEEP` none of whose patterns matches it, a `DROP` pattern that matches it,
+/// or a `RENAME` of it. A later `EVAL` or `RENAME` that defines `name` again
+/// brings it back; any other command that may add columns (`DISSECT`, `GROK`,
+/// `ENRICH`, `FORK`, a join, ...) after it was gone makes the answer `false`. Conservative toward
+/// `false`: a query that does not parse, uses an unknown command, or leaves its
+/// columns open (`FROM` alone) is not one that drops `name`.
+#[must_use]
+pub fn removes_column(source: &str, name: &str) -> bool {
+    if let Some(columns) = output_columns(source) {
+        return !columns.iter().any(|c| c == name);
+    }
+    let Some(tree) = crate::tree::parse_tree(source) else {
+        return false;
+    };
+    if tree.has_error() {
+        return false;
+    }
+    let Some(query) = tree.syntax.children().find(|c| c.kind() == K::QUERY) else {
+        return false;
+    };
+    let parts = parts(&query);
+    let mut gone = false;
+    for command in parts.iter().filter_map(SyntaxElement::as_node).skip(1) {
+        let own = self::parts(command);
+        match command.kind() {
+            K::KEEP_COMMAND => {
+                let Some(patterns) = name_patterns(&own, source) else {
+                    return false;
+                };
+                gone |= !patterns.iter().any(|p| p.matches(name));
+            }
+            K::DROP_COMMAND => {
+                let Some(patterns) = name_patterns(&own, source) else {
+                    return false;
+                };
+                gone |= patterns.iter().any(|p| p.matches(name));
+            }
+            K::RENAME_COMMAND => {
+                for clause in child_of(&own, K::RENAME_CLAUSE) {
+                    let (old, new) = renamed(clause);
+                    let (Some(old), Some(new)) = (old, new) else {
+                        return false;
+                    };
+                    let (Some(old), Some(new)) =
+                        (Pattern::of(&old, source), Pattern::of(&new, source))
+                    else {
+                        return false;
+                    };
+                    if new.literal().as_deref() == Some(name) {
+                        gone = false;
+                    } else if old.matches(name) {
+                        gone = true;
+                    }
+                }
+            }
+            K::EVAL_COMMAND => {
+                for field in child_of(&own, K::FIELD_ASSIGNMENT_OR_EXPRESSION) {
+                    if assignment(field)
+                        .name
+                        .and_then(|n| qualified_of(&n, source))
+                        .is_some_and(|n| n == name)
+                    {
+                        gone = false;
+                    }
+                }
+            }
+            K::WHERE_COMMAND
+            | K::SORT_COMMAND
+            | K::LIMIT_COMMAND
+            | K::SAMPLE_COMMAND
+            | K::MV_EXPAND_COMMAND
+            | K::DEDUP_COMMAND
+            | K::FILL_NULL_COMMAND => {}
+            K::UNKNOWN_COMMAND => return false,
+            // Another command may define `name` again.
+            _ if gone => return false,
+            _ => {}
+        }
+    }
+    gone
+}
+
 /// `Some(None)`: the pipeline goes on with unknown columns. `None`: give up.
 type Columns = Option<Vec<String>>;
 
@@ -1112,5 +1200,88 @@ mod tests {
         );
         assert_eq!(grok_names("%{é"), None);
         assert_eq!(grok_names("(?<é"), None);
+    }
+
+    fn gone(q: &str) -> bool {
+        removes_column(q, "@timestamp")
+    }
+
+    #[test]
+    fn a_keep_without_the_column_removes_it() {
+        assert!(gone("FROM a | KEEP host.name"));
+        assert!(gone("FROM a | KEEP host.*"));
+        assert!(gone("FROM a | WHERE x == 1 | KEEP host.name, user.name"));
+        assert!(!gone("FROM a | KEEP @timestamp"));
+        assert!(!gone("FROM a | KEEP host.name, @timestamp, user.name"));
+        assert!(!gone("FROM a | KEEP *"));
+        assert!(!gone("FROM a | KEEP @time*"));
+        assert!(!gone("FROM a | KEEP host.name, *"));
+    }
+
+    #[test]
+    fn a_drop_removes_the_column_it_matches() {
+        assert!(gone("FROM a | DROP @timestamp"));
+        assert!(gone("FROM a | DROP host.name, @timestamp"));
+        assert!(gone("FROM a | DROP @time*"));
+        assert!(gone("FROM a | DROP *"));
+        assert!(gone("FROM a | DROP `@timestamp`"));
+        assert!(!gone("FROM a | DROP host.name"));
+        assert!(!gone("FROM a | DROP @time"));
+        assert!(!gone("FROM a | DROP host.*"));
+    }
+
+    #[test]
+    fn a_rename_of_the_column_removes_it() {
+        assert!(gone("FROM a | RENAME @timestamp AS t"));
+        assert!(gone("FROM a | RENAME t = @timestamp"));
+        assert!(!gone("FROM a | RENAME host.name AS h"));
+        assert!(!gone("FROM a | RENAME t AS @timestamp"));
+        assert!(!gone("FROM a | RENAME @timestamp AS @timestamp"));
+    }
+
+    #[test]
+    fn a_command_that_defines_the_column_again_brings_it_back() {
+        assert!(!gone("FROM a | DROP @timestamp | EVAL @timestamp = NOW()"));
+        assert!(!gone(
+            "FROM a | RENAME @timestamp AS t | RENAME t AS @timestamp"
+        ));
+        assert!(!gone(
+            "FROM a | DROP @timestamp | DISSECT m \"%{@timestamp} x\""
+        ));
+        assert!(!gone("FROM a | DROP @timestamp | ENRICH p"));
+        assert!(gone("FROM a | DROP @timestamp | EVAL x = 1 | WHERE x == 1"));
+    }
+
+    /// A command that may add columns says nothing while the column is still
+    /// there: a later `DROP` or `KEEP` still removes it.
+    #[test]
+    fn a_command_that_may_add_columns_before_the_removal_does_not_hide_it() {
+        assert!(gone("FROM a | ENRICH p | DROP @timestamp"));
+        assert!(gone("FROM a | DISSECT m \"%{x} y\" | KEEP host.name"));
+        assert!(!gone("FROM a | ENRICH p | DROP host.name"));
+    }
+
+    #[test]
+    fn the_known_columns_decide_when_they_are_known() {
+        assert!(gone("ROW a = 1"));
+        assert!(!gone("ROW `@timestamp` = 1"));
+        assert!(gone("FROM a | STATS c = COUNT(*) BY h"));
+        assert!(!gone("FROM a | STATS c = COUNT(*) BY @timestamp"));
+    }
+
+    #[test]
+    fn a_mention_in_a_string_or_comment_removes_nothing() {
+        assert!(!gone("FROM a | WHERE m == \"DROP @timestamp\""));
+        assert!(!gone("FROM a | /* DROP @timestamp */ WHERE x == 1"));
+        assert!(!gone("FROM a // | KEEP host.name\n| WHERE x == 1"));
+        assert!(!gone("FROM a | WHERE x == 1"));
+        assert!(!gone("FROM a METADATA _id"));
+    }
+
+    #[test]
+    fn a_query_that_does_not_parse_removes_nothing() {
+        assert!(!gone("FROM a | DROP"));
+        assert!(!gone("FROM a | frobnicate | KEEP host.name"));
+        assert!(!gone(""));
     }
 }

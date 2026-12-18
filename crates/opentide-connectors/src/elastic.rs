@@ -86,9 +86,10 @@ const KIBANA_WRITES: [&str; 10] = [
     "execution_summary",
 ];
 
-/// [`KIBANA_WRITES`] and the `ecs` Kibana adds to each `required_fields` entry,
-/// as the paths `opentide drift` ignores ([`DRIFT`]).
-const SERVER_PATHS: [&str; 11] = [
+/// [`KIBANA_WRITES`], the `ecs` Kibana adds to each `required_fields` entry
+/// and the `uuid` it gives each action on every write, as the paths
+/// `opentide drift` ignores ([`DRIFT`]).
+const SERVER_PATHS: [&str; 12] = [
     "id",
     "created_at",
     "created_by",
@@ -100,7 +101,19 @@ const SERVER_PATHS: [&str; 11] = [
     "rule_source",
     "execution_summary",
     "required_fields[].ecs",
+    "actions[].uuid",
 ];
+
+/// The `frequency` Kibana gives an action the rule sends without one
+/// (recorded from Kibana 9.3.0): a summary of the alerts, on every active
+/// alert, with no throttle.
+fn default_action_frequency() -> Json {
+    let mut frequency = Object::new();
+    frequency.insert("summary".into(), Json::Bool(true));
+    frequency.insert("notifyWhen".into(), Json::Str("onActiveAlert".into()));
+    frequency.insert("throttle".into(), Json::Null);
+    Json::Object(frequency)
+}
 
 /// The body a replace sends for a rule the tenant holds (`remote`, as its
 /// lookup answered), from the body the block compiles to (`compiled`) and
@@ -249,7 +262,9 @@ pub fn holds(remote: &Json, compiled: &Json) -> bool {
         return false;
     };
     let sent = compiled.iter().all(|(key, value)| match remote.get(key) {
-        Some(held) => same(value, &as_sent(key, held)),
+        // Both sides lose what Kibana writes: a member copied back from the
+        // tenant (`update_body`) carries it as well.
+        Some(held) => same(&as_sent(key, value, value), &as_sent(key, value, held)),
         None => is_empty(value),
     });
     sent && remote.iter().all(|(key, held)| {
@@ -260,9 +275,10 @@ pub fn holds(remote: &Json, compiled: &Json) -> bool {
     })
 }
 
-/// The tenant's value for `key` without what Kibana adds to the form the
-/// deploy sends: each `required_fields` entry's `ecs`.
-fn as_sent(key: &str, held: &Json) -> Json {
+/// The tenant's value for `key` (`held`) without what Kibana adds to the
+/// form the deploy sends (`sent`): each `required_fields` entry's `ecs`, each
+/// action's `uuid`, and the default `frequency` of an action sent without one.
+fn as_sent(key: &str, sent: &Json, held: &Json) -> Json {
     match (key, held) {
         ("required_fields", Json::Array(entries)) => Json::Array(
             entries
@@ -277,6 +293,33 @@ fn as_sent(key: &str, held: &Json) -> Json {
                 })
                 .collect(),
         ),
+        ("actions", Json::Array(entries)) => {
+            let sent = sent.as_array();
+            Json::Array(
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| match entry {
+                        Json::Object(members) => {
+                            let mut members = members.clone();
+                            members.shift_remove("uuid");
+                            let omitted = sent
+                                .and_then(|sent| sent.get(index))
+                                .is_some_and(|sent| sent.get("frequency").is_none());
+                            if omitted
+                                && members
+                                    .get("frequency")
+                                    .is_some_and(|held| same(&default_action_frequency(), held))
+                            {
+                                members.shift_remove("frequency");
+                            }
+                            Json::Object(members)
+                        }
+                        other => other.clone(),
+                    })
+                    .collect(),
+            )
+        }
         _ => held.clone(),
     }
 }
@@ -413,8 +456,11 @@ pub enum Deployed {
     Unchanged,
     /// Its type changed: it was deleted and created again.
     Recreated,
-    /// It was deleted (or was not there).
+    /// It was deleted.
     Deleted,
+    /// A delete found the rule gone already: Kibana's own "rule not found"
+    /// (`RULE_GONE`).
+    Gone,
     /// It failed; the rest of the batch goes on.
     Failed {
         /// The log event (`create_elastic_rule_failed`).
@@ -490,14 +536,14 @@ impl Elastic {
 }
 
 /// The tenant's addresses and key.
-struct Client {
-    kibana_base: String,
-    elasticsearch: String,
-    space: String,
+pub(crate) struct Client {
+    pub(crate) kibana_base: String,
+    pub(crate) elasticsearch: String,
+    pub(crate) space: String,
     api_key: Option<String>,
 }
 
-fn client(cx: TenantContext<'_>) -> Result<Client, ConnectorError> {
+pub(crate) fn client(cx: TenantContext<'_>) -> Result<Client, ConnectorError> {
     let text = |key: &str| -> Result<String, ConnectorError> {
         match cx.tenant.setup.get(key) {
             Some(Credential::Value(secret)) => Ok(secret.expose().to_owned()),
@@ -533,6 +579,28 @@ impl Client {
         body: Option<&Json>,
         xsrf: bool,
     ) -> Result<Answer, ConnectorError> {
+        self.call_for(cx, method, url, body, xsrf, None, !xsrf)
+            .await
+    }
+
+    /// [`Client::call`], with the request's own *timeout* when it has one (a
+    /// rule preview outlives the tenant's, `backtest::elastic`), and with
+    /// *retries* naming whether the transport may send a read again on a 408,
+    /// 429 or gateway answer (a backtest leaves that to its pacer).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "`call` plus the two options only a backtest sets"
+    )]
+    pub(crate) async fn call_for(
+        &self,
+        cx: TenantContext<'_>,
+        method: crate::transport::Method,
+        url: &str,
+        body: Option<&Json>,
+        xsrf: bool,
+        timeout: Option<std::time::Duration>,
+        retries: bool,
+    ) -> Result<Answer, ConnectorError> {
         let mut builder = cx
             .http
             .request(method, url)
@@ -550,7 +618,17 @@ impl Client {
             // (`HttpClient::writes_taken`), so sending one twice is safe: a
             // 408, a 429 or a gateway's 502, 503 or 504 is sent again
             // (`crate::retry`, #3425).
-            builder = builder.read_only().idempotent();
+            builder = builder.read_only();
+            builder = if retries {
+                builder.idempotent()
+            } else {
+                // Not even a `GET` is sent again by the transport: the caller
+                // owns the resends.
+                builder.not_idempotent()
+            };
+        }
+        if let Some(timeout) = timeout {
+            builder = builder.timeout(timeout);
         }
         if let Some(body) = body {
             builder =
@@ -641,30 +719,52 @@ impl Client {
         .await
     }
 
+    /// Where `preview_rule` posts: the space's prefix included.
+    pub(crate) fn preview_url(&self) -> String {
+        format!("{}/api/detection_engine/rules/preview", self.kibana_base)
+    }
+
+    /// *text*, said by *answer*, as a refusal may quote it: the request's
+    /// credentials and this tenant's API key masked by `***`.
+    pub(crate) fn quotable(&self, answer: &Answer, text: &str) -> String {
+        let keyed = match &self.api_key {
+            Some(key) => opentide_core::mask::mask_secrets(text, &[key.as_str()], "***"),
+            None => text.to_owned(),
+        };
+        answer.credentials.mask_text(&keyed)
+    }
+
     /// `preview_rule`: the payload with `invocationCount` and `timeframeEnd`.
-    async fn preview_rule(
+    pub(crate) async fn preview_rule(
         &self,
         cx: TenantContext<'_>,
         payload: &Json,
         invocation_count: i64,
         timeframe_end: &str,
+        timeout: Option<std::time::Duration>,
     ) -> Result<Answer, ConnectorError> {
         let mut body = payload.as_object().cloned().unwrap_or_default();
         body.insert("invocationCount".into(), Json::Int(invocation_count));
         body.insert("timeframeEnd".into(), Json::Str(timeframe_end.to_owned()));
-        let url = format!("{}/api/detection_engine/rules/preview", self.kibana_base);
-        self.call(
+        let url = self.preview_url();
+        self.call_for(
             cx,
             crate::transport::Method::POST,
             &url,
             Some(&Json::Object(body)),
             true,
+            timeout,
+            false,
         )
         .await
     }
 
     /// The data view *id* from Kibana.
-    async fn data_view(&self, cx: TenantContext<'_>, id: &str) -> Result<Answer, ConnectorError> {
+    pub(crate) async fn data_view(
+        &self,
+        cx: TenantContext<'_>,
+        id: &str,
+    ) -> Result<Answer, ConnectorError> {
         let url = format!(
             "{}/api/data_views/data_view/{}",
             self.kibana_base,
@@ -674,7 +774,32 @@ impl Client {
             .await
     }
 
-    fn es(&self, endpoint: &str) -> String {
+    /// [`Client::data_view`] for a backtest: sent once. The transport does not
+    /// resend it on a 408, 429 or gateway answer, which the executor's pacer
+    /// would not count; the answer is the caller's to read.
+    pub(crate) async fn data_view_once(
+        &self,
+        cx: TenantContext<'_>,
+        id: &str,
+    ) -> Result<Answer, ConnectorError> {
+        let url = format!(
+            "{}/api/data_views/data_view/{}",
+            self.kibana_base,
+            seg(&cx.tenant.label, id)?
+        );
+        self.call_for(
+            cx,
+            crate::transport::Method::GET,
+            &url,
+            None,
+            false,
+            None,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) fn es(&self, endpoint: &str) -> String {
         format!("{}{endpoint}", self.elasticsearch)
     }
 
@@ -947,6 +1072,7 @@ where
         ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Elastic answered {what} on {tenant} with a body that is not JSON"),
             answer.not_json_detail(),
         )
@@ -1366,8 +1492,17 @@ impl Elastic {
                 }
             };
             return match answer.status {
-                200 | 404 => Ok(DeployOutcome {
+                200 => Ok(DeployOutcome {
                     deployed: Deployed::Deleted,
+                    warnings: Vec::new(),
+                }),
+                // Kibana's own "rule not found" means the rule is gone
+                // already: nothing was deleted, so the sender reports it
+                // skipped, not a delete. Any other 404 is the route's (a
+                // space that does not exist, a proxy page), and fails the
+                // rule below.
+                404 if is_rule_not_found(&answer) => Ok(DeployOutcome {
+                    deployed: Deployed::Gone,
                     warnings: Vec::new(),
                 }),
                 401 | 403 => Err(ElasticError::Tenant(http_error_text(
@@ -1459,6 +1594,7 @@ impl Elastic {
                 tenant: tenant.clone(),
                 address: client.kibana_base.clone(),
                 reason: "Kibana answered the rule lookup with a body that is not JSON".into(),
+                status: Some(get.status),
             })
         })?;
         if is_prebuilt_rule(&remote) {
@@ -1506,12 +1642,15 @@ impl Elastic {
     ) -> Result<Preview, ConnectorError> {
         let client = client(cx)?;
         let tenant = &cx.tenant.label.tenant;
-        let answer = client.preview_rule(cx, payload, 1, &utc_ms(end)).await?;
+        let answer = client
+            .preview_rule(cx, payload, 1, &utc_ms(end), None)
+            .await?;
         match answer.status {
             400 => {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     tenant,
+                    Some(answer.status),
                     format!("Rule schema error on preview: {}", answer.text()),
                     None,
                 ));
@@ -1520,6 +1659,7 @@ impl Elastic {
                 return Err(ConnectorError::authentication(
                     PLATFORM,
                     tenant,
+                    Some(answer.status),
                     format!(
                         "Tenant authentication/authorization failed: HTTP {}",
                         answer.status
@@ -1532,6 +1672,7 @@ impl Elastic {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     tenant,
+                    Some(answer.status),
                     format!("Preview failed (HTTP {status}): {detail}"),
                     None,
                 ));
@@ -1541,6 +1682,7 @@ impl Elastic {
             ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("Kibana answered the preview on {tenant} with a body that is not JSON"),
                 answer.not_json_detail(),
             )
@@ -1757,6 +1899,7 @@ impl BodyError {
         DeployError::from(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             self.to_string(),
             None,
         ))
@@ -1892,6 +2035,7 @@ impl Deployer for Elastic {
                 Deployed::Unchanged => crate::connector::RULE_UNCHANGED,
                 Deployed::Recreated => "elastic_rule_recreated",
                 Deployed::Deleted => "elastic_rule_deleted",
+                Deployed::Gone => crate::connector::RULE_GONE,
                 Deployed::Failed {
                     event,
                     status,
@@ -1918,7 +2062,8 @@ impl Deployer for Elastic {
                 }
             };
             let mut done = ConnectorOutcome::new(
-                (outcome.deployed != Deployed::Deleted).then(|| request.rule_id.clone()),
+                (request.operation != Operation::Delete && outcome.deployed != Deployed::Deleted)
+                    .then(|| request.rule_id.clone()),
                 request.operation,
             )
             .with_warnings(warnings);
@@ -1981,6 +2126,15 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
 /// [`DRIFT`]'s defaults: Kibana's, at the top of the rule.
 fn drift_default(pattern: &str, value: &Json) -> bool {
     kibana_default(pattern).is_some_and(|default| same(&default, value))
+        || is_action_frequency(pattern) && same(&default_action_frequency(), value)
+}
+
+/// Whether *pattern* is an action's `frequency` (`actions[0].frequency`).
+fn is_action_frequency(pattern: &str) -> bool {
+    pattern
+        .strip_prefix("actions[")
+        .and_then(|rest| rest.strip_suffix("].frequency"))
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Whether the tenant's rule (`remote`) is already what a deploy of `payload`
@@ -2030,11 +2184,11 @@ impl crate::connector::Auditor for Elastic {
             use crate::connector::AuditError;
             let client = client(cx)?;
             let get = client.get_rule(cx, &request.rule_id).await?;
-            if let Err(error) = tenant_refused_lookup(cx, &get) {
-                return Err(match error {
-                    ElasticError::Connector(error) => AuditError::of(&error),
-                    _ => AuditError::answered(get.status),
-                });
+            // A refused lookup is the tenant's (`401`, `403`) or a gateway's
+            // (`502` to `504`): `answered` classes each as `of` would class the
+            // gateway's `ConnectorError`.
+            if tenant_refused_lookup(cx, &get).is_err() {
+                return Err(AuditError::answered(get.status));
             }
             let remote = match get.status {
                 // Kibana's "rule not found" is a missing rule; any other 404
@@ -2121,6 +2275,14 @@ impl Platform for Elastic {
     }
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(self)
+    }
+
+    fn alert_store(&self) -> Option<&dyn crate::backtest::AlertStore> {
         Some(self)
     }
 }
@@ -2433,6 +2595,7 @@ where
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Elastic did not answer the {what} query on {tenant} with JSON"),
             answer.not_json_detail(),
         ));
@@ -2445,6 +2608,7 @@ where
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!(
                 "Elastic refused the {what} query on {tenant} (HTTP {})",
                 answer.status
@@ -2925,7 +3089,13 @@ async fn kuery_preview(
     let seconds = request.window.seconds();
     let payload = preview_payload(request, indices, alerts, seconds);
     let answer = client
-        .preview_rule(cx, &Json::Object(payload), 1, &utc_z(request.window.end))
+        .preview_rule(
+            cx,
+            &Json::Object(payload),
+            1,
+            &utc_z(request.window.end),
+            None,
+        )
         .await?;
     let preview: Preview = body(&answer, tenant, "KQL preview")?;
     let (errors, preview_id) = preview_answer(&preview);
@@ -2933,6 +3103,7 @@ async fn kuery_preview(
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Kibana refused the KQL query on {tenant}"),
             Some(errors.join("; ")),
         ));
@@ -2941,6 +3112,7 @@ async fn kuery_preview(
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("Kibana returned no preview id on {tenant}"),
             None,
         ));
@@ -3028,6 +3200,7 @@ async fn indices(
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!(
                     "cannot read data view {view:?} on {tenant} (HTTP {})",
                     answer.status
@@ -3039,6 +3212,7 @@ async fn indices(
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("cannot read data view {view:?} on {tenant}"),
                 answer.not_json_detail(),
             ));
@@ -3053,6 +3227,7 @@ async fn indices(
     Err(ConnectorError::refused(
         PLATFORM,
         tenant,
+        None,
         format!("no index to search on {tenant}"),
         Some("pass --index, or set index in the tenant's [tenants.setup]".into()),
     ))
@@ -5073,5 +5248,39 @@ mod tests {
         assert!(d.is_date() && !d.searchable());
         assert_eq!(d.found(), "date, text");
         assert!(read(r#"{"fields":[1]}"#).fields.is_empty());
+    }
+
+    /// Only an action's own `frequency`, at an index, is an action's
+    /// frequency: not one without an index, nor a response action's.
+    #[test]
+    fn an_action_frequency_is_the_frequency_of_an_indexed_action() {
+        assert!(is_action_frequency("actions[0].frequency"));
+        assert!(is_action_frequency("actions[12].frequency"));
+        assert!(!is_action_frequency("actions[].frequency"));
+        assert!(!is_action_frequency("actions[x].frequency"));
+        assert!(!is_action_frequency("actions[0].frequency.summary"));
+        assert!(!is_action_frequency("response_actions[0].frequency"));
+    }
+
+    /// Drift reads Kibana's default `frequency` on an action sent without
+    /// one as Kibana's, not a difference; any other is one.
+    #[test]
+    fn drift_takes_kibanas_default_frequency_for_none_sent() {
+        let sent = Json::parse(r#"{"actions": [{"id": "a"}, {"id": "b"}]}"#).unwrap();
+        let held = |summary: bool| {
+            Json::parse(&format!(
+                r#"{{"actions": [{{"id": "a"}}, {{"id": "b", "frequency":
+                    {{"summary": {summary}, "notifyWhen": "onActiveAlert", "throttle": null}}}}]}}"#
+            ))
+            .unwrap()
+        };
+        let found = |summary: bool| -> Vec<String> {
+            crate::drift::diff(&sent, &held(summary), &DRIFT)
+                .into_iter()
+                .map(|difference| difference.path)
+                .collect()
+        };
+        assert_eq!(found(true), Vec::<String>::new());
+        assert_eq!(found(false), ["actions[1].frequency"]);
     }
 }

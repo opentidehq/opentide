@@ -10,9 +10,8 @@ use proptest::prelude::*;
 use super::*;
 use crate::node::{self, Document};
 use crate::objects::{
-    DetectionSignal, ObjectReferences, ObjectiveBody, ObjectiveComposition,
-    Organisation, RuleConfigurations, RuleResponse, SignalBinding, SignalData, SignalEntry,
-    Version,
+    DetectionSignal, ObjectReferences, ObjectiveBody, ObjectiveComposition, Organisation,
+    RuleConfigurations, RuleResponse, SignalBinding, SignalData, SignalEntry, Version,
 };
 use crate::pins::Pins;
 use crate::revisions::{self, Kind, REVISIONS, Selection};
@@ -176,7 +175,11 @@ fn signal() -> BoxedStrategy<DetectionSignal> {
         prop::collection::vec(text(), 0..3),
         prop::option::of(any::<i64>()),
         prop::option::of(text()),
-        (text(), text(), prop::option::of(prop::collection::vec(text(), 0..2))),
+        (
+            text(),
+            text(),
+            prop::option::of(prop::collection::vec(text(), 0..2)),
+        ),
     )
         .prop_map(
             |(
@@ -444,7 +447,12 @@ fn objective_1_0_migrates_to_objective_1_1_with_every_signal_a_definition() {
     assert_eq!(migrated.metadata.created, source.metadata.created);
     assert_eq!(migrated.metadata.tlp, source.metadata.tlp);
     assert_eq!(migrated.objective.signals.len(), 2);
-    for (entry, signal) in migrated.objective.signals.iter().zip(&source.objective.signals) {
+    for (entry, signal) in migrated
+        .objective
+        .signals
+        .iter()
+        .zip(&source.objective.signals)
+    {
         assert_eq!(entry, &SignalEntry::Definition(signal.clone()));
     }
     assert_eq!(migrated.bindings().count(), 0);

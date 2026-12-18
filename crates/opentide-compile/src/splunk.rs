@@ -415,8 +415,12 @@ struct Settings {
     enterprise_security: bool,
 }
 
-fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
-    let skew = match deploy::setup(tenant, "allow_skew").filter(|value| value.is_filled()) {
+/// The tenant's `allow_skew` (0.1 for 10 %; `None` when unset or 0) and
+/// `schedule_offset` (minutes), read from its `setup`: what deploy writes into
+/// `dispatch.earliest_time`, and what a backtest's schedule extraction reads.
+pub(crate) fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), CompileError> {
+    let value = |key: &str| setup.get(key).filter(|value| !value.is_null());
+    let skew = match value("allow_skew").filter(|value| value.is_filled()) {
         Some(value) => Json::to_text(value)
             .replace('%', "e-2")
             .trim()
@@ -431,7 +435,7 @@ fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
     };
     // No skew and a skew of 0 are the same: the minutes as they are.
     let skew = (skew != 0.0).then_some(skew);
-    let offset = match deploy::setup(tenant, "schedule_offset") {
+    let offset = match value("schedule_offset") {
         None => 0,
         Some(Json::Int(offset)) => *offset,
         Some(value) => signed(&Json::to_text(value)).ok_or_else(|| {
@@ -441,6 +445,11 @@ fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
             ))
         })?,
     };
+    Ok((skew, offset))
+}
+
+fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
+    let (skew, offset) = skew_and_offset(&tenant.setup)?;
     Ok(Settings {
         actions: deploy::texts(deploy::setup(tenant, "actions_enabled")),
         default_actions: deploy::texts(deploy::setup(tenant, "default_actions")),
@@ -880,8 +889,8 @@ fn actions_config(
 /// The writes a deploy sends for `rule` to `tenant` when the saved search
 /// does not exist yet: the create (`POST .../saved/searches/`, name and
 /// search), then the two updates of its settings
-/// (`POST .../saved/searches/<name>`), each with the `search` first; none
-/// for a DELETION status. Without a `clock` (a dry run), a schedule read
+/// (`POST .../saved/searches/<name>`), each with the `search` first; for a
+/// DELETION status, the `DELETE` of the saved search (`delete_writes`). Without a `clock` (a dry run), a schedule read
 /// at send time (`current`) is written with placeholders
 /// ([`cron_to_timeframe`]), and a drawn one (`random`) with the rule's own
 /// minute and hour ([`rule_minute_and_hour`]), as a deploy writes it.
@@ -904,7 +913,7 @@ pub fn compile(
         deploy::strategy(cx, DISPLAY, &status),
         Ok(StatusStrategy::Deletion)
     ) {
-        return Ok(Vec::new());
+        return delete_writes(rule, written, tenant, &settings);
     }
     let block: SplunkConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
     let correlation = block
@@ -971,6 +980,42 @@ pub fn compile(
         Write::new("POST", path.clone(), searched(first)),
         Write::new("POST", path, searched(second)),
     ])
+}
+
+/// The write a deploy sends for a rule to delete: `DELETE` of the saved
+/// search the rule is named (` - Rule` added for a correlation search), with
+/// no body. A deploy sends it only when it finds the saved search: it reads
+/// first, and a saved search the tenant no longer holds is skipped as already
+/// gone; the dry run reads nothing, so the write is what the deploy tries.
+fn delete_writes(
+    rule: &Rule,
+    written: &Json,
+    tenant: &Tenant,
+    settings: &Settings,
+) -> Result<Vec<Write>, CompileError> {
+    let correlation = match written.get("correlation_search") {
+        Some(Json::Bool(set)) => *set,
+        _ => settings.enterprise_security,
+    };
+    let mut name = rule.name.trim().to_owned();
+    if correlation {
+        name.push_str(" - Rule");
+    }
+    let unsendable = |error: NotASegment| CompileError::failed(DISPLAY, &error.to_string());
+    let collection = saved_searches(tenant).map_err(unsendable)?;
+    // The segment as the deploy writes a read or a delete: Splunk decodes it
+    // as a form value, a space being `+` (the updates' `%20` is the same name).
+    let checked = segment(&name).map_err(unsendable)?;
+    let last = if deploy::is_tenant_value(&name) {
+        checked
+    } else {
+        form_urlencoded::byte_serialize(name.as_bytes()).collect()
+    };
+    Ok(vec![Write::new(
+        "DELETE",
+        format!("{collection}{last}"),
+        Json::Null,
+    )])
 }
 
 /// A rule compiled for one tenant ([`crate::compiler::Splunk`]): the

@@ -1,0 +1,29 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": {
+      "ByColumns": [
+        "threat_id"
+      ]
+    },
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_event"
+  },
+  "not_counted": null,
+  "retention_seconds": 2592000,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "kind": "streaming"
+  },
+  "source_note": "the watchlist \"Liste par défaut 東京\"",
+  "unverified": [
+    "alerts are grouped by threat_id, one per distinct process_guid of a report (not confirmed for watchlist alerts, RFC 0023 question 14)",
+    "the watchlist evaluates every 5 minutes over a rolling hour and is not retroactive; the model has one candidate alert per matching event"
+  ]
+}

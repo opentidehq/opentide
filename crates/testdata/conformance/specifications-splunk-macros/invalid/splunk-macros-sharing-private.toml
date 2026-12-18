@@ -1,0 +1,6 @@
+# splunk_macro_config: private sharing, which the saved searches opentide deploys (owner nobody) cannot see.
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode IN (4624, 4625)"
+sharing = "private"
+tenants = ["splunk-prod"]

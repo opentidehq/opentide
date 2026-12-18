@@ -310,6 +310,10 @@ pub(crate) struct Search<'a> {
     pub retire: bool,
     /// `--uuid` or `--file` narrowed the run.
     pub selecting: bool,
+    /// The entries a narrowed run names by their key on a tenant
+    /// (tenant, key): a drift fix's. Written beside the entries the selected
+    /// rules name; none for a run that names none.
+    pub keys: &'a [(String, Key)],
     /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
     /// entries are named by.
     pub rules: &'a IndexMap<String, Vec<String>>,
@@ -322,7 +326,8 @@ fn tenant_opened(search: &Search<'_>, tenant: &Tenant, full: bool) -> bool {
         full,
         &tenant.strategies,
         search.runs,
-        search.rules.contains_key(&tenant.name),
+        search.rules.contains_key(&tenant.name)
+            || search.keys.iter().any(|(name, _)| name == &tenant.name),
     )
 }
 
@@ -343,20 +348,29 @@ fn opened(
     }
 }
 
+/// Whether the run is narrowed and opens none of *tenants*: it has no entry
+/// to write, so it does not read the file, the dry run as the real run
+/// (#3915). A file that breaks a constraint stops the sends for Sysdig, and
+/// there are none.
+fn opens_no_tenant(search: &Search<'_>, tenants: &[Tenant], full: bool) -> bool {
+    !full
+        && !tenants
+            .iter()
+            .any(|tenant| tenant_opened(search, tenant, full))
+}
+
 /// The run's entries.
 pub(crate) fn plan(search: &Search<'_>) -> Run {
     let mut run = Run {
         retire: search.retire,
         ..Run::default()
     };
-    if search.platform.is_some_and(|only| only != PLATFORM) {
-        return run;
-    }
     let workspace = search.workspace;
     let config = &search.owned.config;
-    if !plan::enabled_with(config, &[])
-        .iter()
-        .any(|name| name == PLATFORM)
+    if search.platform.is_some_and(|only| only != PLATFORM)
+        || !plan::enabled_with(config, &[])
+            .iter()
+            .any(|name| name == PLATFORM)
     {
         return run;
     }
@@ -364,6 +378,10 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         .iter()
         .map(Tenant::from_config)
         .collect();
+    let full = search.runs.contains(&StatusStrategy::Release) && !search.selecting;
+    if opens_no_tenant(search, &tenants, full) {
+        return run;
+    }
     let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
     let root = workspace.root();
     let read = sysdig_falco::read(workspace.fs().as_ref(), root, &names);
@@ -371,7 +389,6 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     if !run.issues.is_empty() {
         return run;
     }
-    let full = search.runs.contains(&StatusStrategy::Release) && !search.selecting;
     run.file.clone_from(&read.entries);
     let mut items: Vec<Item> = Vec::new();
     for tenant in &tenants {
@@ -408,9 +425,14 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             )
         });
         for entry in &file {
-            if wanted
-                .as_ref()
-                .is_some_and(|wanted| !wanted.contains(&entry.name))
+            let chosen = search
+                .keys
+                .iter()
+                .any(|(name, key)| name == &tenant.name && key == &entry.key());
+            if !chosen
+                && wanted
+                    .as_ref()
+                    .is_some_and(|wanted| !wanted.contains(&entry.name))
             {
                 continue;
             }
@@ -539,6 +561,33 @@ fn readers_first(
     }
     let mut slots: Vec<Option<Item>> = removals.into_iter().map(Some).collect();
     out.into_iter().filter_map(|at| slots[at].take()).collect()
+}
+
+/// The names of the entries of `sysdig.toml` that a narrowed deploy of the
+/// rule *uuid* to *tenant* sends with it: what [`search`] chooses for a run
+/// that is not full (the entries the rule names, transitively through the
+/// entries that carry them, that the file holds on the tenant). A drift fix
+/// asks it, so the entries it holds a deploy back for are those the deploy
+/// sends. `None` when the file does not read: the deploy refuses, and every
+/// entry is taken as sent.
+pub(crate) fn entries_sent_with_rule(
+    workspace: &Workspace,
+    owned: &Owned,
+    tenant: &str,
+    uuid: &str,
+) -> Option<BTreeSet<String>> {
+    let tenant_names: Vec<String> = plan::tenants(&owned.config, &PlatformKey::new(PLATFORM))
+        .iter()
+        .map(|table| Tenant::from_config(table).name)
+        .collect();
+    let read = sysdig_falco::read(workspace.fs().as_ref(), workspace.root(), &tenant_names);
+    if !read.issues.is_empty() {
+        return None;
+    }
+    let file: Vec<&Entry> = read.on(tenant).collect();
+    let mut named = named_by_rules(workspace, &[uuid.to_owned()], &file);
+    named.retain(|name| file.iter().any(|entry| &entry.name == name));
+    Some(named)
 }
 
 /// The names the rules of *uuids* name on a tenant, and, transitively, the
@@ -920,6 +969,74 @@ mod tests {
         items.iter().map(Item::id).collect()
     }
 
+    /// A narrowed run writes the entry its key names on the tenant it names
+    /// it on, and no other: not the tenant's other entries, and not the same
+    /// entry on another tenant the run reaches for a rule.
+    #[test]
+    fn a_key_chooses_its_entry_on_its_tenant_alone() {
+        use opentide_schema::vocab::Vocabularies;
+        use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations/platforms");
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n\
+             [[tenants]]\nname = \"eu3\"\n[tenants.setup]\nurl = \"https://eu3.example\"\n\n\
+             [[tenants]]\nname = \"us1\"\n[tenants.setup]\nurl = \"https://us1.example\"\n\n\
+             [[lists]]\nname = \"first\"\ntenants = [\"eu3\", \"us1\"]\nitems = [\"a\"]\n\n\
+             [[lists]]\nname = \"second\"\ntenants = [\"eu3\", \"us1\"]\nitems = [\"b\"]\n"
+                .to_owned(),
+        );
+        let workspace = Workspace::open(
+            fs as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let first = Key {
+            kind: Kind::List,
+            name: "first".to_owned(),
+            append: false,
+        };
+        let keys = [("eu3".to_owned(), first)];
+        // A rule goes to `us1`, which opens it for the run.
+        let mut rules = IndexMap::new();
+        rules.insert(
+            "us1".to_owned(),
+            vec!["00000000-0000-4000-8099-000000000001".to_owned()],
+        );
+        let run = plan(&Search {
+            workspace: &workspace,
+            owned: &owned,
+            runs: &[StatusStrategy::Preview],
+            platform: Some(PLATFORM),
+            retire: false,
+            selecting: true,
+            keys: &keys,
+            rules: &rules,
+        });
+        assert!(run.issues.is_empty(), "{:?}", run.issues);
+        let planned: Vec<(&str, &str)> = run
+            .items
+            .iter()
+            .map(|item| (item.tenant.as_str(), item.key.name.as_str()))
+            .collect();
+        assert_eq!(planned, [("eu3", "first")]);
+    }
+
     #[test]
     fn a_full_run_opens_a_tenant_with_a_run_strategy_and_a_narrowed_one_a_tenant_with_rules() {
         use StatusStrategy::{Preview, Release};
@@ -1030,6 +1147,26 @@ mod tests {
         }
         let workspace = Workspace::open_os(Some(root.to_path_buf())).unwrap();
         (dir, workspace)
+    }
+
+    #[test]
+    fn a_rule_deploy_sends_the_entries_the_rule_names_and_no_others() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/golden/fixtures/deploy-falco-definitions");
+        let workspace = Workspace::open_os(Some(root)).unwrap();
+        let owned = Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let tune = "00000000-0000-4000-8099-000000000310";
+        // The rule's condition names `ci_runners`: that list is sent with it,
+        // and neither the macro it appends to nor the switched-off list is.
+        let sent = entries_sent_with_rule(&workspace, &owned, "eu3", tune).unwrap();
+        assert_eq!(sent.into_iter().collect::<Vec<_>>(), ["ci_runners"]);
+        // A rule the workspace does not hold names nothing.
+        let none = entries_sent_with_rule(&workspace, &owned, "eu3", "no-such-rule").unwrap();
+        assert!(none.is_empty());
     }
 
     fn recorded_item(name: &str, kind: Kind, append: bool, text: &str, id: &str) -> Item {

@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 use super::{resources, tools};
 use crate::app::Interrupt;
 use crate::env::Env;
+use crate::redact::{Redactor, workspace_redactor};
 
 /// What the server says of itself: `data/mcp/manifest.json`, edited by hand.
 const MANIFEST: &str = include_str!("../../data/mcp/manifest.json");
@@ -58,6 +59,18 @@ impl Manifest {
             .expect("the manifest's resource templates"),
         }
     }
+}
+
+/// The tools the server lists: the manifest's, and `backtest_rule` while a
+/// platform's backtest is available (`advertised`). If none were, the tool
+/// would answer `operation_unsupported` and not be listed, so no client plans
+/// around it.
+fn listed_tools(manifest: &ListToolsResult, advertised: bool) -> ListToolsResult {
+    let mut listed = manifest.clone();
+    if advertised && let Ok(tool) = from_value(super::backtest::definition()) {
+        listed.tools.push(tool);
+    }
+    listed
 }
 
 fn from_value<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {
@@ -155,6 +168,96 @@ impl State {
             }),
             interrupt,
         }
+    }
+
+    /// The folders the server reads its workspace from, as a run lists them
+    /// (`Run::workspaces`): `--repo`, the variables that name one, the
+    /// working directory; a relative one against that directory.
+    fn workspaces(&self) -> Vec<PathBuf> {
+        let cwd = self.cwd.clone().or_else(|| std::env::current_dir().ok());
+        let resolve = |path: &str| match &cwd {
+            Some(cwd) => cwd.join(path),
+            None => PathBuf::from(path),
+        };
+        let mut out: Vec<PathBuf> = self.repo.as_deref().map(resolve).into_iter().collect();
+        for name in ["OPENTIDE_TIDE_WORKSPACE", "OPENTIDE_REPO_ROOT"] {
+            if let Some(value) = self.env.get(name).filter(|value| !value.is_empty()) {
+                out.push(resolve(value));
+            }
+        }
+        out.extend(cwd);
+        out
+    }
+
+    /// What no answer may hold: the secrets of the server's variables and of
+    /// its workspaces' configuration, read again for each answer (the server
+    /// is long-lived, and a platform file can gain a credential meanwhile).
+    fn redactor(&self) -> Redactor {
+        workspace_redactor(&self.workspaces(), &self.env)
+    }
+
+    /// The `tools/call` result of `name`, its secrets masked.
+    fn call(
+        &self,
+        name: &str,
+        arguments: &serde_json::Map<String, Value>,
+        interrupt: Option<&Interrupt>,
+    ) -> Value {
+        let result = tools::call(name, arguments, &self.context(interrupt));
+        masked(result, &self.redactor())
+    }
+
+    /// The `resources/read` answer for `uri`, its secrets masked.
+    fn read(&self, uri: &str, interrupt: Option<&Interrupt>) -> Answer {
+        let redactor = self.redactor();
+        match resources::read(uri, &self.context(interrupt)) {
+            Answer::Result(result) => Answer::Result(masked(result, &redactor)),
+            Answer::Error(error) => Answer::Error(masked(error, &redactor)),
+        }
+    }
+}
+
+/// *value* with each secret of *redactor* masked in every string and key.
+///
+/// An answer repeats what the client sent (an unknown UUID, a URI, its
+/// percent escapes decoded) beside what the workspace holds; when that holds
+/// the value of a credential the server was given, the answer must not print
+/// it back, as the command line's usage errors do not (#2996, #3707). Only
+/// the secrets themselves are masked: a rule or a query that merely looks
+/// like a credential is the catalogue's text, which the client asked for.
+/// A string is masked before it is written as JSON, so an escaped secret is
+/// still found. The text of a `content` part is a JSON document already: a
+/// secret is escaped in it as JSON escapes it (a `"`, a `\`, a control
+/// character), and the redactor masks that form too (#3901).
+///
+/// Two keys of an object that mask to the same text (`S3cret` and `***`
+/// when `S3cret` is held) would be one key: the first in the object's key
+/// order is kept with its value, and the others are dropped (#3901). Which
+/// secret a key held is what the mask hides.
+fn masked(value: Value, redactor: &Redactor) -> Value {
+    if redactor.secrets.is_empty() {
+        return value;
+    }
+    match value {
+        Value::String(text) => Value::String(redactor.mask_secrets(&text)),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| masked(item, redactor))
+                .collect(),
+        ),
+        Value::Object(members) => {
+            let mut kept = serde_json::Map::new();
+            for (key, item) in members {
+                if let serde_json::map::Entry::Vacant(entry) =
+                    kept.entry(redactor.mask_secrets(&key))
+                {
+                    entry.insert(masked(item, redactor));
+                }
+            }
+            Value::Object(kept)
+        }
+        other => other,
     }
 }
 
@@ -344,12 +447,12 @@ impl Server {
 
     /// The answer to `tools/call`.
     pub fn call(&self, name: &str, arguments: &serde_json::Map<String, Value>) -> Answer {
-        Answer::Result(tools::call(name, arguments, &self.state.context(None)))
+        Answer::Result(self.state.call(name, arguments, None))
     }
 
     /// The answer to `resources/read`.
     pub fn read(&self, uri: &str) -> Answer {
-        resources::read(uri, &self.state.context(None))
+        self.state.read(uri, None)
     }
 }
 
@@ -390,7 +493,10 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
-        std::future::ready(Ok(self.manifest.tools.clone()))
+        std::future::ready(Ok(listed_tools(
+            &self.manifest.tools,
+            super::backtest::advertised(),
+        )))
     }
 
     async fn call_tool(
@@ -401,7 +507,7 @@ impl ServerHandler for Server {
         let arguments = request.arguments.unwrap_or_default();
         let result = self
             .apart(&context.ct, move |state, interrupt| {
-                tools::call(&request.name, &arguments, &state.context(Some(interrupt)))
+                state.call(&request.name, &arguments, Some(interrupt))
             })
             .await?;
         from_value::<CallToolResult>(complete(result))
@@ -432,7 +538,7 @@ impl ServerHandler for Server {
     ) -> Result<ReadResourceResponse, ErrorData> {
         let answer = self
             .apart(&context.ct, move |state, interrupt| {
-                resources::read(&request.uri, &state.context(Some(interrupt)))
+                state.read(&request.uri, Some(interrupt))
             })
             .await?;
         match answer {
@@ -619,6 +725,36 @@ mod tests {
         );
         assert!(!manifest.resources.resources.is_empty());
         assert!(!manifest.templates.resource_templates.is_empty());
+    }
+
+    #[test]
+    fn backtest_rule_is_listed_only_while_a_backtest_is_available() {
+        let manifest = Manifest::load("1.2.3");
+        let names = |advertised: bool| -> Vec<String> {
+            listed_tools(&manifest.tools, advertised)
+                .tools
+                .iter()
+                .map(|tool| tool.name.to_string())
+                .collect()
+        };
+        assert_eq!(names(false).len(), 11);
+        assert!(!names(false).contains(&"backtest_rule".to_owned()));
+        let listed = names(true);
+        assert_eq!(listed.len(), 12);
+        assert_eq!(listed.last().map(String::as_str), Some("backtest_rule"));
+        // The registry says a backtest has shipped: the server lists the tool.
+        assert!(super::super::backtest::advertised());
+        assert_eq!(
+            listed_tools(&manifest.tools, super::super::backtest::advertised())
+                .tools
+                .len(),
+            12
+        );
+        // The definition reads, and is the tool's own.
+        let definition = super::super::backtest::definition();
+        assert_eq!(definition["name"], super::super::backtest::TOOL);
+        assert_eq!(definition["inputSchema"]["type"], "object");
+        assert_eq!(definition["annotations"]["openWorldHint"], true);
     }
 
     #[test]
@@ -810,5 +946,107 @@ mod tests {
         let Answer::Result(_) = server.read("opentide://vocabularies") else {
             panic!("a bundled resource needs no workspace");
         };
+    }
+
+    /// #3707: each string and key is masked where it holds a secret, an
+    /// escaped one too; numbers, booleans, null and the rest of each string
+    /// are kept.
+    #[test]
+    fn an_answer_is_masked_in_every_string_and_key_and_nothing_else() {
+        let redactor = Redactor::new(
+            ["S3cret-v4lue".to_owned(), "qu\"ote-token".to_owned()],
+            Vec::<String>::new(),
+        );
+        let answer = json!({
+            "text": "Objective S3cret-v4lue not found",
+            "content": [{"type": "text", "text": "{\"error\": \"qu\\\"ote-token\"}"}],
+            "S3cret-v4lue": [1, true, null, "aS3cret-v4lueS3cret-v4lueb"],
+            "kept": "S3cret-v4lu",
+        });
+        assert_eq!(
+            masked(answer, &redactor),
+            json!({
+                "text": "Objective *** not found",
+                "content": [{"type": "text", "text": "{\"error\": \"***\"}"}],
+                "***": [1, true, null, "a******b"],
+                "kept": "S3cret-v4lu",
+            })
+        );
+        // No secret: the answer as it was, `***` and all.
+        let plain = json!({"a": ["S3cret-v4lue", "***", 2]});
+        assert_eq!(masked(plain.clone(), &Redactor::default()), plain);
+    }
+
+    /// #3901: keys that mask to one text are one key, the first in the
+    /// object's key order with its value; a secret in a JSON document the
+    /// answer carries as text is masked as JSON escapes it, a control
+    /// character too.
+    #[test]
+    fn keys_that_mask_alike_keep_the_first_and_escaped_secrets_are_masked() {
+        let redactor = Redactor::new(
+            [
+                "S3cret-v4lue".to_owned(),
+                "Other-s3cret".to_owned(),
+                "ctl\u{1}secret".to_owned(),
+            ],
+            Vec::<String>::new(),
+        );
+        // `***` sorts before any letter, `Other` before `S3cret`.
+        assert_eq!(
+            masked(json!({"S3cret-v4lue": 1, "Other-s3cret": 2}), &redactor),
+            json!({"***": 2})
+        );
+        assert_eq!(
+            masked(json!({"S3cret-v4lue": 1, "***": 3}), &redactor),
+            json!({"***": 3})
+        );
+        let document = json!({"error": "ctl\u{1}secret"}).to_string();
+        assert_eq!(document, "{\"error\":\"ctl\\u0001secret\"}");
+        assert_eq!(
+            masked(json!({"text": document}), &redactor),
+            json!({"text": "{\"error\":\"***\"}"})
+        );
+    }
+
+    /// The server reads its secrets from the folders a run would (`--repo`,
+    /// both variables, the working directory), each relative one against
+    /// the working directory; an empty variable names none.
+    #[test]
+    fn the_secrets_are_read_from_the_folders_a_run_reads() {
+        let state = |env: Env, cwd: Option<&str>, repo: Option<&str>| State {
+            env,
+            cwd: cwd.map(PathBuf::from),
+            repo: repo.map(str::to_owned),
+            version: "1".to_owned(),
+            workspace_problem: None,
+        };
+        let both = state(
+            Env::from_pairs([
+                ("OPENTIDE_REPO_ROOT", "/root"),
+                ("OPENTIDE_TIDE_WORKSPACE", "tide"),
+            ]),
+            Some("/cwd"),
+            Some("repo"),
+        );
+        assert_eq!(
+            both.workspaces(),
+            ["/cwd/repo", "/cwd/tide", "/root", "/cwd"].map(PathBuf::from)
+        );
+        let empty = state(
+            Env::from_pairs([
+                ("OPENTIDE_REPO_ROOT", ""),
+                ("OPENTIDE_TIDE_WORKSPACE", "/tide"),
+            ]),
+            Some("/cwd"),
+            Some("/repo"),
+        );
+        assert_eq!(
+            empty.workspaces(),
+            ["/repo", "/tide", "/cwd"].map(PathBuf::from)
+        );
+        // No working directory given: the process's.
+        let here = std::env::current_dir().unwrap();
+        let none = state(Env::from_pairs::<&str, &str>([]), None, Some("repo"));
+        assert_eq!(none.workspaces(), [here.join("repo"), here]);
     }
 }

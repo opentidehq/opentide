@@ -1,0 +1,11 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a window that is not a text is refused with its own value, not a type name
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  detection:
+    window: 5
+  cases:
+    - condition: "a > 5"

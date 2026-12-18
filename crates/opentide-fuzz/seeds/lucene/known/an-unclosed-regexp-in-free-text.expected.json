@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "ab /cd ef",
+    "diagnostics": [
+      {
+        "code": "lucene_parse_error",
+        "severity": "error",
+        "range": "0:3-0:9",
+        "message": "`/` starts a Lucene regular expression that is never closed (`/cd`); escape it as `\\/` or quote the value"
+      }
+    ],
+    "tokens": [
+      "0:0-0:2 string",
+      "0:4-0:6 string",
+      "0:7-0:9 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

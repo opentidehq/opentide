@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "a:/(((~(x)){4,27}){2,12}){3,35}/",
+    "diagnostics": [
+      {
+        "code": "lucene_regexp",
+        "severity": "warning",
+        "range": "0:2-0:32",
+        "message": "Elasticsearch 8.19 cannot compile this regular expression (determinizing it needs more work than `max_determinized_states` (10000) allows; narrow bounded repeats such as `.{1,128}`); it is too large for opentide to check against 9.x's `max_determinized_states` (10000); nested repetitions such as `((a+)+)+` and intersections (`&`) double the work at each level"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:32 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

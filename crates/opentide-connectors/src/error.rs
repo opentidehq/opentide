@@ -76,6 +76,10 @@ pub enum ConnectorError {
         address: String,
         /// What failed.
         reason: String,
+        /// The HTTP status of the answer that could not be read, `None`
+        /// where the failure is not an answer's (a body that could not be
+        /// received).
+        status: Option<u16>,
     },
     /// A tenant's settings that cannot be used: an `ssl` that is not true or
     /// false, a CA bundle that cannot be read, a proxy URL that is not one.
@@ -114,7 +118,8 @@ pub enum ConnectorError {
         message: String,
     },
     /// The tenant answered and refused: a query it cannot run, a rule it
-    /// will not take, a credential it does not accept. The
+    /// will not take. A credential it does not accept is
+    /// [`ConnectorError::Authentication`], not this. The
     /// message names the tenant; *detail* is the tenant's own words.
     #[error("{message}")]
     Refused {
@@ -126,6 +131,9 @@ pub enum ConnectorError {
         message: String,
         /// The tenant's reason, when it gave one.
         detail: Option<String>,
+        /// The HTTP status the tenant answered, `None` where nothing was
+        /// answered (a refusal found before any request went out).
+        status: Option<u16>,
     },
     /// The tenant refused the credentials: every call to the tenant fails
     /// alike. The
@@ -141,6 +149,38 @@ pub enum ConnectorError {
         message: String,
         /// What the tenant answered, when it is worth logging.
         detail: Option<String>,
+        /// The HTTP status the tenant answered, `None` where it answered
+        /// none (a credential file that cannot be read, a token that is not
+        /// there).
+        status: Option<u16>,
+    },
+    /// The tenant refused a request for what the credential may do (HTTP
+    /// `403`: the credential is known, a privilege is missing). Unlike
+    /// [`ConnectorError::Authentication`] (`401`, a credential the tenant does
+    /// not accept) a backtest falls back from a plan that needs the privilege
+    /// to one that does not.
+    #[error("{message}")]
+    Forbidden {
+        /// The platform's identifier.
+        platform: String,
+        /// The tenant's name.
+        tenant: String,
+        /// What the client says, in fixed words.
+        message: String,
+        /// What the tenant answered, when it is worth logging.
+        detail: Option<String>,
+    },
+    /// The backtester itself has no way to measure this rule on this tenant
+    /// (a language it cannot replay): nothing the tenant did, and nothing a
+    /// request answered for it.
+    #[error("{message}")]
+    Unsupported {
+        /// The platform's identifier.
+        platform: String,
+        /// The tenant's name.
+        tenant: String,
+        /// Why, in fixed words.
+        message: String,
     },
     /// An asynchronous search outlived its timeout and was stopped
     /// (a query that timed out, not a tenant that is down).
@@ -206,10 +246,12 @@ pub enum ConnectorError {
 }
 
 impl ConnectorError {
-    /// A refusal by the tenant *tenant* of *platform* (a [`ConnectorError::Refused`]).
+    /// A refusal by the tenant *tenant* of *platform* (a [`ConnectorError::Refused`]),
+    /// answered with the HTTP *status* (`None` where no answer came).
     pub fn refused(
         platform: &str,
         tenant: &str,
+        status: Option<u16>,
         message: impl Into<String>,
         detail: Option<String>,
     ) -> Self {
@@ -218,6 +260,7 @@ impl ConnectorError {
             tenant: tenant.to_owned(),
             message: message.into(),
             detail,
+            status,
         }
     }
 
@@ -239,13 +282,39 @@ impl ConnectorError {
         }
     }
 
-    /// The tenant *tenant* of *platform* refused the credentials.
-    pub fn authentication(platform: &str, tenant: &str, message: impl Into<String>) -> Self {
+    /// The tenant *tenant* of *platform* refused the credentials, answering
+    /// with the HTTP *status* (`None` where no answer came).
+    pub fn authentication(
+        platform: &str,
+        tenant: &str,
+        status: Option<u16>,
+        message: impl Into<String>,
+    ) -> Self {
         Self::Authentication {
             platform: platform.to_owned(),
             tenant: tenant.to_owned(),
             message: message.into(),
             detail: None,
+            status,
+        }
+    }
+
+    /// A privilege the credential lacks (HTTP `403`).
+    pub fn forbidden(platform: &str, tenant: &str, message: impl Into<String>) -> Self {
+        Self::Forbidden {
+            platform: platform.to_owned(),
+            tenant: tenant.to_owned(),
+            message: message.into(),
+            detail: None,
+        }
+    }
+
+    /// A rule the backtester has no way to measure here.
+    pub fn unsupported(platform: &str, tenant: &str, message: impl Into<String>) -> Self {
+        Self::Unsupported {
+            platform: platform.to_owned(),
+            tenant: tenant.to_owned(),
+            message: message.into(),
         }
     }
 
@@ -268,6 +337,21 @@ impl ConnectorError {
                 ..
             } if !detail.is_empty() => format!("{message}: {detail}"),
             other => other.to_string(),
+        }
+    }
+
+    /// The HTTP status of the answer this failure holds, when it holds one:
+    /// the [`ConnectorError::Authentication`], [`ConnectorError::Refused`] and
+    /// [`ConnectorError::Answer`] the tenant answered, a gateway's and an
+    /// inconclusive answer, and a [`ConnectorError::Forbidden`] (always `403`).
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Authentication { status, .. }
+            | Self::Refused { status, .. }
+            | Self::Answer { status, .. } => *status,
+            Self::Gateway { status, .. } | Self::Inconclusive { status, .. } => Some(*status),
+            Self::Forbidden { .. } => Some(403),
+            _ => None,
         }
     }
 
@@ -357,6 +441,7 @@ pub fn from_reqwest(
             tenant: label.tenant.clone(),
             address,
             reason,
+            status: None,
         }
     }
 }
@@ -375,6 +460,41 @@ mod tests {
         for status in [200, 400, 401, 403, 404, 407, 409, 428, 430, 499, 600] {
             assert!(!is_inconclusive(status), "{status}");
         }
+    }
+
+    #[test]
+    fn a_refusal_and_a_refused_credential_hold_the_status_they_were_built_with() {
+        let refused = ConnectorError::refused("splunk", "soc", Some(403), "no", None);
+        assert!(matches!(
+            refused,
+            ConnectorError::Refused {
+                status: Some(403),
+                ..
+            }
+        ));
+        assert_eq!(refused.status(), Some(403));
+        let authentication = ConnectorError::authentication("splunk", "soc", Some(401), "no");
+        assert!(matches!(
+            authentication,
+            ConnectorError::Authentication {
+                status: Some(401),
+                ..
+            }
+        ));
+        assert_eq!(authentication.status(), Some(401));
+        assert_eq!(
+            ConnectorError::refused("splunk", "soc", None, "no", None).status(),
+            None
+        );
+        assert_eq!(
+            ConnectorError::authentication("splunk", "soc", None, "no").status(),
+            None
+        );
+        assert_eq!(
+            ConnectorError::inconclusive("splunk", "soc", 503, "busy", None).status(),
+            Some(503)
+        );
+        assert_eq!(ConnectorError::Cancelled.status(), None);
     }
 
     #[test]

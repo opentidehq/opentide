@@ -288,6 +288,22 @@ fn condition_shape() {
         &rule(two, &format!("{MATCHED}  condition:\n    $e or !$f\n")),
         codes::YARAL_CONDITION_SHAPE,
     );
+    // A count compared with the literal first (`0 = #f`) is the same term as `#f = 0`.
+    assert_code(
+        &rule(two, &format!("{MATCHED}  condition:\n    $e or 0 = #f\n")),
+        codes::YARAL_CONDITION_SHAPE,
+    );
+    assert_code(
+        &rule(
+            two,
+            &format!("{MATCHED}  condition:\n    0 = #e and 0 = #f\n"),
+        ),
+        codes::YARAL_CONDITION_SHAPE,
+    );
+    assert_clean(&rule(
+        two,
+        &format!("{MATCHED}  condition:\n    0 < #e and 0 = #f\n"),
+    ));
     // An `or` group among event terms needs its parentheses.
     let outcome = "  outcome:\n    $n = count($e.metadata.id)\n";
     assert_code(

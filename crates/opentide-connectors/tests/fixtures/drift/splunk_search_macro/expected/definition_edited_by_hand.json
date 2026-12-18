@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "definition",
+      "kind": "changed",
+      "expected": "`corp_windows_process` user=\"$user$\" process_name=\"$process$\"",
+      "observed": "`corp_windows_process` user=\"$user$\""
+    }
+  ]
+}

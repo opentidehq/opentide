@@ -1226,12 +1226,17 @@ fn framework_credentials_placeholders_and_errors() {
     let legacy = credentials::resolve("$AZ-SECRET", &env, Resolve::Required, origin).unwrap();
     assert_eq!(legacy.credential.secret().unwrap().expose(), "legacy-value");
     assert_eq!(legacy.legacy_variable.as_deref(), Some("AZ-SECRET"));
-    // A variable set to nothing is the value, the empty string: only an
-    // unset one is missing.
-    let empty = env.clone().with("EMPTY_TOKEN", "");
-    for mode in [Resolve::Required, Resolve::Counting] {
-        let resolved = credentials::resolve("$EMPTY_TOKEN", &empty, mode, origin).unwrap();
-        assert_eq!(resolved.credential.secret().unwrap().expose(), "");
+    // A variable set to nothing, or to blanks, is unset: a credential the
+    // tenant would only refuse is reported as the unset variable it is.
+    for blank in ["", "  \t"] {
+        let empty = env.clone().with("EMPTY_TOKEN", blank);
+        let error =
+            credentials::resolve("$EMPTY_TOKEN", &empty, Resolve::Required, origin).unwrap_err();
+        assert_eq!(error.failure_code(), "command_failed", "{blank:?}");
+        assert!(error.to_string().contains("EMPTY_TOKEN"), "{error}");
+        let counted =
+            credentials::resolve("$EMPTY_TOKEN", &empty, Resolve::Counting, origin).unwrap();
+        assert!(counted.credential.secret().is_none(), "{blank:?}");
     }
 
     // A tenant's setup: ssl words, $VAR ssl, credentials.

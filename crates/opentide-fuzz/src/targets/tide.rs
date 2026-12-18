@@ -48,15 +48,24 @@ pub const TARGETS: &[Target] = &[
 ];
 
 fn tide(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    // Raw: the text up to the first invalid byte. Generated: an object.
-    match objects::mode(u) {
-        objects::Mode::Raw => exercise(LanguageId::TideYaml, text(u)),
-        objects::Mode::Generated => {
-            let object = objects::objects_from(u);
-            exercise(LanguageId::TideYaml, &object.text);
-        }
-    }
+    exercise(LanguageId::TideYaml, &document_from(u));
     Ok(())
+}
+
+/// The object file `tide` asks about: raw, the text up to the first invalid
+/// byte; generated, an object drawn from the rest.
+fn document_from(u: &mut Unstructured<'_>) -> String {
+    match objects::mode(u) {
+        objects::Mode::Raw => text(u).to_owned(),
+        objects::Mode::Generated => objects::objects_from(u).text,
+    }
+}
+
+/// The object file a saved input of `tide` is, read as the target reads it:
+/// what a known seed of `tide` is answered for (`crate::expected`).
+#[must_use]
+pub fn document(bytes: &[u8]) -> String {
+    document_from(&mut Unstructured::new(bytes))
 }
 
 fn from_node_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
@@ -429,6 +438,7 @@ pub fn semantic_run_in(
     let validation = workspace.validate(&ValidateOptions {
         query_check: Some(&opentide_analysis::queries::EngineQueries),
         compile_check: Some(&Compilers),
+        drift_policy: None,
         ..ValidateOptions::default()
     });
     let Ok(owned) = opentide_compile::Owned::new(

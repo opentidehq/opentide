@@ -1,0 +1,30 @@
+{
+  "synthetic": true,
+  "answer": {
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {
+            "name": "Source",
+            "type": "string"
+          },
+          {
+            "name": "opentide_count",
+            "type": "long"
+          }
+        ],
+        "rows": [
+          [
+            "SecurityEvent",
+            1200000
+          ],
+          [
+            "Événements",
+            640233
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -12,7 +12,7 @@ API reference is served behind a sign-in, and no repository cassette records a r
 - `held/*.json`: what a console holds, one item of the `data` array of the read, written by hand from
   the members the deploy sends plus the members `sentinel_one::SELF_WRITTEN` and the scope ids
   (`accountId`, `siteId`, `groupId`) name. Their values are invented, and so are `tags` and
-  `coolOffSettings` (the plural, [#3599](https://github.com/opentidehq/opentide/issues/3599)),
+  `coolOffSetting` (the singular, which is no member, [#3599](https://github.com/opentidehq/opentide/issues/3599)),
   which stand for "a member added on the tenant"; no vendor document or recording shows the console
   answering them. Ids are near 1.9e18 on purpose: `ids_as_numbers` holds them as JSON numbers.
 - `expected/*.json`: the verdict and differences the read-back gives each case today, each checked by

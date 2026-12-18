@@ -144,6 +144,24 @@ fn extension_recommendation(recommended: &JsonValue) -> Check {
 
 const OPENTIDE_DIR: &str = ".opentide";
 
+/// What a platform's `backtest` capability reads in the checklist: `no` where
+/// no backtest exists, `no, target <fidelity>` while one is pending (the
+/// capability is `no` until a backtester ships), else the fidelity of the one
+/// that has (`replayed`, `native`, `estimated`).
+fn backtest_note(id: &str) -> String {
+    backtest_text(opentide_schema::platforms::get(id).map(|platform| platform.backtest))
+}
+
+/// [`backtest_note`] for the capability itself.
+fn backtest_text(support: Option<opentide_schema::platforms::BacktestSupport>) -> String {
+    use opentide_schema::platforms::BacktestSupport;
+    match support {
+        Some(BacktestSupport::Pending(fidelity)) => format!("no, target {fidelity}"),
+        Some(BacktestSupport::Available(fidelity)) => fidelity.to_string(),
+        Some(BacktestSupport::Unsupported) | None => "no".to_owned(),
+    }
+}
+
 /// One line of the checklist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
@@ -1178,7 +1196,14 @@ impl Doctor<'_> {
         Check::new(
             "platforms_enabled",
             "pass",
-            format!("Enabled: {}", enabled.join(", ")),
+            format!(
+                "Enabled: {}",
+                enabled
+                    .iter()
+                    .map(|id| format!("{id} (backtest {})", backtest_note(id)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         )
     }
 
@@ -1616,9 +1641,7 @@ impl Doctor<'_> {
     fn gitlab_resource_group(&self, offline: bool) -> Option<Check> {
         const CODE: &str = "gitlab_resource_group";
         let pipeline = std::fs::read_to_string(self.workspace.join(".gitlab-ci.yml")).ok()?;
-        if !pipeline.contains(&format!("resource_group: {}", gitlab::GROUP)) {
-            return None;
-        }
+        let group = gitlab::group_of(&pipeline)?;
         if offline {
             return Some(Check::new(CODE, "skip", "Not checked: --offline"));
         }
@@ -1634,8 +1657,7 @@ impl Doctor<'_> {
                     CODE,
                     "skip",
                     format!(
-                        "Not checked: OPENTIDE_GITLAB_TOKEN is not set, so the process mode of the resource group {} is not read",
-                        gitlab::GROUP
+                        "Not checked: OPENTIDE_GITLAB_TOKEN is not set, so the process mode of the resource group {group} is not read"
                     ),
                 )
                 .fix("set OPENTIDE_GITLAB_TOKEN to a token with the read_api scope (and OPENTIDE_GITLAB_PROJECT, when origin is not the project)"),
@@ -1653,7 +1675,7 @@ impl Doctor<'_> {
                 .fix("set OPENTIDE_GITLAB_PROJECT to the project's id or path, with origin an https:// or ssh URL of the GitLab"),
             );
         };
-        let url = project.url();
+        let url = project.url_of(group);
         let environment = opentide_connectors::Environment::from_pairs(self.cx.env.iter());
         let set_it = format!(
             "curl --request PUT --header \"PRIVATE-TOKEN: <token>\" \"{url}?process_mode={}\" (the token needs the api scope and Maintainer access)",
@@ -1662,6 +1684,7 @@ impl Doctor<'_> {
         Some(gitlab_row(
             gitlab::fetch(&url, token, &environment, self.cx.proxy),
             &set_it,
+            group,
         ))
     }
 
@@ -2051,15 +2074,14 @@ impl Doctor<'_> {
 
 /// The `gitlab_resource_group` row for what GitLab answered (#2298): only
 /// `oldest_first` passes, and `set_it` is the call that sets it.
-fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
+fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str, group: &str) -> Check {
     const CODE: &str = "gitlab_resource_group";
     match answer {
         Ok(gitlab::Outcome::Ordered) => Check::new(
             CODE,
             "pass",
             format!(
-                "Resource group {} runs production deploys {}",
-                gitlab::GROUP,
+                "Resource group {group} runs production deploys {}",
                 gitlab::WANTED
             ),
         ),
@@ -2067,8 +2089,7 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
             CODE,
             "warn",
             format!(
-                "Resource group {} has process mode {mode}: two queued production deploys can run newest first, and GitLab then fails the older one as outdated, so its rules are not deployed",
-                gitlab::GROUP
+                "Resource group {group} has process mode {mode}: two queued production deploys can run newest first, and GitLab then fails the older one as outdated, so its rules are not deployed"
             ),
         )
         .fix(set_it),
@@ -2076,8 +2097,7 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
             CODE,
             "skip",
             format!(
-                "Resource group {} not found: it does not exist yet (GitLab creates it with the first production job), or OPENTIDE_GITLAB_TOKEN cannot see the project",
-                gitlab::GROUP
+                "Resource group {group} not found: it does not exist yet (GitLab creates it with the first production job), or OPENTIDE_GITLAB_TOKEN cannot see the project"
             ),
         )
         .fix(format!(
@@ -2087,22 +2107,20 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
             CODE,
             "warn",
             format!(
-                "GitLab refused OPENTIDE_GITLAB_TOKEN (HTTP {status}) for the resource group {}",
-                gitlab::GROUP
+                "GitLab refused OPENTIDE_GITLAB_TOKEN (HTTP {status}) for the resource group {group}"
             ),
         )
         .fix("use a token with the read_api scope that can read the project, or pass --offline to skip network checks"),
         Ok(gitlab::Outcome::Unexpected(problem)) => Check::new(
             CODE,
             "warn",
-            format!("Could not read the resource group {} ({problem})", gitlab::GROUP),
+            format!("Could not read the resource group {group} ({problem})"),
         ),
         Err(error) => Check::new(
             CODE,
             "warn",
             format!(
-                "Could not ask GitLab for the resource group {} ({error})",
-                gitlab::GROUP
+                "Could not ask GitLab for the resource group {group} ({error})"
             ),
         )
         .fix("check the network or --proxy, or pass --offline to skip network checks"),
@@ -2758,6 +2776,52 @@ mod tests {
         );
     }
 
+    /// A pipeline whose deploy jobs share one group (a tenant accepts both
+    /// strategies, #3680) is checked on that group, not on the production one
+    /// it no longer has: the row names it and GitLab is asked for it.
+    #[test]
+    fn the_gitlab_resource_group_check_reads_the_shared_group() {
+        use super::gitlab::tests::serve;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".gitlab-ci.yml"),
+            "deploy_staging:\n  resource_group: opentide-deploy\ndeploy_production:\n  resource_group: opentide-deploy\n  script: [true]\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap()
+        };
+        git(&["init", "-q"]);
+        let (port, asked) = serve("200 OK", r#"{"process_mode": "unordered"}"#);
+        let url = format!("http://127.0.0.1:{port}/detections/catalogue.git");
+        assert!(git(&["remote", "add", "origin", &url]).status.success());
+        let found = resource_group_check(dir.path(), &token_env(&[]), false).unwrap();
+        assert_eq!(found.status, "warn", "{}", found.message);
+        assert!(
+            found
+                .message
+                .starts_with("Resource group opentide-deploy has process mode unordered"),
+            "{}",
+            found.message
+        );
+        let fix = found.fix.as_deref().unwrap();
+        assert!(
+            fix.contains("resource_groups/opentide-deploy?process_mode=oldest_first"),
+            "{fix}"
+        );
+        let request = asked.join().unwrap().to_lowercase();
+        assert!(
+            request.starts_with(
+                "get /api/v4/projects/detections%2fcatalogue/resource_groups/opentide-deploy "
+            ),
+            "{request}"
+        );
+    }
+
     /// What GitLab says of the group is a check's status: only `oldest_first`
     /// passes, another mode warns with the fix, never with the token (#2298).
     /// GitLab is a stand-in listener, and origin names it.
@@ -2983,7 +3047,10 @@ mod tests {
             get("configuration"),
             [("pass", "1 configuration file loads")]
         );
-        assert_eq!(get("platforms_enabled"), [("pass", "Enabled: elastic")]);
+        assert_eq!(
+            get("platforms_enabled"),
+            [("pass", "Enabled: elastic (backtest native)")]
+        );
         assert!(get("platform_sdk").is_empty());
         assert_eq!(
             get("credentials"),
@@ -3458,5 +3525,24 @@ mod tests {
                 .starts_with(".vscode/settings.json maps objects to .opentide/schemas/opentide.schema.json in yaml.schemas"),
             "{settings:?}"
         );
+    }
+
+    #[test]
+    fn a_platform_s_backtest_capability_reads_by_state_and_fidelity() {
+        // One per arm of the registry's three states, through real platforms.
+        assert_eq!(backtest_note("sentinel"), "replayed");
+        assert_eq!(backtest_note("elastic"), "native");
+        assert_eq!(backtest_note("datadog"), "estimated");
+        assert_eq!(backtest_note("harfanglab"), "no");
+        assert_eq!(backtest_note("not-a-platform"), "no");
+        // No platform is pending now, so the arm is read from the capability.
+        use opentide_schema::platforms::{BacktestSupport as B, Fidelity as F};
+        assert_eq!(
+            backtest_text(Some(B::Pending(F::Native))),
+            "no, target native"
+        );
+        assert_eq!(backtest_text(Some(B::Available(F::Replayed))), "replayed");
+        assert_eq!(backtest_text(Some(B::Unsupported)), "no");
+        assert_eq!(backtest_text(None), "no");
     }
 }

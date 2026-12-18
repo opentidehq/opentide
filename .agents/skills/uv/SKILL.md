@@ -38,7 +38,7 @@ opentide compiles its analysis engine (`bindings/python/`, PyO3 bindings of the 
 
 - `uv sync` builds the editable install with the `develop` cargo profile (`[tool.uv] config-settings-package`: `build-args = "--profile develop"`) and puts the module in `src/opentide/`, so rustup must be on `PATH` (cargo runs the release `rust-toolchain.toml` pins; the declared `rust-version`, 1.95, which `yara-x-parser` and `yara-x-fmt` need, is not checked by any job). The root `cache-keys` rebuild it when the workspace's manifests, lock, sources or embedded data (`data/catalogs/`, `highlights/`) change. To force a rebuild: `uv sync --reinstall-package opentide`.
 - `maturin develop --uv --profile develop` (with `maturin` from `uvx maturin@1.16.0` or `pipx`) rebuilds the module in place, the same editable install, without a full `uv sync`.
-- `uv build` builds the sdist (`maturin sdist`: the workspace's build inputs, not its test data) and a `cp311-abi3-<platform>` wheel with the same `develop` profile. The published wheels are `release` builds by `.github/workflows/release-pipeline.yml` (PyO3/maturin-action); `uvx maturin@1.16.0 build --release --locked` builds one locally.
+- `uv build` builds the sdist (`maturin sdist`: the workspace's build inputs, not its test data) and a `cp311-abi3-<platform>` wheel in `[tool.maturin]`'s `release` profile: `[tool.uv]`'s `config-settings-package` reaches `uv sync`, not `uv build` (uv 0.13.16: maturin says "Using build options profile … from pyproject.toml" and cargo finishes the `release` profile). `uv build --wheel -C "build-args=--profile develop"` packs the module `uv sync` compiled instead; the wheel E2E tests build theirs so (`--profile dev` under `cargo llvm-cov show-env`, which `maturin develop --profile dev` compiled). The published wheels are `release` builds by `.github/workflows/release-pipeline.yml` (PyO3/maturin-action); `uvx maturin@1.16.0 build --release --locked` builds one locally.
 - CI's gate builds the wheel once (`maturin build --profile dev` in `build`); the Python jobs run `uv sync --group dev --no-install-project`, `uv pip install` that wheel, copy its `_native` module into `src/opentide/` (the tests import from `src/`) and set `UV_NO_SYNC=1`, so `uv run` never builds the project again, and `OPENTIDE_TEST_WHEELHOUSE`, so the wheel E2E tests install that wheel instead of building one.
 
 ## Dependency groups
@@ -59,7 +59,7 @@ test toolchain grouped; ruff and ty on their own), `github-actions` (one grouped
 are pinned by commit SHA with a `# vX.Y.Z` comment) and `pre-commit` (remote hooks only —
 ruff and ty run as local hooks from `uv.lock`) and `cargo` (the Rust workspace: minor and
 patch bumps grouped, majors on their own; the workspace's own `opentide*` crates and `vstd`,
-which moves with `xtask/verus.toml`, are ignored, and so are `signal-hook` and `compact_str` majors while crossterm and garde pin the old ones (one copy each, for cargo deny); the Datadog oracle's and the placeholder's locks have a second, grouped entry).
+which moves with `xtask/verus.toml`, are ignored, and so are `signal-hook`, `compact_str` and `walkdir` majors while crossterm, garde and notify/gix-fs pin the old ones (one copy each, for cargo deny); the Datadog oracle's and the placeholder's locks have a second, grouped entry).
 
 To merge one:
 

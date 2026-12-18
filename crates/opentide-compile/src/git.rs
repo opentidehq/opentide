@@ -200,6 +200,9 @@ pub enum GitError {
     Failed(String),
     /// `OPENTIDE_PUSH_BASE` names no usable commit: a usage error (exit 2).
     PushBase(String),
+    /// The base holds something the run does not read (a link, a submodule
+    /// in a trusted folder): a usage error (exit 2).
+    Refused(String),
 }
 
 impl GitError {
@@ -212,7 +215,9 @@ impl GitError {
                  repository, or pass --all to read every rule file.",
                 dunce::simplified(searched).display()
             ),
-            Self::Failed(message) | Self::PushBase(message) => message.clone(),
+            Self::Failed(message) | Self::PushBase(message) | Self::Refused(message) => {
+                message.clone()
+            }
         }
     }
 
@@ -221,7 +226,7 @@ impl GitError {
     #[must_use]
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::PushBase(_) => 2,
+            Self::PushBase(_) | Self::Refused(_) => 2,
             Self::MissingCheckout(_) | Self::Failed(_) => 1,
         }
     }
@@ -435,6 +440,17 @@ struct Commit {
 }
 
 impl Repo {
+    /// The committer time of `id`, in seconds since the epoch (0 when it
+    /// cannot be read).
+    fn seconds(&self, id: ObjectId) -> i64 {
+        let mut buf = Vec::new();
+        self.odb
+            .find_commit(&id, &mut buf)
+            .ok()
+            .and_then(|commit| commit.time().ok())
+            .map_or(0, |time| time.seconds)
+    }
+
     fn commit(&self, id: ObjectId) -> Option<Commit> {
         let mut buf = Vec::new();
         let commit = self.odb.find_commit(&id, &mut buf).ok()?;
@@ -1468,6 +1484,358 @@ pub fn deleted_paths(
         Some(range) => deleted_between(&range.repo, range.base, range.head),
         None => Ok(Vec::new()),
     }
+}
+
+/// How the run's diff changed a file (`opentide backtest --changed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeState {
+    /// The base has no such file.
+    Added,
+    /// Both sides have it, with different content.
+    Modified,
+    /// The head has no such file.
+    Deleted,
+}
+
+/// A file the run's diff changed, with what its base held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedRule {
+    /// Its path, relative to the git top level.
+    pub path: String,
+    /// How the diff changed it.
+    pub state: ChangeState,
+    /// What the base held (read as UTF-8, invalid bytes replaced): `None` for
+    /// a file the diff added, or when the diff has no base (a root commit, a
+    /// push that created its branch).
+    pub base: Option<String>,
+    /// What the head holds (read as UTF-8, invalid bytes replaced): `None` for
+    /// a file the diff deleted. A checkout whose files were restored from the
+    /// base (`opentide setup ci` restores the trusted configuration) has the
+    /// head's content only here.
+    pub head: Option<String>,
+}
+
+/// The files [`changed_paths_noted`]'s diff changed, each with its state and
+/// the content its base held, sorted by path: what a backtest needs to find
+/// the base version of a changed rule and to retire a deleted one. `keep`
+/// says which paths to return (a rule file), so no other blob is read. The
+/// diff is the same one, so a base it cannot find is the same error; the
+/// note is [`changed_paths_noted`]'s.
+///
+/// # Errors
+///
+/// [`GitError`]: the checkout cannot be found or read, or the diff's base
+/// cannot be found.
+pub fn changed_rules(
+    workspace: &Path,
+    cwd: &Path,
+    env: Env<'_>,
+    source: DiffSource,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<ChangedRule>, Option<String>), GitError> {
+    let Some(range) = diff_range(workspace, cwd, env, source)? else {
+        return Ok((Vec::new(), None));
+    };
+    let rules = changed_rules_between(&range.repo, range.base, range.head, keep)?;
+    Ok((rules, range.note))
+}
+
+/// One revision of a file on the branch: the commit that made the file what it
+/// is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    /// The commit.
+    pub commit: String,
+    /// The commit's committer time, in seconds since the epoch.
+    pub seconds: i64,
+    /// What the file held after the commit; `None` when the commit deleted it.
+    pub content: Option<Vec<u8>>,
+}
+
+/// A file's revisions on a branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileHistory {
+    /// Where the file changed, newest first, down to the first change at or
+    /// before the floor it was asked for.
+    pub revisions: Vec<Revision>,
+    /// Whether the walk reached that change (or the first commit of the
+    /// branch). `false`: a shallow clone ends before it, so what the file held
+    /// at the floor is unknown.
+    pub complete: bool,
+}
+
+/// The history of each file now in `folder` (relative to `workspace`, as `/`)
+/// along the first parents from HEAD: for each file the commits that changed
+/// it, newest first, down to the first at or before `floor` (seconds since the
+/// epoch), the revision that was in force then. One walk serves every file,
+/// and a commit that leaves the folder as it was costs one comparison.
+///
+/// `None` when the checkout has no commit. A shallow clone's oldest commit is
+/// the revision in force for what it holds when it is at or before the floor;
+/// a file whose walk ends at the edge before that is not `complete`.
+///
+/// # Errors
+///
+/// [`GitError`]: no checkout holds `workspace`, or an object cannot be read.
+pub fn folder_history(
+    workspace: &Path,
+    env: Env<'_>,
+    folder: &str,
+    floor: i64,
+) -> Result<Option<std::collections::BTreeMap<String, FileHistory>>, GitError> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let os = os_env(env);
+    let (top, _) = discover_with(workspace, &os)
+        .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
+    let repo = open_with(workspace, &os)?;
+    let Some(head) = head_commit(&repo) else {
+        return Ok(None);
+    };
+    let top = std::fs::canonicalize(&top).unwrap_or(top);
+    let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let prefix = root
+        .strip_prefix(&top)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let folder = folder.trim_matches('/');
+    let path = if prefix.is_empty() {
+        folder.to_owned()
+    } else {
+        format!("{prefix}/{folder}")
+    };
+    let entries = |id: ObjectId| -> Result<BTreeMap<String, ObjectId>, GitError> {
+        Ok(tree_entries(&repo, id, &path)?
+            .into_iter()
+            .filter(|(_, _, blob)| *blob)
+            .map(|(name, oid, _)| (name, oid))
+            .collect())
+    };
+    let blob = |oid: &ObjectId| -> Result<Vec<u8>, GitError> {
+        let mut buf = Vec::new();
+        repo.odb
+            .find_blob(oid, &mut buf)
+            .map(|found| found.data.to_vec())
+            .map_err(|error| failed(format!("Could not find git object {oid}: {error}")))
+    };
+    let mut current = head;
+    let mut here = entries(current)?;
+    let mut pending: BTreeSet<String> = here.keys().cloned().collect();
+    let mut found: BTreeMap<String, FileHistory> = pending
+        .iter()
+        .map(|name| (name.clone(), FileHistory::default()))
+        .collect();
+    while !pending.is_empty() {
+        let commit = repo
+            .commit(current)
+            .ok_or_else(|| failed(format!("Could not find git commit {current}")))?;
+        let seconds = repo.seconds(current);
+        let revision = |oid: Option<&ObjectId>| -> Result<Revision, GitError> {
+            Ok(Revision {
+                commit: current.to_string(),
+                seconds,
+                content: oid.map(blob).transpose()?,
+            })
+        };
+        let Some(parent) = commit.parents.first().copied() else {
+            // The first commit: every file still pending began here.
+            for name in std::mem::take(&mut pending) {
+                let history = found.entry(name.clone()).or_default();
+                if let Some(oid) = here.get(&name) {
+                    history.revisions.push(revision(Some(oid))?);
+                }
+                history.complete = true;
+            }
+            break;
+        };
+        // A shallow clone names a parent it does not hold: the walk ends. A
+        // file's version in force at the floor is the one this oldest held
+        // commit has when the commit is at or before the floor (every later
+        // change is already a revision); otherwise it is unknown.
+        if repo.commit(parent).is_none() {
+            if seconds <= floor {
+                for name in std::mem::take(&mut pending) {
+                    let history = found.entry(name.clone()).or_default();
+                    if let Some(oid) = here.get(&name) {
+                        history.revisions.push(revision(Some(oid))?);
+                    }
+                    history.complete = true;
+                }
+            }
+            break;
+        }
+        let before = entries(parent)?;
+        for name in pending.clone() {
+            let (now, then) = (here.get(&name), before.get(&name));
+            if now == then {
+                continue;
+            }
+            let history = found.entry(name.clone()).or_default();
+            history.revisions.push(revision(now)?);
+            if seconds <= floor {
+                history.complete = true;
+                pending.remove(&name);
+            }
+        }
+        current = parent;
+        here = before;
+    }
+    Ok(Some(found))
+}
+
+/// The files of the base commit under one folder: path and bytes.
+pub type BaseFiles = Vec<(String, Vec<u8>)>;
+
+/// The files the **base** of the run's diff holds under `under` (a folder
+/// relative to `workspace`, as `/`, such as `.opentide/configurations`), each
+/// with its path relative to `workspace` and its bytes: the trusted copy of a
+/// folder a change may edit (`opentide backtest --changed` reads the budgets
+/// and the platforms' settings from here, so a change never judges itself).
+/// `None` when the diff has no base (a root commit, a push that created its
+/// branch, a checkout with no commit): nothing is trusted then. The same
+/// diff, so the same errors as [`changed_rules`]'s.
+///
+/// # Errors
+///
+/// [`GitError`]: the checkout cannot be found or read, or the base cannot be
+/// found (a shallow checkout without it).
+pub fn base_files(
+    workspace: &Path,
+    cwd: &Path,
+    env: Env<'_>,
+    source: DiffSource,
+    under: &str,
+) -> Result<Option<BaseFiles>, GitError> {
+    let Some(range) = diff_range(workspace, cwd, env, source)? else {
+        return Ok(None);
+    };
+    let Some(base) = range.base else {
+        return Ok(None);
+    };
+    let os = os_env(env);
+    let (top, _) = discover_with(workspace, &os)
+        .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
+    let top = std::fs::canonicalize(&top).unwrap_or(top);
+    let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let prefix = root
+        .strip_prefix(&top)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let folder = under.trim_matches('/');
+    let wanted = if prefix.is_empty() {
+        format!("{folder}/")
+    } else {
+        format!("{prefix}/{folder}/")
+    };
+    let mut files = Vec::new();
+    // Every file of the base, as the additions of an empty tree.
+    for change in tree_changes(&range.repo, None, base)? {
+        let gix_diff::tree::recorder::Change::Addition {
+            entry_mode,
+            path,
+            oid,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        let path = String::from_utf8_lossy(&path).into_owned();
+        if entry_mode.is_tree() || !path.starts_with(&wanted) {
+            continue;
+        }
+        if !entry_mode.is_blob() {
+            return Err(GitError::Refused(format!(
+                "{path} is a link or a submodule in the base: links and submodules under \
+                 {folder} are not read from the base, so the configuration cannot be trusted. \
+                 Commit it as a regular file."
+            )));
+        }
+        let mut buf = Vec::new();
+        let blob = range
+            .repo
+            .odb
+            .find_blob(&oid, &mut buf)
+            .map_err(|error| failed(format!("Could not find git object {oid}: {error}")))?;
+        let relative = path
+            .strip_prefix(&format!("{prefix}/"))
+            .or_else(|| path.strip_prefix(&prefix))
+            .unwrap_or(&path)
+            .trim_start_matches('/')
+            .to_owned();
+        files.push((relative, blob.data.to_vec()));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(Some(files))
+}
+
+/// The blob `oid` as text.
+fn blob_text(repo: &Repo, oid: &ObjectId) -> Result<String, GitError> {
+    let mut buf = Vec::new();
+    let blob = repo
+        .odb
+        .find_blob(oid, &mut buf)
+        .map_err(|error| failed(format!("Could not find git object {oid}: {error}")))?;
+    Ok(String::from_utf8_lossy(blob.data).into_owned())
+}
+
+/// [`changed_rules`] between two commits.
+fn changed_rules_between(
+    repo: &Repo,
+    base: Option<ObjectId>,
+    head: ObjectId,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<Vec<ChangedRule>, GitError> {
+    use gix_diff::tree::recorder::Change;
+    let mut rules = Vec::new();
+    for change in tree_changes(repo, base, head)? {
+        let (state, entry_mode, path, previous, current) = match change {
+            Change::Addition {
+                entry_mode,
+                path,
+                oid,
+                ..
+            } => (ChangeState::Added, entry_mode, path, None, Some(oid)),
+            Change::Modification {
+                entry_mode,
+                path,
+                previous_oid,
+                oid,
+                ..
+            } => (
+                ChangeState::Modified,
+                entry_mode,
+                path,
+                Some(previous_oid),
+                Some(oid),
+            ),
+            Change::Deletion {
+                entry_mode,
+                path,
+                oid,
+                ..
+            } => (ChangeState::Deleted, entry_mode, path, Some(oid), None),
+        };
+        let path = String::from_utf8_lossy(&path).into_owned();
+        if entry_mode.is_tree() || !keep(&path) {
+            continue;
+        }
+        let base = match previous {
+            Some(oid) => Some(blob_text(repo, &oid)?),
+            None => None,
+        };
+        let head = match current {
+            Some(oid) => Some(blob_text(repo, &oid)?),
+            None => None,
+        };
+        rules.push(ChangedRule {
+            path,
+            state,
+            base,
+            head,
+        });
+    }
+    rules.sort_by(|a, b| a.path.cmp(&b.path));
+    rules.dedup_by(|a, b| a.path == b.path);
+    Ok(rules)
 }
 
 /// The commits the run's diff spans; `None` for a local checkout with no
@@ -3138,13 +3506,18 @@ struct Decided {
 /// the workspace (`deployment_state_ignore`'s probes).
 /// The Sysdig Falco definitions' state (`.opentide/states/sysdig-falco/`) is
 /// probed as well: ids lost to an ignore rule would duplicate every append.
-const STATE_PROBES: [&str; 6] = [
+/// So is the Splunk search macros' state (`.opentide/states/splunk-macros/`,
+/// deployment-state 1.19): a macro deploy created and git never saw would
+/// be someone else's to the next run (`splunk_macro_name_taken`).
+const STATE_PROBES: [&str; 8] = [
     ".opentide/",
     ".opentide/states/",
     ".opentide/states/deployment/",
     ".opentide/states/deployment/00000000-0000-4000-8000-000000000000.json",
     ".opentide/states/sysdig-falco/",
     ".opentide/states/sysdig-falco/tenant.json",
+    ".opentide/states/splunk-macros/",
+    ".opentide/states/splunk-macros/tenant.json",
 ];
 
 /// The ignore rule that hides `.opentide/states/deployment/` of the
@@ -3198,7 +3571,7 @@ pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
         .map(|path| decided_pattern(&mut stack, &path))
         .collect();
     let ignored = |found: &Option<Decided>| found.as_ref().is_some_and(|found| found.excluded);
-    if ![2, 3, 4, 5].iter().any(|at| ignored(&results[*at])) {
+    if !(2..STATE_PROBES.len()).any(|at| ignored(&results[at])) {
         return None;
     }
     if let Some(decided) = results.iter().flatten().find(|decided| decided.excluded) {
@@ -3713,7 +4086,8 @@ mod tests {
         // A negation for the shards keeps them.
         std::fs::write(
             root.join(".gitignore"),
-            ".opentide/states/*\n!.opentide/states/deployment/\n!.opentide/states/sysdig-falco/\n",
+            ".opentide/states/*\n!.opentide/states/deployment/\n!.opentide/states/sysdig-falco/\n\
+             !.opentide/states/splunk-macros/\n",
         )
         .unwrap();
         assert_eq!(state_ignore(root, &no_env), None);
@@ -3721,6 +4095,27 @@ mod tests {
         std::fs::write(root.join(".gitignore"), ".opentide/states/sysdig-falco/\n").unwrap();
         let rule = state_ignore(root, &no_env).unwrap();
         assert_eq!(rule.pattern, ".opentide/states/sysdig-falco/");
+        // And the Splunk macros' state: hiding the folder, or its files, alone counts.
+        std::fs::write(root.join(".gitignore"), ".opentide/states/splunk-macros/\n").unwrap();
+        let rule = state_ignore(root, &no_env).unwrap();
+        assert_eq!(rule.pattern, ".opentide/states/splunk-macros/");
+        std::fs::write(
+            root.join(".gitignore"),
+            ".opentide/states/splunk-macros/*.json\n",
+        )
+        .unwrap();
+        let rule = state_ignore(root, &no_env).unwrap();
+        assert_eq!(rule.pattern, ".opentide/states/splunk-macros/*.json");
+        // Leaving the shards and the Falco state visible does not hide it.
+        std::fs::write(
+            root.join(".gitignore"),
+            ".opentide/states/*\n!.opentide/states/deployment/\n!.opentide/states/sysdig-falco/\n",
+        )
+        .unwrap();
+        assert_eq!(
+            state_ignore(root, &no_env).map(|rule| rule.pattern),
+            Some(".opentide/states/*".to_owned())
+        );
         // The shards themselves.
         std::fs::write(root.join(".gitignore"), "*.json\n").unwrap();
         let rule = state_ignore(root, &no_env).unwrap();

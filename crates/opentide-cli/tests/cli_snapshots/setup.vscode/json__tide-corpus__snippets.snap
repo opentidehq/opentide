@@ -113,7 +113,6 @@ objective:
   #organizations:
     #- 
   #watchlist: 
-  #report: 
   #tags:
     #- 
 
@@ -1128,7 +1127,6 @@ configurations:
     #organizations:
       #- 
     #watchlist: 
-    #report: 
     #tags:
       #- 
   #elastic:
@@ -1994,7 +1992,6 @@ configurations:
     #organizations:
       #- 
     #watchlist: 
-    #report: 
     #tags:
       #- 
   #elastic:
@@ -3046,7 +3043,6 @@ threat:
             "    #organizations:",
             "      #- ",
             "    #watchlist: ",
-            "    #report: ",
             "    #tags:",
             "      #- ",
             "  #elastic:",
@@ -3479,7 +3475,6 @@ threat:
             "  #organizations:",
             "    #- ",
             "  #watchlist: ",
-            "  #report: ",
             "  #tags:",
             "    #- "
         ]

@@ -17,6 +17,18 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`api_key_unset`](#api_key_unset) | An enabled sharing target has no API key. |
 | [`asset_unknown`](#asset_unknown) | A `visibility.toml` log source or detector names an asset that `[[assets]]` does not declare. |
 | [`authentication_failed`](#authentication_failed) | A tenant refused the check itself, not a query: its credentials, or the account's rights on it. |
+| [`backtest_duplicate_name`](#backtest_duplicate_name) | Two `[[overrides]]` entries, or two `[[exceptions]]` entries, of one `backtest.toml` have the same `name`. |
+| [`backtest_empty_conditions`](#backtest_empty_conditions) | An `[[overrides]]` entry of `backtest.toml` has empty `conditions`, or an empty list in them, or sets no budget key. |
+| [`backtest_exception_expired`](#backtest_exception_expired) | An `[[exceptions]]` entry's `expires` is before today (UTC): the exception no longer applies. |
+| [`backtest_exception_incomplete`](#backtest_exception_incomplete) | An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key. |
+| [`backtest_exception_overlap`](#backtest_exception_overlap) | Two `[[exceptions]]` entries for one rule both list a tenant, or both list none. |
+| [`backtest_exception_stale`](#backtest_exception_stale) | An `[[exceptions]]` entry names a rule the catalogue does not have, or a tenant the rule does not deploy to. |
+| [`backtest_exception_too_long`](#backtest_exception_too_long) | An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC). |
+| [`backtest_invalid_value`](#backtest_invalid_value) | A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is of the wrong type, out of range, or a literal secret; or a `backtest.toml` that is not valid TOML. |
+| [`backtest_missing_key`](#backtest_missing_key) | An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`. |
+| [`backtest_peak_below_mean`](#backtest_peak_below_mean) | A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has `daily_peak` below `daily_mean`. |
+| [`backtest_unknown_key`](#backtest_unknown_key) | A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take. |
+| [`backtest_unknown_selector`](#backtest_unknown_selector) | A `[[overrides]]` entry's `conditions` names a platform, tenant, status or severity that does not exist. |
 | [`binding_requires_1_1`](#binding_requires_1_1) | A signal binding (`reuse`) is written on an `objective::1.0` document, which only takes signal definitions. |
 | [`bitdefender_action_scope`](#bitdefender_action_scope) | An automatic action is not allowed for the rule's kind or target. |
 | [`bitdefender_actions_unsupported`](#bitdefender_actions_unsupported) | The block sets `actions`, and the tenant's subscription has no automatic actions. |
@@ -46,6 +58,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_tenant_unreachable`](#bitdefender_tenant_unreachable) | A call to the GravityZone tenant got no answer, so no further rule deploys to it. |
 | [`bitdefender_yara_ascii`](#bitdefender_yara_ascii) | A Bitdefender YARA signature holds a character that is not ASCII. |
 | [`bitdefender_yara_size`](#bitdefender_yara_size) | A Bitdefender YARA signature is longer than 30,000 characters. |
+| [`carbon_black_report_collision`](#carbon_black_report_collision) | Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach. |
+| [`carbon_black_report_removed`](#carbon_black_report_removed) | A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name. |
 | [`cbc_unknown_field`](#cbc_unknown_field) | A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field. |
 | [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a known relation. |
 | [`changed_diff`](#changed_diff) | `share push --changed` could not calculate which objects changed. |
@@ -145,6 +159,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`deployment_state_uuid_mismatch`](#deployment_state_uuid_mismatch) | A deployment state shard's file name and contents name different rules. |
 | [`deprecated_field`](#deprecated_field) | An object uses a field its schema marks as deprecated. |
 | [`doctor_checks_failed`](#doctor_checks_failed) | At least one `opentide doctor` check failed. |
+| [`drift_policy_invalid`](#drift_policy_invalid) | The drift policy, `.opentide/configurations/drift.toml`, does not read, or is ambiguous. |
 | [`duplicate_id`](#duplicate_id) | Two object files carry the same UUID. |
 | [`duplicate_name`](#duplicate_name) | Two `sharing.toml` blocks share a name. |
 | [`ecs_type_mismatch`](#ecs_type_mismatch) | The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index. |
@@ -222,7 +237,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_reserved_alias`](#exabeam_reserved_alias) | An Exabeam AS name is one of the Search guide's reserved words. |
 | [`exabeam_rgx_extract_limit`](#exabeam_rgx_extract_limit) | An Exabeam query has more than three RGX_EXTRACT calls. |
 | [`exabeam_rule_auto_disabled`](#exabeam_rule_auto_disabled) | Exabeam has stopped the rule on its own. |
-| [`exabeam_rule_missing`](#exabeam_rule_missing) | A rule to disable was already gone from Exabeam, so its id was removed. |
+| [`exabeam_rule_missing`](#exabeam_rule_missing) | A rule to disable or delete was already gone from Exabeam, so its id was removed. |
 | [`exabeam_rule_recreated`](#exabeam_rule_recreated) | The recorded Exabeam rule was gone, so deploy created it again. |
 | [`exabeam_schedule`](#exabeam_schedule) | A `schedule` recurrence is not one Exabeam takes. |
 | [`exabeam_schedule_retained`](#exabeam_schedule_retained) | The Exabeam rule keeps a schedule the block no longer sets. |
@@ -482,7 +497,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
-| [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is both a binding and a definition: it has `reuse` and a definition field. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
 | [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
@@ -495,6 +509,33 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
+| [`splunk_macro_args`](#splunk_macro_args) | An argument name of a `[[macros]]` entry is not valid, or is given twice. |
+| [`splunk_macro_arity`](#splunk_macro_arity) | A Splunk rule calls a macro with an argument count that no macro of that name has. |
+| [`splunk_macro_call`](#splunk_macro_call) | A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`. |
+| [`splunk_macro_changed`](#splunk_macro_changed) | A Splunk search macro was written on the tenant since the last deploy, and deploy overwrites it. |
+| [`splunk_macro_config`](#splunk_macro_config) | `macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape. |
+| [`splunk_macro_cycle`](#splunk_macro_cycle) | Search macros call each other in a cycle. |
+| [`splunk_macro_definition`](#splunk_macro_definition) | A macro's `definition`, or its `validation`, does not parse on its own. |
+| [`splunk_macro_depth`](#splunk_macro_depth) | Expanding a Splunk rule's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes. |
+| [`splunk_macro_duplicate`](#splunk_macro_duplicate) | Two enabled `[[macros]]` entries define one macro on a tenant. |
+| [`splunk_macro_expansion`](#splunk_macro_expansion) | With its macro calls expanded, a Splunk rule's search does not parse. |
+| [`splunk_macro_failed`](#splunk_macro_failed) | Splunk refused a search macro's write, so the saved searches that call it are held back. |
+| [`splunk_macro_in_use`](#splunk_macro_in_use) | A Splunk search macro to retire is still called. |
+| [`splunk_macro_managed`](#splunk_macro_managed) | A Splunk search macro to retire is shipped by an app, so it is not deleted. |
+| [`splunk_macro_name`](#splunk_macro_name) | A `[[macros]]` entry's `name` is not a Splunk macro name. |
+| [`splunk_macro_name_taken`](#splunk_macro_name_taken) | A Splunk search macro deploy would create is already on the tenant, and the state file does not record it. |
+| [`splunk_macro_not_deployed`](#splunk_macro_not_deployed) | A Splunk rule calls a macro that `platforms/splunk.toml` defines for other tenants, not for one the rule reaches. |
+| [`splunk_macro_not_visible`](#splunk_macro_not_visible) | A Splunk rule calls a macro that exists only in another app, shared with that app alone. |
+| [`splunk_macro_overwritten`](#splunk_macro_overwritten) | A Splunk search macro read back after deploy's write is not what deploy sent. |
+| [`splunk_macro_recreated`](#splunk_macro_recreated) | A Splunk search macro the state file records was gone from the tenant, and deploy created it again. |
+| [`splunk_macro_retirable`](#splunk_macro_retirable) | A Splunk search macro the state file records is no longer in the file for the tenant, and is kept until a run retires definitions. |
+| [`splunk_macro_retire_skipped`](#splunk_macro_retire_skipped) | A Splunk search macro was not retired because a saved search of the run failed on the tenant. |
+| [`splunk_macro_tenant`](#splunk_macro_tenant) | A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`. |
+| [`splunk_macro_unconfirmed`](#splunk_macro_unconfirmed) | A Splunk macro create got no answer, or a server error, and a read did not show it landed. |
+| [`splunk_macro_unknown`](#splunk_macro_unknown) | A Splunk rule calls a macro that no step of the resolution holds. |
+| [`splunk_macro_unverified`](#splunk_macro_unverified) | A Splunk search macro to retire is on a tenant with no committed snapshot. |
+| [`splunk_snapshot_drift`](#splunk_snapshot_drift) | A Splunk tenant's snapshot in the workspace differs from the tenant. |
+| [`splunk_sync_failed`](#splunk_sync_failed) | A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
 | [`sysdig_definition_duplicate`](#sysdig_definition_duplicate) | A name is defined more than once across the block's macros and lists. |
 | [`sysdig_definition_name`](#sysdig_definition_name) | A block macro or list name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
@@ -717,6 +758,305 @@ opentide validate query --live --platform splunk
 ### How to fix
 
 Check the credentials of the tenant named in `tenant` (the environment variables its setup names) and the account's rights on the tenant.
+
+## backtest_duplicate_name
+
+Two `[[overrides]]` entries, or two `[[exceptions]]` entries, of one `backtest.toml` have the same `name`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at each entry that repeats a name. Across layers a name is how an entry replaces the one before it (the bundled file, the workspace's, then a parent instance's), so within one file it must name one entry.
+
+### Example
+
+```toml
+[[overrides]]
+name = "twice"
+conditions = { severity = ["High"] }
+daily_mean = 2
+daily_peak = 10
+
+[[overrides]]
+name = "twice"
+conditions = { severity = ["Low"] }
+daily_mean = 3
+daily_peak = 12
+```
+
+### How to fix
+
+Give each entry its own `name`. An exception's name works best as a ticket id.
+
+## backtest_empty_conditions
+
+An `[[overrides]]` entry of `backtest.toml` has empty `conditions`, or an empty list in them, or sets no budget key.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the entry's `conditions` (or at the entry, when it sets no key). An empty `conditions` table is an error, not a match-all: `[budget]` is the match-all. An empty list matches nothing. An override that sets no budget key changes nothing.
+
+### Example
+
+```toml
+[[overrides]]
+name = "match-nothing-yet"
+conditions = {}
+daily_mean = 2
+daily_peak = 10
+```
+
+### How to fix
+
+Name at least one of `platforms`, `tenants`, `severity`, `status` and `flags`, each with at least one value, and at least one budget key (`daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach`, `grandfather`). To change every rule, edit `[budget]`.
+
+## backtest_exception_expired
+
+An `[[exceptions]]` entry's `expires` is before today (UTC): the exception no longer applies.
+
+Severity: warning. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at `expires`. `expires` is the last day the exception applies, so one that expires today is not expired. An expired exception is not an error, so trunk never turns red on a date: the rule is held to the budget it would have without it, and only the next change to the rule that is over that budget fails.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-5001"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+daily_mean = 60
+daily_peak = 150
+reason = "Entra ID migration."
+owner = "soc-detection"
+expires = 2026-12-12
+```
+
+### How to fix
+
+Delete the exception, or renew it (a new `expires`, within `max_exception_days`) through a reviewed change.
+
+## backtest_exception_incomplete
+
+An `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the entry. An exception is a reviewed budget for one rule: it says why the volume is acceptable, who answers for it and when it ends, and it sets at least one budget key (`breach = "off"` alone counts).
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-4002"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+daily_mean = 6
+daily_peak = 30
+reason = "No owner."
+expires = 2027-01-15
+```
+
+### How to fix
+
+Add the missing `reason`, `owner` or `expires`, or the budget key the exception sets. An exception without `name` or `rule` is `backtest_missing_key`.
+
+## backtest_exception_overlap
+
+Two `[[exceptions]]` entries for one rule both list a tenant, or both list none.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the later entry. Overlap is checked whatever the expiry dates. An exception for every tenant and one that lists tenants do not overlap: the one that lists the tenant applies, and, if it has expired, the one for every tenant does.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-4004"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod", "sentinel-dev"]
+daily_mean = 6
+daily_peak = 30
+reason = "First."
+owner = "soc-detection"
+expires = 2027-01-15
+
+[[exceptions]]
+name = "DET-4005"             # sentinel-prod is listed by both
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 7
+daily_peak = 30
+reason = "Second."
+owner = "soc-detection"
+expires = 2027-01-15
+```
+
+### How to fix
+
+Keep one exception for the rule and tenant, or give each a disjoint `tenants` list.
+
+## backtest_exception_stale
+
+An `[[exceptions]]` entry names a rule the catalogue does not have, or a tenant the rule does not deploy to.
+
+Severity: warning. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the entry (or at the listed tenant). A rule is measured only where its release would deploy it, so an exception on a rule whose status does not deploy (a `DEVELOPMENT` rule, say) is stale too until the rule is promoted. The exception applies to nothing, so a change that deletes the rule, or drops the tenant from its routing, is never blocked by the exception that names it.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-5002"
+rule = "00000000-0000-4000-8000-000000000000"
+daily_mean = 6
+daily_peak = 30
+reason = "The rule was deleted."
+owner = "soc-detection"
+expires = 2027-01-15
+```
+
+### How to fix
+
+Delete the exception, or correct the rule's UUID or the tenant's name.
+
+## backtest_exception_too_long
+
+An `[[exceptions]]` entry's `expires` is more than `max_exception_days` after today (UTC).
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at `expires`. The bound is checked against the current date, never a commit date, which the author sets and a shallow clone lacks. `max_exception_days` is 90 by default (1 to 365, in `[backtest]`); an exception that expires exactly that many days from today is allowed.
+
+### Example
+
+```toml
+[[exceptions]]
+name = "DET-4003"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+daily_mean = 6
+daily_peak = 30
+reason = "Too far away."
+owner = "soc-detection"
+expires = 2028-01-01
+```
+
+### How to fix
+
+Set `expires` no later than today plus `max_exception_days`, and renew the exception through a reviewed change when it lapses. Raising `max_exception_days` is a decision for whoever owns the budget.
+
+## backtest_invalid_value
+
+A value of `backtest.toml`, or of a tenant's `[tenants.backtest]` table, that is of the wrong type, out of range, or a literal secret; or a `backtest.toml` that is not valid TOML.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the value.
+
+**In `backtest.toml`**: a level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case); `window` is whole days from `"1d"` to `"90d"`; `timeout` is a positive whole number and `m`, `h` or `d`; `max_queries_per_rule` is a whole number from 1; `max_exception_days` from 1 to 365; `daily_mean` and `max_increase` are finite numbers from 0; `daily_peak` is a whole number from 0; `grandfather` is `true` or `false`; `expires` is a date (`2027-01-15`); `rule` is a lower-case canonical UUID; `name`, `reason` and `owner` are not empty or blank. A value of the wrong type is not converted: `daily_peak = 2.5` and `grandfather = "true"` are both refused.
+
+**In `[tenants.backtest]`**: `native_jobs` is `true` or `false`; every credential is a `$NAME` or `${NAME}` placeholder naming an environment variable. The message names the key and never the value, since these are credentials.
+
+### Example
+
+In `backtest.toml` (the message names the key and shows the value: the file holds no credential):
+
+```toml
+[budget]
+breach = "fail"
+```
+
+```text illustrative
+backtest_invalid_value: [budget] breach = "fail": expected one of "error", "warning", "info" or "off".
+```
+
+In a tenant's `[tenants.backtest]` table (the message never shows the value):
+
+```text illustrative
+backtest_invalid_value: the value is not a $NAME placeholder
+```
+
+### How to fix
+
+In `backtest.toml`, write the value the key takes (the list above, or the key's row in `docs/usage/configuration.md`). In `[tenants.backtest]`, write the credential as `$NAME` (for example `api_token = "$READONLY_API_TOKEN"`), set that variable in the environment, and write `native_jobs` as a boolean.
+
+## backtest_missing_key
+
+An `[[overrides]]` entry of `backtest.toml` has no `name` or no `conditions`, or an `[[exceptions]]` entry has no `name` or no `rule`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the entry. `name` is what merges an entry across layers and what a report names, so an entry without one cannot be layered. An override applies to the results its `conditions` match, and an exception to one rule.
+
+### Example
+
+```toml
+[[overrides]]
+daily_mean = 2
+daily_peak = 10
+```
+
+### How to fix
+
+Add the missing key: a unique `name`, and for an override the `conditions` it applies to; for an exception the `rule`'s UUID. An exception that lacks `reason`, `owner` or `expires` is `backtest_exception_incomplete`.
+
+## backtest_peak_below_mean
+
+A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has `daily_peak` below `daily_mean`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the `daily_mean` of the override or exception that set the larger mean (or of `[budget]`). A busiest day cannot average less than the mean, so `daily_peak` must be at least `daily_mean` once every override and exception is applied. The check resolves the budget of every rule and tenant of the catalogue, so it catches an override that raises only the mean, and an exception whose mean is above the bundled `daily_peak` of 25 when it sets no peak of its own. The message names the rule and the tenant it was found for, and where the mean and the peak came from.
+
+### Example
+
+```toml
+# The bundled daily_peak = 25 stays under this exception's mean.
+[[exceptions]]
+name = "DET-4001"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+reason = "Noisy by design."
+owner = "soc-detection"
+expires = 2027-01-15
+```
+
+### How to fix
+
+Set `daily_peak` beside `daily_mean` in the same override or exception, to at least the mean (the busiest day is usually well above it).
+
+## backtest_unknown_key
+
+A key that `backtest.toml`, or a tenant's `[tenants.backtest]` table, does not take.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the key.
+
+**In `backtest.toml`**: the file has four tables, `[backtest]`, `[budget]`, `[[overrides]]` and `[[exceptions]]`, each with a fixed set of keys; `conditions` takes `platforms`, `tenants`, `severity`, `status` and `flags`. A key outside them is refused rather than ignored, so a misspelling cannot leave a limit unset without a word.
+
+**In `[tenants.backtest]`**: the table takes the platform's own credential keys (`api_token`, `api_key`, `client_secret`, ...) and, for Datadog, `native_jobs`. A setting of the tenant (`url`, `workspace_id`), another platform's credential key, and `native_jobs` on any other platform are unknown keys.
+
+### Example
+
+In `backtest.toml`:
+
+```toml
+[budget]
+alerts_per_day = 5
+```
+
+```text illustrative
+backtest_unknown_key: [budget]: unknown key "alerts_per_day".
+```
+
+In a tenant's `[tenants.backtest]` table:
+
+```text illustrative
+backtest_unknown_key: native_jobs is Datadog-only: sentinel has no historical job a backtest could run
+```
+
+### How to fix
+
+In `backtest.toml`, use the key the table has: `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach` or `grandfather` in `[budget]`, an override or an exception; `docs/usage/configuration.md` lists every key. In `[tenants.backtest]`, remove the key: a setting such as `url` stays in the tenant's `[tenants.setup]`, and `native_jobs` belongs to a Datadog tenant only.
+
+## backtest_unknown_selector
+
+A `[[overrides]]` entry's `conditions` names a platform, tenant, status or severity that does not exist.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) only (the editor does not read the rules for this check), at the value. Platforms are checked against the built-in platforms, tenants against the tenants of the platform files, statuses against `deployment.toml`'s `[[statuses]]`, and severities against `Informational`, `Low`, `Medium`, `High` and `Critical`, in exactly that case. `flags` are free text and are not checked. A selector that matches nothing would leave the override silently unused, and `backtest` refuses to run on a file that fails.
+
+### Example
+
+```toml
+[[overrides]]
+name = "lowercase-severity"
+conditions = { severity = ["high"] }
+daily_mean = 2
+daily_peak = 10
+```
+
+### How to fix
+
+Spell the value as the catalogue does: `"High"`, a tenant name from `platforms/<platform>.toml`, a status from `deployment.toml`, a platform id from `opentide info`.
 
 ## binding_requires_1_1
 
@@ -1296,6 +1636,48 @@ configurations:
 ### How to fix
 
 Shorten the signature: drop comments and unused strings, or split its rules across several Tide rules, then run `opentide validate` again.
+
+## carbon_black_report_collision
+
+Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on the `carbon_black_cloud` block of each rule involved (carbon-black-cloud-1.0, 1.4). A rule's report is titled with the rule's `name`, trimmed, and is found by that title in its watchlist (the block's `watchlist`, else the tenant's `setup.watchlist`). Two such rules would each overwrite the other's report. Every block with a query counts, whatever its status: a retirement deletes the report of its title.
+
+### Example
+
+```yaml
+# rule-a.yaml: name: Encoded PowerShell
+# rule-b.yaml:
+name: Encoded PowerShell
+configurations:
+  carbon_black_cloud:
+    status: PRODUCTION
+    query: process_cmdline:"-enc"
+```
+
+### How to fix
+
+Rename one of the rules, or give one block another `watchlist`.
+
+## carbon_black_report_removed
+
+A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `carbon_black_cloud` block (carbon-black-cloud-1.0, 1.4), and by its `configuration` check on a `[[modifiers]]` entry of `platforms/carbon_black_cloud.toml` that writes `report`. Through opentide 1.3, `report` named the report a rule's IOC went to, and several rules could share one. A shared report holds one description, so rules sharing it could never all be in sync. Now each rule's report is titled with the rule's `name` and holds the rule's IOC alone.
+
+### Example
+
+```yaml
+configurations:
+  carbon_black_cloud:
+    status: PRODUCTION
+    query: process_name:cmd.exe
+    report: Shared detections     # removed
+```
+
+### How to fix
+
+Run `opentide migrate carbon-black-report --apply`, or delete the key. On its next deploy the rule creates its own report and takes its IOC out of the report it shared, which is deleted once its last IOC has left.
 
 ## cbc_unknown_field
 
@@ -2570,7 +2952,7 @@ Fix what Datadog names, then run `opentide validate query --live --platform data
 
 The rule a deployment state names no longer exists on the Datadog tenant.
 
-Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Under a DELETION or a DISABLEMENT status, the stored id answered `404`, or `isDeleted: true`. There is nothing to delete or disable, so the id is removed from the deployment state.
+Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). Under a DELETION or a DISABLEMENT status, the stored id's read answered `isDeleted: true`, or a `404` (to the read, the update or the `DELETE`) that the org's custom rules, listed after it (`GET /api/v2/security_monitoring/rules`, every page), confirm: the complete listing lacks the id. There is nothing to delete or disable, so the id is removed from the deployment state. A `404` the listing does not confirm (it still holds the id, or a page fails) is not this warning: Datadog's `404` body does not name the rule, so it may be a route's, and the rule fails (`datadog_request_failed`) and keeps its id.
 
 ### Example
 
@@ -3043,6 +3425,32 @@ opentide --json doctor
 ### How to fix
 
 Run the fix printed under each `✗` line (or read each failed check's `fix` in JSON), then run `opentide doctor` again. `opentide explain <check code>` describes each check.
+
+## drift_policy_invalid
+
+The drift policy, `.opentide/configurations/drift.toml`, does not read, or is ambiguous.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), by `opentide validate --watch` and in an editor running `opentide lsp start`, at the line and column of the fault in the file it is in (a layer's `drift.toml`); and by `opentide drift` and `opentide drift fix`, which stop with exit 2 before they read a tenant (`drift.policy::1.0`). A workspace without the file has the default policy (`default = "report"`, no rules) and is never reported. The causes:
+
+- the file cannot be read (its permissions, bytes that are not UTF-8), or is TOML that does not parse: this is `drift_policy_invalid` for this file, not the `config_parse` of the others;
+- an unknown key, at the top level or in a `[[policy]]` table: the keys are `default`, `inflight_max_age` and `policy`, and `kind`, `platform`, `tenant`, `fields` and `direction`;
+- a `default` or `direction` that is not `report`, `tenant` or `repository`;
+- an `inflight_max_age` that is not a whole number of days, at least 1;
+- a `[[policy]]` table without `kind` or `direction`, or with a `kind` that is not an object kind (`rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`, `splunk_search_macro`);
+- a `platform` that is not a platform identifier (lower case, as `--platform` takes it, a plugin platform included), or a Sysdig kind on a platform other than `sysdig` (`splunk_search_macro` on one other than `splunk`);
+- an empty `platform`, `tenant` or `kind`, an empty `fields`, or a `fields` entry that is empty (it would cover every path) or is not a path pattern (`queries[].query`, `action.*`);
+- a kind that supports one direction given the other: `sysdig_policy_name` is `repository` only, since opentide never renames a policy;
+- two rules that overlap: the same kind and the same specificity (`fields`, then `tenant`, then `platform`, then `kind` alone), and each of `platform` and `tenant` unset in either rule or equal in both, and, for rules with `fields`, a pattern of one and a pattern of the other that both cover some path (`items[]` and `items[0]`, `a.*` and `a.b`, `queries` and `queries[0].query`). The direction would depend on the order of the file, so the file is refused before anything is compared.
+
+### Example
+
+```text illustrative
+drift_policy_invalid: drift.toml: policy 1 and policy 2 overlap: both can match one difference of kind `rule` at the same specificity, so the direction is ambiguous
+```
+
+### How to fix
+
+Read the message: it names the rule (`policy 1` is the first `[[policy]]` table of the file) and the key at fault, and the diagnostic points at it. For an overlap, narrow one of the two rules (`platform`, `tenant` or `fields`) so that they no longer match one difference, or delete one. Rules of different specificity may overlap: the most specific one wins, so a `fields` rule can carve an exception out of a `platform` rule, and a `platform` rule out of a `kind` rule.
 
 ## duplicate_id
 
@@ -4335,9 +4743,9 @@ Narrow the query or raise the threshold, check the context tables it reads, then
 
 ## exabeam_rule_missing
 
-A rule to disable was already gone from Exabeam, so its id was removed.
+A rule to disable or delete was already gone from Exabeam, so its id was removed.
 
-Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). Under `DISABLEMENT`, the `PUT` answered `404`. Deploy creates nothing and removes the binding from `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). Under `DISABLEMENT`, the `PUT` answered `404`; under `DELETION`, the `DELETE` did. Either way the tenant's rule list (`GET /correlation-rules/v2/rules`, unfiltered) holds no rule of the recorded id. A deletion's row is `skipped`, `already gone from the tenant`. Deploy creates nothing and removes the binding from `.opentide/states/deployment/`. A `404` the list does not confirm (it still holds the id, the listing fails, or it is not a list of rules) is not this warning: a wrong route (a tenant `url` that is not the API's) answers `404` too, so the rule fails (`exabeam_request_failed`) and keeps its id.
 
 ### Example
 
@@ -5549,7 +5957,7 @@ Match the producer by its name, which opentide derives the same way on every ins
 
 The Google SecOps rule a binding names no longer exists, and the rule is being retired.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT` or `DELETION`, reading or updating the recorded rule answered 404. Deploy created nothing and removed the binding.
+Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT`, reading or updating the recorded rule answered 404. Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
 
 ### Example
 
@@ -5559,7 +5967,7 @@ google_secops_rule_missing: the recorded rule no longer exists on the instance; 
 
 ### How to fix
 
-Nothing to do: commit `.opentide/states/deployment/`.
+Nothing to do: commit `.opentide/states/deployment/`. If every rule of a tenant reports it, check that tenant's `project`, `location` and `instance`.
 
 ## google_secops_rule_name
 
@@ -6629,7 +7037,7 @@ Point the field at an object that exists: `detection_model` takes an objective o
 
 An object's `metadata.uuid` is not a UUID v4.
 
-Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse` that is not a UUID v4 is reported as well, at `objective.signals[i].reuse` (schema check).
+Severity: error. Reported by `opentide validate` (uuid-format check).
 
 ### Example
 
@@ -6638,15 +7046,9 @@ metadata:
   uuid: 1234-abcd
 ```
 
-```yaml
-objective:
-  signals:
-    - reuse: not-a-uuid       # objective::1.1 binding
-```
-
 ### How to fix
 
-Replace it with a UUID v4; a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
+Replace it with a UUID v4. If other objects already point at the old value, update those references in the same change.
 
 ## invalid_value
 
@@ -8538,12 +8940,12 @@ Reinstall opentide with the command it prints, in a clean environment (`uv tool 
 
 Which platforms the workspace enables.
 
-Reported by `opentide doctor`. Warns when none is: rules validate but nothing deploys.
+Reported by `opentide doctor`, each platform with its `backtest` capability: `no, target <fidelity>` while a backtest is planned but none has shipped, plain `no` where no backtest exists, the fidelity itself once one has shipped. Warns when none is enabled: rules validate but nothing deploys.
 
 ### Example
 
 ```text illustrative
-✓ Enabled: sentinel · platforms_enabled
+✓ Enabled: sentinel (backtest no, target replayed) · platforms_enabled
 ```
 
 ### How to fix
@@ -9033,27 +9435,6 @@ Severity: error. Reported by `opentide validate --check sharing-config` and `ope
 
 Move the blocks into `.opentide/configurations/sharing.toml` and remove the directory.
 
-## signal_entry_mixed
-
-An entry of `objective.signals` on an `objective::1.1` document is both a binding and a definition: it has `reuse` and a definition field.
-
-Severity: error. Reported by `opentide validate` (schema check).
-
-### Example
-
-```yaml
-metadata:
-  schema: objective::1.1
-objective:
-  signals:
-    - reuse: 00000000-0000-4000-8099-000000000001
-      name: Suspicious logon        # a definition field beside `reuse`
-```
-
-### How to fix
-
-An entry is one or the other. A binding is `reuse` alone: the name, description, severity and data come from the signal it names. To define a signal here, remove `reuse` and write the definition in full; to reuse one, remove every other key.
-
 ## spl_command_without_pipe
 
 The query starts with a command name but no |, so Splunk searches for the word instead of running the command.
@@ -9269,6 +9650,439 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
+
+## splunk_macro_args
+
+An argument name of a `[[macros]]` entry is not valid, or is given twice.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the argument. Each name of `args` matches `^[A-Za-z0-9_-]+$` and appears once, as Splunk's `macros.conf` requires.
+
+### Example
+
+```text illustrative
+splunk_macro_args: the argument 'site' of macro 'corp_hosts' is named twice
+```
+
+### How to fix
+
+Rename the argument with letters, digits, `_` and `-` only, and give each argument a name of its own.
+
+## splunk_macro_arity
+
+A Splunk rule calls a macro with an argument count that no macro of that name has.
+
+Severity: an error; a warning when only the bundled catalogue knows the name. Splunk treats `name(1)` and `name(2)` as different macros, so this is an unknown macro that names its likely cause. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_arity: `corp_hosts` takes 1 argument(s) on tenant 'prod', not 0: `corp_hosts` is not defined there
+```
+
+### How to fix
+
+Call the macro with the arguments its `args` lists, or define the macro with this many.
+
+## splunk_macro_call
+
+A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`.
+
+Severity: error. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written. The arguments are split at the commas outside double quotes and nested parentheses; an empty argument, `name()`, unbalanced parentheses or quotes, or a backtick that is never closed is refused.
+
+### Example
+
+```text illustrative
+splunk_macro_call: the call's parentheses are not balanced
+```
+
+### How to fix
+
+Close the call with a backtick, balance its parentheses and quotes, and give every argument a value.
+
+## splunk_macro_changed
+
+A Splunk search macro was written on the tenant since the last deploy, and deploy overwrites it.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Splunk's configuration endpoints have no optimistic concurrency. Deploy reads the stanza just before its update: an `updated` other than the one the state file recorded, with content other than the file's, means someone changed it in Splunk Web or another tool. Deploy writes the file's content all the same: the file is the source of truth.
+
+### Example
+
+```text illustrative
+splunk_macro_changed: the macro 'corp_hosts' in app search was changed on tenant prod since the last deploy; it is overwritten with the file's
+```
+
+### How to fix
+
+If the change on the tenant was wanted, copy it into the entry of `platforms/splunk.toml` (`opentide drift` shows it) and deploy again.
+
+## splunk_macro_config
+
+`macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the key or entry. An entry holds only `name`, `args`, `definition`, `iseval`, `validation`, `errormsg`, `description`, `app`, `sharing`, `tenants` and `enabled`; `name`, `definition` and `tenants` are set, `definition` is not blank, `tenants` is a non-empty array of strings, `sharing` is `app` or `global` (`private` is refused: a private macro is no one's to deploy), and `errormsg` needs a non-blank `validation`.
+
+### Example
+
+```text illustrative
+splunk_macro_config: [[macros]] needs `definition`
+```
+
+### How to fix
+
+Give the entry the keys it lacks, with the types above; remove a key Splunk macros do not have.
+
+## splunk_macro_cycle
+
+Search macros call each other in a cycle.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the first entry of the cycle, when the enabled entries on a tenant call each other in a cycle (a call in a definition resolves in the entry's own app). Also reported by the analysis engine at a rule's outermost call when expanding it reaches a macro that is already being expanded: Splunk refuses such a search.
+
+### Example
+
+```text illustrative
+splunk_macro_cycle: the macros on tenant 'prod' call each other in a cycle: `a` → `b` → `a`
+```
+
+### How to fix
+
+Break the cycle: inline what one of the macros needs instead of calling the other.
+
+## splunk_macro_definition
+
+A macro's `definition`, or its `validation`, does not parse on its own.
+
+Severity: error. Reported by the analysis engine on the `definition` (or `validation`) of a `[[macros]]` entry of `platforms/splunk.toml`, by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. Each `$arg$` is replaced by the neutral token `opentide_arg`; a plain definition is parsed as the arguments of a `search` command, and an `iseval` definition and a `validation` as an eval expression. A definition that is valid alone but breaks where it is called is `splunk_macro_expansion`, on the rule.
+
+### Example
+
+```text illustrative
+splunk_macro_definition: the definition of `corp_hosts(1)` does not parse as a search fragment: spl_parse_error: SPL syntax error: unexpected ')'
+```
+
+### How to fix
+
+Fix the definition so that it parses alone, such as by balancing its parentheses and quotes.
+
+## splunk_macro_depth
+
+Expanding a Splunk rule's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes.
+
+Severity: error, at the outermost call. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The budget holds for the whole search on a tenant, the calls of an expansion that was stopped included: a macro that calls another several times multiplies the calls at every level, so a fan-out a few levels deep reaches it well within the 16 levels; the call that reaches it, and every outermost call after it, stays as written. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_depth: the expansion of `a` on tenant 'prod' nests deeper than 16 macros
+splunk_macro_depth: the expansion of `b` on tenant 'prod' grows past 10000 calls or 1048576 bytes
+```
+
+### How to fix
+
+Flatten the macros: inline the innermost definitions into their callers. For the budget, call a macro once where it is called many times (a subsearch or an `eval` over its result), or split the search.
+
+## splunk_macro_duplicate
+
+Two enabled `[[macros]]` entries define one macro on a tenant.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the second entry's `name`. A macro is its name, its argument count and its app (the entry's `app`, else the tenant's): one enabled entry per tenant for each. And a name and argument count can be shared globally by one entry only.
+
+### Example
+
+```text illustrative
+splunk_macro_duplicate: the macro `corp_hosts(1)` is defined twice in app 'search' on tenant 'prod'
+```
+
+### How to fix
+
+Remove or disable (`enabled = false`) one of the entries, or narrow their `tenants` so that they do not meet.
+
+## splunk_macro_expansion
+
+With its macro calls expanded, a Splunk rule's search does not parse.
+
+Severity: error, at the outermost call in the rule, naming the macro chain and the SPL engine's own code and message. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written. Each call is replaced by its definition with every `$arg$` substituted (an `iseval` macro by a placeholder string), recursively, and the SPL engine checks the whole search.
+
+### Example
+
+```text illustrative
+splunk_macro_expansion: with `corp_piped` expanded on tenant 'prod', the search does not parse: spl_parse_error: SPL syntax error: expected a command before '|'
+```
+
+### How to fix
+
+Fix the definition so that it fits where it is called, or call the macro where its definition is valid.
+
+## splunk_macro_failed
+
+Splunk refused a search macro's write, so the saved searches that call it are held back.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A create, update or sharing call was refused (`400`, with Splunk's message), or the state file could not be written. For the rest of the run, every saved search that calls the macro on that tenant, directly or through another macro, is not sent, and fails with this code too.
+
+### Example
+
+```text illustrative
+splunk_macro_failed: create macro 'corp_hosts' in app search: Splunk answered HTTP 400 Bad Request: Bad definition
+```
+
+### How to fix
+
+Read Splunk's message, fix the entry, and deploy again. `opentide validate` checks each definition with the SPL engine first (`splunk_macro_definition`).
+
+## splunk_macro_in_use
+
+A Splunk search macro to retire is still called.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Before it deletes a macro, deploy checks that nothing calls its name and arity where it is visible: no workspace rule that deploys to the tenant, no entry of the file for the tenant, no macro of the snapshot, and, read live just before the delete, no saved search and no macro of the tenant. The message names each caller. Nothing is deleted.
+
+### Example
+
+```text illustrative
+splunk_macro_in_use: the macro 'corp_old' in app search is still called by: saved search 'Corp - Old' (app search)
+```
+
+### How to fix
+
+Change or remove each caller, deploy, then retire the macro.
+
+## splunk_macro_managed
+
+A Splunk search macro to retire is shipped by an app, so it is not deleted.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). The stanza answers `acl.removable` false: an app ships it in its `default/macros.conf`, and Splunk refuses to delete it (`400` `cannot be deleted in config=macros`), even once a deploy has written the app's `local/` copy over the default. Such a macro, adopted into the state file, is updated but never deleted.
+
+### Example
+
+```text illustrative
+splunk_macro_managed: the macro 'security_content_ctime' in app DA-ESS-ContentUpdate is shipped by its app and cannot be retired
+```
+
+### How to fix
+
+Remove its entry from `.opentide/states/splunk-macros/<tenant>.json` to stop managing it (the tenant keeps the definition deploy last wrote), or keep an entry for it in `platforms/splunk.toml`. To return it to the app's own definition, set the entry's `definition` (and `description`) back to the app's and deploy.
+
+## splunk_macro_name
+
+A `[[macros]]` entry's `name` is not a Splunk macro name.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the `name`. A name matches `^[A-Za-z0-9_-]+$`: no space, no backtick and no argument count. The stanza name, such as `corp_hosts(1)`, is derived from `args`.
+
+### Example
+
+```text illustrative
+splunk_macro_name: 'corp_hosts(1)' is not a macro name (`[A-Za-z0-9_-]+`): write the arguments in `args`, not the count in the name
+```
+
+### How to fix
+
+Write the bare name, and list the arguments in `args`: `name = "corp_hosts"`, `args = ["site"]`.
+
+## splunk_macro_name_taken
+
+A Splunk search macro deploy would create is already on the tenant, and the state file does not record it.
+
+Severity: error; offline, only on a tenant with a committed snapshot. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Before its first write of an entry on a tenant, deploy reads the stanza of its identity (app, name, arity) in its app. A stanza of that app that `.opentide/states/splunk-macros/<tenant>.json` does not record is someone else's: an app's own (ES, ESCU, the CIM add-on) or one made in Splunk Web. Nothing is written for the entry. A `409` to the create says the same. The dry run, and a run before it sends anything, report it from the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), and then nothing is sent for Splunk.
+
+### Example
+
+```text illustrative
+splunk_macro_name_taken: the macro 'corp_hosts' in app search is on tenant prod (its snapshot holds it) and the state file does not record it
+```
+
+### How to fix
+
+Rename the entry, or adopt the macro: record it by hand in `.opentide/states/splunk-macros/<tenant>.json` as `{app, name, arity, owner, sharing}`. The next deploy then updates it like any macro it wrote.
+
+## splunk_macro_not_deployed
+
+A Splunk rule calls a macro that `platforms/splunk.toml` defines for other tenants, not for one the rule reaches.
+
+Severity: error. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_not_deployed: `corp_hosts(1)` is a macro that `platforms/splunk.toml` defines for other tenants, not for tenant 'dr'
+```
+
+### How to fix
+
+Add the tenant to the entry's `tenants`, or limit the rule's `tenants` to those that have the macro.
+
+## splunk_macro_not_visible
+
+A Splunk rule calls a macro that exists only in another app, shared with that app alone.
+
+Severity: error. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written. A macro with `sharing = "app"` is visible to searches of its own app; the rule's saved search runs in the tenant's `app`.
+
+### Example
+
+```text illustrative
+splunk_macro_not_visible: `corp_hosts(1)` is shared only in another app on tenant 'prod': a search in app 'search' cannot see it
+```
+
+### How to fix
+
+Share the macro globally (`sharing = "global"`), or define it in the rule's app.
+
+## splunk_macro_overwritten
+
+A Splunk search macro read back after deploy's write is not what deploy sent.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). After each write deploy reads the stanza back and compares it with what it sent, as its unchanged check does (the definition with trailing white space ignored, `args`, `iseval`, `validation`, `errormsg`, `description`, the sharing, the owner `nobody`, enabled). Another writer won the race, or Splunk changed the value.
+
+### Example
+
+```text illustrative
+splunk_macro_overwritten: the macro 'corp_hosts' in app search read back with another definition than deploy sent
+```
+
+### How to fix
+
+Find who else writes the macro, stop them, and deploy again.
+
+## splunk_macro_recreated
+
+A Splunk search macro the state file records was gone from the tenant, and deploy created it again.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). The stanza of a recorded identity answered Splunk's not-found (`404`, `Could not find object id=<stanza>`): someone deleted it. Deploy creates it again from the file and records the new one.
+
+### Example
+
+```text illustrative
+splunk_macro_recreated: the macro 'corp_hosts' in app search is gone from the tenant, so it is created again
+```
+
+### How to fix
+
+Nothing, if the macro should exist. If it should not, remove its entry from `platforms/splunk.toml` (or set `enabled = false`).
+
+## splunk_macro_retirable
+
+A Splunk search macro the state file records is no longer in the file for the tenant, and is kept until a run retires definitions.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A full run (with `RELEASE`, not narrowed by `--uuid` or `--file`) reconciles each tenant with the file. A recorded macro whose entry is gone, disabled, renamed, moved to another app or given another argument count is not deleted: Splunk does not refuse to delete a macro a saved search calls, and opentide cannot see every caller. The `--json` row (`action` `retirable`) lists the callers the workspace and the snapshot show.
+
+### Example
+
+```text illustrative
+splunk_macro_retirable: the macro 'corp_old' in app search left platforms/splunk.toml; it is kept on tenant prod until a run retires definitions
+```
+
+### How to fix
+
+When nothing calls it any more, run `opentide sync splunk`, commit the snapshot, and deploy with `--strategy RELEASE --retire-definitions`.
+
+## splunk_macro_retire_skipped
+
+A Splunk search macro was not retired because a saved search of the run failed on the tenant.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A run with `--retire-definitions` retires macros only on a tenant where every saved search of the run deployed: a saved search that failed or was held back may still call the macro.
+
+### Example
+
+```text illustrative
+splunk_macro_retire_skipped: a saved search of the run failed on tenant prod, so the macro 'corp_old' in app search is not retired
+```
+
+### How to fix
+
+Fix the failed saved search and deploy again.
+
+## splunk_macro_tenant
+
+A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the entry's `tenants`. An entry is defined on the tenants it names, and Splunk only has the ones the workspace configures.
+
+### Example
+
+```text illustrative
+splunk_macro_tenant: the macro 'corp_hosts' names tenant 'dr', which is no Splunk tenant of platforms/splunk.toml
+```
+
+### How to fix
+
+Name a tenant by the `name` of a `[[tenants]]` table of `platforms/splunk.toml`, or add the tenant there.
+
+## splunk_macro_unconfirmed
+
+A Splunk macro create got no answer, or a server error, and a read did not show it landed.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A create (`POST .../configs/conf-macros`) that timed out, lost its connection once sent, or was answered `5xx` is followed by one read of the stanza: a stanza of the app with the content sent is the create landing, whatever its owner (a create through `servicesNS/nobody` leaves the token's user as the owner, which the sharing call that follows every create gives to `nobody`), and is recorded. Anything else is this code, and the create is never sent again, which could make two writes race. Nothing is recorded in the state file.
+
+### Example
+
+```text illustrative
+splunk_macro_unconfirmed: create macro 'corp_hosts' in app search: no answer, and the tenant does not show it
+```
+
+### How to fix
+
+Look at the macro in Splunk Web (Settings, Advanced search, Search macros). If it is there as the entry says, record it in `.opentide/states/splunk-macros/<tenant>.json`; if not, deploy again.
+
+## splunk_macro_unknown
+
+A Splunk rule calls a macro that no step of the resolution holds.
+
+Severity: an error when the tenant has a snapshot, a warning without one (the tenant may hold the macro). Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_unknown: `corp_nope` is not a known macro on tenant 'prod': the file does not define it and the tenant has no snapshot (`opentide sync splunk`)
+```
+
+### How to fix
+
+Define the macro in a `[[macros]]` entry of `platforms/splunk.toml`, fix the name, or refresh the tenant's snapshot.
+
+## splunk_macro_unverified
+
+A Splunk search macro to retire is on a tenant with no committed snapshot.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Retiring a macro reads the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/`) to find the macros that call it. Without one, nothing is retired on the tenant.
+
+### Example
+
+```text illustrative
+splunk_macro_unverified: tenant prod has no committed snapshot, so deploy cannot check what calls the macro 'corp_old' in app search; run opentide sync splunk and commit it
+```
+
+### How to fix
+
+Run `opentide sync splunk --tenant <tenant>`, commit the snapshot, and deploy again.
+
+## splunk_snapshot_drift
+
+A Splunk tenant's snapshot in the workspace differs from the tenant.
+
+Severity: error. Reported by `opentide sync splunk --check` (exit `1`) when a tenant's snapshot under `.opentide/catalogs/splunk/<tenant>/` is missing, or would change if synced: a macro changed on the tenant, or `meta.json` names another tenant or URL. `--check` writes nothing. Each drifted row of the `--json` document's `tenants` lists the files that would change in `changed`. Line endings alone (a checkout with `core.autocrlf`) are no difference. A deploy that changes macros leaves the snapshot behind until the next sync.
+
+### Example
+
+```text illustrative
+The Splunk snapshot of prod differs from the tenant: run opentide sync splunk
+```
+
+### How to fix
+
+Run `opentide sync splunk --tenant <tenant>`, review what changed on the tenant with `git diff .opentide/catalogs/splunk/`, and commit the snapshot. After a deploy that changes macros, sync and commit the snapshot with the state.
+
+## splunk_sync_failed
+
+A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace.
+
+Severity: error. Reported by `opentide sync splunk` (exit `1`) when a tenant refuses the token, cannot be reached, answers the listing of its macros (`GET /servicesNS/-/-/configs/conf-macros`) with an error or with something that is not Splunk's entry envelope, or when its snapshot's folder cannot be written. The tenant's name must also name a folder on every system. The tenant's snapshot under `.opentide/catalogs/splunk/<tenant>/` is left as it was. The other tenants of the run are still synced. Each failed row of the `--json` document's `tenants` has the reason in `error`.
+
+### Example
+
+```text illustrative
+Splunk sync failed on prod: list macros: Splunk answered HTTP 403 Forbidden
+```
+
+### How to fix
+
+Read the row's `error`. For a refused token, check `token` in `.opentide/configurations/platforms/splunk.toml` and the variable it names; it needs read access to `macros.conf` in every app. Then run `opentide sync splunk --tenant <tenant>` again.
 
 ## sysdig_create_unconfirmed
 

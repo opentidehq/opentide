@@ -629,11 +629,6 @@ class CarbonBlackConfig:
         Lucene query. Multiline in YAML. Deploy joins lines with spaces.
         """
     @property
-    def report(self, /) -> str | None:
-        """
-        Report title. Deploy uses the Tide rule `name` when omitted.
-        """
-    @property
     def schema(self, /) -> str | None:
         """
         The serialised name of the schema identifier field,
@@ -8182,7 +8177,7 @@ class ObjectiveBody:
     @property
     def composition(self, /) -> ObjectiveComposition:
         """
-        Nested composition (same semantics as top-level).
+        Composition strategy and description.
         """
     @property
     def description(self, /) -> str:

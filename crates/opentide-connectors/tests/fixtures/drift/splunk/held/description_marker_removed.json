@@ -7,7 +7,7 @@
   "alert.severity": "5",
   "alert.suppress": "0",
   "alert.track": "0",
-  "alert_type": "number of events",
+  "alert_type": "always",
   "cron_schedule": "23 */2 * * *",
   "description": "Repeated failed sign-ins.",
   "disabled": "0",

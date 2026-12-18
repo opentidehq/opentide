@@ -3797,6 +3797,7 @@ pub mod json;
 pub mod markdown;
 pub mod mask;
 pub mod node;
+pub mod splunk_macros;
 pub mod std_specs;
 pub mod suggest;
 pub mod sysdig;
@@ -3902,6 +3903,66 @@ pub mod codes {
             => "A rule names a macro or list that `platforms/sysdig.toml` defines for other tenants but not for one the rule reaches (and that tenant's snapshot or the Falco defaults lack), so the name is undefined there.";
         SYSDIG_FALCO_FILE_MOVED = "sysdig_falco_file_moved"
             => "The workspace still has `platforms/sysdig-falco.toml`, which opentide no longer reads: its `[[macros]]` and `[[lists]]` belong in `platforms/sysdig.toml`, and deploy sends nothing for Sysdig while the file stands.";
+        // Splunk search macros, the `[[macros]]` of `platforms/splunk.toml`
+        // and the backtick calls of a Splunk rule's search (splunk-macros-1.0).
+        SPLUNK_MACRO_CONFIG = "splunk_macro_config"
+            => "A `[[macros]]` entry of `platforms/splunk.toml` has a shape the entry does not allow: an unknown key, a missing or mistyped `name`, `definition` or `tenants`, a blank `definition` or `app`, an empty `tenants`, a `sharing` other than `app` or `global`, or an `errormsg` without a `validation`.";
+        SPLUNK_MACRO_TENANT = "splunk_macro_tenant"
+            => "A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that no `[[tenants]]` table of the file configures.";
+        SPLUNK_MACRO_NAME = "splunk_macro_name"
+            => "A Splunk macro's name is not `[A-Za-z0-9_-]+`: no argument count, no space, no backtick.";
+        SPLUNK_MACRO_ARGS = "splunk_macro_args"
+            => "A Splunk macro's argument name is not `[A-Za-z0-9_-]+`, or appears twice.";
+        SPLUNK_MACRO_DUPLICATE = "splunk_macro_duplicate"
+            => "Two enabled `[[macros]]` entries of `platforms/splunk.toml` share a name, an argument count and an app on a tenant, or two global ones share a name and an argument count.";
+        SPLUNK_MACRO_CYCLE = "splunk_macro_cycle"
+            => "Splunk macros call each other in a cycle: the `[[macros]]` entries of `platforms/splunk.toml` on a tenant, or the expansion of a rule's call.";
+        SPLUNK_MACRO_DEFINITION = "splunk_macro_definition"
+            => "A Splunk macro's definition (a search fragment, or an eval expression with `iseval`) or its `validation` does not parse on its own.";
+        SPLUNK_MACRO_CALL = "splunk_macro_call"
+            => "A backtick call in a Splunk search is not `name` or `name(arguments)`: a backtick never closed, an empty argument, or unbalanced parentheses or quotes.";
+        SPLUNK_MACRO_UNKNOWN = "splunk_macro_unknown"
+            => "A Splunk search calls a macro that neither `platforms/splunk.toml`, nor the tenant's snapshot, nor (without a snapshot) the bundled catalogue defines for a tenant the rule deploys to.";
+        SPLUNK_MACRO_ARITY = "splunk_macro_arity"
+            => "A Splunk search calls a macro with an argument count no macro of that name the search can see takes.";
+        SPLUNK_MACRO_NOT_DEPLOYED = "splunk_macro_not_deployed"
+            => "A Splunk search calls a macro that `platforms/splunk.toml` defines for other tenants but not for one the rule deploys to.";
+        SPLUNK_MACRO_NOT_VISIBLE = "splunk_macro_not_visible"
+            => "A Splunk search calls a macro that is shared only in another app of the tenant, so the rule's saved search cannot see it.";
+        SPLUNK_MACRO_DEPTH = "splunk_macro_depth"
+            => "The expansion of a Splunk search's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes.";
+        SPLUNK_MACRO_EXPANSION = "splunk_macro_expansion"
+            => "A Splunk search does not parse with its macro calls expanded: the SPL engine's error falls in what a call expands to, and is reported at the call.";
+        // A tenant's `[tenants.backtest]` table (specifications `backtest` 1.0).
+        BACKTEST_UNKNOWN_KEY = "backtest_unknown_key"
+            => "A tenant's `[tenants.backtest]` table has a key it does not take (a setting of the tenant such as `url`, another platform's credential key, or `native_jobs` on a platform that is not Datadog), or `backtest.toml` has a table or key the budget file does not have.";
+        BACKTEST_INVALID_VALUE = "backtest_invalid_value"
+            => "A tenant's `[tenants.backtest]` value is of the wrong type (a `native_jobs` that is not a boolean, a credential written as a literal secret instead of a `$NAME` placeholder), or `backtest.toml` is not valid TOML or has a value of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
+
+        // --- backtest.toml, decided from the file alone (its `backtest_unknown_key`
+        // and `backtest_invalid_value` are the codes above).
+        BACKTEST_MISSING_KEY = "backtest_missing_key"
+            => "A `[[overrides]]` entry of `backtest.toml` has no `name` or `conditions`, or a `[[exceptions]]` entry has no `name` or `rule`.";
+        BACKTEST_EMPTY_CONDITIONS = "backtest_empty_conditions"
+            => "A `[[overrides]]` entry of `backtest.toml` has empty `conditions` (or an empty list in it), or sets no budget key.";
+        BACKTEST_DUPLICATE_NAME = "backtest_duplicate_name"
+            => "Two `[[overrides]]` entries, or two `[[exceptions]]` entries, of one `backtest.toml` have the same `name`.";
+        BACKTEST_EXCEPTION_INCOMPLETE = "backtest_exception_incomplete"
+            => "A `[[exceptions]]` entry of `backtest.toml` has no `reason`, `owner` or `expires`, or sets no budget key.";
+        BACKTEST_EXCEPTION_TOO_LONG = "backtest_exception_too_long"
+            => "A `[[exceptions]]` entry's `expires` of `backtest.toml` is more than `max_exception_days` after today (UTC).";
+        BACKTEST_EXCEPTION_EXPIRED = "backtest_exception_expired"
+            => "A `[[exceptions]]` entry's `expires` of `backtest.toml` is before today (UTC): the exception no longer applies.";
+
+        // --- backtest.toml, decided against the workspace's catalogue and tenants.
+        BACKTEST_UNKNOWN_SELECTOR = "backtest_unknown_selector"
+            => "A `[[overrides]]` entry's `conditions` in `backtest.toml` names a platform, tenant, status or severity that does not exist (severities are `Informational`, `Low`, `Medium`, `High` and `Critical`, exact case).";
+        BACKTEST_PEAK_BELOW_MEAN = "backtest_peak_below_mean"
+            => "A budget of `backtest.toml`, resolved for some rule and tenant of the catalogue, has a `daily_peak` below its `daily_mean`: an override or an exception raised one without the other.";
+        BACKTEST_EXCEPTION_OVERLAP = "backtest_exception_overlap"
+            => "Two `[[exceptions]]` entries of `backtest.toml` for one rule both list a tenant, or both list none, so which budget applies is not decided.";
+        BACKTEST_EXCEPTION_STALE = "backtest_exception_stale"
+            => "A `[[exceptions]]` entry of `backtest.toml` names a rule the catalogue does not have, or a tenant the rule does not deploy to: it applies to nothing, so a change that deletes the rule or the tenant is never blocked by it.";
 
         // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).

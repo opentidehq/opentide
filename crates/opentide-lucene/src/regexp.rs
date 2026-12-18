@@ -400,10 +400,11 @@ fn too_complex_with(re: &Re, stack: Stack, work: &mut u64) -> Option<Verdict> {
             Err(Determinize::OverBudget) => None,
         };
     }
-    // Lucene 9's CompiledAutomaton: empty and total automata are done; the
-    // rest is determinized, a single string is done, and the rest goes
-    // through a recursive finiteness check limited to 1000 levels.
-    if a.len() == 0 || is_empty_language(&a) || is_total(&a) {
+    // Lucene 9's CompiledAutomaton: empty and total automata are done (an
+    // automaton of no states has an empty language); the rest is
+    // determinized, a single string is done, and the rest goes through a
+    // recursive finiteness check limited to 1000 levels.
+    if is_empty_language(&a) || is_total(&a) {
         return Some(Verdict::Ok);
     }
     let det = match determinize(a, DETERMINIZE_WORK_LIMIT, work) {
@@ -1093,7 +1094,19 @@ const MAX_CODE_POINT: u32 = 0x0010_FFFF;
 /// Work (states and transitions built, state sets visited) one check may
 /// spend before it gives up on a complexity verdict. Real rules stay far
 /// below it; it bounds pathological input such as `(~a){2805,}`.
-const WORK_BUDGET: u64 = 8_000_000;
+///
+/// 3 million units, about 30 ms of one construction. Measured (#3952) in the
+/// `fuzz` profile on an Apple M5 Ultra core, the fastest of 40 runs of each of
+/// 30 bodies and both stacks: 2 to 15 ns a unit, 7 ns over the runs that
+/// spend more than a million units, and 11 to 13 ns on the slowest, nested
+/// repetitions such as `((((a+)+)+)+)` and the dead-state body of #3797. So
+/// 3 million units are 30 ms at 10 ns and 39 ms at 13. The earlier 8 million,
+/// documented as 30 ms, were 50 to 100 ms, and a body costs up to three
+/// constructions (9.x's two readings and 8.19's): the 121-byte `query_at` input
+/// of #3952 spent 14.5 million units, 150 ms natively, and ran past the fuzz
+/// target's 2 s once the build was instrumented. A body over the budget is not
+/// checked (`Verdict::Unchecked`), never given a wrong verdict.
+const WORK_BUDGET: u64 = 3_000_000;
 
 /// Counts `n` more units of the check's work, saturating.
 fn spend(work: &mut u64, n: u64) {
@@ -2498,11 +2511,24 @@ fn reaching_accept(a: &Automaton) -> (live: Vec<bool>)
 /// `a` without the states the initial state does not reach or that reach
 /// no accepting state.
 fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
-    proof {
-        use_type_invariant(&a);
+    match live_states(&a) {
+        None => a,
+        Some(live) => keep_live(a, live, work),
     }
-    let from = reachable_from_initial(&a);
-    let to = reaching_accept(&a);
+}
+
+/// Which states of `a` the initial state reaches and reach an accepting
+/// state, or `None` when every state does: what [`remove_dead_states`] keeps.
+/// It spends no work.
+fn live_states(a: &Automaton) -> (r: Option<Vec<bool>>)
+    ensures
+        r matches Some(live) ==> live.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let from = reachable_from_initial(a);
+    let to = reaching_accept(a);
     let n = a.len();
     let mut live: Vec<bool> = Vec::with_capacity(n);
     let mut all = true;
@@ -2523,8 +2549,69 @@ fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
         s += 1;
     }
     if all {
-        return a;
+        None
+    } else {
+        Some(live)
     }
+}
+
+/// The work [`keep_live`] spends on `a` and `live`: a state for each live
+/// state, and for each transition between two live states one unit to add it
+/// and one when `finish` counts it. Counting it spends nothing.
+fn keep_live_cost(a: &Automaton, live: &[bool]) -> u64
+    requires
+        live@.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(a);
+    }
+    let n = a.len();
+    let mut cost = 0u64;
+    let mut s = 0;
+    while s < n
+        invariant
+            n == a.trans.len(),
+            live@.len() == n,
+            s <= n,
+            well_formed(a.accept@, a.trans@),
+        decreases n - s,
+    {
+        if live[s] {
+            cost = cost.saturating_add(1);
+            let ts = &a.trans[s];
+            let mut k = 0;
+            while k < ts.len()
+                invariant
+                    s < n,
+                    live@.len() == n,
+                    ts@ == a.trans[s as int]@,
+                    edges(ts@, n as int),
+                decreases ts.len() - k,
+            {
+                let (_, _, d) = ts[k];
+                proof {
+                    assert(edge(ts@[k as int], n as int));
+                }
+                if live[d] {
+                    cost = cost.saturating_add(2);
+                }
+                k += 1;
+            }
+        }
+        s += 1;
+    }
+    cost
+}
+
+/// `a` with only the states `live` marks, renumbered in order.
+fn keep_live(a: Automaton, live: Vec<bool>, work: &mut u64) -> Automaton
+    requires
+        live.len() == a.accept.len(),
+{
+    proof {
+        use_type_invariant(&a);
+    }
+    let n = a.len();
     let mut map: Vec<usize> = vec![usize::MAX; n];
     let mut out = Builder::new();
     let mut s = 0;
@@ -3989,7 +4076,22 @@ fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
         }
         return Err(Build::Unknown);
     }
-    Ok(remove_dead_states(c.finish(work), work))
+    let a = c.finish(work);
+    let Some(live) = live_states(&a) else {
+        return Ok(a);
+    };
+    // Removing the dead states builds the live ones again and counts their
+    // transitions twice: when that puts the work over the budget, `guard`
+    // gives no verdict anyway, so stop before building them. A product of
+    // 73,917 states and 1.9 million transitions spent 3.9 million units past
+    // the budget there, more than half the time of its check (#3797).
+    if over_budget(work.saturating_add(keep_live_cost(&a, live.as_slice()))) {
+        if *work <= WORK_BUDGET {
+            *work = WORK_BUDGET + 1;
+        }
+        return Err(Build::Unknown);
+    }
+    Ok(keep_live(a, live, work))
 }
 
 
@@ -5542,12 +5644,16 @@ mod tests {
     fn an_intersection_of_any_strings_keeps_its_verdict_and_its_work() {
         // #3351: the nightly's 2 s timeout on `query_at`. Sorting the end points
         // by code point alone made this check about 2.3 times faster; the
-        // verdicts and the work counted are what they were. (8.19's work was
+        // verdicts and the work counted were what they were. (8.19's work was
         // 39,540 before its minimization moved to Hopcroft's refinement: #3487.)
+        // #3952: 9.x's two readings cost 6,451,580 units, TooComplex; the
+        // collapsed one is 1,783,978, TooComplex, under the budget of 3,000,000
+        // (so it is built to its end), and the literal one stops
+        // at the budget and 53,016 units of the step that crosses it: not checked.
         let body = "(@i).ai+++++++*********.......+&i@@@@@.:********+&i@@K@@.:*";
         assert_eq!(
             check_counted(body, Stack::Es9),
-            (Verdict::TooComplex, 6_451_580)
+            (Verdict::Unchecked, 1_783_978 + 3_000_000 + 53_016)
         );
         assert_eq!(check_counted(body, Stack::Es8), (Verdict::Ok, 20_031));
     }
@@ -5654,7 +5760,7 @@ mod tests {
     fn a_long_body_is_checked_in_work_linear_in_its_length() {
         // #3487: a JSON line read as one `/.../` body, a concatenation of
         // hundreds of characters, groups and quoted strings, took 8.19's
-        // minimization past `WORK_BUDGET` (8 million units, about 30 ms) by
+        // minimization past the work budget (8 million units, 50 to 100 ms) by
         // Moore's rounds; four of them in a query took the lucene fuzz target
         // past a second.
         let body = [
@@ -5665,6 +5771,86 @@ mod tests {
         let (verdict, work) = check_counted(&body, Stack::Es8);
         assert_eq!(verdict, Verdict::Ok);
         assert!(work < 1_000_000, "{work}");
+    }
+
+    /// The automaton of a state for each of `accept` (whether it accepts),
+    /// with the transitions `(from, min, max, to)`.
+    fn automaton(accept: &[bool], edges: &[(usize, u32, u32, usize)]) -> Automaton {
+        let mut trans = vec![Vec::new(); accept.len()];
+        for &(from, min, max, to) in edges {
+            trans[from].push((min, max, to));
+        }
+        Automaton {
+            accept: accept.to_vec(),
+            trans,
+        }
+    }
+
+    #[test]
+    fn the_live_states_are_those_reached_that_reach_an_accepting_one() {
+        // 0 -a-> 1 (accepting) -b-> 2 (reaches nothing), 0 -c-> 2, and 3, which
+        // nothing reaches, -d-> 1.
+        let a = automaton(
+            &[false, true, false, false],
+            &[
+                (0, 97, 97, 1),
+                (1, 98, 98, 2),
+                (0, 99, 99, 2),
+                (3, 100, 100, 1),
+            ],
+        );
+        assert_eq!(live_states(&a), Some(vec![true, true, false, false]));
+        // Every state live: nothing to remove.
+        let all = automaton(&[false, true], &[(0, 97, 97, 1), (1, 98, 98, 0)]);
+        assert_eq!(live_states(&all), None);
+        // States 0 and 1, and the one transition between them, `a`: two
+        // states, and the transition added and counted by `finish`.
+        let live = vec![true, true, false, false];
+        assert_eq!(keep_live_cost(&a, &live), 4);
+        let mut work = 0;
+        let kept = keep_live(a, live, &mut work);
+        assert_eq!(work, 4);
+        assert_eq!(kept.accept, [false, true]);
+        assert_eq!(kept.trans, [vec![(97, 97, 1)], vec![]]);
+    }
+
+    #[test]
+    fn keep_live_costs_what_it_spends() {
+        // #3797: the intersection stops before removing its dead states when
+        // `keep_live_cost` says they would take it past `WORK_BUDGET`; the
+        // verdict is the same only if the cost is what `keep_live` spends.
+        // Random automata of up to 30 states with up to 4 transitions each.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut draw = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % below as u64).unwrap_or(0)
+        };
+        let mut removed = 0;
+        for _ in 0..2000 {
+            let n = 1 + draw(30);
+            let accept: Vec<bool> = (0..n).map(|_| draw(4) == 0).collect();
+            let mut edges = Vec::new();
+            for from in 0..n {
+                for _ in 0..draw(5) {
+                    let min = u32::try_from(draw(200)).unwrap_or(0);
+                    edges.push((from, min, min + 1, draw(n)));
+                }
+            }
+            let a = automaton(&accept, &edges);
+            let Some(live) = live_states(&a) else {
+                continue;
+            };
+            removed += 1;
+            let cost = keep_live_cost(&a, &live);
+            let mut work = 0;
+            let kept = keep_live(a, live.clone(), &mut work);
+            assert_eq!(cost, work, "{accept:?} {edges:?}");
+            assert_eq!(kept.len(), live.iter().filter(|&&l| l).count());
+        }
+        // Most draws have a dead state: the check is not vacuous.
+        assert!(removed > 1000, "{removed}");
     }
 
     #[test]

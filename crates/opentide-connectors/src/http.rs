@@ -59,6 +59,10 @@ pub struct HttpClient {
     transport: Arc<dyn Transport>,
     label: TenantLabel,
     settings: HttpSettings,
+    /// How long the tenant has to send each part of its answer once connected:
+    /// the settings' `timeout`, unless [`HttpClient::with_read_timeout`] raised
+    /// it.
+    read_timeout: Duration,
     permits: Arc<Semaphore>,
     proxies: ProxySettings,
     /// What reached the tenant ([`HttpClient::requests_sent`],
@@ -97,15 +101,55 @@ impl HttpClient {
         Self::with_proxies(label, settings, env, ProxySettings::default())
     }
 
+    /// A client of *label* that connects within `settings.timeout` and waits
+    /// *read_timeout* for each part of the answer (the head, then each read of
+    /// the body), in place of `settings.timeout`: a backtest's request may wait
+    /// as long as its platform lets it
+    /// ([`Limits::request_timeout`](crate::backtest::Limits::request_timeout)),
+    /// while an unreachable tenant still fails as fast as it does for a deploy.
+    /// A request's own timeout cannot lengthen this, which is why the client
+    /// is built with it. Otherwise as [`HttpClient::new`].
+    pub fn with_read_timeout(
+        label: &TenantLabel,
+        settings: &HttpSettings,
+        read_timeout: Duration,
+        env: &Environment,
+        explicit_proxy: Option<&str>,
+    ) -> Result<Self, ConnectorError> {
+        Self::build(
+            label,
+            settings,
+            Some(read_timeout),
+            env,
+            ProxySettings::from_env(env, explicit_proxy),
+        )
+    }
+
+    /// How long this client waits for each part of an answer once connected.
+    pub fn read_timeout(&self) -> Duration {
+        self.read_timeout
+    }
+
     fn with_proxies(
         label: &TenantLabel,
         settings: &HttpSettings,
         env: &Environment,
         proxies: ProxySettings,
     ) -> Result<Self, ConnectorError> {
+        Self::build(label, settings, None, env, proxies)
+    }
+
+    fn build(
+        label: &TenantLabel,
+        settings: &HttpSettings,
+        read_timeout: Option<Duration>,
+        env: &Environment,
+        proxies: ProxySettings,
+    ) -> Result<Self, ConnectorError> {
         let transport = transport::make(&TransportSpec {
             label,
             settings,
+            read_timeout,
             proxies: &proxies,
             env,
         })
@@ -124,6 +168,7 @@ impl HttpClient {
             transport,
             label: label.clone(),
             settings: settings.clone(),
+            read_timeout: read_timeout.unwrap_or(settings.timeout),
             permits: Arc::new(Semaphore::new(settings.max_in_flight.max(1))),
             proxies,
             reached: Arc::new(Reached::default()),
@@ -187,7 +232,7 @@ impl HttpClient {
                 platform,
                 tenant,
                 address,
-                seconds: self.settings.timeout.as_secs(),
+                seconds: self.read_timeout.as_secs(),
             },
             TransportFailure::Deadline { after } => ConnectorError::Timeout {
                 platform,
@@ -200,6 +245,7 @@ impl HttpClient {
                 tenant,
                 address,
                 reason,
+                status: None,
             },
             TransportFailure::Cancelled => ConnectorError::Cancelled,
         }

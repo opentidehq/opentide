@@ -1,0 +1,73 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "sort(x, limit=max) | sort(y, limit=300000) | sort(z, order=up) | sort(w, order=*) | sort(v, order=DESC)",
+    "diagnostics": [
+      {
+        "code": "cql_parameter_value",
+        "severity": "error",
+        "range": "0:35-0:41",
+        "message": "`limit` of `sort` is at most 200000, not 300000"
+      },
+      {
+        "code": "cql_parameter_value",
+        "severity": "error",
+        "range": "0:59-0:61",
+        "message": "`order` of `sort` is one of `asc`, `desc`, not `up`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 function.builtin",
+      "0:4-0:5 punctuation.bracket",
+      "0:5-0:6 property",
+      "0:6-0:7 punctuation.delimiter",
+      "0:8-0:13 variable",
+      "0:13-0:14 operator",
+      "0:14-0:17 property",
+      "0:17-0:18 punctuation.bracket",
+      "0:19-0:20 operator.pipe",
+      "0:21-0:25 function.builtin",
+      "0:25-0:26 punctuation.bracket",
+      "0:26-0:27 property",
+      "0:27-0:28 punctuation.delimiter",
+      "0:29-0:34 variable",
+      "0:34-0:35 operator",
+      "0:35-0:41 number",
+      "0:41-0:42 punctuation.bracket",
+      "0:43-0:44 operator.pipe",
+      "0:45-0:49 function.builtin",
+      "0:49-0:50 punctuation.bracket",
+      "0:50-0:51 property",
+      "0:51-0:52 punctuation.delimiter",
+      "0:53-0:58 variable",
+      "0:58-0:59 operator",
+      "0:59-0:61 property",
+      "0:61-0:62 punctuation.bracket",
+      "0:63-0:64 operator.pipe",
+      "0:65-0:69 function.builtin",
+      "0:69-0:70 punctuation.bracket",
+      "0:70-0:71 property",
+      "0:71-0:72 punctuation.delimiter",
+      "0:73-0:78 variable",
+      "0:78-0:79 operator",
+      "0:79-0:80 string",
+      "0:80-0:81 punctuation.bracket",
+      "0:82-0:83 operator.pipe",
+      "0:84-0:88 function.builtin",
+      "0:88-0:89 punctuation.bracket",
+      "0:89-0:90 property",
+      "0:90-0:91 punctuation.delimiter",
+      "0:92-0:97 variable",
+      "0:97-0:98 operator",
+      "0:98-0:102 property",
+      "0:102-0:103 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,15 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A threshold that is not a count of more than a number (here a sum) is listed as unverified; the rule still alerts per group.
+block:
+  sequences:
+    - name: volume
+      query: 'event_type = "file-copy"'
+      group_by: [user]
+      threshold:
+        function: sum
+        field: bytes
+        operator: more_than
+        value: 1000000
+        within: 1h

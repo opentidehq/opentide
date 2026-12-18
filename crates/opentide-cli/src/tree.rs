@@ -94,6 +94,30 @@ toggle::pair! {
 }
 
 toggle::pair! {
+    /// `--drift-issue` / `--no-drift-issue`.
+    DriftIssue {
+        on: ("drift_issue", "drift-issue", "The drift run opens, updates and closes one issue (the default, unless the existing pipeline records --no-drift-issue); with --drift only"),
+        off: ("no_drift_issue", "no-drift-issue", "The drift run only fails and keeps its reports, and opens no issue; recorded in the pipeline's header, so a regenerate keeps it until --drift-issue"),
+    }
+}
+
+toggle::pair! {
+    /// `--drift-fix-pr` / `--no-drift-fix-pr`.
+    DriftFixPr {
+        on: ("drift_fix_pr", "drift-fix-pr", "The drift run writes the findings whose drift policy says `repository` back on a branch and opens a pull request (opentide drift fix --only repository --yes), never a commit to the default branch; needs an opentide release that has `drift fix`; with --drift only. Recorded in the pipeline's header, so a regenerate keeps it"),
+        off: ("no_drift_fix_pr", "no-drift-fix-pr", "Turn --drift-fix-pr off, including one the existing pipeline records"),
+    }
+}
+
+toggle::pair! {
+    /// `--backtest` / `--no-backtest`.
+    Backtest {
+        on: ("backtest", "backtest", "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has"),
+        off: ("no_backtest", "no-backtest", "Turn --backtest off, including one the existing pipeline records"),
+    }
+}
+
+toggle::pair! {
     /// `--prune` / `--no-prune`.
     Prune {
         on: ("prune", "prune", "The production job's RELEASE deploy retires the rules whose file the push deleted (deploy --prune); the default, unless the existing pipeline records --no-prune"),
@@ -270,6 +294,18 @@ pub enum Check {
     Configuration,
     #[value(name = "queries")]
     Queries,
+}
+
+/// The values of `setup ci --drift-strategy`, as the command line spells
+/// them: the tenants the nightly drift run compares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum DriftStrategy {
+    #[value(name = "RELEASE")]
+    Release,
+    #[value(name = "PREVIEW")]
+    Preview,
+    #[value(name = "all")]
+    All,
 }
 
 /// The values of `Queries`, as the command line spells them.
@@ -649,16 +685,28 @@ pub struct MigrateVocabScopeArgs {
     pub force: bool,
 }
 
-/// `opentide drift`.
+/// `opentide migrate carbon-black-report`.
 #[derive(Debug, Args)]
-pub struct DriftArgs {
+pub struct MigrateCarbonBlackReportArgs {
+    #[arg(
+        long = "apply",
+        help = "Rewrite the rules and the platform file (default: dry-run report)"
+    )]
+    pub apply: bool,
+}
+
+/// The options `opentide drift` and `opentide drift fix` share: what the
+/// comparison reads and where its report goes.
+#[derive(Debug, Args)]
+pub struct DriftScope {
     #[arg(
         long = "platform",
-        help = "Only this platform: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        help = "Only this platform (repeatable): sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog",
+        action = clap::ArgAction::Append,
         value_name = "PLATFORM",
         value_parser = PlatformName
     )]
-    pub platform: Option<PlatformValue>,
+    pub platforms: Vec<PlatformValue>,
     #[arg(
         long = "tenant",
         help = "Only this tenant, by name (repeatable)",
@@ -692,11 +740,167 @@ pub struct DriftArgs {
         value_name = "FILE"
     )]
     pub output: Option<String>,
+}
+
+/// `opentide backtest` (epic #3632, `specs/backtest.md`).
+#[derive(Debug, Args)]
+pub struct BacktestArgs {
+    #[arg(
+        long = "platform",
+        help = "Only this platform (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "PLATFORM",
+        value_parser = PlatformName
+    )]
+    pub platforms: Vec<PlatformValue>,
+    #[arg(
+        long = "tenant",
+        help = "Only this tenant, by name (repeatable); never adds one a rule does not deploy to",
+        action = clap::ArgAction::Append,
+        value_name = "NAME"
+    )]
+    pub tenants: Vec<String>,
+    #[arg(
+        long = "changed",
+        help = "Measure the rules the change touches against the merge base"
+    )]
+    pub changed: bool,
+    #[arg(long = "all", help = "Measure every rule against its budget")]
+    pub all: bool,
+    #[arg(
+        long = "file",
+        help = "Measure the rule in this file (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "FILE"
+    )]
+    pub files: Vec<String>,
+    #[arg(
+        long = "uuid",
+        help = "Measure the rule with this UUID (repeatable)",
+        action = clap::ArgAction::Append,
+        value_name = "UUID"
+    )]
+    pub uuids: Vec<String>,
+    #[arg(
+        long = "window",
+        help = "The window, whole days: 1d to 90d (default: [backtest] window)",
+        value_name = "DURATION"
+    )]
+    pub window: Option<String>,
+    #[arg(
+        long = "from",
+        help = "The window's first day (YYYY-MM-DD, UTC); with --to",
+        value_name = "DATE"
+    )]
+    pub from: Option<String>,
+    #[arg(
+        long = "to",
+        help = "The window's end, exclusive (YYYY-MM-DD, UTC); with --from",
+        value_name = "DATE"
+    )]
+    pub to: Option<String>,
+    #[arg(
+        long = "phases",
+        help = "Replay at this many evenly spaced anchors and gate on the highest (default 1)",
+        value_name = "N"
+    )]
+    pub phases: Option<String>,
+    #[arg(
+        long = "no-base",
+        help = "Do not measure the base version: no max_increase, no grandfathering, no unchanged check"
+    )]
+    pub no_base: bool,
+    #[arg(
+        long = "as-deployed",
+        help = "Measure each rule where and as its own status deploys it"
+    )]
+    pub as_deployed: bool,
+    #[arg(
+        long = "plan",
+        help = "Print what would be measured and how, with no tenant, credential or network"
+    )]
+    pub plan: bool,
+    #[arg(
+        long = "calibrate",
+        help = "Compare deployed, unchanged rules' backtests with the alerts the platform raised: a report, never a gate"
+    )]
+    pub calibrate: bool,
+    #[arg(
+        long = "samples",
+        help = "Add up to N grouping keys (the noisiest entities) to the JSON and the table",
+        value_name = "N"
+    )]
+    pub samples: Option<String>,
+    #[arg(
+        long = "format",
+        help = "Report format: table, json, markdown or sarif",
+        value_name = "FORMAT"
+    )]
+    pub format: Option<String>,
+    #[arg(
+        long = "output",
+        help = "Write the --format report to this file instead of stdout",
+        value_name = "FILE"
+    )]
+    pub output: Option<String>,
+}
+
+/// `opentide drift`.
+#[derive(Debug, Args)]
+pub struct DriftArgs {
+    #[command(flatten)]
+    pub scope: DriftScope,
     #[arg(
         long = "allow-drift",
         help = "Report drift and exit 0 (a tenant that could not be read still exits 1)"
     )]
     pub allow_drift: bool,
+    #[command(subcommand)]
+    pub command: Option<DriftCommand>,
+}
+
+/// The subcommands of `opentide drift`.
+#[derive(Debug, Subcommand)]
+pub enum DriftCommand {
+    #[command(
+        name = "fix",
+        about = "Resolve what drift found: deploy it back to the tenant, or write it back to the repository",
+        long_about = "Resolve what drift found.\n\nRuns the comparison of opentide drift, then resolves each finding in its\ndirection: --to tenant realigns the tenant with the repository through a\nnarrowed opentide deploy of exactly the drifted objects (rules by uuid,\nFalco definitions by key, memberships by the rule's uuid); --to repository\nedits the repository to hold what the tenant holds, for the fields that\nhave a reverse mapping, after opentide validate passes on the edited copy.\nWithout --to, a finding has the direction the drift policy gives it, else\nnone and is only reported. Without --yes it is a dry run: it prints the\nplan and writes nothing. Exits 1 when a finding was left unresolved, a fix\nfailed or an object could not be read, and 2 when the comparison could not\nrun.",
+        after_help = "Examples:\n  $ opentide drift fix --to tenant --platform sysdig\n  $ opentide drift fix --to tenant --platform sysdig --yes\n  $ opentide drift fix --to repository --platform splunk --yes\n  $ opentide --json drift fix --only tenant --format markdown --output drift.md"
+    )]
+    Fix(DriftFixArgs),
+}
+
+/// `opentide drift fix`; the comparison's options (`--platform`, `--tenant`,
+/// `--strategy`, `--kind`, `--format`, `--output`) are `opentide drift`'s.
+#[derive(Debug, Args)]
+pub struct DriftFixArgs {
+    #[command(flatten)]
+    pub scope: DriftScope,
+    #[arg(
+        long = "to",
+        help = "Resolve every finding in this direction, whatever the drift policy says: tenant (a narrowed deploy), repository (a write-back) or report (list, fix nothing)",
+        value_name = "DIRECTION",
+        value_parser = ["tenant", "repository", "report"]
+    )]
+    pub to: Option<String>,
+    #[arg(
+        long = "only",
+        help = "Resolve only the findings whose direction is this one; list the others as excluded",
+        value_name = "DIRECTION",
+        value_parser = ["tenant", "repository"]
+    )]
+    pub only: Option<String>,
+    #[arg(
+        long = "delete",
+        help = "Allow the deletions the repository did not ask for (removing a block toward the repository)"
+    )]
+    pub delete: bool,
+    #[arg(
+        long = "yes",
+        help = "Write: without it the run is a dry run that prints the plan and writes nothing"
+    )]
+    pub yes: bool,
 }
 
 /// `opentide doctor`.
@@ -819,6 +1023,32 @@ pub struct SetupPipelineFields {
     pub prune: Toggle<Prune>,
     #[command(flatten)]
     pub drift: Toggle<Drift>,
+    #[command(flatten)]
+    pub backtest: Toggle<Backtest>,
+    #[arg(
+        long = "drift-strategy",
+        value_enum,
+        help = "With --drift, the tenants the nightly run compares: RELEASE (production, the default) or PREVIEW (staging, which holds a pull request's preview). One job holds one environment's credentials and one deploy lock, so `all` is refused. Omit to keep what the existing pipeline records",
+        value_name = "STRATEGY"
+    )]
+    pub drift_strategy: Option<DriftStrategy>,
+    #[arg(
+        long = "drift-platform",
+        help = "With --drift, a platform the nightly run reads and maps credentials for (repeatable; default: every enabled platform). Replaces what the existing pipeline records",
+        action = clap::ArgAction::Append,
+        value_name = "PLATFORM"
+    )]
+    pub drift_platform: Vec<Platform>,
+    #[arg(
+        long = "drift-schedule",
+        help = "With --drift, the cron (five fields, UTC) the nightly run starts on (default: 17 3 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+        value_name = "CRON"
+    )]
+    pub drift_schedule: Option<String>,
+    #[command(flatten)]
+    pub drift_issue: Toggle<DriftIssue>,
+    #[command(flatten)]
+    pub drift_fix_pr: Toggle<DriftFixPr>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
@@ -1288,7 +1518,7 @@ pub struct DeployArgs {
     pub prune: bool,
     #[arg(
         long = "retire-definitions",
-        help = "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left the [[macros]] and [[lists]] of platforms/sysdig.toml, once the checks of falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable"
+        help = "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left the [[macros]] and [[lists]] of platforms/sysdig.toml, and the Splunk search macros that left the [[macros]] of platforms/splunk.toml, once their checks hold on the tenant: a committed snapshot, no failed rule, and nothing that names or calls them. Without it they are only reported retirable"
     )]
     pub retire_definitions: bool,
     #[command(subcommand)]
@@ -1344,6 +1574,30 @@ pub enum SyncCommand {
         after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod\n  $ opentide --json sync sysdig --check"
     )]
     Sysdig(SyncSysdigArgs),
+    #[command(
+        name = "splunk",
+        about = "Write each Splunk tenant's search macros into the workspace",
+        long_about = "Write each Splunk tenant's search macros into the workspace\n\nReads each Splunk tenant's macros.conf stanzas (every app, with one GET) and\nwrites its snapshot to .opentide/catalogs/splunk/<tenant>/: macros.json and\nmeta.json, sorted, so a sync shows what changed on the tenant as a git diff.\nValidation resolves a rule's macro calls against it, and deploy reads it\nbefore it retires a macro. A file is written only when it changes. --check\nwrites nothing and exits 1 when the snapshot differs from the tenant.",
+        after_help = "Examples:\n  $ opentide sync splunk\n  $ opentide sync splunk --tenant prod\n  $ opentide --json sync splunk --check"
+    )]
+    Splunk(SyncSplunkArgs),
+}
+
+/// `opentide sync splunk`.
+#[derive(Debug, Args)]
+pub struct SyncSplunkArgs {
+    #[arg(
+        long = "tenant",
+        help = "Tenant to sync (repeatable; default: every Splunk tenant)",
+        action = clap::ArgAction::Append,
+        value_name = "NAME"
+    )]
+    pub tenant: Vec<String>,
+    #[arg(
+        long = "check",
+        help = "Write nothing; exit 1 when the snapshot differs from the tenant"
+    )]
+    pub check: bool,
 }
 
 /// `opentide sync sysdig`.
@@ -1942,10 +2196,18 @@ pub enum RootCommand {
     #[command(
         name = "drift",
         about = "Compare each tenant's rules with the repository and report drift",
+        subcommand_value_name = "COMMAND",
         long_about = "Compare each tenant's rules with the repository and report drift\n\nEvery rule the repository deploys is compiled for each tenant it reaches,\nas deploy --dry-run compiles it, then read back from the tenant and\ncompared field by field, as a deploy compares it before it writes. A rule\nis in sync when the next deploy would send it nothing. Nothing is written\nto a tenant. Exits 1 when a rule drifted or could not be read, and 2 when\nthe comparison could not run.",
         after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --platform sentinel --tenant prod\n  $ opentide --json drift --format markdown --output drift.md"
     )]
     Drift(DriftArgs),
+    #[command(
+        name = "backtest",
+        about = "Count the alerts a rule would raise over a past window and hold it to its budget",
+        long_about = "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
+        after_help = "Examples:\n  $ opentide backtest --changed --plan\n  $ opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant sentinel-prod"
+    )]
+    Backtest(BacktestArgs),
     #[command(
         name = "share",
         about = "Publish objects to intelligence platforms",
@@ -1956,8 +2218,8 @@ pub enum RootCommand {
     #[command(
         name = "sync",
         about = "Read a tenant's catalogue into the workspace",
-        long_about = "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names) under .opentide/catalogs/, for\nvalidation and the editor to read. Read-only on the tenant.",
-        after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod --check",
+        long_about = "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names; for Splunk: its search macros)\nunder .opentide/catalogs/, for validation and the editor to read.\nRead-only on the tenant.",
+        after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod --check\n  $ opentide sync splunk",
         subcommand_required = true,
         arg_required_else_help = true,
         subcommand_value_name = "COMMAND"
@@ -1969,7 +2231,7 @@ pub enum RootCommand {
         after_help = "Examples:\n  $ opentide setup\n  $ opentide setup --yes --name \"Detections\" --platform sentinel --ci github\n  $ opentide setup --plan --platform sentinel --mcp vscode --hooks --env",
         subcommand_value_name = "COMMAND"
     )]
-    Setup(SetupArgs),
+    Setup(Box<SetupArgs>),
     #[command(
         name = "doctor",
         about = "Check the installation, the workspace and its integrations",
@@ -1980,7 +2242,7 @@ pub enum RootCommand {
     #[command(
         name = "migrate",
         about = "Rewrite objects for a newer opentide model",
-        after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply",
+        after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply\n  $ opentide migrate carbon-black-report --apply",
         subcommand_required = true,
         subcommand_value_name = "COMMAND"
     )]
@@ -2125,6 +2387,13 @@ pub enum MigrateCommand {
         after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply"
     )]
     VocabScope(MigrateVocabScopeArgs),
+    #[command(
+        name = "carbon-black-report",
+        about = "Remove the Carbon Black Cloud block's report key",
+        long_about = "Remove the Carbon Black Cloud block's report key.\n\nEach rule deploys as its own report, titled with its name, so a block that\nstill sets report no longer validates (carbon_black_report_removed). The\nkey's lines are deleted and nothing else; a file that cannot be edited so\nis left as it is, reported, and exits 1.",
+        after_help = "Examples:\n  $ opentide migrate carbon-black-report\n  $ opentide migrate carbon-black-report --apply"
+    )]
+    CarbonBlackReport(MigrateCarbonBlackReportArgs),
 }
 
 /// The subcommands of `opentide setup`.

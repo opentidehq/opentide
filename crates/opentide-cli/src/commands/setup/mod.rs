@@ -91,6 +91,12 @@ pub struct CiArgs {
     pub prune: Option<bool>,
     /// `--drift/--no-drift`; `None` keeps the existing pipeline's.
     pub drift: Option<bool>,
+    /// `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
+    /// `--drift-issue` and `--drift-fix-pr`.
+    pub drift_flags: DriftFlags,
+    /// `--backtest/--no-backtest`; `None` is on for a new pipeline, else what
+    /// the existing pipeline opentide wrote records.
+    pub backtest: Option<bool>,
     /// `--stdout`: print the pipeline, write nothing.
     pub stdout: bool,
     /// `--default-branch`; `None` detects it.
@@ -745,6 +751,238 @@ fn app_token(
     kept
 }
 
+/// The options of the nightly drift run as the command line gave them: what
+/// is not given keeps the existing pipeline's (its header records each).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DriftFlags {
+    /// `--drift-strategy`.
+    pub strategy: Option<ci::DriftStrategy>,
+    /// `--drift-strategy all`, which is refused: one job holds one
+    /// environment's credentials and one deploy lock.
+    pub strategy_all: bool,
+    /// `--drift-platform`, in order; empty keeps the existing pipeline's.
+    pub platforms: Vec<String>,
+    /// `--drift-schedule`.
+    pub schedule: Option<String>,
+    /// `--drift-issue/--no-drift-issue`.
+    pub issue: Option<bool>,
+    /// `--drift-fix-pr/--no-drift-fix-pr`.
+    pub fix_pr: Option<bool>,
+}
+
+impl DriftFlags {
+    /// The spellings of the flags that were given, for a warning.
+    fn given(&self) -> Vec<&'static str> {
+        let mut given = Vec::new();
+        if self.strategy.is_some() || self.strategy_all {
+            given.push("--drift-strategy");
+        }
+        if !self.platforms.is_empty() {
+            given.push("--drift-platform");
+        }
+        if self.schedule.is_some() {
+            given.push("--drift-schedule");
+        }
+        match self.issue {
+            Some(true) => given.push("--drift-issue"),
+            Some(false) => given.push("--no-drift-issue"),
+            None => {}
+        }
+        match self.fix_pr {
+            Some(true) => given.push("--drift-fix-pr"),
+            Some(false) => given.push("--no-drift-fix-pr"),
+            None => {}
+        }
+        given
+    }
+}
+
+const DRIFT_STRATEGY_ALL: &str = "`all` is not a drift strategy: one job holds one environment's credentials and one deploy lock, so it cannot read production and staging tenants safely. Use RELEASE or PREVIEW, and check the other strategy with `opentide drift --strategy ...`";
+
+/// The options of the nightly drift run: what the flags give over what the
+/// existing pipeline opentide wrote records (`warnings` says what is kept),
+/// or the defaults. A usage error for a `--drift-platform` the repository
+/// does not enable.
+fn drift_options(
+    args: &CiArgs,
+    pipeline: &str,
+    before: &Result<Option<String>, String>,
+    enabled: &[String],
+    on: bool,
+    warnings: &mut Vec<String>,
+) -> Result<ci::DriftOptions, Box<Report>> {
+    let flags = &args.drift_flags;
+    // With the run off its recorded options are dropped, and not validated.
+    let recorded = match before {
+        Ok(Some(old)) if on && generated(old) && ci::drift(old) => ci::drift_options(old),
+        _ => ci::DriftOptions::default(),
+    };
+    if matches!(before, Ok(Some(old)) if on && generated(old) && ci::records_drift_strategy_all(old))
+        && flags.strategy.is_none()
+    {
+        return Err(bad_parameter(
+            &format!("{pipeline} records --drift-strategy all. {DRIFT_STRATEGY_ALL}"),
+            &["--drift-strategy"],
+            Some("--drift-strategy"),
+        ));
+    }
+    let mut options = recorded.clone();
+    if let Some(strategy) = flags.strategy {
+        options.strategy = strategy;
+    }
+    if let Some(cron) = &flags.schedule {
+        options.schedule = ci::validate_cron(cron).map_err(|reason| {
+            bad_parameter(
+                &format!("{} is not a schedule: {reason}", repr(cron)),
+                &["--drift-schedule"],
+                Some("--drift-schedule"),
+            )
+        })?;
+    }
+    if let Some(issue) = flags.issue {
+        options.issue = issue;
+    }
+    if args.provider == Provider::Azure {
+        // Azure never files an issue: the run fails and publishes its reports.
+        if flags.issue == Some(false) {
+            warnings.push(
+                "--no-drift-issue has no effect on azure: the drift run never files an issue there, it fails and publishes the reports"
+                    .to_owned(),
+            );
+        }
+        options.issue = true;
+    }
+    if let Some(fix_pr) = flags.fix_pr {
+        options.fix_pr = fix_pr;
+    }
+    if flags.platforms.is_empty() {
+        // What the pipeline recorded, as far as the repository still enables it.
+        let (kept, dropped): (Vec<String>, Vec<String>) = recorded
+            .platforms
+            .into_iter()
+            .partition(|platform| enabled.contains(platform));
+        if !dropped.is_empty() {
+            warnings.push(format!(
+                "dropping --drift-platform {} from {pipeline}: the repository no longer enables {}",
+                dropped.join(", "),
+                if dropped.len() > 1 { "them" } else { "it" }
+            ));
+        }
+        options.platforms = kept;
+    } else {
+        let mut given: Vec<String> = Vec::new();
+        for platform in &flags.platforms {
+            if !enabled.contains(platform) {
+                return Err(bad_parameter(
+                    &format!(
+                        "{} is not an enabled platform of this repository (enabled: {}); enable it with `opentide setup platforms --{}`",
+                        repr(platform),
+                        if enabled.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            enabled.join(", ")
+                        },
+                        platform.replace('_', "-")
+                    ),
+                    &["--drift-platform"],
+                    Some("--drift-platform"),
+                ));
+            }
+            if !given.contains(platform) {
+                given.push(platform.clone());
+            }
+        }
+        options.platforms = given;
+    }
+    Ok(options)
+}
+
+/// What the flags and the existing pipeline say, for the switches that a
+/// regenerate keeps: the variable groups, `--app-token`, `--prune` and the
+/// nightly drift run (`options.platforms` is what the repository enables).
+fn apply_existing(
+    options: &mut ci::Options,
+    args: &CiArgs,
+    pipeline: &str,
+    before: &Result<Option<String>, String>,
+    warnings: &mut Vec<String>,
+) -> Result<(), Box<Report>> {
+    options.variable_groups = variable_groups(args, pipeline, before, warnings);
+    options.app_token = app_token(args, pipeline, before, warnings);
+    options.prune = prune(args, pipeline, before, warnings);
+    options.drift = drift(args, pipeline, before, warnings);
+    options.backtest = backtest(args, pipeline, before, warnings);
+    options.drift_options = drift_options(
+        args,
+        pipeline,
+        before,
+        &options.platforms,
+        options.drift,
+        warnings,
+    )?;
+    drift_warnings(args, pipeline, options, before, warnings);
+    Ok(())
+}
+
+/// What a regenerate says about the drift options it keeps from the
+/// pipeline, and about drift flags given with the run off.
+fn drift_warnings(
+    args: &CiArgs,
+    pipeline: &str,
+    options: &ci::Options,
+    before: &Result<Option<String>, String>,
+    warnings: &mut Vec<String>,
+) {
+    let flags = args.drift_flags.given();
+    if !options.drift {
+        if !flags.is_empty() {
+            warnings.push(format!(
+                "{} {} ignored: the nightly drift run is off; pass --drift",
+                flags.join(", "),
+                if flags.len() > 1 { "were" } else { "was" }
+            ));
+        }
+        return;
+    }
+    let Ok(Some(old)) = before else { return };
+    if !generated(old) || !ci::drift(old) {
+        return;
+    }
+    let recorded = ci::drift_flags(&ci::drift_options(old));
+    let kept = ci::drift_flags(&ci::DriftOptions {
+        strategy: if args.drift_flags.strategy.is_some() {
+            ci::DriftStrategy::default()
+        } else {
+            options.drift_options.strategy
+        },
+        platforms: if args.drift_flags.platforms.is_empty() {
+            options.drift_options.platforms.clone()
+        } else {
+            Vec::new()
+        },
+        schedule: if args.drift_flags.schedule.is_some() {
+            ci::DRIFT_CRON.to_owned()
+        } else {
+            options.drift_options.schedule.clone()
+        },
+        issue: if args.drift_flags.issue.is_some() {
+            true
+        } else {
+            options.drift_options.issue
+        },
+        fix_pr: if args.drift_flags.fix_pr.is_some() {
+            false
+        } else {
+            options.drift_options.fix_pr
+        },
+    });
+    if !recorded.is_empty() && !kept.is_empty() {
+        warnings.push(format!(
+            "keeping{kept} from {pipeline}: the nightly drift run keeps these options; pass the flag again to change one, or --no-drift and then --drift to start over"
+        ));
+    }
+}
+
 /// Whether the pipeline has the nightly drift run: `--drift` or
 /// `--no-drift`, or, when neither is given, what the existing pipeline
 /// opentide wrote records (`warnings` says so when it is kept).
@@ -764,6 +1002,33 @@ fn drift(
         ));
     }
     kept
+}
+
+/// Whether the pipeline has the backtest step: `--backtest` or
+/// `--no-backtest`, or, when neither is given, what the existing pipeline
+/// opentide wrote records; a new pipeline (none, or one opentide did not
+/// write) has it. `warnings` says so when the recorded choice is kept.
+fn backtest(
+    args: &CiArgs,
+    pipeline: &str,
+    before: &Result<Option<String>, String>,
+    warnings: &mut Vec<String>,
+) -> bool {
+    if let Some(choice) = args.backtest {
+        return choice;
+    }
+    match before {
+        Ok(Some(old)) if generated(old) => {
+            let kept = ci::backtest(old);
+            if kept {
+                warnings.push(format!(
+                    "keeping --backtest from {pipeline}: the backtest steps stay; pass --no-backtest to turn them off"
+                ));
+            }
+            kept
+        }
+        _ => true,
+    }
 }
 
 /// Whether the production job passes `--prune` (#1713): `--prune` or
@@ -893,10 +1158,12 @@ fn pipeline_variables(
     platforms: &[String],
     sharing: bool,
     warnings: &mut Vec<String>,
-) -> (IndexMap<String, Vec<String>>, Vec<String>) {
+) -> PipelineVariables {
     // Every enabled platform's tenants: the jobs that reach a tenant map
     // these from the CI secret store, whatever names they chose.
     let mut credentials = IndexMap::new();
+    let mut backtest = IndexMap::new();
+    let mut shared = Vec::new();
     for platform in platforms {
         let file = root
             .join(".opentide/configurations/platforms")
@@ -923,6 +1190,8 @@ fn pipeline_variables(
                 ));
             }
         }
+        backtest.insert(platform.clone(), backtest_variables(platform, &text));
+        shared.extend(ci::tenants_accepting_both(platform, &text));
         credentials.insert(platform.clone(), names);
     }
     // The destinations `share push` reaches: the share job maps their
@@ -940,7 +1209,64 @@ fn pipeline_variables(
     } else {
         Vec::new()
     };
-    (credentials, sharing_credentials)
+    PipelineVariables {
+        credentials,
+        backtest,
+        sharing: sharing_credentials,
+        shared,
+    }
+}
+
+/// The variables a backtest of `platform`'s tenants needs: each tenant's
+/// `setup` with its `[tenants.backtest]` credential in place of the one it
+/// replaces (the connectors' merge), so a read-only credential is mapped and
+/// the deploy one is not; a tenant with no table, or a table that does not
+/// merge (`opentide validate` says why), keeps its `setup`'s.
+fn backtest_variables(platform: &str, text: &str) -> Vec<String> {
+    let object = |value: Option<&toml::Value>| {
+        value
+            .and_then(|value| opentide_core::json::Json::from_serialize(value).ok())
+            .and_then(|json| json.as_object().cloned())
+    };
+    let mut names: Vec<String> = Vec::new();
+    for tenant in ci::tenants_of(text) {
+        let Some(setup) = object(tenant.get("setup")) else {
+            continue;
+        };
+        let name = tenant
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default();
+        let merged = match object(tenant.get("backtest")) {
+            Some(table) => {
+                opentide_connectors::tenant::backtest_setup(platform, name, &setup, &table)
+                    .map_or_else(|_| setup.clone(), |(merged, _)| merged)
+            }
+            None => setup,
+        };
+        names.extend(
+            merged
+                .values()
+                .filter_map(opentide_core::json::Json::as_str)
+                .filter_map(opentide_workspace::info::env_reference)
+                .map(str::to_owned),
+        );
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// What the pipeline's jobs map from the CI secret store.
+struct PipelineVariables {
+    /// The tenants that accept both strategies, `<platform>/<tenant>`.
+    shared: Vec<String>,
+    /// Each platform's tenants' `setup` variables.
+    credentials: IndexMap<String, Vec<String>>,
+    /// Each platform's tenants' backtest variables ([`backtest_variables`]).
+    backtest: IndexMap<String, Vec<String>>,
+    /// `sharing.toml`'s destinations'.
+    sharing: Vec<String>,
 }
 
 /// What a run did, or would do.
@@ -1010,6 +1336,32 @@ fn ignored_flag_warnings(args: &CiArgs, warnings: &mut Vec<String>) {
     }
 }
 
+/// The branch the pipeline deploys from: GitLab's `$CI_DEFAULT_BRANCH`, the
+/// `--default-branch` given, or the one detected (`warnings` says how).
+fn pipeline_branch(
+    args: &CiArgs,
+    root: &Path,
+    cx: &Context<'_>,
+    warnings: &mut Vec<String>,
+) -> String {
+    match (&args.provider, &args.default_branch) {
+        (Provider::GitLab, given) => {
+            if given.is_some() {
+                warnings.push(format!(
+                    "GitLab pipelines publish to {GITLAB_DEFAULT_BRANCH}; --default-branch is ignored."
+                ));
+            }
+            GITLAB_DEFAULT_BRANCH.to_owned()
+        }
+        (_, Some(given)) => given.clone(),
+        (_, None) => {
+            let (branch, source) = detect_default_branch(cx.env, root);
+            warnings.extend(default_branch_warnings(cx.env, root, &branch, source));
+            branch
+        }
+    }
+}
+
 /// `setup ci`: everything but the writing.
 pub(crate) fn prepare(
     stage: &stage::Stage,
@@ -1029,24 +1381,13 @@ pub(crate) fn prepare(
         warnings.push(NO_PLATFORMS_WARNING.to_owned());
     }
     ignored_flag_warnings(args, &mut warnings);
-    let branch = match (&args.provider, &args.default_branch) {
-        (Provider::GitLab, given) => {
-            if given.is_some() {
-                warnings.push(format!(
-                    "GitLab pipelines publish to {GITLAB_DEFAULT_BRANCH}; --default-branch is ignored."
-                ));
-            }
-            GITLAB_DEFAULT_BRANCH.to_owned()
-        }
-        (_, Some(given)) => given.clone(),
-        (_, None) => {
-            let (branch, source) = detect_default_branch(cx.env, root);
-            warnings.extend(default_branch_warnings(cx.env, root, &branch, source));
-            branch
-        }
-    };
-    let (credentials, sharing_credentials) =
-        pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings);
+    let branch = pipeline_branch(args, root, cx, &mut warnings);
+    let PipelineVariables {
+        credentials,
+        backtest: backtest_credentials,
+        sharing: sharing_credentials,
+        shared: shared_tenants,
+    } = pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings);
     let mut options = ci::Options {
         provider: args.provider,
         platforms: platforms.clone(),
@@ -1062,19 +1403,25 @@ pub(crate) fn prepare(
         rules_folder: rules_folder(root, cx),
         credentials,
         sharing_credentials,
+        backtest_credentials,
         variable_groups: Vec::new(),
         app_token: false,
         prune: true,
         drift: false,
+        drift_options: ci::DriftOptions::default(),
+        backtest: false,
+        backtest_platforms: ci::backtest_platforms()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        shared_tenants,
         user_region: None,
     };
     let pipeline = args.provider.path();
     let existing = root.join(pipeline);
     let before = files::read_text(stage, &existing);
-    options.variable_groups = variable_groups(args, pipeline, &before, &mut warnings);
-    options.app_token = app_token(args, pipeline, &before, &mut warnings);
-    options.prune = prune(args, pipeline, &before, &mut warnings);
-    options.drift = drift(args, pipeline, &before, &mut warnings);
+    apply_existing(&mut options, args, pipeline, &before, &mut warnings)?;
+    warnings.extend(ci::shared_tenants_warning(&options));
     let region = user_region(&before);
     options.user_region = region.clone().unwrap_or(None);
     let text = ci::render(&options)
@@ -1153,6 +1500,22 @@ pub(crate) fn check_pipeline_values(args: &CiArgs) -> Result<(), Box<Report>> {
             ),
             &["--variable-group"],
             Some("--variable-group"),
+        ));
+    }
+    if args.drift_flags.strategy_all {
+        return Err(bad_parameter(
+            DRIFT_STRATEGY_ALL,
+            &["--drift-strategy"],
+            Some("--drift-strategy"),
+        ));
+    }
+    if let Some(cron) = &args.drift_flags.schedule
+        && let Err(reason) = ci::validate_cron(cron)
+    {
+        return Err(bad_parameter(
+            &format!("{} is not a schedule: {reason}", repr(cron)),
+            &["--drift-schedule"],
+            Some("--drift-schedule"),
         ));
     }
     if !is_supported_python(&args.python_version, args.provider) {
@@ -1591,6 +1954,68 @@ mod tests {
         );
     }
 
+    fn backtest_args(choice: Option<bool>) -> CiArgs {
+        CiArgs {
+            provider: Provider::GitHub,
+            path: None,
+            group_path: None,
+            staging: true,
+            inflight: true,
+            sharing: false,
+            lint_changed: false,
+            promotion: None,
+            promotion_target: None,
+            python_version: "3.12".into(),
+            explorer_pages: false,
+            variable_group: Vec::new(),
+            app_token: None,
+            prune: None,
+            drift: None,
+            drift_flags: DriftFlags::default(),
+            backtest: choice,
+            stdout: false,
+            default_branch: None,
+            plan: false,
+            yes: true,
+            group_only: Vec::new(),
+        }
+    }
+
+    /// `--backtest` / `--no-backtest` win; a new pipeline has the step; an
+    /// existing pipeline opentide wrote keeps what its header records (and
+    /// says so); a file that is not opentide's counts as a new pipeline.
+    #[test]
+    fn the_backtest_toggle_is_on_for_a_new_pipeline_and_kept_from_an_old_one() {
+        let recorded =
+            "# Generated by opentide — regenerate with `opentide setup ci github --backtest`
+";
+        let unrecorded = "# Generated by opentide — regenerate with `opentide setup ci github`
+";
+        let theirs = "# regenerate with `opentide setup ci github --backtest`
+name: mine
+";
+        let kept_note = "keeping --backtest from p.yml: the backtest steps stay; pass --no-backtest to turn them off";
+        type Case = (Option<bool>, Result<Option<String>, String>, bool, bool);
+        let cases: [Case; 9] = [
+            (None, Ok(None), true, false),
+            (None, Err("unreadable".to_owned()), true, false),
+            (None, Ok(Some(recorded.to_owned())), true, true),
+            (None, Ok(Some(unrecorded.to_owned())), false, false),
+            (None, Ok(Some(theirs.to_owned())), true, false),
+            (Some(false), Ok(Some(recorded.to_owned())), false, false),
+            (Some(true), Ok(Some(unrecorded.to_owned())), true, false),
+            (Some(true), Ok(None), true, false),
+            (Some(false), Ok(None), false, false),
+        ];
+        for (choice, before, wanted, noted) in cases {
+            let mut warnings = Vec::new();
+            let got = backtest(&backtest_args(choice), "p.yml", &before, &mut warnings);
+            assert_eq!(got, wanted, "{choice:?} {before:?}");
+            let expected: Vec<&str> = if noted { vec![kept_note] } else { Vec::new() };
+            assert_eq!(warnings, expected, "{choice:?} {before:?}");
+        }
+    }
+
     fn po(
         root: &Path,
         args: &CiArgs,
@@ -1637,6 +2062,8 @@ mod tests {
             app_token: None,
             prune: None,
             drift: None,
+            drift_flags: DriftFlags::default(),
+            backtest: None,
             stdout: false,
             default_branch: None,
             plan: false,
@@ -1704,6 +2131,8 @@ mod tests {
             app_token: None,
             prune: None,
             drift: None,
+            drift_flags: DriftFlags::default(),
+            backtest: None,
             stdout: false,
             default_branch: None,
             plan: false,
@@ -1783,6 +2212,8 @@ mod tests {
             app_token: None,
             prune: None,
             drift: None,
+            drift_flags: DriftFlags::default(),
+            backtest: None,
             stdout: false,
             default_branch: None,
             plan: false,
@@ -1807,5 +2238,87 @@ mod tests {
             refused.outcome.message
         );
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    /// A removal that is already done is not an error; one that cannot be
+    /// done is.
+    #[test]
+    fn a_removal_already_done_is_fine_and_one_that_fails_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("gone.yml"), "x").unwrap();
+        std::fs::create_dir(root.join("a-directory")).unwrap();
+        let run = |removals: &[&str]| Run {
+            files: Vec::new(),
+            removals: removals.iter().map(|path| (*path).to_owned()).collect(),
+            warnings: Vec::new(),
+            platforms: Vec::new(),
+            branch: "main".into(),
+            pipeline: String::new(),
+        };
+        assert!(write_ci_files(root, &run(&["gone.yml"])).is_ok());
+        assert!(!root.join("gone.yml").exists());
+        // Already removed: still fine.
+        assert!(write_ci_files(root, &run(&["gone.yml", "never-was.yml"])).is_ok());
+        // `remove_file` on a directory fails with something else.
+        let failed = write_ci_files(root, &run(&["a-directory"])).unwrap_err();
+        assert!(
+            failed.outcome.message.contains("a-directory"),
+            "{}",
+            failed.outcome.message
+        );
+    }
+
+    /// `--stdout` writes nothing, so the run plans no removal either: a
+    /// generated drift file is listed for removal only when files are written.
+    #[test]
+    fn a_stdout_run_plans_no_removal_of_the_generated_drift_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = Provider::GitHub.drift_path().unwrap();
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(
+            root.join(path),
+            "# Generated by opentide \u{2014} regenerate with `opentide setup ci github`\n",
+        )
+        .unwrap();
+        let options = ci::Options {
+            provider: Provider::GitHub,
+            platforms: Vec::new(),
+            staging: true,
+            inflight: true,
+            sharing: false,
+            lint_changed: false,
+            explorer_pages: false,
+            python_version: "3.12".into(),
+            opentide_version: "0.0.0".into(),
+            default_branch: "main".into(),
+            docs_output: "docs".into(),
+            rules_folder: String::new(),
+            credentials: IndexMap::new(),
+            sharing_credentials: Vec::new(),
+            variable_groups: Vec::new(),
+            app_token: false,
+            prune: true,
+            drift: false,
+            drift_options: ci::DriftOptions::default(),
+            backtest: false,
+            backtest_platforms: Vec::new(),
+            backtest_credentials: IndexMap::new(),
+            shared_tenants: Vec::new(),
+            user_region: None,
+        };
+        let mut args = backtest_args(None);
+        let stage = stage::Stage::new();
+        assert_eq!(
+            drift_file_removal(&stage, &args, root, &options).unwrap(),
+            vec![path.to_owned()]
+        );
+        args.stdout = true;
+        assert!(
+            drift_file_removal(&stage, &args, root, &options)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

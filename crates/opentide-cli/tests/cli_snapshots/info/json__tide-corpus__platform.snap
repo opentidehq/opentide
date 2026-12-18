@@ -22,6 +22,10 @@ exit: 0
   "parse_error_count": 0,
   "platforms": [
     {
+      "backtest": {
+        "fidelity": "replayed",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,

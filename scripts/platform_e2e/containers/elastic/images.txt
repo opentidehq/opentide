@@ -1,0 +1,4 @@
+docker.elastic.co/elasticsearch/elasticsearch:9.5.6 sha256:79b4f1de4c15e6eca824723086a51e5934406d614d410cc11be77748cafac537
+docker.elastic.co/kibana/kibana:9.5.6 sha256:c7ed45da5c3cfea020fc6c99ce027f4d21d19dab330379c5115d5eb95f6ecebc
+docker.elastic.co/elasticsearch/elasticsearch:8.19.25 sha256:5bfdf4313b9bc05c0d46fe219d6e67710eb0c7654ed6c275167bdf9beefc56f0
+docker.elastic.co/kibana/kibana:8.19.25 sha256:c6750ac07387a705f0bcb5b351ef2192cf8a66c16ad0080f701dc4181a91480c

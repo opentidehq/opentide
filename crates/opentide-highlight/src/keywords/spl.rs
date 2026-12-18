@@ -24,6 +24,7 @@ pub(super) const KEYWORDS: Option<Keywords> = Some(&[
     ("makemv", Capture::KEYWORD),
     ("mvexpand", Capture::KEYWORD),
     ("tstats", Capture::KEYWORD),
+    ("mstats", Capture::KEYWORD),
     ("summariesonly", Capture::KEYWORD),
     ("prestats", Capture::KEYWORD),
     ("datamodel", Capture::KEYWORD),

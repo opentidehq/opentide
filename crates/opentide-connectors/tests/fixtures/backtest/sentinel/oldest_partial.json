@@ -1,0 +1,30 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "PartialError",
+      "message": "x",
+      "details": [
+        {
+          "code": "QueryExecutionTimeoutError"
+        }
+      ]
+    },
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {
+            "name": "opentide_oldest",
+            "type": "datetime"
+          }
+        ],
+        "rows": [
+          [
+            "2026-11-20T00:00:00Z"
+          ]
+        ]
+      }
+    ]
+  }
+}

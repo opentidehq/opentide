@@ -86,21 +86,32 @@ const COMPARISONS: &[&str] = &["==", "!=", "<", "<=", ">", ">="];
 /// A query drawn from `u`, for a target on `stack` (a `Setting.stack`: `"8.19"`,
 /// `"9.5"`, `"serverless"`, or one that does not parse, or none).
 pub fn query(u: &mut Unstructured<'_>, stack: Option<&str>) -> String {
+    drawn(u, stack).0
+}
+
+/// A query drawn from `u` for `stack`, and whether it was drawn something wrong: a
+/// flaw, or a command the catalog does not have (Elasticsearch's grammar has no rule
+/// for one, so what follows its name is the engine's recovery). One drawn neither is
+/// a query the grammar accepts, and the `esql` target holds it to that.
+pub fn drawn(u: &mut Unstructured<'_>, stack: Option<&str>) -> (String, bool) {
     let mut draw = Draw::new(u);
     let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
+    let flawed = flaws.pending();
     let style = *weighted(
         &mut draw,
         &[(5, Style::Upper), (4, Style::Lower), (1, Style::Mixed)],
     );
-    Esql {
+    let mut esql = Esql {
         d: draw,
         depth: Depth::new(3),
         flaws,
+        unknown: false,
         stack: stack.and_then(StackTarget::parse),
         style,
         cat: catalog::esql(),
-    }
-    .query()
+    };
+    let text = esql.query();
+    (text, flawed || esql.unknown)
 }
 
 /// How the keywords of a query are cased (ES|QL's are case-insensitive).
@@ -115,6 +126,8 @@ struct Esql<'u, 'a> {
     d: Draw<'u, 'a>,
     depth: Depth,
     flaws: Flaws,
+    /// Whether a command the catalog does not have was written.
+    unknown: bool,
     stack: Option<StackTarget>,
     style: Style,
     cat: &'static catalog::Esql,
@@ -579,7 +592,7 @@ impl Esql<'_, '_> {
         format!("{} ({inner})", self.kw("explain"))
     }
 
-    /// `promql` with one to three of a step, a string and a word.
+    /// `promql` with one to three of a step, a string, a call and a word.
     fn promql(&mut self) -> String {
         let words = length(&mut self.d, 1, 3);
         let list: Vec<String> = (0..words)
@@ -587,11 +600,18 @@ impl Esql<'_, '_> {
                 choose!(self.d;
                     1 => format!("step={}", self.d.below(9) + 1),
                     1 => self.string(),
+                    1 => self.promql_call(),
                     else 1 => self.word().to_owned(),
                 )
             })
             .collect();
         format!("{} {}", self.kw("promql"), list.join(" "))
+    }
+
+    /// A PromQL call, `rate(word)`: the parentheses the command reads balanced.
+    fn promql_call(&mut self) -> String {
+        let name = self.word();
+        format!("{name}({})", self.word())
     }
 
     /// `SET name = value;`, once or twice: each setting is a statement of its own.
@@ -1133,6 +1153,7 @@ impl Esql<'_, '_> {
             })
             .collect();
         let _ = self.flaws.take(Flaw::UnknownName);
+        self.unknown = true;
         format!("{name} {}", args.join(" "))
     }
 }
@@ -1164,6 +1185,7 @@ mod tests {
                     d: Draw::new(&mut u),
                     depth: Depth::new(depth),
                     flaws: Flaws::none(),
+                    unknown: false,
                     stack: stack.and_then(StackTarget::parse),
                     style: Style::Lower,
                     cat: catalog::esql(),
@@ -1180,7 +1202,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("esql.rs"),
-            0x53ef_bc15_5fb4_bac4,
+            0x4ef3_7f3c_2b10_0808,
             |written| {
                 let stacks = [
                     None,
@@ -1262,6 +1284,30 @@ mod tests {
         );
     }
 
+    /// A draw says whether it was drawn wrong: a flaw (about one in eight) or a command
+    /// the catalog does not have; every draw that does not parse is one, and the clean
+    /// ones parse (`targets::lang::clean`).
+    #[test]
+    fn a_draw_says_whether_it_was_drawn_wrong() {
+        let (mut wrong, mut unknown) = (0usize, 0usize);
+        for bytes in buffers(3_000, 0x3604_0000_0003) {
+            let (text, flawed) = super::drawn(&mut Unstructured::new(&bytes), Some("9.5"));
+            assert_eq!(
+                text,
+                super::query(&mut Unstructured::new(&bytes), Some("9.5"))
+            );
+            let parses = !opentide_esql::analyze_with(&text, StackTarget::parse("9.5"))
+                .diagnostics
+                .iter()
+                .any(|d| d.code.ends_with("_parse_error"));
+            assert!(flawed || parses, "a clean draw that does not parse: {text}");
+            wrong += usize::from(flawed);
+            unknown += usize::from(text.contains("no_such_"));
+        }
+        assert!((300..=900).contains(&wrong), "{wrong} of 3,000 drawn wrong");
+        assert!(unknown > 0, "an unknown command is drawn");
+    }
+
     #[test]
     fn explain_gives_back_the_level_it_takes() {
         for bytes in buffers(500, SEED) {
@@ -1270,6 +1316,7 @@ mod tests {
                 d: Draw::new(&mut u),
                 depth: Depth::new(3),
                 flaws: Flaws::none(),
+                unknown: false,
                 stack: None,
                 style: Style::Lower,
                 cat: catalog::esql(),
@@ -1280,7 +1327,7 @@ mod tests {
     }
 
     #[test]
-    fn promql_takes_a_step_a_string_and_a_word() {
+    fn promql_takes_a_step_a_string_a_call_and_a_word() {
         let texts = draws(6_000, None, 3, |e| e.source_command());
         let promql: Vec<&String> = texts.iter().filter(|t| t.starts_with("promql ")).collect();
         assert!(
@@ -1290,6 +1337,10 @@ mod tests {
             "a step"
         );
         assert!(promql.iter().any(|t| t.contains('"')), "a string");
+        assert!(
+            promql.iter().any(|t| t.contains('(') && t.ends_with(')')),
+            "a call"
+        );
         assert!(
             promql.iter().any(|t| {
                 t.split(' ').skip(1).any(|w| {

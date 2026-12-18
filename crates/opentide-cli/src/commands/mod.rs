@@ -8,11 +8,13 @@
 //! before the outcome line. `app::Run::emit_report` writes it in the run's
 //! mode.
 
+pub mod backtest;
 pub(crate) mod completion;
 pub(crate) mod cve;
 pub(crate) mod deploy;
 pub(crate) mod deploy_bindings;
 pub(crate) mod deploy_definitions;
+pub(crate) mod deploy_macros;
 pub mod deploy_promote;
 pub(crate) mod deploy_read;
 pub(crate) mod deploy_replace;
@@ -24,6 +26,8 @@ pub(crate) mod doctor;
 pub(crate) mod doctor_gitlab;
 pub mod doctor_network;
 pub mod drift;
+pub mod drift_fix;
+pub mod drift_fix_repository;
 pub(crate) mod explain;
 pub mod extract;
 pub(crate) mod findings;
@@ -34,6 +38,7 @@ mod interrupt;
 pub(crate) mod lint;
 pub(crate) mod lsp;
 pub(crate) mod migrate;
+pub(crate) mod migrate_carbon_black;
 pub(crate) mod migrate_state;
 pub(crate) mod new;
 pub(crate) mod plugin;
@@ -46,6 +51,7 @@ pub mod setup;
 pub mod share;
 pub mod skills;
 pub(crate) mod sync;
+pub(crate) mod sync_splunk;
 pub(crate) mod tui;
 pub mod validate;
 pub mod validate_live;
@@ -380,8 +386,9 @@ pub(crate) fn ceilings(env: &Env) -> Vec<PathBuf> {
 /// Where a run's workspace is: the repository (`--repo`, else
 /// `OPENTIDE_REPO_ROOT`, else the nearest workspace root) as it prints it,
 /// and the options that open it: `OPENTIDE_REPO_ROOT` is the repository, and
-/// `OPENTIDE_TIDE_WORKSPACE` the repository too unless the environment names
-/// one and `--repo` is not given.
+/// `OPENTIDE_TIDE_WORKSPACE` names the workspace only when the environment
+/// sets it and `--repo` is not given; otherwise the repository is the
+/// workspace and a parent instance's configuration is layered on top of it.
 pub(crate) fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOptions) {
     let from_env = |name: &str| env.get(name).filter(|value| !value.is_empty());
     let given = repo.or_else(|| from_env("OPENTIDE_REPO_ROOT"));
@@ -393,8 +400,13 @@ pub(crate) fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, R
             .into_owned(),
     };
     let repo_path = PathBuf::from(&shown);
-    let tide_workspace = if repo.is_some() || from_env("OPENTIDE_TIDE_WORKSPACE").is_none() {
-        Some(repo_path.clone())
+    // Only a variable that names the workspace, with no `--repo` to replace
+    // it, places a tide workspace: that is the one case whose configuration
+    // skips the parent instance (#1614). Every other run is an ordinary
+    // workspace, so the configuration layers the parent's, as the
+    // specification says (#3683).
+    let tide_workspace = if repo.is_some() {
+        None
     } else {
         from_env("OPENTIDE_TIDE_WORKSPACE").map(PathBuf::from)
     };
@@ -469,6 +481,16 @@ pub(crate) fn no_workspace(
 /// help: it has no syntax to fix. Any other problem is `command_failed`, as
 /// before.
 pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace, Box<Report>> {
+    open_for_fs(command, options, Arc::new(OsFs))
+}
+
+/// [`open_for`] over `fs`: the disk, or a view of it (`opentide backtest
+/// --changed` reads the configuration from the base commit).
+pub(crate) fn open_for_fs(
+    command: &str,
+    options: RootOptions,
+    fs: Arc<dyn opentide_workspace::FileSystem>,
+) -> Result<Workspace, Box<Report>> {
     use opentide_schema::configuration::resolve::ResolveError;
     use opentide_workspace::ConfigError;
     let root = options
@@ -476,10 +498,7 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
         .as_deref()
         .map(|repo| options.absolute(repo))
         .unwrap_or_default();
-    let error = match Workspace::open(
-        Arc::new(OsFs),
-        opentide_workspace::Options { roots: options },
-    ) {
+    let error = match Workspace::open(fs, opentide_workspace::Options { roots: options }) {
         Ok(workspace) => return Ok(workspace),
         Err(error) => error,
     };
@@ -517,15 +536,25 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
         _ => shown.clone(),
     };
     let number = |value: Option<usize>| value.map_or(Json::Null, Json::from);
+    // The drift policy's file that cannot be read is `drift_policy_invalid`,
+    // as the rest of its faults are (specifications `specs/drift.md`,
+    // *Diagnostics*), not the `config_parse` of the other files.
+    let drift = is_drift_policy_file(&path);
+    let code = if drift {
+        opentide_connectors::drift::policy::CODE
+    } else {
+        CONFIG_PARSE
+    };
     let diagnostic = Json::object([
-        ("code", Json::str(CONFIG_PARSE)),
+        ("code", Json::str(code)),
         ("severity", Json::str("error")),
         (
             "message",
-            Json::Str(if unreadable {
-                format!("Could not read the configuration file: {problem}")
-            } else {
-                format!("Could not parse configuration TOML: {problem}")
+            Json::Str(match (drift, unreadable) {
+                (true, true) => format!("drift.toml cannot be read: {problem}"),
+                (true, false) => format!("drift.toml is not valid TOML: {problem}"),
+                (false, true) => format!("Could not read the configuration file: {problem}"),
+                (false, false) => format!("Could not parse configuration TOML: {problem}"),
             }),
         ),
         ("path", Json::str(&shown)),
@@ -543,23 +572,26 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
                 "fix the TOML syntax at this position, then run the command again"
             }),
         ),
-        ("explain", Json::str("opentide explain config_parse")),
+        ("explain", Json::Str(format!("opentide explain {code}"))),
     ]);
     let message = if unreadable {
         format!("{place}: cannot be read: {problem}")
     } else {
         format!("{place}: {problem}")
     };
-    let mut report = Report::failed(
-        command,
-        ExitCode::Failure,
-        Failure::new(CONFIG_PARSE, message),
-    );
+    let mut report = Report::failed(command, ExitCode::Failure, Failure::new(code, message));
     report
         .outcome
         .data
         .insert("diagnostics".to_owned(), Json::Array(vec![diagnostic]));
     Err(Box::new(report))
+}
+
+/// Whether *path* is a `drift.toml` of a configuration folder (the
+/// workspace's or its parent instance's).
+fn is_drift_policy_file(path: &str) -> bool {
+    let path = Path::new(path);
+    path == Path::new("drift.toml") || path.ends_with(".opentide/configurations/drift.toml")
 }
 
 /// The failed report of a workspace whose configuration holds a key of the

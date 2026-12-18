@@ -127,6 +127,18 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with an `advanced` table on its Splunk rule: a custom alert action's parameters, which 0.21.0 to 0.23.0 refused as a splunk::2.x key and 0.24.0 validates and deploys again"
 edits = [{ path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: index=main | head 1\n    advanced:\n      action.misp_alert_create_event.param.title: \"Canary token triggered\"\n      action.misp_alert_create_event.param.distribution: 0\n      action.misp_alert_create_event.param.publish_on_creation: false\n      action.misp_alert_create_event.param.tags:\n" }]
 
+[fixtures.tide-corpus-splunk-macros]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Splunk tenant and two `[[macros]]` in `splunk.toml` (#3554): one sound, one whose name holds its argument count, names an unknown tenant and whose definition does not parse; the Splunk rule calls the sound one, it with no argument, and an unknown macro"
+edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "technology landscape.\"\"\"\n", replace = "technology landscape.\"\"\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://splunk.invalid\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n[[macros]]\nname = \"corp_hosts\"\nargs = [\"site\"]\ndefinition = \"host=$site$-*\"\nsharing = \"global\"\ntenants = [\"prod\"]\n\n[[macros]]\nname = \"corp_broken(1)\"\nargs = [\"x\"]\ndefinition = \"index=a ($x$\"\ntenants = [\"prod\", \"dr\"]\n" }, { path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: '`corp_hosts(eu)` `corp_hosts` `corp_nope` | head 1'\n" }]
+
+[fixtures.tide-corpus-splunk-macros-deploy]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Splunk tenant and two `[[macros]]` in `splunk.toml`, one calling the other, and a state file recording a third the file dropped (#3554): a full run creates the callee first, updates the recorded one, and leaves the dropped one retirable"
+edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "technology landscape.\"\"\"\n", replace = "technology landscape.\"\"\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://splunk.invalid\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n[[macros]]\nname = \"corp_hosts\"\nargs = [\"site\"]\ndefinition = \"`corp_index` host=$site$-*\"\ntenants = [\"prod\"]\n\n[[macros]]\nname = \"corp_index\"\ndefinition = \"index=main\"\nsharing = \"global\"\ntenants = [\"prod\"]\n" }, { path = ".opentide/states/splunk-macros/prod.json", find = "", replace = "{\n  \"entries\": [\n    {\n      \"app\": \"search\",\n      \"arity\": 0,\n      \"name\": \"corp_index\",\n      \"owner\": \"nobody\",\n      \"sharing\": \"global\",\n      \"updated\": \"2026-12-16T14:02:09+00:00\"\n    },\n    {\n      \"app\": \"search\",\n      \"arity\": 0,\n      \"name\": \"corp_old\",\n      \"owner\": \"nobody\",\n      \"sharing\": \"app\"\n    }\n  ],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}\n" }]
+
 [fixtures.tide-corpus-sysdig-upstream-source]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -322,6 +334,39 @@ about = "a Datadog workspace whose two tenants tag and notify differently, with 
 kind = "copy"
 source = "tests/golden/fixtures/drift-unbound"
 about = "deploy-bodies without its deployment state: no rule has a vendor id on either tenant, so a drift run reads nothing: each rule to create is `not_deployed`, each to disable or delete is skipped, and no tenant is asked (#3477)"
+
+[fixtures.drift-inflight]
+kind = "copy"
+source = "tests/golden/fixtures/drift-inflight"
+about = "a Datadog workspace whose `eu` tenant accepts PREVIEW alone and `us` both, two rules in DEVELOPMENT with no vendor id, each with an inflight shard (one written in 2999, one in 2001), and a third rule only a shard holds: nothing is read, so a drift run shows which shard it applies and which it calls stale (drift 1.4, Inflight)"
+
+[fixtures.backtest-plan]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan"
+about = "two platforms (`sentinel`: `prod` takes RELEASE and `lab` takes PREVIEW; `splunk`: `soc` takes RELEASE) and five rules: a Sentinel rule in DEVELOPMENT (measured on `prod`, as released), a Splunk rule in PRODUCTION, a Sentinel rule that lists a tenant that does not exist (unrouted), a Splunk rule in DISABLED (retired) and one in DESIGN (inert); no backtest.toml, so the bundled defaults (#3647)"
+
+[fixtures.backtest-plan-datadog]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan-datadog"
+about = "one Datadog rule on a recurrence (`FREQ=DAILY` in `Europe/Brussels`), whose plan names the rrule and its zone beside a cron's (#3632)"
+
+[fixtures.backtest-plan-push]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan"
+about = "`backtest-plan` as a git checkout whose last commit, a push, changed the description of one Sentinel rule: the one rule `backtest --changed` looks at (#3647)"
+pushed = [{ path = "objects/rules/sentinel-development.yaml", find = "description: Sentinel rule in development.", replace = "description: Sentinel rule in development, reworded." }]
+
+[fixtures.backtest-retired-tenants]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-retired-tenants"
+about = "a rule with a Sentinel block (`prod`, `lab`: `prod` takes RELEASE) and a Splunk block (`soc`) as a git checkout whose last commit, a push, drops the Splunk block: `backtest --changed` measures the Sentinel block on `prod` and reports `soc`, which the dropped block deployed to, as `skipped` (`retired`) (backtest 1.5, #3765)"
+pushed = [{ path = "objects/rules/two-platforms.yaml", find = "  splunk:\n    status: PRODUCTION\n    query: index=main EventCode=4688 | stats count by host\n    scheduling:\n      schedule:\n        cron: '*/15 * * * *'\n      timerange:\n        lookback: 1h\n    trigger:\n      type: once\n", replace = "" }]
+
+[fixtures.backtest-plan-bad-config]
+kind = "copy"
+source = "tests/golden/fixtures/backtest-plan"
+about = "`backtest-plan` whose backtest.toml sets a key the file does not have (`[budget] alerts_per_day`): the run stops with exit 2 before anything is read from a tenant (#3647)"
+edits = [{ path = ".opentide/configurations/backtest.toml", find = "", replace = "[budget]\nalerts_per_day = 5\n" }]
 
 [fixtures.deploy-bodies-bad-config]
 kind = "copy"
@@ -795,6 +840,12 @@ fixtures = ["none"]
 command = "sync sysdig"
 variant = "help"
 args = ["sync", "sysdig", "--help"]
+fixtures = ["none"]
+
+[[case]]
+command = "sync splunk"
+variant = "help"
+args = ["sync", "splunk", "--help"]
 fixtures = ["none"]
 
 [[case]]
@@ -1422,6 +1473,20 @@ args = ["drift", "--kind", "rule", "--allow-drift"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
 
+# Inflight shards (drift, Inflight): `eu` accepts PREVIEW alone and takes the
+# shards, `us` accepts both and never does. No rule has a vendor id, so nothing is
+# read: the rule with a shard written in 2999 is `not_deployed` as any is, the one
+# whose shard was written in 2001 carries the note `stale_inflight` on `eu` alone,
+# and the rule only a shard holds is no finding (its pull request's rule was
+# never deployed). What a tenant holds against a shard is the integration
+# tests' (crates/opentide-cli/tests/drift.rs): no case here reaches a tenant.
+[[case]]
+command = "drift"
+variant = "inflight-shards"
+args = ["drift"]
+fixtures = ["drift-inflight"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
 # Sysdig's other kinds (#3627, drift 1.4): the Falco entries of the file, the
 # memberships of each rule and the policy names, beside its rules. Credentials
 # unset: no tenant is opened, so every entry is `not_reached`, and the rule to
@@ -1443,11 +1508,29 @@ args = ["drift", "--platform", "sysdig", "--kind", "sysdig_falco_definition", "-
 fixtures = ["deploy-falco-definitions"]
 env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
 
+# Splunk's search macros (#3555): the file's entries on the tenant (corp_index,
+# recorded; corp_hosts, not recorded) stop on the unset credential before any
+# read (not_reached), and a recorded macro the file dropped is retirable, in
+# sync with its note (corp_old), never a finding.
+[[case]]
+command = "drift"
+variant = "splunk-search-macros"
+args = ["drift", "--platform", "splunk", "--kind", "splunk_search_macro"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
+
 # A kind that is not registered is a usage error, exit 2, naming the kinds.
 [[case]]
 command = "drift"
 variant = "unknown-kind"
 args = ["drift", "--kind", "macro"]
+fixtures = ["deploy-bodies"]
+
+# A tenant no platform in scope configures is a usage error, exit 2, naming the
+# configured ones and the closest (a typo must not compare nothing and pass).
+[[case]]
+command = "drift"
+variant = "unknown-tenant"
+args = ["drift", "--tenant", "us-west"]
 fixtures = ["deploy-bodies"]
 
 # A usage error: `--format`.
@@ -1487,6 +1570,271 @@ command = "drift"
 variant = "bad-strategy"
 args = ["drift", "--strategy", "STAGING"]
 fixtures = ["drift-unbound"]
+
+# ---- drift fix ----
+
+# `drift fix` (drift 1.4, "Fix mode"). No network, as `drift`'s cases: every
+# case stops before a tenant answers, so what is held is the `--json`
+# contract of `data.fixes`, the report a run writes and the exit code of each
+# outcome. The reads and the narrowed deploys are
+# crates/opentide-cli/tests/drift_fix.rs's (a scripted tenant) and
+# tests/deploy_definitions.rs's (a stand-in Sysdig tenant).
+
+# `--to tenant` on rules that were never deployed (no vendor id is recorded,
+# so none is read): a create would leave a second copy, so each is `reported`,
+# and a run with a finding that is only reported is `drift_unresolved`, exit 1.
+[[case]]
+command = "drift fix"
+variant = "to-tenant-reported"
+args = ["drift", "fix", "--to", "tenant"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# `--to repository` on the same rules: a write-back needs a rule the tenant
+# was asked for, so each is `reported` (`not_deployed`) with its `reason_code`,
+# the direction `repository` and the action `report`; no write-back is planned,
+# so the workspace is not even opened for one.
+[[case]]
+command = "drift fix"
+variant = "to-repository-reported"
+args = ["drift", "fix", "--to", "repository"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# No `--to` and no policy: no finding has a direction, so every one is
+# `no_direction` and nothing is fixed.
+[[case]]
+command = "drift fix"
+variant = "no-direction"
+args = ["drift", "fix"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# `--to report` lists every finding, fixes none and does not exit 1.
+[[case]]
+command = "drift fix"
+variant = "to-report"
+args = ["drift", "fix", "--to", "report"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Credentials unset: no tenant is opened, so every rule is `not_reached` and
+# is neither compared nor fixed, with `--yes` too: `drift_incomplete`, exit 1,
+# and nothing is sent.
+[[case]]
+command = "drift fix"
+variant = "not-reached"
+args = ["drift", "fix", "--to", "tenant", "--yes"]
+fixtures = ["deploy-bodies"]
+
+# The Markdown report written to a file, as CI writes it: the marker first,
+# the fixes table, and the footer of a dry run.
+[[case]]
+command = "drift fix"
+variant = "markdown-output"
+args = ["drift", "fix", "--to", "tenant", "--format", "markdown", "--output", "drift.md"]
+fixtures = ["drift-unbound"]
+env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# Usage errors, exit 2: a direction that is not one, `--select` (reserved for
+# a later version), and an option given to `drift` before `fix` (`--allow-drift`
+# is `drift`'s alone), which would otherwise be dropped.
+[[case]]
+command = "drift fix"
+variant = "bad-direction"
+args = ["drift", "fix", "--to", "sideways"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "select-reserved"
+args = ["drift", "fix", "--select", "abc"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "allow-drift-refused"
+args = ["drift", "--allow-drift", "fix", "--to", "tenant"]
+fixtures = ["deploy-bodies"]
+
+[[case]]
+command = "drift fix"
+variant = "option-before-fix-refused"
+args = ["drift", "--platform", "sysdig", "fix", "--to", "tenant"]
+fixtures = ["deploy-bodies"]
+
+# The comparison's own usage errors reach the fix: a kind that is not one.
+[[case]]
+command = "drift fix"
+variant = "unknown-kind"
+args = ["drift", "fix", "--kind", "macro"]
+fixtures = ["deploy-bodies"]
+
+# So does a tenant that is not configured.
+[[case]]
+command = "drift fix"
+variant = "unknown-tenant"
+args = ["drift", "fix", "--tenant", "us-west"]
+fixtures = ["deploy-bodies"]
+
+# ---- backtest ----
+
+# #3647: `backtest` (epic #3632). No network: every case
+# stops before a tenant (`--plan` reads nothing from one, a usage error or an
+# invalid backtest.toml stops the run, a run that would measure is refused), so
+# what is held is the `--json` contract and the exit code of each outcome. What
+# a run does with a tenant is crates/opentide-cli/tests/backtest.rs's, over a
+# stand-in backtester.
+
+# The plan of the whole catalogue: the Sentinel rule in DEVELOPMENT is measured
+# on `prod` alone (`lab` takes PREVIEW, and a rule is measured as released), the
+# Splunk rule in PRODUCTION on `soc`, the rule for a tenant that does not exist
+# says why it reaches none, the one in DISABLED is retired and the one in DESIGN
+# is inert.
+[[case]]
+command = "backtest"
+variant = "plan-all"
+args = ["backtest", "--all", "--plan"]
+fixtures = ["backtest-plan"]
+
+# A recurrence rule is in the plan as an `rrule` with its zone (`cron` is null),
+# as a cron schedule is a `cron` (`plan-all`, the Splunk rule).
+[[case]]
+command = "backtest"
+variant = "plan-recurrence"
+args = ["backtest", "--all", "--plan"]
+fixtures = ["backtest-plan-datadog"]
+
+# `--as-deployed` asks where each rule's own status deploys it: the DEVELOPMENT
+# rule is now on `lab`, the tenant that takes PREVIEW.
+[[case]]
+command = "backtest"
+variant = "plan-as-deployed"
+args = ["backtest", "--all", "--plan", "--as-deployed", "--platform", "sentinel"]
+fixtures = ["backtest-plan"]
+
+# `--tenant` narrows and never adds: `lab` is not a tenant the released rule
+# reaches, so the rule that `prod` reaches has no entry.
+[[case]]
+command = "backtest"
+variant = "plan-tenant"
+args = ["backtest", "--all", "--plan", "--platform", "sentinel", "--tenant", "lab"]
+fixtures = ["backtest-plan"]
+
+# A `--tenant` no platform configures is a usage error naming the option, not an
+# empty plan.
+[[case]]
+command = "backtest"
+variant = "unknown-tenant"
+args = ["backtest", "--all", "--plan", "--tenant", "typo"]
+fixtures = ["backtest-plan"]
+
+# `--changed` reads the last commit of a push: one rule.
+[[case]]
+command = "backtest"
+variant = "plan-changed"
+args = ["backtest", "--changed", "--plan"]
+fixtures = ["backtest-plan-push"]
+
+# A push that drops a platform block retires the rule on the tenants the block
+# deployed to: `soc` is `skipped (retired)` beside the measured Sentinel block
+# (backtest 1.5, #3765).
+[[case]]
+command = "backtest"
+variant = "plan-dropped-block"
+args = ["backtest", "--changed", "--plan"]
+fixtures = ["backtest-retired-tenants"]
+
+# `--changed` outside a git checkout is a usage error naming the checkout.
+[[case]]
+command = "backtest"
+variant = "changed-without-git"
+args = ["backtest", "--changed", "--plan"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "changed-with-file"
+args = ["backtest", "--changed", "--file", "objects/rules/sentinel-development.yaml"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "no-selector"
+args = ["backtest", "--plan"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "bad-format"
+args = ["backtest", "--all", "--plan", "--format", "yaml"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "window-zero"
+args = ["backtest", "--all", "--plan", "--window", "0d"]
+fixtures = ["backtest-plan"]
+
+[[case]]
+command = "backtest"
+variant = "unknown-rule"
+args = ["backtest", "--uuid", "00000000-0000-4000-8047-0000000000ff", "--plan"]
+fixtures = ["backtest-plan"]
+
+# A backtest.toml that fails validation stops the run: exit 2, the failure
+# naming the key, never a pass.
+[[case]]
+command = "backtest"
+variant = "invalid-config"
+args = ["backtest", "--all", "--plan"]
+fixtures = ["backtest-plan-bad-config"]
+
+# A run that measures, with no credential set: every tenant is `unreachable`
+# (never exit 2, and nothing is sent: no variable of any tenant is set), the
+# report names the variables to set, the rule in DISABLED is `skipped`
+# (retired), and with the bundled configuration nothing fails.
+[[case]]
+command = "backtest"
+variant = "all-credentials-unset"
+args = ["backtest", "--all"]
+fixtures = ["backtest-plan"]
+
+# `--changed` on a rule whose push touched its description only: the block and
+# query text the deploy sends `prod` are byte-identical on the base and the
+# head, so the result is `skipped` (`unchanged`) and no tenant is asked.
+[[case]]
+command = "backtest"
+variant = "changed-unchanged"
+args = ["backtest", "--changed"]
+fixtures = ["backtest-plan-push"]
+
+# `--calibrate` (#3661), a report, never a gate: on a checkout whose rules were
+# committed long before the window, the deployed Splunk rule has no alert store
+# to compare with, so it is `unsupported` and nothing is sent for it (exit 0),
+# and the Sentinel rule in DEVELOPMENT, which no tenant of `prod` runs, is left
+# out as not enabled.
+[[case]]
+command = "backtest"
+variant = "calibrate-unsupported"
+args = ["backtest", "--calibrate"]
+fixtures = ["backtest-plan-push"]
+
+# `--calibrate` reads each rule's history from git: with no checkout it is a
+# usage error (exit 2), never an empty report.
+[[case]]
+command = "backtest"
+variant = "calibrate-no-checkout"
+args = ["backtest", "--calibrate"]
+fixtures = ["backtest-plan"]
+
+# `--calibrate` is a report over the catalogue: with `--changed` it is a usage
+# error (exit 2).
+[[case]]
+command = "backtest"
+variant = "calibrate-changed"
+args = ["backtest", "--calibrate", "--changed"]
+fixtures = ["backtest-plan"]
 
 # ---- sync ----
 
@@ -1537,6 +1885,21 @@ command = "sync sysdig"
 variant = "token-unset"
 args = ["sync", "sysdig"]
 fixtures = ["deploy-tenants", "tide-corpus"]
+
+# #3554: `sync splunk`. Without a tenant to reach: no workspace, no Splunk
+# tenant, an unknown --tenant. A sync, a second that writes nothing, and
+# --check on drift are crates/opentide-cli/tests/deploy_splunk_macros.rs's.
+[[case]]
+command = "sync splunk"
+variant = "no-tenants"
+args = ["sync", "splunk"]
+fixtures = ["empty", "none"]
+
+[[case]]
+command = "sync splunk"
+variant = "unknown-tenant"
+args = ["sync", "splunk", "--tenant", "lap"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
 
 # ---- query ----
 
@@ -2502,6 +2865,17 @@ normalise = ["live-frames"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
 cassette = "golden/deploy-splunk"
 
+# #3849: a rule to retire that Splunk no longer holds (its read answers `Could
+# not find object`) is skipped as already gone, not deployed.
+[[case]]
+command = "deploy"
+variant = "send-splunk-gone"
+args = ["deploy", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+normalise = ["live-frames"]
+env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/deploy-splunk-gone"
+
 # #3509: a Sysdig rule whose name differs from its binding's is replaced by
 # a deploy; the dry run's row says so, with the rule it retires (`replaces`,
 # `replaces_name`), for an update and for a disable.
@@ -2543,6 +2917,22 @@ command = "deploy"
 variant = "retire-definitions-not-release"
 args = ["deploy", "--dry-run", "--strategy", "PREVIEW", "--retire-definitions", "--all"]
 fixtures = ["deploy-falco-definitions"]
+
+# #3554: the dry run shows one row per Splunk search macro and tenant, with
+# its `kind` (`splunk_macro`), `app`, `name` and `arity`: the callee created
+# before its caller, the recorded one updated, and the one the file dropped
+# retirable with its `callers`; `--retire-definitions` makes that a `retire`.
+[[case]]
+command = "deploy"
+variant = "dry-run-splunk-macros"
+args = ["deploy", "--dry-run", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-splunk-macros-retire"
+args = ["deploy", "--dry-run", "--platform", "splunk", "--strategy", "RELEASE", "--all", "--retire-definitions", "--keep-deprecated"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
 
 # #1657: retiring a Splunk rule also deletes the saved searches an earlier
 # name of it left, which only the tenant knows: a dry run that plans only a
@@ -2866,7 +3256,7 @@ fixtures = ["tide-corpus"]
 [[case]]
 command = "setup ci"
 variant = "azure"
-args = ["setup", "ci", "azure", "--default-branch", "development", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "development", "--no-backtest", "--yes"]
 fixtures = ["tide-corpus"]
 
 # #1713: --no-prune writes the production deploy without --prune and
@@ -2931,7 +3321,7 @@ fixtures = ["tenants"]
 [[case]]
 command = "setup ci"
 variant = "tenant-variables-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--no-backtest", "--yes"]
 fixtures = ["tenants"]
 
 # sharing.toml's destinations read ${MISP_API_KEY}: the share job maps it
@@ -2945,7 +3335,7 @@ fixtures = ["share-misp"]
 [[case]]
 command = "setup ci"
 variant = "sharing-variables-azure"
-args = ["setup", "ci", "azure", "--default-branch", "main", "--sharing", "--yes"]
+args = ["setup", "ci", "azure", "--default-branch", "main", "--sharing", "--no-backtest", "--yes"]
 fixtures = ["share-misp"]
 
 # A pipeline the user wrote is kept, in a plan and in a run, by the command
@@ -2961,6 +3351,76 @@ command = "setup"
 variant = "own-pipeline-plan"
 args = ["setup", "--ci", "gitlab", "--plan"]
 fixtures = ["vscode-own-pipeline"]
+
+# #3591: the nightly drift run's options. `--drift` alone writes the run of
+# the first release (RELEASE tenants, every enabled platform, 03:17 UTC, an
+# issue, no fix); each option is recorded in the header's `regenerate with`
+# line, and `--drift-platform` limits the credentials the drift job maps.
+[[case]]
+command = "setup ci"
+variant = "drift-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--drift", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-gitlab"
+args = ["setup", "ci", "gitlab", "--drift", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-options-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "sentinel", "--drift-platform", "elastic", "--drift-schedule", "0 4 * * 1", "--drift-fix-pr", "--no-drift-issue", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-options-gitlab"
+args = ["setup", "ci", "gitlab", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "sentinel", "--drift-schedule", "0 4 * * 1", "--drift-fix-pr", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-options-azure"
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--drift-strategy", "PREVIEW", "--drift-platform", "splunk", "--drift-schedule", "*/30 2-4 * * MON-FRI", "--drift-fix-pr", "--no-backtest", "--yes"]
+fixtures = ["tenants"]
+
+# A schedule that is no cron and a platform the repository does not enable
+# are usage errors (exit 2), and write nothing.
+[[case]]
+command = "setup ci"
+variant = "drift-schedule-refused"
+args = ["setup", "ci", "github", "--drift", "--drift-schedule", "61 3 * * *", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-platform-not-enabled"
+args = ["setup", "ci", "github", "--drift", "--drift-platform", "datadog", "--yes"]
+fixtures = ["tenants"]
+
+# One job holds one environment's credentials and one deploy lock: `all` is a
+# usage error (exit 2), and Azure, which never files an issue, warns that
+# --no-drift-issue has no effect there and does not record it.
+[[case]]
+command = "setup ci"
+variant = "drift-strategy-all-refused"
+args = ["setup", "ci", "github", "--drift", "--drift-strategy", "all", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "drift-no-issue-azure"
+args = ["setup", "ci", "azure", "--default-branch", "main", "--drift", "--no-drift-issue", "--no-backtest", "--yes"]
+fixtures = ["tenants"]
+
+# Drift options without --drift are ignored, with a warning.
+[[case]]
+command = "setup ci"
+variant = "drift-options-without-drift"
+args = ["setup", "ci", "github", "--drift-strategy", "all", "--drift-fix-pr", "--yes"]
+fixtures = ["tenants"]
 
 # --python-version is written into the pipeline as it is: a version opentide
 # does not install on exits 2 and writes nothing (#1656).
@@ -3465,6 +3925,15 @@ command = "validate"
 variant = "typo"
 args = ["validate"]
 fixtures = ["tide-corpus-typo"]
+
+# #3554: Splunk search macros: the `[[macros]]` entries' configuration
+# findings, a definition that does not parse (queries), and a rule's calls
+# resolved against the file (arity, unknown).
+[[case]]
+command = "validate"
+variant = "splunk-macros"
+args = ["validate"]
+fixtures = ["tide-corpus-splunk-macros"]
 
 # #3446: Sysdig's name for a source, not the upstream plugin's: the finding
 # names `awscloudtrail`, and `--fix` writes it.

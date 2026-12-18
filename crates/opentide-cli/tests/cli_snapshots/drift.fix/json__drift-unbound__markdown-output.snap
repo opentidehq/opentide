@@ -1,0 +1,273 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift.fix/json/drift-unbound/markdown-output
+---
+args: opentide --json drift fix --to tenant --format markdown --output drift.md
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift fix",
+  "duration_ms": 0,
+  "error": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, a state that is only reported, or a deploy that did not start",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_unresolved",
+    "crash_log": null,
+    "message": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, a state that is only reported, or a deploy that did not start",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog differs by tenant",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog new value",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog ordered condition",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog differs by tenant",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog new value",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "differences": [],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Datadog ordered condition",
+      "notes": [],
+      "platform": "datadog",
+      "reason": null,
+      "remote_id": null,
+      "state": "not_deployed",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    }
+  ],
+  "fixes": [
+    {
+      "action": "report",
+      "direction": "tenant",
+      "kind": "rule",
+      "platform": "datadog",
+      "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
+      "result": "reported",
+      "state": "not_deployed",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "action": "report",
+      "direction": "tenant",
+      "kind": "rule",
+      "platform": "datadog",
+      "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
+      "result": "reported",
+      "state": "not_deployed",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "action": "report",
+      "direction": "tenant",
+      "kind": "rule",
+      "platform": "datadog",
+      "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
+      "result": "reported",
+      "state": "not_deployed",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    },
+    {
+      "action": "report",
+      "direction": "tenant",
+      "kind": "rule",
+      "platform": "datadog",
+      "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
+      "result": "reported",
+      "state": "not_deployed",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "action": "report",
+      "direction": "tenant",
+      "kind": "rule",
+      "platform": "datadog",
+      "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
+      "result": "reported",
+      "state": "not_deployed",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000004"
+    },
+    {
+      "action": "report",
+      "direction": "tenant",
+      "kind": "rule",
+      "platform": "datadog",
+      "reason": "never deployed, or its deployment state was lost: a create would leave a second copy",
+      "reason_code": "not_deployed",
+      "result": "reported",
+      "state": "not_deployed",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000005"
+    }
+  ],
+  "message": "6 findings could not be resolved: no direction, a conflict, a value the repository cannot express, a state that is only reported, or a deploy that did not start",
+  "next_actions": [],
+  "ok": true,
+  "output": "<WS>/drift.md",
+  "platforms": [
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "datadog",
+      "supported": true,
+      "tenants": [
+        "eu",
+        "us"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "issues",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 6,
+    "not_reached": 0,
+    "objects": 6,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty
+
+━━━ ws/drift.md · created 0644
+<!-- opentide-drift -->
+# opentide drift: 6 objects out of step
+
+Each rule the repository deploys was read back from its tenant and compared with what `opentide deploy` would send. A rule is in sync when the next deploy would send it nothing.
+
+| Platform | Tenant | not deployed |
+|---|---|--:|
+| datadog | eu | 3 |
+| datadog | us | 3 |
+
+## Never recorded as deployed (6)
+
+Deployment state has no vendor id for the rule: a deploy would create it, possibly beside a copy the tenant already has. Check the tenant before deploying.
+
+### Datadog differs by tenant — `datadog/eu`
+
+kind `rule` · UUID `00000000-0000-4000-8051-000000000001` · status `PRODUCTION` · expected enabled
+
+### Datadog new value — `datadog/eu`
+
+kind `rule` · UUID `00000000-0000-4000-8051-000000000004` · status `PRODUCTION` · expected enabled
+
+### Datadog ordered condition — `datadog/eu`
+
+kind `rule` · UUID `00000000-0000-4000-8051-000000000005` · status `PRODUCTION` · expected enabled
+
+### Datadog differs by tenant — `datadog/us`
+
+kind `rule` · UUID `00000000-0000-4000-8051-000000000001` · status `PRODUCTION` · expected enabled
+
+### Datadog new value — `datadog/us`
+
+kind `rule` · UUID `00000000-0000-4000-8051-000000000004` · status `PRODUCTION` · expected enabled
+
+### Datadog ordered condition — `datadog/us`
+
+kind `rule` · UUID `00000000-0000-4000-8051-000000000005` · status `PRODUCTION` · expected enabled
+
+## Fixes
+
+| Object | Tenant | Direction | Action | Result |
+|---|---|---|---|---|
+| `Datadog differs by tenant (00000000-0000-4000-8051-000000000001)` | datadog/eu | tenant | report | reported |
+| `Datadog new value (00000000-0000-4000-8051-000000000004)` | datadog/eu | tenant | report | reported |
+| `Datadog ordered condition (00000000-0000-4000-8051-000000000005)` | datadog/eu | tenant | report | reported |
+| `Datadog differs by tenant (00000000-0000-4000-8051-000000000001)` | datadog/us | tenant | report | reported |
+| `Datadog new value (00000000-0000-4000-8051-000000000004)` | datadog/us | tenant | report | reported |
+| `Datadog ordered condition (00000000-0000-4000-8051-000000000005)` | datadog/us | tenant | report | reported |
+
+---
+_Generated by `opentide drift fix` 0.28.1. A dry run: nothing was written to any tenant or to the repository._

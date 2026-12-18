@@ -1,0 +1,43 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "fieldstats(limit=1) | fieldstats(limit=10000) | fieldstats(limit=10001)",
+    "diagnostics": [
+      {
+        "code": "cql_parameter_value",
+        "severity": "error",
+        "range": "0:65-0:70",
+        "message": "`limit` of `fieldstats` is at most 10000, not 10001"
+      }
+    ],
+    "tokens": [
+      "0:0-0:10 function.builtin",
+      "0:10-0:11 punctuation.bracket",
+      "0:11-0:16 variable",
+      "0:16-0:17 operator",
+      "0:17-0:18 number",
+      "0:18-0:19 punctuation.bracket",
+      "0:20-0:21 operator.pipe",
+      "0:22-0:32 function.builtin",
+      "0:32-0:33 punctuation.bracket",
+      "0:33-0:38 variable",
+      "0:38-0:39 operator",
+      "0:39-0:44 number",
+      "0:44-0:45 punctuation.bracket",
+      "0:46-0:47 operator.pipe",
+      "0:48-0:58 function.builtin",
+      "0:58-0:59 punctuation.bracket",
+      "0:59-0:64 variable",
+      "0:64-0:65 operator",
+      "0:65-0:70 number",
+      "0:70-0:71 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

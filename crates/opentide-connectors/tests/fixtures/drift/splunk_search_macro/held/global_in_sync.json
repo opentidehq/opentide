@@ -1,0 +1,35 @@
+{
+  "entry": [
+    {
+      "name": "corp_windows_process",
+      "updated": "2026-12-16T14:02:09+00:00",
+      "acl": {
+        "app": "search",
+        "owner": "nobody",
+        "sharing": "global",
+        "removable": true,
+        "modifiable": true,
+        "perms": {
+          "read": [
+            "*"
+          ],
+          "write": [
+            "admin",
+            "power"
+          ]
+        }
+      },
+      "content": {
+        "args": "",
+        "definition": "index=wineventlog sourcetype=\"XmlWinEventLog:Security\" EventCode=4688",
+        "description": "Windows process creation events. Owner: detection engineering.",
+        "disabled": false,
+        "errormsg": "",
+        "iseval": "0",
+        "validation": "",
+        "eai:appName": "search",
+        "eai:userName": "nobody"
+      }
+    }
+  ]
+}

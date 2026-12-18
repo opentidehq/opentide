@@ -1,0 +1,12 @@
+{
+  "synthetic": true,
+  "answer": {
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [{"name": "opentide_oldest", "type": "datetime"}],
+        "rows": [["2026-09-14T03:21:07.25Z"]]
+      }
+    ]
+  }
+}

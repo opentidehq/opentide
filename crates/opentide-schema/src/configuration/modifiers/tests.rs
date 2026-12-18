@@ -84,6 +84,63 @@ fn the_old_modifications_table_is_refused_with_its_rewrite() {
     assert!(found[0].1.contains("[modifiers.unset]"), "{}", found[0].1);
 }
 
+/// #3619: a Carbon Black Cloud modifier that writes the block's removed
+/// `report`, in any operation, is `carbon_black_report_removed` at the key,
+/// with the step that removes it; nested, or on another platform, it is the
+/// key it is there.
+#[test]
+fn a_carbon_black_modifier_that_writes_report_is_the_removed_key() {
+    for operation in OPERATIONS {
+        let value = if operation == "unset" {
+            "true"
+        } else {
+            r#""x""#
+        };
+        let (_, findings) = read(
+            &json(&format!(
+                r#"[{{"conditions": {{"default": true}}, "{operation}": {{"report": {value}}}}}]"#
+            )),
+            scope(PlatformId::CarbonBlackCloud),
+        );
+        assert_eq!(findings.len(), 1, "{operation}: {findings:?}");
+        assert_eq!(
+            findings[0].code,
+            crate::objects::platform::carbon_black::REPORT_REMOVED,
+            "{operation}"
+        );
+        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(
+            findings[0].field_path.last().map(String::as_str),
+            Some("report")
+        );
+        assert_eq!(
+            findings[0].field_path[findings[0].field_path.len() - 2],
+            operation
+        );
+        assert_eq!(
+            findings[0].message,
+            "report was removed from the Carbon Black Cloud block: each rule deploys as its own \
+             report, titled with its name, and holds its IOC alone; a modifier cannot set it. Run \
+             'opentide migrate carbon-black-report --apply', or delete the key"
+        );
+    }
+    // Another platform's `report` is that platform's field, or none.
+    let found = read_one(
+        r#"[{"conditions": {"default": true}, "set": {"report": "x"}}]"#,
+        PlatformId::Sentinel,
+    )
+    .unwrap_err();
+    assert_eq!(found[0].0, codes::MODIFIER_INVALID);
+    // The block's other fields still take a modifier.
+    assert!(
+        read_one(
+            r#"[{"conditions": {"default": true}, "set": {"watchlist": "w"}}]"#,
+            PlatformId::CarbonBlackCloud,
+        )
+        .is_ok()
+    );
+}
+
 #[test]
 fn an_unknown_field_is_an_error_naming_the_fields() {
     // D5, D16: the shipped CrowdStrike example's `alert.title`.

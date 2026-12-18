@@ -1,13 +1,15 @@
 `bench --check` on two commands (bench.in/): a run within its budgets and the
-last base-branch result passes; one 18% slower than the base-branch result,
-with 23% more RSS on another command, fails; the rust engine, with no Rust yet,
-lists the commands and fails none. Usage errors exit 2.
+last base-branch result passes; so does it against the median of the last three
+(last-three.json, newest first), whose newest is 24% faster than it, an
+outlier; one 18% slower than the base-branch result, with 23% more RSS on
+another command, fails; the rust engine, with no Rust yet, lists the commands
+and fails none. Usage errors exit 2.
 
 ```console
 $ xtask bench --check budgets.toml pass.json --previous development.json
 ### Benchmarks: python engine, scale 1: passed
 
-Median of 5 cold process runs (after 1 warm-up) and the median peak RSS (`wait4`), on ubuntu24 20261102.1 (4 CPUs, AMD EPYC 7763 64-Core Processor). Reference: oracle baseline (opentide 0.23.0, ubuntu-24.04, 4 vCPU; budget = baseline + 10%). Last `base-branch` result: commit 111111111111.
+Median of 5 cold process runs (after 1 warm-up) and the median peak RSS (`wait4`), on ubuntu24 20261102.1 (4 CPUs, AMD EPYC 7763 64-Core Processor). Reference: oracle baseline (opentide 0.23.0, ubuntu-24.04, 4 vCPU; budget = baseline + 10%). Last `base-branch` result: commit 111111111111 (fewer than 3 comparable results on this CPU: the last one alone).
 
 | Command | Median | Peak RSS | Budget (time) | Budget (RSS) | Δ reference | Δ last `base-branch` | Result |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -24,11 +26,31 @@ xychart-beta
 ~~~
 bench --check: every command is within its budget
 
+$ xtask bench --check budgets.toml pass.json --previous last-three.json
+### Benchmarks: python engine, scale 1: passed
+
+Median of 5 cold process runs (after 1 warm-up) and the median peak RSS (`wait4`), on ubuntu24 20261102.1 (4 CPUs, AMD EPYC 7763 64-Core Processor). Reference: oracle baseline (opentide 0.23.0, ubuntu-24.04, 4 vCPU; budget = baseline + 10%). Last `base-branch` result: the median of the last 3 on this CPU (commits 666666666666, 555555555555, 444444444444).
+
+| Command | Median | Peak RSS | Budget (time) | Budget (RSS) | Δ reference | Δ last `base-branch` | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| validate, clean (`validate_clean`) | 3.100 s | 172.0 MiB | 3.300 s | 187.0 MiB | +3.3% | +3.3% | ✅ pass |
+| explain vocab_unknown (`explain`) | 0.210 s | 32.6 MiB | 0.230 s | 35.2 MiB | +5.0% | +5.0% | ✅ pass |
+
+~~~mermaid
+xychart-beta
+    title "Median seconds (bars) against the budget (line)"
+    x-axis ["validate_clean", "explain"]
+    y-axis "seconds"
+    bar [3.100, 0.210]
+    line [3.300, 0.230]
+~~~
+bench --check: every command is within its budget
+
 $ xtask bench --check budgets.toml slow.json --previous development.json
 ? 1
 ### Benchmarks: python engine, scale 1: FAILED
 
-Median of 5 cold process runs (after 1 warm-up) and the median peak RSS (`wait4`), on ubuntu24 20261102.1 (4 CPUs, AMD EPYC 7763 64-Core Processor). Reference: oracle baseline (opentide 0.23.0, ubuntu-24.04, 4 vCPU; budget = baseline + 10%). Last `base-branch` result: commit 111111111111.
+Median of 5 cold process runs (after 1 warm-up) and the median peak RSS (`wait4`), on ubuntu24 20261102.1 (4 CPUs, AMD EPYC 7763 64-Core Processor). Reference: oracle baseline (opentide 0.23.0, ubuntu-24.04, 4 vCPU; budget = baseline + 10%). Last `base-branch` result: commit 111111111111 (fewer than 3 comparable results on this CPU: the last one alone).
 
 | Command | Median | Peak RSS | Budget (time) | Budget (RSS) | Δ reference | Δ last `base-branch` | Result |
 |---|---:|---:|---:|---:|---:|---:|---|

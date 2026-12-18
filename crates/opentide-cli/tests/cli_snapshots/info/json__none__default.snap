@@ -22,6 +22,10 @@ exit: 0
   "parse_error_count": 0,
   "platforms": [
     {
+      "backtest": {
+        "fidelity": "replayed",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -30,6 +34,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "replayed",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -38,6 +46,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "replayed",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -46,6 +58,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "estimated",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -54,6 +70,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "replayed",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": false,
@@ -62,6 +82,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": null,
+        "state": "unsupported"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": false,
@@ -70,6 +94,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "estimated",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -78,6 +106,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "native",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -86,6 +118,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": null,
+        "state": "unsupported"
+      },
       "can_deploy": true,
       "can_query": false,
       "can_validate": false,
@@ -94,6 +130,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": null,
+        "state": "unsupported"
+      },
       "can_deploy": true,
       "can_query": false,
       "can_validate": false,
@@ -102,6 +142,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "replayed",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -110,6 +154,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "replayed",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -118,6 +166,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "native",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,
@@ -126,6 +178,10 @@ exit: 0
       "tenants": []
     },
     {
+      "backtest": {
+        "fidelity": "estimated",
+        "state": "available"
+      },
       "can_deploy": true,
       "can_query": true,
       "can_validate": true,

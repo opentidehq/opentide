@@ -67,6 +67,14 @@ const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-be
 /// is not one.
 const MAX_TOKEN_FILE: u64 = 64 * 1024;
 
+/// `auth = "client_secret"`: the tenant signs in with its client secret.
+pub const AUTH_CLIENT_SECRET: &str = "client_secret";
+/// `auth = "oidc"`: the tenant signs in with an OpenID Connect token.
+pub const AUTH_OIDC: &str = "oidc";
+/// The words `auth` takes: which credential a tenant signs in with, never a
+/// credential itself, so the command line's redactor keeps them (#3901).
+pub const AUTH_CHOICES: [&str; 2] = [AUTH_CLIENT_SECRET, AUTH_OIDC];
+
 /// The names a platform's tenant setup gives its app registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CredentialNames {
@@ -155,8 +163,8 @@ pub fn source(cx: TenantContext<'_>, names: CredentialNames) -> Result<Source<'_
     };
     let federation = names.federation;
     let oidc = match cx.tenant.optional_secret(names.auth)?.map(Secret::expose) {
-        None | Some("client_secret") => false,
-        Some("oidc") => true,
+        None | Some(AUTH_CLIENT_SECRET) => false,
+        Some(AUTH_OIDC) => true,
         Some(other) => {
             return Err(setup(format!(
                 "{} is {other:?}: use \"client_secret\" or \"oidc\"",
@@ -299,11 +307,13 @@ pub async fn sign_in_at(
     let tenant_id = cx.tenant.secret(names.tenant_id)?;
     let client_id = cx.tenant.secret(names.client_id)?;
     let source = source(cx, names)?;
+    // Nothing has been sent yet: no answer, no status.
     let failed = |message: String| ConnectorError::Authentication {
         platform: label.platform.clone(),
         tenant: label.tenant.clone(),
         message,
         detail: None,
+        status: None,
     };
     let mut url = url::Url::parse(authority)
         .map_err(|error| failed(format!("{authority} is not a URL: {error}")))?;
@@ -380,11 +390,13 @@ fn token_refusal(
     answer: Answer,
 ) -> ConnectorError {
     let label = &cx.tenant.label;
+    let status = answer.status;
     let failed = |message: String| ConnectorError::Authentication {
         platform: label.platform.clone(),
         tenant: label.tenant.clone(),
         message,
         detail: None,
+        status: Some(status),
     };
     // Entra never echoes the secret. Should an answer do (a proxy or server
     // echoing the form it was sent), in any form it may take there, it is
@@ -450,6 +462,7 @@ fn token_refusal(
         tenant: label.tenant.clone(),
         address: crate::error::origin(url),
         reason: format!("Entra ID answered HTTP {status} and issued no token: {said}"),
+        status: Some(status),
     }
 }
 
@@ -613,6 +626,7 @@ async fn github_token(
         return Err(ConnectorError::authentication(
             &label.platform,
             &label.tenant,
+            Some(status),
             format!(
                 "GitHub Actions refused to issue an OIDC token for tenant {} (HTTP {status}): \
                  the job needs `permissions: id-token: write`, and {} and {} must be the \
@@ -641,5 +655,6 @@ async fn github_token(
         tenant: label.tenant.clone(),
         address: crate::error::origin(&url),
         reason: format!("GitHub Actions answered HTTP {status} and issued no OIDC token: {said}"),
+        status: Some(status),
     })
 }

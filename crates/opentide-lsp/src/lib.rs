@@ -14,6 +14,7 @@
 
 mod blocks;
 mod checks;
+mod drift_config;
 mod edit;
 mod falco_config;
 mod fixes;
@@ -24,6 +25,7 @@ mod models;
 mod protocol;
 pub mod server;
 mod session;
+mod splunk_config;
 #[cfg(target_os = "wasi")]
 mod stdin;
 mod timing;
@@ -32,7 +34,7 @@ pub mod uri;
 pub use handlers::{DIAGNOSTICS_DOCS, SHOW_REFERENCES};
 pub use server::{
     MessageSession, ObjectFindings, host_info, run_listen, run_stdio, run_stdio_status, serve,
-    serve_with_status, set_host_info, use_host_catalogs,
+    serve_with_status, set_drift_policy_check, set_host_info, use_host_catalogs,
 };
 
 /// The server's version: the one every `opentide-*` build reports

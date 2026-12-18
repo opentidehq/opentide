@@ -251,7 +251,7 @@ fn a_definition_on_1_1_is_checked_against_the_vocabularies() {
         errors(&objective("objective::1.1", &signals)),
         [pair("vocab_unknown", "objective.signals.1.severity")]
     );
-    let old = format!("{bad}");
+    let old = bad;
     assert_eq!(
         errors(&objective("objective::1.0", &old)),
         [pair("vocab_unknown", "objective.signals.0.severity")]

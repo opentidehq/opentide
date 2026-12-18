@@ -1,0 +1,13 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: schedule.end with a +hh:mm or -hh:mm offset is read as the instant deploy sends, in UTC.
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 1h
+    lookback: 1h
+    end: "2026-03-01T08:00:00-05:00"
+  details:
+    trigger: summary
+    outcome: detection

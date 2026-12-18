@@ -12,7 +12,7 @@
           "networkQuarantine": false,
           "treatAsThreat": "Malicious",
           "queryLang": "2.0",
-          "coolOffSetting": {
+          "coolOffSettings": {
             "renotifyMinutes": 30
           },
           "correlationParams": {

@@ -1,0 +1,2 @@
+``` prod:catalog_command valid
+index=main | transaction host startswith=event="post_request" endswith=(EventCode=5141 OR EventCode=4699) maxspan=1h

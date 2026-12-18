@@ -1,0 +1,56 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000005",
+    "type": "query",
+    "name": "Drift Disabled by status",
+    "description": "Drift Disabled by status rule for the live drift pass.",
+    "enabled": false,
+    "severity": "low",
+    "risk_score": 21,
+    "interval": "5m",
+    "from": "now-6m",
+    "to": "now",
+    "language": "kuery",
+    "query": "process.name: \"calc.exe\"",
+    "index": [
+      "logs-*"
+    ],
+    "tags": [
+      "opentide"
+    ],
+    "threat": [
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0002",
+          "name": "Execution",
+          "reference": "https://attack.mitre.org/tactics/TA0002/"
+        },
+        "technique": [
+          {
+            "id": "T1059",
+            "name": "Command and Scripting Interpreter",
+            "reference": "https://attack.mitre.org/techniques/T1059",
+            "subtechnique": [
+              {
+                "id": "T1059.001",
+                "name": "PowerShell",
+                "reference": "https://attack.mitre.org/techniques/T1059/001"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "DISABLED",
+    "type": "query",
+    "query": "process.name: \"calc.exe\"\n",
+    "language": "kuery",
+    "building_block": false
+  }
+}

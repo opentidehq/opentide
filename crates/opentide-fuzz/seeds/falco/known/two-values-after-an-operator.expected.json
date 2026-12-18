@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "proc.name = a b",
+    "diagnostics": [
+      {
+        "code": "falco_parse_error",
+        "severity": "error",
+        "range": "0:14-0:15",
+        "message": "unexpected token after 'a', expecting 'or', 'and' (libsinsp)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:9 property",
+      "0:10-0:11 operator",
+      "0:12-0:13 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

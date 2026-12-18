@@ -257,12 +257,18 @@ fn is_rule_not_found(answer: &Answer) -> bool {
         .is_some_and(|body| body.get("detail").and_then(Json::as_str).is_some())
 }
 
-fn refused(cx: TenantContext<'_>, message: String, detail: Option<String>) -> ConnectorError {
+fn refused(
+    cx: TenantContext<'_>,
+    status: Option<u16>,
+    message: String,
+    detail: Option<String>,
+) -> ConnectorError {
     ConnectorError::Refused {
         platform: PLATFORM.to_owned(),
         tenant: cx.tenant.label.tenant.clone(),
         message,
         detail,
+        status,
     }
 }
 
@@ -344,6 +350,7 @@ impl<'a> Client<'a> {
                          api_token"
                     ),
                     detail: Some(answer.text()).filter(|text| !text.trim().is_empty()),
+                    status: Some(answer.status),
                 };
             }
             403 => format!(
@@ -351,7 +358,7 @@ impl<'a> Client<'a> {
             ),
             status => format!("{failed} on HarfangLab tenant {tenant} (HTTP {status})"),
         };
-        refused(self.cx, message, Some(answer.text()))
+        refused(self.cx, Some(answer.status), message, Some(answer.text()))
     }
 
     /// The URL of the rule *rule_id* of *kind* ([`rule_path`]).
@@ -361,6 +368,8 @@ impl<'a> Client<'a> {
             tenant: self.cx.tenant.label.tenant.clone(),
             message: error.to_string(),
             detail: None,
+            // Never sent: the tenant answered nothing.
+            status: None,
         })?;
         Ok(format!("{}{path}", self.base()?))
     }
@@ -434,14 +443,20 @@ impl<'a> Client<'a> {
             .await
     }
 
-    /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
-    pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<(), ConnectorError> {
+    /// Deletes the rule *rule_id* of *kind*: `true` for a 200 or 204 (it was
+    /// deleted), `false` for the vendor's own 404 (the tenant does not hold it).
+    pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<bool, ConnectorError> {
         let url = self.rule_url(kind, rule_id)?;
         let answer = self
             .send(self.request(crate::transport::Method::DELETE, &url)?)
             .await?;
         if matches!(answer.status, 200 | 204) {
-            return Ok(());
+            return Ok(true);
+        }
+        // Only the vendor's own "no such rule" is already gone; any other 404
+        // (a page, an empty answer) is the route's.
+        if answer.status == 404 && is_rule_not_found(&answer) {
+            return Ok(false);
         }
         Err(self.http_error(&answer, &format!("Could not delete rule {rule_id}")))
     }
@@ -508,6 +523,7 @@ impl<'a> Client<'a> {
                 .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
             return Err(refused(
                 self.cx,
+                Some(answer.status),
                 format!(
                     "HarfangLab refused the telemetry search on {tenant} (HTTP {})",
                     answer.status
@@ -518,6 +534,9 @@ impl<'a> Client<'a> {
         let Some((rows, count)) = search_of(&answer) else {
             return Err(refused(
                 self.cx,
+                // The answer was a `200`: it is the client's finding that it
+                // is not the search's JSON.
+                None,
                 format!("HarfangLab did not answer the telemetry search on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
@@ -683,15 +702,26 @@ impl Deployer for HarfangLab {
         Box::pin(async move {
             let client = Client::new(cx);
             let (kind, rule) = read_request(request)?;
+            // A delete of a rule the tenant does not hold deleted nothing:
+            // the sender skips it ([`RULE_GONE`]), it is not a delete.
+            let mut gone = false;
             match (request.operation, kind) {
-                (Operation::Delete, kind) => client.delete_rule(kind, &request.rule_id).await?,
+                (Operation::Delete, kind) => {
+                    gone = !client.delete_rule(kind, &request.rule_id).await?;
+                }
                 (_, Kind::Sigma) => client.put_sigma_rule(&request.rule_id, &rule).await?,
                 (_, Kind::Yara) => client.put_yara_rule(&request.rule_id, &rule).await?,
             }
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: Vec::new(),
+                events: if gone {
+                    vec![crate::connector::DeployEvent::new(
+                        crate::connector::RULE_GONE,
+                    )]
+                } else {
+                    Vec::new()
+                },
                 remote_id: None,
                 operation: request.operation,
                 warnings: Vec::new(),
@@ -746,7 +776,8 @@ impl QueryRunner for HarfangLab {
         Box::pin(async move {
             let (source, filters) = parse_telemetry_query(&request.text).map_err(|error| {
                 let detail = (error == TelemetryQueryError::NoSource).then(sources_detail);
-                refused(cx, error.to_string(), detail)
+                // Refused before any request: no answer.
+                refused(cx, None, error.to_string(), detail)
             })?;
             cx.tenant.secret("url")?;
             cx.tenant.secret("api_token")?;

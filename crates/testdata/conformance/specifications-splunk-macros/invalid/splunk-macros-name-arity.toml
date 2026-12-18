@@ -1,0 +1,6 @@
+# splunk_macro_name: the argument count written into the name; Splunk's stanza name is derived from args.
+[[macros]]
+name = "corp_hosts(1)"
+args = ["site"]
+definition = "host=corp-$site$-*"
+tenants = ["splunk-prod"]

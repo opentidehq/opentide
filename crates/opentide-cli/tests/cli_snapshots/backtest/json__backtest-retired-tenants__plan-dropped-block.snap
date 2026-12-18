@@ -1,0 +1,97 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-retired-tenants/plan-dropped-block
+---
+args: opentide --json backtest --changed --plan
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "backtest",
+  "duration_ms": 0,
+  "entries": [
+    {
+      "alert_model": {
+        "cap": null,
+        "correlation": null,
+        "dedup": "None",
+        "group_by": [],
+        "guardrail": null,
+        "suppression": null,
+        "trigger": null,
+        "unit": "per_run"
+      },
+      "change": "modified",
+      "disposition": "measure",
+      "not_counted": null,
+      "platform": "sentinel",
+      "reached_as": "RELEASE",
+      "reason": null,
+      "retention": null,
+      "rule": {
+        "name": "Rule on two platforms",
+        "path": "objects/rules/two-platforms.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000010"
+      },
+      "schedule": {
+        "clock": "event",
+        "cron": null,
+        "delay": "5m",
+        "every": "1h",
+        "lookback": "2h",
+        "rrule": null,
+        "streaming": false,
+        "zone": null
+      },
+      "source": "the query reads SecurityEvent",
+      "status": "PRODUCTION",
+      "strategy": "RELEASE",
+      "tenant": "prod",
+      "unverified": [
+        "Sentinel's built-in delay of 5 minutes between a run and the data it reads is modelled as stated, not observed"
+      ]
+    },
+    {
+      "change": "modified",
+      "disposition": "retired",
+      "platform": "splunk",
+      "reached_as": "RELEASE",
+      "reason": "retired",
+      "rule": {
+        "name": "Rule on two platforms",
+        "path": "objects/rules/two-platforms.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000010"
+      },
+      "status": "PRODUCTION",
+      "strategy": "RELEASE",
+      "tenant": "soc"
+    }
+  ],
+  "exit_code": 0,
+  "failure": null,
+  "inert": [],
+  "message": "Completed successfully",
+  "mode": "plan",
+  "next_actions": [],
+  "ok": true,
+  "schema_version": 1,
+  "selection": "changed",
+  "selection_warnings": [],
+  "status": "completed",
+  "summary": {
+    "inert": 0,
+    "invalid": 0,
+    "measure": 1,
+    "retired": 1,
+    "unrouted": 0,
+    "unsupported": 0
+  },
+  "unrouted": [],
+  "window": {
+    "days": 14,
+    "from": "0000-00-00T00:00:00Z",
+    "to": "0000-00-00T00:00:00Z"
+  }
+}
+
+━━━ stderr · empty
