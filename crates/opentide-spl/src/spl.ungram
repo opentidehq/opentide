@@ -123,7 +123,9 @@ WhereCommand = 'where' predicate:Expr?
 
 EvalCommand = 'eval' (Assignment | ',')*
 
-Assignment = name:NameOrString '=' value:Expr
+// A name may carry a leading `-` glued to it (`-time = _time`), which Splunk
+// reads as part of the field's name.
+Assignment = '-'? name:NameOrString '=' value:Expr
 
 NameOrString = Identifier | Str
 
@@ -199,6 +201,7 @@ MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier)*
 
 MvexpandCommand = 'mvexpand' (CommandOption | Identifier | '(' | ')')*
 
+// `tstats`, and `mstats`, which has its shape (`'tstats'` is either word).
 TstatsCommand =
   'tstats' (TstatsPreamble | AggregateItem | ',')* ('from' 'datamodel'? '='? (Identifier | Str))?
   ('where' SearchExpression)? ByClause?
@@ -239,7 +242,9 @@ ArgumentList =
 // `limit=0`, `span=1h`, `timeformat="%Y"`.
 CommandOption = name:NameOrString '=' value:OptionValue
 
-OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList
+// `transaction`'s `startswith=` and `endswith=` also take a search filter:
+// `(EventCode=4781)`, `event="post_request"`.
+OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue
 
 // `x!=y`, `x>5` in a command with no rule of its own.
 Comparison = field:Identifier operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue

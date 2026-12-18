@@ -161,10 +161,24 @@ fn aggregate_argument(p: &mut Parser<'_>) -> bool {
         leaf(p, K::STR, K::STRING_TOKEN);
     } else if kind == K::NUMBER_TOKEN.raw() {
         leaf(p, K::NUMBER, K::NUMBER_TOKEN);
+    } else if kind == K::SEARCH_WORD_TOKEN.raw() && signed_name(p.current_text()) {
+        // `min(-time)`: a field whose name starts with `-` (ESCU's o365
+        // searches, #4030).
+        let m = p.start();
+        p.bump_as(K::FIELD_WORD.raw());
+        m.complete(p, K::IDENTIFIER.raw());
     } else {
         return false;
     }
     true
+}
+
+/// `-name`: a `-` and a name, which an eval made a field of.
+fn signed_name(word: &str) -> bool {
+    word.strip_prefix('-').is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 /// `count`, `dc(src) as c`, `values(*) as *`, `min(eval(if(...))) as e`.
@@ -199,7 +213,18 @@ fn aggregate_item(p: &mut Parser<'_>) -> bool {
         p.bump_as(K::AS_KW.raw());
         let kind = p.current();
         if at_field(p) {
-            name_leaf(p);
+            let end = p.current_range().map(|range| range.end());
+            let name = p.start();
+            p.bump_as(kind);
+            let name = name.complete(p, K::IDENTIFIER.raw());
+            // `as aceFlags(inheritance)`: Splunk takes a parenthesis glued to
+            // the alias into its name (ESCU's AdminSDHolder searches, #4030).
+            if p.current() == K::L_PAREN.raw()
+                && end.is_some()
+                && p.current_range().map(|range| range.start()) == end
+            {
+                glued_alias(p, name);
+            }
         } else if kind == K::GLOB_TOKEN.raw() {
             leaf(p, K::GLOB, K::GLOB_TOKEN);
         } else if kind == K::STRING_TOKEN.raw() {
@@ -210,6 +235,21 @@ fn aggregate_item(p: &mut Parser<'_>) -> bool {
     }
     m.complete(p, K::AGGREGATE_ITEM.raw());
     true
+}
+
+/// The `( ... )` glued to an alias, with the alias as one call-shaped name.
+fn glued_alias(p: &mut Parser<'_>, name: opentide_parse::CompletedMarker) {
+    let call = name.precede(p);
+    p.bump();
+    while p.current() != K::R_PAREN.raw() && aggregate_argument(p) {
+        if !p.eat(K::COMMA.raw()) {
+            break;
+        }
+    }
+    if !p.eat(K::R_PAREN.raw()) {
+        p.error("missing `)`");
+    }
+    call.complete(p, K::FUNCTION_CALL.raw());
 }
 
 fn at_by_field(p: &Parser<'_>) -> bool {

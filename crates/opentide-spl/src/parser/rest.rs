@@ -29,6 +29,7 @@ pub(super) fn is_known_command(word: &str) -> bool {
                 | "where"
                 | "eval"
                 | "tstats"
+                | "mstats"
                 | "stats"
                 | "eventstats"
                 | "streamstats"
@@ -311,8 +312,9 @@ fn at_comparison(p: &Parser<'_>) -> bool {
 }
 
 /// The arguments of a command with no rule: any run of the loose forms, as
-/// one node. `false` when there are none.
-fn argument_list(p: &mut Parser<'_>) -> bool {
+/// one node. `false` when there are none. With *filters* (`transaction`),
+/// `startswith=` and `endswith=` take a search filter.
+fn argument_list(p: &mut Parser<'_>, filters: bool) -> bool {
     if !at_argument(p) {
         return false;
     }
@@ -325,6 +327,8 @@ fn argument_list(p: &mut Parser<'_>) -> bool {
             search::macro_call(p);
         } else if kind == K::COMMA.raw() {
             p.bump();
+        } else if filters && at_option(p) && matches!(p.current_text(), "startswith" | "endswith") {
+            filter_option(p);
         } else if at_option(p) {
             command_option(p);
         } else if at_comparison(p) {
@@ -361,6 +365,18 @@ fn argument_list(p: &mut Parser<'_>) -> bool {
     true
 }
 
+/// `startswith=(EventCode=4781)`, `endswith=event="create_user"`: a search
+/// filter, else any option's value (`startswith="text"`, `eval(...)`).
+fn filter_option(p: &mut Parser<'_>) {
+    let m = p.start();
+    name_leaf(p);
+    p.bump();
+    if !search::filter_value(p) && !option_value(p) {
+        p.error("missing the value of the option");
+    }
+    m.complete(p, K::COMMAND_OPTION.raw());
+}
+
 fn comparison(p: &mut Parser<'_>) {
     let m = p.start();
     name_leaf(p);
@@ -385,7 +401,7 @@ pub(super) fn catalog_or_unknown(p: &mut Parser<'_>) {
     } else {
         name_leaf(p);
     }
-    if !argument_list(p) && needs_arguments {
+    if !argument_list(p, name == "transaction") && needs_arguments {
         p.error("this command needs arguments");
     }
     // What no argument takes (`| a=b`: a name, then `=`) is left to the
@@ -472,13 +488,12 @@ const CATALOG: [&str; 71] = [
     "typer",
 ];
 
-const CATALOG_WITH_ARGUMENTS: [&str; 47] = [
+const CATALOG_WITH_ARGUMENTS: [&str; 46] = [
     "metadata",
     "from",
     "rest",
     "inputcsv",
     "gentimes",
-    "mstats",
     "savedsearch",
     "multisearch",
     "set",
