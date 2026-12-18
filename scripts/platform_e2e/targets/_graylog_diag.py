@@ -149,7 +149,7 @@ def regex_quote(run: Any) -> None:
     """``graylog_regex_quote`` (a warning, ``docs/cli/diagnostics.md``): the documented example
     query ``command_line_lc:/.*"c:.*/`` is reported as that warning by ``opentide lint`` and
     passes ``validate``. It is reported as the error ``lucene_regexp`` by ``validate`` instead
-    (TODO-ISSUE)."""
+    (#4022)."""
     with space(run, "regex quote") as sp:
         sp.put(sp.rule("r", {"query": 'command_line_lc:/.*"c:.*/'}))
         lint = sp.cmd("lint")
@@ -169,7 +169,7 @@ def regex_quote(run: Any) -> None:
 def ghost_notification(run: Any) -> None:
     """A notification id Graylog does not know is refused by Graylog with HTTP 400 and the field
     named: ``graylog_definition_invalid`` (``docs/cli/diagnostics.md``), and nothing is written.
-    Graylog 7.2 creates the definition (TODO-ISSUE)."""
+    Graylog 7.2 creates the definition (#4019)."""
     ex = run.session.exports
     ghost = "0123456789abcdef01234567"
     tenant = {

@@ -765,7 +765,7 @@ def permissions_documented(run: Any) -> None:
     """The documented least privilege (``docs/usage/concepts/platforms.md``: create, read, edit and
     delete on event definitions and read on streams) is enough to deploy. It is not: deploy first
     reads the server's version (``GET /api/system``), which needs ``system:read``, and fails
-    ``graylog_forbidden`` naming only the documented set (TODO-ISSUE)."""
+    ``graylog_forbidden`` naming only the documented set (#4018)."""
     ex = run.session.exports
     scoped = {"GRAYLOG_TOKEN": ex["E2E_GRAYLOG_TOKEN_SCOPED"]}
     role = "e2e-event-definitions"
@@ -877,7 +877,7 @@ def drift_fresh_rule(run: Any) -> None:
     Below 7.2 drift reports ``tags`` (https://github.com/opentidehq/opentide/issues/3994), the
     ATT&CK ids in the description and in an ``attack_techniques`` event field, below 7.1 the event
     summary template and the priority, because it compares the newest shape with what the older
-    server holds (TODO-ISSUE)."""
+    server holds (#3994)."""
     version = server_version(run)
     with space(run, "fresh") as sp:
         rule = sp.rule(

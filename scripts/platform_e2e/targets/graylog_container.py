@@ -69,6 +69,11 @@ PRODUCT = _containers.Product(
 SEVERITIES = ["High", "Medium", "Low", "Critical"]
 
 
+def _issue(number: int) -> str:
+    """The tracking issue's URL, as a known failure's reason starts."""
+    return f"https://github.com/opentidehq/opentide/issues/{number}: "
+
+
 class GraylogSession(Session):
     """The default scope of one Graylog."""
 
@@ -275,36 +280,38 @@ _TAGS_6_3 = (
     "https://github.com/opentidehq/opentide/issues/3994"
 )
 
-_TODO = "TODO-ISSUE: "
-
 #: Defects of every Graylog line (each is a step of its own, which holds only that defect).
 _COMMON = {
-    "graylog_drift_series_defaults": _TODO
+    "graylog_drift_series_defaults": _issue(4016)
     + "a freshly deployed aggregation whose condition calls `avg` or `percentage` is drifted: "
     "Graylog writes `whole_number: false` and `strategy: COUNT` on the series, which drift "
     "reports as `added` (the specification lists only `event_limit` and `exclude_empty_fields`)",
-    "graylog_drift_stream_order": _TODO
+    "graylog_drift_stream_order": _issue(4017)
     + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
     "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
     "as ordered lists",
-    "graylog_permissions_documented": _TODO
+    "graylog_permissions_documented": _issue(4018)
     + "the permissions documented as the least privilege (eventdefinitions create, read, edit, "
     "delete and streams read) are not enough: deploy reads `GET /api/system` first, which needs "
     "`system:read`",
-    "graylog_regex_quote": _TODO
+    "graylog_regex_quote": _issue(4022)
     + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
     "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
-    "graylog_ghost_notification": _TODO
+    "graylog_ghost_notification": _issue(4019)
     + "a notification id Graylog does not know is accepted: the definition is created; "
     "`graylog_definition_invalid` (HTTP 400) is documented",
-    "graylog_immutable_update": _TODO
+    "graylog_immutable_update": _issue(4021)
     + "updating a definition outside the default scope is Graylog's HTTP 500 \"Entity scope "
     'cannot be modified.", reported as `graylog_request_failed`, not '
     "`graylog_definition_immutable`",
+    "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
+    "them; the state keeps one set and the other is orphaned",
+    "migrate_state": _issue(4024) + "`deploy migrate-state` drops a Graylog id as "
+    "`external_id_unused`, and the next deploy creates a second rule",
 }
 
 _BACKTEST_6_3 = (
-    _TODO + "`opentide backtest` of a Graylog 6.3 is `unreachable` (`query_rejected`) for "
+    _issue(4020) + "`opentide backtest` of a Graylog 6.3 is `unreachable` (`query_rejected`) for "
     'every rule: its count per day groups by `{"field": "timestamp", "timeunit": "1d"}` on '
     '`POST /api/search/aggregate`, and 6.3 answers HTTP 400 "Unable to map property timeunit. '
     'Known properties include: field, limit"'

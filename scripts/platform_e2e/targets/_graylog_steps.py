@@ -31,7 +31,7 @@ from targets._graylog_space import Rule, Space, dump, space, toml_for
 PATHS_BEFORE_7_2 = frozenset({"tags", "tactics_techniques"})
 
 #: What Graylog adds to a series (``whole_number``, ``strategy``) and drift reports as a difference
-#: of a fresh rule (TODO-ISSUE); only ``graylog_drift_series_defaults`` holds it against drift.
+#: of a fresh rule (#4016); only ``graylog_drift_series_defaults`` holds it against drift.
 STREAM_ORDER = re.compile(r"^config\.(streams|stream_categories)\[\d+\]$")
 
 SERIES_DEFAULTS = re.compile(r"^config\.series\[\d+\]\.(whole_number|strategy)$")
@@ -71,7 +71,7 @@ def drift_path(path: str) -> str:
 
 def version_noise(version: lib.Version, rule: Rule) -> frozenset[str]:
     """What drift reports of a fresh *rule* on a server of this version, because it compares the
-    newest shape with what an older server holds (TODO-ISSUE, with #3994, which is ``tags``):
+    newest shape with what an older server holds (#3994):
     below 7.2 the ATT&CK ids in the description and an ``attack_techniques`` event field; below
     7.1 the event summary template and Informational, which is sent as Low."""
     paths: set[str] = set()

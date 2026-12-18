@@ -31,7 +31,7 @@ DEFAULTS: tuple[tuple[re.Pattern[str], Any], ...] = (
     (re.compile(r"^config\.event_limit$"), 0),
     (re.compile(r"^field_spec\.[^.]+\.providers\.\d+\.exclude_empty_fields$"), True),
     # Graylog's own defaults of a series: `avg` and the like are not whole numbers, a `percentage`
-    # counts messages. The specification does not list them; drift reports both (TODO-ISSUE).
+    # counts messages. The specification does not list them; drift reports both (#4016).
     (re.compile(r"^config\.series\.\d+\.whole_number$"), False),
     (re.compile(r"^config\.series\.\d+\.strategy$"), "COUNT"),
 )

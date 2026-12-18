@@ -100,7 +100,9 @@ class RunTests(unittest.TestCase):
             sorted(found),
             [
                 "elastic-8.19",
+                "elastic-8.19-trial",
                 "elastic-9.5",
+                "elastic-9.5-trial",
                 "graylog-6.3",
                 "graylog-7.2",
                 "splunk-10.6",
@@ -172,8 +174,11 @@ class GroupTests(unittest.TestCase):
         found = targets.registry()
         by_group = targets.groups(found)
         self.assertEqual(sorted(by_group), ["containers", "elastic", "graylog", "splunk"])
-        self.assertEqual(by_group["elastic"], ["elastic-8.19", "elastic-9.5"])
-        self.assertEqual(len(by_group["containers"]), 6)
+        self.assertEqual(
+            by_group["elastic"],
+            ["elastic-8.19", "elastic-8.19-trial", "elastic-9.5", "elastic-9.5-trial"],
+        )
+        self.assertEqual(len(by_group["containers"]), 8)
 
     def test_expand_takes_targets_groups_and_all_and_reports_the_unknown(self) -> None:
         found = targets.registry()
@@ -195,18 +200,20 @@ class GroupTests(unittest.TestCase):
         for name in targets.groups(targets.registry())["containers"]:
             entry = targets.registry()[name].job_entry()
             assert entry is not None
-            self.assertTrue(entry["version"].startswith(name.split("-", 1)[1] + "."), entry)
+            self.assertTrue(entry["version"].startswith(name.split("-")[1] + "."), entry)
             self.assertIn(entry["product"], name)
 
 
 class PlanTests(unittest.TestCase):
-    def test_empty_filter_runs_the_six_container_targets_and_nothing_else(self) -> None:
+    def test_empty_filter_runs_every_container_target_and_nothing_else(self) -> None:
         outputs = plan.plan("")
         self.assertEqual(
             sorted(c["target"] for c in outputs["containers"]),  # type: ignore[union-attr]
             [
                 "elastic-8.19",
+                "elastic-8.19-trial",
                 "elastic-9.5",
+                "elastic-9.5-trial",
                 "graylog-6.3",
                 "graylog-7.2",
                 "splunk-10.6",
