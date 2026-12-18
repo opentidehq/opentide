@@ -73,11 +73,6 @@ def _issue(number: int) -> str:
 class ElasticSession(Session):
     """One Kibana space on a container."""
 
-    proxy_skips = {  # noqa: RUF012 -- a class-level constant, read only
-        "query": _issue(4025) + "`query` through the proxy "
-        'fails with "unexpected transfer-encoding parsed"'
-    }
-
     platform = "elastic"
     tenant = "lab"
     capabilities: frozenset[str] = frozenset(
