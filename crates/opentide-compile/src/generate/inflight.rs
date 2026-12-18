@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use opentide_schema::node::Document;
 use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Index;
-use opentide_workspace::index::ReferenceKind;
+use opentide_workspace::index::{ReferenceKind, fold_uuid};
 
 use super::relations::node_text;
 use crate::json::Json;
@@ -203,9 +203,7 @@ pub fn previews(index: &Index, shards: &IndexMap<String, Shard>) -> Vec<Preview>
             continue;
         };
         if let Some(existing) = index
-            .objects
-            .get(&family)
-            .and_then(|bucket| bucket.get(uuid))
+            .object(&family, uuid)
             .and_then(opentide_workspace::Object::root)
             && !replaces(existing, shard, object)
         {
@@ -349,7 +347,7 @@ pub fn vet(
                 continue;
             }
             let field = reference.field_path.join(".");
-            let (culprit, error) = if kept.iter().any(|p| p.uuid == reference.from) {
+            let (culprit, error) = if kept.iter().any(|p| same(&p.uuid, &reference.from)) {
                 (
                     reference.from.clone(),
                     format!(
@@ -360,7 +358,7 @@ pub fn vet(
             } else if let Some(owner) = index
                 .signal(&reference.target)
                 .map(|signal| signal.owner.clone())
-                .filter(|owner| kept.iter().any(|p| &p.uuid == owner))
+                .filter(|owner| kept.iter().any(|p| same(&p.uuid, owner)))
             {
                 (
                     owner,
@@ -372,7 +370,9 @@ pub fn vet(
             } else {
                 continue;
             };
-            blamed.entry(culprit).or_insert(error);
+            blamed
+                .entry(fold_uuid(&culprit).into_owned())
+                .or_insert(error);
         }
         if blamed.is_empty() {
             for preview in &skipped {
@@ -388,7 +388,7 @@ pub fn vet(
         }
         let mut still = Vec::new();
         for preview in kept {
-            match blamed.get(&preview.uuid) {
+            match blamed.get(fold_uuid(&preview.uuid).as_ref()) {
                 Some(error) => {
                     let error = error.clone();
                     skipped.push(skip(preview, error));
@@ -444,18 +444,19 @@ fn must_resolve(kind: &ReferenceKind) -> bool {
     )
 }
 
-/// Whether `index` holds what `reference` names: a binding names a signal of the library, found
-/// without regard to case; any other reference an object of any family or a signal.
+/// Whether two UUIDs are one, without regard to case.
+fn same(a: &str, b: &str) -> bool {
+    fold_uuid(a) == fold_uuid(b)
+}
+
+/// Whether `index` holds what `reference` names, in any case (RFC 0011): a binding names a
+/// signal of the library; any other reference an object of any family or a signal.
 fn resolves(index: &Index, reference: &opentide_workspace::index::Reference) -> bool {
     let uuid = reference.target.as_str();
     if reference.kind == ReferenceKind::Binding {
         return index.signal(uuid).is_some();
     }
-    index
-        .objects
-        .values()
-        .any(|bucket| bucket.contains_key(uuid))
-        || index.signal(uuid).is_some()
+    index.canonical(uuid).is_some()
 }
 
 /// The references of `index` that already do not resolve, as (from, target).
@@ -662,9 +663,7 @@ pub fn superseded(dir: &Path, index: &Index) -> Vec<(String, PathBuf)> {
         };
         let committed = ["threat", "objective", "rule"].iter().find_map(|family| {
             index
-                .objects
-                .get(*family)
-                .and_then(|objects| objects.get(&uuid))
+                .object(family, &uuid)
                 .and_then(opentide_workspace::Object::root)
         });
         if let Some(committed) = committed
@@ -965,6 +964,69 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].uuid, "o5");
         assert!(!overlaid.objects["objective"].contains_key("o5"));
+    }
+
+    /// A reference names its object in any case (RFC 0011, #4071): a preview rule on `O1` and
+    /// an objective listing `T1` resolve to the committed `o1` and `t1`, and one that names
+    /// nothing is left out in any case.
+    #[test]
+    fn a_reference_in_another_case_resolves_to_a_committed_object() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = index_of(&[
+            (
+                "threat",
+                "t1",
+                "metadata: {uuid: t1, version: 1}\nthreat: {a: 1}\n",
+            ),
+            (
+                "objective",
+                "o1",
+                "metadata: {uuid: o1, version: 1}\nobjective: {threats: [t1], signals: [{uuid: s1}]}\n",
+            ),
+            (
+                "rule",
+                "r1",
+                "metadata: {uuid: r1, version: 1}\ndetection_model: o1\nconfigurations: {a: {}}\n",
+            ),
+        ]);
+        write(
+            dir.path(),
+            "a.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "r2", "schema": "rule::1.1", "version": 1}, "detection_model": "O1", "configurations": {"a": {}}}}"#,
+        );
+        write(
+            dir.path(),
+            "b.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "o2", "schema": "objective::1.0", "version": 1}, "objective": {"threats": ["T1"], "signals": []}}}"#,
+        );
+        write(
+            dir.path(),
+            "c.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "r3", "schema": "rule::1.1", "version": 1}, "detection_model": "GONE", "configurations": {"a": {}}}}"#,
+        );
+        let shards = load(dir.path());
+        let (overlaid, skipped) = vet(&index, previews(&index, &shards), &|_, _| Ok(()));
+        let left: Vec<&str> = skipped.iter().map(|s| s.uuid.as_str()).collect();
+        assert_eq!(left, ["r3"], "{skipped:?}");
+        assert!(overlaid.objects["rule"].contains_key("r2"));
+        assert!(overlaid.objects["objective"].contains_key("o2"));
+
+        // A preview of `t1` written `T1` is the committed threat's next version: it replaces it
+        // (its own UUID kept) and the objective still resolves it.
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "d.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"name": "Newer", "metadata": {"uuid": "T1", "schema": "threat::1.0", "version": 2}, "threat": {"a": 2}}}"#,
+        );
+        let shards = load(dir.path());
+        let (overlaid, skipped) = vet(&index, previews(&index, &shards), &|_, _| Ok(()));
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(overlaid.objects["threat"].len(), 1);
+        assert_eq!(
+            object_version(overlaid.objects["threat"]["t1"].root().unwrap()),
+            2
+        );
     }
 
     /// A model check for these tests: an object with `bad` fails it.

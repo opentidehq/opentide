@@ -2297,7 +2297,8 @@ impl Pages<'_, '_> {
         Ok(page.render())
     }
 
-    /// The threat vectors at least one objective names.
+    /// The threat vectors at least one objective names, each by its own UUID: an objective
+    /// names its threats in any case.
     fn addressed(&self) -> HashSet<String> {
         self.catalog
             .objectives
@@ -2307,7 +2308,7 @@ impl Pages<'_, '_> {
                 _ => None,
             })
             .flatten()
-            .cloned()
+            .map(|threat| self.catalog.own_uuid(threat).to_owned())
             .collect()
     }
 
@@ -2333,7 +2334,7 @@ impl Pages<'_, '_> {
                     .iter()
                     .flatten()
                     .filter_map(|entry| {
-                        let target = super::catalog::chain_target(entry)?;
+                        let target = self.catalog.own_uuid(super::catalog::chain_target(entry)?);
                         let relation = entry
                             .get("relation")
                             .map(|text| text.trim().to_owned())
@@ -2435,6 +2436,7 @@ impl Pages<'_, '_> {
             .iter()
             .filter_map(|record| super::catalog::rule_detection_model(&record.model))
             .filter(|model| !model.is_empty())
+            .map(|model| self.catalog.own_uuid(model))
             .collect();
         let addressed = self.addressed();
         let objective_models: Vec<&opentide_schema::objects::ObjectiveV1_0> = objectives

@@ -12,6 +12,7 @@ use std::path::Path;
 use indexmap::IndexMap;
 use opentide_workspace::Index;
 use opentide_workspace::coverage::RuleTechniques;
+use opentide_workspace::index::fold_uuid;
 
 use super::{Cause, Output, PhaseError};
 use crate::json::{Json, Object};
@@ -136,12 +137,14 @@ fn length(value: Option<&Json>) -> usize {
     }
 }
 
-/// Whether `list` holds the string `uuid`.
+/// Whether `list` holds the string `uuid`, in any case: a reference names its object without
+/// regard to case (RFC 0011). `uuid` is folded ([`fold_uuid`]).
 fn holds(list: Option<&Json>, uuid: &str) -> bool {
+    let is = |text: &str| fold_uuid(text) == uuid;
     match list {
-        Some(Json::Array(items)) => items.iter().any(|item| item.as_str() == Some(uuid)),
-        Some(Json::Str(text)) => text.contains(uuid),
-        Some(Json::Object(object)) => object.contains_key(uuid),
+        Some(Json::Array(items)) => items.iter().any(|item| item.as_str().is_some_and(is)),
+        Some(Json::Str(text)) => fold_uuid(text).contains(uuid),
+        Some(Json::Object(object)) => object.keys().any(|key| is(key)),
         _ => false,
     }
 }
@@ -224,6 +227,8 @@ fn related_count(uuid: &str, flat: &Object, reuse: &Reuse) -> i64 {
         ]
     };
     let mut count = 0i64;
+    let folded = fold_uuid(uuid);
+    let uuid = folded.as_ref();
     match infer_type(body).as_deref() {
         Some("objective") => {
             let threats = section(body, "objective").and_then(|o| o.get("threats"));
@@ -246,7 +251,10 @@ fn related_count(uuid: &str, flat: &Object, reuse: &Reuse) -> i64 {
                 section(other, "objective").and_then(|o| o.get("threats")),
                 uuid,
             ),
-            Some("signal" | "rule") => parent(other).iter().flatten().any(|parent| parent == uuid),
+            Some("signal" | "rule") => parent(other)
+                .iter()
+                .flatten()
+                .any(|parent| fold_uuid(parent) == uuid),
             _ => false,
         };
         count += i64::from(named);
@@ -309,6 +317,12 @@ fn staging_index(rules: &Object) -> Json {
 /// `metadata.uuid`.
 fn chaining(threats: &Object) -> Json {
     let mut chains: IndexMap<String, IndexMap<String, Vec<Json>>> = IndexMap::new();
+    // A vector names its threat in any case: it is listed by the threat's own UUID, the first
+    // of those that fold together.
+    let mut own: HashMap<std::borrow::Cow<'_, str>, &str> = HashMap::new();
+    for uuid in threats.keys() {
+        own.entry(fold_uuid(uuid)).or_insert(uuid.as_str());
+    }
     for threat in threats.values() {
         let Some(uuid) = section(threat, "metadata")
             .and_then(|metadata| metadata.get("uuid"))
@@ -330,9 +344,15 @@ fn chaining(threats: &Object) -> Json {
             ) else {
                 continue;
             };
+            let vector = match vector {
+                Json::Str(text) => own
+                    .get(fold_uuid(text).as_ref())
+                    .map_or_else(|| vector.clone(), |own| Json::Str((*own).to_owned())),
+                other => other.clone(),
+            };
             let vectors = relations.entry(relation.to_text()).or_default();
-            if !vectors.contains(vector) {
-                vectors.push(vector.clone());
+            if !vectors.contains(&vector) {
+                vectors.push(vector);
             }
         }
     }
@@ -656,6 +676,56 @@ mod tests {
         );
         let signal = bundle.get("signals").unwrap().get("s1").unwrap();
         assert_eq!(signal.get("owner"), Some(&Json::from("o1")));
+    }
+
+    /// Every reference in upper case reads as it does in lower case (RFC 0011, #4071): the same
+    /// related counts, and a chaining vector listed by the threat's own UUID.
+    #[test]
+    fn a_reference_in_upper_case_counts_and_lists_as_one_in_lower_case() {
+        let text = |threats: &str, vector: &str, model: &str| {
+            index_of(&[
+                (
+                    "threat",
+                    "t1",
+                    &format!(
+                        "name: T\nmetadata: {{uuid: t1, schema: 'threat::1.0'}}\nthreat: {{mitre_attack: [T1059], chaining: [{{relation: leads_to, vector: {vector}}}]}}\n"
+                    ),
+                ),
+                (
+                    "threat",
+                    "t9",
+                    "name: T9\nmetadata: {uuid: t9, schema: 'threat::1.0'}\nthreat: {mitre_attack: [T1059]}\n",
+                ),
+                (
+                    "objective",
+                    "o1",
+                    &format!(
+                        "name: O\nmetadata: {{uuid: o1, schema: 'objective::1.0'}}\nobjective: {{threats: [{threats}], signals: [{{uuid: s1}}]}}\n"
+                    ),
+                ),
+                (
+                    "rule",
+                    "r1",
+                    &format!(
+                        "name: R\nmetadata: {{uuid: r1, schema: 'rule::1.0'}}\ndetection_model: {model}\n"
+                    ),
+                ),
+            ])
+        };
+        let lower = text("t1", "t9", "o1");
+        let upper = text("T1", "T9", "O1");
+        assert_eq!(related_counts(&upper), related_counts(&lower));
+        assert_eq!(related_counts(&upper)["t1"], Some(Json::Int(1)));
+        assert_eq!(related_counts(&upper)["o1"], Some(Json::Int(3)));
+        let chains = |index: &Index| {
+            bundle(index, "now")
+                .unwrap()
+                .get("chaining")
+                .unwrap()
+                .to_compact()
+        };
+        assert_eq!(chains(&upper), "{\"t1\":{\"leads_to\":[\"t9\"]}}");
+        assert_eq!(chains(&upper), chains(&lower));
     }
 
     fn related_counts(index: &Index) -> HashMap<String, Option<Json>> {
