@@ -39,7 +39,11 @@ fn a_subsearch_that_starts_with_a_macro_and_has_terms_is_a_search() {
 #[test]
 fn value_lists_take_one_comma_between_values() {
     same_verdict(&[
-        ("x IN (1,2,)", false),
+        // A search's list may end in a comma: Splunk 10.6 parses ESCU's
+        // `x IN ("a*", "b*", )` (#4030), where tree-sitter refused it.
+        ("x IN (1,2,)", true),
+        ("x IN (1,2,,)", false),
+        ("x IN (,)", false),
         ("x IN (,1)", false),
         ("x IN (1,,2)", false),
         ("x IN (1,2)", true),

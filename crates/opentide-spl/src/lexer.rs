@@ -1548,7 +1548,7 @@ fn command_class(word: &str) -> (Class, Spelling) {
         "search" => (Class::Search, plain),
         "stats" | "eventstats" | "streamstats" | "sistats" | "chart" | "timechart" | "sichart"
         | "sitimechart" | "geostats" => (Class::Agg, plain),
-        "tstats" => (
+        "tstats" | "mstats" => (
             Class::Agg,
             Spelling {
                 search_where: true,

@@ -284,33 +284,14 @@ _COMMON = {
     + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
     "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
     "as ordered lists",
-    "graylog_permissions_documented": _issue(4018)
-    + "the permissions documented as the least privilege (eventdefinitions create, read, edit, "
-    "delete and streams read) are not enough: deploy reads `GET /api/system` first, which needs "
-    "`system:read`",
     "graylog_regex_quote": _issue(4022)
     + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
     "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
-    "graylog_ghost_notification": _issue(4019)
-    + "a notification id Graylog does not know is accepted: the definition is created; "
-    "`graylog_definition_invalid` (HTTP 400) is documented",
     "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
     "them; the state keeps one set and the other is orphaned",
-    "migrate_state": _issue(4024) + "`deploy migrate-state` drops a Graylog id as "
-    "`external_id_unused`, and the next deploy creates a second rule",
 }
 
-_BACKTEST_6_3 = (
-    _issue(4020) + "`opentide backtest` of a Graylog 6.3 is `unreachable` (`query_rejected`) for "
-    'every rule: its count per day groups by `{"field": "timestamp", "timeunit": "1d"}` on '
-    '`POST /api/search/aggregate`, and 6.3 answers HTTP 400 "Unable to map property timeunit. '
-    'Known properties include: field, limit"'
-)
-
 TARGETS = [
-    GraylogContainer(
-        "6.3",
-        known_failures={**_COMMON, "graylog_backtest_counts": _BACKTEST_6_3},
-    ),
+    GraylogContainer("6.3", known_failures=dict(_COMMON)),
     GraylogContainer("7.2", known_failures=dict(_COMMON)),
 ]

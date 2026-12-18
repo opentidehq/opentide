@@ -1,8 +1,9 @@
 //! `deploy migrate-state` (UC-4.4, #834):
 //! move vendor rule ids off rules into deployment state (RFC 0010 §3).
 //!
-//! SentinelOne and CrowdStrike ids found on a rule are
-//! written to `.opentide/states/deployment/<uuid>.json` first, durably
+//! The ids found on a rule for a platform that keeps ids in deployment state
+//! (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google
+//! SecOps and Datadog) are written to `.opentide/states/deployment/<uuid>.json` first, durably
 //! ([`deploy_state`]), and only then removed from the YAML. A crash between
 //! the two leaves both copies; they agree, so the next run strips the YAML
 //! and succeeds.

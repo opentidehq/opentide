@@ -1,0 +1,137 @@
+{
+  "synthetic": "synthetic: the data is synthetic (a throwaway Graylog 6.3.5 seeded by a generator); the shape of the answer is what that tenant returned: a pivot with a `time` row grouping answers a row for each bucket, keyed on multiples of the interval from the epoch (an empty bucket with a count of 0), and a last row of the whole with an empty key.",
+  "status": 200,
+  "body": {
+    "execution": {
+      "done": true,
+      "cancelled": false,
+      "completed_exceptionally": false
+    },
+    "results": {
+      "q": {
+        "query": {
+          "id": "q"
+        },
+        "execution_stats": {
+          "duration": 71
+        },
+        "search_types": {
+          "count": {
+            "id": "count",
+            "rows": [
+              {
+                "key": [
+                  "2026-12-01T23:50:00.000Z"
+                ],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 0,
+                    "rollup": true,
+                    "source": "row-leaf"
+                  }
+                ],
+                "source": "leaf"
+              },
+              {
+                "key": [
+                  "2026-12-01T23:55:00.000Z"
+                ],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 3,
+                    "rollup": true,
+                    "source": "row-leaf"
+                  }
+                ],
+                "source": "leaf"
+              },
+              {
+                "key": [
+                  "2026-12-02T00:00:00.000Z"
+                ],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 5,
+                    "rollup": true,
+                    "source": "row-leaf"
+                  }
+                ],
+                "source": "leaf"
+              },
+              {
+                "key": [
+                  "2026-12-02T00:05:00.000Z"
+                ],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 0,
+                    "rollup": true,
+                    "source": "row-leaf"
+                  }
+                ],
+                "source": "leaf"
+              },
+              {
+                "key": [
+                  "2026-12-02T00:10:00.000Z"
+                ],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 2,
+                    "rollup": true,
+                    "source": "row-leaf"
+                  }
+                ],
+                "source": "leaf"
+              },
+              {
+                "key": [],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 10,
+                    "rollup": true,
+                    "source": "row-inner"
+                  }
+                ],
+                "source": "non-leaf"
+              }
+            ],
+            "column_names": [
+              "count()"
+            ],
+            "total": 10,
+            "type": "pivot",
+            "effective_timerange": {
+              "from": "2026-12-01T10:00:00.000Z",
+              "to": "2026-12-01T10:09:59.999Z",
+              "type": "absolute"
+            }
+          }
+        },
+        "errors": [],
+        "state": "COMPLETED"
+      }
+    },
+    "id": "6b25003deafcaaa159149c89",
+    "search_id": "6b25003deafcaaa159149c87",
+    "owner": "admin"
+  }
+}

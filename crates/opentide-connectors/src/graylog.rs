@@ -12,8 +12,8 @@
 //! because titles are not unique and a retry may create a second definition
 //! (`graylog_create_unconfirmed`).
 //!
-//! Deploy reads `GET /api/system` once per tenant before any write and builds
-//! every body for that version ([`opentide_compile::graylog`]); before each
+//! Deploy reads `GET /api/` (the version; no permission needed) once per
+//! tenant before any write and builds every body for that version ([`opentide_compile::graylog`]); before each
 //! create and update, `POST /api/search/validate` checks the query, and a
 //! query Graylog reports as `ERROR` is never saved. Deploy never lists
 //! definitions and never calls `/execute`.
@@ -44,8 +44,14 @@ use crate::retry::RetryPolicy;
 /// The platform's identifier.
 pub const PLATFORM: &str = "graylog";
 
-/// The server's own description.
-pub const SYSTEM_PATH: &str = "/api/system";
+/// The API's root: the node's `version`, for any caller. It needs no
+/// permission, which `GET /api/system` (the server's overview, `system:read`)
+/// does, so a token with only the permissions deploy documents reads the
+/// version.
+pub const ROOT_PATH: &str = "/api/";
+/// A read every token that deploys may make (`eventdefinitions:read`), one row
+/// of it: the probe's proof that Graylog accepts the token.
+pub const PROBE_PATH: &str = "/api/events/definitions/paginated?page=1&per_page=1";
 /// The message search.
 pub const MESSAGES_PATH: &str = "/api/search/messages";
 /// The header Graylog requires on every write.
@@ -141,6 +147,17 @@ impl ApiError {
             && self
                 .message
                 .eq_ignore_ascii_case(&format!("Event definition <{definition_id}> doesn't exist"))
+    }
+
+    /// Whether this is Graylog's answer for the notification `id` it does not
+    /// have: a `404` whose message is the one `EventNotificationsResource`'s
+    /// `GET` words, `Notification <id> doesn't exist`. The `404` of a route
+    /// words another message.
+    pub fn notification_missing(&self, id: &str) -> bool {
+        self.not_found()
+            && self
+                .message
+                .eq_ignore_ascii_case(&format!("Notification {id} doesn't exist"))
     }
 
     /// `403`.
@@ -474,14 +491,14 @@ impl Created {
     }
 }
 
-/// What `/api/system` answers: the server's `version`, as the JSON it is.
+/// What `GET /api/` answers: the server's `version`, as the JSON it is.
 #[derive(Default, Deserialize)]
 struct System {
     #[serde(default)]
     version: Member,
 }
 
-/// The version a `/api/system` answer names when Deploy supports it (6.3 and
+/// The version a `/api/` answer names when Deploy supports it (6.3 and
 /// later), else the text that says what it named: the text quoted, any other
 /// value as JSON, `no version` for none.
 fn supported_version(raw: Option<&Json>) -> Result<Version, String> {
@@ -619,19 +636,19 @@ impl<'a> Client<'a> {
         }
     }
 
-    /// The server version (`GET /api/system`), which deploy reads once per
+    /// The server version (`GET /api/`), which deploy reads once per
     /// tenant before any write (`version`).
     ///
     /// A version below 6.3, or none, refuses the tenant
     /// (`graylog_version_unsupported`).
     pub async fn version(&self) -> Result<Result<Version, ApiError>, CodedError> {
         let method = crate::transport::Method::GET;
-        let answer = match self.send(method.clone(), SYSTEM_PATH, None, None).await? {
+        let answer = match self.send(method.clone(), ROOT_PATH, None, None).await? {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
         let Some(system) = answer.read::<System>() else {
-            return Ok(Err(Self::not_json(&answer, &method, SYSTEM_PATH)));
+            return Ok(Err(Self::not_json(&answer, &method, ROOT_PATH)));
         };
         let raw = system.version.get().filter(|version| !version.is_null());
         match supported_version(raw) {
@@ -740,6 +757,18 @@ impl<'a> Client<'a> {
             Err(error) => return Ok(Err(error)),
         };
         Ok(Self::json(&answer, &method, &path))
+    }
+
+    /// `GET /api/events/notifications/{id}`: whether Graylog holds the
+    /// notification (`eventnotifications:read`). A `404` is the rule's
+    /// [`ApiError`] ([`ApiError::notification_missing`] tells a notification
+    /// that is not there from a route that is not).
+    pub async fn notification(&self, id: &str) -> Result<Result<(), ApiError>, CodedError> {
+        let path = format!("/api/events/notifications/{id}");
+        Ok(self
+            .send(crate::transport::Method::GET, &path, None, None)
+            .await?
+            .map(|_| ()))
     }
 
     /// `PUT /api/events/definitions/{id}?schedule=<enabled>` with the whole
@@ -1048,6 +1077,13 @@ async fn run(
     if enabled && !query_accepted(client, &rule.compiled, outcome).await? {
         return Ok(());
     }
+    // Graylog saves a definition that notifies an id it does not hold (#4019):
+    // ask first, so that nothing is written. Not under a DISABLEMENT, which
+    // stays possible after a notification is deleted.
+    if enabled && let Some(failure) = unknown_notifications(client, &rule.compiled).await? {
+        outcome.failure = Some(failure);
+        return Ok(());
+    }
     let Some(definition_id) = definition_id else {
         return create(client, rule, outcome).await;
     };
@@ -1100,6 +1136,63 @@ fn immutable_scope(definition_id: &str, scope: &str) -> RuleFailure {
         status: None,
         detail: None,
     }
+}
+
+/// The ids of the notifications the definition names, each once, in order.
+fn notification_ids_of(compiled: &CompiledDefinition) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(Json::Array(entries)) = compiled.definition.get("notifications") {
+        for id in entries
+            .iter()
+            .filter_map(|entry| entry.get("notification_id").and_then(Json::as_str))
+        {
+            if !ids.iter().any(|seen| seen == id) {
+                ids.push(id.to_owned());
+            }
+        }
+    }
+    ids
+}
+
+/// The failure of a definition that names notifications Graylog does not hold,
+/// as Graylog would answer a body it refused (`graylog_definition_invalid`,
+/// the field `notifications`), or `None` when none is known to be missing. Only
+/// Graylog's own "doesn't exist" says one is: a notification that cannot be
+/// read (`eventnotifications:read`, which the documented least privilege does
+/// not include) is left to Graylog, as before.
+async fn unknown_notifications(
+    client: &Client<'_>,
+    compiled: &CompiledDefinition,
+) -> Result<Option<RuleFailure>, Failure> {
+    let mut missing: Vec<String> = Vec::new();
+    for id in notification_ids_of(compiled) {
+        // An id that is no 24-hex id is not put in a path.
+        if !definition_id_pattern().is_match(&id) {
+            continue;
+        }
+        match client.notification(&id).await? {
+            Ok(()) => {}
+            Err(error) if error.notification_missing(&id) => missing.push(id),
+            // Any other answer (403 for want of `eventnotifications:read`, a
+            // route's 404, a 5xx) does not say the notification is missing: Graylog
+            // decides, as before.
+            Err(_) => {}
+        }
+    }
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let detail = missing
+        .iter()
+        .map(|id| format!("Notification {id} doesn't exist"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok(Some(RuleFailure {
+        code: "graylog_definition_invalid",
+        reason: format!("notifications: {detail}; nothing is saved"),
+        status: None,
+        detail: None,
+    }))
 }
 
 /// Graylog's verdict on the query, before anything is saved: `false` on
@@ -1434,7 +1527,7 @@ impl Graylog {
         Self
     }
 
-    /// The tenant's version (`GET /api/system`), read as [`Deployer::deploy`]
+    /// The tenant's version (`GET /api/`), read as [`Deployer::deploy`]
     /// reads it before a rule, for a caller that reads it once per tenant and
     /// then deploys on it ([`Deployer::begin`]), as `opentide deploy`
     /// does: the rules it compiles depend on it.
@@ -1482,22 +1575,28 @@ fn resolve(cx: TenantContext<'_>) -> Result<(), ConnectorError> {
 
 impl Prober for Graylog {
     /// The credentials resolved as a deploy resolves them (Graylog has no
-    /// sign-in), then the one `GET /api/system` a deploy reads the version
-    /// from. Only the answer's status is judged: a version opentide cannot
-    /// deploy to is a deploy's failure, not an unreachable tenant. A 401 is
+    /// sign-in), then one page of one definition ([`PROBE_PATH`]): the root
+    /// ([`ROOT_PATH`]) answers anyone, so it says nothing of the token, and
+    /// the list needs the token and `eventdefinitions:read`, which every
+    /// deploy needs. Only the answer's status is judged. A 401 is
     /// `authentication_failed`, a 403 too; any other non-2xx `tenant_refused`.
     fn probe<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
         crate::connector::probing(async move {
             resolve(cx)?;
             let tenant = &cx.tenant.label.tenant;
             let status = match Client::new(cx)
-                .send(crate::transport::Method::GET, SYSTEM_PATH, None, None)
+                .send(crate::transport::Method::GET, PROBE_PATH, None, None)
                 .await?
             {
                 Ok(answer) => answer.status,
                 Err(error) => error.status,
             };
-            crate::connector::probe_verdict(PLATFORM, tenant, "reading the server", status)
+            crate::connector::probe_verdict(
+                PLATFORM,
+                tenant,
+                "reading the event definitions",
+                status,
+            )
         })
     }
 }
@@ -1720,7 +1819,7 @@ fn rule_uuid(definition: &opentide_compile::json::Object, rule_id: &str) -> Opti
         .and_then(opentide_core::ids::canonical)
 }
 
-/// The tenant's version (`GET /api/system`).
+/// The tenant's version (`GET /api/`).
 async fn tenant_version(cx: TenantContext<'_>) -> Result<Version, Failure> {
     Ok(Client::new(cx).version().await??)
 }

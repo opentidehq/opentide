@@ -3302,7 +3302,7 @@ impl From<Boolean> for Expr {
     }
 }
 
-/// `Assignment = name:NameOrString '=' value:Expr`
+/// `Assignment = '-'? name:NameOrString '=' value:Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Assignment {
     syntax: SyntaxNode,
@@ -3323,6 +3323,7 @@ impl AstNode for Assignment {
 
 impl Assignment {
     fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("minus_token", self.minus_token(), &[T![-] as u16]);
         probe.node(
             "name",
             self.name(),
@@ -3345,6 +3346,10 @@ impl Assignment {
                 SyntaxKind::PAREN_EXPR as u16,
             ],
         );
+    }
+    /// The token child.
+    pub fn minus_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![-])
     }
     /// The `NameOrString` child.
     pub fn name(&self) -> Option<NameOrString> {
@@ -3434,6 +3439,8 @@ impl CommandOption {
             self.value(),
             &[
                 SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SEARCH_GROUP as u16,
+                SyntaxKind::FIELD_VALUE as u16,
                 SyntaxKind::STR as u16,
                 SyntaxKind::GLOB as u16,
                 SyntaxKind::IDENTIFIER as u16,
@@ -4596,6 +4603,8 @@ impl TstatsOption {
             self.value(),
             &[
                 SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SEARCH_GROUP as u16,
+                SyntaxKind::FIELD_VALUE as u16,
                 SyntaxKind::STR as u16,
                 SyntaxKind::GLOB as u16,
                 SyntaxKind::IDENTIFIER as u16,
@@ -4629,7 +4638,7 @@ impl TstatsOption {
     }
 }
 
-/// `OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList`
+/// `OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum OptionValue {
     /// A `FunctionCall`.
@@ -4650,6 +4659,10 @@ pub enum OptionValue {
     MacroCall(MacroCall),
     /// A `ValueList`.
     ValueList(ValueList),
+    /// A `SearchGroup`.
+    SearchGroup(SearchGroup),
+    /// A `FieldValue`.
+    FieldValue(FieldValue),
 }
 
 impl AstNode for OptionValue {
@@ -4664,6 +4677,8 @@ impl AstNode for OptionValue {
             || SearchWord::can_cast(kind)
             || MacroCall::can_cast(kind)
             || ValueList::can_cast(kind)
+            || SearchGroup::can_cast(kind)
+            || FieldValue::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
@@ -4676,6 +4691,8 @@ impl AstNode for OptionValue {
             SyntaxKind::SEARCH_WORD => Self::SearchWord(SearchWord { syntax }),
             SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
             SyntaxKind::VALUE_LIST => Self::ValueList(ValueList { syntax }),
+            SyntaxKind::SEARCH_GROUP => Self::SearchGroup(SearchGroup { syntax }),
+            SyntaxKind::FIELD_VALUE => Self::FieldValue(FieldValue { syntax }),
             _ => return None,
         };
         Some(node)
@@ -4691,6 +4708,8 @@ impl AstNode for OptionValue {
             Self::SearchWord(it) => it.syntax(),
             Self::MacroCall(it) => it.syntax(),
             Self::ValueList(it) => it.syntax(),
+            Self::SearchGroup(it) => it.syntax(),
+            Self::FieldValue(it) => it.syntax(),
         }
     }
 }
@@ -4746,6 +4765,18 @@ impl From<MacroCall> for OptionValue {
 impl From<ValueList> for OptionValue {
     fn from(node: ValueList) -> Self {
         Self::ValueList(node)
+    }
+}
+
+impl From<SearchGroup> for OptionValue {
+    fn from(node: SearchGroup) -> Self {
+        Self::SearchGroup(node)
+    }
+}
+
+impl From<FieldValue> for OptionValue {
+    fn from(node: FieldValue) -> Self {
+        Self::FieldValue(node)
     }
 }
 
@@ -4936,6 +4967,8 @@ impl Comparison {
             self.value(),
             &[
                 SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SEARCH_GROUP as u16,
+                SyntaxKind::FIELD_VALUE as u16,
                 SyntaxKind::STR as u16,
                 SyntaxKind::GLOB as u16,
                 SyntaxKind::IDENTIFIER as u16,
@@ -6667,8 +6700,9 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::ASSIGNMENT as u16,
         name: "Assignment",
-        text: "name:NameOrString '=' value:Expr",
+        text: "'-'? name:NameOrString '=' value:Expr",
         rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Kind(T![-] as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
@@ -6708,6 +6742,8 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
                 Rule::Kind(SyntaxKind::MACRO_CALL as u16),
                 Rule::Kind(SyntaxKind::VALUE_LIST as u16),
+                Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
+                Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
             ]),
         ]),
     },
@@ -6900,6 +6936,8 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
                 Rule::Kind(SyntaxKind::MACRO_CALL as u16),
                 Rule::Kind(SyntaxKind::VALUE_LIST as u16),
+                Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
+                Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
             ]),
         ]),
     },
@@ -6951,6 +6989,8 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
                 Rule::Kind(SyntaxKind::MACRO_CALL as u16),
                 Rule::Kind(SyntaxKind::VALUE_LIST as u16),
+                Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
+                Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
             ]),
         ]),
     },

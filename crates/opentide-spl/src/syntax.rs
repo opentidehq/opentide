@@ -226,7 +226,7 @@ kinds! {
     MAKEMV_KW,
     /// `mvexpand`
     MVEXPAND_KW,
-    /// `tstats`
+    /// `tstats`, `mstats`
     TSTATS_KW,
     /// `fillnull`
     FILLNULL_KW,
