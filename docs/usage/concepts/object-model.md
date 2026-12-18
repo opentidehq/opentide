@@ -141,13 +141,13 @@ objective:
 - Definitions and bindings may interleave, and the list order is the composition order. A list of bindings alone is valid.
 - Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. `objective::1.0` is not deprecated.
 
-`opentide validate` resolves a binding against every signal definition in the workspace, in every scope: a run narrowed with `--file`, `--uuid` or `--type` still sees the whole workspace, and the codes are reported on the objective that binds. The signal library is the first definition of each UUID, in the order threats, objectives, rules, then file paths. UUIDs compare without regard to case. A binding gets at most one code, the first that applies:
+`opentide validate` resolves a binding against every signal definition in the workspace, in every scope: a run narrowed with `--file`, `--uuid` or `--type` still sees the whole workspace, and the codes are reported on the objective that binds. The signal library is the first definition of each UUID, in the order threats, objectives, rules, then file paths. A signal's UUID compares without regard to case: a `reuse` finds its definition in any case. A binding gets at most one code, the first that applies:
 
 - [`binding_requires_1_1`](../../cli/diagnostics.md), [`signal_entry_mixed`](../../cli/diagnostics.md) and [`invalid_uuid`](../../cli/diagnostics.md), above.
 - [`invalid_ref`](../../cli/diagnostics.md): the UUID is not a signal definition in the workspace. It is found nowhere, or its first use is an objective, a rule, a threat or an earlier definition. A definition's `parent` on `objective::1.1` must be a definition too.
 - [`self_signal`](../../cli/diagnostics.md): the objective defines the UUID itself.
 - [`duplicate_signal`](../../cli/diagnostics.md): an earlier binding of the objective names it.
-- [`signal_tlp`](../../cli/diagnostics.md): the objective's `metadata.tlp` is less restrictive than the owner's (`clear` < `green` < `amber` < `amber+strict` < `red`). A binding may not widen distribution.
+- [`signal_tlp`](../../cli/diagnostics.md): the objective's `metadata.tlp` is less restrictive than the owner's (`clear < green < amber < amber+strict < red`). A binding may not widen distribution.
 
 A signal definition's `uuid` is an identifier like `metadata.uuid`: a second use of it is [`duplicate_id`](../../cli/diagnostics.md) on the later one, and only the first is in the library. A binding that resolves counts toward the one-signal minimum and toward the objective's effective signals, whatever code it gets. One that does not resolve does not count and is still an error. Raising an owner's TLP, or deleting a definition, can make an objective that binds it invalid without touching that objective: a full `opentide validate` reports it there. The pages, the index and coverage still read an objective's definitions only.
 
