@@ -56,10 +56,10 @@ exit: 0
       "title": "MITRE ATT&CK Groups"
     },
     {
-      "entries": 7,
-      "latest_revision": "1.0",
+      "entries": 8,
+      "latest_revision": "2.0",
       "name": "chaining_relations",
-      "removed": 0,
+      "removed": 1,
       "staged": true,
       "title": "Vector Chaining Relationship"
     },

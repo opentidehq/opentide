@@ -13,7 +13,7 @@ The terms and acronyms you will meet across the opentide docs, defined once. Whe
 : A typed unit of detection content — a threat, objective, or rule — stored as YAML under `objects/`. Every object carries a `metadata` block. See [Object model](./object-model.md).
 
 **Threat (TVM — Threat Vector Model)**
-: A description of *what you defend against*: an actor, technique, or attack surface, with impact and viability ratings. Schema identifier `threat::1.0`.
+: A description of *what you defend against*: an actor, technique, or attack surface, with impact and viability ratings. Schema identifier `threat::1.0`, or `threat::1.1`, which writes the chaining relation `precedes` where `threat::1.0` writes `preceeds`.
 
 **Objective (DOM — Detection Objective Model)**
 : A *detection goal* and the **signals** that satisfy it. An objective references the threats it covers. Schema identifier `objective::1.0`, or `objective::1.1`, which also lets a signal entry reuse a signal another objective defines.

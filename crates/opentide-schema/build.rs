@@ -93,6 +93,7 @@ const OFFERED: &[(&str, bool)] = &[
     ("alert_severity::1.0", false),
     ("att&ck::1.2", false),
     ("chaining_relations::1.0", false),
+    ("chaining_relations::2.0", false),
     ("criticality::1.0", false),
     ("detection.composition::1.0", false),
     ("detection.methodology::1.0", false),

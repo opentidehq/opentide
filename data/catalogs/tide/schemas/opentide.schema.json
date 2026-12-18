@@ -113,6 +113,28 @@
       "then": {
         "$ref": "./threat.1.0.schema.json"
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "metadata": {
+            "properties": {
+              "schema": {
+                "const": "threat::1.1"
+              }
+            },
+            "required": [
+              "schema"
+            ]
+          }
+        },
+        "required": [
+          "metadata"
+        ]
+      },
+      "then": {
+        "$ref": "./threat.1.1.schema.json"
+      }
     }
   ]
 }

@@ -3888,6 +3888,8 @@ pub mod codes {
         INVALID_REF = "invalid_ref" => "A reference names an object the workspace does not have.";
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"
             => "A threat chaining relation is not in the chaining_relations vocabulary.";
+        CHAINING_RELATION_DEPRECATED = "chaining_relation_deprecated"
+            => "A threat chaining relation is a deprecated spelling that its schema revision still accepts (`preceeds` on threat::1.0).";
         DEPRECATED_FIELD = "deprecated_field" => "The field is deprecated in its schema revision.";
         // The Sysdig Falco definitions, the `[[macros]]` and `[[lists]]` of
         // `platforms/sysdig.toml` (sysdig-1.1 1.13; sysdig-falco-1.0 rev. 3).

@@ -5,7 +5,7 @@
 //! - [`SchemaId`]: `family::major.minor`, normalised and ordered
 //!   by family, then major, then minor.
 //! - [`REVISIONS`]: the Tide objects (`rule::1.0`, `rule::1.1`,
-//!   `objective::1.0`, `objective::1.1`, `threat::1.0`), the visibility file
+//!   `objective::1.0`, `objective::1.1`, `threat::1.0`, `threat::1.1`), the visibility file
 //!   (`visibility::1.0`), one block per platform (`platform::<id>::1.0`) and
 //!   the MISP sharing block (`sharing::misp::1.0`); [`lookup`] and [`newest`]
 //!   answer from it, the newest being what `new` and the templates write.
@@ -136,6 +136,7 @@ pub const REVISIONS: &[Revision] = &[
     revision("rule::1.1", Kind::Object, "DetectionRule_v1_1"),
     revision("sharing::misp::1.0", Kind::Sharing, "MispIntegration"),
     revision("threat::1.0", Kind::Object, "ThreatVector"),
+    revision("threat::1.1", Kind::Object, "ThreatVector_v1_1"),
     revision("visibility::1.0", Kind::Configuration, "VisibilityConfig"),
 ];
 

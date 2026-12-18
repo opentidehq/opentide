@@ -1230,58 +1230,194 @@ mod validate {
         assert!(finding.fix.is_some(), "validate --fix offers it");
     }
 
+    /// One threat of `schema` that chains to another with `relation`: the chaining relation
+    /// findings, errors as `(message, suggestion)` and warnings as `(code, message, suggestion)`.
+    #[allow(clippy::type_complexity)]
+    fn chained(
+        schema: &str,
+        relation: &str,
+    ) -> (
+        Vec<(String, Option<String>)>,
+        Vec<(String, String, Option<String>)>,
+    ) {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/threats/b.yaml",
+            format!("name: B\nmetadata:\n  uuid: {U2}\n  schema: {schema}\nthreat:\n  cve: [CVE-2024-3400]\n"),
+        );
+        fs.write(
+            "/ws/objects/threats/a.yaml",
+            format!(
+                "name: A\nmetadata:\n  uuid: {U1}\n  schema: {schema}\nthreat:\n  chaining:\n    \
+                 - vector: {U2}\n      relation: {relation}\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let errors = with_code(&validation, "chaining_relation_unknown")
+            .into_iter()
+            .map(|d| (d.message.clone(), d.suggestion.clone()))
+            .collect();
+        let warnings = validation
+            .report
+            .warnings
+            .iter()
+            .filter(|d| d.code.starts_with("chaining_relation"))
+            .map(|d| (d.code.clone(), d.message.clone(), d.suggestion.clone()))
+            .collect();
+        (errors, warnings)
+    }
+
     #[test]
-    fn chaining_relations_are_written_bare() {
-        // #4073: `relation: preceeds` is the canonical spelling (RFC 0009), and the one the
-        // vocabulary's keys have. A relation with its stage, which `validate` read before, stays
-        // accepted, as an unscoped field accepts its stage everywhere; the suggestion is bare.
-        let found = |relation: &str| {
-            let fs = workspace();
-            fs.write(
-                "/ws/objects/threats/b.yaml",
-                format!("name: B\nmetadata:\n  uuid: {U2}\n  schema: threat::1.0\nthreat:\n  cve: [CVE-2024-3400]\n"),
-            );
-            fs.write(
-                "/ws/objects/threats/a.yaml",
-                format!(
-                    "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n    \
-                     - vector: {U2}\n      relation: {relation}\n"
-                ),
-            );
-            let validation = run(&fs, &Options::default());
-            with_code(&validation, "chaining_relation_unknown")
-                .into_iter()
-                .map(|d| (d.message.clone(), d.suggestion.clone()))
-                .collect::<Vec<_>>()
-        };
-        for relation in [
-            "preceeds",
-            "succeeds",
-            "implemented",
-            "implements",
-            "enabled",
-            "enabling",
-            "synergize",
-            "sequence::preceeds",
-            "support::enabled",
-        ] {
-            assert_eq!(found(relation), [], "{relation}");
+    fn chaining_relations_are_written_with_their_stage_and_the_bare_relation_is_accepted() {
+        // RFC 0009: `<stage>::<relation>` is canonical (`sequence::precedes`), the bare relation
+        // a shorthand that stays accepted (#4073), on both schema revisions.
+        for schema in ["threat::1.0", "threat::1.1"] {
+            for relation in [
+                "succeeds",
+                "implemented",
+                "implements",
+                "enabled",
+                "enabling",
+                "synergize",
+                "sequence::succeeds",
+                "atomicity::implemented",
+                "atomicity::implements",
+                "support::enabled",
+                "support::enabling",
+                "support::synergize",
+            ] {
+                assert_eq!(
+                    chained(schema, relation),
+                    (vec![], vec![]),
+                    "{schema} {relation}"
+                );
+            }
         }
+        for relation in ["precedes", "sequence::precedes"] {
+            assert_eq!(
+                chained("threat::1.1", relation),
+                (vec![], vec![]),
+                "{relation}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chaining_suggestion_is_the_scoped_relation() {
+        let unknown = |relation: &str| chained("threat::1.1", relation).0;
+        let scoped = |written: &str, suggestion: &str| {
+            (
+                format!("Unknown chaining relation \"{written}\""),
+                Some(suggestion.to_owned()),
+            )
+        };
+        // A typo of a bare relation, and of a scoped one.
         assert_eq!(
-            found("succeds"),
-            [(
-                "Unknown chaining relation \"succeds\"".to_owned(),
-                Some("succeeds".to_owned())
-            )]
+            unknown("succeds"),
+            [scoped("succeds", "sequence::succeeds")]
         );
         assert_eq!(
-            found("sequence::succeds"),
-            [(
-                "Unknown chaining relation \"sequence::succeds\"".to_owned(),
-                Some("succeeds".to_owned())
-            )]
+            unknown("sequence::succeds"),
+            [scoped("sequence::succeds", "sequence::succeeds")]
         );
-        assert_eq!(found("bogus::preceeds").len(), 1);
+        assert_eq!(unknown("enabeld"), [scoped("enabeld", "support::enabled")]);
+        // A relation of another stage is no relation: the error names its own.
+        assert_eq!(
+            unknown("support::precedes"),
+            [scoped("support::precedes", "sequence::precedes")]
+        );
+        let bogus = unknown("bogus::precedes");
+        assert_eq!(bogus.len(), 1);
+        assert_eq!(bogus[0].1.as_deref(), Some("sequence::precedes"));
+    }
+
+    #[test]
+    fn preceeds_is_a_deprecated_relation_on_threat_1_0() {
+        // `chaining_relations::1.0` has the misspelling, so `threat::1.0` accepts it, scoped and
+        // bare, with a warning that names `sequence::precedes`.
+        for relation in ["preceeds", "sequence::preceeds"] {
+            let (errors, warnings) = chained("threat::1.0", relation);
+            assert_eq!(errors, [], "{relation}");
+            assert_eq!(
+                warnings,
+                [(
+                    "chaining_relation_deprecated".to_owned(),
+                    format!(
+                        "Chaining relation \"{relation}\" is a misspelling and is deprecated; \
+                         write \"sequence::precedes\""
+                    ),
+                    Some("sequence::precedes".to_owned())
+                )],
+                "{relation}"
+            );
+        }
+        // The warning is the finding of the file: it fails `--strict`, not a plain run.
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/threats/a.yaml",
+            format!(
+                "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n    \
+                 - vector: {U2}\n      relation: sequence::preceeds\n"
+            ),
+        );
+        let validation = run(&fs, &Options::default());
+        let warning = validation
+            .report
+            .warnings
+            .iter()
+            .find(|d| d.code == "chaining_relation_deprecated")
+            .unwrap_or_else(|| panic!("{:?}", validation.report.warnings));
+        assert_eq!(warning.severity, Severity::Warning);
+        assert_eq!(warning.object_uuid, U1);
+        assert_eq!(
+            warning.field_path,
+            ["threat", "chaining", "0", "relation"].map(str::to_owned)
+        );
+        assert!(warning.yaml_line.is_some());
+    }
+
+    #[test]
+    fn preceeds_is_unknown_on_threat_1_1_and_precedes_is_unknown_on_threat_1_0() {
+        // `chaining_relations::2.0` removes `preceeds`: the error names the replacement.
+        for relation in ["preceeds", "sequence::preceeds"] {
+            let (errors, warnings) = chained("threat::1.1", relation);
+            assert_eq!(warnings, [], "{relation}");
+            assert_eq!(errors.len(), 1, "{relation}: {errors:?}");
+            assert!(
+                errors[0]
+                    .0
+                    .starts_with(&format!("Unknown chaining relation \"{relation}\"")),
+                "{}",
+                errors[0].0
+            );
+            assert_eq!(
+                errors[0].1.as_deref(),
+                Some("sequence::precedes"),
+                "{relation}"
+            );
+        }
+        // The stage stays as written, even a wrong one: the error is the stage's.
+        let (errors, _) = chained("threat::1.1", "support::preceeds");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].1.as_deref(), Some("sequence::precedes"));
+        // `precedes` is a relation of `chaining_relations::2.0`: `threat::1.0` does not have it,
+        // and does not suggest the misspelling.
+        for relation in ["precedes", "sequence::precedes"] {
+            let (errors, warnings) = chained("threat::1.0", relation);
+            assert_eq!(warnings, [], "{relation}");
+            assert_eq!(errors.len(), 1, "{relation}: {errors:?}");
+            assert!(
+                errors[0].0.contains("chaining_relations::1.0"),
+                "{}",
+                errors[0].0
+            );
+            assert!(errors[0].0.contains("threat::1.1"), "{}", errors[0].0);
+            assert_eq!(errors[0].1, None, "{relation}");
+        }
+        // A document that names no revision is read as the newest.
+        let (errors, _) = chained("threat::9.9", "preceeds");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].1.as_deref(), Some("sequence::precedes"));
     }
 
     #[test]
@@ -1298,11 +1434,11 @@ mod validate {
             "/ws/objects/threats/a.yaml",
             format!(
                 "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n    \
-                 - vector: {U1}\n      relation: preceeds\n    \
-                 - vectr: {U2}\n      relaton: preceeds\n    \
+                 - vector: {U1}\n      relation: sequence::precedes\n    \
+                 - vectr: {U2}\n      relaton: sequence::precedes\n    \
                  - vector: {U2}\n    \
-                 - vector: {U2}\n      relation: preceeds\n      description: then this\n    \
-                 - vector: {U2}\n      relation: preceeds\n      weight: high\n"
+                 - vector: {U2}\n      relation: sequence::precedes\n      description: then this\n    \
+                 - vector: {U2}\n      relation: sequence::precedes\n      weight: high\n"
             ),
         );
         let validation = run(&fs, &Options::default());

@@ -34,7 +34,9 @@ use super::{Kind, Revision, SchemaId, lookup, newest};
 use crate::error::{ErrorKind, ExpectedType, ValueRule, codes};
 use crate::from_node::{self, messages};
 use crate::node::Document;
-use crate::objects::{ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+use crate::objects::{
+    ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0, ThreatVectorV1_1,
+};
 use crate::tree::{Node, Value};
 use crate::{PathSegment, SchemaError};
 
@@ -60,6 +62,12 @@ pub struct ExRuleV1_1(RuleV1_1);
 #[verifier::external_body]
 pub struct ExThreatVectorV1_0(ThreatVectorV1_0);
 
+/// `ThreatVectorV1_1`, opaque to the proofs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExThreatVectorV1_1(ThreatVectorV1_1);
+
 /// `ObjectiveV1_0`, opaque to the proofs.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -81,6 +89,8 @@ pub enum TideObject {
     RuleV1_1(Box<RuleV1_1>),
     /// `threat::1.0`.
     ThreatV1_0(Box<ThreatVectorV1_0>),
+    /// `threat::1.1`.
+    ThreatV1_1(Box<ThreatVectorV1_1>),
     /// `objective::1.0`.
     ObjectiveV1_0(Box<ObjectiveV1_0>),
     /// `objective::1.1`.
@@ -211,6 +221,7 @@ impl Serialize for TideObject {
             Self::RuleV1_0(rule) => rule.serialize(serializer),
             Self::RuleV1_1(rule) => rule.serialize(serializer),
             Self::ThreatV1_0(threat) => threat.serialize(serializer),
+            Self::ThreatV1_1(threat) => threat.serialize(serializer),
             Self::ObjectiveV1_0(objective) => objective.serialize(serializer),
             Self::ObjectiveV1_1(objective) => objective.serialize(serializer),
         }
@@ -224,6 +235,7 @@ impl TideObject {
             Self::RuleV1_0(_) => RuleV1_0::SCHEMA_IDENTIFIER,
             Self::RuleV1_1(_) => RuleV1_1::SCHEMA_IDENTIFIER,
             Self::ThreatV1_0(_) => ThreatVectorV1_0::SCHEMA_IDENTIFIER,
+            Self::ThreatV1_1(_) => ThreatVectorV1_1::SCHEMA_IDENTIFIER,
             Self::ObjectiveV1_0(_) => ObjectiveV1_0::SCHEMA_IDENTIFIER,
             Self::ObjectiveV1_1(_) => ObjectiveV1_1::SCHEMA_IDENTIFIER,
         }
@@ -481,6 +493,10 @@ fn convert(
         ThreatVectorV1_0::SCHEMA_IDENTIFIER => boxed(
             from_node::from_document::<ThreatVectorV1_0>(document),
             TideObject::ThreatV1_0,
+        ),
+        ThreatVectorV1_1::SCHEMA_IDENTIFIER => boxed(
+            from_node::from_document::<ThreatVectorV1_1>(document),
+            TideObject::ThreatV1_1,
         ),
         ObjectiveV1_0::SCHEMA_IDENTIFIER => boxed(
             from_node::from_document::<ObjectiveV1_0>(document),

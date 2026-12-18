@@ -11,7 +11,8 @@ use super::*;
 use crate::node::{self, Document};
 use crate::objects::{
     DetectionSignal, ObjectReferences, ObjectiveBody, ObjectiveComposition, Organisation,
-    RuleConfigurations, RuleResponse, SignalBinding, SignalData, SignalEntry, Version,
+    RuleConfigurations, RuleResponse, SignalBinding, SignalData, SignalEntry, ThreatVectorV1_1,
+    Version,
 };
 use crate::pins::Pins;
 use crate::revisions::{self, Kind, REVISIONS, Selection};
@@ -308,6 +309,7 @@ fn valid(object: &TideObject) -> Result<(), garde::Report> {
         TideObject::RuleV1_0(rule) => rule.validate_with(&pins),
         TideObject::RuleV1_1(rule) => rule.validate_with(&pins),
         TideObject::ThreatV1_0(threat) => threat.validate_with(&pins),
+        TideObject::ThreatV1_1(threat) => threat.validate_with(&pins),
         TideObject::ObjectiveV1_0(objective) => objective.validate_with(&pins),
         TideObject::ObjectiveV1_1(objective) => objective.validate_with(&pins),
     }
@@ -408,6 +410,20 @@ const OBJECTIVE_1_0: &str = "name: Objective\nmetadata:\n  \
     data:\n        availability: Partial\n        requirements: more logs\n\
     references: {public: {1: https://x}}\n";
 
+/// A `threat::1.0` with four chaining links: bare and scoped `preceeds`, `succeeds`, and a
+/// relation `chaining_relations::2.0` does not rename.
+const THREAT_1_0: &str = "name: TVM\ncriticality: High\nmetadata:\n  \
+    uuid: 00000000-0000-4000-8000-000000000004\n  schema: threat::1.0\n  version: '2.1'\n  \
+    created: '2026-01-01'\n  modified: '2026-01-02'\n  tlp: amber\n  author: A\n\
+    threat:\n  description: d\n  severity: Significant incident\n  impact: [Data Breach]\n  \
+    leverage: [Repudiation]\n  viability: Likely\n  terrain: t\n  \
+    surface: ['OS::Windows::Desktop']\n  mitre_attack: [T1059]\n  chaining:\n    \
+    - {vector: 00000000-0000-4000-8000-000000000001, relation: preceeds, description: first}\n    \
+    - {vector: 00000000-0000-4000-8000-000000000002, relation: 'Sequence::Preceeds'}\n    \
+    - {vector: 00000000-0000-4000-8000-000000000003, relation: sequence::succeeds}\n    \
+    - {vector: 00000000-0000-4000-8000-000000000005, relation: precedes}\n\
+    references: {public: {1: https://x}}\n";
+
 fn read_object(text: &str, family: &str) -> TideObject {
     let document = node::load(text).unwrap();
     revisions::read(&document, family).unwrap().result.unwrap()
@@ -480,6 +496,97 @@ fn objective_1_0_migrates_to_objective_1_1_with_every_signal_a_definition() {
     );
 }
 
+/// The relations of a threat's chaining, in order.
+fn relations(threat: &TideObject) -> Vec<String> {
+    let json = serde_json::to_value(threat).unwrap();
+    json["threat"]["chaining"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["relation"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn threat_1_0_migrates_to_threat_1_1_renaming_preceeds_and_nothing_else() {
+    let TideObject::ThreatV1_0(source) = read_object(THREAT_1_0, "threat") else {
+        panic!("threat::1.0")
+    };
+    let migrated = ThreatVectorV1_1::from((*source).clone());
+    assert_eq!(migrated.metadata.schema_id, "threat::1.1");
+    assert_eq!(migrated.metadata.version, source.metadata.version);
+    assert_eq!(migrated.metadata.uuid, source.metadata.uuid);
+    assert_eq!(migrated.metadata.tlp, source.metadata.tlp);
+    // The stage stays as written; the other relations and each entry's other keys are untouched.
+    let step = read_object(THREAT_1_0, "threat").step().unwrap();
+    assert_eq!(step, TideObject::ThreatV1_1(Box::new(migrated)));
+    assert_eq!(
+        relations(&step),
+        [
+            "precedes",
+            "Sequence::precedes",
+            "sequence::succeeds",
+            "precedes"
+        ]
+    );
+    let chaining = &serde_json::to_value(&step).unwrap()["threat"]["chaining"];
+    assert_eq!(chaining[0]["description"], "first");
+    assert_eq!(
+        chaining[0]["vector"],
+        "00000000-0000-4000-8000-000000000001"
+    );
+    // The migrated object is the document written as threat::1.1 with the relations renamed.
+    let text = THREAT_1_0
+        .replace("threat::1.0", "threat::1.1")
+        .replace("relation: preceeds", "relation: precedes")
+        .replace("Sequence::Preceeds", "Sequence::precedes");
+    assert_eq!(step, read_object(&text, "threat"));
+    // And it reads back valid as threat::1.1.
+    let (selection, read) = reread(&step).unwrap();
+    assert_eq!(
+        selection,
+        Selection::Registered(revisions::lookup("threat::1.1").unwrap())
+    );
+    assert_eq!(read, step);
+    assert!(valid(&step).is_ok());
+}
+
+#[test]
+fn a_threat_without_chaining_migrates_to_a_threat_without_chaining() {
+    let text = THREAT_1_0.split("  chaining:").next().unwrap().to_owned() + "references: {}\n";
+    let TideObject::ThreatV1_0(source) = read_object(&text, "threat") else {
+        panic!("threat::1.0")
+    };
+    assert_eq!(source.threat.chaining, None);
+    let migrated = ThreatVectorV1_1::from(*source);
+    assert_eq!(migrated.threat.chaining, None);
+}
+
+#[test]
+fn only_the_deprecated_relations_have_a_replacement() {
+    use crate::objects::threat::replacement_chaining_relation as replacement;
+    assert_eq!(replacement("preceeds").as_deref(), Some("precedes"));
+    assert_eq!(
+        replacement("sequence::preceeds").as_deref(),
+        Some("sequence::precedes")
+    );
+    // The stage is kept as written, even a wrong one: the rename is the relation's.
+    assert_eq!(
+        replacement("support::Preceeds").as_deref(),
+        Some("support::precedes")
+    );
+    for relation in [
+        "precedes",
+        "sequence::precedes",
+        "succeeds",
+        "",
+        "::",
+        "preceed",
+    ] {
+        assert_eq!(replacement(relation), None, "{relation:?}");
+    }
+}
+
 #[test]
 fn an_objective_without_signals_migrates_to_an_objective_without_entries() {
     let TideObject::ObjectiveV1_0(mut source) = read_object(OBJECTIVE_1_0, "objective") else {
@@ -526,6 +633,8 @@ fn every_revision_but_the_newest_has_one_step_to_the_next() {
             &OBJECTIVE_1_0.replace("objective::1.0", "objective::1.1"),
             "objective",
         ),
+        read_object(THREAT_1_0, "threat"),
+        read_object(&THREAT_1_0.replace("threat::1.0", "threat::1.1"), "threat"),
     ];
     for revision in REVISIONS
         .iter()
@@ -537,7 +646,7 @@ fn every_revision_but_the_newest_has_one_step_to_the_next() {
             .iter()
             .find(|sample| sample.schema_identifier() == revision.identifier)
         else {
-            // Threat has one revision: nothing to step.
+            // A revision with no sample has no sibling: nothing to step.
             assert_eq!(family.len(), 1, "{}", revision.identifier);
             continue;
         };
@@ -595,6 +704,10 @@ fn path_lists_the_chain_as_schema_version_chain_does() {
     );
     assert_eq!(ids("rule::1.1", "rule::1.1"), Ok(vec!["rule::1.1"]));
     assert_eq!(ids("threat::1.0", "threat::1.0"), Ok(vec!["threat::1.0"]));
+    assert_eq!(
+        ids("threat::1.0", "threat::1.1"),
+        Ok(vec!["threat::1.0", "threat::1.1"])
+    );
     assert!(matches!(
         ids("rule::1.1", "rule::1.0"),
         Err(MigrationError::Backwards { .. })

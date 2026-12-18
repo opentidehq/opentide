@@ -1874,14 +1874,14 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "unknown schema identifier: \"threat::1.5\"; checked against threat::1.0, the newest threat revision, without the unknown-key check"
+          "error": "unknown schema identifier: \"threat::1.5\"; checked against threat::1.1, the newest threat revision, without the unknown-key check"
         },
         "field_path": [
           "metadata",
           "schema"
         ],
         "input": "threat::1.5",
-        "msg": "unknown schema identifier: \"threat::1.5\"; checked against threat::1.0, the newest threat revision, without the unknown-key check",
+        "msg": "unknown schema identifier: \"threat::1.5\"; checked against threat::1.1, the newest threat revision, without the unknown-key check",
         "span": [
           5,
           11,
@@ -3527,6 +3527,100 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "yaml_line": 4
       }
     ]
+  },
+  "threat-1-1-everything": {
+    "value": {
+      "criticality": "High",
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "threat::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000002",
+        "version": 1
+      },
+      "name": "Threat",
+      "references": {
+        "public": {
+          "1": "https://example.org"
+        }
+      },
+      "threat": {
+        "actors": [
+          {
+            "name": "att&ck::G0006",
+            "references": [
+              "https://attack.mitre.org/groups/G0006"
+            ],
+            "sighting": "Simulated credential access."
+          }
+        ],
+        "chaining": [
+          {
+            "description": "first",
+            "relation": "sequence::precedes",
+            "vector": "00000000-0000-4000-8000-000000000004"
+          },
+          {
+            "relation": "succeeds",
+            "vector": "00000000-0000-4000-8000-000000000005"
+          }
+        ],
+        "cve": [
+          "CVE-2024-3094",
+          "GHSA-rxwq-x6h5-x525"
+        ],
+        "description": "d",
+        "impact": [
+          "Data Breach"
+        ],
+        "killchain": "Exploitation",
+        "leverage": [
+          "High"
+        ],
+        "mitre_attack": [
+          "T1059"
+        ],
+        "severity": "High",
+        "surface": [
+          "OS::Windows::Desktop"
+        ],
+        "terrain": "Endpoints.",
+        "viability": "High"
+      }
+    }
+  },
+  "threat-1-1-minimal": {
+    "value": {
+      "criticality": "High",
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "threat::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000002",
+        "version": 1
+      },
+      "name": "Threat",
+      "threat": {
+        "description": "d",
+        "impact": [
+          "Data Breach"
+        ],
+        "leverage": [
+          "High"
+        ],
+        "mitre_attack": [
+          "T1059"
+        ],
+        "severity": "High",
+        "surface": [
+          "OS::Windows::Desktop"
+        ],
+        "terrain": "Endpoints.",
+        "viability": "High"
+      }
+    }
   },
   "threat-actor-unknown-key": {
     "errors": [

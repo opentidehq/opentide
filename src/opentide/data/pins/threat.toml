@@ -14,3 +14,20 @@
 "threat.actors.name" = "actors::1.1"
 "threat.killchain" = "killchain::1.0"
 "threat.chaining" = "chaining_relations::1.0"
+
+# threat::1.1 is threat::1.0 with one pin moved: the chaining relation `preceeds`
+# was a misspelling and `chaining_relations::2.0` renames it `precedes`
+# (RFC 0003: a rename opens a major contract; the pin moves in a new schema
+# revision, never in `threat::1.0`, which stays reproducible).
+["threat::1.1"]
+"metadata.tlp" = "tlp::1.0"
+"criticality" = "criticality::1.0"
+"threat.severity" = "severity::1.0"
+"threat.impact" = "impact::1.0"
+"threat.leverage" = "leverage::1.0"
+"threat.viability" = "viability::1.0"
+"threat.surface" = "surface::1.0"
+"threat.mitre_attack" = "att&ck::1.2"
+"threat.actors.name" = "actors::1.1"
+"threat.killchain" = "killchain::1.0"
+"threat.chaining" = "chaining_relations::2.0"   # the only pin that moved

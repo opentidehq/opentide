@@ -605,9 +605,11 @@ mod tests {
         let detail = detail(&surface);
         assert_eq!(detail.overview.entries, 895);
         assert_eq!(detail.key, "name");
-        assert_eq!(detail.pins.len(), 1);
+        // Both revisions of `threat` pin it.
+        assert_eq!(detail.pins.len(), 2);
         assert_eq!(detail.pins[0].schema, "threat::1.0");
-        assert_eq!(detail.pins[0].scoped, Some(true));
+        assert_eq!(detail.pins[1].schema, "threat::1.1");
+        assert!(detail.pins.iter().all(|pin| pin.scoped == Some(true)));
         let names: Vec<String> = file_vocabularies(&vocabularies, &["threat".into()])
             .iter()
             .map(|v| v.field().to_owned())

@@ -16,15 +16,43 @@ use std::sync::OnceLock;
 pub use crate::tide::vocab_model::{Vocab, VocabKey};
 
 impl Vocab {
+    /// Whether `value` is a key of the newest contract (or the bare shorthand of one).
     pub fn contains(&self, value: &str) -> bool {
-        self.keys.iter().any(|k| k.name == value)
+        self.keys.iter().any(|k| k.name == value) || self.shorthand_of(value, false).is_some()
     }
 
+    /// The key `value` names: a key of the newest contract, a key it removed (a document written
+    /// against an older contract still has it), or, in a vocabulary with a [`Vocab::shorthand`],
+    /// the key the bare relation stands for. Never a removed key by its bare name once the
+    /// current one has it.
     pub fn get(&self, value: &str) -> Option<&VocabKey> {
-        self.keys.iter().find(|k| k.name == value)
+        self.keys
+            .iter()
+            .chain(&self.removed)
+            .find(|k| k.name == value)
+            .or_else(|| self.shorthand_of(value, true))
     }
 
-    /// The key `value` most likely means ([`opentide_core::suggest`]).
+    /// The scoped key a bare `value` (`precedes`) stands for, when the vocabulary accepts the
+    /// shorthand and the bare name is the name of one key; a removed key too when `removed`.
+    fn shorthand_of(&self, value: &str, removed: bool) -> Option<&VocabKey> {
+        if !self.shorthand || value.contains("::") {
+            return None;
+        }
+        let ends = |key: &&VocabKey| {
+            key.name
+                .rsplit_once("::")
+                .is_some_and(|(_, bare)| bare == value)
+        };
+        // The current contract's keys first: `precedes`, never its removed spelling.
+        self.keys
+            .iter()
+            .find(ends)
+            .or_else(|| removed.then(|| self.removed.iter().find(ends)).flatten())
+    }
+
+    /// The key of the newest contract `value` most likely means ([`opentide_core::suggest`]),
+    /// scoped as the vocabulary writes its values.
     pub fn suggest(&self, value: &str) -> Option<String> {
         opentide_core::suggest::closest(value, self.keys.iter().map(|k| k.name.as_str()))
             .map(str::to_string)
@@ -107,34 +135,97 @@ mod tests {
     }
 
     #[test]
-    fn chaining_relations_are_written_bare() {
-        // #4073: the stages of `chaining_relations` group its relations, they do not prefix
-        // them. `validate` and the authored threats write `relation: preceeds`.
+    fn chaining_relations_are_scoped_and_the_bare_relation_is_a_shorthand() {
+        // RFC 0009: a relation is written `<stage>::<relation>` (`sequence::precedes`), the form
+        // completion offers; the bare relation stays readable (hover, a diagnostic), as #4074
+        // made `validate` accept it.
         let chaining = bundled_vocabs().get("chaining_relations").unwrap();
-        assert!(!chaining.scoped);
+        assert!(chaining.scoped && chaining.shorthand);
         for relation in [
-            "preceeds",
-            "succeeds",
-            "implemented",
-            "implements",
-            "enabled",
-            "enabling",
-            "synergize",
+            "sequence::precedes",
+            "sequence::succeeds",
+            "atomicity::implemented",
+            "atomicity::implements",
+            "support::enabled",
+            "support::enabling",
+            "support::synergize",
         ] {
-            assert!(chaining.contains(relation), "{relation}");
             assert!(
-                !chaining.contains(&format!("sequence::{relation}")),
+                chaining.keys.iter().any(|key| key.name == relation),
                 "{relation}"
             );
+            assert!(chaining.contains(relation), "{relation}");
+            let bare = relation.rsplit("::").next().unwrap();
+            assert!(chaining.contains(bare), "{bare}");
+            assert!(!chaining.keys.iter().any(|key| key.name == bare), "{bare}");
         }
-        assert!(!chaining.keys.iter().any(|key| key.name.contains("::")));
+        assert!(chaining.keys.iter().all(|key| key.name.contains("::")));
+        // A wrong stage is no relation, bare or scoped.
+        assert!(!chaining.contains("support::precedes"));
+        assert!(!chaining.contains("bogus"));
+        // The current contract's relation is the one offered; the misspelling it removed is not.
+        assert!(
+            !chaining
+                .keys
+                .iter()
+                .any(|key| key.name.ends_with("preceeds"))
+        );
+        assert!(!chaining.contains("sequence::preceeds") && !chaining.contains("preceeds"));
+        assert_eq!(
+            chaining
+                .removed
+                .iter()
+                .map(|key| key.name.as_str())
+                .collect::<Vec<_>>(),
+            ["sequence::preceeds"]
+        );
+        // Hover knows every form: the scoped one, the bare one and, for a document written against
+        // `threat::1.0`, the removed spelling.
+        for written in ["sequence::precedes", "precedes"] {
+            let md = chaining.hover(written).unwrap();
+            assert!(md.contains("sequence::precedes"), "{written}: {md}");
+        }
         assert!(
             chaining
                 .hover("preceeds")
-                .is_some_and(|md| md.contains("preceeds"))
+                .is_some_and(|md| md.contains("Deprecated misspelling of `precedes`"))
         );
-        assert!(chaining.hover("sequence::preceeds").is_none());
-        assert_eq!(chaining.suggest("succeds").as_deref(), Some("succeeds"));
+        assert!(chaining.hover("support::precedes").is_none());
+        // A suggestion is a scoped relation of the current contract.
+        assert_eq!(
+            chaining.suggest("sequence::succeds").as_deref(),
+            Some("sequence::succeeds")
+        );
+        assert_eq!(
+            chaining.suggest("sequence::preceeds").as_deref(),
+            Some("sequence::precedes")
+        );
+        // A scoped vocabulary without the shorthand takes no bare value.
+        let surface = bundled_vocabs().get("surface").unwrap();
+        assert!(!surface.shorthand);
+        assert!(surface.hover("Windows").is_none());
+    }
+
+    #[test]
+    fn a_key_removed_at_the_newest_contract_is_known_but_not_offered() {
+        let parse = |text: &str| crate::tide::vocab_model::parse_vocab(text).unwrap();
+        let source = "field = \"something\"\n\
+            [[keys]]\nversion = \"1.0\"\nremoved = \"2.0\"\nname = \"old\"\n\
+            [[keys]]\nversion = \"2.0\"\nname = \"new\"\n\
+            [[keys]]\nversion = \"1.0\"\nremoved = \"3.0\"\nname = \"later\"\n\
+            [[keys]]\nname = \"plain\"\n";
+        let vocab = parse(source);
+        let names = |keys: &[VocabKey]| -> Vec<String> {
+            keys.iter().map(|key| key.name.clone()).collect()
+        };
+        // `removed = "2.0"` is gone at the newest contract (2.0); `3.0` has not happened yet.
+        assert_eq!(names(&vocab.keys), ["new", "later", "plain"]);
+        assert_eq!(names(&vocab.removed), ["old"]);
+        assert!(!vocab.contains("old") && vocab.get("old").is_some());
+        // Without a key at the removing contract, nothing is removed (ATT&CK's pins are 1.x).
+        let att = bundled_vocabs().get("att&ck").unwrap();
+        assert!(att.removed.is_empty());
+        assert!(att.contains("T1059"));
     }
 
     #[test]
@@ -157,9 +248,13 @@ mod tests {
         let scoped = parse(source("scoped = true", "chaining_relations"));
         assert!(scoped.scoped);
         assert_eq!(scoped.keys[0].name, "a::k");
-        // Without the key, `chaining_relations` stays bare.
-        let grouping = parse(source("", "chaining_relations"));
-        assert!(!grouping.scoped);
-        assert_eq!(grouping.keys[0].name, "k");
+        // `chaining_relations` is scoped by the shape of its stages, as every staged vocabulary
+        // is; `scoped = false` in its file would make it bare.
+        let shaped = parse(source("", "chaining_relations"));
+        assert!(shaped.scoped && shaped.shorthand);
+        assert_eq!(shaped.keys[0].name, "a::k");
+        let bare = parse(source("scoped = false", "chaining_relations"));
+        assert!(!bare.scoped && !bare.shorthand);
+        assert_eq!(bare.keys[0].name, "k");
     }
 }

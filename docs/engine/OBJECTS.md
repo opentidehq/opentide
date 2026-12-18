@@ -26,7 +26,7 @@ reference typo) is the quick fix's suggestion. `cargo xtask lsp parity
 Every code, its meaning and its place are `validate`'s
 ([diagnostics](../cli/diagnostics.md)): `schema_validation`, `vocab_unknown`,
 `invalid_uuid`, `missing_uuid`, `yaml_parse`, `duplicate_id`, `invalid_ref`,
-`chaining_relation_unknown`, `deprecated_field`, `platform_not_enabled`,
+`chaining_relation_unknown`, `chaining_relation_deprecated`, `deprecated_field`, `platform_not_enabled`,
 `nested_object_file` and the others. A document outside every workspace
 folder is checked in the workspace its `objects/` folder belongs to. One in
 no `objects/` folder and outside every root (an unsaved buffer, a text sent

@@ -9236,6 +9236,16 @@
    "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - name: Signal\n      uuid: 00000000-0000-4000-8000-000000000099\n      description: sig\n      severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      data:\n        availability: Complete\n        requirements: logs\ncomposition:\n  strategy: synergetic\n  description: compose\n"
   },
   {
+   "id": "threat-1-1-minimal",
+   "family": "threat",
+   "yaml": "name: Threat\ncriticality: High\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000002\n  schema: threat::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nthreat:\n  description: d\n  severity: High\n  impact: [Data Breach]\n  leverage: [High]\n  viability: High\n  terrain: Endpoints.\n  surface: [OS::Windows::Desktop]\n  mitre_attack: [T1059]\n"
+  },
+  {
+   "id": "threat-1-1-everything",
+   "family": "threat",
+   "yaml": "name: Threat\ncriticality: High\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000002\n  schema: threat::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nthreat:\n  description: d\n  severity: High\n  impact: [Data Breach]\n  leverage: [High]\n  viability: High\n  terrain: Endpoints.\n  surface: [OS::Windows::Desktop]\n  mitre_attack: [T1059]\n  actors:\n    - name: att&ck::G0006\n      sighting: Simulated credential access.\n      references: [https://attack.mitre.org/groups/G0006]\n  killchain: Exploitation\n  chaining:\n    - vector: 00000000-0000-4000-8000-000000000004\n      relation: sequence::precedes\n      description: first\n    - vector: 00000000-0000-4000-8000-000000000005\n      relation: succeeds\n  cve: [CVE-2024-3094, GHSA-rxwq-x6h5-x525]\nreferences:\n  public:\n    1: https://example.org\n"
+  },
+  {
    "id": "objective-1-0-binding",
    "family": "objective",
    "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 00000000-0000-4000-8000-0000000000a1\n"
