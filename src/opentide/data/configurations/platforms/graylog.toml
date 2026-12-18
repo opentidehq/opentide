@@ -21,7 +21,9 @@ description = "Graylog event definitions (Filter & Aggregation)."
 # (commit it). url is the Graylog web interface's base URL; calls go to
 # <url>/api/.... token is an access token, sent as HTTP Basic <token>:token; its
 # user needs eventdefinitions:create, read, edit and delete, and streams:read on
-# every stream a definition names. allow_leading_wildcard mirrors the server's
+# every stream a definition names (add eventnotifications:read, optional, so that
+# deploy refuses a notification id the tenant does not hold: without it deploy
+# warns graylog_notification_unchecked). allow_leading_wildcard mirrors the server's
 # allow_leading_wildcard_searches. Stream and notification ids are 24 lower-case
 # hex digits; blocks name them by alias.
 #[[tenants]]

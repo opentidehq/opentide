@@ -18,7 +18,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
-    Action, Graylog, IdChange, RuleDeploy, RuleOutcome, deploy_rule, http_defaults,
+    Action, Graylog, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule, http_defaults,
 };
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
@@ -277,15 +277,31 @@ fn a_notification_graylog_does_not_hold_refuses_a_create_and_an_update_before_an
 
 /// A notification Graylog holds, one it will not let the token read (403), a
 /// route's 404 and a 5xx are not "missing": the deploy goes on, and Graylog
-/// decides. A DISABLEMENT asks nothing.
+/// decides. A notification that could not be read is never skipped silently
+/// (#4019): the outcome warns `graylog_notification_unchecked`, naming the id
+/// and the status (and, for a 403, the permission). A DISABLEMENT asks nothing.
 #[test]
-fn only_graylogs_own_missing_answer_stops_a_create() {
-    for answer in [
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": NOTIFICATION_ID})),
-        ResponseTemplate::new(403).set_body_json(serde_json::json!({"message": "Not authorized"})),
-        ResponseTemplate::new(404)
-            .set_body_json(serde_json::json!({"message": "HTTP 404 Not Found"})),
-        ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "Internal error"})),
+fn only_graylogs_own_missing_answer_stops_a_create_and_an_unread_one_warns() {
+    for (answer, status) in [
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": NOTIFICATION_ID})),
+            None,
+        ),
+        (
+            ResponseTemplate::new(403)
+                .set_body_json(serde_json::json!({"message": "Not authorized"})),
+            Some(403),
+        ),
+        (
+            ResponseTemplate::new(404)
+                .set_body_json(serde_json::json!({"message": "HTTP 404 Not Found"})),
+            Some(404),
+        ),
+        (
+            ResponseTemplate::new(500)
+                .set_body_json(serde_json::json!({"message": "Internal error"})),
+            Some(500),
+        ),
     ] {
         let (runtime, server) = server();
         runtime.block_on(async {
@@ -316,6 +332,25 @@ fn only_graylogs_own_missing_answer_stops_a_create() {
             .filter(|request| request.url.path().starts_with("/api/events/notifications"))
             .count();
         assert_eq!(asked, 1);
+        let unchecked: Vec<&Warning> = outcome
+            .warnings
+            .iter()
+            .filter(|warning| warning.event == "graylog_notification_unchecked")
+            .collect();
+        let Some(status) = status else {
+            assert!(unchecked.is_empty(), "a held notification: {unchecked:?}");
+            continue;
+        };
+        assert_eq!(unchecked.len(), 1, "HTTP {status}: {:?}", outcome.warnings);
+        let detail = &unchecked[0].detail;
+        assert!(detail.contains(NOTIFICATION_ID), "{detail}");
+        assert!(detail.contains(&format!("HTTP {status}")), "{detail}");
+        assert!(detail.contains("will not check"), "{detail}");
+        assert_eq!(
+            detail.contains("the token lacks `eventnotifications:read`"),
+            status == 403,
+            "only a 403 says the token lacks the permission: {detail}"
+        );
     }
     // A DISABLEMENT asks nothing (the notification may be gone since).
     let (runtime, server) = server();
@@ -339,6 +374,7 @@ fn only_graylogs_own_missing_answer_stops_a_create() {
     )
     .unwrap();
     assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
     let requests = runtime.block_on(server.received_requests()).unwrap();
     assert!(
         requests
@@ -346,6 +382,53 @@ fn only_graylogs_own_missing_answer_stops_a_create() {
             .all(|request| !request.url.path().starts_with("/api/events/notifications")),
         "{requests:?}"
     );
+}
+
+/// Two notifications, one the token cannot read and one Graylog does not hold:
+/// the rule still fails on the missing one (its `graylog_definition_invalid`
+/// names only it), and the unread one is warned of by id, not skipped.
+#[test]
+fn a_missing_notification_fails_the_rule_beside_an_unread_one_that_warns() {
+    const UNREAD: &str = "65f0c0ffee0123456789abd0";
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_validate(&server, ok_verdict()).await;
+        mount_notification(
+            &server,
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "message": format!("Notification {NOTIFICATION_ID} doesn't exist"),
+            })),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/events/notifications/{UNREAD}")))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"message": "Not authorized"})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let mut rule = step(Action::Create, false, Version(7, 2, 0));
+    rule.compiled.definition.put(
+        "notifications".to_owned(),
+        Json::parse(&format!(
+            r#"[{{"notification_id": "{NOTIFICATION_ID}"}}, {{"notification_id": "{UNREAD}"}}]"#
+        ))
+        .unwrap(),
+    );
+    let outcome = deploy(&runtime, &server, &rule).unwrap();
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.code, "graylog_definition_invalid");
+    assert!(failure.reason.contains(NOTIFICATION_ID), "{failure:?}");
+    assert!(!failure.reason.contains(UNREAD), "{failure:?}");
+    let [warning] = outcome.warnings.as_slice() else {
+        panic!("one warning expected: {:?}", outcome.warnings);
+    };
+    assert_eq!(warning.event, "graylog_notification_unchecked");
+    assert!(warning.detail.contains(UNREAD), "{warning:?}");
+    assert!(!warning.detail.contains(NOTIFICATION_ID), "{warning:?}");
+    assert_eq!(outcome.state, IdChange::Keep);
 }
 
 #[test]
