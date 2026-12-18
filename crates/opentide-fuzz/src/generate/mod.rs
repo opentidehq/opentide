@@ -36,6 +36,7 @@ pub mod objects;
 pub mod pools;
 pub mod query;
 pub mod render;
+pub mod splunk_macros;
 pub mod sysdig;
 pub mod sysdig_falco;
 pub mod vocab;

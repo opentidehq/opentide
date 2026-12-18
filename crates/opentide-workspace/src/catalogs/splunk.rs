@@ -321,6 +321,26 @@ mod tests {
         assert_eq!(all.get("splunk-prod").map(|m| m.len()), Some(5));
     }
 
+    /// The URL a snapshot reports is the one `shown_url` prints: a
+    /// credential, a query and a fragment in `meta.json` are not given back.
+    #[test]
+    fn the_url_read_is_the_shown_one() {
+        let fs = with_fixture();
+        let meta = Meta::new(
+            "2026-01-01T00:00:00Z".into(),
+            "splunk-prod".into(),
+            "https://user:secret@splunk.example.com:8089/mgmt/?token=x#frag".into(),
+        );
+        fs.write(
+            "/ws/.opentide/catalogs/splunk/splunk-prod/meta.json",
+            text(&meta),
+        );
+        let (_, read) = read(&fs, Path::new("/ws"), "splunk-prod").unwrap().unwrap();
+        assert_eq!(read.url, "https://splunk.example.com:8089/mgmt");
+        assert_eq!(read.tenant, "splunk-prod");
+        assert_eq!(read.taken, "2026-01-01T00:00:00Z");
+    }
+
     /// A disabled or private stanza is no macro a saved search can call.
     #[test]
     fn disabled_and_private_stanzas_are_left_out() {
@@ -365,11 +385,25 @@ mod tests {
             missing.to_string().contains("run opentide sync splunk"),
             "{missing}"
         );
+        // The path is the workspace's, as a user finds the file.
+        assert!(
+            matches!(&missing, SnapshotError::Read { path, .. }
+                if path == ".opentide/catalogs/splunk/t/macros.json"),
+            "{missing:?}"
+        );
         fs.write("/ws/.opentide/catalogs/splunk/t/macros.json", "[]");
-        assert!(matches!(
-            read(&fs, root, "t"),
-            Err(SnapshotError::Parse { .. })
-        ));
+        let broken = read(&fs, root, "t").unwrap_err();
+        assert!(
+            matches!(&broken, SnapshotError::Parse { path, .. }
+                if path == ".opentide/catalogs/splunk/t/macros.json"),
+            "{broken:?}"
+        );
+        assert!(
+            broken.to_string().starts_with(
+                ".opentide/catalogs/splunk/t/macros.json is not a Splunk snapshot file"
+            ),
+            "{broken}"
+        );
         let mut told = Vec::new();
         assert!(super::resolvable(&fs, root, |tenant, _| told.push(tenant.to_owned())).is_empty());
         assert_eq!(told, ["t"]);

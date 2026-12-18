@@ -443,10 +443,16 @@ fn a_rule_narrowed_deploy_sends_nothing_for_an_unknown_rule_and_none_for_a_broke
 
 /// A Splunk rule deploying to every tenant, with *query*.
 fn splunk_rule(query: &str) -> String {
+    splunk_rule_on(query, "")
+}
+
+/// A Splunk rule with *query*, whose block also holds *tenants* (a
+/// `    tenants: [..]\n` line, or nothing).
+fn splunk_rule_on(query: &str, tenants: &str) -> String {
     format!(
         "name: Caller\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000099\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\n\
          description: |\n  Calls a macro.\nstatus: STAGING\nseverity: High\n\n\
-         configurations:\n  splunk:\n    enabled: true\n    name: Caller\n    status: STAGING\n    query: '{query}'\n    scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n"
+         configurations:\n  splunk:\n    enabled: true\n    name: Caller\n    status: STAGING\n{tenants}    query: '{query}'\n    scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n"
     )
 }
 
@@ -505,4 +511,156 @@ fn a_caller_of_a_macro_that_left_the_file_is_found_through_the_recorded_identity
     );
     // Another arity is another macro.
     assert!(callers_of("app", "search", "`gone(1)` | head 1", "").is_empty());
+}
+
+/// The state of `search/gone` on `prod`, a macro the file never held.
+const GONE_STATE: &str = "{\n  \"entries\": [\n    {\"app\": \"search\", \"arity\": 0, \"name\": \"gone\", \"owner\": \"nobody\", \"sharing\": \"app\"}\n  ],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}\n";
+
+#[test]
+fn a_rule_that_names_other_tenants_is_not_a_caller_on_this_one() {
+    let callers_on_prod = |tenants: &str| {
+        let fs = fs_with("");
+        fs.create_dir("/ws/objects/rules");
+        fs.write(
+            "/ws/objects/rules/caller.yaml",
+            splunk_rule_on("`gone` | head 1", tenants),
+        );
+        fs.write("/ws/.opentide/states/splunk-macros/prod.json", GONE_STATE);
+        let (workspace, owned) = open(fs);
+        assert_eq!(workspace.index().rules().count(), 1);
+        let run = plan_of(
+            &workspace,
+            &owned,
+            &[StatusStrategy::Release],
+            false,
+            &[],
+            true,
+        );
+        let gone = run.of("prod").next().unwrap().clone();
+        callers(&gone, &run, &workspace)
+    };
+    let rule = "rule 00000000-0000-4000-8003-000000000099 (Caller)";
+    assert_eq!(callers_on_prod("    tenants: [prod, es]\n"), [rule]);
+    assert_eq!(callers_on_prod("    tenants: []\n"), [rule]);
+    assert!(callers_on_prod("    tenants: [es]\n").is_empty());
+}
+
+#[test]
+fn a_narrowed_deploy_of_a_rule_sends_the_macros_its_query_calls() {
+    let fs = fs_with(CHAIN);
+    fs.create_dir("/ws/objects/rules");
+    fs.write(
+        "/ws/objects/rules/caller.yaml",
+        splunk_rule("`outer(1)` | head 1"),
+    );
+    let (workspace, owned) = open(fs);
+    assert_eq!(workspace.index().rules().count(), 1);
+    let sent = macros_sent_with_rule(
+        &workspace,
+        &owned,
+        &env(),
+        "prod",
+        "00000000-0000-4000-8003-000000000099",
+    )
+    .unwrap();
+    assert_eq!(
+        sent.into_iter().collect::<Vec<_>>(),
+        [
+            Identity::new("search", "inner", 0),
+            Identity::new("search", "outer", 1),
+        ]
+    );
+}
+
+#[test]
+fn macros_that_left_the_file_go_before_the_macros_their_snapshot_stanza_calls() {
+    let fs = fs_with("");
+    let dir = "/ws/.opentide/catalogs/splunk/prod";
+    fs.write(
+        format!("{dir}/meta.json"),
+        "{\n  \"taken\": \"2026-12-17T09:00:00Z\",\n  \"tenant\": \"prod\",\n  \"url\": \"https://prod.example:8089\"\n}\n",
+    );
+    let stanza = |app: &str, name: &str, definition: &str| {
+        format!(
+            "{{\"app\": \"{app}\", \"args\": [], \"definition\": \"{definition}\", \"description\": \"\", \"disabled\": false, \"errormsg\": \"\", \"iseval\": false, \"name\": \"{name}\", \"owner\": \"nobody\", \"removable\": true, \"sharing\": \"app\", \"stanza\": \"{name}\", \"validation\": \"\"}}"
+        )
+    };
+    fs.write(
+        format!("{dir}/macros.json"),
+        format!(
+            "{{\"macros\": [{}, {}, {}]}}",
+            stanza("search", "a_callee", "index=main"),
+            stanza("search", "b_caller", "`a_callee` x"),
+            // The same name in another app: not the recorded macro.
+            stanza("other", "a_callee", "`b_caller` x"),
+        ),
+    );
+    let entry = |name: &str| {
+        format!(
+            "{{\"app\": \"search\", \"arity\": 0, \"name\": \"{name}\", \"owner\": \"nobody\", \"sharing\": \"app\"}}"
+        )
+    };
+    fs.write(
+        "/ws/.opentide/states/splunk-macros/prod.json",
+        format!(
+            "{{\n  \"entries\": [{}, {}],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}}\n",
+            entry("a_callee"),
+            entry("b_caller"),
+        ),
+    );
+    let (workspace, owned) = open(fs);
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        true,
+    );
+    // `b_caller` calls `a_callee`: it goes first, though its name sorts after.
+    assert_eq!(
+        ids(&run),
+        [
+            ("prod".to_owned(), "splunk_macro/search/b_caller".to_owned()),
+            ("prod".to_owned(), "splunk_macro/search/a_callee".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn the_rows_of_the_plan_are_replaced_by_the_macros_own_and_only_for_its_ids() {
+    let (workspace, owned) = open(fs_with(CHAIN));
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    let plan_row = |platform: &str, uuid: &str| {
+        Json::parse(&format!(r#"{{"platform":"{platform}","uuid":"{uuid}"}}"#)).unwrap()
+    };
+    let mut shown = vec![
+        plan_row("splunk", "splunk_macro/search/inner"),
+        plan_row("elastic", "splunk_macro/search/inner"),
+        plan_row("splunk", "00000000-0000-4000-8003-000000000099"),
+    ];
+    replace_rows(&mut shown, &run, &workspace);
+    let kept: Vec<String> = shown.iter().map(Json::to_compact).collect();
+    let own: Vec<String> = rows(&run, &workspace)
+        .iter()
+        .map(Json::to_compact)
+        .collect();
+    assert_eq!(own.len(), 5);
+    let mut want = vec![
+        plan_row("elastic", "splunk_macro/search/inner").to_compact(),
+        plan_row("splunk", "00000000-0000-4000-8003-000000000099").to_compact(),
+    ];
+    want.extend(own);
+    assert_eq!(kept, want);
+    // A run with no macro leaves the rows as they are.
+    let mut untouched = vec![plan_row("splunk", "splunk_macro/search/inner")];
+    replace_rows(&mut untouched, &Run::default(), &workspace);
+    assert_eq!(untouched.len(), 1);
 }

@@ -358,11 +358,12 @@ fn pair_renames(rules: &mut Vec<Candidate>) {
             at += 1;
             continue;
         };
-        let deleted = rules.remove(at);
-        // Removing the deleted file may have moved the added one down.
-        let added = if added > at { added - 1 } else { added };
+        // The added file takes the deleted one's base before the deleted one
+        // leaves the list, so no index moves.
+        let base = rules[at].base.take();
         rules[added].change = Change::Modified;
-        rules[added].base = deleted.base;
+        rules[added].base = base;
+        rules.remove(at);
     }
 }
 
@@ -395,4 +396,95 @@ pub fn refused_by_git(error: &git::GitError, argument: &str) -> Box<Report> {
     let mut failure = Failure::new(failure_code, message);
     failure.argument = Some(argument.to_owned());
     Box::new(Report::failed(COMMAND, ExitCode::Usage, failure))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(uuid: &str, name: &str) -> Rule {
+        let yaml = format!("metadata:\n  uuid: {uuid}\nname: {name}\n");
+        let document = opentide_schema::node::load(&yaml).unwrap();
+        Rule::new(document.root_node().unwrap(), None)
+    }
+
+    fn candidate(path: &str, change: Change, head: Option<Rule>, base: Option<Rule>) -> Candidate {
+        Candidate {
+            path: path.to_owned(),
+            change,
+            head,
+            base,
+        }
+    }
+
+    const MOVED: &str = "00000000-0000-4000-8000-000000000001";
+    const OTHER: &str = "00000000-0000-4000-8000-000000000002";
+
+    fn deleted(path: &str, uuid: &str) -> Candidate {
+        candidate(path, Change::Deleted, None, Some(rule(uuid, "old")))
+    }
+
+    fn added(path: &str, uuid: &str) -> Candidate {
+        candidate(path, Change::Added, Some(rule(uuid, "new")), None)
+    }
+
+    /// What is left of a list after the pairing, as (path, change, the base's
+    /// name).
+    fn left(rules: &[Candidate]) -> Vec<(&str, Change, Option<&str>)> {
+        rules
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.path.as_str(),
+                    candidate.change,
+                    candidate.base.as_ref().map(|base| base.name.as_str()),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_deleted_file_and_an_added_one_of_one_uuid_are_one_modified_rule_whatever_their_order() {
+        // The added file after the deleted one, and before it, each with an
+        // unrelated file on both sides.
+        let mut after = vec![
+            added("a.yaml", OTHER),
+            deleted("b.yaml", MOVED),
+            added("c.yaml", MOVED),
+        ];
+        pair_renames(&mut after);
+        assert_eq!(
+            left(&after),
+            [
+                ("a.yaml", Change::Added, None),
+                ("c.yaml", Change::Modified, Some("old")),
+            ]
+        );
+        let mut before = vec![
+            added("a.yaml", MOVED),
+            deleted("b.yaml", MOVED),
+            deleted("c.yaml", OTHER),
+        ];
+        pair_renames(&mut before);
+        assert_eq!(
+            left(&before),
+            [
+                ("a.yaml", Change::Modified, Some("old")),
+                ("c.yaml", Change::Deleted, Some("old")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_deleted_file_and_an_added_one_of_different_rules_stay_retired_and_new() {
+        let mut rules = vec![deleted("a.yaml", MOVED), added("b.yaml", OTHER)];
+        pair_renames(&mut rules);
+        assert_eq!(
+            left(&rules),
+            [
+                ("a.yaml", Change::Deleted, Some("old")),
+                ("b.yaml", Change::Added, None),
+            ]
+        );
+    }
 }

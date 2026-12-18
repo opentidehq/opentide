@@ -1052,3 +1052,39 @@ pub fn sharing_config_issues(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::read_elsewhere;
+
+    fn path(first: &str) -> Vec<String> {
+        vec![first.to_owned(), "name".to_owned()]
+    }
+
+    /// The model's findings under `[[macros]]` of `platforms/splunk.toml` are
+    /// its own reader's to report: in that file and no other, and only under
+    /// that key.
+    #[test]
+    fn the_splunk_macros_are_read_elsewhere_in_the_splunk_file_only() {
+        assert!(read_elsewhere("platforms/splunk.toml", &path("macros")));
+        assert!(!read_elsewhere("platforms/splunk.toml", &path("tenants")));
+        assert!(!read_elsewhere("platforms/sentinel.toml", &path("macros")));
+        assert!(!read_elsewhere("platforms/splunk.toml", &[]));
+        assert!(!read_elsewhere("paths.toml", &path("macros")));
+    }
+
+    /// The other readers' keys, as before: a platform file's `modifiers`, and
+    /// the Falco `macros` and `lists` of `sysdig.toml`.
+    #[test]
+    fn the_modifiers_and_the_falco_entries_are_read_elsewhere() {
+        assert!(read_elsewhere(
+            "platforms/sentinel.toml",
+            &path("modifiers")
+        ));
+        assert!(!read_elsewhere("paths.toml", &path("modifiers")));
+        assert!(read_elsewhere("platforms/sysdig.toml", &path("macros")));
+        assert!(read_elsewhere("platforms/sysdig.toml", &path("lists")));
+        assert!(!read_elsewhere("platforms/sysdig.toml", &path("tenants")));
+        assert!(!read_elsewhere("platforms/sentinel.toml", &path("lists")));
+    }
+}

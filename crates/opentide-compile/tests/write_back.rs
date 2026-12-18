@@ -2589,3 +2589,91 @@ fn a_severity_no_level_derives_is_not_written_without_risk() {
         ]
     );
 }
+
+// --- Splunk search macros ---------------------------------------------------
+
+const SPLUNK_FILE: &str = "/ws/.opentide/configurations/platforms/splunk.toml";
+
+const SPLUNK_TOML: &str = "\
+[platform]
+enabled = true
+
+[[tenants]]
+name = \"splunk-prod\"
+[tenants.setup]
+url = \"https://splunk.example.com\"
+port = 8089
+app = \"search\"
+
+[[macros]]
+name = \"corp_by_user\"
+args = [\"user\"]
+definition = 'index=main user=\"$user$\"'
+tenants = [\"splunk-prod\"]
+";
+
+fn macro_finding() -> Finding {
+    Finding {
+        kind: Kind::SplunkSearchMacro,
+        platform: "splunk".to_owned(),
+        tenant: "splunk-prod".to_owned(),
+        uuid: None,
+        key: json(r#"{"app":"search","name":"corp_by_user","arity":1}"#),
+        state: State::Drifted,
+        held: json(r#"{"definition":"index=main user=\"$user$\" host=a"}"#),
+        paths: vec!["definition".to_owned()],
+    }
+}
+
+#[test]
+fn a_splunk_macro_is_written_into_its_entry_when_no_layer_replaces_the_macros() {
+    let (ws, _) = workspace_with(&[], &[(SPLUNK_FILE, SPLUNK_TOML)]);
+    let write_back = plan(&ws, &[macro_finding()], &options());
+    assert!(
+        write_back.not_expressible.is_empty(),
+        "{:?}",
+        write_back.not_expressible
+    );
+    assert_eq!(write_back.files().len(), 1);
+    let file = &write_back.files()[0];
+    assert_eq!(file.path, Path::new(SPLUNK_FILE));
+    assert_eq!(
+        file.after,
+        SPLUNK_TOML.replace(
+            "definition = 'index=main user=\"$user$\"'",
+            "definition = 'index=main user=\"$user$\" host=a'"
+        )
+    );
+}
+
+#[test]
+fn a_splunk_macro_a_configuration_layer_replaces_is_not_written() {
+    // A parent instance's `splunk.toml` sets `[[macros]]`, which replace the
+    // workspace file's: an edit there would not be what applies.
+    let (_, fs) = workspace_with(&[], &[(SPLUNK_FILE, SPLUNK_TOML)]);
+    fs.create_dir("/p/.opentide/configurations/platforms");
+    fs.create_dir("/p/ws/.opentide/configurations/platforms");
+    fs.write(
+        "/p/.opentide/configurations/platforms/splunk.toml",
+        "[[macros]]\nname = \"parent_only\"\ndefinition = 'index=p'\ntenants = [\"splunk-prod\"]\n"
+            .to_owned(),
+    );
+    fs.write(
+        "/p/ws/.opentide/configurations/platforms/splunk.toml",
+        SPLUNK_TOML.to_owned(),
+    );
+    let layered = Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        WsOptions {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/p/ws")),
+                cwd: PathBuf::from("/p/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let write_back = plan(&layered, &[macro_finding()], &options());
+    assert!(write_back.files().is_empty(), "{write_back:?}");
+    assert_eq!(write_back.not_expressible[0].code, "layered_entry");
+}
