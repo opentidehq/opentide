@@ -737,3 +737,68 @@ fn the_kind_is_accepted_and_a_kind_named_macro_is_a_usage_error() {
         .unwrap();
     assert!(message.contains("splunk_search_macro"), "{message}");
 }
+
+/// The `unreadable` macro findings of a drift document: (tenant, reason).
+fn unreadable(document: &Json) -> Vec<(String, String)> {
+    let Some(Json::Array(rows)) = document.get("findings") else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter(|row| row.get("kind").and_then(Json::as_str) == Some("splunk_search_macro"))
+        .filter(|row| row.get("state").and_then(Json::as_str) == Some("unreadable"))
+        .map(|row| {
+            (
+                row.get("tenant").and_then(Json::as_str).unwrap().to_owned(),
+                row.get("reason").and_then(Json::as_str).unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_state_file_or_a_macro_file_the_plan_refuses_is_unreadable_not_skipped() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = deployed(&stand);
+    // A state file out of shape: the plan has nothing for the tenant.
+    let path = ws.path().join(".opentide/states/splunk-macros/prod.json");
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "{ not json").unwrap();
+    let (code, document, err) = drift(&stand, ws.path(), &KIND);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        document.get("status").and_then(Json::as_str),
+        Some("failed")
+    );
+    assert_eq!(
+        document
+            .get("failure")
+            .and_then(|failure| failure.get("code"))
+            .and_then(Json::as_str),
+        Some("drift_incomplete")
+    );
+    let found = unreadable(&document);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "prod");
+    assert!(
+        found[0].1.starts_with("deployment_state_shape: "),
+        "{}",
+        found[0].1
+    );
+    assert!(stand.lines().is_empty(), "{:?}", stand.lines());
+    // A file entry that breaks a constraint: nothing is planned anywhere.
+    std::fs::write(&path, kept).unwrap();
+    set_macros(
+        ws.path(),
+        "[[macros]]\nname = \"bad\"\ndefinition = 'index=a ('\ntenants = [\"prod\"]\n",
+    );
+    let (code, document, err) = drift(&stand, ws.path(), &KIND);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let found = unreadable(&document);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].1.starts_with("splunk_macro_definition: "),
+        "{}",
+        found[0].1
+    );
+}

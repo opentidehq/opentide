@@ -50,6 +50,10 @@ pub struct Item {
     /// macro the state records and the file no longer holds for the tenant
     /// (`splunk_macro_retirable`).
     pub note: Option<&'static str>,
+    /// Why the objects of its kind on its tenant could not be planned (a
+    /// file or a state file the deploy's plan refuses): the item is not
+    /// read, and is `unreadable` with this reason, so the run cannot pass.
+    pub unread: Option<String>,
 }
 
 /// An [`Expected`] of *kind*, named by *key*, on *tenant* of Sysdig.
@@ -216,32 +220,56 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         keys: &[],
         rules: &none,
     });
-    run.items
+    let issues: Vec<(&str, String)> = run
+        .issues
         .iter()
-        .filter(|item| in_scope.contains(&item.tenant.as_str()))
-        .filter_map(|item| {
-            let content = item.want.as_ref().map(deploy_definitions::content);
-            if content.is_none() && !item.key.append {
-                return None;
-            }
-            let request = kinds::falco_request(
-                item.key.kind,
-                &item.key.name,
-                item.key.append,
-                item.recorded.as_ref().map(|recorded| recorded.id.clone()),
-                content.as_ref(),
-            );
-            // An entry to write that the state does not record was never
-            // deployed, or its state was lost.
-            let deployed = content.is_none() || item.recorded.is_some();
-            let key = key_of(&request);
-            Some(Item {
-                expected: expected(&item.tenant, kinds::FALCO_DEFINITION, &item.key.name, key),
-                request: deployed.then_some(request),
-                note: None,
-            })
-        })
-        .collect()
+        .map(|issue| (issue.code, issue.message.clone()))
+        .collect();
+    let states = |tenant: &str| {
+        opentide_workspace::sysdig_falco::load_state(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            tenant,
+        )
+        .err()
+        .map(|error| (error.code, error.message))
+    };
+    let mut found = unplanned(
+        PLATFORM,
+        kinds::FALCO_DEFINITION,
+        in_scope,
+        &issues,
+        &states,
+    );
+    found.extend(
+        run.items
+            .iter()
+            .filter(|item| in_scope.contains(&item.tenant.as_str()))
+            .filter_map(|item| {
+                let content = item.want.as_ref().map(deploy_definitions::content);
+                if content.is_none() && !item.key.append {
+                    return None;
+                }
+                let request = kinds::falco_request(
+                    item.key.kind,
+                    &item.key.name,
+                    item.key.append,
+                    item.recorded.as_ref().map(|recorded| recorded.id.clone()),
+                    content.as_ref(),
+                );
+                // An entry to write that the state does not record was never
+                // deployed, or its state was lost.
+                let deployed = content.is_none() || item.recorded.is_some();
+                let key = key_of(&request);
+                Some(Item {
+                    expected: expected(&item.tenant, kinds::FALCO_DEFINITION, &item.key.name, key),
+                    request: deployed.then_some(request),
+                    note: None,
+                    unread: None,
+                })
+            }),
+    );
+    found
 }
 
 /// A rule's memberships, for each rule the dry run plans for a Sysdig tenant
@@ -289,6 +317,7 @@ fn memberships(root: &Path, rules: &[Expected], in_scope: &[&str]) -> Vec<Item> 
                 expected,
                 request: Some(request),
                 note: None,
+                unread: None,
             })
         })
         .collect()
@@ -316,6 +345,7 @@ fn policy_names(in_scope: &[&opentide_compile::config::Tenant]) -> Vec<Item> {
                 expected: expected(&table.name, kinds::POLICY_NAME, label, key),
                 request: Some(request),
                 note: None,
+                unread: None,
             });
         }
     }
@@ -344,34 +374,99 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
         rules: &none,
         env,
     });
-    run.items
+    let issues: Vec<(&str, String)> = run
+        .issues
         .iter()
-        .filter(|item| in_scope.contains(&item.tenant.as_str()))
-        .map(|item| {
-            let expected = expected_on(
-                deploy_macros::PLATFORM,
-                &item.tenant,
-                splunk_kinds::SEARCH_MACRO,
-                &item.identity.name,
-                splunk_kinds::macro_key(&item.identity),
-            );
-            match &item.want {
-                Some(want) => Item {
-                    expected,
-                    request: item
-                        .recorded
-                        .is_some()
-                        .then(|| splunk_kinds::macro_request(want)),
-                    note: None,
-                },
-                None => Item {
-                    expected,
-                    request: None,
-                    note: Some(splunk_kinds::RETIRABLE),
-                },
-            }
-        })
-        .collect()
+        .map(|issue| (issue.code, issue.message.clone()))
+        .collect();
+    let states = |tenant: &str| {
+        opentide_connectors::splunk::macros::load_state(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            tenant,
+        )
+        .err()
+        .map(|error| (error.code, error.message))
+    };
+    let mut found = unplanned(
+        deploy_macros::PLATFORM,
+        splunk_kinds::SEARCH_MACRO,
+        in_scope,
+        &issues,
+        &states,
+    );
+    found.extend(
+        run.items
+            .iter()
+            .filter(|item| in_scope.contains(&item.tenant.as_str()))
+            .map(|item| {
+                let expected = expected_on(
+                    deploy_macros::PLATFORM,
+                    &item.tenant,
+                    splunk_kinds::SEARCH_MACRO,
+                    &item.identity.name,
+                    splunk_kinds::macro_key(&item.identity),
+                );
+                match &item.want {
+                    Some(want) => Item {
+                        expected,
+                        request: item
+                            .recorded
+                            .is_some()
+                            .then(|| splunk_kinds::macro_request(want)),
+                        note: None,
+                        unread: None,
+                    },
+                    None => Item {
+                        expected,
+                        request: None,
+                        note: Some(splunk_kinds::RETIRABLE),
+                        unread: None,
+                    },
+                }
+            }),
+    );
+    found
+}
+
+/// The plan's *issues* as `unreadable` items of *kind* on *platform*: one
+/// whose state file *state_error* refuses on a tenant in scope is that
+/// tenant's alone; any other (the file breaks a constraint, and nothing is
+/// planned) is every tenant's in scope.
+fn unplanned(
+    platform: &str,
+    kind: &'static str,
+    in_scope: &[&str],
+    issues: &[(&str, String)],
+    state_error: &dyn Fn(&str) -> Option<(&'static str, String)>,
+) -> Vec<Item> {
+    if issues.is_empty() {
+        return Vec::new();
+    }
+    let states: Vec<(&str, (&'static str, String))> = in_scope
+        .iter()
+        .filter_map(|tenant| state_error(tenant).map(|error| (*tenant, error)))
+        .collect();
+    let item = |tenant: &str, code: &str, message: &str| Item {
+        expected: expected_on(platform, tenant, kind, code, Json::Null),
+        request: None,
+        note: None,
+        unread: Some(format!("{code}: {message}")),
+    };
+    let mut found: Vec<Item> = states
+        .iter()
+        .map(|(tenant, (code, message))| item(tenant, code, message))
+        .collect();
+    for (code, message) in issues {
+        // A state file's issue, of a tenant in scope or not, is that
+        // tenant's.
+        let of_a_state = states.iter().any(|(_, (_, held))| held == message) || in_scope.is_empty();
+        if of_a_state || message.contains(".opentide/states/") {
+            continue;
+        }
+        found.extend(in_scope.iter().map(|tenant| item(tenant, code, message)));
+    }
+    found
 }
 
 /// One finding of *item*, in *state*.
@@ -397,6 +492,10 @@ pub fn audit(items: &[Item], owned: &Owned, cx: &Context<'_>, registry: &Registr
     let mut by_tenant: IndexMap<(&str, &str), Vec<&Item>> = IndexMap::new();
     let mut findings = Vec::new();
     for item in items {
+        if let Some(reason) = &item.unread {
+            findings.push(bare(item, "unreadable", Some(reason.clone())));
+            continue;
+        }
         // A noted object is not read: its finding is the note alone.
         if let Some(note) = item.note {
             let mut finding = bare(item, "in_sync", None);
@@ -690,5 +789,60 @@ mod tests {
             key_of(&policy),
             Json::object([("policy_id", Json::str("42"))])
         );
+    }
+
+    #[test]
+    fn a_plans_issues_are_unreadable_on_the_tenants_they_concern() {
+        let state = |tenant: &str| {
+            (tenant == "b").then(|| {
+                (
+                    "deployment_state_shape",
+                    "/ws/.opentide/states/sysdig-falco/b.json cannot be read".to_owned(),
+                )
+            })
+        };
+        let issues = [
+            (
+                "deployment_state_shape",
+                "/ws/.opentide/states/sysdig-falco/b.json cannot be read".to_owned(),
+            ),
+            (
+                "deployment_state_shape",
+                "/ws/.opentide/states/sysdig-falco/other.json cannot be read".to_owned(),
+            ),
+        ];
+        let found = unplanned(
+            PLATFORM,
+            kinds::FALCO_DEFINITION,
+            &["a", "b"],
+            &issues,
+            &state,
+        );
+        let seen: Vec<(&str, Option<&str>)> = found
+            .iter()
+            .map(|item| (item.expected.tenant.as_str(), item.unread.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            [(
+                "b",
+                Some(
+                    "deployment_state_shape: /ws/.opentide/states/sysdig-falco/b.json cannot be read"
+                )
+            )]
+        );
+        // A file's issue is every tenant's in scope.
+        let file = [("sysdig_falco_duplicate", "two entries".to_owned())];
+        let found = unplanned(
+            PLATFORM,
+            kinds::FALCO_DEFINITION,
+            &["a", "b"],
+            &file,
+            &|_| None,
+        );
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|item| item.request.is_none()
+            && item.unread.as_deref() == Some("sysdig_falco_duplicate: two entries")));
+        assert!(unplanned(PLATFORM, kinds::FALCO_DEFINITION, &["a"], &[], &state).is_empty());
     }
 }

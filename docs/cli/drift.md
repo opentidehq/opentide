@@ -88,6 +88,7 @@ Splunk registers a second kind, `splunk_search_macro`: the search macros of the 
 | Read | `GET servicesNS/nobody/<app>/configs/conf-macros/<stanza>`, the stanza `name` or `name(<arity>)`, once per macro. A `404` that names the stanza, or an entry of another app, is `missing`; any other `404` is the route's, `not_reached` for the rest of the tenant |
 | In sync | The deploy's own unchanged check, so a macro drift reads as in sync is one the next deploy skips. A stanza disabled by hand is a difference at `disabled`, a sharing changed to `user` one at `sharing`, a stanza handed to another owner one at `owner` |
 | Not drift | A recorded macro with no enabled entry left in the file is retirable, not drift: it is `in_sync` with the note `splunk_macro_retirable`, and only `opentide deploy --retire-definitions` deletes it |
+| Not planned | A file the deploy's plan refuses (an entry that breaks a constraint, or a definition that does not parse) leaves every tenant in scope one `unreadable` finding of the kind, and a state file that cannot be read or breaks its contract (`deployment_state_shape`) its own tenant one; the `reason` names the code. Nothing is read for them, and the run exits `1` with `drift_incomplete`, never `skipped`. Sysdig's `sysdig_falco_definition` does the same for `sysdig.toml` and `.opentide/states/sysdig-falco/` |
 
 An entry that names several tenants has one finding per tenant. The compared fixtures are synthetic, not recorded tenant answers.
 
