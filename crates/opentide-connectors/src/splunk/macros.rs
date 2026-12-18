@@ -2042,6 +2042,24 @@ mod tests {
     }
 
     #[test]
+    fn each_action_is_the_word_of_the_rows_action() {
+        let words: Vec<&str> = [
+            MacroAction::Create,
+            MacroAction::Update,
+            MacroAction::Unchanged,
+            MacroAction::Retirable,
+            MacroAction::Retire,
+        ]
+        .into_iter()
+        .map(MacroAction::as_str)
+        .collect();
+        assert_eq!(
+            words,
+            ["create", "update", "unchanged", "retirable", "retire"]
+        );
+    }
+
+    #[test]
     fn the_codes_round_trip_and_know_their_level() {
         for code in MacroCode::ALL {
             assert_eq!(MacroCode::parse(code.as_str()), Some(code));
