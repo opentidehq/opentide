@@ -237,3 +237,13 @@ def paths_named(findings: list[dict[str, Any]], uuid: str) -> list[str]:
         if finding.get("uuid") == uuid:
             out += [str(d.get("path")) for d in finding.get("differences") or []]
     return out
+
+
+def vulnerable(version: Version) -> bool:
+    """Below 6.3.12, 7.0.16 and 7.1.12 a revoked access token may keep working
+    (``graylog_version_vulnerable``, GHSA-j769-9gv9-65gr)."""
+    fixed = {(6, 3): 12, (7, 0): 16, (7, 1): 12}
+    line = (version[0], version[1])
+    if line in fixed:
+        return version[2] < fixed[line]
+    return version < (6, 3, 0)

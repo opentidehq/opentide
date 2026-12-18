@@ -648,7 +648,8 @@ def backtest_counts(run: Any) -> None:
                     alerts=result.get("alerts"),
                 )
         command = sp.cmd(
-            "backtest", "--uuid", skipped.uuid, "--platform", "graylog", "--window", "3d", "--no-base"
+            "backtest", "--uuid", skipped.uuid, "--platform", "graylog",
+            "--window", "3d", "--no-base",
         )  # fmt: skip
         result = (command.get("results", default=[]) or [{}])[0]
         run.expect(
