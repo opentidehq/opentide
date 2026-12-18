@@ -185,8 +185,9 @@ DAY_PLAN: list[tuple[int, str, dict[str, Any]]] = [
     (15 * 3600 + 330, "WS-04", {**MESSAGES[6][2]}),
 ]
 
-#: The noise message of ``NOISE_DAY``, at 00:10:30.
-NOISE = (630, "WS-06", {**MESSAGES[9][2]})
+#: The noise message of ``NOISE_DAY``, at 00:10:30: a network event, so that both streams hold data
+#: older than a three day backtest window (a younger stream is clipped, hence incomplete).
+NOISE = (630, "WS-06", {**MESSAGES[7][2]})
 
 #: What the plan implies, per previous day. The target's ``graylog_seed_data`` step reads each of
 #: these counts back from Graylog; the backtest and query steps assert against them.

@@ -42,7 +42,7 @@ from harness import (
 )
 from vendor import graylog
 
-from targets import _containers, _graylog_steps
+from targets import _containers, _graylog_ops, _graylog_steps
 
 PRODUCT = _containers.Product(
     directory="graylog",
@@ -181,6 +181,7 @@ class GraylogSession(Session):
                 capability=LIVE_VALIDATE,
             ),
             *_graylog_steps.extra_steps(),
+            *_graylog_ops.extra_steps(),
         ]
         # `E2E_GRAYLOG_STEPS=a,b`: only these extra steps (a debugging aid for one step).
         only = os.environ.get("E2E_GRAYLOG_STEPS")
