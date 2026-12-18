@@ -131,6 +131,14 @@ struct Merging {
 /// each once, inverses merged, sorted by source, target, stage and relation.
 pub fn chain_edges(threats: &IndexMap<String, Node<'_>>) -> Vec<ChainEdge> {
     let mut found: BTreeMap<(String, String, String, String), Merging> = BTreeMap::new();
+    // A vector names its threat in any case (RFC 0011): by the threat's own UUID, the first of
+    // those that fold together.
+    let mut folded: HashMap<std::borrow::Cow<'_, str>, &str> = HashMap::new();
+    for uuid in threats.keys() {
+        folded
+            .entry(crate::index::fold_uuid(uuid))
+            .or_insert(uuid.as_str());
+    }
     for (uuid, root) in threats {
         let Some(section) = root.get("threat") else {
             continue;
@@ -149,6 +157,14 @@ pub fn chain_edges(threats: &IndexMap<String, Node<'_>>) -> Vec<ChainEdge> {
             };
             let Some((stage, name)) = relation(raw) else {
                 continue;
+            };
+            let vector = if threats.contains_key(vector) {
+                vector
+            } else {
+                folded
+                    .get(crate::index::fold_uuid(vector).as_ref())
+                    .copied()
+                    .unwrap_or(vector)
             };
             let (key, source, target, label, directed) =
                 if let Some(label) = from_label(&stage, &name) {
@@ -408,6 +424,21 @@ mod tests {
         format!(
             "threat:\n  chaining:\n    - relation: {relation}\n      vector: {vector}\n      description: {description}\n"
         )
+    }
+
+    #[test]
+    fn a_vector_names_its_threat_in_any_case_and_is_read_by_the_threats_own_uuid() {
+        // `B` names the threat written `b` (RFC 0011), so the two ends merge and neither is
+        // `missing`; the edge reads by the threat's own UUID, not the vector's text.
+        let docs = threats(&[
+            ("a", &link("sequence::preceeds", "B", "A first")),
+            ("b", &link("sequence::succeeds", "A", "then B")),
+        ]);
+        let edges = edges_of(&docs);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        let edge = &edges[0];
+        assert_eq!((edge.source.as_str(), edge.target.as_str()), ("a", "b"));
+        assert!(edge.merged && !edge.missing, "{edge:?}");
     }
 
     #[test]

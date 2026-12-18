@@ -221,6 +221,11 @@ pub struct Index {
     /// answer for a UUID written in another case, in one lookup. (An ordered map, so two
     /// indexes built from the same files print alike.)
     folded_signals: IndexMap<String, usize>,
+    /// Each family's UUIDs in lower case, each with its place in [`Self::objects`]'s map of that
+    /// family: [`Index::object`]'s answer for a UUID written in another case than the object's,
+    /// in one lookup. Two objects of a family whose UUIDs fold together are in index order, and
+    /// the first one keeps the key. Kept by [`Index::overlay`] and the load as they file an object.
+    folded_objects: IndexMap<String, IndexMap<String, usize>>,
     /// Files that did not load, or loaded without a UUID.
     pub load_errors: Vec<LoadError>,
     /// Objects a later file with the same UUID replaced.
@@ -1557,6 +1562,40 @@ fn ingest(
         },
     );
     index.file_paths.insert(uuid.clone(), path.to_path_buf());
+    file_folded(&mut index.folded_objects, &index.objects, family, &uuid);
+}
+
+/// A UUID as objects and signals are compared: in lower case (RFC 0011: every UUID comparison
+/// ignores case). Borrowed when it is lower case already, which a lookup of a canonical UUID
+/// always is.
+pub fn fold_uuid(uuid: &str) -> std::borrow::Cow<'_, str> {
+    if uuid.is_ascii() && !uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Borrowed(uuid)
+    } else {
+        std::borrow::Cow::Owned(uuid.to_lowercase())
+    }
+}
+
+/// Files the object `uuid` of `family` under its folded UUID in `folded`, unless an earlier
+/// object of the family already is (the first of two that fold together keeps the key).
+fn file_folded(
+    folded: &mut IndexMap<String, IndexMap<String, usize>>,
+    objects: &IndexMap<String, IndexMap<String, Object>>,
+    family: &str,
+    uuid: &str,
+) {
+    let Some(at) = objects
+        .get(family)
+        .and_then(|bucket| bucket.get_index_of(uuid))
+    else {
+        return;
+    };
+    let key = fold_uuid(uuid).into_owned();
+    folded
+        .entry(family.to_owned())
+        .or_default()
+        .entry(key)
+        .or_insert(at);
 }
 
 /// The `uuid` of a signal definition: an entry of `objective.signals` that is a mapping with a
@@ -1896,6 +1935,12 @@ impl Index {
         path: PathBuf,
         document: Arc<Document>,
     ) -> bool {
+        // An object is the one its UUID names in any case: the shard of `abc` replaces the
+        // object written `ABC`, which keeps its key (and its place in index order).
+        let uuid = self
+            .object(family, uuid)
+            .map_or_else(|| uuid.to_owned(), |object| object.uuid.clone());
+        let uuid = uuid.as_str();
         let Some(bucket) = self.objects.get_mut(family) else {
             return false;
         };
@@ -1910,6 +1955,7 @@ impl Index {
             },
         );
         self.file_paths.insert(uuid.to_owned(), path.clone());
+        file_folded(&mut self.folded_objects, &self.objects, family, uuid);
         let source = Source {
             path,
             family: family.to_owned(),
@@ -2076,9 +2122,45 @@ impl Index {
         self.family("objective")
     }
 
-    /// The object `uuid` of `family`.
+    /// The object `uuid` of `family`, by the UUID as the index keys it. A reference written in
+    /// another case is [`Index::object`]'s.
     pub fn get(&self, family: &str, uuid: &str) -> Option<&Object> {
         self.objects.get(family)?.get(uuid)
+    }
+
+    /// The object of `family` a reference to `uuid` names, whatever the case it is written in
+    /// (UUIDs compare without regard to case, RFC 0011): the object keyed exactly `uuid`, else
+    /// the first object of the family, in index order, whose UUID folds to the same text. One
+    /// lookup, or two for a UUID written in another case than the object's. This is what a
+    /// `detection_model`, an `objective.threats` entry and a `threat.chaining[].vector` resolve
+    /// by; the object's own UUID, as written, is its `uuid`.
+    pub fn object(&self, family: &str, uuid: &str) -> Option<&Object> {
+        let bucket = self.objects.get(family)?;
+        if let Some(object) = bucket.get(uuid) {
+            return Some(object);
+        }
+        let at = self
+            .folded_objects
+            .get(family)?
+            .get(fold_uuid(uuid).as_ref())?;
+        bucket.get_index(*at).map(|(_, object)| object)
+    }
+
+    /// The object `uuid` names in the first family, in index order, that has one
+    /// ([`Index::object`]).
+    pub fn find(&self, uuid: &str) -> Option<&Object> {
+        self.objects
+            .keys()
+            .find_map(|family| self.object(family, uuid))
+    }
+
+    /// The UUID, as written, of the object or library signal a reference to `uuid` names in any
+    /// case: what links and listings use, so that a reference to an object and the object itself
+    /// are one node. `None` when neither exists.
+    pub fn canonical(&self, uuid: &str) -> Option<&str> {
+        self.find(uuid)
+            .map(|object| object.uuid.as_str())
+            .or_else(|| self.signal(uuid).map(|signal| signal.uuid.as_str()))
     }
 
     /// The object `uuid`, looked up across the rules, threats and objectives
@@ -2110,9 +2192,10 @@ impl Index {
 
     /// The references that name `uuid`.
     pub fn referrers<'a>(&'a self, uuid: &'a str) -> impl Iterator<Item = &'a Reference> + 'a {
+        let folded = fold_uuid(uuid);
         self.references
             .iter()
-            .filter(move |reference| reference.target == uuid)
+            .filter(move |reference| fold_uuid(&reference.target) == folded)
     }
 }
 

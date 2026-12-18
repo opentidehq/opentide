@@ -35,8 +35,9 @@ pub fn bucket<'i>(index: &'i Index, family: &str) -> Vec<(&'i str, Node<'i>)> {
         .unwrap_or_default()
 }
 
+/// The root of the object of `family` a reference names, in any case ([`Index::object`]).
 fn lookup<'i>(index: &'i Index, family: &str, uuid: &str) -> Option<Node<'i>> {
-    index.objects.get(family)?.get(uuid)?.root()
+    index.object(family, uuid)?.root()
 }
 
 /// The techniques an object lists itself, in authored order.
@@ -48,8 +49,8 @@ pub fn own_techniques(root: Node<'_>) -> Vec<String> {
 }
 
 /// An objective's techniques: its own, else those of each threat it covers
-/// that exists, each once. A threat is found by its UUID as written, as
-/// `validate` resolves `objective.threats`.
+/// that exists, each once. A threat is found in any case, as `validate` resolves
+/// `objective.threats`.
 fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
     let own = own_techniques(objective);
     if !own.is_empty() {
@@ -74,16 +75,16 @@ fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
 /// What a rule's `detection_model` names, as `validate` resolves it: the
 /// objective it implements, as the index keys it, and the signal it narrows
 /// that to, when it names one. A signal is found by [`Index::signal`], in any
-/// case, and implemented through its owner; an objective is found by its UUID
-/// as written. `None` when it names no objective of the index.
+/// case, and implemented through its owner; an objective is found in any case too
+/// ([`Index::object`]). `None` when it names no objective of the index.
 fn implemented<'i>(rule: Node<'_>, index: &'i Index) -> Option<(&'i str, Option<&'i Signal>)> {
     let Some(Value::Str(target)) = get(rule, "detection_model").map(Node::value) else {
         return None;
     };
     let signal = index.signal(target);
     let owner = signal.map_or(target, |signal| signal.owner.as_str());
-    let (key, _) = index.objects.get("objective")?.get_key_value(owner)?;
-    Some((key, signal))
+    let objective = index.object("objective", owner)?;
+    Some((objective.uuid.as_str(), signal))
 }
 
 /// The objective a rule implements: its `detection_model`, or the owner of
@@ -100,8 +101,8 @@ pub fn rule_objective_uuid<'i>(rule: Node<'_>, index: &'i Index) -> Option<&'i s
 }
 
 /// A UUID as coverage reports it: without the whitespace around it, in lower
-/// case. Only what is written out is folded; an object is still found by its
-/// UUID as written.
+/// case. Only what is written out is folded; an object is found by
+/// [`Index::object`], which folds on its own.
 fn fold(uuid: &str) -> String {
     uuid.trim().to_lowercase()
 }
