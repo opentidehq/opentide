@@ -1,0 +1,41 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/search_expression__valid.empty_parens.spl
+---
+SOURCE_FILE@0..108
+  PIPELINE@0..108
+    BARE_SEARCH@0..108
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+      WHITESPACE@10..11 " "
+      FIELD_VALUE@11..72
+        FIELD_REF@11..28
+          IDENTIFIER@11..28
+            IDENT@11..28 "Processes.process"
+        EQ@28..29 "="
+        FIELD_VALUE_RHS@29..72
+          GLOB@29..72
+            GLOB_TOKEN@29..72 "*System.Security.Principal.WindowsIdentity*"
+      WHITESPACE@72..73 " "
+      SEARCH_BOOLEAN@73..75
+        OR_KW@73..75 "OR"
+      WHITESPACE@75..76 " "
+      FIELD_VALUE@76..108
+        FIELD_REF@76..93
+          IDENTIFIER@76..93
+            IDENT@76..93 "Processes.process"
+        EQ@93..94 "="
+        FIELD_VALUE_RHS@94..108
+          GLOB@94..108
+            GLOB_TOKEN@94..105 "*GetCurrent"
+            L_PAREN@105..106 "("
+            R_PAREN@106..107 ")"
+            GLOB_TOKEN@107..108 "*"
+--

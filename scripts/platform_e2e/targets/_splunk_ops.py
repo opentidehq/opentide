@@ -254,11 +254,22 @@ def step_auth(lc: Any) -> None:
         )
 
 
+def _tenant_failure(run: Any) -> dict[str, Any] | None:
+    """The entry of a deploy's `failures` that is a tenant's (no rule: no `id`), if any."""
+    for failure in run.get("failures", default=[]) or []:
+        if failure.get("tenant") and not failure.get("id"):
+            return failure
+    return None
+
+
 def step_failure_codes(lc: Any) -> None:
     """The codes the diagnostics page documents for a tenant that refuses or cannot be reached:
-    `validate query --live` fails with `authentication_failed` and names the tenant under
-    `refused_tenants` (a 401 is not a rejected query), and deploy's failure carries the same
-    code for the same refusal (a 401, a 403, a TLS failure `tenant_unreachable`)."""
+    `validate query --live` fails with `authentication_failed` for a refused token (401) and for
+    a role it refuses (403), naming the tenant under `tenant` (`refused_tenants` lists them when
+    there are several; a refusal is not a rejected query), and with `tenant_unreachable` for a
+    certificate that is not trusted. `deploy` words the same refusals as docs/cli/deploy.md says:
+    a refused token or certificate fails the tenant (`command_failed`, a `failures` entry with the
+    tenant and no rule), a role without write fails the rule (`issues_found`)."""
     env = _env(lc)
     read_only = env.get("E2E_SPLUNK_TOKEN_RO")
     rule = _scheduled(f"{lc.prefix} codes one")
@@ -268,34 +279,53 @@ def step_failure_codes(lc: Any) -> None:
         live = box.run("validate", "query", "--live", "--platform", "splunk")
         lc.expect(
             live.get("failure", "code") == "authentication_failed"
-            and "lab" in (live.get("refused_tenants") or [])
+            and live.get("tenant") == "lab"
             and not live.get("rejected"),
             "codes: validate query --live with a refused token is authentication_failed",
             failure=live.get("failure"),
-            refused=live.get("refused_tenants"),
+            tenant=live.get("tenant"),
             rejected=str(live.get("rejected"))[:200],
         )
         deploy = box.deploy("--all")
         lc.expect(
-            deploy.get("failure", "code") == "authentication_failed",
-            "codes: deploy with a refused token is authentication_failed",
+            deploy.exit_code == 1
+            and deploy.get("failure", "code") == "command_failed"
+            and _tenant_failure(deploy) is not None,
+            "codes: deploy with a refused token fails the tenant (command_failed)",
             failure=deploy.get("failure"),
+            failures=deploy.get("failures"),
         )
         if read_only:
             box.set_env(E2E_SPLUNK_TOKEN=read_only)
             forbidden = box.deploy("--all")
             lc.expect(
-                forbidden.get("failure", "code") == "authentication_failed",
-                "codes: deploy by a role without write is authentication_failed (its rights)",
+                forbidden.exit_code == 1
+                and forbidden.get("failure", "code") == "issues_found"
+                and _tenant_failure(forbidden) is None,
+                "codes: deploy by a role without write fails the rule (issues_found)",
                 failure=forbidden.get("failure"),
+                failures=forbidden.get("failures"),
             )
         box.set_env(E2E_SPLUNK_TOKEN=env["E2E_SPLUNK_TOKEN"])
         box.set_toml(toml(lc, sb.tenant_block(env, "lab", ssl="true")))
+        tls_live = box.run("validate", "query", "--live", "--platform", "splunk")
+        lc.expect(
+            tls_live.get("failure", "code") == "tenant_unreachable"
+            and not tls_live.get("rejected"),
+            "codes: validate query --live to a tenant whose certificate is not trusted is "
+            "tenant_unreachable",
+            failure=tls_live.get("failure"),
+            rejected=str(tls_live.get("rejected"))[:200],
+        )
         tls = box.deploy("--all")
         lc.expect(
-            tls.get("failure", "code") == "tenant_unreachable",
-            "codes: deploy to a tenant whose certificate is not trusted is tenant_unreachable",
+            tls.exit_code == 1
+            and tls.get("failure", "code") == "command_failed"
+            and _tenant_failure(tls) is not None,
+            "codes: deploy to a tenant whose certificate is not trusted fails the tenant "
+            "(command_failed)",
             failure=tls.get("failure"),
+            failures=tls.get("failures"),
         )
 
 

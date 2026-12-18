@@ -222,7 +222,11 @@ pub const BLOCK_KEYS: [&str; 52] = [
 /// whose request schema (`RuleCreateProps`) gives `interval` (default
 /// `5m`), `from` (default `now-6m`), `to` (default `now`) and `max_signals`
 /// (default `100`, the `DEFAULT_MAX_SIGNALS` of the `security_solution`
-/// plugin).
+/// plugin). `threat_indicator_path` is the one default read from Kibana
+/// itself, not from the reference: an indicator match rule created without
+/// it is held with `threat.indicator` (the plugin's
+/// `DEFAULT_INDICATOR_SOURCE_PATH`), recorded on Kibana 8.19.25 and 9.5.6
+/// (#4010).
 fn kibana_default(key: &str) -> Option<Json> {
     if !BLOCK_KEYS.contains(&key) {
         return None;
@@ -232,6 +236,7 @@ fn kibana_default(key: &str) -> Option<Json> {
         "interval" => Json::Str("5m".into()),
         "from" => Json::Str("now-6m".into()),
         "to" => Json::Str("now".into()),
+        "threat_indicator_path" => Json::Str("threat.indicator".into()),
         _ => return None,
     })
 }
@@ -275,11 +280,45 @@ pub fn holds(remote: &Json, compiled: &Json) -> bool {
     })
 }
 
+/// The job a machine learning rule names, in the form Kibana holds it: a rule
+/// sent with one job as a string (`"job"`) is answered with a list of that
+/// job (`["job"]`), on Kibana 8.19 and 9.5 (#4012). The one item of a list
+/// of one string, `None` for any other value.
+fn only_job(value: &Json) -> Option<&Json> {
+    match value {
+        Json::Array(jobs) => match jobs.as_slice() {
+            [job @ Json::Str(_)] => Some(job),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `expected`, the body a replace sends, with a machine learning rule's job
+/// in the form `remote` holds it ([`only_job`]): a drift report then names a
+/// job that differs, not the string a list of one was sent as.
+fn in_held_form(expected: Json, remote: &Json) -> Json {
+    let Json::Object(mut members) = expected else {
+        return expected;
+    };
+    let key = "machine_learning_job_id";
+    if let (Some(sent @ Json::Str(_)), Some(held)) = (members.get(key), remote.get(key))
+        && only_job(held) == Some(sent)
+    {
+        members.insert(key.into(), held.clone());
+    }
+    Json::Object(members)
+}
+
 /// The tenant's value for `key` (`held`) without what Kibana adds to the
 /// form the deploy sends (`sent`): each `required_fields` entry's `ecs`, each
-/// action's `uuid`, and the default `frequency` of an action sent without one.
+/// action's `uuid`, the default `frequency` of an action sent without one,
+/// and the list a single machine learning job is held as ([`only_job`]).
 fn as_sent(key: &str, sent: &Json, held: &Json) -> Json {
     match (key, held) {
+        ("machine_learning_job_id", held) if matches!(sent, Json::Str(_)) => {
+            only_job(held).unwrap_or(held).clone()
+        }
         ("required_fields", Json::Array(entries)) => Json::Array(
             entries
                 .iter()
@@ -2401,7 +2440,7 @@ pub fn audit_held(
             let body = with_held_placeholders(&request.body, remote);
             let (payload, block) = parts(&body);
             let expected = update_body(remote, &replaced(payload, request.disabled), block);
-            crate::drift::diff(&expected, remote, &DRIFT)
+            crate::drift::diff(&in_held_form(expected, remote), remote, &DRIFT)
         },
     )
 }
@@ -5430,6 +5469,110 @@ mod tests {
         assert!(!is_action_frequency("actions[x].frequency"));
         assert!(!is_action_frequency("actions[0].frequency.summary"));
         assert!(!is_action_frequency("response_actions[0].frequency"));
+    }
+
+    /// The audit of a rule sent as `sent` (a dry run's payload) against the
+    /// rule Kibana holds (`held`): its state, and the paths it names.
+    fn audited(sent: &str, held: &str) -> (crate::connector::AuditState, Vec<String>) {
+        let request = crate::connector::AuditRequest {
+            rule_id: "r".into(),
+            expect: crate::connector::Expect::Present,
+            disabled: false,
+            body: rule_json(sent),
+            compiled: None,
+        };
+        let audit = audit_held(&request, Some(&rule_json(held)));
+        let paths = audit.differences.iter().map(|d| d.path.clone()).collect();
+        (audit.state, paths)
+    }
+
+    /// #4010: Kibana holds an indicator match rule sent without
+    /// `threat_indicator_path` with its default, `threat.indicator`: the
+    /// deploy and drift take it as sent. Another path, held for a rule that
+    /// sent none, is a difference, and so is the default held for a rule that
+    /// sent another path.
+    #[test]
+    fn an_indicator_match_without_an_indicator_path_is_held_with_kibanas_default() {
+        use crate::connector::AuditState::{Drifted, InSync};
+        const SENT: &str =
+            r#"{"rule_id": "r", "type": "threat_match", "name": "N", "enabled": true}"#;
+        let held = |path: &str| {
+            format!(
+                r#"{{"rule_id": "r", "type": "threat_match", "name": "N", "enabled": true,
+                    "threat_indicator_path": "{path}"}}"#
+            )
+        };
+        assert_eq!(audited(SENT, &held("threat.indicator")), (InSync, vec![]));
+        assert!(holds(
+            &rule_json(&held("threat.indicator")),
+            &rule_json(SENT)
+        ));
+        assert_eq!(
+            audited(SENT, &held("custom.path")),
+            (Drifted, vec!["threat_indicator_path".to_owned()])
+        );
+        let named = SENT.replace(
+            r#""enabled": true"#,
+            r#""enabled": true, "threat_indicator_path": "custom.path""#,
+        );
+        assert_eq!(
+            audited(&named, &held("threat.indicator")),
+            (Drifted, vec!["threat_indicator_path".to_owned()])
+        );
+        assert_eq!(audited(&named, &held("custom.path")), (InSync, vec![]));
+    }
+
+    /// #4012: Kibana answers a machine learning rule's one job as a list,
+    /// `["job"]`, for the string a deploy sends: the same job. A different
+    /// job, more than one, or a list sent for a string are differences.
+    #[test]
+    fn a_machine_learning_job_held_as_a_list_of_one_is_the_job_sent() {
+        use crate::connector::AuditState::{Drifted, InSync};
+        let sent = |job: &str| {
+            format!(
+                r#"{{"rule_id": "r", "type": "machine_learning", "name": "N", "enabled": true,
+                    "machine_learning_job_id": {job}, "anomaly_threshold": 50}}"#
+            )
+        };
+        let job = r#"["auth_rare_user"]"#;
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(job)),
+            (InSync, vec![])
+        );
+        assert!(holds(
+            &rule_json(&sent(job)),
+            &rule_json(&sent(r#""auth_rare_user""#))
+        ));
+        // A list sent and held is as before, and so is a string held.
+        assert_eq!(audited(&sent(job), &sent(job)), (InSync, vec![]));
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(r#""auth_rare_user""#)),
+            (InSync, vec![])
+        );
+        let differs = (Drifted, vec!["machine_learning_job_id".to_owned()]);
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(r#"["other"]"#)),
+            differs
+        );
+        assert_eq!(
+            audited(
+                &sent(r#""auth_rare_user""#),
+                &sent(r#"["auth_rare_user", "other"]"#)
+            ),
+            differs
+        );
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(r#"[]"#)),
+            differs
+        );
+        assert!(!holds(
+            &rule_json(&sent(r#"["other"]"#)),
+            &rule_json(&sent(r#""auth_rare_user""#))
+        ));
+        assert!(!holds(
+            &rule_json(&sent(r#"["auth_rare_user", "other"]"#)),
+            &rule_json(&sent(r#""auth_rare_user""#))
+        ));
     }
 
     /// Drift reads Kibana's default `frequency` on an action sent without

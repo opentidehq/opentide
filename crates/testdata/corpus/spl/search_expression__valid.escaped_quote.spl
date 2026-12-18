@@ -1,0 +1,2 @@
+``` prod:search_expression valid
+index=main kubernetes.io/last-applied-configuration=*\"privileged\":true* | stats count by userAgent requestObject.metadata.annotations.kubernetes.io/last-applied-configuration

@@ -250,27 +250,4 @@ class SplunkContainer(Target):
             yield SplunkSession(exports)
 
 
-_FAILURE_CODES = (
-    "A refused token (HTTP 401), a role without write (403) and an untrusted certificate are "
-    "`query_rejected` (validate query --live, the 401 listed as a rejected query) or "
-    "`command_failed` / `issues_found` (deploy) where docs/cli/diagnostics.md documents "
-    "`authentication_failed` and `tenant_unreachable` for the same refusals; https://github.com/opentidehq/opentide/issues/4014"
-)
-
-
-TARGETS = [
-    SplunkContainer(
-        "9.4",
-        known_failures={
-            "splunk_failure_codes": _FAILURE_CODES,
-            "wrong_credentials": _FAILURE_CODES,
-        },
-    ),
-    SplunkContainer(
-        "10.6",
-        known_failures={
-            "splunk_failure_codes": _FAILURE_CODES,
-            "wrong_credentials": _FAILURE_CODES,
-        },
-    ),
-]
+TARGETS = [SplunkContainer("9.4"), SplunkContainer("10.6")]

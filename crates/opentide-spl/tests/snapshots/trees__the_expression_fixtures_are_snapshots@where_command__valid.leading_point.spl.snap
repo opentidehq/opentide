@@ -1,0 +1,52 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/where_command__valid.leading_point.spl
+---
+SOURCE_FILE@0..76
+  PIPELINE@0..76
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    WHERE_COMMAND@2..76
+      WHERE_KW@2..7 "where"
+      WHITESPACE@7..8 " "
+      BIN_EXPR@8..76
+        BIN_EXPR@8..21
+          IDENTIFIER@8..15
+            IDENT@8..15 "user_dc"
+          WHITESPACE@15..16 " "
+          GE@16..18 ">="
+          WHITESPACE@18..19 " "
+          NUMBER@19..21
+            NUMBER_TOKEN@19..21 "10"
+        WHITESPACE@21..22 " "
+        AND_LOWER_KW@22..25 "and"
+        WHITESPACE@25..26 " "
+        BIN_EXPR@26..49
+          NUMBER@26..29
+            DOT@26..27 "."
+            NUMBER_TOKEN@27..29 "25"
+          WHITESPACE@29..30 " "
+          GT@30..31 ">"
+          WHITESPACE@31..32 " "
+          PAREN_EXPR@32..49
+            L_PAREN@32..33 "("
+            BIN_EXPR@33..48
+              IDENTIFIER@33..40
+                IDENT@33..40 "success"
+              SLASH@40..41 "/"
+              IDENTIFIER@41..48
+                IDENT@41..48 "failure"
+            R_PAREN@48..49 ")"
+        WHITESPACE@49..50 " "
+        AND_LOWER_KW@50..53 "and"
+        WHITESPACE@53..54 " "
+        BIN_EXPR@54..76
+          IDENTIFIER@54..63
+            IDENT@54..63 "failed_dc"
+          WHITESPACE@63..64 " "
+          GT@64..65 ">"
+          WHITESPACE@65..66 " "
+          IDENTIFIER@66..76
+            IDENT@66..76 "success_dc"
+--
