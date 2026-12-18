@@ -76,10 +76,23 @@ pub(super) fn commas(p: &mut Parser<'_>) {
 }
 
 /// The current field name as an identifier node.
+///
+/// A single quote glued to the end of the name, which closes nothing, is part
+/// of it: Splunk reads `fields - count'` and removes the field `count'`
+/// (ESCU's `detect_windows_dns_sigred_via_zeek`, #4030). A quote that opens
+/// a string (`'count'`) is a string token, never a stray one.
 pub(super) fn name_leaf(p: &mut Parser<'_>) {
     let kind = p.current();
+    let end = p.current_range().map(|range| range.end());
     let m = p.start();
     p.bump_as(kind);
+    if end.is_some()
+        && p.current() == K::SEARCH_WORD_TOKEN.raw()
+        && p.current_text() == "'"
+        && p.current_range().map(|range| range.start()) == end
+    {
+        p.bump();
+    }
     m.complete(p, K::IDENTIFIER.raw());
 }
 
@@ -161,9 +174,12 @@ fn aggregate_argument(p: &mut Parser<'_>) -> bool {
         leaf(p, K::STR, K::STRING_TOKEN);
     } else if kind == K::NUMBER_TOKEN.raw() {
         leaf(p, K::NUMBER, K::NUMBER_TOKEN);
-    } else if kind == K::SEARCH_WORD_TOKEN.raw() && signed_name(p.current_text()) {
-        // `min(-time)`: a field whose name starts with `-` (ESCU's o365
-        // searches, #4030).
+    } else if kind == K::SEARCH_WORD_TOKEN.raw()
+        && (signed_name(p.current_text()) || dotted_name(p.current_text()))
+    {
+        // `min(-time)`, `values(.process_hash)`: a field whose name starts
+        // with `-` or `.` (ESCU's o365 and system information searches,
+        // #4030).
         let m = p.start();
         p.bump_as(K::FIELD_WORD.raw());
         m.complete(p, K::IDENTIFIER.raw());
@@ -178,6 +194,17 @@ fn signed_name(word: &str) -> bool {
     word.strip_prefix('-').is_some_and(|name| {
         name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// `.name`, a name after a point (`.process_hash`, `.a.b`): what Splunk's
+/// `stats` takes as a field, where `eval` reads a number that is no number.
+fn dotted_name(word: &str) -> bool {
+    word.strip_prefix('.').is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
     })
 }
 
@@ -280,9 +307,17 @@ fn by_field(p: &mut Parser<'_>) -> bool {
 
 /// `by a, b span=1h`: fields, with options among or after them. In a chart,
 /// a `where` ends it.
-fn by_clause(p: &mut Parser<'_>, chart: bool) {
+///
+/// `tstats` also takes options before the first field: Splunk reads
+/// `by span=1h _time` (ESCU's port scan searches, #4030). `stats` refuses
+/// them ("The argument 'span=1h' is invalid"), so they are `tstats`' alone.
+fn by_clause(p: &mut Parser<'_>, chart: bool, leading_options: bool) {
     let m = p.start();
     p.bump_as(K::BY_KW.raw());
+    while leading_options && at_stats_option(p) {
+        command_option(p);
+        p.eat(K::COMMA.raw());
+    }
     if !by_field(p) {
         p.error("expected a field after `by`");
     }
@@ -320,7 +355,7 @@ fn tail(p: &mut Parser<'_>, chart: bool) {
         m.complete(p, K::OVER_CLAUSE.raw());
     }
     if kw(p, "by") {
-        by_clause(p, chart);
+        by_clause(p, chart, false);
     }
 }
 
@@ -523,7 +558,7 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
         search::search_expression_before_by(p);
     }
     if kw(p, "by") {
-        by_clause(p, false);
+        by_clause(p, false, true);
     }
     m.complete(p, K::TSTATS_COMMAND.raw());
 }

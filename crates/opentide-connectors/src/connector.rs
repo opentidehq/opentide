@@ -667,6 +667,30 @@ impl DeployError {
         matches!(self.connector.as_deref(), Some(ConnectorError::Cancelled))
     }
 
+    /// Whether the tenant refused the credential: an HTTP `401`, or a `403`
+    /// for a role it refuses, in the connector's words
+    /// ([`ConnectorError::refused_credential`]) or the platform's own code
+    /// (`authentication_failed`, `<platform>_tenant_unauthorized`, ...). A
+    /// rule the tenant refused is not one. What a command reports as
+    /// `authentication_failed`.
+    pub fn refused_credential(&self) -> bool {
+        if let Some(error) = self.connector.as_deref() {
+            if error.refused_credential() {
+                return true;
+            }
+            // A sign-in that failed on the tenant's side is no refusal,
+            // whatever code the platform gave it.
+            if matches!(error, ConnectorError::Authentication { .. }) {
+                return false;
+            }
+        }
+        let code = self.failure.code;
+        code == "authentication_failed"
+            || code == "graylog_tenant_unauthenticated"
+            || code == "sentinel_one_unauthorized"
+            || code.ends_with("_tenant_unauthorized")
+    }
+
     /// The connector error this failure came from; one a [`Deployer`] built
     /// itself is the tenant's refusal, with its message and `detail` field.
     pub fn into_connector(self) -> ConnectorError {
@@ -2162,6 +2186,69 @@ mod tests {
             unauthorized.into_tenant_failure().failure.code,
             "authentication_failed"
         );
+    }
+
+    /// A refused credential is a 401 (or a sign-in the tenant refused) or a
+    /// 403 for a role, whatever the platform's own code; a rule the tenant
+    /// refused, an unreachable tenant and a sign-in that failed on the
+    /// tenant's side are not.
+    #[test]
+    fn a_failure_is_a_refused_credential_by_the_connector_error_or_the_platforms_code() {
+        let refused = |error: ConnectorError| DeployError::from(error).refused_credential();
+        assert!(refused(ConnectorError::authentication(
+            "splunk",
+            "soc",
+            Some(401),
+            "no"
+        )));
+        assert!(refused(ConnectorError::authentication(
+            "splunk", "soc", None, "no"
+        )));
+        assert!(refused(ConnectorError::forbidden("elastic", "soc", "no")));
+        assert!(!refused(ConnectorError::authentication(
+            "elastic",
+            "soc",
+            Some(503),
+            "no"
+        )));
+        assert!(!refused(ConnectorError::authentication(
+            "elastic",
+            "soc",
+            Some(429),
+            "no"
+        )));
+        assert!(!refused(ConnectorError::refused(
+            "splunk",
+            "soc",
+            Some(403),
+            "no",
+            None
+        )));
+        assert!(!refused(ConnectorError::refused(
+            "splunk",
+            "soc",
+            Some(400),
+            "no",
+            None
+        )));
+        assert!(!refused(ConnectorError::Cancelled));
+        // The platform's code replaces the connector's, the refusal stays.
+        let coded = CodedError::new(
+            "graylog_tenant_unauthorized",
+            ConnectorError::authentication("graylog", "soc", Some(401), "no"),
+        )
+        .into_tenant_failure();
+        assert_eq!(coded.failure.code, "graylog_tenant_unauthorized");
+        assert!(coded.refused_credential());
+        // A failure a deployer built itself, by its code.
+        let built = |code| DeployError::tenant(DeployFailure::new(code, "no")).refused_credential();
+        assert!(built("sentinel_one_unauthorized"));
+        assert!(built("sysdig_tenant_unauthorized"));
+        assert!(built("graylog_tenant_unauthenticated"));
+        assert!(built("authentication_failed"));
+        assert!(!built("sysdig_tenant_unreachable"));
+        assert!(!built("graylog_request_failed"));
+        assert!(!built("sentinel_one_rule_invalid"));
     }
 
     #[test]

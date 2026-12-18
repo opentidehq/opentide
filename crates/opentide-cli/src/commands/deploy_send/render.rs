@@ -647,6 +647,7 @@ impl Sender<'_, '_> {
         let before_any =
             !interrupted && self.before_any_rule(at.connection, platform, at.tenant, log);
         let code = (rendering.tenant_code)(&error);
+        let refused = error.refused_credential();
         let (logged, row) = match rendering.tenant_text {
             _ if rendering.raiser.is_some() => {
                 let raised = (rendering
@@ -697,7 +698,7 @@ impl Sender<'_, '_> {
             } else {
                 &row
             };
-            self.unused(platform, at.tenant, log, listed);
+            self.unused(platform, at.tenant, log, listed, refused);
             return Ok(());
         }
         self.failed = true;
@@ -715,6 +716,7 @@ impl Sender<'_, '_> {
 /// SentinelOne's console refusal, by its code: each kind's event, the row's
 /// error leading with the code (#1894), a refused key failing the tenant.
 fn sentinel_one_raised(error: DeployError, at: &At<'_>) -> Raised {
+    let refused = error.refused_credential();
     let failure = &error.failure;
     let detail = failure.field("detail").unwrap_or_default();
     match failure.code {
@@ -760,6 +762,7 @@ fn sentinel_one_raised(error: DeployError, at: &At<'_>) -> Raised {
         failure.code, at.verb, at.tenant, failure.message
     ))
     .stopping(stops)
+    .refusing(refused)
 }
 
 /// CrowdStrike's refusal: logged as a fatal error with the answer's context.

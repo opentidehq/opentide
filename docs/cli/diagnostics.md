@@ -337,6 +337,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_forbidden`](#graylog_forbidden) | Graylog refused a request for want of a permission. |
 | [`graylog_leading_wildcard`](#graylog_leading_wildcard) | A Graylog query term starts with `*` or `?`. |
 | [`graylog_list_shape`](#graylog_list_shape) | A Graylog list field is not a string or a list of distinct, non-blank strings. |
+| [`graylog_notification_unchecked`](#graylog_notification_unchecked) | Deploy could not read a notification a Graylog event definition names, so nothing checked that it exists. |
 | [`graylog_open_range`](#graylog_open_range) | A Graylog range has an open end, which Graylog's validator refuses. |
 | [`graylog_overlapping_window`](#graylog_overlapping_window) | A Graylog filter searches a window longer than its interval. |
 | [`graylog_priority`](#graylog_priority) | A Graylog block's priority is not one of Graylog's priorities. |
@@ -748,7 +749,9 @@ Correct the asset name, or declare the asset under `[[assets]]`.
 
 A tenant refused the check itself, not a query: its credentials, or the account's rights on it.
 
-Exit 1, as `failure.code` of `validate query --live`. The run goes on: that tenant's remaining queries are not sent and the next tenant is checked; `refused_tenants` names every tenant that refused, and `rejected` lists every query any tenant refused as invalid. A query refused as invalid is `query_rejected`. Deploy failures, `doctor` and the SDKs use the same code for the same refusal.
+Exit 1, as `failure.code` of `validate query --live`. The run goes on: that tenant's remaining queries are not sent and the next tenant is checked; `tenant` names the first tenant that refused, `refused_tenants` names them all when there are several, and `rejected` lists every query any tenant refused as invalid. A query refused as invalid is `query_rejected`. Splunk's `401` (a token it refuses) and `403` (a role it refuses) are this code, whichever call of the check they answer. `doctor` and the SDKs use the same code for the same refusal.
+
+`opentide deploy` reports it as `failure.code` when no rule failed and every tenant that failed refused its credential (an HTTP `401`, or a role the tenant refuses, on any platform): `tenant` names the first tenant, `refused_tenants` names them all when there are several, and `failures` holds each tenant's own entry. A tenant that failed another way too (one it cannot reach, an unset variable) makes the run `command_failed`; a rule the tenant refuses, a `403` on a write among them, is `issues_found` ([a real run](./deploy.md#a-real-run)). Earlier releases reported it as `command_failed`.
 
 ### Example
 
@@ -6217,7 +6220,7 @@ Find the definition by its title (on 7.2, by the `opentide.<uuid>` tag). Delete 
 
 Graylog refuses to change or delete an event definition outside the default scope.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered "Immutable entity cannot be modified" or "Non-deletable entity cannot be deleted": the definition's `_scope` is not `DEFAULT` (a content pack or Illuminate installed it). Deploy always sends `_scope: DEFAULT` and never changes a scope.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). The definition's `_scope` is not `DEFAULT` (a content pack or Illuminate installed it). Deploy reads the scope before an update and stops there, sending nothing; Graylog's own answer to a change ("Immutable entity cannot be modified", 7.x's HTTP 500 "Entity scope cannot be modified.") and to a delete ("Non-deletable entity cannot be deleted") is this error too. Deploy always sends `_scope: DEFAULT` and never changes a scope.
 
 ### Example
 
@@ -6249,12 +6252,12 @@ Remove or change the dependent definitions named in the message, then deploy aga
 
 Graylog refused an event definition, naming the fields at fault.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 400 with `{"errors": {<field>: [<message>]}}`: a value it does not accept, such as a stream or notification id that does not exist.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 400 with `{"errors": {<field>: [<message>]}}`: a value it does not accept. Graylog saves a definition that names a notification it does not hold, so before a create or an update deploy reads each notification (`GET /api/events/notifications/<id>`, which needs `eventnotifications:read`); one Graylog answers "doesn't exist" for is this error on `notifications`, and nothing is written. A notification deploy cannot read (a token without `eventnotifications:read`, a route's 404, a 5xx) does not fail the rule: Graylog decides, and deploy warns `graylog_notification_unchecked`.
 
 ### Example
 
 ```text illustrative
-graylog_definition_invalid: notifications: Notification 65f0c0ffee0123456789abcf doesn't exist
+graylog_definition_invalid: notifications: Notification 65f0c0ffee0123456789abcf doesn't exist; nothing is saved
 ```
 
 ### How to fix
@@ -6407,7 +6410,7 @@ Upgrade the tenant, or remove the field from the block.
 
 Graylog refused a request for want of a permission.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 403; the rule fails and the next one is sent. The token's user needs `eventdefinitions:create`, `eventdefinitions:read`, `eventdefinitions:edit` and `eventdefinitions:delete`, and `streams:read` on every stream a definition names.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 403; the rule fails and the next one is sent. The token's user needs `eventdefinitions:create`, `eventdefinitions:read`, `eventdefinitions:edit` and `eventdefinitions:delete`, and `streams:read` on every stream a definition names. Nothing else is needed (`eventnotifications:read` is optional: without it deploy warns `graylog_notification_unchecked` and cannot refuse a notification id the tenant does not hold): deploy reads the server's version from `GET /api/`, which asks for no permission.
 
 ### Example
 
@@ -6454,6 +6457,22 @@ configurations:
 ### How to fix
 
 Write one string, or a list whose items are non-blank and not repeated.
+
+## graylog_notification_unchecked
+
+Deploy could not read a notification a Graylog event definition names, so nothing checked that it exists.
+
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0), once per rule that names such a notification, listing each id and the answer Graylog gave. Before a create or an update deploy reads each notification (`GET /api/events/notifications/<id>`, which needs `eventnotifications:read`) to refuse an id Graylog does not hold (`graylog_definition_invalid`). Graylog itself saves a definition that names an unknown notification, so when the read fails (HTTP 403 for want of `eventnotifications:read`, which the documented least-privilege token does not have; a 404 that is not Graylog's "doesn't exist", such as a proxy's; a 5xx) the id is unchecked, and a wrong one deploys without an error and notifies nothing. The check stays optional so that a token without the permission still deploys: deploy goes on.
+
+### Example
+
+```text illustrative
+graylog_notification_unchecked: could not read the notification(s) the definition names: 65f0c0ffee0123456789abcf (HTTP 403: the token lacks `eventnotifications:read`); opentide does not check that they exist, and Graylog will not check them either, so an id Graylog does not hold is saved without an error; grant `eventnotifications:read` to check them before saving
+```
+
+### How to fix
+
+Grant the deploy token `eventnotifications:read` so that deploy refuses an unknown notification before anything is written, or check by hand that each id in the tenant's `notification_ids` table is a notification the tenant holds. For a 404 or a 5xx, check the tenant's address, proxy and health, then deploy again.
 
 ## graylog_open_range
 
@@ -6599,19 +6618,19 @@ Escape the character (`\#`) when you mean it literally.
 
 A Graylog regex holds an unescaped double quote.
 
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. The regex then matches nothing.
+Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. Lucene reads a paired `"…"` in a regex as a literal string, so the quotes are not matched as characters: `/.*"c:".*/` matches `c:`, not `"c:"`. An unpaired `"` is the error `lucene_regexp` instead (Graylog's own answer is `expected '"'`).
 
 ### Example
 
 ```yaml
 configurations:
   graylog:
-    query: 'command_line_lc:/.*"c:.*/'
+    query: 'command_line_lc:/.*"c:".*/'
 ```
 
 ### How to fix
 
-Escape the quote (`\"`), or match without it.
+Escape each quote (`\"`) to match it as a character, or drop the quotes when the text between them is what you mean.
 
 ## graylog_regex_unsupported
 
@@ -6753,7 +6772,7 @@ Compare the field with a value of its type.
 
 A Graylog tenant runs a version opentide does not deploy to.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` tenant (graylog-1.0). Deploy reads `GET /api/system` once per tenant, before any write, and builds every request for that version. Graylog below 6.3, or a server that reports no version, stops the tenant.
+Severity: error. Reported by `opentide deploy` on a `graylog` tenant (graylog-1.0). Deploy reads `GET /api/` once per tenant, before any write, and builds every request for that version. Graylog below 6.3, or a server that reports no version, stops the tenant.
 
 ### Example
 
@@ -9699,7 +9718,7 @@ Rename the argument with letters, digits, `_` and `-` only, and give each argume
 
 A Splunk rule calls a macro with an argument count that no macro of that name has.
 
-Severity: an error; a warning when only the bundled catalogue knows the name. Splunk treats `name(1)` and `name(2)` as different macros, so this is an unknown macro that names its likely cause. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+Severity: an error; a warning when only the bundled catalogue knows the name. Splunk treats `name(1)` and `name(2)` as different macros, so this is an unknown macro that names its likely cause. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check), by `opentide validate query` and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
 
 ### Example
 
@@ -10052,7 +10071,7 @@ Look at the macro in Splunk Web (Settings, Advanced search, Search macros). If i
 
 A Splunk rule calls a macro that no step of the resolution holds.
 
-Severity: an error when the tenant has a snapshot, a warning without one (the tenant may hold the macro). Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+Severity: an error when the tenant has a snapshot, a warning without one (the tenant may hold the macro). Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check), by `opentide validate query` and in an editor running `opentide lsp start`. The warning is shown in every `--queries` mode but `off`, with no note, and fails the run only under `--strict`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
 
 ### Example
 
@@ -11030,7 +11049,7 @@ Run `opentide generate templates`. When the warning names a `lint.toml` key, fix
 
 A tenant did not answer, so nothing was checked on it.
 
-Exit 1, as `failure.code` of `validate query --live`, after three queries in a row get no answer or when the tenant answers none. `tenant` and `host` name it, `advice` says what to check, and `rejected` lists the queries refused as invalid before it. Deploy failures, `doctor` and the SDKs use the same code for the same failure.
+Exit 1, as `failure.code` of `validate query --live`, after three queries in a row get no answer or when the tenant answers none. `tenant` and `host` name it, `advice` says what to check, and `rejected` lists the queries refused as invalid before it. `doctor` and the SDKs use the same code for the same failure; `opentide deploy` reports a tenant it cannot reach (a refused certificate too) as the tenant's failure, `failure.code` `command_failed` with the tenant's entry in `failures`.
 
 ### Example
 

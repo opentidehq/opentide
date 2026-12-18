@@ -18,6 +18,10 @@ Deploying to crowdstrike / lab · 3 rules
   [3/3] ✓ deleted   CrowdStrike retire rule <SECONDS>
 ✓ crowdstrike · 3 deployed, 0 failed, 0 not attempted · <SECONDS>
 
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644
+
 ━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000021.json · created 0644
 {
   "object_uuid": "00000000-0000-4000-8047-000000000021",

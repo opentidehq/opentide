@@ -406,10 +406,20 @@ fn migration(rule: &str) -> bool {
 }
 
 /// The platforms whose ids move into a shard, written out here and not read
-/// from the product (`MIGRATED_PLATFORMS`): the model must not share the
-/// list it checks. The fixed layout is the migration's documented one
-/// (`docs/usage`: CrowdStrike and SentinelOne keep their ids in shards).
-const MOVES_IDS: [&str; 2] = ["crowdstrike", "sentinel_one"];
+/// from the product (`migrated_platform`, the registry's platforms that keep
+/// ids): the model must not share the list it checks. The fixed layout is the
+/// migration's documented one (`docs/cli/deploy.md`: the eight platforms that
+/// keep ids in shards, #4024).
+const MOVES_IDS: [&str; 8] = [
+    "sentinel_one",
+    "crowdstrike",
+    "sysdig",
+    "bitdefender",
+    "graylog",
+    "exabeam",
+    "google_secops",
+    "datadog",
+];
 
 /// The ids a rule holds for the platforms that keep them in a shard: for each
 /// `configurations.<platform>` of those, each `rule_id::<tenant>` key and each

@@ -3,6 +3,7 @@
 //! between two terms and `NOT` before one; the parse is flat, because it only
 //! has to accept what Splunk accepts (`grammar.js`: `search_expression`).
 
+use super::expr::glued;
 use super::{Context, SUBSEARCH_WEIGHT_LEVELS, at, at_name, close, leaf, pipeline};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Parser, TokenSet};
@@ -115,7 +116,7 @@ pub(super) fn search_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::SEARCH_KW.raw());
     if starts_term(p) || boolean(p).is_some() {
-        search_expression(p, K::SEARCH_EXPRESSION, false);
+        search_expression(p, K::SEARCH_EXPRESSION, false, false);
     }
     m.complete(p, K::SEARCH_COMMAND.raw());
 }
@@ -123,12 +124,17 @@ pub(super) fn search_command(p: &mut Parser<'_>) {
 /// Terms with no `search` keyword. A query's first stage may start with a
 /// bare word (`error`, `tstats count`); a subsearch's may not.
 pub(super) fn bare_search(p: &mut Parser<'_>) {
-    search_expression(p, K::BARE_SEARCH, false);
+    search_expression(p, K::BARE_SEARCH, false, false);
 }
 
 /// `NOT`s and terms, `AND` and `OR` between them, as the children of one
 /// node of `kind`.
-fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool) {
+///
+/// With `commas` (the terms of a parenthesised group), a comma after a term
+/// is a separator that Splunk skips: ESCU's `(a="x" b="y", c="z")` (#4030).
+/// Outside a group Splunk's tokenizer makes `a=x,b=y` one word and refuses it,
+/// so a bare comma stays an error there.
+fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
     let m = p.start();
     let mut first = true;
     let mut after_operator = false;
@@ -173,6 +179,9 @@ fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool) {
         }
         first = false;
         after_operator = false;
+        while commas && p.current() == K::COMMA.raw() {
+            p.bump();
+        }
         if !(starts_term(p) || boolean(p).is_some()) || (stop_by && at_by(p)) {
             break;
         }
@@ -192,12 +201,12 @@ pub(super) fn starts_expression(p: &Parser<'_>) -> bool {
 
 /// A search expression: terms to the end of the stage.
 pub(super) fn search_expression_plain(p: &mut Parser<'_>) {
-    search_expression(p, K::SEARCH_EXPRESSION, false);
+    search_expression(p, K::SEARCH_EXPRESSION, false, false);
 }
 
 /// A search expression that stops at `by` (tstats's `where`).
 pub(super) fn search_expression_before_by(p: &mut Parser<'_>) {
-    search_expression(p, K::SEARCH_EXPRESSION, true);
+    search_expression(p, K::SEARCH_EXPRESSION, true, false);
 }
 
 fn boolean_node(p: &mut Parser<'_>, kind: K) {
@@ -272,7 +281,40 @@ fn value_atom(p: &mut Parser<'_>) -> CompletedMarker {
         K::SEARCH_WORD
     };
     let m = p.start();
+    let mut end = p.current_range().map(|range| range.end());
     p.bump();
+    if kind == K::GLOB_TOKEN.raw() {
+        // `*GetCurrent()*`: Splunk reads the empty parentheses glued to a
+        // wildcard as part of the term, and the word glued after them (ESCU's
+        // `Processes.process=*GetCurrent()*`, #4030). The lexer cuts the word
+        // at the `(`, and `a=x()` reads as a call word; a `(` that holds
+        // something (`*x(y*`) is still a group, and still unbalanced.
+        while p.current() == K::L_PAREN.raw()
+            && p.nth(1) == K::R_PAREN.raw()
+            && end.is_some()
+            && p.current_range().map(|range| range.start()) == end
+            && glued(p, 0, 1)
+        {
+            p.bump();
+            end = p.current_range().map(|range| range.end());
+            p.bump();
+            let tail = p.current();
+            if p.current_range().map(|range| range.start()) == end
+                && [
+                    K::GLOB_TOKEN,
+                    K::IDENT,
+                    K::FIELD_WORD,
+                    K::SEARCH_WORD_TOKEN,
+                    K::NUMBER_TOKEN,
+                ]
+                .iter()
+                .any(|k| k.raw() == tail)
+            {
+                end = p.current_range().map(|range| range.end());
+                p.bump();
+            }
+        }
+    }
     m.complete(p, node.raw())
 }
 
@@ -345,15 +387,20 @@ pub(super) fn value_list(p: &mut Parser<'_>) {
     value_list_with(p, false);
 }
 
-/// A search's `IN` list, which may end in a comma before its `)`: Splunk's
-/// search reads `x IN ("a*", "b*", )` (ESCU's osquery searches, #4030).
+/// A search's `IN` list, which may start with a comma and end in one: Splunk's
+/// search reads `x IN ("a*", "b*", )` and `x IN (, "a*", "b*")` (ESCU's osquery
+/// and certify searches, #4030). `where` and `eval` read neither.
 fn search_value_list(p: &mut Parser<'_>) {
     value_list_with(p, true);
 }
 
-fn value_list_with(p: &mut Parser<'_>, trailing_comma: bool) {
+fn value_list_with(p: &mut Parser<'_>, search: bool) {
     let m = p.start();
     p.bump();
+    // `IN (, "a")`: the one comma before the first value.
+    if search {
+        p.eat(K::COMMA.raw());
+    }
     let mut any = false;
     loop {
         let comma = any && p.eat(K::COMMA.raw());
@@ -361,7 +408,7 @@ fn value_list_with(p: &mut Parser<'_>, trailing_comma: bool) {
             value_atom(p);
             any = true;
         } else {
-            if comma && !(trailing_comma && at(p, K::R_PAREN)) {
+            if comma && !(search && at(p, K::R_PAREN)) {
                 p.error("expected a value after the comma");
             }
             break;
@@ -401,7 +448,7 @@ fn group(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump();
     if starts_term(p) || boolean(p).is_some() {
-        search_expression(p, K::SEARCH_EXPRESSION, false);
+        search_expression(p, K::SEARCH_EXPRESSION, false, true);
     } else {
         p.error("expected a search term");
     }

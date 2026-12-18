@@ -50,7 +50,9 @@
 //! pipeline at any depth (subsearches and the sub-pipelines of `append`,
 //! `join`, `foreach`, ...), is refused with fixed text and nothing is sent.
 //! A macro is opaque to the parser, so a text with one is expanded through the
-//! tenant's read-only search parser (`GET search/parser`, `parse_only`) and the
+//! tenant's read-only search parser (`POST search/v2/parser`, `parse_only`, the
+//! call the live check makes; `GET search/parser` where the tenant has no v2
+//! route, which Splunk 10.6 answers HTTP 405) and the
 //! expansion is checked the same way, again until no macro is left, at most
 //! [`MAX_MACRO_DEPTH`] times; a parser that fails or expands nothing, or a macro
 //! still there after the last level, refuses the text (fixed text naming the
@@ -729,8 +731,8 @@ impl SplunkBacktest {
     }
 
     /// Checks a text with a macro as it will run: a macro is opaque to the
-    /// parser, so the tenant's read-only search parser expands it (`GET
-    /// search/parser`, `parse_only`), and the expansion is checked for the
+    /// parser, so the tenant's read-only search parser expands it (`POST
+    /// search/v2/parser`, `parse_only`), and the expansion is checked for the
     /// commands that write and for a `rest` that is not a `GET`, again until no
     /// macro is left, at most [`MAX_MACRO_DEPTH`] times. A text without a macro
     /// sends nothing here. A parser that fails, answers with no expansion or
@@ -773,10 +775,28 @@ impl SplunkBacktest {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([("q", text), ("parse_only", "t"), ("output_mode", "json")])
             .finish();
-        let path = format!("{}search/parser?{query}", Splunk::namespace(cx)?);
-        let called = self
-            .call(cx, crate::transport::Method::GET, &path, None)
+        let namespace = Splunk::namespace(cx)?;
+        // The v2 parser, by POST, as the live check calls it: Splunk 10.6
+        // answers the v1 route's GET with HTTP 405. A tenant without the v2
+        // routes (before 9.0.2) answers its 404, and is asked the v1 way.
+        let mut called = self
+            .call(
+                cx,
+                crate::transport::Method::POST,
+                &format!("{namespace}search/v2/parser"),
+                Some(query.clone()),
+            )
             .await?;
+        if matches!(&called, Called::Answer(answer) if answer.status == 404) {
+            called = self
+                .call(
+                    cx,
+                    crate::transport::Method::GET,
+                    &format!("{namespace}search/parser?{query}"),
+                    None,
+                )
+                .await?;
+        }
         let Called::Answer(answer) = called else {
             return Err(refused());
         };

@@ -280,8 +280,8 @@ class StateScenarios:
     def step_concurrent_same(self) -> None:
         """Two ``deploy --all`` of the same new rules from one workspace at once.
 
-        docs/cli/deploy.md promises nothing about it (CI serialises deploys with a concurrency
-        group), so the step asks what a user would: no rule twice on the tenant, a clean result
+        The second deploy waits for the first (docs/cli/deploy.md, "Two deploys of one workspace",
+        #4023), so the step asks what a user would: no rule twice on the tenant, a clean result
         (a document and an exit code) from each process, and a workspace the next deploy puts right.
         """
         session = self.session

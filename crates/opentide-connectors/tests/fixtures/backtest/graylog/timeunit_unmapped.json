@@ -1,0 +1,12 @@
+{
+  "synthetic": "synthetic: the data is synthetic (a throwaway Graylog 6.3.5 seeded by a generator); the shape of the answer is what that tenant returned: `POST /api/search/aggregate` with a `timeunit` grouping is refused with HTTP 400, whose message names the property.",
+  "status": 400,
+  "body": {
+    "type": "RequestError",
+    "message": "Unable to map property timeunit.\nKnown properties include: field, limit",
+    "line": 1,
+    "column": 151,
+    "path": "group_by.[0].timeunit",
+    "reference_path": "org.graylog.plugins.views.search.rest.scriptingapi.request.AggregationRequestSpec[\"group_by\"]->java.util.ArrayList[0]->org.graylog.plugins.views.search.rest.scriptingapi.request.Grouping[\"timeunit\"]"
+  }
+}

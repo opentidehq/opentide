@@ -119,6 +119,24 @@ impl Reply {
             )
     }
 
+    /// The error a failed answer is for a call that is not about one saved
+    /// search: a `401` refuses the token and a `403` the account's rights, so
+    /// the tenant ([`ConnectorError::Authentication`], `authentication_failed`),
+    /// whatever the call; any other status is a refusal of `message`, with
+    /// `detail` (the check's `rejected` list, a deploy's `tenant_refused`).
+    fn refusal(&self, tenant: &str, message: String, detail: Option<String>) -> ConnectorError {
+        let status = self.answer.status;
+        if matches!(status, 401 | 403) {
+            return ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(status),
+                format!("Splunk refused the credential (HTTP {status}) on {tenant}"),
+            );
+        }
+        ConnectorError::refused(PLATFORM, tenant, Some(status), message, detail)
+    }
+
     /// Logs an error status as a warning: deploy reads the answer on. A
     /// `404` for a saved search that is not there is no failure, and its
     /// caller logs it at debug instead.
@@ -151,7 +169,7 @@ impl Reply {
 
     /// What a failed parser check is, read from the masked
     /// text: a 307 "Network Error" is the parser's timeout, a 502 to 504
-    /// that is not JSON a gateway's, a 401 the credential's, any other 5xx,
+    /// that is not JSON a gateway's, a 401 or 403 the credential's, any other 5xx,
     /// 408 or 429 inconclusive (#3425), anything else a refusal.
     fn check_failure(&self, tenant: &str) -> Result<LiveCheck, ConnectorError> {
         let status = self.answer.status;
@@ -175,8 +193,10 @@ impl Reply {
             });
         }
         let all = all_messages(&parse(text.as_bytes()));
-        if status == 401 {
-            // The credential, not the query: no query was checked (#1658, E8).
+        if matches!(status, 401 | 403) {
+            // The credential (401) or the account's rights (403), not the
+            // query: no query was checked (#1658, E8). Splunk refuses a query
+            // it cannot parse with a 400.
             let reason = if all.is_empty() {
                 String::new()
             } else {
@@ -186,7 +206,7 @@ impl Reply {
                 PLATFORM,
                 tenant,
                 Some(status),
-                format!("Splunk refused the credential (HTTP 401){reason}"),
+                format!("Splunk refused the credential (HTTP {status}){reason}"),
             ));
         }
         let detail = (!all.is_empty()).then_some(all);
@@ -1004,10 +1024,8 @@ impl Splunk {
         }
         let info = |reply: &Reply| -> Result<Entry, ConnectorError> {
             if reply.failed() {
-                return Err(ConnectorError::refused(
-                    PLATFORM,
+                return Err(reply.refusal(
                     &cx.tenant.label.tenant,
-                    Some(reply.answer.status),
                     format!(
                         "Splunk did not answer server/info on {} (HTTP {})",
                         cx.tenant.label.tenant, reply.answer.status
@@ -1584,10 +1602,8 @@ impl Splunk {
         let reply = Self::send(cx, crate::transport::Method::POST, &path, Some(body)).await?;
         if reply.failed() {
             let detail = reply.search_refusal();
-            return Err(ConnectorError::refused(
-                PLATFORM,
+            return Err(reply.refusal(
                 &tenant,
-                Some(reply.answer.status),
                 format!(
                     "Splunk refused the search on {tenant} (HTTP {})",
                     reply.answer.status
@@ -3204,8 +3220,64 @@ mod tests {
             message,
             "Splunk refused the credential (HTTP 401): call not properly authenticated"
         );
+        // A role the parser refuses is the account's rights, not a query.
+        let error = reply(403, body).check_failure("lab").unwrap_err();
+        let ConnectorError::Authentication { status, .. } = &error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(*status, Some(403));
         let error = reply(400, body).check_failure("lab").unwrap_err();
         assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    }
+
+    /// The server/info read that comes before every check and search refused
+    /// with 401 or 403 is the credentials too, never a rejected query: the
+    /// refused token of `validate query --live` is `authentication_failed`
+    /// naming the tenant, as Graylog's is (#4014).
+    #[test]
+    fn a_refused_call_that_is_not_about_a_saved_search_is_the_credentials() {
+        let reply = |status| {
+            Reply {
+            answer: Answer {
+                status,
+                content_type: None,
+                body: b"<response><messages><msg type=\"WARN\">call not properly authenticated</msg></messages></response>".to_vec(),
+                elapsed: Duration::ZERO,
+                credentials: crate::answer::Credentials::default(),
+            },
+        }
+        };
+        for status in [401, 403] {
+            let error = reply(status).refusal("lab", "words".to_owned(), None);
+            let ConnectorError::Authentication {
+                platform,
+                tenant,
+                status: held,
+                ..
+            } = &error
+            else {
+                panic!("{status}: {error:?}")
+            };
+            assert_eq!(
+                (platform.as_str(), tenant.as_str(), *held),
+                ("splunk", "lab", Some(status))
+            );
+            assert!(
+                error.text().contains(&format!("HTTP {status}")),
+                "{error:?}"
+            );
+        }
+        for status in [400, 404, 500] {
+            let error = reply(status).refusal("lab", "words".to_owned(), Some("why".to_owned()));
+            let ConnectorError::Refused {
+                message, detail, ..
+            } = &error
+            else {
+                panic!("{status}: {error:?}")
+            };
+            assert_eq!(message, "words");
+            assert_eq!(detail.as_deref(), Some("why"));
+        }
     }
 
     /// A parser check answered with a server error, or a 408 or 429 still

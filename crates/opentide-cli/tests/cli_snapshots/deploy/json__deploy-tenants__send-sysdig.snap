@@ -117,6 +117,10 @@ exit: 0
 {"uuid":"00000000-0000-4000-8047-000000000032","tenant":"lab","detail":"the recorded rule no longer exists on the tenant; creating it again","event":"sysdig_rule_recreated","level":"warning","timestamp":"0000-00-00 00:00:00"}
 {"uuid":"00000000-0000-4000-8047-000000000033","tenant":"lab","detail":"the recorded rule no longer exists on the tenant; its id is removed","event":"sysdig_rule_missing","level":"warning","timestamp":"0000-00-00 00:00:00"}
 
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644
+
 ━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000031.json · created 0644
 {
   "object_uuid": "00000000-0000-4000-8047-000000000031",
