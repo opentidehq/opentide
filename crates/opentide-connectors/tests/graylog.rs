@@ -462,6 +462,7 @@ fn a_warning_verdict_saves_and_warns() {
             })),
         )
         .await;
+        mount_read(&server, held()).await;
         Mock::given(method("PUT"))
             .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
             .and(query_param("schedule", "true"))
@@ -488,7 +489,9 @@ fn a_warning_verdict_saves_and_warns() {
     );
     // The update sends the whole definition with its id.
     let requests = runtime.block_on(server.received_requests()).unwrap();
-    let body: serde_json::Value = requests[1].body_json().unwrap();
+    // after the query check and the read of the definition's scope
+    assert_eq!(requests[2].method.as_str(), "PUT");
+    let body: serde_json::Value = requests[2].body_json().unwrap();
     assert_eq!(body["id"], DEFINITION_ID);
     assert_eq!(body["_scope"], "DEFAULT");
 }
@@ -497,6 +500,7 @@ fn a_warning_verdict_saves_and_warns() {
 fn a_disablement_skips_the_query_check_and_unschedules() {
     let (runtime, server) = server();
     runtime.block_on(async {
+        mount_read(&server, held()).await;
         Mock::given(method("PUT"))
             .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
             .and(query_param("schedule", "false"))
@@ -516,8 +520,9 @@ fn a_disablement_skips_the_query_check_and_unschedules() {
     .unwrap();
     assert!(outcome.failure.is_none());
     let requests = runtime.block_on(server.received_requests()).unwrap();
-    assert_eq!(requests.len(), 1, "no query check on a disablement");
-    assert_eq!(requests[0].method.as_str(), "PUT");
+    assert_eq!(requests.len(), 2, "no query check on a disablement");
+    assert_eq!(requests[0].method.as_str(), "GET");
+    assert_eq!(requests[1].method.as_str(), "PUT");
 }
 
 #[test]
@@ -525,6 +530,7 @@ fn an_update_of_a_definition_graylog_lost_creates_it_again() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_validate(&server, ok_verdict()).await;
+        mount_read(&server, gone()).await;
         Mock::given(method("PUT"))
             .respond_with(
                 ResponseTemplate::new(404)
@@ -544,7 +550,44 @@ fn an_update_of_a_definition_graylog_lost_creates_it_again() {
         &runtime,
         &server,
         &step(
-            Action::Update("65f1c0de2a3b4c5d6e7f0000".to_owned()),
+            Action::Update(DEFINITION_ID.to_owned()),
+            false,
+            Version(7, 2, 0),
+        ),
+    )
+    .unwrap();
+    assert_eq!(outcome.warnings[0].event, "graylog_definition_recreated");
+    assert_eq!(outcome.state, IdChange::Record(DEFINITION_ID.to_owned()));
+}
+
+/// The definition is lost between the read and the update: the update's 404
+/// creates it again as well.
+#[test]
+fn an_update_that_meets_a_lost_definition_creates_it_again() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_validate(&server, ok_verdict()).await;
+        mount_read(&server, held()).await;
+        Mock::given(method("PUT"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"message": "Event definition not found"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/events/definitions"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": DEFINITION_ID})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let outcome = deploy(
+        &runtime,
+        &server,
+        &step(
+            Action::Update(DEFINITION_ID.to_owned()),
             false,
             Version(7, 2, 0),
         ),
@@ -558,6 +601,7 @@ fn an_update_of_a_definition_graylog_lost_creates_it_again() {
 fn a_definition_graylog_lost_under_a_disablement_is_forgotten() {
     let (runtime, server) = server();
     runtime.block_on(async {
+        mount_read(&server, gone()).await;
         Mock::given(method("PUT"))
             .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
             .mount(&server)
@@ -582,6 +626,7 @@ fn a_recreate_deployment_state_refuses_is_not_created() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_validate(&server, ok_verdict()).await;
+        mount_read(&server, gone()).await;
         Mock::given(method("PUT"))
             .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({})))
             .mount(&server)
@@ -766,12 +811,130 @@ fn a_delete_whose_read_fails_keeps_the_id_and_deletes_nothing() {
     }
 }
 
+/// An update of a definition outside the default scope (Graylog's own) is
+/// refused before it is sent: 6.3 would rewrite it, 7.x answers HTTP 500
+/// "Entity scope cannot be modified." (#4021).
+#[test]
+fn an_update_of_a_definition_of_another_scope_is_refused_before_it_is_sent() {
+    for scope in ["ILLUMINATE", "NON_DELETABLE_SYSTEM", "ARCHIVED"] {
+        for disable in [false, true] {
+            let (runtime, server) = server();
+            runtime.block_on(async {
+                mount_validate(&server, ok_verdict()).await;
+                mount_read(
+                    &server,
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "id": DEFINITION_ID, "_scope": scope, "title": "Held",
+                    })),
+                )
+                .await;
+                Mock::given(method("PUT"))
+                    .respond_with(ResponseTemplate::new(200))
+                    .mount(&server)
+                    .await;
+            });
+            let outcome = deploy(
+                &runtime,
+                &server,
+                &step(
+                    Action::Update(DEFINITION_ID.to_owned()),
+                    disable,
+                    Version(7, 2, 0),
+                ),
+            )
+            .unwrap();
+            let failure = outcome.failure.unwrap();
+            assert_eq!(failure.code, "graylog_definition_immutable", "{scope}");
+            assert!(failure.reason.contains(scope), "{failure:?}");
+            assert_eq!(outcome.state, IdChange::Keep);
+            assert_eq!(outcome.event, None);
+            let requests = runtime.block_on(server.received_requests()).unwrap();
+            assert!(
+                requests
+                    .iter()
+                    .all(|request| request.method.as_str() != "PUT"),
+                "nothing is written: {requests:?}"
+            );
+        }
+    }
+}
+
+/// The default scope, or none named, is updated; a definition Graylog no
+/// longer has is created again, and a `404` that is not Graylog's own is the
+/// rule's failure (a route that is not there is no lost definition).
+#[test]
+fn an_update_reads_the_scope_and_goes_on_for_the_default() {
+    for held in [
+        serde_json::json!({"id": DEFINITION_ID, "_scope": "DEFAULT"}),
+        serde_json::json!({"id": DEFINITION_ID}),
+        serde_json::json!({"id": DEFINITION_ID, "_scope": null}),
+    ] {
+        let (runtime, server) = server();
+        runtime.block_on(async {
+            mount_validate(&server, ok_verdict()).await;
+            mount_read(
+                &server,
+                ResponseTemplate::new(200).set_body_json(held.clone()),
+            )
+            .await;
+            Mock::given(method("PUT"))
+                .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+                .mount(&server)
+                .await;
+        });
+        let outcome = deploy(
+            &runtime,
+            &server,
+            &step(
+                Action::Update(DEFINITION_ID.to_owned()),
+                false,
+                Version(7, 2, 0),
+            ),
+        )
+        .unwrap();
+        assert!(outcome.failure.is_none(), "{held}: {:?}", outcome.failure);
+        assert_eq!(
+            outcome.event,
+            Some(("graylog_definition_updated", DEFINITION_ID.to_owned()))
+        );
+    }
+    // A route's 404 is not a lost definition.
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_validate(&server, ok_verdict()).await;
+        mount_read(
+            &server,
+            ResponseTemplate::new(404)
+                .set_body_json(serde_json::json!({"message": "HTTP 404 Not Found"})),
+        )
+        .await;
+    });
+    let outcome = deploy(
+        &runtime,
+        &server,
+        &step(
+            Action::Update(DEFINITION_ID.to_owned()),
+            false,
+            Version(7, 2, 0),
+        ),
+    )
+    .unwrap();
+    assert_eq!(outcome.failure.unwrap().status, Some(404));
+}
+
 #[test]
 fn the_failure_table_names_each_refusal() {
     for (status, body, code) in [
         (
             400,
             serde_json::json!({"message": "Immutable entity cannot be modified"}),
+            "graylog_definition_immutable",
+        ),
+        // 7.x's answer to an update of a definition outside the default scope (#4021).
+        (
+            500,
+            serde_json::json!({"message": "Entity scope cannot be modified."}),
             "graylog_definition_immutable",
         ),
         (
@@ -793,6 +956,7 @@ fn the_failure_table_names_each_refusal() {
         let (runtime, server) = server();
         runtime.block_on(async {
             mount_validate(&server, ok_verdict()).await;
+            mount_read(&server, held()).await;
             Mock::given(method("PUT"))
                 .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
                 .mount(&server)
@@ -1733,6 +1897,7 @@ fn a_refused_update_keeps_its_code_status_and_the_warnings_before_it() {
                     })),
                 )
                 .await;
+                mount_read(server, held()).await;
                 Mock::given(method("PUT"))
                     .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
                     .respond_with(
@@ -1771,6 +1936,7 @@ fn a_lost_definition_is_not_created_again_under_a_refusal() {
         |server, runtime| {
             runtime.block_on(async {
                 mount_validate(server, ok_verdict()).await;
+                mount_read(server, gone()).await;
                 Mock::given(method("PUT"))
                     .respond_with(ResponseTemplate::new(404))
                     .mount(server)
@@ -1842,6 +2008,7 @@ fn the_platform_sends_the_compiled_body_byte_for_byte() {
         |server, runtime| {
             runtime.block_on(async {
                 mount_validate(server, ok_verdict()).await;
+                mount_read(server, held()).await;
                 Mock::given(method("PUT"))
                     .respond_with(ResponseTemplate::new(200))
                     .mount(server)
@@ -1851,8 +2018,9 @@ fn the_platform_sends_the_compiled_body_byte_for_byte() {
         &request,
     );
     outcome.unwrap();
+    // after the query check and the read of the definition's scope
     assert_eq!(
-        requests[1].body,
+        requests[2].body,
         serde_json::to_vec(&compile::update_body(&compiled, DEFINITION_ID)).unwrap()
     );
 }
@@ -1864,6 +2032,7 @@ fn an_unconfirmed_create_names_the_rules_own_tag() {
     let (runtime, server) = server();
     runtime.block_on(async {
         mount_validate(&server, ok_verdict()).await;
+        mount_read(&server, gone()).await;
         Mock::given(method("PUT"))
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
