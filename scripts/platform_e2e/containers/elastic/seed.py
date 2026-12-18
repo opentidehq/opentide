@@ -14,6 +14,8 @@ Three data sets:
   target asserts EXACTLY, below. Fixed times of day on each of the three whole
   UTC days before the day of the seed, so a backtest of one of those days
   (`--from DAY --to DAY+1`) has the same answer whenever it runs.
+* One event of the day before the first of those days (`anchor.exe`, user `anchor`) in each of
+  the two, so that a backtest's window is not clipped to the age of the data (see `anchor`).
 * `e2e-indicators`: the indicator index of the indicator match rule.
 
 The fixed day (one day D; the same on each of the three days, 10:01:00 to
@@ -174,6 +176,26 @@ def bulk(index: str, documents: list[dict]) -> None:
         raise SystemExit(1)
 
 
+def anchor(midnight: datetime, dataset: str) -> dict:
+    """One event on the day before the first whole day, 10:00:00.
+
+    `opentide backtest` clips its window to the age of the oldest event of the tenant's data
+    (rounded up to the hour), so a window that starts the day of the first fixed events would
+    start within the hour before them, and Kibana's preview, which runs in chunks, loses the
+    first day's alerts now and then. An older event makes the window the whole of the first day.
+    It matches no rule of the target.
+    """
+    moment = midnight - timedelta(days=BACKFILL_DAYS + 1) + timedelta(hours=10)
+    return {
+        "@timestamp": stamp(moment),
+        "event": {"category": ["process"], "type": ["start"], "dataset": dataset},
+        "process": {"name": "anchor.exe", "command_line": "anchor.exe"},
+        "user": {"name": "anchor"},
+        "host": {"name": "ws-anchor"},
+        "message": "the oldest event of the seed",
+    }
+
+
 def recent(now: datetime, midnight: datetime) -> int:
     """The data stream's events: a few minutes old, and the same on the last whole days."""
     # `opentide backtest` replays whole days that end at today's midnight, so events from today
@@ -207,6 +229,7 @@ def recent(now: datetime, midnight: datetime) -> int:
                 "message": f"{name} started by {user} on {host}",
             }
         )
+    documents.append(anchor(midnight, "e2e.process"))
     bulk(STREAM, documents)
     return len(documents)
 
@@ -236,6 +259,7 @@ def fixed(midnight: datetime) -> list[str]:
             if destination:
                 document["destination"] = {"ip": destination}
             documents.append(document)
+    documents.append(anchor(midnight, "e2e.anchor"))
     bulk(FIXED, documents)
     return [day.strftime("%Y-%m-%d") for day in days]
 

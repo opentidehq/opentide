@@ -282,6 +282,7 @@ def seeded_days(env: Mapping[str, str]) -> list[str]:
         f"/{cases.FIXED}/_search",
         {
             "size": 0,
+            "query": {"term": {"event.dataset": "e2e.fixed"}},
             "aggs": {
                 "days": {"date_histogram": {"field": "@timestamp", "calendar_interval": "day"}}
             },
