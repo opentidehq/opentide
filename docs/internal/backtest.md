@@ -1026,6 +1026,12 @@ flip to `Available` rests on them, and tenant calibration is the maintainer's, a
   groupings (limit 10,000; a grouping that reaches it is `truncated`). One request goes per bin of the rule's `every`,
   at most `MAX_BINS` (1,500) a call and `max_rows` bins (`truncated` past it), so `Limits.max_span` is one day: the cost of a call is `span / bin` requests, which
   the planner's `max_queries_per_rule` does not see. The count is read from the `count()` schema column by name.
+  A count with no `group_by` field is grouped by `timestamp` in `timeunit` buckets (the endpoint refuses an empty grouping).
+  Graylog 6.3.5 refuses `timeunit` (HTTP 400, "Unable to map property timeunit": its groupings are `field` and `limit`;
+  #4020), so the backtester reads that 400 once per tenant (no `GET /api/system`, which needs `system:read`) and asks
+  such a tenant the search API the endpoint is built on: `POST /api/views/search/sync` with one pivot, a `count()` series
+  and, for bins, a `time` row grouping of the same unit. It stores no search, a token that may search the streams may run
+  it, and `tests/backtest_read_only.rs` allows the file the `api/views` it names (`ALLOWED_WRITES`).
 - **Half-open windows.** Graylog's absolute range includes `to`, so a request's `to` is `end` less 1 ms and rows are
   clamped to `[start, end)` besides.
 - **No query edits.** Graylog's time range is the request's, so a Lucene query is sent as written and is not rebased;
@@ -1039,7 +1045,7 @@ flip to `Available` rests on them, and tenant calibration is the maintainer's, a
 - **Pacing.** A process-wide `Pacer` (120 a minute per tenant) takes every send, a retry included; the transport never
   resends these `POST`s (they are `read_only`, never `idempotent`).
 - **Read-only list** is by endpoint: event definitions (`events/definitions`, `/execute`), notifications, streams,
-  views, and the verbs `PUT`, `DELETE`, `PATCH`.
+  views (but for the synchronous search above), and the verbs `PUT`, `DELETE`, `PATCH`.
 - **Least privilege:** a token that may search the streams; no write permission on definitions, notifications or streams.
 
 ## 11g. The rule's own sources: `scope` (#3719)

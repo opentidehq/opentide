@@ -304,17 +304,7 @@ _COMMON = {
     "`external_id_unused`, and the next deploy creates a second rule",
 }
 
-_BACKTEST_6_3 = (
-    _issue(4020) + "`opentide backtest` of a Graylog 6.3 is `unreachable` (`query_rejected`) for "
-    'every rule: its count per day groups by `{"field": "timestamp", "timeunit": "1d"}` on '
-    '`POST /api/search/aggregate`, and 6.3 answers HTTP 400 "Unable to map property timeunit. '
-    'Known properties include: field, limit"'
-)
-
 TARGETS = [
-    GraylogContainer(
-        "6.3",
-        known_failures={**_COMMON, "graylog_backtest_counts": _BACKTEST_6_3},
-    ),
+    GraylogContainer("6.3", known_failures=dict(_COMMON)),
     GraylogContainer("7.2", known_failures=dict(_COMMON)),
 ]
