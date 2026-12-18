@@ -1000,12 +1000,99 @@ fn a_tenant_refusing_the_credentials_stops_only_its_own_rules() {
             "Deployment to sentinel failed on tenant soc: sentinel tenant 'soc': the credentials were refused"
         )
     );
-    // No rule failed: the run's code is not `issues_found`.
-    assert!(sent.result.failure.code.is_none(), "{:?}", sent.result);
+    // No rule failed, and the one tenant that failed refused its credential:
+    // `authentication_failed` naming it, not `issues_found`.
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("authentication_failed"),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(value(&sent, "tenant"), &Json::str("soc"));
+    assert!(sent.result.get("refused_tenants").is_none());
     assert_eq!(
         value(&sent, "deployed"),
         &Json::Array(vec![Json::str("sentinel")])
     );
+}
+
+/// A Sentinel workspace with the tenants `soc` and `lab`, whose deployer
+/// answers each tenant's first request with the next of `outcomes`.
+fn two_tenants_failing(outcomes: Vec<Result<(), ConnectorError>>) -> Sent {
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let second = text.replacen(
+        "[[tenants]]\nname = \"soc\"",
+        "[[tenants]]\nname = \"lab\"",
+        1,
+    );
+    let tenants = &second[second.find("[[tenants]]").unwrap()..];
+    std::fs::write(&config, format!("{text}\n{tenants}")).unwrap();
+    let (registry, _) = scripted("sentinel", outcomes);
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    deploy(ws.path(), "sentinel", &env, &registry, 0).0
+}
+
+fn refused_by(tenant: &str) -> ConnectorError {
+    ConnectorError::Authentication {
+        status: Some(401),
+        platform: "sentinel".into(),
+        tenant: tenant.into(),
+        message: "the credentials were refused".into(),
+        detail: None,
+    }
+}
+
+/// Every tenant that failed refused the credentials: `authentication_failed`
+/// names the first and lists them all, as `validate query --live` does.
+#[test]
+fn several_tenants_refusing_the_credentials_are_authentication_failed_naming_them() {
+    let sent = two_tenants_failing(vec![Err(refused_by("soc")), Err(refused_by("lab"))]);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("authentication_failed"),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(value(&sent, "tenant"), &Json::str("soc"));
+    assert_eq!(
+        value(&sent, "refused_tenants"),
+        &Json::Array(vec![Json::str("soc"), Json::str("lab")])
+    );
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    assert_eq!(failures.len(), 2, "{failures:?}");
+}
+
+/// A tenant that failed another way beside the refused one: the run has no
+/// one cause, and is `command_failed` as before, naming no tenant.
+#[test]
+fn a_refusal_beside_another_tenant_failure_is_not_authentication_failed() {
+    let unreachable = ConnectorError::Unreachable {
+        platform: "sentinel".into(),
+        tenant: "lab".into(),
+        address: "https://management.azure.com".into(),
+        reason: "connection refused".into(),
+    };
+    let sent = two_tenants_failing(vec![Err(refused_by("soc")), Err(unreachable)]);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert!(sent.result.failure.code.is_none(), "{:?}", sent.result);
+    assert!(sent.result.get("tenant").is_none());
+    assert!(sent.result.get("refused_tenants").is_none());
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    assert_eq!(failures.len(), 2, "{failures:?}");
 }
 
 /// A rule refused before planning (vendor ids on the rule) is a failure

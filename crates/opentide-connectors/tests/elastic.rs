@@ -531,7 +531,7 @@ fn elastic_deploys_through_the_platform_with_the_documented_requests() {
             "07 elastic_rule_created []",
             "08 elastic_rule_created []",
             "09 rule elasticsearch_checks_failed",
-            "0a tenant tenant_refused",
+            "0a tenant authentication_failed",
         ]
     );
 }
