@@ -452,9 +452,11 @@ class SurfaceScenarios:
             )
             self.expect(session.count(scratch.prefix) == 3, "and creates each rule once")
             after_deploy = seen()
+            # over HTTPS the proxy sees one CONNECT per connection, and opentide reuses one
+            tunnelled = any("CONNECT" in line for line in server.requests())
             self.expect(
-                after_deploy >= 3,
-                "the proxy logged the deploy's requests to the tenant",
+                after_deploy >= (1 if tunnelled else 3),
+                "the proxy logged the deploy's requests to the tenant (or their tunnel)",
                 requests=after_deploy,
             )
             self.expect(

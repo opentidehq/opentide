@@ -198,6 +198,8 @@ class Sandbox:
         )
         self.drop_env = tuple(drop_env)
         self.rules: dict[str, Rule] = {}
+        #: Every rule the sandbox ever wrote, removed ones too: what its close deletes.
+        self.written: dict[str, str] = {}
 
     # -- files ------------------------------------------------------------------------------
 
@@ -205,6 +207,7 @@ class Sandbox:
         """Write *rule*'s file and track it."""
         self.workspace.write(rule.path, rule.text())
         self.rules[rule.uuid] = rule
+        self.written[rule.uuid] = rule.name
         return rule
 
     def remove(self, rule: Rule) -> None:
@@ -305,13 +308,29 @@ class Sandbox:
 
 @contextlib.contextmanager
 def sandbox(lc: Any, toml: str, **kwargs: Any) -> Iterator[Sandbox]:
-    """A :class:`Sandbox`, removed afterwards; the saved searches of its rules (every one named
-    with the run's prefix) are the session's cleanup's."""
+    """A :class:`Sandbox`, removed afterwards with the saved searches of every rule it wrote (the
+    session's cleanup still sweeps the run's prefix)."""
     box = Sandbox(lc, toml, **kwargs)
     try:
         yield box
     finally:
-        box.close()
+        try:
+            forget(lc.session.exports, box.written)
+        finally:
+            box.close()
+
+
+def forget(exports: Mapping[str, str], written: Mapping[str, str]) -> None:
+    """Delete, in every app, each saved search of *written* (uuid to name), so that the steps
+    that count the run's saved searches see only theirs."""
+    if not written:
+        return
+    names = set(written.values())
+    for held in splunk.list_rules(exports, "", every_app=True):
+        name = held.get("name") or ""
+        # Enterprise Security names a correlation search `<name> - Rule`
+        if held.get("rule_id") in written or name in names or name.removesuffix(" - Rule") in names:
+            splunk.delete_rule(exports, held)
 
 
 # -- reading what a deploy plans and what the tenant holds -----------------------------------

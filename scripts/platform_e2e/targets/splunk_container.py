@@ -159,6 +159,15 @@ class SplunkSession(Session):
             if (r["name"] or "").startswith(prefix)
         )
 
+    def names(self, prefix: str) -> list[str]:
+        """The names of the saved searches of every app that start with *prefix*, once each
+        copy (for a report)."""
+        return [
+            f"{r['name']} ({r.get('app')})"
+            for r in splunk.list_rules(self.exports, prefix, every_app=True)
+            if (r["name"] or "").startswith(prefix)
+        ]
+
     def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
         if mode == "delete":
             for found in self._named(rule.name):

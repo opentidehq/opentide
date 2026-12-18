@@ -64,10 +64,13 @@ class ScaleScenarios:
                 or session.actions["create"] == session.actions["update"],
                 f"cycle {cycle}: the redeploy creates nothing",
             )
+            held = session.count(self.prefix)
             self.expect(
-                session.count(self.prefix) == len(self.rules),
+                held == len(self.rules),
                 f"cycle {cycle}: one rule per file on the tenant",
-                count=session.count(self.prefix),
+                count=held,
+                rules=len(self.rules),
+                **self.strays(held),
             )
             if session.has(DRIFT):
                 with self.timed(f"cycle {cycle}: drift", rules=len(self.rules)):
@@ -152,6 +155,14 @@ class ScaleScenarios:
             exit_code=again.exit_code,
         )
         self.expect(self.session.count(self.prefix) == before + count, "and creates nothing again")
+
+    def strays(self, held: int) -> dict[str, Any]:
+        """When the tenant holds another number of the run's rules than the run has files: what
+        it holds, where the session can list it (``names(prefix)``), for the report."""
+        lister = getattr(self.session, "names", None)
+        if held == len(self.rules) or lister is None:
+            return {}
+        return {"held": sorted(lister(self.prefix))[:60]}
 
     def _sample(self, rules: list, size: int = 20) -> list:
         """About *size* rules spread over *rules*, first and last included."""
