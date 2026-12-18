@@ -125,6 +125,9 @@ impl Check {
                 "external_id_in_rule",
                 "external_id_shape",
                 "binding_requires_1_1",
+                "self_signal",
+                "duplicate_signal",
+                "signal_tlp",
                 opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
                 "exabeam_name_duplicate",
@@ -224,6 +227,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "drift_policy_invalid",
     "duplicate_id",
     "duplicate_name",
+    "duplicate_signal",
     "engine_unavailable",
     "exabeam_name_duplicate",
     "external_id_in_rule",
@@ -256,8 +260,10 @@ pub const VALIDATION_CODES: &[&str] = &[
     "schema_missing",
     "schema_validation",
     "scope_no_match",
+    "self_signal",
     "sharing_directory",
     "signal_entry_mixed",
+    "signal_tlp",
     "splunk_macro_args",
     "splunk_macro_config",
     "splunk_macro_cycle",
@@ -925,11 +931,9 @@ fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
                 .and_then(|o| o.get("signals"));
             if let Some(Value::Seq(signals)) = signals.map(Node::value) {
                 for (position, signal) in signals.iter().enumerate() {
-                    if !matches!(signal.value(), Value::Map(_)) {
-                        continue;
-                    }
-                    if let Some(uuid) = signal.get("uuid").filter(|u| crate::index::holds_name(*u))
-                    {
+                    // A definition: a binding, or an entry mixing `reuse` with definition
+                    // fields, defines nothing.
+                    if let Some(uuid) = crate::index::definition_uuid(signal) {
                         rows.push(IdRow {
                             path: &source.path,
                             family: "signal",
@@ -1223,12 +1227,22 @@ fn name_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> 
         .collect()
 }
 
-/// Whether any UUID is written twice: some row of [`id_rows`] has the UUID of
+/// A UUID as it is compared: without regard to case.
+fn folded(uuid: &str) -> std::borrow::Cow<'_, str> {
+    if uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(uuid.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(uuid)
+    }
+}
+
+/// Whether any UUID is written twice, in any case: some row of [`id_rows`] has the UUID of
 /// an earlier one, which is when [`id_uniqueness`] reports a `duplicate_id`.
 pub(crate) fn has_duplicate_ids(index: &Index) -> bool {
     let rows = id_rows(index);
-    let mut seen: HashSet<&str> = HashSet::with_capacity(rows.len());
-    rows.iter().any(|row| !seen.insert(row.uuid.as_ref()))
+    let mut seen: HashSet<std::borrow::Cow<'_, str>> = HashSet::with_capacity(rows.len());
+    rows.iter()
+        .any(|row| !seen.insert(folded(row.uuid.as_ref())))
 }
 
 /// `duplicate_id`: one per UUID written again, on the later file, naming
@@ -1241,19 +1255,18 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
     }
     let fs = ws.fs().as_ref();
     let rows = id_rows(index);
-    let mut first: IndexMap<&str, &IdRow<'_>> = IndexMap::new();
+    let mut first: IndexMap<std::borrow::Cow<'_, str>, &IdRow<'_>> = IndexMap::new();
     let mut out = Vec::new();
     for row in &rows {
-        let Some(original) = first.get(row.uuid.as_ref()).copied() else {
-            first.insert(row.uuid.as_ref(), row);
+        let Some(original) = first.get(&folded(row.uuid.as_ref())).copied() else {
+            first.insert(folded(row.uuid.as_ref()), row);
             continue;
         };
         let in_scope = scope.is_full()
             || !scope.has_targets()
-            || scope
-                .targets()
-                .iter()
-                .any(|t| *t == row.uuid || *t == original.uuid)
+            || scope.targets().iter().any(|t| {
+                t.eq_ignore_ascii_case(&row.uuid) || t.eq_ignore_ascii_case(&original.uuid)
+            })
             || [row.path, original.path]
                 .iter()
                 .any(|path| scope.matches_file(fs, path));

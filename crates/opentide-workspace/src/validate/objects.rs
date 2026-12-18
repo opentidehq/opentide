@@ -17,6 +17,8 @@ use serde_json::Value as Json;
 use super::states;
 use crate::diagnostic::Diagnostic;
 use crate::fs::FileSystem;
+mod signals;
+
 use crate::index::{Index, Object, holds_name};
 
 /// The platform blocks a rule may carry.
@@ -154,12 +156,12 @@ impl<'a> Graph<'a> {
     /// Whether `uuid` is an object of `family` (or a signal, for `signal`).
     fn has(&self, family: &str, uuid: &str) -> bool {
         if family == "signal" {
-            return self.index.signals.contains_key(uuid);
+            return self.index.signal(uuid).is_some();
         }
-        self.index
-            .objects
-            .get(family)
-            .is_some_and(|objects| objects.contains_key(uuid))
+        // UUIDs compare without regard to case: the exact key first, which is nearly always it.
+        self.index.objects.get(family).is_some_and(|objects| {
+            objects.contains_key(uuid) || objects.keys().any(|key| key.eq_ignore_ascii_case(uuid))
+        })
     }
 
     /// The UUID of the object of `family` whose name `value` most likely
@@ -1307,6 +1309,7 @@ fn references(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<D
             }
         }
         "objective" => {
+            out.extend(signals::signal_issues(subject, root, graph));
             if let Some(Value::Seq(threats)) = block("objective")
                 .and_then(|objective| objective.get("threats"))
                 .map(Node::value)

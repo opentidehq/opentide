@@ -1725,6 +1725,13 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
             .map_or_else(|| object.uuid.clone(), |name| name.to_string());
         owners.insert(object.uuid.as_str());
         facts.insert((0, object.family.clone(), object.uuid.clone(), name));
+        // A binding's `signal_tlp` reads its owner's `metadata.tlp`: the findings of the
+        // objectives that bind one of its signals change with it.
+        if object.family == "objective"
+            && let Some((tlp, _)) = object.root().and_then(crate::signals::tlp_of)
+        {
+            facts.insert((4, String::new(), object.uuid.clone(), tlp.to_owned()));
+        }
     }
     for duplicate in index.duplicates.iter().filter(|d| paths.contains(&d.path)) {
         facts.insert((

@@ -343,7 +343,7 @@ pub fn vet(
         for reference in &overlaid.references {
             if !must_resolve(&reference.kind)
                 || reference.target.is_empty()
-                || resolves(&overlaid, &reference.target)
+                || resolves(&overlaid, reference)
                 || committed.contains(&(reference.from.clone(), reference.target.clone()))
             {
                 continue;
@@ -358,8 +358,7 @@ pub fn vet(
                     ),
                 )
             } else if let Some(owner) = index
-                .signals
-                .get(&reference.target)
+                .signal(&reference.target)
                 .map(|signal| signal.owner.clone())
                 .filter(|owner| kept.iter().any(|p| &p.uuid == owner))
             {
@@ -442,18 +441,26 @@ fn apply(index: &Index, previews: &[Preview]) -> Index {
 }
 
 /// The references the documentation cannot render without: a rule's
-/// `detection_model`, an objective's `threats`.
+/// `detection_model`, an objective's `threats` and the signals an objective binds (`reuse`).
 fn must_resolve(kind: &ReferenceKind) -> bool {
-    matches!(kind, ReferenceKind::DetectionModel | ReferenceKind::Threat)
+    matches!(
+        kind,
+        ReferenceKind::DetectionModel | ReferenceKind::Threat | ReferenceKind::Binding
+    )
 }
 
-/// Whether `index` holds `uuid`, as an object of any family or a signal.
-fn resolves(index: &Index, uuid: &str) -> bool {
+/// Whether `index` holds what `reference` names: a binding names a signal of the library, found
+/// without regard to case; any other reference an object of any family or a signal.
+fn resolves(index: &Index, reference: &opentide_workspace::index::Reference) -> bool {
+    let uuid = reference.target.as_str();
+    if reference.kind == ReferenceKind::Binding {
+        return index.signal(uuid).is_some();
+    }
     index
         .objects
         .values()
         .any(|bucket| bucket.contains_key(uuid))
-        || index.signals.contains_key(uuid)
+        || index.signal(uuid).is_some()
 }
 
 /// The references of `index` that already do not resolve, as (from, target).
@@ -461,7 +468,7 @@ fn broken_references(index: &Index) -> HashSet<(String, String)> {
     index
         .references
         .iter()
-        .filter(|reference| must_resolve(&reference.kind) && !resolves(index, &reference.target))
+        .filter(|reference| must_resolve(&reference.kind) && !resolves(index, reference))
         .map(|reference| (reference.from.clone(), reference.target.clone()))
         .collect()
 }
@@ -906,6 +913,74 @@ mod tests {
                 .is_some()
         );
         assert!(!overlaid.objects.contains_key("widget"));
+    }
+
+    #[test]
+    fn a_binding_resolves_to_a_signal_a_preview_adds_and_pins_one_it_would_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = index_of(&[
+            (
+                "objective",
+                "o1",
+                "metadata: {uuid: o1, version: 1}\nobjective: {signals: [{uuid: s1}]}\n",
+            ),
+            (
+                "objective",
+                "o2",
+                "metadata: {uuid: o2, version: 1}\nobjective: {signals: [{reuse: S1}]}\n",
+            ),
+        ]);
+        // o1 drops s1, which o2 binds (in another case): the preview is left out.
+        write(
+            dir.path(),
+            "a.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "o1", "version": 2}, "objective": {"signals": [{"uuid": "s7"}]}}}"#,
+        );
+        let shards = load(dir.path());
+        let (overlaid, skipped) = vet(&index, previews(&index, &shards), &|_, _| Ok(()));
+        let left: Vec<(&str, &str)> = skipped
+            .iter()
+            .map(|s| (s.uuid.as_str(), s.error.as_str()))
+            .collect();
+        assert_eq!(
+            left,
+            [(
+                "o1",
+                "it drops the signal S1, which o2 names in objective.signals.0.reuse"
+            )]
+        );
+        assert_eq!(overlaid.signals.get("s1").unwrap().owner, "o1");
+
+        // A new objective that defines s3 and one that binds it: both are kept, the binding
+        // resolving to a definition only a preview adds.
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "b.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "o3", "version": 1}, "objective": {"signals": [{"uuid": "s3"}]}}}"#,
+        );
+        write(
+            dir.path(),
+            "c.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "o4", "version": 1}, "objective": {"signals": [{"reuse": "S3"}]}}}"#,
+        );
+        let shards = load(dir.path());
+        let (overlaid, skipped) = vet(&index, previews(&index, &shards), &|_, _| Ok(()));
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(overlaid.signal("S3").unwrap().owner, "o3");
+
+        // A new objective that binds a signal nobody defines is left out.
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "d.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "o5", "version": 1}, "objective": {"signals": [{"reuse": "gone"}]}}}"#,
+        );
+        let shards = load(dir.path());
+        let (overlaid, skipped) = vet(&index, previews(&index, &shards), &|_, _| Ok(()));
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].uuid, "o5");
+        assert!(!overlaid.objects["objective"].contains_key("o5"));
     }
 
     /// A model check for these tests: an object with `bad` fails it.
