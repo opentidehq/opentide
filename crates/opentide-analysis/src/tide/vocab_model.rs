@@ -15,7 +15,7 @@ pub struct Vocab {
     pub scoped: bool,
     /// Whether the bare key (`precedes`) is also read as the scoped value (`sequence::precedes`):
     /// a shorthand, never offered, for a scoped vocabulary whose keys are unique across its
-    /// stages ([`BARE_SHORTHAND`]).
+    /// stages (`BARE_SHORTHAND`).
     pub shorthand: bool,
     /// The keys the newest contract of the vocabulary has: what completion offers.
     pub keys: Vec<VocabKey>,
