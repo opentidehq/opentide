@@ -256,12 +256,7 @@ _FAILURE_CODES = (
     "`command_failed` / `issues_found` (deploy) where docs/cli/diagnostics.md documents "
     "`authentication_failed` and `tenant_unreachable` for the same refusals; https://github.com/opentidehq/opentide/issues/4014"
 )
-_BACKTEST_MACRO_405 = (
-    "`opentide backtest` of a rule that calls a tenant macro is `unreachable` (`query_rejected`, "
-    "no query sent) on Splunk 10.6: it expands the macro with GET /servicesNS/nobody/<app>/search/"
-    "parser?parse_only=t, which 10.6 answers HTTP 405 (the live check POSTs to the v2 parser); "
-    "https://github.com/opentidehq/opentide/issues/4015"
-)
+
 
 TARGETS = [
     SplunkContainer(
@@ -276,7 +271,6 @@ TARGETS = [
         known_failures={
             "splunk_failure_codes": _FAILURE_CODES,
             "wrong_credentials": _FAILURE_CODES,
-            "splunk_backtest_macro": _BACKTEST_MACRO_405,
         },
     ),
 ]
