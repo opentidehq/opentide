@@ -17,7 +17,9 @@ import contextlib
 import json
 import re
 import shutil
+import subprocess
 import tempfile
+import time
 import uuid as uuid_module
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -241,18 +243,60 @@ class Sandbox:
         )
         return command
 
-    def deploy(self, *args: str, strategy: str = "RELEASE") -> harness.Command:
+    def raw(self, *args: str, stdin: str | None = None, timeout: float = 300) -> harness.Command:
+        """``opentide <args>`` exactly as given (no ``--json`` added; the caller's text goes to
+        stdin), recorded in the lifecycle's history. A harness hook would be
+        ``Opentide.run(..., stdin=..., json=False)``."""
+        argv = [self.opentide.binary, *args]
+        started = time.monotonic()
+        done = subprocess.run(
+            argv,
+            cwd=self.workspace.root,
+            env=self.opentide.env,
+            input=stdin if stdin is not None else "",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        parsed: Any = None
+        if "--json" in args and done.stdout.strip():
+            try:
+                parsed = json.loads(done.stdout)
+            except ValueError:
+                parsed = None
+        command = harness.Command(
+            argv,
+            done.returncode,
+            done.stdout,
+            done.stderr,
+            time.monotonic() - started,
+            parsed,
+            False,
+        )
+        self.lc.opentide.history.append(command)
+        return command
+
+    def deploy(
+        self, *args: str, strategy: str = "RELEASE", timeout: float | None = None
+    ) -> harness.Command:
         """``deploy --strategy S --platform splunk``."""
-        return self.run("deploy", "--strategy", strategy, "--platform", "splunk", *args)
+        return self.run(
+            "deploy", "--strategy", strategy, "--platform", "splunk", *args, timeout=timeout
+        )
 
-    def drift(self, *args: str) -> harness.Command:
+    def drift(self, *args: str, timeout: float | None = None) -> harness.Command:
         """``drift --platform splunk``."""
-        return self.run("drift", "--platform", "splunk", *args)
+        return self.run("drift", "--platform", "splunk", *args, timeout=timeout)
 
-    def fix(self, *args: str, yes: bool = True) -> harness.Command:
+    def fix(self, *args: str, yes: bool = True, timeout: float | None = None) -> harness.Command:
         """``drift fix --to tenant [--yes]``."""
         extra = ["--yes"] if yes else []
-        return self.run("drift", "fix", "--platform", "splunk", "--to", "tenant", *extra, *args)
+        return self.run(
+            "drift", "fix", "--platform", "splunk", "--to", "tenant", *extra, *args, timeout=timeout
+        )
 
     def close(self) -> None:
         """Remove the scratch directory."""

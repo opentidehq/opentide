@@ -383,24 +383,40 @@ def wait_ready(env: Mapping[str, str], timeout: float = 300.0) -> None:
     raise TimeoutError(f"splunkd did not come back within {timeout:.0f}s")
 
 
-def restart(env: Mapping[str, str], timeout: float = 300.0) -> None:
-    """Restart splunkd through its REST API and wait until it answers (and takes writes) again."""
+def begin_restart(env: Mapping[str, str], timeout: float = 120.0) -> None:
+    """Ask splunkd to restart through its REST API and return once it no longer answers (the
+    outage a step may run commands in)."""
     _call(env, "POST", "/services/server/control/restart")
-    # Wait for it to go down first, or the first poll answers from the old process.
-    down = time.monotonic() + 60
+    down = time.monotonic() + timeout
     while time.monotonic() < down:
         try:
             _call(env, "GET", "/services/server/info")
         except _http.VendorError:
-            break
-        time.sleep(1)
+            return
+        time.sleep(0.5)
+
+
+def finish_restart(env: Mapping[str, str], timeout: float = 300.0) -> None:
+    """Wait until splunkd answers and takes writes again: the KV store is ready (tokens live in
+    it: until then a token is refused with HTTP 401) and the token itself is accepted."""
     wait_ready(env, timeout)
-    # Writes need the KV store (tokens) and the search head ("not ready" is a 503).
+    as_token = {**env, "E2E_SPLUNK_USER": ""}
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             _call(env, "GET", "/services/authentication/current-context")
-            _call(env, "GET", "/services/kvstore/status")
-            return
-        except _http.VendorError:
-            time.sleep(2)
+            _, status = _call(env, "GET", "/services/kvstore/status")
+            current = status["entry"][0]["content"].get("current", {})
+            if current.get("status") == "ready":
+                _call(as_token, "GET", "/services/server/info")
+                return
+        except (_http.VendorError, KeyError, IndexError):
+            pass
+        time.sleep(2)
+    raise TimeoutError(f"splunkd did not take requests within {timeout:.0f}s")
+
+
+def restart(env: Mapping[str, str], timeout: float = 300.0) -> None:
+    """Restart splunkd through its REST API and wait until it answers (and takes writes) again."""
+    begin_restart(env)
+    finish_restart(env, timeout)
