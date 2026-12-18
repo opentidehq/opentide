@@ -145,14 +145,15 @@ es() {
     curl -fsS ${curl_tls[@]+"${curl_tls[@]}"} -u "elastic:$elastic_password" -X "$method" "$es_url$path"
   fi
 }
-# kb <method> <path> [json body]: Kibana as the superuser.
+# kb <method> <path> [json body]: Kibana as the superuser. Kibana can answer 503 for a while
+# after its status turns available (its plugins finish starting), so a 503 is retried.
 kb() {
   local method="$1" path="$2" body="${3:-}"
   if [ -n "$body" ]; then
-    curl -fsS ${curl_tls[@]+"${curl_tls[@]}"} -u "elastic:$elastic_password" -X "$method" "$kb_url$path" \
+    curl -fsS --retry 30 --retry-delay 3 ${curl_tls[@]+"${curl_tls[@]}"} -u "elastic:$elastic_password" -X "$method" "$kb_url$path" \
       -H 'Content-Type: application/json' -H 'kbn-xsrf: true' -d "$body"
   else
-    curl -fsS ${curl_tls[@]+"${curl_tls[@]}"} -u "elastic:$elastic_password" -X "$method" "$kb_url$path" \
+    curl -fsS --retry 30 --retry-delay 3 ${curl_tls[@]+"${curl_tls[@]}"} -u "elastic:$elastic_password" -X "$method" "$kb_url$path" \
       -H 'kbn-xsrf: true'
   fi
 }
