@@ -14,17 +14,21 @@
 #     input are bound to 127.0.0.1 only. The images are pinned by digest in
 #     images.txt (E2E_REGISTRY swaps docker.io for a mirror);
 #   - a generated password secret and admin password (the user `admin`);
-#   - through seed.py: an API token for opentide's connector (HTTP Basic
-#     `<token>:token`), the index set `e2e sysmon` with the stream `sysmon`,
-#     an HTTP notification (the rules' `soc-slack` alias), a GELF HTTP input
-#     and 25 Sysmon-like messages (ten in the last half hour, five on each of
-#     the three previous UTC days, for `backtest`), so `query`,
-#     `validate query --live` and `backtest` have data.
+#   - through seed.py: users with API tokens for opentide's connector (HTTP
+#     Basic `<token>:token`: two administrators, a reader and a user of the
+#     documented least privilege), the index set `e2e sysmon` with the streams
+#     `sysmon`, `network` and `quiet`, two HTTP notifications (the rules'
+#     `soc-slack` and `pager` aliases), a lookup table, a GELF HTTP input and
+#     the Sysmon-like messages of seed_data.py (ten in the last half hour and
+#     ten on each of the three previous UTC days, at fixed times, for `backtest`),
+#     so `query`, `validate query --live` and `backtest` have data.
 #
 # Environment (all optional):
 #   E2E_CONTAINER_PREFIX     container and network name prefix (opentide-e2e)
 #   E2E_GRAYLOG_PORT         the API on 127.0.0.1 (19000)
 #   E2E_GRAYLOG_GELF_PORT    the GELF HTTP input on 127.0.0.1 (12201)
+#   E2E_GRAYLOG_OS_HEAP      OpenSearch's JVM heap (768m)
+#   E2E_GRAYLOG_HEAP         Graylog's JVM heap (768m)
 #   E2E_REGISTRY             registry to pull from (docker.io)
 #   E2E_PULL_ATTEMPTS, E2E_PULL_DELAY   see common.sh
 #
@@ -41,6 +45,8 @@ case "$version" in
 esac
 port="${E2E_GRAYLOG_PORT:-19000}"
 gelf_port="${E2E_GRAYLOG_GELF_PORT:-12201}"
+os_heap="${E2E_GRAYLOG_OS_HEAP:-768m}"
+gl_heap="${E2E_GRAYLOG_HEAP:-768m}"
 registry="${E2E_REGISTRY:-docker.io}"
 net="$e2e_prefix-graylog-net"
 mongo_name="$e2e_prefix-graylog-mongo"
@@ -69,7 +75,7 @@ docker run -d --name "$os_name" --network "$net" \
   -e discovery.type=single-node \
   -e DISABLE_SECURITY_PLUGIN=true \
   -e DISABLE_INSTALL_DEMO_CONFIG=true \
-  -e OPENSEARCH_JAVA_OPTS="-Xms768m -Xmx768m" \
+  -e OPENSEARCH_JAVA_OPTS="-Xms$os_heap -Xmx$os_heap" \
   -e action.auto_create_index=false \
   -e cluster.routing.allocation.disk.threshold_enabled=false \
   "$os_image" >/dev/null
@@ -88,7 +94,7 @@ docker run -d --name "$gl_name" --network "$net" \
   -e GRAYLOG_HTTP_EXTERNAL_URI="$url/" \
   -e GRAYLOG_MONGODB_URI="mongodb://$mongo_name:27017/graylog" \
   -e GRAYLOG_ELASTICSEARCH_HOSTS="http://$os_name:9200" \
-  -e GRAYLOG_SERVER_JAVA_OPTS="-Xms768m -Xmx768m -Dlog4j2.formatMsgNoLookups=true" \
+  -e GRAYLOG_SERVER_JAVA_OPTS="-Xms$gl_heap -Xmx$gl_heap -Dlog4j2.formatMsgNoLookups=true" \
   -e GRAYLOG_TELEMETRY_ENABLED=false \
   "$gl_image" >/dev/null
 
@@ -108,12 +114,22 @@ cat <<EOF
 export E2E_GRAYLOG_VERSION=$actual
 export E2E_GRAYLOG_URL=$url
 export E2E_GRAYLOG_TOKEN=$(field token)
+export E2E_GRAYLOG_TOKEN_B=$(field token_b)
+export E2E_GRAYLOG_TOKEN_READER=$(field token_reader)
+export E2E_GRAYLOG_TOKEN_SCOPED=$(field token_scoped)
 export E2E_GRAYLOG_ADMIN_USER=admin
 export E2E_GRAYLOG_ADMIN_PASSWORD=$password
 export E2E_GRAYLOG_STREAM=sysmon
 export E2E_GRAYLOG_STREAM_ID=$(field stream_id)
+export E2E_GRAYLOG_STREAM2=network
+export E2E_GRAYLOG_STREAM2_ID=$(field network_id)
+export E2E_GRAYLOG_STREAM_QUIET=quiet
+export E2E_GRAYLOG_STREAM_QUIET_ID=$(field quiet_id)
 export E2E_GRAYLOG_INDEX_SET_ID=$(field index_set_id)
 export E2E_GRAYLOG_NOTIFICATION=soc-slack
 export E2E_GRAYLOG_NOTIFICATION_ID=$(field notification_id)
+export E2E_GRAYLOG_NOTIFICATION2=pager
+export E2E_GRAYLOG_NOTIFICATION2_ID=$(field pager_id)
+export E2E_GRAYLOG_CONTAINER=$gl_name
 export E2E_GRAYLOG_GELF_URL=http://127.0.0.1:$gelf_port/gelf
 EOF

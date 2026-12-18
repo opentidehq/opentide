@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import os
 from collections.abc import Iterator
 from typing import Any
 
@@ -41,7 +42,7 @@ from harness import (
 )
 from vendor import graylog
 
-from targets import _containers
+from targets import _containers, _graylog_steps
 
 PRODUCT = _containers.Product(
     directory="graylog",
@@ -55,6 +56,12 @@ PRODUCT = _containers.Product(
         "E2E_GRAYLOG_STREAM_ID",
         "E2E_GRAYLOG_NOTIFICATION",
         "E2E_GRAYLOG_NOTIFICATION_ID",
+        "E2E_GRAYLOG_TOKEN_B",
+        "E2E_GRAYLOG_TOKEN_READER",
+        "E2E_GRAYLOG_TOKEN_SCOPED",
+        "E2E_GRAYLOG_STREAM2_ID",
+        "E2E_GRAYLOG_STREAM_QUIET_ID",
+        "E2E_GRAYLOG_NOTIFICATION2_ID",
     ),
     port_variables=("E2E_GRAYLOG_PORT", "E2E_GRAYLOG_GELF_PORT"),
 )
@@ -166,14 +173,21 @@ class GraylogSession(Session):
     bad_query = "EventID:1 AND (image_lc:"
 
     def extra_steps(self) -> list[ExtraStep]:
-        return [
+        steps = [
             ExtraStep("graylog_aggregation", aggregation),
             ExtraStep(
                 "live_rejects_bad_query",
                 _containers.live_rejects_bad_query,
                 capability=LIVE_VALIDATE,
             ),
+            *_graylog_steps.extra_steps(),
         ]
+        # `E2E_GRAYLOG_STEPS=a,b`: only these extra steps (a debugging aid for one step).
+        only = os.environ.get("E2E_GRAYLOG_STEPS")
+        if only:
+            keep = set(only.split(","))
+            steps = [step for step in steps if step.name in keep]
+        return steps
 
     def notes(self) -> dict[str, Any]:
         return {

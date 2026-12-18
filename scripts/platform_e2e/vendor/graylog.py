@@ -36,6 +36,7 @@ import base64
 import json
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -159,18 +160,27 @@ def _get_by_id(env: Mapping[str, str], definition_id: str) -> dict[str, Any] | N
     return None if status == 404 else normalise(body)
 
 
-def _all(env: Mapping[str, str]) -> list[dict[str, Any]]:
+def _all(env: Mapping[str, str], per_page: int = PAGE) -> list[dict[str, Any]]:
     """Every definition, every page read (the list answers each with its
     `state`, which the single read does too)."""
+    return read_pages(env, per_page)[0]
+
+
+def read_pages(env: Mapping[str, str], per_page: int = PAGE) -> tuple[list[dict[str, Any]], int]:
+    """Every definition and the number of pages it took at `per_page` a page.
+
+    Graylog's list answers `total` (what exists), `count` (this page) and `per_page`; the read
+    stops at the page that reaches `total`, so a server that capped `per_page` below what was
+    asked still gives every definition."""
     found: list[dict[str, Any]] = []
     page = 1
     while True:
-        query = urlencode({"page": page, "per_page": PAGE, "sort": "title", "order": "asc"})
+        query = urlencode({"page": page, "per_page": per_page, "sort": "title", "order": "asc"})
         _, body = _call(env, "GET", "/api/events/definitions?" + query)
         batch = body.get("event_definitions") or []
         found.extend(normalise(item) for item in batch)
-        if not batch or page * PAGE >= int(body.get("total", 0)):
-            return found
+        if not batch or len(found) >= int(body.get("total", 0)):
+            return found, page
         page += 1
 
 
@@ -204,12 +214,14 @@ def get_rule(
     return None
 
 
-def list_rules(env: Mapping[str, str], prefix: str = "") -> list[dict[str, Any]]:
+def list_rules(
+    env: Mapping[str, str], prefix: str = "", per_page: int = PAGE
+) -> list[dict[str, Any]]:
     """Every definition of the scope `DEFAULT` whose title starts with
     `prefix` (all of them for an empty prefix; Graylog's own are never listed)."""
     return [
         item
-        for item in _all(env)
+        for item in _all(env, per_page)
         if item["scope"] == "DEFAULT" and (item["name"] or "").startswith(prefix)
     ]
 
@@ -254,6 +266,50 @@ def tamper(
     return {"field": what, "before": before, "after": after}
 
 
+def _set_path(node: Any, path: str, value: Any) -> Any:
+    """`node` with the dotted `path` set to `value` (`config.series.0.field`; an integer step
+    indexes a list). Returns the value it replaced."""
+    steps = path.split(".")
+    for step in steps[:-1]:
+        node = node[int(step)] if isinstance(node, list) else node[step]
+    last = steps[-1]
+    if isinstance(node, list):
+        before = node[int(last)]
+        node[int(last)] = value
+    else:
+        before = node.get(last)
+        node[last] = value
+    return before
+
+
+def put_definition(
+    env: Mapping[str, str], definition_id: str, definition: Mapping[str, Any], *, enabled: bool
+) -> None:
+    """`PUT` a whole definition as it is (the console's save), scheduled or not."""
+    body = {k: v for k, v in definition.items() if k not in SERVER_FIELDS}
+    _call(
+        env,
+        "PUT",
+        f"/api/events/definitions/{definition_id}?" + urlencode({"schedule": str(enabled).lower()}),
+        body,
+    )
+
+
+def tamper_path(
+    env: Mapping[str, str], rule_ref: str, path: str, value: Any, **find: Any
+) -> dict[str, Any]:
+    """Set one member of the definition (`path` is dotted: `config.search_within_ms`,
+    `notification_settings.backlog_size`, `config.series.0.type`) behind opentide's back, keeping
+    the schedule as it is. Returns `{field, before, after}`."""
+    current = get_rule(env, rule_ref, **find)
+    if current is None:
+        raise LookupError(f"no definition {rule_ref} to tamper with")
+    definition = json.loads(json.dumps(current["raw"]))
+    before = _set_path(definition, path, value)
+    put_definition(env, current["vendor_id"], definition, enabled=bool(current["enabled"]))
+    return {"field": path, "before": before, "after": value}
+
+
 def delete_rule(env: Mapping[str, str], definition_id: str) -> None:
     """Delete the definition with this id (a 404 is fine)."""
     _call(env, "DELETE", f"/api/events/definitions/{definition_id}", ok=(404,))
@@ -265,3 +321,66 @@ def delete_all(env: Mapping[str, str], prefix: str = "") -> int:
     for rule in rules:
         _call(env, "DELETE", f"/api/events/definitions/{rule['vendor_id']}", ok=(404,))
     return len(rules)
+
+
+def count_messages(
+    env: Mapping[str, str],
+    query: str,
+    stream_ids: list[str],
+    start: float,
+    end: float,
+) -> int:
+    """How many messages match `query` in the streams between two unix times (`POST
+    /api/search/messages`, absolute range, the largest page)."""
+
+    def stamp(value: float) -> str:
+        return datetime.fromtimestamp(value, UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    body = {
+        "query": query,
+        "streams": stream_ids,
+        "timerange": {"type": "absolute", "from": stamp(start), "to": stamp(end)},
+        "fields": ["timestamp"],
+        "size": 5000,
+    }
+    _, answer = _call(env, "POST", "/api/search/messages", body)
+    return len(answer.get("datarows") or [])
+
+
+def user_id(env: Mapping[str, str], username: str) -> str | None:
+    """The id of the user `username` (the admin's view), or None."""
+    users = _call(env, "GET", "/api/users")[1]["users"]
+    return next((u["id"] for u in users if u["username"] == username), None)
+
+
+def create_token(env: Mapping[str, str], username: str, name: str) -> tuple[str, str]:
+    """A new access token of `username`: (its secret, its id). The secret is shown once."""
+    uid = user_id(env, username)
+    if uid is None:
+        raise LookupError(f"no user {username}")
+    answer = _call(env, "POST", f"/api/users/{uid}/tokens/{name}", {"token_ttl": "P1D"})[1]
+    return str(answer["token"]), str(answer["id"])
+
+
+def delete_token(env: Mapping[str, str], username: str, token_id: str) -> None:
+    """Revoke a token (404 is fine)."""
+    uid = user_id(env, username)
+    if uid is not None:
+        _call(env, "DELETE", f"/api/users/{uid}/tokens/{token_id}", ok=(404,))
+
+
+def role_permissions(env: Mapping[str, str], role: str) -> list[str]:
+    """The permissions of a role."""
+    return list(_call(env, "GET", f"/api/roles/{role}")[1]["permissions"])
+
+
+def set_role_permissions(env: Mapping[str, str], role: str, permissions: list[str]) -> None:
+    """Replace the permissions of a role (not a built-in one)."""
+    current = _call(env, "GET", f"/api/roles/{role}")[1]
+    body = {
+        "name": role,
+        "description": current.get("description", ""),
+        "permissions": permissions,
+        "read_only": False,
+    }
+    _call(env, "PUT", f"/api/roles/{role}", body)
