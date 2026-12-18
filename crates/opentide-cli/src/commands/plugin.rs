@@ -460,6 +460,7 @@ mod tests {
     #[test]
     fn failures_read_with_the_tenants_reason() {
         let refused = ConnectorError::Refused {
+            status: None,
             platform: "acme".into(),
             tenant: "t".into(),
             message: "rule refused".into(),

@@ -354,19 +354,27 @@ impl Reader<'_> {
         &self.cx.tenant.label.tenant
     }
 
-    fn refused(&self, message: String, detail: Option<String>) -> ConnectorError {
+    /// A refusal of the read, *status* the HTTP status the tenant answered
+    /// (`None` where the refusal is the client's, with no answer to it).
+    fn refused(
+        &self,
+        status: Option<u16>,
+        message: String,
+        detail: Option<String>,
+    ) -> ConnectorError {
         ConnectorError::Refused {
             platform: PLATFORM.to_owned(),
             tenant: self.tenant().to_owned(),
             message,
             detail,
+            status,
         }
     }
 
     /// Counts a rate limit's wait (`wait` seconds, else [`RATE_LIMIT`]'s
     /// 5 s, at most [`MAX_BACKOFF`]) against [`MAX_TOTAL_WAIT`]; the read
     /// fails once that is spent.
-    fn budget(&self, wait: Option<&str>, action: &str) -> Result<(), ConnectorError> {
+    fn budget(&self, status: u16, wait: Option<&str>, action: &str) -> Result<(), ConnectorError> {
         let wait = wait
             .and_then(|seconds| seconds.trim().parse::<u64>().ok())
             .map_or(DEFAULT_RETRY_AFTER, Duration::from_secs)
@@ -378,6 +386,7 @@ impl Reader<'_> {
         *waited = waited.saturating_add(wait);
         if *waited > MAX_TOTAL_WAIT {
             return Err(self.refused(
+                Some(status),
                 format!(
                     "{action}: tenant {} still rate limited after {} s of waits in all",
                     self.tenant(),
@@ -424,10 +433,14 @@ impl Reader<'_> {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
+        // The status of the last answer waited out: what the tenant said when
+        // the waits ran out (`0`: none yet).
+        let last = std::sync::atomic::AtomicU16::new(0);
         let answered = RATE_LIMIT
             .wait_out(self.pacer.clock(), self.cx.cancel, || async {
                 self.paced().await?;
                 let (answer, retry_after, reset) = self.fetch(url.as_str()).await?;
+                last.store(answer.status, std::sync::atomic::Ordering::Relaxed);
                 let wait = match answer.status {
                     429 => rate_limited(
                         retry_after.as_deref(),
@@ -437,12 +450,13 @@ impl Reader<'_> {
                     502..=504 => retry_after,
                     _ => return Ok(Attempt::Done(answer)),
                 };
-                self.budget(wait.as_deref(), &action)?;
+                self.budget(answer.status, wait.as_deref(), &action)?;
                 Ok::<_, ConnectorError>(Attempt::RateLimited(wait))
             })
             .await?;
         let Some(answer) = answered else {
             return Err(self.refused(
+                Some(last.load(std::sync::atomic::Ordering::Relaxed)).filter(|status| *status != 0),
                 format!(
                     "{action}: tenant {} still rate limited after {MAX_RATE_LIMITED} waits",
                     self.tenant()
@@ -452,6 +466,7 @@ impl Reader<'_> {
         };
         if matches!(answer.status, 401 | 403) {
             return Err(self.refused(
+                Some(answer.status),
                 format!(
                     "Tenant {} refused the API token: HTTP {}",
                     self.tenant(),
@@ -462,12 +477,14 @@ impl Reader<'_> {
         }
         if answer.status >= 300 {
             return Err(self.refused(
+                Some(answer.status),
                 format!("{action}: HTTP {}", answer.status),
                 Some(answer.text_head(300)),
             ));
         }
         serde_json::from_slice(&answer.body).map_err(|error| {
             self.refused(
+                Some(answer.status),
                 format!("{action}: the answer is not what Sysdig lists: {error}"),
                 Some(answer.text_head(300)),
             )
@@ -754,7 +771,7 @@ pub async fn read(
         .get::<Policies>(POLICIES, &[])
         .await?
         .whole()
-        .map_err(|why| reader.refused(format!("GET {POLICIES}: {why}"), None))?;
+        .map_err(|why| reader.refused(None, format!("GET {POLICIES}: {why}"), None))?;
     one("policies");
     let mut rules = rules(&reader.get::<Vec<Summary>>(RULES, &[]).await?);
     let shared: Vec<String> = rules

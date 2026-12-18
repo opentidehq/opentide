@@ -392,6 +392,7 @@ impl TokenCache {
                 tenant: label.tenant.clone(),
                 message,
                 detail: (!said.is_empty()).then(|| said.to_owned()),
+                status: Some(answer.status),
             });
         }
         Ok(answer)

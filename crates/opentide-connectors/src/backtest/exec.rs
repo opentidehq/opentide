@@ -1893,4 +1893,189 @@ mod tests {
         assert_eq!(shorter(day, None), day);
         assert_eq!(shorter(None, None), None);
     }
+
+    /// A backtester that notes the run each `settle` is in.
+    struct Notes(Mutex<Vec<u64>>);
+
+    impl Backtester for Notes {
+        fn limits(&self) -> Limits {
+            Limits {
+                max_span: Duration::from_hours(24),
+                max_rows: 1000,
+                native_chunk: None,
+                concurrency: 1,
+                per_minute: None,
+                request_timeout: Duration::from_secs(60),
+            }
+        }
+
+        fn retention<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _sources: &'a [String],
+        ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn rows<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a RowsRequest,
+        ) -> BoxFuture<'a, Result<Rows, ConnectorError>> {
+            Box::pin(async { Ok(Rows::default()) })
+        }
+
+        fn bins<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a BinsRequest,
+        ) -> BoxFuture<'a, Result<Bins, ConnectorError>> {
+            Box::pin(async { Ok(Bins::default()) })
+        }
+
+        fn source_events<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a SourceRequest,
+        ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>> {
+            Box::pin(async {
+                Ok(SourceEvents {
+                    events: 0,
+                    partial: false,
+                })
+            })
+        }
+
+        fn native<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a NativeRequest,
+        ) -> BoxFuture<'a, Result<NativeAlerts, ConnectorError>> {
+            Box::pin(async { Ok(NativeAlerts::default()) })
+        }
+
+        fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+            Box::pin(async {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(super::super::run_id());
+                Vec::new()
+            })
+        }
+    }
+
+    /// Every execution is a run of its own, and none is the id that means
+    /// "outside any run" (0): the first of a process included.
+    #[test]
+    fn each_execution_settles_in_a_run_of_its_own_that_is_never_zero() {
+        use crate::{Environment, HttpClient, Tenant};
+        use opentide_compile::backtest::{
+            AlertModel, Clock, Extracted, Fidelity, PlanKind, Schedule, Window,
+        };
+        let env = Environment::from_pairs(Vec::<(String, String)>::new());
+        let tenant = Tenant::from_setup(
+            "sentinel",
+            "run-ids",
+            &opentide_core::json::Object::new(),
+            &env,
+            crate::credentials::Mode::Counting,
+            &crate::HttpSettings::default(),
+        )
+        .unwrap();
+        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let window = Window::ending_before("2026-12-04T01:00:00Z".parse().unwrap(), 2);
+        let extracted = Extracted {
+            schedule: Schedule::Streaming {
+                delay: Duration::ZERO,
+                clock: Clock::Event,
+            },
+            model: AlertModel::default(),
+            retention: None,
+            source_note: None,
+            unverified: Vec::new(),
+            not_counted: None,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
+        };
+        let plan = Plan {
+            kind: PlanKind::Folded,
+            fidelity: Fidelity::Replayed,
+            phases: vec![Phase {
+                anchor: Duration::ZERO,
+                runs: Vec::new(),
+                population: 0,
+                population_by_day: Vec::new(),
+                folded_runs: Vec::new(),
+            }],
+            queries: Vec::new(),
+            required: TimeWindow {
+                start: window.from,
+                end: window.to,
+            },
+            notes: Vec::new(),
+            fallback: None,
+            runs: 0,
+            effective: window,
+            retention_needed: Duration::ZERO,
+            retention: None,
+            chunks: Vec::new(),
+            sample: None,
+            self_check: Vec::new(),
+            incomplete: false,
+            warnings: Vec::new(),
+        };
+        let backtester = Notes(Mutex::new(Vec::new()));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        for _ in 0..2 {
+            let input = ExecInput {
+                extracted: &extracted,
+                window: &window,
+                budget: None,
+                cache: &NoCache,
+                samples: 0,
+            };
+            let cx = TenantContext {
+                tenant: &tenant,
+                http: &http,
+                cancel: &cancel,
+            };
+            let _ = runtime.block_on(execute_naming(&backtester, cx, &plan, input));
+        }
+        let seen = backtester.0.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2);
+        assert!(seen.iter().all(|id| *id != 0), "{seen:?}");
+        assert!(seen[0] < seen[1], "{seen:?}");
+    }
+
+    #[test]
+    fn a_guardrail_is_crossed_only_above_its_outcomes_and_only_when_verified_per_day() {
+        use opentide_compile::backtest::alert_model::Guardrail;
+        let peak = |high: f64| SampleInterval {
+            daily_mean: Range { low: 0.0, high },
+            daily_peak: Range { low: 0.0, high },
+        };
+        let model = |outcomes, per, verified| AlertModel {
+            guardrail: Some(Guardrail {
+                outcomes,
+                per,
+                verified,
+            }),
+            ..AlertModel::default()
+        };
+        let day = Duration::from_hours(24);
+        assert!(!guardrail_crossed(&model(150, day, true), &peak(150.0)));
+        assert!(guardrail_crossed(&model(150, day, true), &peak(151.0)));
+        assert!(!guardrail_crossed(&model(150, day, false), &peak(900.0)));
+        assert!(!guardrail_crossed(
+            &model(150, Duration::from_hours(1), true),
+            &peak(900.0)
+        ));
+        assert!(!guardrail_crossed(&AlertModel::default(), &peak(900.0)));
+    }
 }

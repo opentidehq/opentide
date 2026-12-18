@@ -1349,6 +1349,47 @@ fn cli(ws: &Path, args: &[&str]) -> (i32, String) {
     (code, String::from_utf8(out).unwrap())
 }
 
+/// `--plan --format json` prints the plan document whole, and `--output`
+/// writes the text it would print (or the document, with `--format json`).
+#[test]
+fn the_plan_is_printed_or_written_as_text_or_json() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    let (code, out) = cli(
+        ws.path(),
+        &["backtest", "--all", "--plan", "--format", "json"],
+    );
+    assert_eq!(code, 0, "{out}");
+    let document = Json::parse(&out).expect("--format json prints the document alone");
+    assert!(document.get("summary").is_some(), "{out}");
+    assert!(document.get("entries").is_some(), "{out}");
+    let (code, _) = cli(
+        ws.path(),
+        &["backtest", "--all", "--plan", "--output", "plan.txt"],
+    );
+    assert_eq!(code, 0);
+    let written = std::fs::read_to_string(ws.path().join("plan.txt")).unwrap();
+    assert!(written.contains("Rule 1 ("), "{written}");
+    assert!(
+        written.ends_with('\n') && !written.ends_with("\n\n"),
+        "{written:?}"
+    );
+    let (code, _) = cli(
+        ws.path(),
+        &[
+            "backtest",
+            "--all",
+            "--plan",
+            "--format",
+            "json",
+            "--output",
+            "plan.json",
+        ],
+    );
+    assert_eq!(code, 0);
+    let written = std::fs::read_to_string(ws.path().join("plan.json")).unwrap();
+    assert!(Json::parse(&written).is_ok(), "{written}");
+}
+
 /// The command is listed in `--help` and in `commands`, and eleven platforms'
 /// `backtest` capability is available.
 #[test]

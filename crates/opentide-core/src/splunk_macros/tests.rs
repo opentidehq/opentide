@@ -1,0 +1,426 @@
+use super::*;
+
+fn mac(name: &str, args: &[&str], definition: &str) -> Macro {
+    Macro {
+        name: name.to_owned(),
+        args: args.iter().map(|a| (*a).to_owned()).collect(),
+        definition: definition.to_owned(),
+        iseval: false,
+        validation: String::new(),
+        description: String::new(),
+        app: None,
+        sharing: Sharing::App,
+        tenants: vec!["prod".to_owned()],
+        origin: Origin::File(0),
+    }
+}
+
+fn tenant(name: &str, app: &str) -> Tenant {
+    Tenant {
+        name: name.to_owned(),
+        app: app.to_owned(),
+    }
+}
+
+fn workspace(macros: Vec<Macro>) -> MacroWorkspace {
+    MacroWorkspace {
+        macros: macros.into(),
+        tenants: vec![tenant("prod", "search"), tenant("es", "ES")],
+        snapshots: BTreeMap::new(),
+        path: "f".to_owned(),
+    }
+}
+
+fn none(_: &str) -> Vec<usize> {
+    Vec::new()
+}
+
+fn only_calls(text: &str) -> Vec<(String, Vec<String>)> {
+    calls(text)
+        .into_iter()
+        .filter_map(|s| match s {
+            Scanned::Call(c) => Some((c.name, c.args)),
+            Scanned::Malformed { .. } => None,
+        })
+        .collect()
+}
+
+fn malformed(text: &str) -> Vec<String> {
+    calls(text)
+        .into_iter()
+        .filter_map(|s| match s {
+            Scanned::Malformed { message, .. } => Some(message),
+            Scanned::Call(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn calls_are_read_between_backticks_outside_quotes_and_comments() {
+    assert_eq!(
+        only_calls("index=a `m` | `n(x, \"y, z\", f(a, b))` ```a `c` comment``` x=\"`q`\" \\`e"),
+        [
+            ("m".to_owned(), vec![]),
+            (
+                "n".to_owned(),
+                vec!["x".to_owned(), "\"y, z\"".to_owned(), "f(a, b)".to_owned()]
+            ),
+        ]
+    );
+    // Surrounding white space is ignored; the spans are the text's.
+    let text = "a ` m( 1 ,2 ) ` b";
+    let Scanned::Call(call) = &calls(text)[0] else {
+        panic!("a call");
+    };
+    assert_eq!(call.args, ["1", "2"]);
+    assert_eq!(text.get(call.span.clone()), Some("` m( 1 ,2 ) `"));
+    assert_eq!(text.get(call.name_span.clone()), Some("m"));
+    assert_eq!(call.arity(), 2);
+    // An unclosed comment hides the rest.
+    assert!(calls("```a `m`").is_empty());
+    assert_eq!(only_calls("a ``` x ``` `m`").len(), 1);
+}
+
+#[test]
+fn malformed_calls_say_why() {
+    for (text, why) in [
+        ("x `m | head 1", "never closed"),
+        ("`m(a, b`", "parentheses"),
+        ("`m(a))`", "parentheses"),
+        ("`m(a, )`", "empty"),
+        ("`m()`", "empty"),
+        ("`m(\"a)`", "quotes"),
+        ("``", "empty call"),
+        ("` `", "empty call"),
+        ("`(a)`", "starts with"),
+        ("`m x`", "is `name` or"),
+        ("`m(a(b)`", "parentheses"),
+    ] {
+        let found = malformed(text);
+        assert_eq!(found.len(), 1, "{text}: {found:?}");
+        assert!(found[0].contains(why), "{text}: {found:?}");
+    }
+    // An unbalanced quote inside the parentheses of a closed call.
+    assert!(
+        malformed("`m(\"a)` x `n`\"")
+            .iter()
+            .any(|m| m.contains("quotes"))
+    );
+}
+
+#[test]
+fn substitution_replaces_named_arguments_only() {
+    let names = vec!["a".to_owned(), "bb".to_owned()];
+    let values = vec!["1".to_owned(), "$a$".to_owned()];
+    assert_eq!(
+        substitute("x=$a$ y=\"$bb$\" z=$c$ $ $a", &names, &values),
+        "x=1 y=\"$a$\" z=$c$ $ $a"
+    );
+    assert_eq!(substitute("$a$$a$", &names, &values), "11");
+    assert_eq!(substitute("no args", &[], &[]), "no args");
+    assert_eq!(substitute("$x$a$", &names, &values), "$x1");
+}
+
+#[test]
+fn resolution_prefers_the_apps_own_then_global_then_the_snapshot() {
+    let mut global = mac("m", &[], "g");
+    global.sharing = Sharing::Global;
+    global.app = Some("other".to_owned());
+    let local = mac("m", &[], "l");
+    let ws = workspace(vec![global.clone(), local]);
+    let prod = tenant("prod", "search");
+    let found = resolve(&ws, &prod, "m", 0, &none);
+    assert!(matches!(found, Ok(Found::Macro(m)) if m.definition == "l"));
+    let ws = workspace(vec![global]);
+    assert!(
+        matches!(resolve(&ws, &prod, "m", 0, &none), Ok(Found::Macro(m)) if m.definition == "g")
+    );
+    // Two globals: the app first in ASCII order.
+    let mut a = mac("g", &[], "from b");
+    a.sharing = Sharing::Global;
+    a.app = Some("b".to_owned());
+    let mut b = mac("g", &[], "from a");
+    b.sharing = Sharing::Global;
+    b.app = Some("a".to_owned());
+    let mut ws = workspace(vec![]);
+    ws.snapshots.insert("prod".to_owned(), vec![a, b].into());
+    assert!(
+        matches!(resolve(&ws, &prod, "g", 0, &none), Ok(Found::Macro(m)) if m.definition == "from a")
+    );
+}
+
+#[test]
+fn unresolved_calls_take_the_first_code_that_applies() {
+    let code = |ws: &MacroWorkspace, t: &Tenant, name: &str, arity: usize, cat: Catalogue<'_>| {
+        resolve(ws, t, name, arity, cat)
+            .map(|_| ("ok", Severity::Hint))
+            .unwrap_or_else(|u| (u.code, u.severity))
+    };
+    let prod = tenant("prod", "search");
+    let es = tenant("es", "ES");
+    let mut elsewhere = mac("x", &[], "d");
+    elsewhere.app = Some("soc".to_owned());
+    let ws = workspace(vec![elsewhere, mac("y", &["a"], "d")]);
+    let cat = |name: &str| if name == "c" { vec![1] } else { Vec::new() };
+    assert_eq!(
+        code(&ws, &prod, "x", 0, &none),
+        ("splunk_macro_not_visible", Severity::Error)
+    );
+    assert_eq!(
+        code(&ws, &es, "y", 1, &none),
+        ("splunk_macro_not_deployed", Severity::Error)
+    );
+    assert_eq!(
+        code(&ws, &prod, "y", 2, &none),
+        ("splunk_macro_arity", Severity::Error)
+    );
+    assert_eq!(code(&ws, &prod, "c", 1, &cat), ("ok", Severity::Hint));
+    assert_eq!(
+        code(&ws, &prod, "c", 0, &cat),
+        ("splunk_macro_arity", Severity::Warning)
+    );
+    assert_eq!(
+        code(&ws, &prod, "z", 0, &cat),
+        ("splunk_macro_unknown", Severity::Warning)
+    );
+    // With a snapshot, the catalogue is skipped and an unknown name is an error.
+    let mut ws = ws;
+    let mut shared = mac("s", &[], "d");
+    shared.app = Some("soc".to_owned());
+    ws.snapshots.insert("prod".to_owned(), vec![shared].into());
+    assert_eq!(
+        code(&ws, &prod, "c", 1, &cat),
+        ("splunk_macro_unknown", Severity::Error)
+    );
+    assert_eq!(
+        code(&ws, &prod, "s", 0, &cat),
+        ("splunk_macro_not_visible", Severity::Error)
+    );
+    let message = resolve(&ws, &prod, "y", 2, &none).unwrap_err().message;
+    assert!(
+        message.contains("`y` takes 1") && message.contains("'prod'"),
+        "{message}"
+    );
+}
+
+#[test]
+fn expansion_substitutes_nests_and_maps_back() {
+    let ws = workspace(vec![
+        mac("outer", &["u"], "`inner($u$)` | stats count"),
+        mac("inner", &["v"], "user=$v$"),
+        {
+            let mut e = mac("ev", &["d"], "\"x\" . \"$d$\"");
+            e.iseval = true;
+            e
+        },
+    ]);
+    let prod = tenant("prod", "search");
+    let search = "index=a `outer(bob)` | eval t=`ev(7)` | `catalogued` x";
+    let cat = |name: &str| {
+        if name == "catalogued" {
+            vec![0]
+        } else {
+            Vec::new()
+        }
+    };
+    let out = expand(search, &ws, &prod, &cat);
+    assert_eq!(
+        out.text,
+        "index=a user=bob | stats count | eval t=\"opentide_iseval_ev\" | `catalogued` x"
+    );
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
+    let chains: Vec<Vec<String>> = out.pieces.iter().map(|p| p.chain.clone()).collect();
+    assert_eq!(
+        chains,
+        [
+            vec!["outer(1)".to_owned()],
+            vec!["outer(1)".to_owned(), "inner(1)".to_owned()],
+            vec!["ev(1)".to_owned()]
+        ]
+    );
+    let inner = out.text.find("user").unwrap_or_default();
+    assert_eq!(out.piece_at(inner).map(|p| p.chain.len()), Some(2));
+    assert_eq!(out.piece_at(inner).map(|p| p.call.clone()), Some(8..20));
+    // Outside the pieces, an offset maps back to the search's.
+    let tail = out.text.find("| `catalogued`").unwrap_or_default();
+    assert_eq!(
+        out.source_offset(tail),
+        search.find("| `catalogued`").unwrap_or_default()
+    );
+    assert_eq!(out.source_offset(0), 0);
+    assert_eq!(out.source_offset(inner), 8);
+    assert!(out.piece_at(0).is_none());
+}
+
+#[test]
+fn cycles_and_depth_stop_at_the_outermost_call() {
+    let prod = tenant("prod", "search");
+    let ws = workspace(vec![mac("a", &[], "x `b`"), mac("b", &[], "`a` y")]);
+    let out = expand("s `a` t", &ws, &prod, &none);
+    assert_eq!(out.text, "s `a` t");
+    assert!(out.pieces.is_empty());
+    let codes: Vec<&str> = out.findings.iter().map(|f| f.code).collect();
+    assert_eq!(codes, ["splunk_macro_cycle"]);
+    assert_eq!(out.findings[0].span, 2..5);
+    assert!(
+        out.findings[0].message.contains("`a` → `b` → `a`"),
+        "{}",
+        out.findings[0].message
+    );
+    // A chain of 16 expands; one of 17 is too deep.
+    let chain = |n: usize| {
+        let macros: Vec<Macro> = (0..n)
+            .map(|i| {
+                if i + 1 < n {
+                    mac(&format!("m{i}"), &[], &format!("`m{}`", i + 1))
+                } else {
+                    mac(&format!("m{i}"), &[], "end")
+                }
+            })
+            .collect();
+        expand("`m0`", &workspace(macros), &prod, &none)
+    };
+    let ok = chain(DEPTH_LIMIT);
+    assert_eq!(ok.text, "end");
+    assert!(ok.findings.is_empty());
+    let deep = chain(DEPTH_LIMIT + 1);
+    assert_eq!(deep.text, "`m0`");
+    assert_eq!(
+        deep.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["splunk_macro_depth"]
+    );
+}
+
+#[test]
+fn a_fan_out_stops_at_the_budget_at_the_outermost_call() {
+    let prod = tenant("prod", "search");
+    // 12 macros, each calling the next 8 times: 8^11 calls within the depth
+    // limit, which must stop at the budget rather than exhaust memory.
+    let macros: Vec<Macro> = (0..12)
+        .map(|i| {
+            if i < 11 {
+                let call = format!("`m{}` ", i + 1);
+                mac(&format!("m{i}"), &[], &call.repeat(8))
+            } else {
+                mac(&format!("m{i}"), &[], "end")
+            }
+        })
+        .collect();
+    let ws = workspace(macros);
+    let started = std::time::Instant::now();
+    let out = expand("index=main `m0` | stats count", &ws, &prod, &none);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(out.text, "index=main `m0` | stats count");
+    assert!(out.pieces.is_empty());
+    let found: Vec<(&str, Range<usize>)> = out
+        .findings
+        .iter()
+        .map(|f| (f.code, f.span.clone()))
+        .collect();
+    assert_eq!(found, [("splunk_macro_depth", 11..15)]);
+    assert!(out.findings[0].message.contains("grows past"));
+
+    // Within the budget, a smaller fan-out expands in full.
+    let small = workspace(vec![
+        mac("a", &[], &"`b` ".repeat(8)),
+        mac("b", &[], &"`c` ".repeat(8)),
+        mac("c", &[], "x"),
+    ]);
+    let out = expand("`a`", &small, &prod, &none);
+    assert!(out.findings.is_empty());
+    assert_eq!(out.pieces.len(), 1 + 8 + 64);
+}
+
+#[test]
+fn outermost_calls_past_the_search_budget_stay_as_written() {
+    let prod = tenant("prod", "search");
+    // Each `a` expands 1 + 8 + 64 + 512 = 585 calls: the 18th outermost call
+    // passes CALL_LIMIT, and it and the rest stay as written.
+    let ws = workspace(vec![
+        mac("a", &[], &"`b` ".repeat(8)),
+        mac("b", &[], &"`c` ".repeat(8)),
+        mac("c", &[], &"`d` ".repeat(8)),
+        mac("d", &[], "x"),
+    ]);
+    let search = "`a` ".repeat(20);
+    let out = expand(&search, &ws, &prod, &none);
+    let kept = CALL_LIMIT / 585;
+    assert_eq!(out.outermost().count(), kept);
+    assert_eq!(out.findings.len(), 20 - kept);
+    assert!(out.findings.iter().all(|f| f.code == "splunk_macro_depth"));
+    assert!(out.text.ends_with(&"`a` ".repeat(20 - kept)));
+}
+
+#[test]
+fn a_large_expansion_stops_at_the_size_limit() {
+    let prod = tenant("prod", "search");
+    let big = "x".repeat(SIZE_LIMIT / 4 + 1);
+    let ws = workspace(vec![mac("a", &[], &"`b` ".repeat(8)), mac("b", &[], &big)]);
+    let out = expand("`a`", &ws, &prod, &none);
+    assert_eq!(out.text, "`a`");
+    assert_eq!(
+        out.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["splunk_macro_depth"]
+    );
+}
+
+#[test]
+fn a_nested_unknown_call_is_reported_at_the_outermost_call_and_stays() {
+    let prod = tenant("prod", "search");
+    let ws = workspace(vec![mac("a", &[], "x `nope` `bad(`")]);
+    let out = expand("`a`", &ws, &prod, &none);
+    assert_eq!(out.text, "x `nope` `bad(`");
+    let found: Vec<(&str, Range<usize>)> = out
+        .findings
+        .iter()
+        .map(|f| (f.code, f.span.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [("splunk_macro_unknown", 0..3), ("splunk_macro_call", 0..3)]
+    );
+    assert!(
+        out.findings[0]
+            .message
+            .starts_with("in the expansion of `a`")
+    );
+}
+
+#[test]
+fn file_cycles_resolve_in_the_entrys_own_app() {
+    let prod = tenant("prod", "search");
+    let a = mac("a", &[], "`b`");
+    let b = mac("b", &[], "`a`");
+    assert_eq!(file_cycle(&[&a, &b], &prod), Some(vec![0, 1]));
+    let mut b_other = b.clone();
+    b_other.app = Some("soc".to_owned());
+    assert_eq!(file_cycle(&[&a, &b_other], &prod), None);
+    let selfish = mac("s", &[], "`s`");
+    assert_eq!(file_cycle(&[&selfish], &prod), Some(vec![0]));
+    let c = mac("c", &[], "`d(1)`");
+    let d = mac("d", &[], "`c`");
+    assert_eq!(file_cycle(&[&c, &d], &prod), None, "d(1) is not d");
+}
+
+#[test]
+fn a_macro_says_its_stanza_signature_and_app() {
+    let mut m = mac("m", &["a", "b"], "d");
+    assert_eq!(m.stanza(), "m(2)");
+    assert_eq!(m.signature(), "m(a, b)");
+    assert_eq!(m.app_on("search"), "search");
+    m.app = Some("x".to_owned());
+    assert_eq!(m.app_on("search"), "x");
+    assert_eq!(stanza("n", 0), "n");
+    assert_eq!(mac("n", &[], "").signature(), "n");
+    assert_eq!(Sharing::parse("global"), Some(Sharing::Global));
+    assert_eq!(Sharing::parse("app"), Some(Sharing::App));
+    assert_eq!(Sharing::parse("user"), None);
+    assert_eq!(Sharing::Global.as_str(), "global");
+    assert_eq!(Sharing::App.as_str(), "app");
+    let ws = workspace(vec![]);
+    assert!(ws.is_empty());
+    assert_eq!(ws.rule_tenants(Some(&["es".to_owned()])).len(), 1);
+    assert_eq!(ws.rule_tenants(None).len(), 2);
+    assert_eq!(ws.rule_tenants(Some(&[])).len(), 2);
+    assert_eq!(ws.tenant("es").map(|t| t.app.as_str()), Some("ES"));
+}

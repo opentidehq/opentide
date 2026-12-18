@@ -1,0 +1,6 @@
+# splunk_macro_args: an argument name with a character Splunk refuses.
+[[macros]]
+name = "corp_hosts"
+args = ["site code"]
+definition = "host=corp-$site code$-*"
+tenants = ["splunk-prod"]

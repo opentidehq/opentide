@@ -1329,13 +1329,7 @@ fn read_one(
 ) -> Result<Audit, AuditError> {
     let ran = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(watched(
-            async {
-                Ok(opentide_connectors::connector::with_status(
-                    context.http,
-                    auditor.audit_recorded(context, request, recorded),
-                )
-                .await)
-            },
+            async { Ok(auditor.audit_recorded(context, request, recorded).await) },
             cancel,
             cx.interrupted,
         ))
@@ -1350,7 +1344,6 @@ fn read_one(
 /// One read of any kind, on the shared runtime, Ctrl-C watched: *start*
 /// begins the auditor's future.
 fn read_with<'a, T: Send + 'a>(
-    http: &'a opentide_connectors::HttpClient,
     start: impl FnOnce(
         &CancellationToken,
     ) -> opentide_connectors::connector::BoxFuture<'a, Result<T, AuditError>>,
@@ -1360,7 +1353,7 @@ fn read_with<'a, T: Send + 'a>(
     let read = start(cancel);
     let ran = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(watched(
-            async { Ok(opentide_connectors::connector::with_status(http, read).await) },
+            async { Ok(read.await) },
             cancel,
             cx.interrupted,
         ))
@@ -1842,5 +1835,54 @@ mod body_tests {
         assert_eq!(rules[0].body, json(r#"[{"name":"r","severity":50}]"#));
         assert_eq!(rules[1].platform, "harfanglab");
         assert_eq!(rules[1].body, json(CROWDSTRIKE));
+    }
+}
+
+#[cfg(test)]
+mod finding_tests {
+    use super::*;
+
+    fn finding(remote_id: Option<&str>) -> Finding {
+        Finding {
+            expected: Expected {
+                platform: "sentinel".into(),
+                tenant: "prod".into(),
+                uuid: "00000000-0000-4000-8000-000000000001".into(),
+                name: "Rule one".into(),
+                status: "PRODUCTION".into(),
+                action: "update".into(),
+                body: Json::Null,
+                compiled: None,
+                kind: RULE,
+                key: None,
+                policies: None,
+            },
+            remote_id: remote_id.map(str::to_owned),
+            state: "missing",
+            differences: Vec::new(),
+            reason: None,
+            info: Vec::new(),
+            inflight: None,
+            held: None,
+        }
+    }
+
+    /// The document row of a finding holds what the report is read by: its
+    /// object, the id asked for and the verdict, each direction `null`.
+    #[test]
+    fn a_finding_is_its_document_row() {
+        let row = finding(Some("abc")).to_json();
+        let members = row.as_object().expect("a finding is an object");
+        assert_eq!(members.get("kind"), Some(&Json::str(RULE)));
+        assert_eq!(members.get("platform"), Some(&Json::str("sentinel")));
+        assert_eq!(members.get("tenant"), Some(&Json::str("prod")));
+        assert_eq!(members.get("remote_id"), Some(&Json::str("abc")));
+        assert_eq!(members.get("state"), Some(&Json::str("missing")));
+        assert_eq!(members.get("expect"), Some(&Json::str("enabled")));
+        let row = finding(None).to_json();
+        assert_eq!(
+            row.as_object().and_then(|members| members.get("remote_id")),
+            Some(&Json::Null)
+        );
     }
 }

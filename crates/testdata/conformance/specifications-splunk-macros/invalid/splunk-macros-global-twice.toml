@@ -1,0 +1,13 @@
+# splunk_macro_duplicate: two global macros of one name and arity on a tenant, in two apps.
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode IN (4624, 4625)"
+sharing = "global"
+tenants = ["splunk-prod"]
+
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode=4624"
+app = "corp_soc"
+sharing = "global"
+tenants = ["splunk-prod"]

@@ -1,0 +1,7 @@
+# splunk_macro_config: errormsg without validation, which Splunk never shows.
+[[macros]]
+name = "corp_hosts"
+args = ["site"]
+definition = "host=corp-$site$-*"
+errormsg = "site must be a site code"
+tenants = ["splunk-prod"]

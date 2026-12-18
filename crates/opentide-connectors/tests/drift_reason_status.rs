@@ -164,10 +164,8 @@ fn reason(id: &str, make: fn(&str) -> Wire, endpoint: Endpoint, status: u16) -> 
         _ => registry.get(id).unwrap(),
     };
     let auditor = platform.auditor().unwrap();
-    let audited: Result<_, AuditError> = block_on(
-        opentide_connectors::connector::audit_with_status(auditor, cx, &request(id, wire.rule_id)),
-    )
-    .unwrap();
+    let audited: Result<_, AuditError> =
+        block_on(auditor.audit(cx, &request(id, wire.rule_id))).unwrap();
     match audited {
         Err(error) => error.reason(),
         Ok(audit) => format!("read: {:?}", audit.state),

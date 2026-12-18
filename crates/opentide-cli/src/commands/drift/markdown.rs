@@ -391,6 +391,21 @@ mod tests {
         );
     }
 
+    /// The remote id is shown when it is not the rule's own UUID: the tenant
+    /// holds the rule under another id.
+    #[test]
+    fn a_remote_id_is_shown_only_when_it_is_not_the_rules_uuid() {
+        let same = render(&[finding("missing", Vec::new())], "9.9.9");
+        assert!(!same.contains("remote id"), "{same}");
+        let mut other = finding("missing", Vec::new());
+        other.remote_id = Some("00000000-0000-4000-8000-0000000000ff".into());
+        let text = render(&[other], "9.9.9");
+        assert!(
+            text.contains(" · remote id `00000000-0000-4000-8000-0000000000ff`"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn each_state_has_its_own_heading() {
         for (state, heading) in [

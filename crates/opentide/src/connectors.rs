@@ -1068,6 +1068,7 @@ mod tests {
             ),
             (
                 ConnectorError::Answer {
+                    status: None,
                     platform: platform.clone(),
                     tenant: tenant.clone(),
                     address: "https://splunk.example:8089".into(),
@@ -1130,11 +1131,11 @@ mod tests {
                 "query_inconclusive",
             ),
             (
-                ConnectorError::authentication(&platform, &tenant, "bad token"),
+                ConnectorError::authentication(&platform, &tenant, None, "bad token"),
                 "authentication_failed",
             ),
             (
-                ConnectorError::refused(&platform, &tenant, "refused", Some(String::new())),
+                ConnectorError::refused(&platform, &tenant, None, "refused", Some(String::new())),
                 "tenant_refused",
             ),
         ]

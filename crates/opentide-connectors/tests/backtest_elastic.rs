@@ -920,7 +920,10 @@ async fn a_credential_that_cannot_write_the_preview_index_is_forbidden() {
     );
     assert_eq!(
         error.to_string(),
-        "Elastic's rule preview on elastic-soc needs the preview index privilege, which the credential lacks"
+        "Elastic's rule preview on elastic-soc needs `read` on the preview indices \
+         `.preview.alerts-security.alerts-default` and \
+         `.internal.preview.alerts-security.alerts-default-*`, and `create_index` and `write` \
+         on the first, which the credential lacks"
     );
     assert_no_vendor_words(&error);
     assert!(!error.to_string().contains("security_exception"));
@@ -1701,6 +1704,45 @@ async fn esql_bins_from_a_span_that_starts_inside_a_bin_are_refused() {
 }
 
 #[tokio::test]
+async fn esql_bins_of_a_query_that_lost_its_time_are_refused_before_any_request() {
+    let stand = Stand::new().await;
+    stand.post("/_query", "esql_bins").await;
+    let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    for text in [
+        "FROM logs-* | KEEP host.name",
+        "FROM logs-* | KEEP host.*",
+        "FROM logs-* | DROP @timestamp",
+        "FROM logs-* | DROP @time*",
+        "FROM logs-* | RENAME @timestamp AS t",
+        "FROM logs-* | WHERE process.name == \"cmd.exe\" | EVAL x = 1 | DROP *",
+    ] {
+        let mut request = bins_request(LanguageId::Esql, &[], span, Duration::from_secs(300));
+        request.text = text.to_owned();
+        let error = bins(&stand, &request).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the ES|QL query does not keep `@timestamp`, so its rows have no time (elastic 'elastic-soc')",
+            "{text}"
+        );
+    }
+    assert!(stand.received().await.is_empty());
+    // A query that still has it, or whose columns are unknown, is counted.
+    for text in [
+        "FROM logs-* | KEEP @timestamp, host.name",
+        "FROM logs-* | KEEP *",
+        "FROM logs-* | DROP host.name",
+        "FROM logs-* | RENAME host.name AS h",
+        "FROM logs-* | WHERE m == \"DROP @timestamp\"",
+    ] {
+        let mut request = bins_request(LanguageId::Esql, &[], span, Duration::from_secs(300));
+        request.text = text.to_owned();
+        bins(&stand, &request)
+            .await
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
+}
+
+#[tokio::test]
 async fn a_bin_is_a_whole_number_of_seconds_and_not_zero() {
     let stand = Stand::new().await;
     let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
@@ -2102,6 +2144,62 @@ async fn a_privilege_error_in_a_later_log_wins_over_a_rule_error_in_an_earlier_o
         matches!(error, ConnectorError::Forbidden { .. }),
         "{error:?}"
     );
+}
+
+/// Kibana 9.2 checks `read` on the preview alias and on its `.internal`
+/// backing indices before it previews, and answers `200` with this log, and no
+/// `previewId`, when either is missing (#3877). It is a privilege the
+/// credential lacks, not a rule the preview refused: the backtest falls back
+/// to the replay, and does not report `query_rejected`.
+#[tokio::test]
+async fn kibanas_missing_preview_privileges_answer_is_forbidden_not_a_rule_error() {
+    let stand = Stand::with_index("space = \"soc\"\nindex = [\"logs-*\"]\n").await;
+    stand
+        .post_body(
+            "/s/soc/api/detection_engine/rules/preview",
+            json!({"logs": [{
+                "errors": [
+                    "Missing \"read\" privileges for the \".preview.alerts-security.alerts\" or \".internal.preview.alerts-security.alerts\" indices. Without these privileges you cannot use the Rule Preview feature."
+                ],
+                "warnings": [],
+                "duration": 0
+            }]}),
+        )
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(
+        matches!(error, ConnectorError::Forbidden { .. }),
+        "{error:?}"
+    );
+    // The message names both indices of the tenant's space.
+    let text = error.to_string();
+    assert!(
+        text.contains("`.preview.alerts-security.alerts-soc`")
+            && text.contains("`.internal.preview.alerts-security.alerts-soc-*`"),
+        "{text}"
+    );
+    assert_no_vendor_words(&error);
+    assert!(!text.contains("Missing"), "{text}");
+    // No alert was read: the preview had no id.
+    assert_eq!(
+        stand.received().await,
+        ["POST /s/soc/api/detection_engine/rules/preview"]
+    );
+}
+
+#[tokio::test]
+async fn a_rule_error_that_only_says_missing_without_the_preview_index_stays_a_rule_error() {
+    let stand = Stand::new().await;
+    stand
+        .post_body(
+            PREVIEW,
+            json!({"previewId": "p", "isAborted": false, "logs": [
+                {"errors": ["Missing \"read\" privileges for the \"logs-*\" index"]},
+            ]}),
+        )
+        .await;
+    let error = stand.native(&native_request(rule(), 0)).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
 }
 
 // ---- native: refusals of its own ----

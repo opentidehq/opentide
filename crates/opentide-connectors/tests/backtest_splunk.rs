@@ -1867,6 +1867,36 @@ async fn a_period_of_zero_or_less_is_unknown_for_that_index_not_a_retention_of_n
     );
 }
 
+#[tokio::test]
+async fn no_index_named_is_the_shortest_enabled_non_internal_one_whatever_a_disabled_or_internal_one_keeps()
+ {
+    let mut answer = fixture("indexes");
+    let row = |title: &str, days: u64, disabled: &str, internal: &str| {
+        serde_json::json!({
+            "title": title,
+            "frozenTimePeriodInSecs": (days * DAY).to_string(),
+            "disabled": disabled,
+            "isInternal": internal,
+        })
+    };
+    answer["results"] = serde_json::json!([
+        row("kept", 20, "0", "0"),
+        row("longer", 40, "0", "0"),
+        // shorter than every enabled index, and neither one counts
+        row("retired", 1, "1", "0"),
+        row("_audit", 2, "0", "1"),
+        row("_retired_audit", 3, "1", "1"),
+    ]);
+    let stand = Stand::new().await;
+    stand.job(&job_of(5), &answer).await;
+    let held = stand
+        .backtester()
+        .retention_for(stand.cx(), &[])
+        .await
+        .unwrap();
+    assert_eq!(held, Some(Duration::from_secs(20 * DAY)));
+}
+
 // --- macros, expanded through the tenant --------------------------------
 
 const PARSER: &str = "/servicesNS/nobody/search/search/parser";

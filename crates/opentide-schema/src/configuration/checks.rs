@@ -53,7 +53,14 @@ fn read_elsewhere(key: &str, field_path: &[String]) -> bool {
     };
     (key.starts_with("platforms/") && first == "modifiers")
         || (key == "platforms/sysdig.toml" && SYSDIG_FALCO_KEYS.contains(&first.as_str()))
+        || (key == "platforms/splunk.toml" && first == SPLUNK_MACROS_KEY)
 }
+
+/// The top-level key of `platforms/splunk.toml` that holds the search macros
+/// of its tenants (splunk-macros-1.0, #3554). Its own reader
+/// (`opentide_workspace::splunk_macros`) reports what is wrong in it, under
+/// the `splunk_macro_*` codes, so the model's findings there are left out.
+pub const SPLUNK_MACROS_KEY: &str = "macros";
 
 /// Router key of a platform file opentide has no dedicated model for.
 pub const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";

@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **The editor checks Splunk search macros.** In a Splunk rule's query, each backtick call resolves against the `[[macros]]` of `platforms/splunk.toml` and the tenants' snapshots, with the `splunk_macro_*` diagnostics at the call; completion after a backtick, hover with the expansion, and go to definition into `splunk.toml`, whose entries get the configuration checks as you type ([#3554](https://github.com/opentidehq/opentide/issues/3554)).

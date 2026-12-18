@@ -412,6 +412,8 @@ impl RulePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backtest::plan::PlannedRequest;
+    use opentide_compile::backtest::Note;
 
     const HEAD: &str = "name: Example\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  \
                         schema: rule::1.1\n";
@@ -446,6 +448,126 @@ mod tests {
             retention: None,
             native_allowed: false,
         })
+    }
+
+    /// An Elastic rule of `kind` with `query`, on the default schedule (every 5 minutes, one
+    /// minute of lookback: 4,032 runs in the window).
+    fn elastic_rule(kind: &str, query: &str) -> String {
+        format!(
+            "{HEAD}configurations:\n  elastic:\n    type: {kind}\n    query: {query:?}\n    \
+             index: [\"logs-*\"]\n"
+        )
+    }
+
+    /// The same rule, every 5 minutes with 5 minutes of lookback: a window of whole bins, which
+    /// a count may be read in.
+    fn elastic_rule_on_whole_bins(kind: &str, query: &str) -> String {
+        format!(
+            "{}    scheduling:\n      interval: 5m\n      lookback: 5m\n",
+            elastic_rule(kind, query)
+        )
+    }
+
+    /// What the plan of an Elastic rule sends for the rule's text: the kinds of its requests
+    /// (`rows`, `bins`), leaving out the self-check's per-run reads and the source count.
+    fn requests_sent(plan: &RulePlan) -> Vec<&'static str> {
+        plan.plan
+            .queries
+            .iter()
+            .filter(|query| query.run.is_none())
+            .filter_map(|query| match &query.request {
+                PlannedRequest::Rows(_) => Some("rows"),
+                PlannedRequest::Bins(_) => Some("bins"),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Issue 3836: when Kibana's preview is refused the replay folds an EQL event query and a
+    /// row-wise ES|QL query like a Lucene one, and does not sample 200 of 4,032 runs.
+    #[test]
+    fn an_elastic_eql_event_query_and_a_row_wise_esql_query_fold_instead_of_being_sampled() {
+        let eql = plan_on(
+            &elastic_rule("eql", "process where process.name == \"mimikatz.exe\""),
+            "elastic",
+        )
+        .unwrap();
+        assert_eq!(eql.language, LanguageId::Eql);
+        assert_eq!(eql.plan.kind, PlanKind::Folded);
+        assert!(eql.plan.notes.is_empty(), "{:?}", eql.plan.notes);
+        assert_eq!(eql.plan.phases[0].population, 4032);
+        // EQL's alerts are deduplicated by document, so it reads rows: a count of its events by
+        // bins is not a request the replay has.
+        let sent = requests_sent(&eql);
+        assert!(!sent.is_empty());
+        assert!(sent.iter().all(|kind| *kind == "rows"), "{sent:?}");
+
+        let any = plan_on(&elastic_rule("eql", "any where true"), "elastic").unwrap();
+        assert_eq!(any.plan.kind, PlanKind::Folded);
+
+        // With `_id` the alerts are deduplicated by document, which needs the rows.
+        let with_id = plan_on(
+            &elastic_rule(
+                "esql",
+                "FROM hunt-main METADATA _id, _version, _index | WHERE event.category == \
+                 \"authentication\" AND event.outcome == \"failure\" | KEEP _id, @timestamp, \
+                 user.name, host.name",
+            ),
+            "elastic",
+        )
+        .unwrap();
+        assert_eq!(with_id.language, LanguageId::Esql);
+        assert_eq!(with_id.plan.kind, PlanKind::Folded);
+        assert!(with_id.plan.notes.is_empty(), "{:?}", with_id.plan.notes);
+        let sent = requests_sent(&with_id);
+        assert!(!sent.is_empty());
+        assert!(sent.iter().all(|kind| *kind == "rows"), "{sent:?}");
+
+        // Without it nothing identifies a document: the replay reads rows when a run's window is
+        // not a whole number of bins (the default's 6 minutes), and counts by bins when it is.
+        let query = "FROM logs-* | WHERE event.category == \"process\"";
+        let without_id = plan_on(&elastic_rule("esql", query), "elastic").unwrap();
+        assert_eq!(without_id.plan.kind, PlanKind::Folded);
+        let sent = requests_sent(&without_id);
+        assert!(!sent.is_empty());
+        assert!(sent.iter().all(|kind| *kind == "rows"), "{sent:?}");
+        let counted = plan_on(&elastic_rule_on_whole_bins("esql", query), "elastic").unwrap();
+        assert_eq!(counted.plan.kind, PlanKind::Folded);
+        let sent = requests_sent(&counted);
+        assert!(!sent.is_empty());
+        assert!(sent.iter().all(|kind| *kind == "bins"), "{sent:?}");
+
+        // EQL is never counted by bins, whatever its window: the replay has no EQL count.
+        let eql = plan_on(
+            &elastic_rule_on_whole_bins("eql", "process where true"),
+            "elastic",
+        )
+        .unwrap();
+        assert_eq!(eql.plan.kind, PlanKind::Folded);
+        assert!(requests_sent(&eql).iter().all(|kind| *kind == "rows"));
+    }
+
+    #[test]
+    fn an_elastic_query_that_is_not_row_wise_or_reads_the_clock_is_still_replayed_run_by_run() {
+        for (kind, query) in [
+            ("eql", "sequence [process where true] [network where true]"),
+            ("eql", "process where true | head 5"),
+            ("esql", "FROM logs-* | STATS c = COUNT(*) BY host.name"),
+            ("esql", "FROM logs-* | WHERE a == 1 | LIMIT 10"),
+            // The clock is part of what the query selects, so the fold would change it.
+            (
+                "esql",
+                "FROM logs-* | WHERE @timestamp > NOW() - 1 hour AND a == 1",
+            ),
+            (
+                "esql",
+                "FROM logs-* | WHERE @timestamp >= ?_tstart AND @timestamp < ?_tend",
+            ),
+        ] {
+            let plan = plan_on(&elastic_rule(kind, query), "elastic").unwrap();
+            assert_eq!(plan.plan.kind, PlanKind::RunByRun, "{query}");
+            assert!(plan.plan.notes.contains(&Note::Sampled), "{query}");
+        }
     }
 
     #[test]
