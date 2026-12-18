@@ -702,6 +702,7 @@ fn unsettled(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::env::Env;
 
     /// One finding of *kind* on *tenant* of *platform*, of the rule *uuid*.
     fn finding(
@@ -1316,5 +1317,111 @@ mod tests {
         // ends the same is not the file.
         assert!(still_written(files.clone(), &[]).is_empty());
         assert!(still_written(files, &[PathBuf::from("/ws/xobjects/rules/a.yaml")]).is_empty());
+    }
+
+    /// The workspace's root, an empty directory: nothing in it reads.
+    fn empty_workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide")).unwrap();
+        dir
+    }
+
+    /// Each finding is settled by its own entry of the plan's `reported`, not
+    /// by the first of another finding's.
+    #[test]
+    fn a_reported_finding_takes_the_code_and_reason_of_its_own_entry() {
+        let dir = empty_workspace();
+        let root = dir.path().to_string_lossy().into_owned();
+        let (_, options) = placement(
+            Some(&root),
+            &Env::from_pairs(Vec::<(String, String)>::new()),
+            dir.path(),
+        );
+        let ws = super::super::open(options).unwrap();
+        let engine = |state| write_back::Finding {
+            kind: WbKind::Rule,
+            platform: "sysdig".to_owned(),
+            tenant: "eu3".to_owned(),
+            uuid: Some(RULE_A.to_owned()),
+            key: Json::Null,
+            state,
+            held: Json::Null,
+            paths: Vec::new(),
+        };
+        let plan = write_back::plan(
+            &ws,
+            &[engine(WbState::Lingering), engine(WbState::NotDeployed)],
+            &write_back::Options {
+                date: "2026-12-18".to_owned(),
+                delete: false,
+            },
+        );
+        let drifted = finding(drift::RULE, "sysdig", "eu3", RULE_A, "drifted");
+        for (index, code) in [(0, "lingering"), (1, "not_deployed")] {
+            let mut settled = fix(index, Action::WriteBack, Resolved::Planned);
+            settle(&mut settled, &drifted, &plan, index, dir.path());
+            assert_eq!(settled.result, Resolved::Reported, "{index}");
+            assert_eq!(settled.action, Action::Report, "{index}");
+            assert_eq!(settled.reason_code.as_deref(), Some(code), "{index}");
+            let wanted = plan
+                .reported
+                .iter()
+                .find(|entry| entry.code == code)
+                .map(|entry| entry.reason.clone());
+            assert_eq!(settled.reason, wanted, "{index}");
+        }
+    }
+
+    /// A fix that is not a planned deploy sends nothing to ask about: only a
+    /// planned deploy of the rule has an entry.
+    #[test]
+    fn only_a_planned_deploy_asks_the_workspace_what_it_sends() {
+        let env = Env::from_pairs(Vec::<(String, String)>::new());
+        let never = || false;
+        let missing = std::env::temp_dir().join("opentide-no-such-workspace-4060");
+        let repo = missing.to_string_lossy().into_owned();
+        let cx = Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: &missing,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            lines: super::super::deploy_send::Lines {
+                sink: std::sync::Arc::new(std::sync::Mutex::new(std::io::sink())),
+                console: crate::render::outcome::Console {
+                    colour: crate::render::text::Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: true,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        };
+        let findings = rule_and_definition("drifted");
+        let staged = Staged::default();
+        // A planned write-back, and a deploy that is not planned (applied,
+        // reported): each sends nothing.
+        for (action, result) in [
+            (Action::WriteBack, Resolved::Planned),
+            (Action::Deploy, Resolved::Applied),
+            (Action::Deploy, Resolved::Reported),
+        ] {
+            let fixes = [fix(0, action, result)];
+            let sent = sent_with(&cx, &findings, &fixes, &staged).unwrap();
+            assert!(sent.0.is_empty(), "{action:?} {result:?}");
+        }
+        // A planned deploy asks: the workspace holds no such rule, so its
+        // plan sends no object besides its own.
+        let fixes = [fix(0, Action::Deploy, Resolved::Planned)];
+        let sent = sent_with(&cx, &findings, &fixes, &staged).unwrap();
+        assert_eq!(
+            sent.0.get(&0),
+            Some(&Some(std::collections::BTreeSet::new()))
+        );
     }
 }

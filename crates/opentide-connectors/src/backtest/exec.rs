@@ -1264,7 +1264,7 @@ fn phase_candidate(
     // the simulator raised: the folded replay's too. A sampled replay saw
     // only some of the runs, so its keys would be the sample's, not the
     // tenant's: none, never a list that reads as complete.
-    if env.samples > 0 && !sampled {
+    if env.samples != 0 && !sampled {
         measured.samples = keys::top(
             simulated.alerts.iter().map(|alert| alert.key.as_slice()),
             usize::try_from(env.samples).unwrap_or(usize::MAX),

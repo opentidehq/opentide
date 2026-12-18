@@ -1645,6 +1645,46 @@ async fn lucene_bins_past_the_limit_are_truncated() {
     }
 }
 
+/// An ES|QL count keeps as many bins as a search does; more are cut to it and
+/// truncated, exactly as many are whole, fewer are whole.
+#[tokio::test]
+async fn esql_bins_past_the_limit_are_truncated() {
+    for (count, truncated, kept) in [
+        (MAX_ROWS - 1, false, MAX_ROWS - 1),
+        (MAX_ROWS, false, MAX_ROWS),
+        (MAX_ROWS + 1, true, MAX_ROWS),
+    ] {
+        let stand = Stand::new().await;
+        // Each bin starts five minutes after the one before it.
+        let values: Vec<Value> = (0..count)
+            .map(|i| {
+                let start = at("2026-12-01T10:00:00Z")
+                    .checked_add(Duration::from_secs(300 * i))
+                    .unwrap();
+                json!([1, start.to_string()])
+            })
+            .collect();
+        stand
+            .post_body(
+                "/_query",
+                json!({
+                    "columns": [{"name": "count"}, {"name": "bucket"}],
+                    "values": values,
+                }),
+            )
+            .await;
+        let span = window("2026-12-01T10:00:00Z", "2027-02-01T10:00:00Z");
+        let got = bins(
+            &stand,
+            &bins_request(LanguageId::Esql, &[], span, Duration::from_secs(300)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.truncated, truncated, "{count}");
+        assert_eq!(got.bins.len() as u64, kept, "{count}");
+    }
+}
+
 #[tokio::test]
 async fn esql_bins_count_per_bucket_and_group() {
     let stand = Stand::new().await;

@@ -793,6 +793,48 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
     }
 }
 
+/// A read that fails any other way than `404` (a `422` here) says nothing of
+/// the rule's being gone: the rule fails with the answer, nothing is
+/// listed, created, changed or deleted, and its id is kept.
+#[tokio::test]
+async fn a_read_refused_other_than_404_fails_the_rule_and_keeps_the_id() {
+    for (action, disable) in [
+        (Action::Update(ID.to_owned()), false),
+        (Action::Update(ID.to_owned()), true),
+        (Action::Delete(ID.to_owned()), false),
+    ] {
+        let stand = Stand::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(
+                ResponseTemplate::new(422)
+                    .set_body_json(serde_json::json!({"errors": ["Unprocessable"]})),
+            )
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        stand.no_writes().await;
+        let outcome = deploy_rule(
+            &stand.session(),
+            &RuleDeploy {
+                disable,
+                ..rule(action.clone())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            failure_code(&outcome),
+            Some("datadog_request_failed"),
+            "{action:?} {disable}"
+        );
+        assert!(warnings(&outcome).is_empty(), "{action:?} {disable}");
+        assert_eq!(outcome.state, IdChange::Keep, "{action:?} {disable}");
+        assert_eq!(outcome.done, None, "{action:?} {disable}");
+        assert_eq!(outcome.calls, ["GET"], "{action:?} {disable}");
+    }
+}
+
 /// A rule the read says `isDeleted: true` (a 2xx that names the rule) is
 /// gone as read: no listing (#3849).
 #[tokio::test]
