@@ -1,6 +1,6 @@
 ---
 title: opentide sync
-description: Read a tenant's catalogue into the workspace — for Sysdig Secure, its runtime policies, macros, lists and rule names, as a sorted snapshot under .opentide/catalogs/.
+description: Read a tenant's catalogue into the workspace — for Sysdig Secure, its runtime policies, macros, lists and rule names; for Splunk, its search macros — as a sorted snapshot under .opentide/catalogs/.
 ---
 
 # opentide sync
@@ -11,12 +11,14 @@ the snapshot ([Sysdig policies](./lsp.md#sysdig-policies)). With a snapshot, the
 Sysdig block names resolve against the block and the snapshots of the tenants it deploys to, never
 the bundled Falco defaults: `opentide validate`, `lint`, the TUI and the editor report one a tenant
 lacks as an error, and the editor's hover and completion show the tenants' macros and lists.
+With a Splunk snapshot, a Splunk rule's backtick macro calls resolve against the tenant's macros, and `deploy --retire-definitions` can check that nothing calls a macro before it deletes it.
 `sync` only reads the tenant: every request is a `GET`.
 
 ```bash
 opentide sync sysdig
 opentide sync sysdig --tenant prod
 opentide --json sync sysdig --check
+opentide sync splunk --tenant prod
 ```
 
 ## `sync sysdig`
@@ -122,4 +124,55 @@ be read), `changed` (the files written, or that `--check` found different, in th
 }
 ```
 
-See [Platforms](../usage/concepts/platforms.md) for what a Sysdig block deploys.
+## `sync splunk`
+
+For each Splunk tenant of `.opentide/configurations/platforms/splunk.toml`, or only those named with
+`--tenant` (repeatable), `sync splunk` reads the tenant's search macros (one listing, `count=0`, of
+`servicesNS/-/-/configs/conf-macros`) and writes a snapshot to `.opentide/catalogs/splunk/<tenant>/`
+([splunk-macros-1.0](/docs/specifications/specs/platforms/splunk-macros-1.0/)):
+
+| File | Holds | Sorted by |
+|------|-------|-----------|
+| `meta.json` | `tenant`, `url` (`https://`, the host and the management port: the setup's `port`, else `8089`), and `taken` (the sync that last changed the snapshot, UTC, RFC 3339) | |
+| `macros.json` | Each stanza shared in its app or globally: `app`, `stanza` (`name`, or `name(n)`), `name`, `args`, `definition`, `iseval`, `validation`, `errormsg`, `description`, `disabled`, `owner`, `sharing` (`app` or `global`), `removable` (false for a stanza an app ships). A private stanza is left out: no saved search of opentide's can call it | `app`, then `stanza` |
+
+The files are written as Sysdig's are: the same bytes for the same tenant, a file written only
+when its text changes, the tenant's folder replaced as one change, and nothing written for a tenant
+that did not change, `taken` included. The snapshot holds the definitions of the tenant's macros:
+keep it in a private repository as you would the tenant's configuration.
+
+A tenant that refuses the token, cannot be reached or answers with an error fails
+(`splunk_sync_failed`), and its snapshot is left as it was; the other tenants of the run are still
+synced. `--check` reads the tenants and writes nothing, and exits `1` with `failure.code`
+`splunk_snapshot_drift` when a snapshot is missing or differs from the tenant. The exit codes are
+those of `sync sysdig`, with these codes and Splunk tenants.
+
+`--json` gives the rows of `sync sysdig`, with `platform` `splunk` and `counts` holding `macros`
+(the stanzas written).
+
+```json illustrative
+{
+  "command": "sync splunk",
+  "status": "completed",
+  "message": "Synced 1 tenant: 1 changed, 0 unchanged",
+  "platform": "splunk",
+  "check": false,
+  "tenants": [
+    {
+      "tenant": "prod",
+      "folder": ".opentide/catalogs/splunk/prod",
+      "status": "changed",
+      "counts": { "macros": 412 },
+      "changed": ["macros.json", "meta.json"],
+      "requests": 1,
+      "seconds": 1.2,
+      "error": null
+    }
+  ],
+  "summary": { "tenants": 1, "changed": 1, "unchanged": 0, "failed": 0, "requests": 1 }
+}
+```
+
+See [Platforms](../usage/concepts/platforms.md) for what a Sysdig block deploys, and
+[Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros) for the macros a
+Splunk workspace defines.

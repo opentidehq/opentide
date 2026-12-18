@@ -1518,7 +1518,7 @@ pub struct DeployArgs {
     pub prune: bool,
     #[arg(
         long = "retire-definitions",
-        help = "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left the [[macros]] and [[lists]] of platforms/sysdig.toml, once the checks of falco-1.0 hold on the tenant: a committed snapshot, no failed rule, and nothing that names them. Without it a base is only reported retirable"
+        help = "With --strategy RELEASE and no --uuid or --file: also delete the Falco macros and lists (bases) that left the [[macros]] and [[lists]] of platforms/sysdig.toml, and the Splunk search macros that left the [[macros]] of platforms/splunk.toml, once their checks hold on the tenant: a committed snapshot, no failed rule, and nothing that names or calls them. Without it they are only reported retirable"
     )]
     pub retire_definitions: bool,
     #[command(subcommand)]
@@ -1574,6 +1574,30 @@ pub enum SyncCommand {
         after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod\n  $ opentide --json sync sysdig --check"
     )]
     Sysdig(SyncSysdigArgs),
+    #[command(
+        name = "splunk",
+        about = "Write each Splunk tenant's search macros into the workspace",
+        long_about = "Write each Splunk tenant's search macros into the workspace\n\nReads each Splunk tenant's macros.conf stanzas (every app, with one GET) and\nwrites its snapshot to .opentide/catalogs/splunk/<tenant>/: macros.json and\nmeta.json, sorted, so a sync shows what changed on the tenant as a git diff.\nValidation resolves a rule's macro calls against it, and deploy reads it\nbefore it retires a macro. A file is written only when it changes. --check\nwrites nothing and exits 1 when the snapshot differs from the tenant.",
+        after_help = "Examples:\n  $ opentide sync splunk\n  $ opentide sync splunk --tenant prod\n  $ opentide --json sync splunk --check"
+    )]
+    Splunk(SyncSplunkArgs),
+}
+
+/// `opentide sync splunk`.
+#[derive(Debug, Args)]
+pub struct SyncSplunkArgs {
+    #[arg(
+        long = "tenant",
+        help = "Tenant to sync (repeatable; default: every Splunk tenant)",
+        action = clap::ArgAction::Append,
+        value_name = "NAME"
+    )]
+    pub tenant: Vec<String>,
+    #[arg(
+        long = "check",
+        help = "Write nothing; exit 1 when the snapshot differs from the tenant"
+    )]
+    pub check: bool,
 }
 
 /// `opentide sync sysdig`.
@@ -2194,8 +2218,8 @@ pub enum RootCommand {
     #[command(
         name = "sync",
         about = "Read a tenant's catalogue into the workspace",
-        long_about = "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names) under .opentide/catalogs/, for\nvalidation and the editor to read. Read-only on the tenant.",
-        after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod --check",
+        long_about = "Read a tenant's catalogue into the workspace\n\nWrites what a platform's tenant holds (for Sysdig Secure: its runtime\npolicies, macros, lists and rule names; for Splunk: its search macros)\nunder .opentide/catalogs/, for validation and the editor to read.\nRead-only on the tenant.",
+        after_help = "Examples:\n  $ opentide sync sysdig\n  $ opentide sync sysdig --tenant prod --check\n  $ opentide sync splunk",
         subcommand_required = true,
         arg_required_else_help = true,
         subcommand_value_name = "COMMAND"

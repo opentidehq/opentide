@@ -1,0 +1,17 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "args",
+      "kind": "changed",
+      "expected": [
+        "user",
+        "process"
+      ],
+      "observed": [
+        "user",
+        "proc"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "entry": [
+    {
+      "name": "corp_process_by_user(2)",
+      "updated": "2026-12-16T14:02:11+00:00",
+      "acl": {
+        "app": "search",
+        "owner": "nobody",
+        "sharing": "app",
+        "removable": true,
+        "modifiable": true,
+        "perms": {
+          "read": [
+            "*"
+          ],
+          "write": [
+            "admin",
+            "power"
+          ]
+        }
+      },
+      "content": {
+        "args": "user,process",
+        "definition": "`corp_windows_process` user=\"$user$\" process_name=\"$process$\"",
+        "description": "Process creations by one user on the corporate Windows hosts.",
+        "disabled": false,
+        "errormsg": "process must not be empty",
+        "iseval": "0",
+        "validation": "len(\"$process$\") > 0",
+        "eai:appName": "search",
+        "eai:userName": "nobody"
+      }
+    }
+  ]
+}

@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::deploy_definitions;
+use super::deploy_macros;
 use super::interrupt::watched;
 use indexmap::IndexMap;
 use opentide_compile::plan;
@@ -69,6 +70,7 @@ mod results;
 mod retire;
 mod routing;
 mod sending;
+mod splunk_macros;
 mod sysdig;
 mod tenant;
 
@@ -178,6 +180,10 @@ pub struct Args {
     /// (tenant, kind, name, append): the entries a drift fix names. Like
     /// `--uuid`, they narrow the run, so it never deletes or retires.
     pub definitions: Vec<(String, opentide_workspace::sysdig_falco::Key)>,
+    /// Only these Splunk search macros, each by its identity on its tenant
+    /// (tenant, app, name, arity): the macros a drift fix names (#3555).
+    /// Like `--uuid`, they narrow the run, so it never retires.
+    pub splunk_macros: Vec<(String, opentide_connectors::splunk::macros::Identity)>,
 }
 
 impl Args {
@@ -185,7 +191,10 @@ impl Args {
     /// the definitions a drift fix names) rather than reading the rules the
     /// commits changed or every rule.
     pub(crate) fn narrowed(&self) -> bool {
-        !self.uuids.is_empty() || !self.files.is_empty() || !self.definitions.is_empty()
+        !self.uuids.is_empty()
+            || !self.files.is_empty()
+            || !self.definitions.is_empty()
+            || !self.splunk_macros.is_empty()
     }
 }
 
@@ -423,11 +432,14 @@ pub fn retire_definitions_refusal(
     } else if !uuids.is_empty() || !files.is_empty() {
         Some(
             "--retire-definitions checks every rule and definition of the workspace for a \
-             reference to the base it deletes; --uuid and --file narrow the run. Pass one or the \
+             reference to the base or macro it deletes; --uuid and --file narrow the run. Pass one or the \
              other",
         )
     } else if !runs.contains(&StatusStrategy::Release) {
-        Some("--retire-definitions deletes Falco bases, which only a --strategy RELEASE run does")
+        Some(
+            "--retire-definitions deletes Falco bases and Splunk search macros, which only a \
+             --strategy RELEASE run does",
+        )
     } else {
         None
     }
@@ -487,6 +499,64 @@ fn falco_pending(
             .map_or(true, |run| !run.is_empty())
 }
 
+/// The `[[macros]]` of `splunk.toml` this run deploys to Splunk
+/// ([`deploy_macros::plan`], splunk-macros-1.0). A run narrowed by `--uuid`
+/// or `--file` writes only the macros its rules call, so it needs the
+/// rules' tenants first; one that stands on a broken file, or that would
+/// create a macro the tenant's snapshot shows taken, sends nothing for
+/// Splunk.
+fn splunk_macros(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    rules: &IndexMap<String, Vec<String>>,
+) -> Result<deploy_macros::Run, Box<CommandResult>> {
+    let run = deploy_macros::plan(&deploy_macros::Search {
+        workspace,
+        owned,
+        runs,
+        platform: args.platform.as_deref(),
+        retire: args.retire_definitions,
+        selecting: args.narrowed(),
+        keys: &args.splunk_macros,
+        rules,
+        env: cx.env,
+    });
+    let mut issues = run.issues.clone();
+    if issues.is_empty() {
+        issues = deploy_macros::names_taken(&run, workspace);
+    }
+    if let Some(issue) = issues.first() {
+        let message = issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(Box::new(refusal(issue.code.to_owned(), &message, None)));
+    }
+    Ok(run)
+}
+
+/// Whether the run has Splunk macros to deploy with no rule changed: a full
+/// `RELEASE` run reconciles them, and a run narrowed to macros (a drift
+/// fix's) sends them.
+fn splunk_macros_pending(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+) -> bool {
+    (!args.splunk_macros.is_empty()
+        || (runs.contains(&StatusStrategy::Release)
+            && args.uuids.is_empty()
+            && args.files.is_empty()))
+        && splunk_macros(args, cx, workspace, owned, runs, &IndexMap::new())
+            .map_or(true, |run| !run.is_empty())
+}
+
 /// A run that would change more rules on a tenant than `max_changed_rules`
 /// allows stops before it sends anything (`deploy_bulk_refused`, exit 2),
 /// unless it is asked to go on: a migration, rename or reformat that touches
@@ -514,6 +584,59 @@ fn bulk_guard(
         .data
         .insert("bulk".to_owned(), plan::bulk_json(&over, limit));
     Err(Box::new(result))
+}
+
+/// The run's Falco definitions for Sysdig and search macros for Splunk,
+/// planned for the rules each platform's tenants get.
+fn definitions_and_macros(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    targets: &routing::Targets,
+) -> Result<(deploy_definitions::Run, deploy_macros::Run), Box<CommandResult>> {
+    let rules_of = |platform: &str| targets.get(platform).cloned().unwrap_or_default();
+    let definitions = falco_definitions(
+        args,
+        workspace,
+        owned,
+        runs,
+        &rules_of(deploy_definitions::PLATFORM),
+    )?;
+    let macros = splunk_macros(
+        args,
+        cx,
+        workspace,
+        owned,
+        runs,
+        &rules_of(deploy_macros::PLATFORM),
+    )?;
+    Ok((definitions, macros))
+}
+
+/// Each platform the run sends to: those it deploys, then those it only
+/// retires on, then those that only have Falco definitions or Splunk macros
+/// to send.
+fn send_order(
+    deployment: &IndexMap<String, Vec<String>>,
+    found: &super::deploy_retire::Found,
+    definitions: &deploy_definitions::Run,
+    macros: &deploy_macros::Run,
+) -> IndexMap<String, Vec<String>> {
+    let mut order = deployment.clone();
+    for platform in found.platforms() {
+        order.entry(platform).or_default();
+    }
+    if !definitions.is_empty() {
+        order
+            .entry(deploy_definitions::PLATFORM.to_owned())
+            .or_default();
+    }
+    if !macros.is_empty() {
+        order.entry(deploy_macros::PLATFORM.to_owned()).or_default();
+    }
+    order
 }
 
 /// A run that sends: checks the run's options, plans, compiles, sends each
@@ -549,7 +672,8 @@ fn deploy(
     // before.
     // Only a full run reconciles the file; a narrowed one writes what its
     // rules name and has nothing to send when no rule changed.
-    let falco = falco_pending(args, workspace, &owned, &runs);
+    let falco = falco_pending(args, workspace, &owned, &runs)
+        || splunk_macros_pending(args, cx, workspace, &owned, &runs);
     let deployment = deployment(
         args,
         &reads,
@@ -561,11 +685,8 @@ fn deploy(
     tenantless(args, &owned, &deployment, refused, &plan_payload)?;
     let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
     routing::only_tenants(&mut targets, &args.tenants);
-    let sysdig_rules = targets
-        .get(deploy_definitions::PLATFORM)
-        .cloned()
-        .unwrap_or_default();
-    let definitions = falco_definitions(args, workspace, &owned, &runs, &sysdig_rules)?;
+    let (definitions, macros) =
+        definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
     let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
     changes.extend(
         found
@@ -573,19 +694,15 @@ fn deploy(
             .iter()
             .map(super::deploy_retire::Retirement::change),
     );
-    let guarded = [changes.clone(), definitions.bulk_changes()].concat();
+    let guarded = [
+        changes.clone(),
+        definitions.bulk_changes(),
+        macros.bulk_changes(),
+    ]
+    .concat();
     changes.extend(definitions.changes());
-    // Each platform the run sends to: those it deploys, then those it only
-    // retires on.
-    let mut order: IndexMap<String, Vec<String>> = deployment.clone();
-    for platform in found.platforms() {
-        order.entry(platform).or_default();
-    }
-    if !definitions.is_empty() {
-        order
-            .entry(deploy_definitions::PLATFORM.to_owned())
-            .or_default();
-    }
+    changes.extend(macros.changes());
+    let order = send_order(&deployment, &found, &definitions, &macros);
     bulk_guard(args, cx, &owned, &guarded)?;
     // The Sysdig rules the run replaces, read before it sends anything and
     // writes the bindings (#3509).
@@ -597,6 +714,7 @@ fn deploy(
     // A definition's change is its own row (falco-1.0, "Plan, dry run, and
     // `--json`"): the plan's keys, and what it is.
     deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
+    deploy_macros::replace_rows(&mut replacing, &macros, workspace);
     let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();
     header(cx, &runs, order.len(), tenant_count, &changes);
@@ -612,7 +730,7 @@ fn deploy(
         &compile_cx,
         &runs,
         &sentinel_warned,
-        &definitions,
+        (&definitions, &macros),
     );
     let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
     let seconds = started.elapsed().as_secs_f64();
@@ -684,6 +802,9 @@ struct Sender<'s, 'c> {
     /// The workspace's `[[macros]]` and `[[lists]]` of `sysdig.toml` the run deploys (#3457),
     /// shared by every tenant's sender.
     definitions: &'s super::deploy_definitions::Run,
+    /// The workspace's Splunk search macros the run deploys (#3554), shared
+    /// by every tenant's sender.
+    macros: &'s super::deploy_macros::Run,
     /// The process's network runtime, or why it could not start: a run
     /// whose runtime does not start fails each tenant with that reason.
     runtime: Result<&'static tokio::runtime::Runtime, opentide_connectors::runtime::RuntimeError>,
@@ -758,6 +879,7 @@ impl Sender<'_, '_> {
             environment: self.environment.clone(),
             cancel: self.cancel.clone(),
             definitions: self.definitions,
+            macros: self.macros,
             runtime: self.runtime.clone(),
         }
     }
@@ -1775,6 +1897,64 @@ mod tests {
         result.action = Some(action.to_owned());
         result.seconds = Some(0.0);
         result
+    }
+
+    /// A Splunk search macro and a Falco definition are counted apart from the
+    /// rules, each once whatever the number of tenants it went to.
+    #[test]
+    fn the_outcome_line_counts_macros_and_definitions_apart_from_rules() {
+        let splunk_macro = |tenant: &str, id: &str| {
+            let mut row = result("deployed", "create", Some(tenant), id);
+            row.splunk_macro = Some(log::MacroRow {
+                app: "search".to_owned(),
+                arity: 0,
+                callers: None,
+            });
+            row
+        };
+        let definition = |id: &str| {
+            let mut row = result("deployed", "update", Some("t"), id);
+            row.definition = Some(log::Definition {
+                kind: "list",
+                append: false,
+                referrers: None,
+            });
+            row
+        };
+        let rule = result("deployed", "upsert", Some("t"), "r");
+        let line = |results: &[RuleResult]| outcome_message(results, 0.0, false);
+        assert_eq!(
+            line(&[
+                splunk_macro("t", "splunk_macro/search/a"),
+                splunk_macro("t", "splunk_macro/search/b"),
+                rule.clone(),
+            ]),
+            "Applied 1 rule and 2 macros to 1 tenant · 2 created, 1 created or updated · 0 failed, 0 not attempted · 0.0s"
+        );
+        assert!(
+            line(&[
+                splunk_macro("t", "splunk_macro/search/a"),
+                splunk_macro("u", "splunk_macro/search/a"),
+            ])
+            .starts_with("Applied 1 macro to 2 tenants · "),
+        );
+        assert!(
+            line(&[definition("macro/x/false"), definition("list/y/false")])
+                .starts_with("Applied 2 Falco definitions to 1 tenant · "),
+        );
+        assert!(
+            line(&[
+                rule.clone(),
+                splunk_macro("t", "splunk_macro/search/a"),
+                definition("list/y/false"),
+            ])
+            .starts_with("Applied 1 rule, 1 macro and 1 Falco definition to 1 tenant · "),
+        );
+        // A macro that failed is not applied; a run that applied nothing
+        // still says so in rules.
+        let mut failed = splunk_macro("t", "splunk_macro/search/a");
+        failed.status = "failed";
+        assert!(line(&[failed]).starts_with("Applied 0 rules to 0 tenants · "));
     }
 
     #[test]

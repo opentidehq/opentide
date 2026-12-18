@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/servicesNS/nobody/search/configs/conf-macros",
+  "query": {
+    "output_mode": "json"
+  },
+  "content_type": "application/x-www-form-urlencoded",
+  "body": {
+    "name": "corp_windows_process",
+    "definition": "index=wineventlog sourcetype=\"XmlWinEventLog:Security\" EventCode=4688",
+    "iseval": "0",
+    "description": "Windows process creation events. Owner: detection engineering."
+  }
+}

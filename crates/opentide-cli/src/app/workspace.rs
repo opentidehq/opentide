@@ -81,6 +81,9 @@ impl Run<'_> {
             RootCommand::Sync(SyncArgs {
                 command: Some(SyncCommand::Sysdig(args)),
             }) => self.sync_sysdig(args),
+            RootCommand::Sync(SyncArgs {
+                command: Some(SyncCommand::Splunk(args)),
+            }) => self.sync_splunk(args),
             RootCommand::Tui(_) => return self.run_tui(out, err).map(Some),
             _ => return Ok(None),
         };
@@ -92,6 +95,24 @@ impl Run<'_> {
         let interrupt = self.host.interrupt.clone();
         let interrupted = move || interrupt.requested();
         crate::commands::sync::run(
+            &args.into(),
+            &crate::commands::sync::Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                interrupted: &interrupted,
+                now: jiff::Timestamp::now(),
+                text: self.mode != Mode::Json,
+            },
+        )
+    }
+
+    /// `opentide sync splunk`, from its parsed arguments (#3554).
+    fn sync_splunk(&self, args: &crate::tree::SyncSplunkArgs) -> crate::commands::Report {
+        let interrupt = self.host.interrupt.clone();
+        let interrupted = move || interrupt.requested();
+        crate::commands::sync_splunk::run(
             &args.into(),
             &crate::commands::sync::Context {
                 repo: self.globals.repo.as_deref(),
