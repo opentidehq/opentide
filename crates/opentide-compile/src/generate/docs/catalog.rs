@@ -15,6 +15,7 @@ use opentide_schema::vocab::technique;
 use opentide_schema::{PinTable, Pins};
 use opentide_workspace::Index;
 use opentide_workspace::coverage::{IndirectCoverage, IndirectReason, RuleCoverage};
+use opentide_workspace::index::fold_uuid;
 
 use super::flavor::slugify;
 use super::vocab::Vocab;
@@ -253,6 +254,9 @@ pub struct Catalog<'i> {
     /// Signals, objective by objective.
     pub signals: Vec<SignalRecord>,
     by_uuid: HashMap<String, (Scope, usize)>,
+    /// The same by lower-case UUID, the first of each (a reference names an object in any case,
+    /// RFC 0011).
+    by_lower: HashMap<String, (Scope, usize)>,
     signal_by_uuid: HashMap<String, usize>,
     /// The library signals by lower-case UUID (the first occurrence of each, RFC 0011): a `reuse`
     /// and a `detection_model` match in any case.
@@ -340,6 +344,7 @@ impl<'i> Catalog<'i> {
             }
         }
         let mut by_uuid = HashMap::new();
+        let mut by_lower = HashMap::new();
         for (scope, list) in [
             (Scope::Rules, &rules),
             (Scope::Objectives, &objectives),
@@ -348,6 +353,9 @@ impl<'i> Catalog<'i> {
             for (position, record) in list.iter().enumerate() {
                 by_uuid
                     .entry(record.uuid.clone())
+                    .or_insert((scope, position));
+                by_lower
+                    .entry(fold_uuid(&record.uuid).into_owned())
                     .or_insert((scope, position));
             }
         }
@@ -369,6 +377,7 @@ impl<'i> Catalog<'i> {
             threats,
             signals,
             by_uuid,
+            by_lower,
             signal_by_uuid,
             signal_by_lower,
             objective_by_lower,
@@ -420,10 +429,24 @@ impl<'i> Catalog<'i> {
         }
     }
 
-    /// The record `uuid` names.
+    /// The record `uuid` names, in any case: the record keyed exactly `uuid`, else the first of
+    /// those whose UUID folds to the same text.
     pub fn record(&self, uuid: &str) -> Option<&Record> {
-        let (scope, position) = self.by_uuid.get(uuid)?;
+        let (scope, position) = self
+            .by_uuid
+            .get(uuid)
+            .or_else(|| self.by_lower.get(fold_uuid(uuid).as_ref()))?;
         self.records(*scope).get(*position)
+    }
+
+    /// `uuid` as the object or library signal it names writes its own UUID, which is what links,
+    /// graph nodes and counts are keyed by; as written when it names none.
+    pub fn own_uuid<'a>(&'a self, uuid: &'a str) -> &'a str {
+        if let Some(record) = self.record(uuid) {
+            return record.uuid.as_str();
+        }
+        self.signal_any_case(uuid)
+            .map_or(uuid, |signal| signal.uuid.as_str())
     }
 
     /// The signal `uuid` names.
@@ -478,7 +501,7 @@ impl<'i> Catalog<'i> {
         if let Some(record) = self.record(uuid) {
             return record.name.clone();
         }
-        if let Some(signal) = self.signal(uuid) {
+        if let Some(signal) = self.signal(uuid).or_else(|| self.signal_any_case(uuid)) {
             return signal.name.clone();
         }
         uuid.to_owned()
@@ -730,7 +753,7 @@ impl<'i> Catalog<'i> {
                     .filter(|text| !text.is_empty());
             }
             chain.push(ChainEntry {
-                uuid: target.to_owned(),
+                uuid: self.own_uuid(target).to_owned(),
                 relation,
                 description,
                 name: self.name(target),
@@ -745,7 +768,7 @@ impl<'i> Catalog<'i> {
         let mut chain: IndexMap<String, IndexMap<String, Vec<String>>> = IndexMap::new();
         for (vector, links) in index {
             for (relation, targets) in links {
-                if !targets.iter().any(|target| target == uuid) {
+                if !targets.iter().any(|target| self.own_uuid(target) == uuid) {
                     continue;
                 }
                 let list = chain
@@ -760,9 +783,9 @@ impl<'i> Catalog<'i> {
         }
         let vectors: Vec<String> = chain.keys().cloned().collect();
         for vector in vectors {
-            resolve_chain(index, &vector, &mut chain);
+            self.resolve_chain(index, &vector, &mut chain);
         }
-        resolve_chain(index, uuid, &mut chain);
+        self.resolve_chain(index, uuid, &mut chain);
         for entry in self.chaining_entries(uuid, vocab) {
             let relation = entry.relation.unwrap_or_else(|| "related".to_owned());
             let list = chain
@@ -831,7 +854,7 @@ impl<'i> Catalog<'i> {
                             .threats
                             .iter()
                             .flatten()
-                            .any(|threat| threat == uuid)
+                            .any(|threat| self.own_uuid(threat) == uuid)
                     {
                         self.add_objective(&mut graph, &objective.uuid);
                     }
@@ -928,6 +951,7 @@ impl<'i> Catalog<'i> {
             let Some(threat_record) = self.record(threat) else {
                 continue;
             };
+            let threat = threat_record.uuid.as_str();
             graph.add_node(threat, &threat_record.name, "threat");
             graph.add_edge(
                 threat,
@@ -953,6 +977,7 @@ impl<'i> Catalog<'i> {
             let Some(threat_record) = self.record(threat) else {
                 continue;
             };
+            let threat = threat_record.uuid.as_str();
             graph.add_node(threat, &threat_record.name, "threat");
             graph.add_edge(threat, uuid, Some("covers"), false);
         }
@@ -1021,30 +1046,35 @@ pub fn rule_detection_model(model: &Model) -> Option<&str> {
     }
 }
 
-/// Every chain reachable from `entry`, depth first.
-fn resolve_chain(
-    index: &IndexMap<String, IndexMap<String, Vec<String>>>,
-    entry: &str,
-    chain: &mut IndexMap<String, IndexMap<String, Vec<String>>>,
-) {
-    let Some(links) = index.get(entry) else {
-        return;
-    };
-    for (link, targets) in links {
-        chain
-            .entry(entry.to_owned())
-            .or_default()
-            .entry(link.clone())
-            .or_default();
-        for target in targets {
-            let list = chain
+impl Catalog<'_> {
+    /// Every chain reachable from `entry`, depth first; a vector is followed by the threat it
+    /// names in any case, and listed by that threat's own UUID.
+    fn resolve_chain(
+        &self,
+        index: &IndexMap<String, IndexMap<String, Vec<String>>>,
+        entry: &str,
+        chain: &mut IndexMap<String, IndexMap<String, Vec<String>>>,
+    ) {
+        let Some(links) = index.get(entry) else {
+            return;
+        };
+        for (link, targets) in links {
+            chain
                 .entry(entry.to_owned())
                 .or_default()
                 .entry(link.clone())
                 .or_default();
-            if !list.contains(target) {
-                list.push(target.clone());
-                resolve_chain(index, target, chain);
+            for target in targets {
+                let target = self.own_uuid(target);
+                let list = chain
+                    .entry(entry.to_owned())
+                    .or_default()
+                    .entry(link.clone())
+                    .or_default();
+                if !list.iter().any(|known| known == target) {
+                    list.push(target.to_owned());
+                    self.resolve_chain(index, target, chain);
+                }
             }
         }
     }

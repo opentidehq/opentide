@@ -181,6 +181,152 @@ fn every_catalogue_tool_answers_on_the_corpus() {
     assert_eq!(refused["status"], "failed");
 }
 
+/// The conformance workspace of RFC 0011 (`valid/`, vendored under
+/// `tests/fixtures/specifications/signal-reuse/`): objectives that bind each
+/// other's signals, and the rules on them.
+fn signal_reuse(root: &Path) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/specifications/signal-reuse/valid");
+    let ws = root.join("ws");
+    copy_tree(&source, &ws.join("objects"));
+    std::fs::create_dir_all(ws.join(".opentide")).unwrap();
+    ws
+}
+
+const REUSE_CREDENTIAL_RULE: &str = "00000000-0000-4000-8003-000000000102";
+const REUSE_LATERAL_RULE: &str = "00000000-0000-4000-8003-000000000101";
+const REUSE_SIGNAL_RULE: &str = "00000000-0000-4000-8003-000000000103";
+
+#[test]
+fn coverage_lists_the_objectives_a_rule_covers_through_shared_signals() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = signal_reuse(root.path());
+    let server = server(&ws);
+    let found = call(&server, "coverage", json!({"technique": "T1059"}));
+    // Indirect coverage does not change which rules cover the technique.
+    assert_eq!(found["covered"], true);
+    let rules: Vec<&str> = found["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule.as_str().unwrap())
+        .collect();
+    assert_eq!(rules.len(), 5);
+    let entries = found["rule_coverage"].as_array().unwrap();
+    let listed: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, rules, "one entry per rule, in the order of rules");
+    let credential = &entries[rules
+        .iter()
+        .position(|r| *r == REUSE_CREDENTIAL_RULE)
+        .unwrap()];
+    assert_eq!(
+        credential,
+        &json!({
+            "rule": REUSE_CREDENTIAL_RULE,
+            "direct": "00000000-0000-4000-8002-000000000101",
+            "scope": null,
+            "indirect": [
+                {
+                    "objective": "00000000-0000-4000-8002-000000000102",
+                    "reason": "shares",
+                    "partial": true,
+                    "via": ["00000000-0000-4000-8099-000000000101"],
+                    "threats": ["00000000-0000-4000-8001-000000000102"]
+                },
+                {
+                    "objective": "00000000-0000-4000-8002-000000000104",
+                    "reason": "shares",
+                    "partial": true,
+                    "via": ["00000000-0000-4000-8099-000000000101"],
+                    "threats": [
+                        "00000000-0000-4000-8001-000000000101",
+                        "00000000-0000-4000-8001-000000000104"
+                    ]
+                }
+            ]
+        })
+    );
+    // A rule on a signal narrows the direct cover to it.
+    let scoped = &entries[rules.iter().position(|r| *r == REUSE_SIGNAL_RULE).unwrap()];
+    assert_eq!(scoped["scope"], "00000000-0000-4000-8099-000000000101");
+}
+
+#[test]
+fn the_coverage_matrix_names_only_the_rules_that_cover_indirectly() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = signal_reuse(root.path());
+    let server = server(&ws);
+    let matrix = call(&server, "coverage", json!({}));
+    let entries = matrix["rule_coverage"].as_array().unwrap();
+    // Every rule of the workspace has an indirect objective, ascending.
+    let listed: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed.len(), 5);
+    assert!(
+        listed.windows(2).all(|pair| pair[0] < pair[1]),
+        "{listed:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|entry| !entry["indirect"].as_array().unwrap().is_empty())
+    );
+    assert!(listed.contains(&REUSE_LATERAL_RULE));
+    // The corpus has no bindings: nothing indirect, and the field is there.
+    let corpus = corpus(root.path().join("plain").as_path());
+    let plain = call(&self::server(&corpus), "coverage", json!({}));
+    assert_eq!(plain["rule_coverage"], json!([]));
+    let plain = call(
+        &self::server(&corpus),
+        "coverage",
+        json!({"technique": "T1059"}),
+    );
+    assert!(
+        plain["rule_coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["indirect"] == json!([]))
+    );
+}
+
+#[test]
+fn graph_says_which_gaps_are_covered_indirectly() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = signal_reuse(root.path());
+    // Exfiltration has no rule of its own; Credential Access's covers it
+    // through the signal Exfiltration binds.
+    let server = server(&ws);
+    let graph = call(&server, "graph", json!({}));
+    let idle: Vec<&str> = graph["objectives_without_rules"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["uuid"].as_str().unwrap())
+        .collect();
+    let indirect: Vec<&str> = graph["objectives_indirectly_covered"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["uuid"].as_str().unwrap())
+        .collect();
+    assert_eq!(idle, ["00000000-0000-4000-8002-000000000104"], "{graph}");
+    assert_eq!(indirect, idle, "{graph}");
+    assert_eq!(graph["objectives_indirectly_covered"]["count"], 1);
+    // Its one threat has no rule either, and is covered the same way.
+    assert_eq!(graph["threats_without_rules"]["count"], 1, "{graph}");
+    assert_eq!(graph["threats_indirectly_covered"]["count"], 1, "{graph}");
+    assert_eq!(
+        graph["threats_indirectly_covered"]["items"][0]["uuid"],
+        "00000000-0000-4000-8001-000000000104"
+    );
+}
+
 #[test]
 fn every_resource_answers_on_the_corpus() {
     let scratch = tempfile::tempdir().unwrap();

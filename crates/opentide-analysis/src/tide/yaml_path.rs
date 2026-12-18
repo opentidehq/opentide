@@ -316,7 +316,10 @@ fn finish(mut cursor: YamlCursor, siblings_by_parent: &[(String, u32, String)]) 
 
 /// Byte span of the first occurrence of `uuid` in `source`.
 pub fn uuid_span(source: &str, uuid: &str) -> Option<ByteSpan> {
-    let idx = source.find(uuid)?;
+    // The UUID in any case (RFC 0011): the ASCII fold keeps every byte offset.
+    let idx = source.find(uuid).or_else(|| {
+        opentide_core::ids::fold_case(source).find(opentide_core::ids::fold_case(uuid).as_ref())
+    })?;
     Some(ByteSpan::new(idx, idx + uuid.len()))
 }
 
@@ -480,6 +483,18 @@ configurations:
     query: |
       SecurityEvent
 "#;
+
+    #[test]
+    fn a_uuid_span_is_found_in_any_case_and_as_written_first() {
+        let source = "detection_model: 0000ABCD\nuuid: 0000abcd\n";
+        // As written first, else in any other case (RFC 0011): the offsets are the source's.
+        assert_eq!(uuid_span(source, "0000abcd").unwrap().start, 32);
+        assert_eq!(uuid_span(source, "0000ABCD").unwrap().start, 17);
+        let upper = "detection_model: 0000ABCD\n";
+        let span = uuid_span(upper, "0000abcd").unwrap();
+        assert_eq!(upper.get(span.start..span.end), Some("0000ABCD"));
+        assert!(uuid_span(upper, "0000abce").is_none());
+    }
 
     #[test]
     fn path_on_metadata_key() {

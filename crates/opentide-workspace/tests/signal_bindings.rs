@@ -1180,14 +1180,17 @@ fn every_uuid_in_a_binding_findings_context_is_lower_case() {
 }
 
 #[test]
-fn object_references_match_their_uuid_exactly_and_signal_bindings_in_any_case() {
-    // On an object reference (`detection_model`, `objective.threats`) a UUID in another case is
-    // not found, as it is not by the other consumers of the index (they match the key as
-    // written); a binding, and `duplicate_id`, are the signal library's and ignore case.
+fn object_references_and_signal_bindings_resolve_in_any_case() {
+    // On an object reference (`detection_model`, `objective.threats`, a chaining `vector`) a UUID
+    // in another case is found, as a binding and `duplicate_id` are (RFC 0011: every UUID
+    // comparison ignores case, #4071); one that names nothing, in any case, is still `invalid_ref`.
     let fs = empty();
     let threat = "0000000a-0000-4000-8001-00000000000b";
+    let other = "0000000a-0000-4000-8001-0000000000cc";
     let model = "0000000c-0000-4000-8002-00000000000d";
+    let missing = "0000000a-0000-4000-8001-0000000000ee";
     fs.write("/ws/objects/threats/t.yaml", threat_file(threat));
+    fs.write("/ws/objects/threats/u.yaml", threat_file(other));
     let with_threats = |uuid: &str, threats: &str, signals: &[String]| {
         objective(uuid, "objective::1.0", "green", signals).replace(
             "  priority: High\n",
@@ -1223,6 +1226,15 @@ fn object_references_match_their_uuid_exactly_and_signal_bindings_in_any_case() 
             &model.to_uppercase(),
         ),
     );
+    // A chaining vector in upper case names the other threat.
+    let chained = threat_file(threat).replace(
+        "  mitre_attack: [T1059]\n",
+        &format!(
+            "  mitre_attack: [T1059]\n  chaining:\n    - vector: {}\n      relation: sequence::preceeds\n",
+            other.to_uppercase()
+        ),
+    );
+    fs.write("/ws/objects/threats/t.yaml", chained);
     let validation = run(&fs);
     let refs: Vec<(String, String)> = validation
         .report
@@ -1231,24 +1243,30 @@ fn object_references_match_their_uuid_exactly_and_signal_bindings_in_any_case() 
         .filter(|issue| issue.code == "invalid_ref")
         .map(|issue| (issue.object_uuid.clone(), issue.field_path.join(".")))
         .collect();
-    assert_eq!(
-        refs,
-        [
-            (model.to_owned(), "objective.threats".to_owned()),
-            (
-                "00000000-0000-4000-8003-000000000002".to_owned(),
-                "detection_model".to_owned()
-            ),
-        ],
-        "{:#?}",
-        validation.report.issues
-    );
+    assert_eq!(refs, [], "{:#?}", validation.report.issues);
     // The binding in upper case resolved: nothing is said of b.yaml.
     assert!(
         found(&validation)
             .iter()
             .all(|(file, _, _)| file != "b.yaml")
     );
+    // A UUID no object has is still `invalid_ref`, in either case.
+    fs.write(
+        "/ws/objects/rules/s.yaml",
+        rule(
+            "00000000-0000-4000-8003-000000000002",
+            &missing.to_uppercase(),
+        ),
+    );
+    let validation = run(&fs);
+    let refs: Vec<&str> = validation
+        .report
+        .issues
+        .iter()
+        .filter(|issue| issue.code == "invalid_ref")
+        .map(|issue| issue.object_uuid.as_str())
+        .collect();
+    assert_eq!(refs, ["00000000-0000-4000-8003-000000000002"]);
 }
 
 #[test]

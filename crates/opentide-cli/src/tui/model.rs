@@ -605,27 +605,26 @@ fn uuids(node: Option<Node<'_>>) -> Vec<String> {
     }
 }
 
-/// Signal UUID → the objective that declares it.
-fn signal_owners(workspace: &Workspace) -> HashMap<String, String> {
-    workspace
-        .index()
-        .signals
-        .values()
-        .map(|signal| (signal.uuid.clone(), signal.owner.clone()))
-        .collect()
-}
-
-fn parents(kind: Kind, root: Node<'_>, owners: &HashMap<String, String>) -> Vec<String> {
+/// The parents an object names, each by its own UUID: a reference names its object in any case
+/// (RFC 0011), and a signal's is its objective.
+fn parents(kind: Kind, root: Node<'_>, index: &opentide_workspace::Index) -> Vec<String> {
+    let own = |reference: String| index.canonical(&reference).map_or(reference, str::to_owned);
     match kind {
         Kind::Threat => Vec::new(),
         Kind::Objective => uuids(
             root.get("objective")
                 .and_then(|section| section.get("threats")),
-        ),
+        )
+        .into_iter()
+        .map(own)
+        .collect(),
         Kind::Rule => {
             let mut found: Vec<String> = Vec::new();
             for reference in uuids(root.get("detection_model")) {
-                let parent = owners.get(&reference).cloned().unwrap_or(reference);
+                let parent = match index.signal(&reference) {
+                    Some(signal) => signal.owner.clone(),
+                    None => own(reference),
+                };
                 if !found.contains(&parent) {
                     found.push(parent);
                 }
@@ -651,7 +650,6 @@ pub fn load(launch: &Launch) -> Result<Catalogue, String> {
     let (_, options) = crate::commands::placement(launch.repo.as_deref(), &launch.env, &launch.cwd);
     let workspace = crate::commands::open(options)?;
     let index = workspace.index();
-    let owners = signal_owners(&workspace);
     let mut entries: IndexMap<String, Entry> = IndexMap::new();
     let mut documents = HashMap::new();
     for (family, kind) in FAMILIES {
@@ -670,7 +668,7 @@ pub fn load(launch: &Launch) -> Result<Catalogue, String> {
                         .and_then(scalar_text)
                         .unwrap_or_else(|| uuid.clone()),
                     path: index.file_paths.get(uuid).cloned(),
-                    parents: parents(kind, root, &owners),
+                    parents: parents(kind, root, index),
                 },
             );
         }
@@ -934,6 +932,40 @@ fn check_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tree nests an object under the object a reference names, in any case (RFC 0011,
+    /// #4071), by that object's own UUID.
+    #[test]
+    fn a_parent_named_in_capitals_is_the_objects_own_uuid() {
+        let mut index = opentide_workspace::Index::default();
+        for (family, uuid, text) in [
+            ("threat", "aaaa", "metadata: {uuid: aaaa}\n"),
+            (
+                "objective",
+                "bbbb",
+                "metadata: {uuid: bbbb}\nobjective: {threats: [AAAA, gone]}\n",
+            ),
+        ] {
+            index.objects.entry(family.to_owned()).or_default();
+            index.overlay(
+                family,
+                uuid,
+                PathBuf::from(format!("{uuid}.yaml")),
+                std::sync::Arc::new(opentide_schema::node::load(text).expect("loads")),
+            );
+        }
+        let rule = opentide_schema::node::load("metadata: {uuid: cccc}\ndetection_model: BBBB\n")
+            .expect("loads");
+        let objective = index.object("objective", "bbbb").and_then(|o| o.root());
+        assert_eq!(
+            parents(Kind::Objective, objective.expect("the objective"), &index),
+            ["aaaa", "gone"]
+        );
+        assert_eq!(
+            parents(Kind::Rule, rule.root_node().expect("a root"), &index),
+            ["bbbb"]
+        );
+    }
 
     /// #3493 (c), sysdig-1.1 1.7: the TUI's checks and hover read the
     /// workspace's Sysdig snapshots, as `validate`, `lint` and the editor

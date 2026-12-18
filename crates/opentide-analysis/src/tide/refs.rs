@@ -59,32 +59,48 @@ fn is_reference(path: &[Step]) -> bool {
 /// not a UUID (a typo, `TODO`) is kept: `invalid_ref` reports it, and it is
 /// a ref no object carries.
 pub fn object_refs(source: &str, body: Node<'_>, own: &str) -> Vec<ObjectRef> {
-    let mut found: Vec<(Vec<Step>, String)> = Vec::new();
-    let mut path = Vec::new();
-    collect(body, &mut path, own, &mut found);
+    let found = located_refs(source, body, own);
     if found.is_empty() {
         return Vec::new();
     }
     let lines = LineIndex::new(source);
+    found
+        .into_iter()
+        .map(|(field_path, uuid, span)| ObjectRef {
+            field_path,
+            uuid,
+            range: span.map_or_else(|| Range::point(0, 0), |span| lines.range(span)),
+        })
+        .collect()
+}
+
+/// [`object_refs`] with each value's byte span in `source` (`None` when the
+/// text does not spell it out) in place of its range: a caller that only
+/// compares a byte offset with them builds no line table.
+pub(crate) fn located_refs(
+    source: &str,
+    body: Node<'_>,
+    own: &str,
+) -> Vec<(String, String, Option<ByteSpan>)> {
+    let mut found: Vec<(Vec<Step>, String)> = Vec::new();
+    let mut path = Vec::new();
+    collect(body, &mut path, own, &mut found);
     let mut used = BTreeSet::new();
     found
         .into_iter()
         .map(|(steps, uuid)| {
-            let range = locate(source, &steps, &uuid, &mut used)
-                .map(|span| lines.range(span))
-                .unwrap_or_else(|| Range::point(0, 0));
-            ObjectRef {
-                field_path: field_path(&steps),
-                uuid,
-                range,
-            }
+            let span = locate(source, &steps, &uuid, &mut used);
+            (field_path(&steps), uuid, span)
         })
         .collect()
 }
 
 fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<Step>, String)>) {
     match value.value() {
-        Value::Str(text) => {
+        // A string, or a number as `validate` reads it: a name
+        // (`uuid: 5` defines a signal there), written as YAML prints it.
+        Value::Str(_) | Value::Int(_) | Value::Float(_) => {
+            let text = crate::tide::signals::scalar_text(value);
             if text != own && !text.trim().is_empty() && is_reference(path) {
                 let steps = path
                     .iter()
@@ -93,7 +109,7 @@ fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<
                         Step::Index(i) => Step::Index(*i),
                     })
                     .collect();
-                out.push((steps, text.to_string()));
+                out.push((steps, text.into_owned()));
             }
         }
         Value::Seq(items) => {

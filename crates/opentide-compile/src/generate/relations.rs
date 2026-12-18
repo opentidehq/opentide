@@ -109,6 +109,9 @@ impl<'i> Relations<'i> {
                         }
                     }
                     for parent in parents {
+                        // A reference names its parent in any case (RFC 0011): the children
+                        // are filed under the parent's own UUID.
+                        let parent = index.canonical(&parent).map_or(parent, str::to_owned);
                         per_type.entry(parent).or_default().push(uuid.to_owned());
                     }
                 }
@@ -157,15 +160,13 @@ impl<'i> Relations<'i> {
         self.index
     }
 
-    /// The body `uuid` names in the flat index (objects of every family, then
+    /// The body `uuid` names, in any case, in the flat index (objects of every family, then
     /// signals).
     pub fn body(&self, uuid: &str) -> Option<Body<'i>> {
-        for members in self.index.objects.values() {
-            if let Some(object) = members.get(uuid) {
-                return object.root().map(|node| Body { node, owner: None });
-            }
+        if let Some(object) = self.index.find(uuid) {
+            return object.root().map(|node| Body { node, owner: None });
         }
-        self.index.signals.get(uuid).map(|signal| Body {
+        self.index.signal(uuid).map(|signal| Body {
             node: signal.node.node(),
             owner: Some(signal.owner.as_str()),
         })
@@ -190,7 +191,7 @@ impl<'i> Relations<'i> {
             let text = node_text(schema);
             return Ok(text.split("::").next().unwrap_or_default().to_owned());
         }
-        if self.index.signals.contains_key(uuid) {
+        if self.index.signal(uuid).is_some() {
             return Ok("signal".to_owned());
         }
         if body.get("configurations").is_some_and(has_items) {
@@ -211,6 +212,7 @@ impl<'i> Relations<'i> {
     /// [`Self::kind`]'s.
     pub fn children(&self, uuid: &str) -> Result<Vec<String>, Cause> {
         let kind = self.kind(uuid)?;
+        let uuid = self.index.canonical(uuid).unwrap_or(uuid);
         Ok(self
             .children
             .get(kind.as_str())
@@ -261,7 +263,11 @@ impl<'i> Relations<'i> {
                 )));
             }
         }
-        Ok(parents)
+        // Each parent by its own UUID as written, so a link and the object are one node.
+        Ok(parents
+            .into_iter()
+            .map(|parent| self.index.canonical(&parent).map_or(parent, str::to_owned))
+            .collect())
     }
 }
 
@@ -356,6 +362,57 @@ mod tests {
             Cause::Other("detection_model gone, lost does not exist in the catalogue".into())
         );
         assert_eq!(relations.children("o1").unwrap(), ["r1", "r2"]);
+    }
+
+    /// An index built the way a load builds it, with the folded lookup `index_of` leaves empty.
+    fn loaded(objects: &[(&str, &str, &str)]) -> Index {
+        let mut index = Index::default();
+        for (family, uuid, text) in objects {
+            index.objects.entry((*family).to_owned()).or_default();
+            index.overlay(
+                family,
+                uuid,
+                std::path::PathBuf::from(format!("{uuid}.yaml")),
+                std::sync::Arc::new(opentide_schema::node::load(text).unwrap()),
+            );
+        }
+        index.rebuild_signals();
+        index
+    }
+
+    /// A `detection_model` names its objective or signal in any case (RFC 0011, #4071): the
+    /// rule's parent is the object's own UUID and the object's children list the rule.
+    #[test]
+    fn a_detection_model_in_another_case_is_the_objects_own_uuid() {
+        let index = loaded(&[
+            (
+                "objective",
+                "o1",
+                "name: O\nmetadata: {uuid: o1, schema: 'objective::1.0'}\nobjective: {signals: [{uuid: s1}]}\n",
+            ),
+            (
+                "rule",
+                "r1",
+                "name: R\nmetadata: {schema: 'rule::1.0'}\ndetection_model: O1\n",
+            ),
+            (
+                "rule",
+                "r2",
+                "name: R2\nmetadata: {schema: 'rule::1.0'}\ndetection_model: S1\n",
+            ),
+            (
+                "rule",
+                "r3",
+                "name: R3\nmetadata: {schema: 'rule::1.0'}\ndetection_model: GONE\n",
+            ),
+        ]);
+        let relations = Relations::new(&index);
+        assert_eq!(relations.parents("r1").unwrap(), ["o1"]);
+        assert_eq!(relations.parents("r2").unwrap(), ["s1"]);
+        assert!(relations.parents("r3").is_err());
+        assert_eq!(relations.children("o1").unwrap(), ["r1", "s1"]);
+        assert_eq!(relations.children("O1").unwrap(), ["r1", "s1"]);
+        assert_eq!(relations.children("s1").unwrap(), ["r2"]);
     }
 
     #[test]

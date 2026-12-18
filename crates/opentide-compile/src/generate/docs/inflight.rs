@@ -153,10 +153,13 @@ pub fn overlay(index: &Index, folder: &Path) -> (Option<Index>, Vec<Skipped>) {
         let Some(family) = object_family(object) else {
             continue;
         };
-        let Some(bucket) = index.objects.get(&family) else {
+        if !index.objects.contains_key(&family) {
             continue;
-        };
-        let replace = match bucket.get(&uuid).and_then(|existing| existing.root()) {
+        }
+        let replace = match index
+            .object(&family, &uuid)
+            .and_then(|existing| existing.root())
+        {
             None => true,
             Some(existing) => {
                 let (candidate, current) = (json_version(object), node_version(existing));

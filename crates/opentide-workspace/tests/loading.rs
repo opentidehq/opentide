@@ -132,9 +132,14 @@ mod loading {
         );
         assert_eq!(index.referrers("s-1").count(), 2);
         assert_eq!(index.signals["s-1"].owner, "o-1");
-        assert_eq!(index.lookup("r-2").unwrap().family, "rule");
-        assert_eq!(index.lookup("t-1").unwrap().file_name(), "t1.yaml");
-        assert!(index.lookup("s-1").is_none());
+        assert_eq!(index.find("r-2").unwrap().family, "rule");
+        assert_eq!(index.find("t-1").unwrap().file_name(), "t1.yaml");
+        assert!(index.find("s-1").is_none());
+        // Index order (threat, objective, rule), any case: a rule that takes a
+        // threat's UUID does not hide the threat (RFC 0011).
+        fs.write("/ws/objects/rules/clash.yaml", object("t-1"));
+        let clashing = open(&fs);
+        assert_eq!(clashing.index().find("T-1").unwrap().family, "threat");
         assert_eq!(index.rules().count(), 3);
         assert_eq!(index.threats().count(), 1);
         assert_eq!(index.objectives().count(), 1);
@@ -577,8 +582,8 @@ mod loading {
         assert_eq!(index.threats().count(), 1);
         assert_eq!(index.objectives().count(), 1);
         assert_eq!(index.signals.len(), 2);
-        assert_eq!(index.lookup("t-1").unwrap().family, "threat");
-        assert!(index.lookup("nothing").is_none());
+        assert_eq!(index.find("t-1").unwrap().family, "threat");
+        assert!(index.find("nothing").is_none());
         assert!(workspace.configuration().resolved.get("paths").is_some());
         assert_eq!(
             fs.reads().values().sum::<usize>(),

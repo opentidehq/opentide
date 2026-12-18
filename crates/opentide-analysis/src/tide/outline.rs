@@ -299,7 +299,7 @@ pub fn document_links(source: &str, workspace: &[IndexedObject]) -> Vec<TideLink
         if own.as_deref() == Some(m.as_str()) {
             continue;
         }
-        if let Some(object) = workspace.iter().find(|o| o.uuid == m.as_str()) {
+        if let Some(object) = crate::tide::named_object(workspace, None, m.as_str()) {
             out.push(TideLink {
                 span: ByteSpan::new(m.start(), m.end()),
                 tooltip: format!("{} {}", object.object_type, object.name),
@@ -360,7 +360,11 @@ pub fn reference_lens(source: &str, workspace: &[IndexedObject]) -> Option<Refer
     let (uuid, span) = own_uuid(source)?;
     let referenced_by = find_refs(workspace, &uuid)
         .into_iter()
-        .filter(|o| o.uuid != uuid)
+        .filter(|o| {
+            !o.identifier
+                .as_deref()
+                .is_some_and(|id| opentide_core::ids::same_case(id, &uuid))
+        })
         .cloned()
         .collect();
     Some(ReferenceLens {

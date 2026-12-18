@@ -36,6 +36,7 @@ ATT&CK techniques are not part of it. A rule's inherited techniques (`opentide i
 
 ## Where it shows
 
+- **`opentide info coverage`** and the MCP **`coverage`** tool: a `rule_coverage` list gives, for each rule that covers the technique, its direct objective, its `scope` and its indirect objectives with the reason, `partial: true`, the via-signals and the threats ([CLI](../../cli/info.md#indirect-coverage), [MCP](../../mcp/tools.md#coverage)). Which rules cover a technique does not change. The MCP **`graph`** tool lists the gaps these objectives and their threats are in as `objectives_indirectly_covered` and `threats_indirectly_covered`.
 - **Objective pages** (`opentide generate docs`): an **Indirect coverage** section lists the rules that cover the objective this way, with the reason and the signals, and says the coverage is partial. A **Reused signals** section names the signals the objective includes and the objective that defines each.
 - **Rule pages**: an **Indirect coverage** section lists the other objectives the rule covers, with the reason, the signals it covers each through and each one's threats, which are covered in part only. The rule's own objective and threats stay the direct coverage.
 - **A signal's section**: *Implemented by* lists every rule that implements the signal: the rules that name it, and the rules that name an objective that includes it, the owner's and those that reuse it.

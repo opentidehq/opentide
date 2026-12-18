@@ -923,9 +923,43 @@ pub fn is_v4(text: &str) -> bool {
     hyphenated(text).is_some_and(|id| id.get_version_num() == 4)
 }
 
+/// An identifier as objects and signals are compared by it: with its ASCII letters in lower
+/// case, and every other character as written (RFC 0011: UUIDs compare without regard to
+/// case). One fold for `validate` and the editor, so that they agree on what names what: a
+/// Unicode `to_lowercase` would also join `x-É` with `x-é`, and change a text's length in
+/// bytes. Borrowed when the text is lower case already, which a canonical UUID always is. No
+/// trimming: a padded identifier is not the identifier.
+pub fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// Whether two identifiers are the same one, without regard to the case of ASCII letters
+/// ([`fold_case`]).
+pub fn same_case(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifiers_fold_by_ascii_letters_alone() {
+        assert_eq!(fold_case("ABC-0a"), "abc-0a");
+        assert!(matches!(fold_case("abc-0a"), std::borrow::Cow::Borrowed(_)));
+        // A letter beyond ASCII is left as written: `x-É` is not `x-é`, and the bytes keep
+        // their offsets.
+        assert_eq!(fold_case("x-É"), "x-É");
+        assert_ne!(fold_case("x-É"), fold_case("x-é"));
+        assert_eq!(fold_case("X-É"), "x-É");
+        assert!(same_case("ABC", "abc"));
+        assert!(!same_case("x-É", "x-é"));
+        assert!(!same_case("abc", "abc "));
+    }
 
     const V4: &str = "0000000a-0000-4000-8003-00000000000b";
 

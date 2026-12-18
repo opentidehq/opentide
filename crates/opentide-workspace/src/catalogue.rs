@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::coverage::{bucket, inherited_techniques};
 use crate::fields::{as_list, get, mapping, role_values, str_at, string, text};
 use crate::fs::FileSystem;
-use crate::index::{DUPLICATE_ID, Index, YAML_PARSE, posix};
+use crate::index::{DUPLICATE_ID, Index, YAML_PARSE, fold_uuid, holds_name, posix, scalar_text};
 use crate::state::{self, Binding};
 use crate::workspace::Workspace;
 
@@ -514,9 +514,13 @@ fn parent_threats<'n>(
         _ => root,
     };
     let threats = mapping(objective, "objective").and_then(|section| get(section, "threats"));
+    // A threat is the object its reference names in any case (the actors are filed under the
+    // threat's own UUID); one the index does not hold names no actors.
     as_list(threats)
         .into_iter()
-        .filter_map(Node::as_str)
+        .filter(|threat| holds_name(*threat))
+        .filter_map(|threat| index.object("threat", &scalar_text(threat)))
+        .map(|threat| threat.uuid.as_str())
         .collect()
 }
 
@@ -545,11 +549,21 @@ impl Builder<'_> {
         });
     }
 
-    fn has(&self, family: &str, uuid: &str) -> bool {
-        self.index
-            .objects
-            .get(family)
-            .is_some_and(|objects| objects.contains_key(uuid))
+    /// The object of `family` a reference names in any case, as the edge should point at it: its
+    /// own UUID as written, and whether the reference is missing (then it is as written).
+    fn target(&self, family: &str, written: &str) -> (String, bool) {
+        match self.index.object(family, written) {
+            Some(object) => (object.uuid.clone(), false),
+            None => (written.to_owned(), true),
+        }
+    }
+
+    /// [`Self::target`] for a library signal.
+    fn signal_target(&self, written: &str) -> (String, bool) {
+        match self.index.signal(written) {
+            Some(signal) => (signal.uuid.clone(), false),
+            None => (written.to_owned(), true),
+        }
     }
 
     /// `covers` to each threat, and each of its signals' `parent` and
@@ -562,8 +576,8 @@ impl Builder<'_> {
             if let Value::Str(target) = threat.value()
                 && !target.is_empty()
             {
-                let missing = !self.has("threat", target);
-                self.edge(uuid, target, "covers", "objective.threats", None, missing);
+                let (target, missing) = self.target("threat", target);
+                self.edge(uuid, &target, "covers", "objective.threats", None, missing);
             }
         }
         let Some(Value::Seq(signals)) = get(section, "signals").map(Node::value) else {
@@ -591,10 +605,10 @@ impl Builder<'_> {
             if let Some(Value::Str(parent)) = get(signal, "parent").map(Node::value)
                 && !parent.is_empty()
             {
-                let missing = !self.index.signals.contains_key(parent);
+                let (parent, missing) = self.signal_target(parent);
                 self.edge(
                     &signal_uuid,
-                    parent,
+                    &parent,
                     "parent",
                     &format!("{prefix}.parent"),
                     None,
@@ -819,7 +833,7 @@ impl RowReader<'_> {
             },
             deployment: self
                 .bindings
-                .get(&uuid.trim().to_lowercase())
+                .get(fold_uuid(uuid.trim()).as_ref())
                 .cloned()
                 .unwrap_or_default(),
             load_error: None,
@@ -837,10 +851,10 @@ fn family_edges(builder: &mut Builder<'_>, family: &str, uuid: &str, body: Node<
             if let Some(chains) = index.chaining.get(uuid) {
                 for (relation, targets) in chains {
                     for target in targets {
-                        let missing = !builder.has("threat", target);
+                        let (target, missing) = builder.target("threat", target);
                         builder.edge(
                             uuid,
-                            target,
+                            &target,
                             "chains",
                             "threat.chaining",
                             Some(relation),
@@ -855,9 +869,18 @@ fn family_edges(builder: &mut Builder<'_>, family: &str, uuid: &str, body: Node<
             if let Some(Value::Str(target)) = get(body, "detection_model").map(Node::value)
                 && !target.trim().is_empty()
             {
-                let missing =
-                    !builder.has("objective", target) && !index.signals.contains_key(target);
-                builder.edge(uuid, target, "implements", "detection_model", None, missing);
+                let (target, missing) = match builder.target("objective", target) {
+                    (_, true) => builder.signal_target(target),
+                    found => found,
+                };
+                builder.edge(
+                    uuid,
+                    &target,
+                    "implements",
+                    "detection_model",
+                    None,
+                    missing,
+                );
             }
         }
     }

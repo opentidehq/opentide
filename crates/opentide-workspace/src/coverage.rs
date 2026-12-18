@@ -18,7 +18,7 @@ use opentide_schema::vocab::technique;
 use serde::Serialize;
 
 use crate::fields::{as_list, get, mapping, role_values};
-use crate::index::{Index, Signal, owner_uuid};
+use crate::index::{Index, Signal, fold_uuid, holds_name, owner_uuid, scalar_text};
 use crate::signals::{Entry, effective_signals, entries, takes_bindings};
 
 /// The objects of `family` in the index, by UUID.
@@ -35,8 +35,9 @@ pub fn bucket<'i>(index: &'i Index, family: &str) -> Vec<(&'i str, Node<'i>)> {
         .unwrap_or_default()
 }
 
+/// The root of the object of `family` a reference names, in any case ([`Index::object`]).
 fn lookup<'i>(index: &'i Index, family: &str, uuid: &str) -> Option<Node<'i>> {
-    index.objects.get(family)?.get(uuid)?.root()
+    index.object(family, uuid)?.root()
 }
 
 /// The techniques an object lists itself, in authored order.
@@ -48,8 +49,8 @@ pub fn own_techniques(root: Node<'_>) -> Vec<String> {
 }
 
 /// An objective's techniques: its own, else those of each threat it covers
-/// that exists, each once. A threat is found by its UUID as written, as
-/// `validate` resolves `objective.threats`.
+/// that exists, each once. A threat is found in any case, as `validate` resolves
+/// `objective.threats`.
 fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
     let own = own_techniques(objective);
     if !own.is_empty() {
@@ -58,8 +59,8 @@ fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let covered = mapping(objective, "objective").map(|section| get(section, "threats"));
     for threat in as_list(covered.flatten()) {
-        if let Value::Str(uuid) = threat.value()
-            && let Some(parent) = lookup(index, "threat", uuid)
+        if holds_name(threat)
+            && let Some(parent) = lookup(index, "threat", &scalar_text(threat))
         {
             for technique in own_techniques(parent) {
                 if !found.contains(&technique) {
@@ -74,16 +75,16 @@ fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
 /// What a rule's `detection_model` names, as `validate` resolves it: the
 /// objective it implements, as the index keys it, and the signal it narrows
 /// that to, when it names one. A signal is found by [`Index::signal`], in any
-/// case, and implemented through its owner; an objective is found by its UUID
-/// as written. `None` when it names no objective of the index.
+/// case, and implemented through its owner; an objective is found in any case too
+/// ([`Index::object`]). `None` when it names no objective of the index.
 fn implemented<'i>(rule: Node<'_>, index: &'i Index) -> Option<(&'i str, Option<&'i Signal>)> {
     let Some(Value::Str(target)) = get(rule, "detection_model").map(Node::value) else {
         return None;
     };
     let signal = index.signal(target);
     let owner = signal.map_or(target, |signal| signal.owner.as_str());
-    let (key, _) = index.objects.get("objective")?.get_key_value(owner)?;
-    Some((key, signal))
+    let objective = index.object("objective", owner)?;
+    Some((objective.uuid.as_str(), signal))
 }
 
 /// The objective a rule implements: its `detection_model`, or the owner of
@@ -100,10 +101,10 @@ pub fn rule_objective_uuid<'i>(rule: Node<'_>, index: &'i Index) -> Option<&'i s
 }
 
 /// A UUID as coverage reports it: without the whitespace around it, in lower
-/// case. Only what is written out is folded; an object is still found by its
-/// UUID as written.
+/// case. Only what is written out is folded; an object is found by
+/// [`Index::object`], which folds on its own.
 fn fold(uuid: &str) -> String {
-    uuid.trim().to_lowercase()
+    fold_uuid(uuid.trim()).into_owned()
 }
 
 /// The library signals an objective's bindings (`reuse`) name, in entry
@@ -163,7 +164,9 @@ pub fn objective_threats(objective: Node<'_>) -> Vec<String> {
     let covered = mapping(objective, "objective").map(|section| get(section, "threats"));
     let threats: BTreeSet<String> = as_list(covered.flatten())
         .into_iter()
-        .filter_map(|threat| threat.as_str().map(fold))
+        // A number names a threat too (`threats: [5]`), by the text `validate` prints for it.
+        .filter(|threat| holds_name(*threat))
+        .map(|threat| fold(&scalar_text(threat)))
         .filter(|uuid| !uuid.is_empty())
         .collect();
     threats.into_iter().collect()
@@ -314,6 +317,97 @@ pub fn rule_coverage_index(index: &Index) -> IndexMap<String, RuleCoverage> {
             ))
         })
         .collect()
+}
+
+/// An objective a rule covers indirectly, as coverage output reports it
+/// (`opentide info coverage`, the MCP `coverage` tool): [`IndirectCoverage`]
+/// with the objective's threats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IndirectObjective {
+    /// The objective's UUID, lower case.
+    pub objective: String,
+    /// Why it is covered: `owns` or `shares`.
+    pub reason: IndirectReason,
+    /// Always true: the cover is of the shared signals, not of the
+    /// objective's whole composition, and is not a second `detection_model`.
+    pub partial: bool,
+    /// The signals the rule implements that the objective includes,
+    /// ascending.
+    pub via: Vec<String>,
+    /// The threats the objective lists (`objective.threats`), lower case,
+    /// ascending. Their techniques are not the rule's.
+    pub threats: Vec<String>,
+}
+
+/// What one rule covers, as coverage output reports it: the objective it
+/// implements and the others it covers indirectly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CoveredObjectives {
+    /// The rule's UUID, as the index keys it (as `rules` lists it).
+    pub rule: String,
+    /// The objective the rule implements (UUID, lower case).
+    pub direct: String,
+    /// The signal a signal-level `detection_model` narrows the direct cover
+    /// to, lower case.
+    pub scope: Option<String>,
+    /// The other objectives that include a signal the rule implements,
+    /// ascending by UUID. Empty for a rule that shares none.
+    pub indirect: Vec<IndirectObjective>,
+}
+
+/// What each of `rules` (UUIDs as the index keys them) covers, in the order
+/// asked, for coverage output. A rule with no `detection_model`, or one that
+/// names no objective or signal of the index, covers nothing and is left out.
+///
+/// The same derivation as [`rule_coverage_index`], run for the rules asked
+/// alone: the objectives' signals and the includers of each signal are read
+/// once, and each threat list once per objective.
+pub fn covered_objectives<'r>(
+    index: &Index,
+    rules: impl IntoIterator<Item = &'r str>,
+) -> Vec<CoveredObjectives> {
+    let effective = objective_signal_index(index);
+    let includers = Includers::new(&effective);
+    let mut objectives: HashMap<String, Node<'_>> = HashMap::new();
+    for (uuid, objective) in bucket(index, "objective") {
+        objectives.entry(fold(uuid)).or_insert(objective);
+    }
+    let mut threats: HashMap<String, Vec<String>> = HashMap::new();
+    let mut found = Vec::new();
+    for uuid in rules {
+        let Some(rule) = lookup(index, "rule", uuid) else {
+            continue;
+        };
+        let Some(coverage) = derive(rule, index, &effective, &includers) else {
+            continue;
+        };
+        let indirect = coverage
+            .indirect
+            .into_iter()
+            .map(|covered| IndirectObjective {
+                threats: threats
+                    .entry(covered.objective.clone())
+                    .or_insert_with(|| {
+                        objectives
+                            .get(&covered.objective)
+                            .map(|objective| objective_threats(*objective))
+                            .unwrap_or_default()
+                    })
+                    .clone(),
+                objective: covered.objective,
+                reason: covered.reason,
+                partial: true,
+                via: covered.via,
+            })
+            .collect();
+        found.push(CoveredObjectives {
+            rule: uuid.to_owned(),
+            direct: coverage.direct,
+            scope: coverage.scope,
+            indirect,
+        });
+    }
+    found
 }
 
 /// The rules that implement each library signal (lower-case UUID), by the

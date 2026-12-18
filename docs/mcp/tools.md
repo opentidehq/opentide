@@ -184,9 +184,33 @@ answered, so you can tell parent-level from sub-technique-level coverage.
   "matched_techniques": ["T1059", "T1059.001"],
   "rules": ["00000000-0000-4000-8003-000000000001", "00000000-0000-4000-8003-000000000002"],
   "own_rules": ["00000000-0000-4000-8003-000000000001"],
-  "inherited_rules": ["00000000-0000-4000-8003-000000000002"]
+  "inherited_rules": ["00000000-0000-4000-8003-000000000002"],
+  "rule_coverage": [
+    {
+      "rule": "00000000-0000-4000-8003-000000000001",
+      "direct": "00000000-0000-4000-8002-000000000001",
+      "scope": null,
+      "indirect": []
+    },
+    {
+      "rule": "00000000-0000-4000-8003-000000000002",
+      "direct": "00000000-0000-4000-8002-000000000101",
+      "scope": null,
+      "indirect": [
+        {
+          "objective": "00000000-0000-4000-8002-000000000104",
+          "reason": "shares",
+          "partial": true,
+          "via": ["00000000-0000-4000-8099-000000000101"],
+          "threats": ["00000000-0000-4000-8001-000000000101", "00000000-0000-4000-8001-000000000104"]
+        }
+      ]
+    }
+  ]
 }
 ```
+
+`rule_coverage` is the [indirect coverage](../usage/concepts/indirect-coverage.md) of RFC 0011, the same entries `opentide info coverage` prints: for each rule of `rules` (ascending), the objective it implements (`direct`), the signal a signal-level `detection_model` narrows that to (`scope`, else `null`), and the other objectives that include a signal it implements (`indirect`, in ascending UUID order). Each indirect objective has one `reason`, `owns` (it defines a signal the rule implements) or `shares` (it only reuses them); `partial` is always `true`, because only the shared signals, the UUIDs in `via` (ascending), are covered; and `threats` are the objective's threats, covered in part. It adds no rule to `rules` and no technique to `matched_techniques`: ATT&CK coverage stays on the direct objective. A rule with no `detection_model` that names an object has no entry. Indirect objectives are never a second `detection_model`; do not report them as the rule's objective.
 
 Without `technique`:
 
@@ -195,9 +219,12 @@ Without `technique`:
   "technique_count": 12,
   "matrix": { "T1059": ["…8003…01", "…8003…02"], "T1003": ["…8003…02"] },
   "own_matrix": { "T1059": ["…8003…01"] },
+  "rule_coverage": [],
   "tactic_filter": null
 }
 ```
+
+In the matrix, `rule_coverage` holds only the rules of the matrix that cover another objective (entries as above, ascending by rule), so it is `[]` in a repository with no reused signals and stays small in a large one. Ask for a `technique` to get an entry for every rule that covers it.
 
 ## graph
 
@@ -245,9 +272,13 @@ A `deployment.toml` that does not match its model fails the call (`isError: true
   "objectives_without_rules": {
     "count": 1,
     "items": [{ "uuid": "00000000-0000-4000-8002-0000000000a2", "type": "objective", "title": "Objective without rules", "status": null }]
-  }
+  },
+  "threats_indirectly_covered": { "count": 0, "items": [] },
+  "objectives_indirectly_covered": { "count": 0, "items": [] }
 }
 ```
+
+`threats_indirectly_covered` and `objectives_indirectly_covered` are two more gaps of the same shape. They hold the members of `threats_without_rules` and `objectives_without_rules` that a rule covers [indirectly](../usage/concepts/indirect-coverage.md): an objective that includes a signal a rule implements, or a threat one of whose objectives does. No rule names them, so they stay in the lists above, and this says they are covered in part.
 
 Follow an item with `get_chaining` for its lineage, or `coverage` for its techniques. Any other `detail` fails the call (`isError: true`, `argument detail must be one of summary, not "full"`).
 

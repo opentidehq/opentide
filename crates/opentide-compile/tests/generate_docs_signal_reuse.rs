@@ -506,3 +506,61 @@ fn a_bound_signal_is_linked_to_the_library_s_definition_not_a_copy() {
         "{rule}"
     );
 }
+
+/// Gives the credential-access threat and objective UUIDs with letters (`...10a`), then, when
+/// `upper`, writes every reference to an object (`detection_model`, an objective's `threats`) in
+/// capitals; the objects' own `metadata.uuid` stay lower case.
+fn with_references(upper: bool) -> impl FnOnce(&Path) {
+    move |ws: &Path| {
+        for family in ["threats", "objectives", "rules"] {
+            for entry in std::fs::read_dir(ws.join("objects").join(family)).unwrap() {
+                let file = entry.unwrap().path();
+                let text = std::fs::read_to_string(&file).unwrap();
+                let text = text
+                    .replace("-8001-000000000101", "-8001-00000000010a")
+                    .replace("-8002-000000000101", "-8002-00000000010a");
+                let text: String = text
+                    .lines()
+                    .map(|line| {
+                        let trimmed = line.trim_start();
+                        let reference = trimmed.starts_with("detection_model: 0")
+                            || trimmed.starts_with("- 00000000-0000-4000-8001-")
+                            || trimmed.starts_with("- 00000000-0000-4000-8002-");
+                        if upper && reference {
+                            // The value only: the key stays as it is.
+                            let (key, value) = line.split_at(line.find("00000000").unwrap());
+                            format!("{key}{}\n", value.to_uppercase())
+                        } else {
+                            format!("{line}\n")
+                        }
+                    })
+                    .collect();
+                std::fs::write(&file, text).unwrap();
+            }
+        }
+    }
+}
+
+/// A reference to an object names it in any case (RFC 0011, #4071): the pages of a workspace whose
+/// `detection_model` and `threats` entries are in capitals are the pages of the same workspace
+/// written in lower case, with every link, count and diagram edge resolved to the object.
+#[test]
+fn a_reference_in_capitals_renders_the_pages_of_one_in_lower_case() {
+    let (_lower_dir, lower) = open_with(with_references(false));
+    let (_upper_dir, upper) = open_with(with_references(true));
+    let lower = render(&lower);
+    let upper = render(&upper);
+    assert_eq!(
+        upper.keys().collect::<Vec<_>>(),
+        lower.keys().collect::<Vec<_>>()
+    );
+    for (path, page) in &lower {
+        assert_eq!(&upper[path], page, "{path}");
+    }
+    // And the rule that names the credential objective in capitals is its page's implementer.
+    let credential = &upper["docs/objectives/credential-access.md"];
+    assert!(
+        credential.contains("rule-on-credential-access.md"),
+        "{credential}"
+    );
+}

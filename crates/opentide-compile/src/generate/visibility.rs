@@ -21,6 +21,7 @@ use opentide_schema::configuration::models::VisibilityConfig;
 use opentide_schema::from_node::{Context, FromNode};
 use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Index;
+use opentide_workspace::index::fold_uuid;
 
 use super::relations::node_text;
 use crate::json::{Json, Object};
@@ -370,7 +371,8 @@ fn signal_sources_of(index: &Index) -> SignalSources {
 }
 
 /// The rules each detection model (a signal or an objective) is implemented
-/// by.
+/// by, under the model's UUID in lower case: a `detection_model` names its
+/// objective or signal in any case ([`implementing`] asks by the same key).
 fn implementers_of(index: &Index) -> IndexMap<String, Vec<String>> {
     let mut implementers: IndexMap<String, Vec<String>> = IndexMap::new();
     for rule in index.family("rule") {
@@ -380,12 +382,24 @@ fn implementers_of(index: &Index) -> IndexMap<String, Vec<String>> {
             .map(Node::value)
         {
             implementers
-                .entry(target.to_string())
+                .entry(fold_uuid(target).into_owned())
                 .or_default()
                 .push(rule.uuid.clone());
         }
     }
     implementers
+}
+
+/// The rules `implementers` ([`implementers_of`]) holds for the UUID `uuid`, in any case.
+fn implementing(
+    implementers: &IndexMap<String, Vec<String>>,
+    uuid: &str,
+) -> impl Iterator<Item = String> {
+    implementers
+        .get(fold_uuid(uuid).as_ref())
+        .into_iter()
+        .flatten()
+        .cloned()
 }
 
 /// One row per declared log source: the rules reading it and the objectives
@@ -417,8 +431,8 @@ fn source_rows<'d>(
                 }
                 objectives.push(owner.clone());
                 signals.push((owner.clone(), signal.clone(), name.clone()));
-                signal_rules.extend(implementers.get(signal).into_iter().flatten().cloned());
-                signal_rules.extend(implementers.get(owner).into_iter().flatten().cloned());
+                signal_rules.extend(implementing(implementers, signal));
+                signal_rules.extend(implementing(implementers, owner));
             }
         }
         rows.push(Row {
@@ -561,6 +575,32 @@ mod tests {
             "{\"sentinel\":{\"logsources\":1,\"with_columns\":1,\"used\":1},\"splunk\":{\"logsources\":1,\"with_columns\":0,\"used\":0}}"
         );
         assert_eq!(report.get("present"), Some(&Json::Bool(true)));
+    }
+
+    /// A `detection_model` names its objective or signal in any case (RFC 0011, #4071): the
+    /// rules that read it in upper case implement the source as those in lower case do.
+    #[test]
+    fn a_detection_model_in_another_case_implements_its_objective_and_signal() {
+        let index = index_of(&[
+            (
+                "objective",
+                "o1",
+                "objective: {signals: [{uuid: s1, name: Logons, data: {logsources: [SecurityEvent]}}]}\n",
+            ),
+            ("rule", "r1", "detection_model: S1\n"),
+            ("rule", "r2", "detection_model: O1\n"),
+        ]);
+        let tree = opentide_schema::node::load(
+            "logsources:\n- {name: SecurityEvent, system: sentinel, description: d}\n",
+        )
+        .unwrap();
+        let inputs = Inputs {
+            declared: Some(declared(tree.root_node().unwrap()).unwrap()),
+            ..Inputs::default()
+        };
+        let report = report(&index, &inputs);
+        let row = report.get("logsources").unwrap().to_compact();
+        assert!(row.contains("\"signal_rules\":[\"r1\",\"r2\"]"), "{row}");
     }
 
     /// A source only a signal names, with no rule implementing it, is used

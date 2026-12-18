@@ -57,7 +57,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "lsp.start",
             "mcp.start",
         ],
-        75,
+        76,
     ),
     (
         "generate",

@@ -264,8 +264,8 @@ mod coverage {
                 "rules/r.yaml",
                 "metadata:\n  uuid: r-1\ndetection_model: o-a\n",
             ),
-            // A signal is found in any case, an objective only as written (as `validate` finds
-            // it): `O-A` names no objective.
+            // A signal and an objective are each found in any case (RFC 0011, #4071): `O-A`
+            // names the objective `o-a`, by its own UUID.
             (
                 "rules/r2.yaml",
                 "metadata:\n  uuid: r-2\ndetection_model: S-1\n",
@@ -278,7 +278,8 @@ mod coverage {
         assert_eq!(effective(&workspace, "o-a"), ["s-1"]);
         assert_eq!(effective(&workspace, "o-b"), ["s-1"]);
         let all = rule_coverage_index(workspace.index());
-        assert_eq!(all.keys().collect::<Vec<_>>(), ["r-1", "r-2"]);
+        assert_eq!(all.keys().collect::<Vec<_>>(), ["r-1", "r-2", "r-3"]);
+        assert_eq!(all["r-3"].direct, "o-a");
         assert_eq!(all["r-2"].direct, "o-a");
         assert_eq!(all["r-2"].scope.as_deref(), Some("s-1"));
         let coverage = rule_coverage(
@@ -464,6 +465,33 @@ mod coverage {
         assert_eq!(threats("o-a"), ["t-a", "t-b"]);
         assert!(threats("o-b").is_empty());
         assert!(threats("o-c").is_empty());
+    }
+
+    #[test]
+    fn a_numeric_threat_reference_counts_as_validate_reads_it() {
+        // `threats: [5]` names the threat whose UUID `validate` prints as `5` (a scalar's text):
+        // coverage lists it and inherits its techniques, like a threat written as a string.
+        let workspace = open_with(&[
+            (
+                "threats/t5.yaml",
+                "metadata:\n  uuid: 5\nthreat:\n  mitre_attack: [T1059]\n",
+            ),
+            (
+                "threats/ta.yaml",
+                "metadata:\n  uuid: T-A\nthreat:\n  mitre_attack: [T1566]\n",
+            ),
+            (
+                "objectives/o.yaml",
+                &objective_text("o-n", "objective::1.1", "[5, T-A]", &def("s-1")),
+            ),
+        ]);
+        let index = workspace.index();
+        let objective = index.objects["objective"]["o-n"].root().expect("loads");
+        assert_eq!(objective_threats(objective), ["5", "t-a"]);
+        assert_eq!(
+            inherited_techniques("objective", objective, index),
+            ["T1059", "T1566"]
+        );
     }
 
     #[test]

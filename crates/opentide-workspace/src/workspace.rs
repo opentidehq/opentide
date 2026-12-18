@@ -1066,7 +1066,11 @@ impl Workspace {
         // The objects and signals are the ones before, and so are the
         // references but for the ones the replaced documents wrote.
         let mut affected = affected(&self.index, &self.index, &edited);
-        affected.extend(replaced.into_iter().map(|reference| reference.target));
+        for reference in replaced {
+            // The object a reference names in any case is the one affected.
+            affected.extend(self.index.canonical(&reference.target).map(str::to_owned));
+            affected.insert(reference.target);
+        }
         let mut changed = paths;
         changed.sort();
         Ok(Invalidation {
@@ -1799,6 +1803,13 @@ fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<Stri
                 .map(|duplicate| duplicate.uuid.clone()),
         );
     }
+    // A reference names its object in any case (RFC 0011): `out` is compared folded, and what a
+    // reference adds is the object's own UUID (the reference's text too, as written).
+    let folded: HashSet<String> = out
+        .iter()
+        .map(|uuid| index::fold_uuid(uuid).into_owned())
+        .collect();
+    let named = |uuid: &str| folded.contains(index::fold_uuid(uuid).as_ref());
     let mut more: Vec<String> = Vec::new();
     for index in [before, after] {
         more.extend(
@@ -1811,8 +1822,9 @@ fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<Stri
         for reference in &index.references {
             if out.contains(&reference.from) {
                 more.push(reference.target.clone());
+                more.extend(index.canonical(&reference.target).map(str::to_owned));
             }
-            if out.contains(&reference.target) {
+            if named(&reference.target) {
                 more.push(reference.from.clone());
             } else if reference.kind == index::ReferenceKind::Binding
                 && index

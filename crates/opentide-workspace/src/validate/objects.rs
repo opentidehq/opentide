@@ -153,17 +153,14 @@ impl<'a> Graph<'a> {
         })
     }
 
-    /// Whether `uuid` is an object of `family` (or a signal, for `signal`). An object is found by
-    /// its UUID as written, as every other consumer of the index finds it; a signal by any case,
-    /// as the signal library is (RFC 0011).
+    /// Whether `uuid` is an object of `family` (or a signal, for `signal`), in any case: UUIDs
+    /// compare without regard to case (RFC 0011), one folded lookup for an object
+    /// ([`Index::object`]) and for a signal ([`Index::signal`]).
     fn has(&self, family: &str, uuid: &str) -> bool {
         if family == "signal" {
             return self.index.signal(uuid).is_some();
         }
-        self.index
-            .objects
-            .get(family)
-            .is_some_and(|objects| objects.contains_key(uuid))
+        self.index.object(family, uuid).is_some()
     }
 
     /// The UUID of the object of `family` whose name `value` most likely

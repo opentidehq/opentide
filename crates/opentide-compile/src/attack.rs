@@ -631,17 +631,24 @@ impl<'i> Indexed<'i> {
         Self { index, count }
     }
 
-    /// The position of `uuid`: in the first family that files it (`get_type`),
-    /// else among the signals.
+    /// The position of `uuid`, in any case (UUIDs compare without regard to case, RFC 0011): in
+    /// the first family that files it (`get_type`), else among the signals. One folded lookup
+    /// for each, never a scan ([`Index::object`], [`Index::signal`]).
     fn find(&self, uuid: &str) -> Option<usize> {
         let mut offset = 0;
-        for objects in self.index.objects.values() {
-            if let Some(at) = objects.get_index_of(uuid) {
+        for (family, objects) in &self.index.objects {
+            if let Some(object) = self.index.object(family, uuid)
+                && let Some(at) = objects.get_index_of(object.uuid.as_str())
+            {
                 return Some(offset + at);
             }
             offset += objects.len();
         }
-        self.index.signals.get_index_of(uuid).map(|at| offset + at)
+        let signal = self.index.signal(uuid)?;
+        self.index
+            .signals
+            .get_index_of(signal.uuid.as_str())
+            .map(|at| offset + at)
     }
 
     /// The family, UUID and body of the object at `at`; no body when its
@@ -866,23 +873,18 @@ mod tests {
         assert!(attack.entry("T0000000").is_none());
     }
 
-    /// An index of `(family, uuid, document)`.
+    /// An index of `(family, uuid, document)`, laid over the way a load lays objects (so that the
+    /// folded lookup a reference in another case resolves by is filled).
     fn index_of(objects: &[(&str, &str, &str)]) -> Index {
         let mut index = Index::default();
         for (family, uuid, text) in objects {
-            index
-                .objects
-                .entry((*family).to_owned())
-                .or_default()
-                .insert(
-                    (*uuid).to_owned(),
-                    opentide_workspace::Object {
-                        uuid: (*uuid).to_owned(),
-                        family: (*family).to_owned(),
-                        path: std::path::PathBuf::from(format!("{uuid}.yaml")),
-                        document: std::sync::Arc::new(opentide_schema::node::load(text).unwrap()),
-                    },
-                );
+            index.objects.entry((*family).to_owned()).or_default();
+            index.overlay(
+                family,
+                uuid,
+                std::path::PathBuf::from(format!("{uuid}.yaml")),
+                std::sync::Arc::new(opentide_schema::node::load(text).unwrap()),
+            );
         }
         index
     }
@@ -941,6 +943,22 @@ mod tests {
         }
         assert_eq!(techniques(&index, "s0").unwrap(), ["T1003"]);
         assert_eq!(techniques(&index, "s1").unwrap(), ["T1059"]);
+    }
+
+    /// A reference names its object in any case (RFC 0011, #4071): the techniques of a
+    /// detection model written `O1`, through an objective that lists `T1`, are those of the
+    /// objective `o1` and the threat `t1`.
+    #[test]
+    fn a_reference_in_another_case_walks_to_its_object() {
+        let index = index_from(&[
+            objective("o1", "T1"),
+            threat("t1", "T1059"),
+            objective("o2", "gone"),
+        ]);
+        assert_eq!(techniques(&index, "O1").unwrap(), ["T1059"]);
+        assert_eq!(techniques(&index, "o1").unwrap(), ["T1059"]);
+        assert_eq!(techniques(&index, "T1").unwrap(), ["T1059"]);
+        assert!(techniques(&index, "O2").unwrap().is_empty());
     }
 
     /// #2593: an objective whose `threats` lists itself twice is entered

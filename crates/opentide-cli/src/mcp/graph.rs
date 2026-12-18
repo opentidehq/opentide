@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use opentide_compile::strategy::{StatusStrategy, Statuses};
 use opentide_schema::objects::FieldRole;
 use opentide_schema::tree::{Node, Value};
-use opentide_workspace::coverage::{bucket, rule_objective_uuid};
+use opentide_workspace::coverage::{bucket, rule_coverage_index, rule_objective_uuid};
 use opentide_workspace::index::ReferenceKind;
-use opentide_workspace::{Workspace, fields};
+use opentide_workspace::{Index, Workspace, fields};
 
 use super::args::Args;
 use super::catalog::{block_statuses, summary};
@@ -96,6 +96,16 @@ struct BlockCounts {
 }
 
 impl BlockCounts {
+    /// The counts per platform, as `{platform: {status: count}}`.
+    fn platforms(&self) -> Json {
+        Json::Object(
+            self.by_platform
+                .iter()
+                .map(|(platform, counts)| (platform.clone(), counted(counts.clone())))
+                .collect(),
+        )
+    }
+
     fn add(&mut self, rule: Node<'_>) {
         let Some(Value::Map(blocks)) = rule.get("configurations").map(Node::value) else {
             return;
@@ -117,11 +127,63 @@ impl BlockCounts {
     }
 }
 
+/// The members of `idle` (objectives) and `no_rule` (threats) that a rule
+/// covers indirectly (RFC 0011), as gaps: partly covered, whatever their own
+/// rules. A gap stays what it was; these are its members that this cover
+/// reaches.
+fn indirectly_covered<'i>(
+    index: &Index,
+    idle: &[(&'i str, Node<'i>)],
+    no_rule: &[(&'i str, Node<'i>)],
+    objectives_of: &HashMap<&str, Vec<&str>>,
+) -> [Json; 2] {
+    let indirect: HashSet<String> = rule_coverage_index(index)
+        .into_values()
+        .flat_map(|coverage| coverage.indirect)
+        .map(|covered| covered.objective)
+        .collect();
+    let is_indirect = |uuid: &str| indirect.contains(&uuid.trim().to_lowercase());
+    let objectives: Vec<_> = idle
+        .iter()
+        .copied()
+        .filter(|(uuid, _)| is_indirect(uuid))
+        .collect();
+    let threats: Vec<_> = no_rule
+        .iter()
+        .copied()
+        .filter(|(uuid, _)| {
+            objectives_of
+                .get(uuid)
+                .is_some_and(|covering| covering.iter().any(|objective| is_indirect(objective)))
+        })
+        .collect();
+    [
+        gap("threat", &threats, GAP_LIMIT),
+        gap("objective", &objectives, GAP_LIMIT),
+    ]
+}
+
 /// `graph`: the `detail` argument checked, then [`summarise`].
 pub fn tool(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
     detail(&args.string("detail", "summary")?)?;
     let workspace = super::catalog::require(context)?;
     summarise(&workspace)
+}
+
+/// The objectives that list each threat, by the threat's own UUID: `objective.threats`, as the
+/// index read the references. A threat is named in any case (RFC 0011).
+fn objectives_by_threat(index: &Index) -> HashMap<&str, Vec<&str>> {
+    let mut objectives_of: HashMap<&str, Vec<&str>> = HashMap::new();
+    for reference in &index.references {
+        if reference.kind == ReferenceKind::Threat {
+            let target = reference.target.trim();
+            objectives_of
+                .entry(index.canonical(target).unwrap_or(target))
+                .or_default()
+                .push(reference.from.as_str());
+        }
+    }
+    objectives_of
 }
 
 /// `graph` with `detail: "summary"`; the error is why `deployment.toml`
@@ -134,16 +196,7 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     let rules = bucket(index, "rule");
     let release = release_statuses(workspace)?;
 
-    // objective.threats, as the index read the references.
-    let mut objectives_of: HashMap<&str, Vec<&str>> = HashMap::new();
-    for reference in &index.references {
-        if reference.kind == ReferenceKind::Threat {
-            objectives_of
-                .entry(reference.target.trim())
-                .or_default()
-                .push(reference.from.as_str());
-        }
-    }
+    let objectives_of = objectives_by_threat(index);
     // Each objective's rules, a signal's rules counted for its objective;
     // and whether one of them is in production.
     let mut rules_of: HashMap<&str, usize> = HashMap::new();
@@ -186,6 +239,7 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     for (uuid, relation) in &index.chaining {
         for vector in relation.values().flatten() {
             let vector = vector.trim();
+            let vector = index.canonical(vector).unwrap_or(vector);
             if known.contains(uuid.as_str()) && known.contains(vector) {
                 chained.insert(uuid);
                 chained.insert(vector);
@@ -198,6 +252,8 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
         .map(|(_, actor)| actor)
         .collect();
 
+    let [indirect_threats, indirect_objectives] =
+        indirectly_covered(index, &idle, &no_rule, &objectives_of);
     Ok(Json::object([
         (
             "counts",
@@ -214,17 +270,8 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
             "release_statuses",
             Json::Array(release.iter().map(Json::str).collect()),
         ),
-        ("rule_blocks_by_status", counted(blocks.by_status)),
-        (
-            "rule_blocks_by_platform",
-            Json::Object(
-                blocks
-                    .by_platform
-                    .into_iter()
-                    .map(|(platform, counts)| (platform, counted(counts)))
-                    .collect(),
-            ),
-        ),
+        ("rule_blocks_by_status", counted(blocks.by_status.clone())),
+        ("rule_blocks_by_platform", blocks.platforms()),
         (
             "threats_without_objectives",
             gap("threat", &no_objective, limit),
@@ -235,6 +282,8 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
             gap("threat", &no_production, limit),
         ),
         ("objectives_without_rules", gap("objective", &idle, limit)),
+        ("threats_indirectly_covered", indirect_threats),
+        ("objectives_indirectly_covered", indirect_objectives),
     ]))
 }
 
@@ -249,5 +298,56 @@ mod tests {
             detail("full"),
             Err("argument detail must be one of summary, not \"full\"".to_owned())
         );
+    }
+
+    /// A reference to an object names it in any case (RFC 0011, #4071): a threat an objective
+    /// lists in capitals is covered, and one a rule implements through that objective has a rule.
+    #[test]
+    fn a_reference_in_capitals_covers_its_threat_and_objective() {
+        let threat = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let objective = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write("/ws/.opentide/configurations/.keep", Vec::new());
+        fs.write(
+            "/ws/objects/threats/t.yaml",
+            format!("name: T\nmetadata: {{uuid: {threat}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n"),
+        );
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!(
+                "name: O\nmetadata: {{uuid: {objective}, schema: objective::1.0}}\nobjective:\n  threats: [{}]\n",
+                threat.to_uppercase()
+            ),
+        );
+        fs.write(
+            "/ws/objects/rules/r.yaml",
+            format!(
+                "name: R\nmetadata: {{uuid: cccccccc-cccc-4ccc-8ccc-cccccccccccc, schema: rule::1.0}}\ndetection_model: {}\n",
+                objective.to_uppercase()
+            ),
+        );
+        let workspace = Workspace::open(
+            std::sync::Arc::new(fs),
+            opentide_workspace::Options {
+                roots: opentide_workspace::RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..opentide_workspace::RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let graph = summarise(&workspace).unwrap();
+        for gap in [
+            "threats_without_objectives",
+            "threats_without_rules",
+            "objectives_without_rules",
+        ] {
+            assert_eq!(
+                graph.get(gap).and_then(|gap| gap.get("count")),
+                Some(&Json::from(0usize)),
+                "{gap}: {graph:?}"
+            );
+        }
     }
 }

@@ -7,7 +7,9 @@ use std::path::Path;
 
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::catalogue::{self, EDGE_KINDS};
-use opentide_workspace::coverage::{match_technique, rule_technique_index};
+use opentide_workspace::coverage::{
+    CoveredObjectives, covered_objectives, match_technique, rule_technique_index,
+};
 use opentide_workspace::fields::{get, platforms as object_platforms};
 use opentide_workspace::index::holds_name;
 use opentide_workspace::info::{self as data, PlatformInfo};
@@ -195,7 +197,12 @@ fn catalog_section(parts: &mut Parts, workspace: &Workspace, text: bool) {
 fn coverage_section(parts: &mut Parts, args: &Args, index: &Index) {
     let technique = args.technique.clone().unwrap_or_default();
     let found = match_technique(&technique, &rule_technique_index(index));
-    parts.out.insert("coverage".into(), json(&found));
+    let covered = covered_objectives(index, found.rules.iter().map(String::as_str));
+    let mut document = json(&found);
+    if let Json::Object(members) = &mut document {
+        members.insert("rule_coverage".into(), json(&covered));
+    }
+    parts.out.insert("coverage".into(), document);
     let split = if found.count > 0 {
         format!(
             " ({} own, {} inherited)",
@@ -216,6 +223,54 @@ fn coverage_section(parts: &mut Parts, args: &Args, index: &Index) {
             .body
             .push(Block::Table(objects_table(index, "rules", &found.rules)));
     }
+    if let Some(table) = indirect_table(index, &covered) {
+        parts.body.push(Block::Table(table));
+    }
+}
+
+/// The indirect section of the coverage text: one row per rule and objective
+/// it covers through shared signals, or `None` when no rule does.
+fn indirect_table(index: &Index, covered: &[CoveredObjectives]) -> Option<Table> {
+    let rows: Vec<Vec<String>> = covered
+        .iter()
+        .flat_map(|rule| {
+            rule.indirect.iter().map(move |objective| {
+                // The objective's UUID is lower case here, whatever case the file writes.
+                let name = index
+                    .object("objective", &objective.objective)
+                    .and_then(opentide_workspace::Object::root)
+                    .and_then(|root| get(root, "name"))
+                    .filter(|node| holds_name(*node))
+                    .map(|node| node.to_string())
+                    .unwrap_or_default();
+                vec![
+                    rule.rule.clone(),
+                    objective.objective.clone(),
+                    name,
+                    objective.reason.as_str().to_owned(),
+                    counted(objective.via.len(), "signal"),
+                ]
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(Table {
+        title: Some(format!("Indirect coverage, partial ({})", rows.len())),
+        caption: Some(
+            "Other objectives that include a signal these rules implement: only those signals are covered."
+                .to_owned(),
+        ),
+        columns: vec![
+            Column::new("Rule").no_wrap(),
+            Column::new("Objective").no_wrap(),
+            Column::new("Name"),
+            Column::new("Reason"),
+            Column::new("Via"),
+        ],
+        rows,
+    })
 }
 
 /// The vocabulary section: the list, or one vocabulary's detail (a usage
@@ -676,6 +731,126 @@ fn vocab_detail_tables(vocab: &data::VocabDetail) -> Vec<Table> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RFC 0011's conformance workspace (`valid/`) in memory.
+    fn signal_reuse() -> Workspace {
+        use opentide_workspace::{FileSystem, MemoryFs, Options};
+        let fs = std::sync::Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/specifications/signal-reuse/valid");
+        for family in ["threats", "objectives", "rules"] {
+            for entry in std::fs::read_dir(root.join(family)).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                fs.write(
+                    format!("/ws/objects/{family}/{name}"),
+                    std::fs::read_to_string(&path).unwrap(),
+                );
+            }
+        }
+        Workspace::open(
+            std::sync::Arc::clone(&fs) as std::sync::Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_coverage_text_lists_each_indirect_objective_with_its_reason_and_signals() {
+        let workspace = signal_reuse();
+        let index = workspace.index();
+        let found = match_technique("T1059", &rule_technique_index(index));
+        let covered = covered_objectives(index, found.rules.iter().map(String::as_str));
+        let table = indirect_table(index, &covered).expect("rules cover other objectives");
+        assert_eq!(
+            table.title.as_deref(),
+            Some("Indirect coverage, partial (9)")
+        );
+        assert_eq!(table.rows.len(), 9);
+        // Credential Access's rule: Lateral Movement and Exfiltration share
+        // its logon signal; Privilege Escalation owns two of its signals.
+        let rule = "00000000-0000-4000-8003-000000000102";
+        let rows: Vec<&Vec<String>> = table.rows.iter().filter(|row| row[0] == rule).collect();
+        assert_eq!(rows.len(), 2, "{:?}", table.rows);
+        assert_eq!(rows[0][1], "00000000-0000-4000-8002-000000000102");
+        assert_eq!(rows[0][2], "Lateral Movement");
+        assert_eq!(rows[0][3], "shares");
+        assert_eq!(rows[0][4], "1 signal");
+        // Lateral Movement's rule covers Privilege Escalation, which owns two
+        // of the signals it implements.
+        let owns = table
+            .rows
+            .iter()
+            .find(|row| {
+                row[0] == "00000000-0000-4000-8003-000000000101"
+                    && row[3] == "owns"
+                    && row[4] == "2 signals"
+            })
+            .expect("an owner covered through two signals");
+        assert_eq!(owns[2], "Privilege Escalation");
+    }
+
+    #[test]
+    fn a_workspace_without_reused_signals_has_no_indirect_section() {
+        let covered = vec![CoveredObjectives {
+            rule: "r".into(),
+            direct: "o".into(),
+            scope: None,
+            indirect: Vec::new(),
+        }];
+        let workspace = signal_reuse();
+        assert!(indirect_table(workspace.index(), &covered).is_none());
+        assert!(indirect_table(workspace.index(), &[]).is_none());
+    }
+
+    #[test]
+    fn an_indirect_objective_written_in_upper_case_shows_its_name() {
+        use opentide_workspace::coverage::{IndirectObjective, IndirectReason};
+        use opentide_workspace::{FileSystem, MemoryFs, Options};
+        let fs = std::sync::Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let upper = "0000000C-0000-4000-8002-00000000000D";
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!(
+                "metadata:\n  uuid: {upper}\nname: Lateral Movement\nobjective:\n  signals: []\n"
+            ),
+        );
+        let workspace = Workspace::open(
+            std::sync::Arc::clone(&fs) as std::sync::Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        // The coverage derivation names the objective in lower case.
+        let covered = vec![CoveredObjectives {
+            rule: "r".into(),
+            direct: "o".into(),
+            scope: None,
+            indirect: vec![IndirectObjective {
+                objective: upper.to_lowercase(),
+                reason: IndirectReason::Shares,
+                partial: true,
+                via: vec!["s-1".into()],
+                threats: Vec::new(),
+            }],
+        }];
+        let table = indirect_table(workspace.index(), &covered).expect("one row");
+        assert_eq!(table.rows[0][1], upper.to_lowercase());
+        assert_eq!(table.rows[0][2], "Lateral Movement");
+    }
 
     #[test]
     fn the_version_does_not_widen_the_platform_column() {

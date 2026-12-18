@@ -534,3 +534,259 @@ fn a_nested_open_buffer_does_not_own_a_signal() {
     let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
     assert_eq!(labels, ["Z Owner::LSASS read"]);
 }
+
+/// RFC 0011, #4071: an object reference names its object in any case, in the editor as in
+/// `validate`: a rule's `detection_model` in capitals goes to the objective's `metadata.uuid`, and
+/// the objective's references list that rule.
+#[test]
+fn an_object_reference_in_capitals_goes_to_its_object_and_is_listed_by_it() {
+    const OBJECTIVE: &str = "00000000-0000-4000-8002-00000000000a";
+    const CAPS_RULE: &str = "file:///w/objects/rules/caps.yaml";
+    let mut lsp = open_all();
+    let caps = format!(
+        "name: Caps\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000e\n  schema: rule::1.0\ndetection_model: {}\n",
+        OBJECTIVE.to_uppercase()
+    );
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": CAPS_RULE, "languageId": "opentide-yaml", "version": 1, "text": caps } }),
+    );
+    let owner = owner();
+    let at = span(&caps, &OBJECTIVE.to_uppercase(), 0);
+    let def = lsp.request("textDocument/definition", position(CAPS_RULE, at, 7));
+    assert_eq!(
+        def["result"],
+        json!({ "uri": OWNER, "range": range(span(&owner, OBJECTIVE, 0)) })
+    );
+    // From the objective's own UUID: the references name the rule that wrote it in capitals.
+    let refs = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": { "uri": OWNER },
+            "position": position(OWNER, span(&owner, OBJECTIVE, 0), 7)["position"],
+            "context": { "includeDeclaration": false }
+        }),
+    );
+    let uris: Vec<&str> = refs["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|location| location["uri"].as_str().unwrap())
+        .collect();
+    assert!(uris.contains(&CAPS_RULE), "{refs}");
+}
+
+/// #4072: an objective that writes its UUID only at the top level is indexed
+/// by `validate`, which owns its definitions to it; and a definition whose
+/// `uuid` is a number is a definition there. The editor names the same
+/// owner: hover, go to definition, references and completion work on both.
+#[test]
+fn a_top_level_only_objective_and_a_numeric_definition_are_in_the_library() {
+    let mut lsp = open_all();
+    let top_uri = "file:///w/objects/objectives/0-top.yaml";
+    let top = format!(
+        "name: Top Level\nuuid: 00000000-0000-4000-8002-0000000000c1\nmetadata:\n  schema: objective::1.1\n  tlp: red\nobjective:\n  signals:\n    - name: Only top\n      uuid: {S3}\n      severity: Low\n    - name: Number\n      uuid: 5\n"
+    );
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": top_uri, "languageId": "opentide-yaml", "version": 1, "text": top } }),
+    );
+    let consumer = consumer();
+    // `consumer` defines S3 too, and sorts after `0-top`: the top-level
+    // objective owns it.
+    let at = span(&consumer, S3, 0);
+    let hover = lsp.request("textDocument/hover", position(CONSUMER, at, 5));
+    assert_eq!(
+        hover["result"]["contents"]["value"],
+        format!(
+            "**Only top** (signal)\n\n`{S3}`\n\nOwner: **Top Level** · severity `Low` · TLP `red`"
+        )
+    );
+    let def = lsp.request("textDocument/definition", position(CONSUMER, at, 5));
+    assert_eq!(
+        def["result"],
+        json!({ "uri": top_uri, "range": range(span(&top, S3, 0)) })
+    );
+    let refs = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": { "uri": top_uri },
+            "position": { "line": 8, "character": 12 },
+            "context": { "includeDeclaration": true }
+        }),
+    );
+    let uris: Vec<&str> = refs["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["uri"].as_str())
+        .collect();
+    assert!(uris.contains(&top_uri), "{refs}");
+    assert!(uris.contains(&CONSUMER), "{refs}");
+    // Completion offers both its signals, the number as `5`.
+    let typing_uri = "file:///w/objects/objectives/d-typing.yaml";
+    let typing = "name: Typing\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a4\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": typing_uri, "languageId": "opentide-yaml", "version": 1, "text": typing } }),
+    );
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": typing_uri }, "position": { "line": 6, "character": 13 } }),
+    );
+    let items = reply["result"]
+        .as_array()
+        .or_else(|| reply["result"]["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let offered: Vec<(&str, &str)> = items
+        .iter()
+        .filter(|i| {
+            i["label"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("Top Level::"))
+        })
+        .map(|i| {
+            (
+                i["label"].as_str().unwrap(),
+                i["insertText"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [("Top Level::Only top", S3), ("Top Level::Number", "5")]
+    );
+}
+
+/// The same before the root's workspace has loaded (#4072): the folders that
+/// count come from the configuration, so the first request already names the
+/// owner `validate` names.
+#[test]
+fn a_nested_open_buffer_does_not_own_a_signal_before_the_workspace_has_loaded() {
+    let scratch = Scratch::new("signal-nested-early");
+    let root = &scratch.0;
+    let objectives = root.join("objects/objectives");
+    std::fs::create_dir_all(objectives.join("archive")).unwrap();
+    let owner_text = |name: &str, uuid: &str| {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: objective::1.1\n  tlp: amber\nobjective:\n  signals:\n    - name: LSASS read\n      uuid: {S1}\n"
+        )
+    };
+    // `archive/old.yaml` sorts before `z-owner.yaml`.
+    std::fs::write(
+        objectives.join("z-owner.yaml"),
+        owner_text("Z Owner", "00000000-0000-4000-8002-0000000000a1"),
+    )
+    .unwrap();
+    let old_uri = file_uri(&objectives.join("archive/old.yaml"));
+    let consumer_uri = file_uri(&objectives.join("c-consumer.yaml"));
+    let z_uri = file_uri(&objectives.join("z-owner.yaml"));
+    let consumer = format!(
+        "name: Consumer\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a3\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: {S1}\n"
+    );
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "processId": null, "rootUri": file_uri(root), "capabilities": {} }),
+    );
+    lsp.notify("initialized", json!({}));
+    for (uri, text) in [
+        (
+            old_uri.as_str(),
+            owner_text("Old Owner", "00000000-0000-4000-8002-0000000000a2"),
+        ),
+        (consumer_uri.as_str(), consumer.clone()),
+    ] {
+        lsp.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+        );
+    }
+    // No wait: the first request is answered from the configuration, not
+    // from a workspace that may still be loading on its thread.
+    let at = span(&consumer, S1, 0);
+    let hover = lsp.request("textDocument/hover", position(&consumer_uri, at, 5));
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("Owner: **Z Owner**"), "{value}");
+    let def = lsp.request("textDocument/definition", position(&consumer_uri, at, 5));
+    assert_eq!(def["result"]["uri"], z_uri, "{def}");
+    // The library offered is the one `validate` has: `Z Owner`'s signal.
+    let typing_uri = file_uri(&objectives.join("d-typing.yaml"));
+    let typing = "name: Typing\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a4\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": typing_uri, "languageId": "opentide-yaml", "version": 1, "text": typing } }),
+    );
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": typing_uri }, "position": { "line": 6, "character": 13 } }),
+    );
+    let items = reply["result"]
+        .as_array()
+        .or_else(|| reply["result"]["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["Z Owner::LSASS read"]);
+}
+
+/// A file that writes a top-level `uuid` and a `metadata.uuid` is the object of its top-level
+/// one to a reference, as `validate` indexes it: a reference to the top-level UUID, in any
+/// case, goes to it; one to `metadata.uuid` finds no object (RFC 0011).
+#[test]
+fn a_reference_goes_to_the_identifier_validate_indexes_an_object_under() {
+    const TOP: &str = "00000000-0000-4000-8001-0000000000a1";
+    const META: &str = "00000000-0000-4000-8001-0000000000a2";
+    let threat_uri = "file:///w/objects/threats/t.yaml";
+    let objective_uri = "file:///w/objects/objectives/o.yaml";
+    let threat =
+        format!("name: T\nuuid: {TOP}\nmetadata:\n  uuid: {META}\n  schema: threat::1.0\n");
+    let objective = format!(
+        "name: O\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000b1\n  schema: objective::1.1\nobjective:\n  threats:\n    - {}\n    - {META}\n",
+        TOP.to_uppercase()
+    );
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "processId": null, "rootUri": null, "capabilities": {} }),
+    );
+    lsp.notify("initialized", json!({}));
+    for (uri, text) in [(threat_uri, &threat), (objective_uri, &objective)] {
+        lsp.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+        );
+    }
+    let upper = TOP.to_uppercase();
+    let def = lsp.request(
+        "textDocument/definition",
+        position(objective_uri, span(&objective, &upper, 0), 5),
+    );
+    assert_eq!(
+        def["result"],
+        json!({ "uri": threat_uri, "range": range(span(&threat, TOP, 0)) })
+    );
+    let def = lsp.request(
+        "textDocument/definition",
+        position(objective_uri, span(&objective, META, 0), 5),
+    );
+    assert!(def["result"].is_null(), "`metadata.uuid` is no key: {def}");
+    let hover = lsp.request(
+        "textDocument/hover",
+        position(objective_uri, span(&objective, &upper, 0), 5),
+    );
+    let value = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(value.contains(TOP), "{hover}");
+    let hover = lsp.request(
+        "textDocument/hover",
+        position(objective_uri, span(&objective, META, 0), 5),
+    );
+    // No object hover: what is left is the field's.
+    let value = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(!value.contains(META) && !value.contains("**T**"), "{hover}");
+}
