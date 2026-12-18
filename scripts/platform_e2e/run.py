@@ -1,13 +1,15 @@
-"""Run the nightly platform lifecycle against one or more targets.
+"""Run the nightly platform lifecycle against one or more container targets.
 
-    python3 -I scripts/platform_e2e/run.py --target crowdstrike-stand-in [--target ...]
-    python3 -I scripts/platform_e2e/run.py --target stand-ins        # a group
+    python3 -I scripts/platform_e2e/run.py --target elastic-9.5 [--target ...]
+    python3 -I scripts/platform_e2e/run.py --target graylog            # a group
     python3 -I scripts/platform_e2e/run.py --list
-    python3 -I scripts/platform_e2e/run.py --target sysdig-stand-in --report e2e.json --rules 8
+    E2E_START_CONTAINERS=1 python3 -I scripts/platform_e2e/run.py --target splunk-10.6 \\
+        --report e2e.json --bulk-rules 200 --cycles 3
 
 Environment: ``OPENTIDE_BIN`` (the binary under test), ``OPENTIDE_E2E_REQUIRED=1`` (a target whose
-prerequisites are missing fails the run instead of being skipped), ``OPENTIDE_XTASK_BIN`` (a built
-``xtask`` for the route proxy; else ``cargo xtask``). ``README.md`` has the rest.
+prerequisites are missing fails the run instead of being skipped), ``E2E_START_CONTAINERS=1`` (the
+target starts and stops its own container), ``E2E_BULK_RULES`` and ``E2E_CYCLES`` (the defaults of
+``--bulk-rules`` and ``--cycles``). ``README.md`` has the rest.
 
 Exit status: 0 every step of every target passed, was skipped or is a listed known failure; 1 a
 step failed, a listed known failure passed (the entry is stale), a target could not be attached, or
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import datetime
 import json
 import os
@@ -65,7 +68,7 @@ def run_target(
     started = time.monotonic()
     work = Path(tempfile.mkdtemp(prefix=f"e2e-{target.name}-"))
     # A fresh prefix per run: every rule's name carries it, and cleanup deletes by it.
-    options = lifecycle.Options(options.rules, options.bulk_rules, f"e2e{os.urandom(3).hex()}")
+    options = dataclasses.replace(options, prefix=f"e2e{os.urandom(3).hex()}")
     context = harness.AttachContext(workdir=work, rules=options.rules, log=log)
     steps: list[lifecycle.StepResult] = []
     session: harness.Session | None = None
@@ -79,7 +82,7 @@ def run_target(
                 workspace = harness.Workspace(work / "workspace", session.platform)
                 runner = harness.Opentide(exe, workspace, session.env, work / "home")
                 cycle = lifecycle.Lifecycle(
-                    session, runner, workspace, options, log, target.known_failures
+                    session, runner, workspace, options, log, target.known_failures, work
                 )
                 try:
                     steps = cycle.run_all()
@@ -149,8 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         "--target",
         action="append",
         default=[],
-        help="a target or a group of targets (stand-ins, real-tenants, containers, elastic, "
-        "splunk, graylog) to run (repeatable); `all` runs every registered target",
+        help="a target or a group of targets (containers, elastic, splunk, graylog) to run "
+        "(repeatable); `all` runs every registered target",
     )
     parser.add_argument(
         "--list", action="store_true", help="list the targets and whether each can run here"
@@ -162,8 +165,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--bulk-rules",
         type=int,
-        default=0,
-        help="rules of the bulk stress (default: 10 more than max_changed_rules, at least --rules)",
+        default=int(os.environ.get("E2E_BULK_RULES") or 0),
+        help="rules of the bulk stress: created, read back, updated and deleted (default "
+        "$E2E_BULK_RULES, else 10 more than max_changed_rules; the nightly runs 200)",
+    )
+    parser.add_argument(
+        "--cycles",
+        type=int,
+        default=int(os.environ.get("E2E_CYCLES") or 3),
+        help="how many times the `cycles` step repeats update, redeploy and drift "
+        "(default $E2E_CYCLES, else 3; 0 skips it)",
+    )
+    parser.add_argument(
+        "--step",
+        action="append",
+        default=[],
+        help="run only this step and the steps it needs (repeatable; default every step)",
     )
     parser.add_argument(
         "--keep-workspace", action="store_true", help="keep each run's temporary workspace"
@@ -197,7 +214,12 @@ def main(argv: list[str] | None = None) -> int:
     required = os.environ.get("OPENTIDE_E2E_REQUIRED") == "1"
     exe, why = binary()
     bulk = max(args.bulk_rules or lifecycle.BULK_LIMIT + 10, args.rules)
-    options = lifecycle.Options(rules=args.rules, bulk_rules=bulk)
+    options = lifecycle.Options(
+        rules=args.rules,
+        bulk_rules=bulk,
+        cycles=max(args.cycles, 0),
+        only=tuple(args.step),
+    )
     reports: list[dict[str, Any]] = []
     for name in dict.fromkeys(names):
         target = registry[name]
@@ -216,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         "required": required,
         "rules": args.rules,
         "bulk_rules": bulk,
+        "cycles": options.cycles,
         "targets": reports,
         "summary": {
             "passed": sum(r["status"] == "passed" for r in reports),

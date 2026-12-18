@@ -5,18 +5,23 @@ Run: ``python3 -I -m unittest discover -s scripts/platform_e2e/tests``.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import harness
 import lifecycle
+import mcp_client
 import plan
+import proxy
 import report
 import run
 import targets
@@ -91,7 +96,17 @@ class RunTests(unittest.TestCase):
 
     def test_the_registry_names_every_target_once_and_covers_the_plan(self) -> None:
         found = targets.registry()
-        self.assertIn("crowdstrike-stand-in", found)
+        self.assertEqual(
+            sorted(found),
+            [
+                "elastic-8.19",
+                "elastic-9.5",
+                "graylog-6.3",
+                "graylog-7.2",
+                "splunk-10.6",
+                "splunk-9.4",
+            ],
+        )
         for name, target in found.items():
             self.assertEqual(name, target.name)
         names = [step.name for step in lifecycle.PLAN]
@@ -100,6 +115,15 @@ class RunTests(unittest.TestCase):
             self.assertTrue(hasattr(lifecycle.Lifecycle, f"step_{step.name}"), step.name)
             for need in step.needs:
                 self.assertIn(need, names[: names.index(step.name)])
+            for capability in (
+                (step.capability,) if isinstance(step.capability, str) else step.capability or ()
+            ):
+                self.assertIn(capability, harness.ALL_CAPABILITIES, step.name)
+
+    def test_the_documented_steps_are_the_plan(self) -> None:
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+        for step in lifecycle.PLAN:
+            self.assertIn(f"| `{step.name}` |", readme, step.name)
 
 
 class KnownFailureTests(unittest.TestCase):
@@ -147,10 +171,9 @@ class GroupTests(unittest.TestCase):
     def test_a_name_suffix_or_the_groups_attribute_puts_a_target_in_a_group(self) -> None:
         found = targets.registry()
         by_group = targets.groups(found)
-        self.assertIn("sysdig-stand-in", by_group["stand-ins"])
+        self.assertEqual(sorted(by_group), ["containers", "elastic", "graylog", "splunk"])
         self.assertEqual(by_group["elastic"], ["elastic-8.19", "elastic-9.5"])
         self.assertEqual(len(by_group["containers"]), 6)
-        self.assertEqual(by_group["real-tenants"] or [], by_group["real-tenants"])
 
     def test_expand_takes_targets_groups_and_all_and_reports_the_unknown(self) -> None:
         found = targets.registry()
@@ -160,8 +183,13 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(targets.expand(["all"], found)[0], sorted(found))
 
     def test_an_empty_known_group_expands_to_nothing_and_is_not_unknown(self) -> None:
-        names, unknown = targets.expand(["real-tenants"], {})
+        names, unknown = targets.expand(["graylog"], {})
         self.assertEqual((names, unknown), ([], []))
+
+    def test_the_retired_groups_are_unknown(self) -> None:
+        for token in ("stand-ins", "real-tenants", "falco"):
+            _, unknown = targets.expand([token], targets.registry())
+            self.assertEqual(unknown, [token])
 
     def test_every_container_target_names_a_job_and_a_pinned_version(self) -> None:
         for name in targets.groups(targets.registry())["containers"]:
@@ -172,25 +200,43 @@ class GroupTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
-    def test_empty_filter_runs_everything_but_never_a_real_tenant_on_a_pull_request(self) -> None:
-        outputs = plan.plan("", "pull_request")
-        self.assertEqual(len(outputs["containers"]), 6)  # type: ignore[arg-type]
-        self.assertEqual(outputs["falco"], ["0.45.2", "0.40.0"])
-        self.assertTrue(outputs["stand_ins"])
-        self.assertFalse(outputs["real_tenants"])
-        self.assertTrue(plan.plan("real-tenants", "schedule")["real_tenants"])
-        self.assertFalse(plan.plan("real-tenants", "pull_request")["real_tenants"])
-
-    def test_a_filter_narrows_to_its_targets_and_a_falco_version(self) -> None:
-        outputs = plan.plan("graylog-7.2, falco-0.40.0", "workflow_dispatch")
-        self.assertEqual([c["target"] for c in outputs["containers"]], ["graylog-7.2"])  # type: ignore[union-attr]
-        self.assertEqual(outputs["falco"], ["0.40.0"])
-        self.assertFalse(outputs["stand_ins"])
+    def test_empty_filter_runs_the_six_container_targets_and_nothing_else(self) -> None:
+        outputs = plan.plan("")
+        self.assertEqual(
+            sorted(c["target"] for c in outputs["containers"]),  # type: ignore[union-attr]
+            [
+                "elastic-8.19",
+                "elastic-9.5",
+                "graylog-6.3",
+                "graylog-7.2",
+                "splunk-10.6",
+                "splunk-9.4",
+            ],
+        )
+        self.assertEqual(sorted(outputs), ["any", "containers"])
         self.assertTrue(outputs["any"])
 
+    def test_a_filter_narrows_to_its_targets(self) -> None:
+        outputs = plan.plan("graylog-7.2, splunk")
+        self.assertEqual(
+            [c["target"] for c in outputs["containers"]],  # type: ignore[union-attr]
+            ["graylog-7.2", "splunk-10.6", "splunk-9.4"],
+        )
+
     def test_an_unknown_token_is_an_error(self) -> None:
-        with self.assertRaises(ValueError):
-            plan.plan("elastic-1.0", "")
+        for token in ("elastic-1.0", "falco-0.45.2", "stand-ins", "real-tenants"):
+            with self.assertRaises(ValueError):
+                plan.plan(token)
+
+    def test_the_outputs_are_written_as_the_workflow_reads_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = plan.main(["--filter", "elastic-9.5", "--github-output", str(out)])
+            self.assertEqual(status, 0)
+            lines = out.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[1], "any=true")
+        self.assertEqual(json.loads(lines[0].split("=", 1)[1])[0]["target"], "elastic-9.5")
 
 
 class ContainerHelperTests(unittest.TestCase):
@@ -247,7 +293,8 @@ class ReportTests(unittest.TestCase):
             {"name": "confirm_drift", "status": "fixed_known_failure", "reason": "remove it"},
         ]
         problems, known, skipped = self.analyse(
-            self.document(steps), {"falco": {"result": "failure"}, "plan": {"result": "success"}}
+            self.document(steps),
+            {"containers": {"result": "failure"}, "plan": {"result": "success"}},
         )
         self.assertEqual(len(problems), 3)
         self.assertIn("boom", problems[0])
@@ -261,7 +308,7 @@ class ReportTests(unittest.TestCase):
         problems, _, skipped = self.analyse(
             {
                 "schema": report.SCHEMA,
-                "targets": [{"target": "x-tenant", "status": "skipped", "reason": "no secret"}],
+                "targets": [{"target": "x-tenant", "status": "skipped", "reason": "no docker"}],
             },
             {"build": {"result": "skipped"}},
         )
@@ -273,6 +320,235 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(
             report.render([], [], [], [], "").startswith("Nightly platform end-to-end: passing")
         )
+
+
+def make_session(**attributes: object) -> harness.Session:
+    """A Session whose class attributes are *attributes* (a target sets them in its subclass)."""
+    attributes.setdefault("platform", "x")
+    for name in ("make_rule", "render_rule", "read", "count", "tamper", "cleanup"):
+        attributes.setdefault(name, lambda *args, **kwargs: None)
+    return type("TestSession", (harness.Session,), attributes)()
+
+
+SPLUNK_TOML = """\
+[platforms.splunk]
+enabled = true
+
+[platforms.splunk.tenants.lab]
+url = "https://127.0.0.1"
+port = 28089
+token = "$E2E_SPLUNK_TOKEN"
+"""
+
+GRAYLOG_TOML = """\
+[platforms.graylog.tenants.lab]
+url = "http://127.0.0.1:29000"
+token = "$E2E_GRAYLOG_TOKEN"
+"""
+
+
+class TomlRewriteTests(unittest.TestCase):
+    def test_a_url_with_a_port_goes_to_the_closed_port(self) -> None:
+        text = harness.closed_port_toml(GRAYLOG_TOML, 5)
+        self.assertIn('url = "http://127.0.0.1:5"', text)
+        self.assertIn("$E2E_GRAYLOG_TOKEN", text)
+
+    def test_a_setup_with_a_port_line_keeps_its_urls_host_only(self) -> None:
+        text = harness.closed_port_toml(SPLUNK_TOML, 7)
+        self.assertIn('url = "https://127.0.0.1"', text)
+        self.assertIn("port = 7", text)
+        self.assertNotIn("28089", text)
+
+    def test_the_tenant_is_renamed_whatever_its_port(self) -> None:
+        text = harness.renamed_host_toml(GRAYLOG_TOML, "tenant.e2e.test")
+        self.assertIn('url = "http://tenant.e2e.test:29000"', text)
+        self.assertIn(
+            'url = "https://tenant.e2e.test"',
+            harness.renamed_host_toml(SPLUNK_TOML, "tenant.e2e.test"),
+        )
+
+    def test_a_session_defaults_to_these_rewrites(self) -> None:
+        session = make_session(
+            platform="graylog", platform_toml=GRAYLOG_TOML, env={"A": "1", "B": "2"}
+        )
+        self.assertEqual(session.unreachable_toml(9), harness.closed_port_toml(GRAYLOG_TOML, 9))
+        self.assertEqual(
+            session.proxied_toml("h.test"), harness.renamed_host_toml(GRAYLOG_TOML, "h.test")
+        )
+        self.assertEqual(session.credential_env, ("A", "B"))
+
+
+class CapabilityTests(unittest.TestCase):
+    def test_default_on_capabilities_are_had_unless_listed_in_lacks(self) -> None:
+        session = make_session()
+        for capability in harness.DEFAULT_CAPABILITIES:
+            self.assertTrue(session.has(capability), capability)
+        lacking = make_session(platform="x", lacks=frozenset({harness.MCP}))
+        self.assertFalse(lacking.has(harness.MCP))
+        self.assertTrue(lacking.has(harness.PROXY))
+
+    def test_opt_in_capabilities_must_be_claimed(self) -> None:
+        self.assertFalse(make_session().has(harness.REJECTS_BAD_RULE))
+        claimed = make_session(platform="x", capabilities=frozenset({harness.REJECTS_BAD_RULE}))
+        self.assertTrue(claimed.has(harness.REJECTS_BAD_RULE))
+
+    def test_every_default_capability_is_known(self) -> None:
+        self.assertLessEqual(harness.DEFAULT_CAPABILITIES, harness.ALL_CAPABILITIES)
+        for gone in ("counts_writes", "stand_in"):
+            self.assertNotIn(gone, harness.ALL_CAPABILITIES)
+        for gone in ("StandIn", "RouteProxy", "COUNTS_WRITES"):
+            self.assertFalse(hasattr(harness, gone), gone)
+
+
+class WorkspaceStateTests(unittest.TestCase):
+    def test_the_shards_are_listed_and_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = harness.Workspace(Path(directory) / "ws", "graylog")
+            self.assertEqual(workspace.shard_files(), [])
+            workspace.state_dir.mkdir(parents=True)
+            for name in ("b", "a"):
+                (workspace.state_dir / f"{name}.json").write_text("{}", encoding="utf-8")
+            self.assertEqual([p.name for p in workspace.shard_files()], ["a.json", "b.json"])
+            self.assertEqual(workspace.drop_state(), 2)
+            self.assertEqual(workspace.shard_files(), [])
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_an_overlay_sets_and_unsets_variables_for_one_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = harness.Workspace(Path(directory) / "ws", "graylog")
+            runner = harness.Opentide(
+                "opentide", workspace, {"TOKEN": "t", "KEEP": "k"}, Path(directory) / "h"
+            )
+            merged = runner.environment({"TOKEN": "wrong", "NEW": "n", "KEEP": None})
+            self.assertEqual(merged["TOKEN"], "wrong")
+            self.assertEqual(merged["NEW"], "n")
+            self.assertNotIn("KEEP", merged)
+            self.assertEqual(runner.env["TOKEN"], "t")
+
+
+class McpClientTests(unittest.TestCase):
+    def test_a_tool_result_is_its_structured_content_or_its_json_text(self) -> None:
+        self.assertEqual(mcp_client.payload_of({"structuredContent": {"a": 1}}), {"a": 1})
+        text = {"content": [{"type": "text", "text": '{"b": 2}'}]}
+        self.assertEqual(mcp_client.payload_of(text), {"b": 2})
+        self.assertEqual(
+            mcp_client.payload_of({"content": [{"type": "text", "text": "plain"}]}),
+            {"text": "plain"},
+        )
+        self.assertEqual(
+            mcp_client.payload_of({"content": [{"type": "text", "text": "[1]"}]}), {"value": [1]}
+        )
+        self.assertEqual(mcp_client.payload_of({}), {})
+
+
+class ProxyTests(unittest.TestCase):
+    def test_the_image_is_pinned_by_digest(self) -> None:
+        self.assertRegex(proxy.IMAGE_DIGEST, r"^sha256:[0-9a-f]{64}$")
+
+    def test_the_proxy_listens_on_the_loopback_and_logs_requests(self) -> None:
+        text = proxy.CONFIG.format(port=1234)
+        self.assertIn("Port 1234", text)
+        self.assertIn("Listen 127.0.0.1", text)
+        self.assertIn("LogLevel Info", text)
+
+    def test_a_request_line_is_counted_and_a_start_up_line_is_not(self) -> None:
+        line = (
+            "INFO Jan 01 00:00:00 [1]: Request (file descriptor 4): "
+            "GET http://tenant.e2e.test:29000/api HTTP/1.1"
+        )
+        self.assertTrue(proxy.REQUEST.search(line))
+        self.assertFalse(
+            proxy.REQUEST.search("INFO Jan 01 00:00:00 [1]: Setting the various signals.")
+        )
+
+
+class SelectionTests(unittest.TestCase):
+    def cycle(self, only: tuple[str, ...]) -> lifecycle.Lifecycle:
+        session = mock.MagicMock()
+        session.extra_steps.return_value = []
+        return lifecycle.Lifecycle(
+            session,
+            mock.MagicMock(),
+            mock.MagicMock(),
+            lifecycle.Options(only=only),
+            lambda _: None,
+        )
+
+    def ordered(self) -> list[tuple[str, tuple[str, ...], object, object]]:
+        return [(plan_.name, plan_.needs, plan_.capability, None) for plan_ in lifecycle.PLAN]
+
+    def test_no_selection_runs_every_step(self) -> None:
+        self.assertIsNone(self.cycle(())._selected(self.ordered()))  # type: ignore[arg-type]
+
+    def test_a_step_brings_what_it_needs(self) -> None:
+        chosen = self.cycle(("proxy",))._selected(self.ordered())  # type: ignore[arg-type]
+        self.assertEqual(chosen, {"proxy", "validate"})
+        chosen = self.cycle(("stress_update",))._selected(self.ordered())  # type: ignore[arg-type]
+        self.assertEqual(chosen, {"stress_update", "stress_readback", "stress_bulk", "validate"})
+
+    def test_an_unknown_step_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            self.cycle(("nope",))._selected(self.ordered())  # type: ignore[arg-type]
+
+
+class SummaryTests(unittest.TestCase):
+    TARGET: ClassVar[dict[str, object]] = {
+        "target": "graylog-7.2",
+        "status": "failed",
+        "seconds": 12.34,
+        "notes": {"image": "graylog:7.2"},
+        "summary": {},
+        "steps": [
+            {"name": "deploy", "status": "passed", "seconds": 1.25, "checks": 9, "commands": [{}]},
+            {
+                "name": "stress_bulk",
+                "status": "passed",
+                "seconds": 9.0,
+                "checks": 4,
+                "commands": [{}, {}],
+                "details": {"timings": {"create 200": {"seconds": 4.0, "rules": 200}}},
+            },
+            {"name": "proxy", "status": "skipped", "reason": "docker | missing", "seconds": 0.0},
+            {"name": "mcp", "status": "failed", "failures": ["tools differ\nmore"], "seconds": 2.0},
+        ],
+    }
+
+    def test_cells_cannot_break_a_table(self) -> None:
+        self.assertEqual(report.cell("a|b\nc"), "a\\|b c")
+        self.assertEqual(report.seconds(1.26), "1.3")
+        self.assertEqual(report.seconds(None), "-")
+
+    def test_the_step_table_has_a_row_a_step_with_its_seconds(self) -> None:
+        rows = report.step_table(self.TARGET)
+        self.assertEqual(len(rows), 2 + 4)
+        self.assertIn("| `deploy` | passed | 1.2 | 9 | 1 |", rows)
+        self.assertTrue(any("skipped (docker \\| missing)" in row for row in rows))
+
+    def test_the_slowest_steps_come_first(self) -> None:
+        self.assertEqual(report.slowest(self.TARGET, 2), ["`stress_bulk` 9.0 s", "`mcp` 2.0 s"])
+
+    def test_volume_timings_give_a_rate(self) -> None:
+        rows = report.timing_rows(self.TARGET)
+        self.assertIn("| `stress_bulk` | create 200 | 4.0 | 200 | 50.0 |", rows)
+        self.assertEqual(report.timing_rows({"steps": [{"name": "x"}]}), [])
+
+    def test_the_summary_holds_each_targets_tables_and_failures(self) -> None:
+        text = report.render_summary(
+            [self.TARGET], ["graylog-7.2: mcp: tools differ"], [], [], "ctx"
+        )
+        self.assertIn("## `graylog-7.2`", text)
+        self.assertIn("| Step | Result | Seconds | Checks | Commands |", text)
+        self.assertIn("Volume and repetition:", text)
+        self.assertIn("<code>mcp</code> failed", text)
+        self.assertIn("tools differ", text)
+
+    def test_an_issue_body_is_cut_to_the_limit_with_a_line_saying_so(self) -> None:
+        text = "\n".join(f"line {i}" for i in range(20000))
+        cut = report.fit(text, 1000)
+        self.assertLess(len(cut), 1200)
+        self.assertIn("The rest is in the run's summary", cut)
+        self.assertEqual(report.fit("short"), "short")
 
 
 if __name__ == "__main__":

@@ -12,29 +12,40 @@ Assertions are on the ``--json`` documents' fields and on the tenant's own answe
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import time
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
+from _util import StepSkip, count_by, norm, short
 from harness import (
     BACKTEST,
-    COUNTS_WRITES,
+    CONCURRENCY,
     DELETE,
     DISABLE,
+    DOCTOR_LIVE,
     DRIFT,
     DRIFT_FIX,
     KEEPS_IDS,
     LIVE_VALIDATE,
+    MCP,
+    MIGRATE_STATE,
+    PROXY,
     PRUNE,
     PRUNE_BY_DIFF,
     QUERY,
     RECREATES_LOST,
+    REJECTS_BAD_RULE,
+    STATE_LOSS,
     STATUS_DISABLED,
     STATUS_REMOVED,
     TAMPER_DELETE,
     UNCHANGED,
+    UNREACHABLE,
+    WRONG_CREDENTIALS,
     Command,
     ExtraStep,
     Opentide,
@@ -42,6 +53,10 @@ from harness import (
     Session,
     Workspace,
 )
+from scenarios_errors import ErrorScenarios
+from scenarios_scale import ScaleScenarios
+from scenarios_state import StateScenarios
+from scenarios_surface import SurfaceScenarios
 
 PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
 #: A listed known failure (``Target.known_failures``) that failed as expected: reported only.
@@ -85,7 +100,11 @@ class Options:
     rules: int = 6
     #: The rules of the bulk stress (more than ``max_changed_rules``).
     bulk_rules: int = BULK_LIMIT + 10
+    #: How many times the ``cycles`` step repeats update, redeploy and drift (0 skips it).
+    cycles: int = 3
     prefix: str = "e2e"
+    #: Run only these steps and the steps they need (empty: every step). For debugging a step.
+    only: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass
@@ -111,6 +130,21 @@ PLAN: tuple[Plan, ...] = (
     Plan("drift_fix", ("update",), DRIFT_FIX),
     Plan("drift_missing", ("update",), (DRIFT, TAMPER_DELETE)),
     # extra steps of the target run here
+    #
+    # The scenario steps (scenarios_*.py): each works on rules of its own in a scratch workspace
+    # and deletes them from the tenant before it ends; the ones that read the main rules only read.
+    Plan("drift_reports", ("validate",), DRIFT),
+    Plan("cycles", ("update",)),
+    Plan("doctor_live", ("validate",), DOCTOR_LIVE),
+    Plan("wrong_credentials", ("confirm",), WRONG_CREDENTIALS),
+    Plan("tenant_unreachable", ("validate",), UNREACHABLE),
+    Plan("partial_failure", ("validate",), REJECTS_BAD_RULE),
+    Plan("state_loss", ("validate",), STATE_LOSS),
+    Plan("migrate_state", ("validate",), MIGRATE_STATE),
+    Plan("concurrent_disjoint", ("validate",), CONCURRENCY),
+    Plan("concurrent_same", ("validate",), CONCURRENCY),
+    Plan("mcp", ("validate",), MCP),
+    Plan("proxy", ("validate",), PROXY),
     Plan("query", ("confirm",), QUERY),
     Plan("backtest", ("confirm",), BACKTEST),
     Plan("disable", ("confirm",), DISABLE),
@@ -119,15 +153,81 @@ PLAN: tuple[Plan, ...] = (
     Plan("delete_drift", ("delete",), DRIFT),
     Plan("prune", ("confirm",), PRUNE),
     Plan("stress_bulk", ("validate",)),
+    Plan("stress_readback", ("stress_bulk",)),
+    Plan("stress_update", ("stress_readback",)),
+    Plan("stress_delete", ("stress_update",), DELETE),
 )
 
-
-def _norm(text: str | None) -> str | None:
-    """*text* with its white space collapsed (a tenant may re-wrap a query)."""
-    return None if text is None else " ".join(text.split())
+# The step order is a contract: the extras follow ``drift_missing``, ``cycles`` runs before the
+# steps that change the main rules, and the steps of a chain follow each other.
 
 
-class Lifecycle:
+class Scratch:
+    """A scratch workspace of one scenario: its own repository, its own rules, its own prefix.
+
+    The scenario's rules are named under ``prefix`` (the run's prefix and a tag), so the tenant's
+    count of the run's rules finds them and :meth:`Lifecycle.scenario` deletes them at its end.
+    """
+
+    def __init__(self, lifecycle: Lifecycle, workspace: Workspace, tag: str) -> None:
+        self.lifecycle = lifecycle
+        self.workspace = workspace
+        self.tag = tag
+        self.prefix = f"{lifecycle.prefix}-{tag}"
+        self.rules: list[RuleSpec] = []
+
+    @property
+    def root(self) -> Path:
+        """The scratch repository's root."""
+        return self.workspace.root
+
+    def run(
+        self,
+        *args: str,
+        env: Mapping[str, str | None] | None = None,
+        timeout: float | None = None,
+    ) -> Command:
+        """``opentide --json <args>`` in this workspace."""
+        return self.lifecycle.run(*args, cwd=self.root, env=env, timeout=timeout)
+
+    def deploy(
+        self, *args: str, strategy: str = "RELEASE", env: Mapping[str, str | None] | None = None
+    ) -> Command:
+        """``deploy --strategy <strategy> --platform <platform> <args>``."""
+        return self.run(
+            "deploy",
+            "--strategy",
+            strategy,
+            "--platform",
+            self.lifecycle.session.platform,
+            *args,
+            env=env,
+        )
+
+    def drift(self, *args: str, env: Mapping[str, str | None] | None = None) -> Command:
+        """``drift --platform <platform> <args>``."""
+        return self.run("drift", "--platform", self.lifecycle.session.platform, *args, env=env)
+
+    def add_rules(self, count: int, first_index: int = 7000) -> list[RuleSpec]:
+        """Write *count* new rules (indexes from *first_index*) and commit them."""
+        session = self.lifecycle.session
+        new = [session.make_rule(self.prefix, first_index + i) for i in range(count)]
+        self.write(new)
+        self.workspace.commit(f"e2e: {count} rules")
+        self.rules.extend(new)
+        return new
+
+    def write(self, rules: list[RuleSpec]) -> None:
+        """Write (or rewrite) the rule files of *rules*."""
+        for rule in rules:
+            self.workspace.write_rule(rule, self.lifecycle.session.render_rule(rule))
+
+    def replace(self, old: RuleSpec, new: RuleSpec) -> None:
+        """Track *new* in place of *old*."""
+        self.rules = [new if rule.uuid == old.uuid else rule for rule in self.rules]
+
+
+class Lifecycle(ErrorScenarios, StateScenarios, SurfaceScenarios, ScaleScenarios):
     """Drives ``opentide`` through the rule lifecycle against one session."""
 
     def __init__(
@@ -138,8 +238,11 @@ class Lifecycle:
         options: Options,
         log: Callable[[str], None],
         known_failures: Mapping[str, str] | None = None,
+        workdir: Path | None = None,
     ) -> None:
         self.session = session
+        #: Where scenario workspaces and files go (a scratch directory of the run).
+        self.workdir = workdir or workspace.root.parent
         self.opentide = opentide
         self.workspace = workspace
         self.options = options
@@ -152,6 +255,8 @@ class Lifecycle:
         self._first_command = 0
         self._failures: list[str] = []
         self._checks = 0
+        #: Scratch workspaces made so far (their directory names count them).
+        self._scenarios = 0
         #: Vendor ids by uuid before a step, for "the id did not change" checks.
         self.ids: dict[str, str] = {}
         self.extras = {extra.name: extra for extra in session.extra_steps()}
@@ -183,9 +288,66 @@ class Lifecycle:
         if self._current is not None:
             self._current.details.update(details)
 
-    def run(self, *args: str, timeout: float | None = None) -> Command:
+    @contextlib.contextmanager
+    def timed(self, label: str, **facts: Any) -> Iterator[None]:
+        """Record the wall-clock seconds of the block under *label* in the step's ``timings``
+        (with *facts*, such as the number of rules, which the report turns into a rate)."""
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            seconds = round(time.monotonic() - started, 3)
+            if self._current is not None:
+                timings = self._current.details.setdefault("timings", {})
+                timings[label] = {"seconds": seconds, **facts}
+
+    @contextlib.contextmanager
+    def scenario(
+        self, tag: str, *, toml: str | None = None, rules: int = 0, first_index: int = 7000
+    ) -> Iterator[Scratch]:
+        """A scratch workspace for a scenario, with *rules* new rules committed.
+
+        The workspace holds the session's platform file (or *toml*) and extra files. At the end,
+        also when the step failed, every rule of the scenario's prefix is deleted from the tenant
+        and the tenant must hold none.
+        """
+        self._scenarios += 1
+        workspace = Workspace(
+            self.workdir / f"scenario-{self._scenarios}-{tag}", self.session.platform
+        )
+        workspace.write(
+            f".opentide/configurations/platforms/{self.session.platform}.toml",
+            toml if toml is not None else self.session.platform_toml,
+        )
+        for path, text in self.session.extra_files.items():
+            workspace.write(path, text)
+        scratch = Scratch(self, workspace, tag)
+        try:
+            if rules:
+                scratch.add_rules(rules, first_index)
+            else:
+                workspace.commit("e2e: workspace")
+            yield scratch
+        finally:
+            try:
+                self.session.cleanup(scratch.prefix)
+                left = self.session.count(scratch.prefix)
+            except Exception as error:
+                self.expect(False, f"cleanup of the scenario {tag!r} raised: {error}")
+            else:
+                self.expect(
+                    left == 0, f"the scenario {tag!r} left no rule on the tenant", left=left
+                )
+
+    def run(
+        self,
+        *args: str,
+        timeout: float | None = None,
+        cwd: Path | None = None,
+        env: Mapping[str, str | None] | None = None,
+    ) -> Command:
         """``opentide --json <args>``; every run is checked to print one JSON document."""
-        command = self.opentide.run(*args, timeout=timeout)
+        command = self.opentide.run(*args, timeout=timeout, cwd=cwd, env=env)
         label = " ".join(args[:2])
         self.expect(not command.timed_out, f"`{label}` timed out")
         self.expect(
@@ -209,7 +371,7 @@ class Lifecycle:
         return {row.get("id"): row for row in rows if isinstance(row, dict)}
 
     def changes_by_uuid(self, command: Command) -> dict[str, dict[str, Any]]:
-        """The ``changes`` rows (the plan) by uuid; Falco definition rows have none (left out)."""
+        """The ``changes`` rows (the plan) by uuid; a row without a uuid is left out."""
         rows = command.get("changes", default=[]) or []
         return {row["uuid"]: row for row in rows if isinstance(row, dict) and row.get("uuid")}
 
@@ -227,15 +389,20 @@ class Lifecycle:
         """Track *new* in place of *old* in :attr:`rules`."""
         self.rules = [new if rule.uuid == old.uuid else rule for rule in self.rules]
 
-    def drift(self, *args: str) -> Command:
+    def drift(self, *args: str, env: Mapping[str, str | None] | None = None) -> Command:
         """``opentide drift`` on the session's platform."""
-        return self.run("drift", "--platform", self.session.platform, *args)
+        return self.run("drift", "--platform", self.session.platform, *args, env=env)
 
     def expect_in_sync(self, command: Command, what: str) -> None:
         """*command* (a drift run) exits 0 with nothing out of step."""
-        self.expect(command.exit_code == 0, f"{what}: drift exits 0", exit_code=command.exit_code)
+        self.expect(
+            command.exit_code == 0,
+            f"{what}: drift exits 0",
+            exit_code=command.exit_code,
+            stderr=short(command.stderr, 600) if command.exit_code else None,
+        )
         findings = command.get("findings", default=None)
-        self.expect(findings == [], f"{what}: drift lists no finding", findings=_short(findings))
+        self.expect(findings == [], f"{what}: drift lists no finding", findings=short(findings))
         summary = command.get("summary", default={}) or {}
         bad = {
             key: summary.get(key)
@@ -267,12 +434,12 @@ class Lifecycle:
                 continue
             self.expect(seen.name == rule.name, f"{where} has its name", seen=seen.name)
             if seen.query is not None:
-                want = _norm(self.session.normalise_query(rule.query))
+                want = norm(self.session.normalise_query(rule.query))
                 self.expect(
-                    _norm(self.session.normalise_query(seen.query)) == want,
+                    norm(self.session.normalise_query(seen.query)) == want,
                     f"{where} holds the query that was sent",
                     sent=want,
-                    seen=_short(seen.query),
+                    seen=short(seen.query),
                 )
             if seen.severity is not None:
                 self.expect(
@@ -295,12 +462,16 @@ class Lifecycle:
             if seen.vendor_id is not None:
                 self.ids[rule.uuid] = seen.vendor_id
 
-    def check_shards(self, rules: list[RuleSpec], *, present: bool = True) -> None:
-        """For a platform that keeps ids: each rule's shard records the id the tenant reads back."""
+    def check_shards(
+        self, rules: list[RuleSpec], *, present: bool = True, workspace: Workspace | None = None
+    ) -> None:
+        """For a platform that keeps ids: each rule's shard (in *workspace*, default the main one)
+        records the id the tenant reads back."""
         if not self.session.has(KEEPS_IDS):
             return
+        workspace = workspace or self.workspace
         for rule in rules:
-            bound = self.workspace.bound_id(rule.uuid, self.session.tenant)
+            bound = workspace.bound_id(rule.uuid, self.session.tenant)
             if not present:
                 self.expect(bound is None, f"{rule.name}: no id is recorded any more", bound=bound)
                 continue
@@ -364,7 +535,7 @@ class Lifecycle:
         self.expect(
             all(actions.get(uuid) == self.session.actions["plan_create"] for uuid in want),
             f"the plan {self.session.actions['plan_create']}s every rule",
-            actions=_count(actions.values()),
+            actions=count_by(actions.values()),
         )
         self.expect(
             command.get("summary", self.session.actions["plan_create"]) == len(want),
@@ -393,7 +564,7 @@ class Lifecycle:
                 and row.get("action") == self.session.actions["create"]
                 and not row.get("error"),
                 f"{rule.name}: created",
-                row=_short(row),
+                row=short(row),
             )
         self.expect(
             command.get("summary", self.session.actions["create"]) == len(want),
@@ -417,7 +588,6 @@ class Lifecycle:
         self.expect_in_sync(self.drift(), "after deploy")
 
     def step_idempotence(self) -> None:
-        before = self.session.write_count() if self.session.has(COUNTS_WRITES) else None
         command = self.deploy("--all")
         self.expect(command.exit_code == 0, "redeploy exits 0", exit_code=command.exit_code)
         rows = self.results_by_uuid(command)
@@ -430,25 +600,18 @@ class Lifecycle:
             self.expect(
                 not any(a == self.session.actions["create"] for a in actions.values()),
                 "a redeploy creates nothing",
-                actions=_count(actions.values()),
+                actions=count_by(actions.values()),
             )
         if self.session.has(UNCHANGED):
             self.expect(
                 all(a == "unchanged" for a in actions.values()) and len(actions) == len(self.rules),
                 "a redeploy reports every rule unchanged",
-                actions=_count(actions.values()),
+                actions=count_by(actions.values()),
             )
             self.expect(
                 command.get("summary", "unchanged") == len(self.rules),
                 "the tally counts every rule unchanged",
                 summary=command.get("summary"),
-            )
-        if before is not None and self.session.has(UNCHANGED):
-            self.expect(
-                self.session.write_count() == before,
-                "a redeploy sent no write to the tenant",
-                before=before,
-                after=self.session.write_count(),
             )
         self.expect(
             self.session.count(self.prefix) == len(self.rules),
@@ -500,7 +663,7 @@ class Lifecycle:
                 row.get("action") == self.session.actions["update"]
                 and row.get("status") == "deployed",
                 f"{rule.name}: updated",
-                row=_short(row),
+                row=short(row),
             )
         self.confirm_on_tenant(self.rules, what="after update")
         self.expect(
@@ -521,7 +684,7 @@ class Lifecycle:
             self.session.normalise_query(seen.query) != self.session.normalise_query(target.query)
             or seen.enabled is not True,
             "the tamper changed the rule on the tenant",
-            seen=_short(seen.brief()),
+            seen=short(seen.brief()),
         )
         command = self.drift()
         self.expect(command.exit_code == 1, "drift exits 1", exit_code=command.exit_code)
@@ -573,7 +736,7 @@ class Lifecycle:
         self.expect(
             len(fixes) == 1 and fixes[0].get("result") == "applied",
             "the fix of the tampered rule was applied",
-            fixes=_short(fixes),
+            fixes=short(fixes),
         )
         self.confirm_on_tenant(self.rules, what="after drift fix")
         self.expect_in_sync(self.drift(), "after drift fix")
@@ -599,7 +762,7 @@ class Lifecycle:
         self.expect(
             found.get(target.uuid, {}).get("state") == "missing",
             "the deleted rule is missing",
-            found=_short(found),
+            found=short(found),
         )
         fix = self.run(
             "drift", "fix", "--platform", self.session.platform, "--to", "tenant", "--yes"
@@ -631,7 +794,7 @@ class Lifecycle:
             self.expect(
                 len(mine) == 1 and mine[0].get("result") == "failed",
                 "the lost rule's fix failed",
-                fix=_short(mine),
+                fix=short(mine),
             )
             self.expect(
                 not self.session.read(target).present,
@@ -679,7 +842,7 @@ class Lifecycle:
         )
         result = (adhoc.get("results", default=[{}]) or [{}])[0]
         self.expect(
-            result.get("status") == "ok", "the tenant answered the query", result=_short(result)
+            result.get("status") == "ok", "the tenant answered the query", result=short(result)
         )
         self.expect(
             (result.get("row_count") or 0) >= 1,
@@ -697,7 +860,7 @@ class Lifecycle:
         self.expect(
             by_rule.get("results", 0, "status") == "ok",
             "the rule's query ran",
-            result=_short(by_rule.get("results")),
+            result=short(by_rule.get("results")),
         )
 
     def step_backtest(self) -> None:
@@ -731,7 +894,7 @@ class Lifecycle:
         self.expect(
             (result.get("queries_sent") or 0) >= 1,
             "the replay sent a query",
-            result=_short(result.get("queries_sent")),
+            result=short(result.get("queries_sent")),
         )
 
     def step_disable(self) -> None:
@@ -751,14 +914,14 @@ class Lifecycle:
         self.expect(
             row.get("action") == "disable" and row.get("status") == "deployed",
             f"{rule.name}: disabled",
-            row=_short(row),
+            row=short(row),
         )
         seen = self.session.read(rule)
         self.expect(seen.present, f"{rule.name}: a disabled rule stays on the tenant")
         self.expect(
             seen.enabled is False,
             f"{rule.name}: it is disabled on the tenant",
-            seen=_short(seen.brief()),
+            seen=short(seen.brief()),
         )
         others = [r for r in self.rules if r.uuid != rule.uuid and r.status == "PRODUCTION"]
         for other in others:
@@ -788,7 +951,7 @@ class Lifecycle:
         self.expect(
             row.get("action") == "delete" and row.get("status") == "deployed",
             f"{rule.name}: deleted",
-            row=_short(row),
+            row=short(row),
         )
         self.expect(not self.session.read(rule).present, f"{rule.name}: gone from the tenant")
         self.check_shards([rule], present=False)
@@ -819,7 +982,7 @@ class Lifecycle:
         self.expect(
             row.get("action") == "delete" and row.get("retired") is True,
             "the plan retires the rule of the removed file",
-            row=_short(row),
+            row=short(row),
         )
         self.expect(self.session.read(rule).present, "the --prune dry run deletes nothing")
         command = self.deploy(*scope, "--prune")
@@ -833,83 +996,12 @@ class Lifecycle:
         self.expect(
             row.get("action") == "delete" and row.get("status") == "deployed",
             f"{rule.name}: retired",
-            row=_short(row),
+            row=short(row),
         )
         self.expect(not self.session.read(rule).present, f"{rule.name}: gone from the tenant")
         self.check_shards([rule], present=False)
         self.rules = [r for r in self.rules if r.uuid != rule.uuid]
         self.workspace.commit("e2e: deployment state")
-
-    def step_stress_bulk(self) -> None:
-        count = max(self.options.bulk_rules, BULK_LIMIT + 1)
-        bulk = self.new_rules(count, 5000, prefix_tag="")
-        self.write_rules(bulk)
-        self.workspace.commit(f"e2e: {count} rules in one commit")
-        before = self.session.count(self.prefix)
-        writes = self.session.write_count() if self.session.has(COUNTS_WRITES) else None
-        refused = self.deploy()
-        self.expect(
-            refused.exit_code == 2,
-            "a deploy over max_changed_rules exits 2",
-            exit_code=refused.exit_code,
-        )
-        self.expect(
-            refused.get("failure", "code") == "deploy_bulk_refused",
-            "its failure is deploy_bulk_refused",
-            failure=refused.get("failure"),
-        )
-        self.expect(
-            refused.get("failure", "argument") == "--allow-bulk",
-            "it names --allow-bulk",
-            failure=refused.get("failure"),
-        )
-        tenants = refused.get("bulk", "tenants", default=[]) or []
-        self.expect(
-            bool(tenants)
-            and tenants[0].get("changes", 0) >= count
-            and refused.get("bulk", "limit") == BULK_LIMIT,
-            "bulk lists the tenant, its changes and the limit",
-            bulk=_short(refused.get("bulk")),
-        )
-        self.expect(
-            self.session.count(self.prefix) == before,
-            "a refused bulk deploy sent nothing: the tenant is as it was",
-        )
-        if writes is not None:
-            self.expect(self.session.write_count() == writes, "a refused bulk deploy sent no write")
-        dry = self.deploy("--dry-run")
-        self.expect(
-            dry.exit_code == 0, "a dry run over the limit still exits 0", exit_code=dry.exit_code
-        )
-        self.expect(bool(dry.get("bulk")), "the dry run says the guard would stop a real run")
-        allowed = self.deploy("--allow-bulk")
-        self.expect(
-            allowed.exit_code == 0,
-            "deploy --allow-bulk exits 0",
-            exit_code=allowed.exit_code,
-            message=allowed.get("message"),
-        )
-        rows = self.results_by_uuid(allowed)
-        done = [u for u in (b.uuid for b in bulk) if rows.get(u, {}).get("status") == "deployed"]
-        self.expect(
-            len(done) == count, "every bulk rule was deployed", deployed=len(done), wanted=count
-        )
-        self.expect(
-            self.session.count(self.prefix) == before + count,
-            "the tenant holds every bulk rule",
-            count=self.session.count(self.prefix),
-        )
-        self.confirm_on_tenant([bulk[0], bulk[count // 2], bulk[-1]], what="bulk sample")
-        self.check_shards(bulk[:3] + bulk[-3:])
-        self.workspace.commit("e2e: deployment state")
-        # A second run changes nothing: `--all` is exempt from the guard and sends nothing new.
-        again = self.deploy("--all")
-        self.expect(
-            again.exit_code == 0,
-            "--all over the limit needs no --allow-bulk",
-            exit_code=again.exit_code,
-        )
-        self.expect(self.session.count(self.prefix) == before + count, "and creates nothing again")
 
     # ---------------------------------------------------------------- the runner
 
@@ -923,6 +1015,14 @@ class Lifecycle:
             body()
         except StepAbort:
             pass
+        except StepSkip as skip:
+            result.status = SKIPPED
+            result.reason = str(skip)
+            result.seconds = round(time.monotonic() - started, 3)
+            result.checks = self._checks
+            result.commands = [c.report(1500) for c in self.opentide.history[self._first_command :]]
+            self._current = None
+            return result
         except Exception:
             self._failures.append("exception: " + traceback.format_exc(limit=6))
         result.seconds = round(time.monotonic() - started, 3)
@@ -953,8 +1053,14 @@ class Lifecycle:
                     ordered.append(
                         (extra.name, tuple(extra.needs), extra.capability, self._bind_extra(extra))
                     )
+        wanted = self._selected(ordered)
         results: list[StepResult] = []
         for name, needs, capability, body in ordered:
+            if wanted is not None and name not in wanted:
+                result = self._skip(name, "not selected (--step)")
+                self.results[name] = result
+                results.append(result)
+                continue
             blocked = next(
                 (
                     n
@@ -992,6 +1098,26 @@ class Lifecycle:
                 )
         return results
 
+    def _selected(
+        self, ordered: Sequence[tuple[str, tuple[str, ...], Any, Any]]
+    ) -> set[str] | None:
+        """The steps ``Options.only`` names with everything they need, or None for all."""
+        only = self.options.only
+        if not only:
+            return None
+        needs = {name: tuple(n) for name, n, _, _ in ordered}
+        unknown = [name for name in only if name not in needs]
+        if unknown:
+            raise ValueError(f"no such step: {', '.join(unknown)} (known: {', '.join(needs)})")
+        chosen: set[str] = set()
+        todo = list(only)
+        while todo:
+            name = todo.pop()
+            if name not in chosen:
+                chosen.add(name)
+                todo.extend(needs[name])
+        return chosen
+
     def _known(self, name: str, result: StepResult) -> StepResult:
         """*result* of step *name* judged against the target's known failures.
 
@@ -1014,17 +1140,3 @@ class Lifecycle:
 
     def _bind_extra(self, extra: ExtraStep) -> Callable[[], None]:
         return lambda: extra.run(self)
-
-
-def _short(value: Any, limit: int = 400) -> Any:
-    """*value* for a failure message: long text cut."""
-    text = repr(value)
-    return value if len(text) <= limit else text[:limit] + "..."
-
-
-def _count(values: Any) -> dict[str, int]:
-    """How many of each of *values*."""
-    counted: dict[str, int] = {}
-    for value in values:
-        counted[str(value)] = counted.get(str(value), 0) + 1
-    return counted

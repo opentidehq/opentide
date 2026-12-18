@@ -1,17 +1,21 @@
 """Merge the reports of the nightly platform end-to-end jobs into one summary.
 
     python3 -I scripts/platform_e2e/report.py --reports DIR [--needs needs.json]
-        [--markdown summary.md] [--github-output "$GITHUB_OUTPUT"]
+        [--markdown issue.md] [--summary summary.md] [--github-output "$GITHUB_OUTPUT"]
 
 ``DIR`` holds the ``opentide.platform-e2e::1`` documents ``run.py --report`` wrote (any depth;
 other JSON files are ignored). ``needs.json`` is GitHub's ``toJSON(needs)`` of the report job: each
-job's ``result``, which is how a job that left no report (Falco's, or one that crashed before it
-wrote one) still shows. The Markdown is the body of the tracking issue and the step summary.
+job's ``result``, which is how a job that crashed before it wrote a report still shows.
+
+Two Markdown documents: ``--markdown`` is the body of the tracking issue (one table of targets
+and what fails, within GitHub's 65,536 characters) and ``--summary`` the step summary: the same,
+then for each target every step with its seconds, the slowest steps, the volume timings of the
+bulk and the cycles, and the product versions. A job's own summary is ``--reports`` of its
+report alone with ``--summary "$GITHUB_STEP_SUMMARY"``.
 
 Prints ``failing=true|false`` (and writes it to ``--github-output``): ``true`` when a target
 failed, a listed known failure passed (its entry is stale), or a job failed or was cancelled.
-Skipped targets (a real tenant whose secrets are not set) and known failures do not make it true.
-Stdlib only.
+Skipped targets and known failures do not make it true. Stdlib only.
 """
 
 from __future__ import annotations
@@ -113,12 +117,113 @@ def render(
     return "\n".join(out) + "\n"
 
 
+#: The issue's body is cut here, well inside GitHub's limit of 65,536 characters.
+ISSUE_LIMIT = 60000
+
+
+def cell(text: object) -> str:
+    """*text* as a Markdown table cell."""
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def seconds(value: object) -> str:
+    """Seconds for a table: ``12.3``, or ``-`` where there is none."""
+    return f"{float(value):.1f}" if isinstance(value, int | float) else "-"
+
+
+def step_table(target: dict[str, Any]) -> list[str]:
+    """The target's steps: status, seconds, checks and commands, the failures under the table."""
+    rows = ["| Step | Result | Seconds | Checks | Commands |", "|---|---|--:|--:|--:|"]
+    for step in target.get("steps", []):
+        reason = step.get("reason") or ""
+        status = step["status"] + (
+            f" ({cell(reason[:60])})" if reason and step["status"] == "skipped" else ""
+        )
+        rows.append(
+            f"| `{step['name']}` | {status} | {seconds(step.get('seconds'))} "
+            f"| {step.get('checks', 0)} | {len(step.get('commands', []))} |"
+        )
+    return rows
+
+
+def slowest(target: dict[str, Any], limit: int = 5) -> list[str]:
+    """The *limit* slowest steps of *target*, as ``name seconds`` pairs."""
+    steps = [s for s in target.get("steps", []) if isinstance(s.get("seconds"), int | float)]
+    steps.sort(key=lambda s: s["seconds"], reverse=True)
+    return [f"`{s['name']}` {seconds(s['seconds'])} s" for s in steps[:limit]]
+
+
+def timing_rows(target: dict[str, Any]) -> list[str]:
+    """The volume timings the steps recorded (``details.timings``), as table rows."""
+    rows: list[str] = []
+    for step in target.get("steps", []):
+        timings = (step.get("details") or {}).get("timings") or {}
+        for label, fact in timings.items():
+            took = fact.get("seconds")
+            count = fact.get("rules")
+            rate = f"{count / took:.1f}" if count and took else "-"
+            rows.append(
+                f"| `{step['name']}` | {cell(label)} | {seconds(took)} | {count or '-'} | {rate} |"
+            )
+    return (
+        ["| Step | Phase | Seconds | Rules | Rules/s |", "|---|---|--:|--:|--:|", *rows]
+        if rows
+        else []
+    )
+
+
+def render_summary(
+    targets: list[dict[str, Any]],
+    problems: list[str],
+    known: list[str],
+    skipped: list[str],
+    context: str,
+) -> str:
+    """The step summary: :func:`render`, then each target's steps, timings and notes."""
+    out = [render(targets, problems, known, skipped, context).rstrip("\n")]
+    for target in sorted(targets, key=lambda t: t["target"]):
+        if not target.get("steps"):
+            continue
+        out += ["", f"## `{target['target']}`", ""]
+        notes = target.get("notes") or {}
+        if notes:
+            out += [", ".join(f"{k}: `{cell(v)}`" for k, v in notes.items() if v), ""]
+        if target.get("seconds") is not None:
+            out += [
+                f"{seconds(target.get('seconds'))} s in all. Slowest: "
+                + ", ".join(slowest(target)),
+                "",
+            ]
+        out += step_table(target)
+        timings = timing_rows(target)
+        if timings:
+            out += ["", "Volume and repetition:", "", *timings]
+        for step in target["steps"]:
+            if step["status"] in ("failed", "known_failure", "fixed_known_failure"):
+                out += [
+                    "",
+                    f"<details><summary><code>{step['name']}</code> {step['status']}</summary>",
+                    "",
+                ]
+                out += [f"- {cell(headline(f))}" for f in step.get("failures", [])[:12]]
+                out += ["", "</details>"]
+    return "\n".join(out) + "\n"
+
+
+def fit(text: str, limit: int = ISSUE_LIMIT) -> str:
+    """*text* cut to *limit* characters, with a line saying so."""
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit("\n", 1)[0] + "\n\n_The rest is in the run's summary._\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     """The command line."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--needs", type=Path, help="toJSON(needs) of the report job")
-    parser.add_argument("--markdown", type=Path, help="write the summary here")
+    parser.add_argument("--markdown", type=Path, help="write the issue's body here")
+    parser.add_argument("--summary", type=Path, help="write the full step summary here")
     parser.add_argument("--context", default="", help="a line for the top of the summary")
     parser.add_argument("--github-output", type=Path, help="append failing=<bool> here")
     args = parser.parse_args(argv)
@@ -129,8 +234,12 @@ def main(argv: list[str] | None = None) -> int:
     problems, known, skipped = analyse(targets, needs)
     text = render(targets, problems, known, skipped, args.context)
     if args.markdown:
-        args.markdown.write_text(text, encoding="utf-8")
-    sys.stdout.write(text)
+        args.markdown.write_text(fit(text), encoding="utf-8")
+    full = render_summary(targets, problems, known, skipped, args.context)
+    if args.summary:
+        with args.summary.open("a", encoding="utf-8") as handle:
+            handle.write(full)
+    sys.stdout.write(full)
     failing = "true" if problems else "false"
     print(f"failing={failing}")
     if args.github_output:

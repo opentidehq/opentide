@@ -1,17 +1,16 @@
 """The shared core of the nightly platform lifecycle: what a target implements and what drives it.
 
 Stdlib only (Python 3.12+), run as ``python3 -I scripts/platform_e2e/run.py``. Nothing here
-knows a vendor: a *target* (``targets/``) brings a tenant up (a container, a stand-in tenant, a
-real tenant a secret reaches) and answers the questions below; ``lifecycle.py`` drives the real
-``opentide`` binary against it, step by step, and reports every step.
+knows a vendor: a *target* (``targets/``) brings a product up in a container and answers the
+questions below; ``lifecycle.py`` drives the real ``opentide`` binary against it, step by step,
+and reports every step.
 
 The contract is in ``README.md``; this module holds its code:
 
 * :class:`Target` and :class:`Session`, what a target author implements;
 * :class:`RuleSpec` and :class:`Observed`, the rule the repository holds and the rule the tenant
   holds (read straight from the vendor's API, never through ``opentide``);
-* :class:`Workspace` and :class:`Opentide`, the temporary repository and the runner of the binary;
-* :class:`StandIn` and :class:`RouteProxy`, the two helpers a stand-in based target uses.
+* :class:`Workspace` and :class:`Opentide`, the temporary repository and the runner of the binary.
 """
 
 from __future__ import annotations
@@ -21,16 +20,15 @@ import contextlib
 import dataclasses
 import json
 import os
-import shutil
-import signal
+import re
 import subprocess
 import sys
-import tempfile
+import threading
 import time
 import uuid as uuid_module
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,27 +66,66 @@ TAMPER_DELETE = "tamper_delete"
 #: ``sysdig_rule_recreated``. Without it the rule fails (``sentinel_one_rule_not_found``) and the
 #: id is forgotten by hand, which the ``drift_missing`` step then does.
 RECREATES_LOST = "recreates_lost"
-#: ``Session.write_count()`` counts the writes the tenant received (a stand-in tenant), so a step
-#: can prove a run sent nothing.
-COUNTS_WRITES = "counts_writes"
+#: The tenant refuses, at deploy time, a rule whose query is ``Session.bad_query`` (a query the
+#: offline engine accepts and the product rejects): the ``partial_failure`` step then proves the
+#: good rules of a batch still land. Claim it only after seeing the product refuse such a rule on
+#: ``deploy``; a product that stores any text (Splunk's saved searches) does not.
+REJECTS_BAD_RULE = "rejects_bad_rule"
 
-ALL_CAPABILITIES = frozenset(
+#: Capabilities a session has unless it lists them in ``Session.lacks``: the steps they gate run
+#: on every platform with no more than a tenant and its credentials. A platform that truly cannot
+#: do one says so, once, with its reason.
+#:
+#: ``doctor_live``: ``doctor --live`` has a read-only request for the platform (docs/cli/doctor.md,
+#: Bitdefender has none); ``mcp``: the MCP tools run against the tenant; ``proxy``: the tenant is
+#: reached through an HTTP proxy listening on the loopback (``--proxy``); ``wrong_credentials``:
+#: the credentials in ``Session.credential_env`` are what the tenant authenticates; ``unreachable``:
+#: ``Session.unreachable_toml`` points the tenant at a closed port; ``state_loss`` and
+#: ``migrate_state``: the deployment-state steps (``deploy replay-state``,
+#: ``deploy migrate-state``);
+#: ``concurrency``: two ``deploy`` processes at once.
+DOCTOR_LIVE = "doctor_live"
+MCP = "mcp"
+PROXY = "proxy"
+WRONG_CREDENTIALS = "wrong_credentials"
+UNREACHABLE = "unreachable"
+STATE_LOSS = "state_loss"
+MIGRATE_STATE = "migrate_state"
+CONCURRENCY = "concurrency"
+
+DEFAULT_CAPABILITIES = frozenset(
     {
-        LIVE_VALIDATE,
-        QUERY,
-        BACKTEST,
-        DRIFT,
-        DRIFT_FIX,
-        DISABLE,
-        DELETE,
-        PRUNE,
-        PRUNE_BY_DIFF,
-        UNCHANGED,
-        KEEPS_IDS,
-        TAMPER_DELETE,
-        RECREATES_LOST,
-        COUNTS_WRITES,
+        DOCTOR_LIVE,
+        MCP,
+        PROXY,
+        WRONG_CREDENTIALS,
+        UNREACHABLE,
+        STATE_LOSS,
+        MIGRATE_STATE,
+        CONCURRENCY,
     }
+)
+
+ALL_CAPABILITIES = (
+    frozenset(
+        {
+            LIVE_VALIDATE,
+            QUERY,
+            BACKTEST,
+            DRIFT,
+            DRIFT_FIX,
+            DISABLE,
+            DELETE,
+            PRUNE,
+            PRUNE_BY_DIFF,
+            UNCHANGED,
+            KEEPS_IDS,
+            TAMPER_DELETE,
+            RECREATES_LOST,
+            REJECTS_BAD_RULE,
+        }
+    )
+    | DEFAULT_CAPABILITIES
 )
 
 #: The statuses of the default ``deployment.toml``: a status per strategy the lifecycle uses.
@@ -158,7 +195,7 @@ class Observed:
 
 @dataclasses.dataclass
 class ExtraStep:
-    """A step only one target has (CrowdStrike's recreation of a rule, Sysdig's Falco macros).
+    """A step only one target has (Graylog's aggregation rule, Elastic's ES|QL and EQL rules).
 
     ``run`` receives the lifecycle (``lifecycle.Lifecycle``): it deploys, reads and records checks
     through it exactly as the shared steps do. It runs after the shared drift steps, with a
@@ -194,9 +231,12 @@ class Session(abc.ABC):
     ``capabilities``
         A subset of :data:`ALL_CAPABILITIES`. A step whose capability is missing is *skipped*
         with the reason, never faked.
+    ``lacks``
+        Capabilities of :data:`DEFAULT_CAPABILITIES` the tenant truly cannot do (with the reason in
+        a comment): everything else of that set is assumed.
     ``env``
         Environment variables ``opentide`` runs with: the credentials the toml names as
-        ``$NAME``, ``OPENTIDE_PROXY`` and ``SSL_CERT_FILE`` when the run goes through a proxy.
+        ``$NAME`` (every variable of ``env`` is taken for a credential: :attr:`credential_env`).
     ``platform_toml``
         The text of ``.opentide/configurations/platforms/<platform>.toml``: the platform enabled,
         one tenant ``lab`` taking ``PREVIEW`` and ``RELEASE`` runs, its setup pointing at the
@@ -208,9 +248,15 @@ class Session(abc.ABC):
     platform: str
     tenant: str = "lab"
     capabilities: frozenset[str] = frozenset()
+    #: Default-on capabilities (:data:`DEFAULT_CAPABILITIES`) the platform cannot do.
+    lacks: frozenset[str] = frozenset()
     env: Mapping[str, str] = {}
     platform_toml: str = ""
     query_for_test: str = ""
+    #: A query the product's own parser refuses and the offline engine does not (an unclosed
+    #: parenthesis): ``validate query --live`` rejects it, and with :data:`REJECTS_BAD_RULE`
+    #: ``deploy`` does too. Empty: the steps that need it are skipped.
+    bad_query: str = ""
     #: Extra files of the workspace, path (relative to its root) to text.
     extra_files: Mapping[str, str] = {}
     #: The ``action`` ``opentide`` reports for a rule it creates and for one it updates, in the
@@ -280,20 +326,37 @@ class Session(abc.ABC):
         """Delete everything the run made: every rule named with *prefix* and what the target added.
 
         Always called, in a ``finally``, even when attaching or a step failed half way. It must be
-        idempotent and tolerate what is not there. A real tenant is left as it was found.
+        idempotent and tolerate what is not there.
         """
-
-    def write_count(self) -> int | None:
-        """The writes (creates, updates, deletes) the tenant received so far; ``None`` if unknown.
-
-        A stand-in tenant counts them (:data:`COUNTS_WRITES`); it is how a step proves a redeploy
-        "sent nothing".
-        """
-        return None
 
     def request_log(self) -> list[Any] | None:
-        """What the tenant received, for the report of a failed step; ``None`` if not kept."""
+        """What the tenant received lately, for a failed step's report; ``None`` if not kept."""
         return None
+
+    # -- what the generic error-path steps change --------------------------------------------
+
+    @property
+    def credential_env(self) -> tuple[str, ...]:
+        """The variables of :attr:`env` that carry a credential (default: all of them).
+
+        The ``wrong_credentials`` step sets each to a value the tenant does not know and runs
+        ``opentide`` with them. A target that keeps something else in ``env`` overrides this.
+        """
+        return tuple(self.env)
+
+    def unreachable_toml(self, port: int) -> str:
+        """:attr:`platform_toml` with the tenant pointed at ``127.0.0.1:<port>``, a closed port.
+
+        The default rewrites the host and port of every ``http(s)://`` URL of the toml and any
+        ``port = ...`` line; a target whose setup names its address another way overrides it.
+        """
+        return closed_port_toml(self.platform_toml, port)
+
+    def proxied_toml(self, host: str) -> str:
+        """:attr:`platform_toml` with the tenant's URLs under the name *host* (ports kept), which
+        resolves only where the proxy is: the ``proxy`` step's tenant. Override it for a setup
+        that names its address another way."""
+        return renamed_host_toml(self.platform_toml, host)
 
     # -- the target's own steps -------------------------------------------------------------
 
@@ -302,7 +365,7 @@ class Session(abc.ABC):
         return []
 
     def notes(self) -> dict[str, Any]:
-        """Facts for the report: the stand-in's URL, the container image, the proxy."""
+        """Facts for the report: the product's version, its URL, the container image."""
         return {}
 
     def normalise_query(self, query: str | None) -> str | None:
@@ -317,7 +380,9 @@ class Session(abc.ABC):
         return str(uuid_module.uuid4())
 
     def has(self, capability: str) -> bool:
-        """Whether the session has *capability*."""
+        """Whether the session has *capability*: claimed, or default-on and not in :attr:`lacks`."""
+        if capability in DEFAULT_CAPABILITIES:
+            return capability not in self.lacks
         return capability in self.capabilities
 
 
@@ -325,16 +390,15 @@ class Target(abc.ABC):
     """A registered kind of tenant: how to reach one and when it cannot be.
 
     One module of ``targets/`` defines a ``TARGETS`` list of instances. ``name`` is what
-    ``run.py --target`` takes (``crowdstrike-stand-in``, ``elastic-container``).
+    ``run.py --target`` takes (``elastic-9.5``, ``graylog-7.2``).
     """
 
     #: ``--target`` name: lower case, ``-`` separated.
     name: str
     #: One line for ``--list``.
     description: str = ""
-    #: Groups this target belongs to, besides the ones its name gives it (``targets/__init__.py``:
-    #: ``-stand-in`` is ``stand-ins``, ``-tenant`` is ``real-tenants``). ``run.py --target <group>``
-    #: runs every member.
+    #: Groups this target belongs to (``containers`` and the product: ``elastic``). ``run.py
+    #: --target <group>`` runs every member.
     groups: tuple[str, ...] = ()
     #: Steps that fail today for a reason that is a known product defect: ``{step name: "why, and
     #: the issue's URL"}``. A listed step that fails is reported ``known_failure`` and does not fail
@@ -365,7 +429,7 @@ class Target(abc.ABC):
         """Bring the tenant up (or attach to one), yield its :class:`Session`, tear it down on exit.
 
         Must clean up what it started when the body raises, and must not leave a process behind
-        (use :class:`StandIn`, or ``context.stack``, which unwinds in reverse order).
+        (use ``context.stack``, which unwinds in reverse order).
         """
 
 
@@ -382,98 +446,27 @@ class AttachContext:
     #: ``callback`` hooks).
     stack: contextlib.ExitStack = dataclasses.field(default_factory=contextlib.ExitStack)
 
-    def route_proxy(self, routes: Mapping[str, str]) -> RouteProxy:
-        """Start a :class:`RouteProxy` for *routes* (host to stand-in URL), stopped on exit."""
-        return self.stack.enter_context(RouteProxy.start(routes, self.workdir, self.log))
+
+_URL = re.compile(r"(https?://)(\[[0-9a-fA-F:]+\]|[^/:\"'\s]+)(:\d+)?")
+_PORT_LINE = re.compile(r"^(\s*port\s*=\s*)([\"']?)\d+([\"']?)\s*$", re.MULTILINE)
 
 
-# --------------------------------------------------------------------------------------------
-# Processes: stand-ins and the route proxy
-# --------------------------------------------------------------------------------------------
+def closed_port_toml(toml: str, port: int) -> str:
+    """*toml* with every ``http(s)://host[:port]`` and every ``port = N`` line aimed at
+    ``127.0.0.1:<port>``: a tenant nothing listens on (the caller picked a closed *port*).
 
-
-def _terminate(process: subprocess.Popen[str]) -> None:
-    """Stop *process* (a child this module started): SIGTERM, then SIGKILL."""
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-    for stream in (process.stdin, process.stdout, process.stderr):
-        if stream is not None:
-            with contextlib.suppress(OSError):
-                stream.close()
-
-
-def _first_line(process: subprocess.Popen[str], what: str, timeout: float) -> str:
-    """The first line *process* writes on stdout, within *timeout* seconds."""
-    import selectors
-
-    assert process.stdout is not None
-    selector = selectors.DefaultSelector()
-    selector.register(process.stdout, selectors.EVENT_READ)
-    deadline = time.monotonic() + timeout
-    try:
-        while time.monotonic() < deadline:
-            if selector.select(timeout=0.2):
-                line = process.stdout.readline()
-                if line:
-                    return line.strip()
-            if process.poll() is not None:
-                break
-    finally:
-        selector.close()
-    raise RuntimeError(f"{what} wrote no first line within {timeout:.0f}s (exit {process.poll()})")
-
-
-class StandIn:
-    """A stand-in tenant of ``tests/cassettes/<name>/tenant.py``, in a child process.
-
-    The scripts print their loopback port on the first line of stdout and serve until killed.
-    ``StandIn.start`` yields the instance; ``url`` is ``http://127.0.0.1:<port>``.
+    A setup with a ``port`` line of its own (Splunk's) keeps its URLs host only: the port is joined
+    to them by the connector.
     """
+    suffix = "" if _PORT_LINE.search(toml) else f":{port}"
+    changed = _URL.sub(lambda m: f"{m.group(1)}127.0.0.1{suffix}", toml)
+    return _PORT_LINE.sub(lambda m: f"{m.group(1)}{m.group(2)}{port}{m.group(3)}", changed)
 
-    def __init__(self, process: subprocess.Popen[str], port: int) -> None:
-        self.process = process
-        self.port = port
 
-    @property
-    def url(self) -> str:
-        """The stand-in's base URL."""
-        return f"http://127.0.0.1:{self.port}"
-
-    @classmethod
-    @contextlib.contextmanager
-    def start(
-        cls, name: str, env: Mapping[str, str], python: str | None = None
-    ) -> Iterator[StandIn]:
-        """Run ``tests/cassettes/<name>/tenant.py`` with *env* added to the environment."""
-        script = REPO_ROOT / "tests" / "cassettes" / name / "tenant.py"
-        process = subprocess.Popen(
-            [python or sys.executable, "-I", str(script)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            env={**os.environ, **env},
-        )
-        try:
-            port = int(_first_line(process, f"the {name} stand-in", 20))
-            yield cls(process, port)
-        finally:
-            _terminate(process)
-
-    def http(
-        self,
-        method: str,
-        path: str,
-        body: Any = None,
-        headers: Mapping[str, str] | None = None,
-        form: Mapping[str, str] | None = None,
-    ) -> tuple[int, Any]:
-        """One request to the stand-in: the status and the parsed JSON body (``None`` if empty)."""
-        return http_call(f"{self.url}{path}", method, body, headers, form)
+def renamed_host_toml(toml: str, host: str) -> str:
+    """*toml* with the host of every ``http(s)://host[:port]`` URL replaced by *host* (ports kept):
+    the tenant under a name only a proxy resolves."""
+    return _URL.sub(lambda m: f"{m.group(1)}{host}{m.group(3) or ''}", toml)
 
 
 def http_call(
@@ -512,69 +505,6 @@ def http_call(
         return status, (json.loads(raw) if raw.strip() else None)
     except ValueError:
         return status, raw.decode("utf-8", "replace")
-
-
-class RouteProxy:
-    """``cargo xtask route-proxy`` (``xtask/src/route_proxy.rs``) in a child process.
-
-    A connector whose host cannot be set (CrowdStrike's ``api = "EU-1"``) is sent through the proxy
-    with ``OPENTIDE_PROXY`` and trusts its CA through ``SSL_CERT_FILE``; each routed host reaches a
-    local stand-in over plain HTTP. :attr:`env` is exactly those two variables.
-
-    The command is ``OPENTIDE_XTASK_BIN`` (a built ``xtask``) when set, else ``cargo xtask``.
-    """
-
-    def __init__(self, process: subprocess.Popen[str], proxy: str, ca: Path) -> None:
-        self.process = process
-        self.proxy = proxy
-        self.ca = ca
-
-    @property
-    def env(self) -> dict[str, str]:
-        """The variables an ``opentide`` run needs to go through the proxy."""
-        return {"OPENTIDE_PROXY": self.proxy, "SSL_CERT_FILE": str(self.ca)}
-
-    @staticmethod
-    def command() -> list[str] | None:
-        """The command that runs xtask, or ``None`` when neither a binary nor cargo is available."""
-        binary = os.environ.get("OPENTIDE_XTASK_BIN")
-        if binary:
-            return [binary] if os.access(binary, os.X_OK) else None
-        if shutil.which("cargo"):
-            return ["cargo", "xtask"]
-        return None
-
-    @classmethod
-    @contextlib.contextmanager
-    def start(
-        cls, routes: Mapping[str, str], workdir: Path, log: Callable[[str], None]
-    ) -> Iterator[RouteProxy]:
-        """Start the proxy for *routes*, wait for its port line, stop it on exit."""
-        command = cls.command()
-        if command is None:
-            raise RuntimeError("no xtask: set OPENTIDE_XTASK_BIN or put cargo on PATH")
-        ca = workdir / "route-proxy-ca.pem"
-        argv = [*command, "route-proxy", "--ca-out", str(ca), "--exit-on-stdin-eof"]
-        for host, url in routes.items():
-            argv += ["--route", f"{host}={url}"]
-        log(f"route-proxy: {' '.join(argv)}")
-        process = subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            cwd=REPO_ROOT,
-        )
-        try:
-            # `cargo xtask` may compile first: give it time.
-            line = _first_line(
-                process, "route-proxy", float(os.environ.get("OPENTIDE_E2E_XTASK_WAIT", "900"))
-            )
-            info = json.loads(line)
-            yield cls(process, str(info["proxy"]), Path(info["ca"]))
-        finally:
-            _terminate(process)
 
 
 # --------------------------------------------------------------------------------------------
@@ -661,6 +591,22 @@ class Workspace:
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "--allow-empty", "-m", message)
         return git(self.root, "rev-parse", "HEAD").stdout.strip()
+
+    @property
+    def state_dir(self) -> Path:
+        """``.opentide/states/deployment``: the shards of the vendor ids."""
+        return self.root / ".opentide" / "states" / "deployment"
+
+    def shard_files(self) -> list[Path]:
+        """The shard files now in the working tree, sorted."""
+        return sorted(self.state_dir.glob("*.json")) if self.state_dir.is_dir() else []
+
+    def drop_state(self) -> int:
+        """Delete every shard (as a checkout that lost them): how many there were."""
+        files = self.shard_files()
+        for path in files:
+            path.unlink()
+        return len(files)
 
     def shard(self, uuid: str) -> dict[str, Any] | None:
         """The deployment state of the rule *uuid* (``deployment.state::1.0``), or ``None``."""
@@ -761,17 +707,38 @@ class Opentide:
         }
         #: Every command run, in order (the lifecycle slices it per step).
         self.history: list[Command] = []
+        self._lock = threading.Lock()
 
-    def run(self, *args: str, timeout: float | None = None) -> Command:
-        """``opentide --json <args>`` in the workspace, recorded in :attr:`history`."""
+    def environment(self, overlay: Mapping[str, str | None] | None = None) -> dict[str, str]:
+        """The environment of a run: the session's plus *overlay* (a ``None`` value unsets)."""
+        merged = dict(self.env)
+        for name, value in (overlay or {}).items():
+            if value is None:
+                merged.pop(name, None)
+            else:
+                merged[name] = value
+        return merged
+
+    def run(
+        self,
+        *args: str,
+        timeout: float | None = None,
+        cwd: Path | None = None,
+        env: Mapping[str, str | None] | None = None,
+    ) -> Command:
+        """``opentide --json <args>`` in the workspace (or *cwd*), recorded in :attr:`history`.
+
+        *env* is added to the session's environment for this run alone. Safe to call from several
+        threads at once (the concurrency steps): each call is its own process.
+        """
         argv = [self.binary, "--json", *args]
         started = time.monotonic()
         timed_out = False
         try:
             done = subprocess.run(
                 argv,
-                cwd=self.workspace.root,
-                env=self.env,
+                cwd=cwd or self.workspace.root,
+                env=self.environment(env),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -800,23 +767,25 @@ class Opentide:
             with contextlib.suppress(ValueError):
                 parsed = json.loads(out)
         command = Command(argv, code, out, err, seconds, parsed, timed_out)
-        self.history.append(command)
+        with self._lock:
+            self.history.append(command)
         return command
 
+    def spawn(
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        env: Mapping[str, str | None] | None = None,
+    ) -> subprocess.Popen[bytes]:
+        """``opentide <args>`` as a child with stdin and stdout piped (the MCP server).
 
-def kill_process_group(process: subprocess.Popen[Any]) -> None:
-    """Best effort: end *process* and its children (used by targets that start containers)."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-
-
-def temp_dir(prefix: str) -> tempfile.TemporaryDirectory[str]:
-    """A temporary directory, removed with its context."""
-    return tempfile.TemporaryDirectory(prefix=prefix)
-
-
-def stream_lines(stream: IO[str] | None) -> Iterator[str]:
-    """The lines of *stream* until it closes."""
-    if stream is None:
-        return
-    yield from stream
+        Not recorded in :attr:`history`; the caller owns the process and stops it.
+        """
+        return subprocess.Popen(
+            [self.binary, *args],
+            cwd=cwd or self.workspace.root,
+            env=self.environment(env),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )

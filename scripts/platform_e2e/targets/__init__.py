@@ -4,15 +4,8 @@ A new target is a new module here (``elastic_container.py``); nothing else is re
 A module that defines no ``TARGETS`` (``_containers.py``, shared code) is imported and ignored.
 
 **Groups.** ``run.py --target <group>`` runs every member of a group, which is how the workflow
-names a job's targets without listing them. A target is in a group when
-
-* its name ends in ``-stand-in``: group ``stand-ins`` (a tenant of ``tests/cassettes/*/tenant.py``);
-* its name ends in ``-tenant``: group ``real-tenants`` (a real tenant that secrets reach: it is
-  skipped, never failed, when its secrets are missing);
-* its ``groups`` attribute names it (``containers`` and the product, ``elastic``, for the container
-  targets).
-
-So a new stand-in or real-tenant target joins its group by its name alone; nothing here changes.
+names a job's targets without listing them. A target is in the groups its ``groups`` attribute
+names: ``containers`` and its product (``elastic``, ``splunk``, ``graylog``).
 """
 
 from __future__ import annotations
@@ -23,12 +16,9 @@ from pathlib import Path
 
 from harness import Target
 
-#: Groups that exist even when no target is in one yet, so that a job that runs the group is not a
-#: usage error on the day before its first member lands (an empty group runs nothing and passes).
-KNOWN_GROUPS = ("stand-ins", "real-tenants", "containers", "elastic", "splunk", "graylog")
-
-#: Name suffix to the group it gives.
-SUFFIX_GROUPS = {"-stand-in": "stand-ins", "-tenant": "real-tenants"}
+#: The groups of the container targets, known even when a product has no target yet, so that a
+#: job that runs the group is not a usage error (an empty group runs nothing and passes).
+KNOWN_GROUPS = ("containers", "elastic", "splunk", "graylog")
 
 
 def registry() -> dict[str, Target]:
@@ -46,9 +36,8 @@ def registry() -> dict[str, Target]:
 
 
 def groups_of(target: Target) -> tuple[str, ...]:
-    """The groups *target* is in: the ones its name gives, then its ``groups``."""
-    named = [group for suffix, group in SUFFIX_GROUPS.items() if target.name.endswith(suffix)]
-    return tuple(dict.fromkeys([*named, *target.groups]))
+    """The groups *target* is in: its ``groups`` attribute."""
+    return tuple(dict.fromkeys(target.groups))
 
 
 def groups(found: dict[str, Target]) -> dict[str, list[str]]:
