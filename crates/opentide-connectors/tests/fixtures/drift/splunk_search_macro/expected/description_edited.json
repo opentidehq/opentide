@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "description",
+      "kind": "changed",
+      "expected": "Process creations by one user on the corporate Windows hosts.",
+      "observed": "Process creations."
+    }
+  ]
+}

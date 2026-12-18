@@ -158,16 +158,21 @@ fn holds(path: &Path, text: &str) -> bool {
 /// when it is missing or unreadable (without it the workspace has no
 /// snapshot of the tenant). A
 /// sync of an unchanged tenant writes nothing, `taken` included.
-fn differing(folder: &Path, files: &[(&'static str, String)], meta: &Meta) -> Vec<String> {
+pub(super) fn differing(
+    folder: &Path,
+    files: &[(&'static str, String)],
+    meta: (&str, &str),
+) -> Vec<String> {
     let mut changed: Vec<String> = files
         .iter()
         .filter(|(name, text)| !holds(&folder.join(name), text))
         .map(|(name, _)| (*name).to_owned())
         .collect();
+    let (tenant, url) = meta;
     let kept: Option<Meta> = std::fs::read(folder.join(META_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    let meta_differs = kept.is_none_or(|kept| kept.tenant != meta.tenant || kept.url != meta.url);
+    let meta_differs = kept.is_none_or(|kept| kept.tenant != tenant || kept.url != url);
     if !changed.is_empty() || meta_differs {
         changed.push(META_FILE.to_owned());
     }
@@ -219,7 +224,7 @@ fn leftovers(folder: &Path) -> Vec<(String, PathBuf)> {
 
 /// The snapshot a write that stopped between its two renames left: with
 /// `folder` gone, its `.old-<pid>` copy is the snapshot as last written.
-fn interrupted(folder: &Path) -> Option<PathBuf> {
+pub(super) fn interrupted(folder: &Path) -> Option<PathBuf> {
     if folder.exists() {
         return None;
     }
@@ -232,7 +237,7 @@ fn interrupted(folder: &Path) -> Option<PathBuf> {
 
 /// Puts back the snapshot a write that stopped between its two renames
 /// moved aside ([`interrupted`]), so it is compared and kept, not lost.
-fn restore(folder: &Path) -> std::io::Result<()> {
+pub(super) fn restore(folder: &Path) -> std::io::Result<()> {
     match interrupted(folder) {
         Some(old) => std::fs::rename(old, folder),
         None => Ok(()),
@@ -242,7 +247,7 @@ fn restore(folder: &Path) -> std::io::Result<()> {
 /// Removes what an earlier write of `folder` that did not finish left
 /// beside it. [`restore`] runs first, so a snapshot moved aside is put
 /// back, not removed.
-fn clear_leftovers(folder: &Path) {
+pub(super) fn clear_leftovers(folder: &Path) {
     for (_, path) in leftovers(folder) {
         let _ = std::fs::remove_dir_all(path);
     }
@@ -254,10 +259,10 @@ fn clear_leftovers(folder: &Path) {
 /// bytes and their times), which then takes `folder`'s place. A run that
 /// stops before the swap leaves `folder` as it was: never a new data file
 /// beside an old `meta.json`, nor a new `taken` beside old data.
-fn write(
+pub(super) fn write(
     folder: &Path,
     files: &[(&'static str, String)],
-    meta: &Meta,
+    meta: &str,
     changed: &[String],
 ) -> std::io::Result<()> {
     let missing = || std::io::Error::other("the snapshot's folder has no parent");
@@ -290,15 +295,14 @@ fn stage(
     folder: &Path,
     staging: &Path,
     files: &[(&'static str, String)],
-    meta: &Meta,
+    meta: &str,
     changed: &[String],
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(staging)?;
-    let meta_text = snapshot::text(meta);
     let all = files
         .iter()
         .map(|(name, text)| (*name, text.as_str()))
-        .chain([(META_FILE, meta_text.as_str())]);
+        .chain([(META_FILE, meta)]);
     for (name, text) in all {
         let target = staging.join(name);
         let kept = folder.join(name);
@@ -370,7 +374,7 @@ fn read(
     }
 }
 
-fn describe(error: &ConnectorError) -> String {
+pub(super) fn describe(error: &ConnectorError) -> String {
     match error {
         ConnectorError::Refused {
             message,
@@ -448,20 +452,20 @@ fn run_tenant(
         clear_leftovers(folder);
         folder.to_path_buf()
     };
-    synced.changed = differing(&kept, &files, &meta);
+    synced.changed = differing(&kept, &files, (&meta.tenant, &meta.url));
     if synced.changed.is_empty() {
         return Ok(());
     }
     synced.came = Came::Changed;
     if !args.check {
-        write(folder, &files, &meta, &synced.changed)
+        write(folder, &files, &snapshot::text(&meta), &synced.changed)
             .map_err(|error| format!("cannot write the snapshot to {}: {error}", synced.folder))?;
     }
     Ok(())
 }
 
 /// The workspace's root, as the run places it.
-fn root_of(cx: &Context<'_>) -> Result<PathBuf, String> {
+pub(super) fn root_of(cx: &Context<'_>) -> Result<PathBuf, String> {
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = open(options)?;
     let root = workspace.root().to_path_buf();

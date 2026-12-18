@@ -1,0 +1,78 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/tide-corpus-splunk-macros-deploy/dry-run-splunk-macros-retire
+---
+args: opentide --json deploy --dry-run --platform splunk --strategy RELEASE --all --retire-definitions --keep-deprecated
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "update",
+      "app": "search",
+      "arity": 0,
+      "id": "splunk_macro/search/corp_index",
+      "kind": "splunk_macro",
+      "name": "corp_index",
+      "platform": "splunk",
+      "tenant": "prod"
+    },
+    {
+      "action": "create",
+      "app": "search",
+      "arity": 1,
+      "id": "splunk_macro/search/corp_hosts(1)",
+      "kind": "splunk_macro",
+      "name": "corp_hosts",
+      "platform": "splunk",
+      "tenant": "prod"
+    },
+    {
+      "action": "retire",
+      "app": "search",
+      "arity": 0,
+      "callers": [],
+      "id": "splunk_macro/search/corp_old",
+      "kind": "splunk_macro",
+      "name": "corp_old",
+      "platform": "splunk",
+      "tenant": "prod"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 1 to create, 1 to update, 0 to disable, 1 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {},
+  "plan": {},
+  "platform": "splunk",
+  "schema_version": 1,
+  "skipped": [
+    {
+      "platform": "splunk",
+      "rule": "Splunk SPL Rule",
+      "status": "STAGING",
+      "strategy": "PREVIEW",
+      "uuid": "00000000-0000-4000-8003-000000000003"
+    }
+  ],
+  "status": "completed",
+  "summary": {
+    "create": 1,
+    "delete": 1,
+    "disable": 0,
+    "platforms": 1,
+    "skipped": 1,
+    "tenants": 1,
+    "update": 1,
+    "upsert": 0
+  }
+}
+
+━━━ stderr · empty

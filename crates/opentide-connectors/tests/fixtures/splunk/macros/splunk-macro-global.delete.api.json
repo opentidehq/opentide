@@ -1,0 +1,9 @@
+{
+  "method": "DELETE",
+  "path": "/servicesNS/nobody/search/configs/conf-macros/corp_windows_process",
+  "query": {
+    "output_mode": "json"
+  },
+  "content_type": null,
+  "body": null
+}
