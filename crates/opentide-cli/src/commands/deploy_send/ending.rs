@@ -46,6 +46,7 @@ pub(super) fn stopped_by(
             platform: system.to_owned(),
             tenant: None,
             error: bounded(&error),
+            refused: false,
         });
     }
     let failures = failures(results, &unusable, refused_rules);
@@ -92,9 +93,25 @@ pub(super) fn ending(
         message,
         failed: outcome_failed,
         rule_failed: any_failed,
+        refused_tenants: refused_tenants(any_failed || !refused_rules.is_empty(), &sender.failures),
         failures,
         warned: sender.warned,
     })
+}
+
+/// The tenants that refused the credential, in order, when that is the only
+/// way the run failed: no rule failed or was refused, and every other
+/// failure is a tenant whose credential its platform refused. A run that
+/// failed any other way too (an unreachable tenant, a setup that cannot be
+/// used, a rule) has no one cause, and is not `authentication_failed`.
+pub(super) fn refused_tenants(rule_failed: bool, unusable: &[Unusable]) -> Vec<String> {
+    if rule_failed || unusable.iter().any(|failure| !failure.refused) {
+        return Vec::new();
+    }
+    unusable
+        .iter()
+        .filter_map(|failure| failure.tenant.clone())
+        .collect()
 }
 
 /// What a run that sent to its platforms ends with, however it ends.
@@ -121,6 +138,9 @@ pub(super) struct Ending {
     pub(super) failed: bool,
     /// A rule failed (`issues_found`).
     pub(super) rule_failed: bool,
+    /// The tenants that refused the credential, when that is all that failed
+    /// ([`refused_tenants`]): `authentication_failed`, naming the first.
+    pub(super) refused_tenants: Vec<String>,
     /// Each failure, its line and its `failures` entry ([`failures`]).
     pub(super) failures: Vec<(String, Json)>,
     /// Some rules reported deployment warnings.
@@ -187,6 +207,22 @@ impl Ran {
         result.data.insert("results".into(), self.results);
         if ending.failed && ending.rule_failed {
             result.failure.code = Some(super::super::ISSUES_FOUND.to_owned());
+        }
+        if ending.failed
+            && !ending.rule_failed
+            && let Some(first) = ending.refused_tenants.first()
+        {
+            // As `validate query --live` reports a tenant that refused the
+            // check: the first tenant, and every one when there are several.
+            result.failure.code =
+                Some(super::super::validate_live::AUTHENTICATION_FAILED.to_owned());
+            result.data.insert("tenant".into(), Json::str(first));
+            if ending.refused_tenants.len() > 1 {
+                result.data.insert(
+                    "refused_tenants".into(),
+                    Json::Array(ending.refused_tenants.iter().map(Json::str).collect()),
+                );
+            }
         }
         if let Some((first, _)) = ending.failures.first() {
             // The run's error names its first failure, the one that stopped

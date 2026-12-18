@@ -218,11 +218,13 @@ fn an_injected_slowdown_fails_the_budget_check_and_the_same_run_without_it_passe
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("explain: median"), "{stderr}");
     assert!(stderr.contains("against the oracle baseline"), "{stderr}");
-    assert!(
-        stderr.contains("against the last base-branch result"),
-        "{stderr}"
-    );
     let summary = std::fs::read_to_string(summary).unwrap();
+    // One previous result alone is advice: the table names it, stderr does not.
+    assert!(
+        summary.contains("advisory, not failed")
+            && summary.contains("against the last base-branch result"),
+        "{summary}"
+    );
     assert!(summary.contains("FAILED"), "{summary}");
     assert!(summary.contains("| explain (`explain`) |"), "{summary}");
 
@@ -380,7 +382,7 @@ fn a_language_server_whose_peak_rss_cannot_be_told_from_xtasks_is_refused() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A regression names the branch it was measured against: bench.yml's
+/// A relative miss names the branch it was measured against: bench.yml's
 /// `BASE_BRANCH`, whatever it is set to, never a branch written into the
 /// message.
 #[test]
@@ -404,7 +406,9 @@ fn a_regression_names_the_base_branch() {
         }
         let output = command.output().expect("run xtask");
         assert_eq!(output.status.code(), Some(1));
-        String::from_utf8_lossy(&output.stderr).into_owned()
+        // The failures are the oracle baseline's; the last result alone is
+        // advisory (#3733), named in the table.
+        String::from_utf8_lossy(&output.stdout).into_owned()
     };
     let named = check(Some("train/1.1"));
     assert!(

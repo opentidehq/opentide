@@ -1309,6 +1309,10 @@ exit: 0
       "meaning": "A Graylog list field is not a string or a list of distinct, non-blank strings."
     },
     {
+      "code": "graylog_notification_unchecked",
+      "meaning": "Deploy could not read a notification a Graylog event definition names, so nothing checked that it exists."
+    },
+    {
       "code": "graylog_open_range",
       "meaning": "A Graylog range has an open end, which Graylog's validator refuses."
     },
@@ -2641,13 +2645,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "657 diagnostic codes",
+  "message": "658 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 657
+    "codes": 658
   }
 }
 

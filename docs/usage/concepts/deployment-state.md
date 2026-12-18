@@ -20,6 +20,7 @@ The normative definition is [`specs/deployment-state.md`](https://github.com/ope
 | `.opentide/states/deployment/<uuid>.json` | Vendor rule id for one rule, per platform and tenant | **Yes.** Never gitignore this directory |
 | `.opentide/states/sharing.jsonl` | Sharing cache ([`opentide share`](../../cli/share.md)) | No. Safe to delete |
 | `.opentide/inflight/` | Preview overlay. Not part of `states/` | Unchanged |
+| `.opentide/cache/deploy.lock` | The lock a deploy holds while it plans and sends. Not part of `states/` | No. Gitignored, safe to delete |
 
 `opentide setup repo` writes `.opentide/states/sharing.jsonl` to `.gitignore`.
 Workspaces created by older releases ignore the whole `.opentide/states/`
@@ -151,6 +152,10 @@ shards whose rule has been deleted: shards outlive their rules, and an orphan
 is still the only handle on its remote rule. A run narrowed with `--file`,
 `--uuid` or `--type` checks the selected rules' shards. A missing shard is not
 an error.
+
+## Two deploys at once
+
+A deploy that sends holds an exclusive lock on the workspace's state (`.opentide/cache/deploy.lock`) from before it reads the shards to after it writes them. A second deploy of the same checkout waits for the first and then reads its shards, so the two never create the same rule twice. The lock covers one checkout; separate clones and CI runners are serialised by the pipeline's concurrency group. See [Two deploys of one workspace](../../cli/deploy.md#two-deploys-of-one-workspace).
 
 ## Commit the shards
 

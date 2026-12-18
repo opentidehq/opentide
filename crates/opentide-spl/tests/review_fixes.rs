@@ -44,7 +44,11 @@ fn value_lists_take_one_comma_between_values() {
         ("x IN (1,2,)", true),
         ("x IN (1,2,,)", false),
         ("x IN (,)", false),
-        ("x IN (,1)", false),
+        // and start with one (ESCU's certify search, #4030); `where` takes neither.
+        ("x IN (,1)", true),
+        ("x IN (,,1)", false),
+        ("| where x IN (,1)", false),
+        ("| where x IN (1,)", false),
         ("x IN (1,,2)", false),
         ("x IN (1,2)", true),
         ("x IN (1 2)", true),

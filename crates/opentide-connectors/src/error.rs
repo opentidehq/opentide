@@ -364,6 +364,20 @@ impl ConnectorError {
         }
     }
 
+    /// Whether the tenant refused the credential: a [`ConnectorError::Authentication`]
+    /// (`401`, or a sign-in the tenant refused), or a [`ConnectorError::Forbidden`]
+    /// (`403`, a role it refuses). A sign-in that was rate-limited or failed
+    /// on the tenant's side ([`is_inconclusive`]) is not a refusal.
+    pub fn refused_credential(&self) -> bool {
+        match self {
+            Self::Authentication { status, .. } => {
+                status.is_none_or(|status| !is_inconclusive(status))
+            }
+            Self::Forbidden { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Whether the tenant could not be reached at all (connection, DNS,
     /// TLS, proxy): live validation reports the tenant unreachable then,
     /// where a [`ConnectorError::Timeout`] fails one query only.

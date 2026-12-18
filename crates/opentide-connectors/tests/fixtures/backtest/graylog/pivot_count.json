@@ -1,0 +1,57 @@
+{
+  "synthetic": "synthetic: the data is synthetic (a throwaway Graylog 6.3.5 seeded by a generator); the shape of the answer is what that tenant returned: `POST /api/views/search/sync` with a pivot of one `count()` series and no row grouping answers one row with an empty key.",
+  "status": 200,
+  "body": {
+    "execution": {
+      "done": true,
+      "cancelled": false,
+      "completed_exceptionally": false
+    },
+    "results": {
+      "q": {
+        "query": {
+          "id": "q"
+        },
+        "execution_stats": {
+          "duration": 71
+        },
+        "search_types": {
+          "count": {
+            "id": "count",
+            "rows": [
+              {
+                "key": [],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 42,
+                    "rollup": true,
+                    "source": "row-leaf"
+                  }
+                ],
+                "source": "leaf"
+              }
+            ],
+            "column_names": [
+              "count()"
+            ],
+            "total": 42,
+            "type": "pivot",
+            "effective_timerange": {
+              "from": "2026-12-01T10:00:00.000Z",
+              "to": "2026-12-01T10:09:59.999Z",
+              "type": "absolute"
+            }
+          }
+        },
+        "errors": [],
+        "state": "COMPLETED"
+      }
+    },
+    "id": "6b25003deafcaaa159149c89",
+    "search_id": "6b25003deafcaaa159149c87",
+    "owner": "admin"
+  }
+}

@@ -14,6 +14,10 @@ pub(super) struct Unusable {
     pub(super) platform: String,
     pub(super) tenant: Option<String>,
     pub(super) error: String,
+    /// The tenant refused the credential (HTTP 401, or a role it refuses):
+    /// the run's `failure.code` is `authentication_failed` when every
+    /// failure of the run is such a refusal ([`refusal`]).
+    pub(super) refused: bool,
 }
 
 impl Unusable {
@@ -45,6 +49,8 @@ pub(super) enum Stops {
 pub(super) struct Raised {
     problem: String,
     pub(super) stops: Stops,
+    /// The tenant refused the credential ([`Unusable::refused`]).
+    pub(super) refused: bool,
 }
 
 impl Raised {
@@ -53,6 +59,16 @@ impl Raised {
         Self {
             problem: problem.into(),
             stops: Stops::Rule,
+            refused: false,
+        }
+    }
+
+    /// The same failure, the tenant's refusal of the credential when
+    /// *refused*.
+    pub(super) fn refusing(self, refused: bool) -> Self {
+        Self {
+            refused: self.refused || refused,
+            ..self
         }
     }
 
@@ -157,7 +173,9 @@ pub(super) fn raised(error: &ConnectorError) -> Raised {
         | ConnectorError::QueryTimedOut { .. }
         | ConnectorError::Inconclusive { .. } => Stops::Rule,
     };
-    described(error).stopping(stops)
+    described(error)
+        .stopping(stops)
+        .refusing(error.refused_credential())
 }
 
 /// A rule's failure for an unset variable of the setup: the rule only.
@@ -170,7 +188,8 @@ pub(super) fn unset_variable(error: &ConnectorError) -> Raised {
 /// report it (`DeployError::scope`), whatever the error's kind.
 pub(super) fn scoped(failed: DeployError, raise: impl FnOnce(ConnectorError) -> Raised) -> Raised {
     let tenant = failed.scope == DeployScope::Tenant;
-    let raised = raise(failed.into_connector());
+    let refused = failed.refused_credential();
+    let raised = raise(failed.into_connector()).refusing(refused);
     if tenant && raised.stops == Stops::Rule {
         raised.stopping(Stops::Tenant)
     } else {

@@ -245,3 +245,7 @@ exit: 1
   "level": "warning",
   "timestamp": "0000-00-00 00:00:00"
 }
+
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644
