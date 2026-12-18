@@ -728,6 +728,26 @@ fn certificate_refused(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// Whether the peer closed the connection after the request was written
+/// and before it answered: hyper's incomplete message, in the text
+/// `connection closed before message completed`. A proxy that closes an
+/// idle keep-alive connection as the client reuses it (tinyproxy does) is
+/// the usual cause.
+#[cfg(not(target_os = "wasi"))]
+fn closed_before_the_answer(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if error
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(hyper::Error::is_incomplete_message)
+        {
+            return true;
+        }
+        current = error.source();
+    }
+    false
+}
+
 #[cfg(all(test, not(target_os = "wasi")))]
 mod certificate_tests {
     use super::certificate_refused;
@@ -960,11 +980,27 @@ impl Transport for ReqwestTransport {
             let limit = self.deadline(&request);
             let deadline = deadline_after(limit);
             let exchange = async {
-                let response =
+                let again = request
+                    .is_idempotent()
+                    .then(|| request.clone().into_reqwest());
+                let mut sent =
                     tokio::time::timeout_at(deadline, self.client.execute(request.into_reqwest()))
                         .await
-                        .map_err(|_| TransportFailure::Deadline { after: limit })?
-                        .map_err(Self::failure)?;
+                        .map_err(|_| TransportFailure::Deadline { after: limit })?;
+                // A peer that closes a connection the client kept for reuse
+                // answers the next request on it with a close: hyper reports
+                // an incomplete message, after the request was written. A
+                // request that is safe to send twice goes once more, on a
+                // connection of its own (#4025).
+                if let (Err(error), Some(again)) = (&sent, again)
+                    && closed_before_the_answer(error)
+                {
+                    tracing::debug!("connection closed before message completed; sending again");
+                    sent = tokio::time::timeout_at(deadline, self.client.execute(again))
+                        .await
+                        .map_err(|_| TransportFailure::Deadline { after: limit })?;
+                }
+                let response = sent.map_err(Self::failure)?;
                 let elapsed = started.elapsed();
                 let status = response.status();
                 let headers = response.headers().clone();

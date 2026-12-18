@@ -430,9 +430,11 @@ class SurfaceScenarios:
             retries: list[str] = []
 
             def via(*args: str) -> Command:
-                """A run through the proxy, run again once when tinyproxy closed a connection
+                """A run through the proxy, run again once when the proxy closed a connection
                 opentide meant to reuse ("closed before message completed"): a race between
-                the two, recorded in the step's details."""
+                the two, recorded in the step's details. opentide sends a read again itself
+                (#4025); a create is never sent twice, so a run that failed on one is run
+                again here."""
                 done = self.run(*flag, *args, cwd=scratch.root)
                 if done.exit_code != 0 and "closed before message completed" in done.stdout:
                     retries.append(args[0])
