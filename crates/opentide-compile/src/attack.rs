@@ -932,6 +932,10 @@ mod tests {
                         .unwrap()
                         .root_ref()
                         .unwrap(),
+                    owner_node: opentide_schema::node::load("{}\n")
+                        .unwrap()
+                        .root_ref()
+                        .unwrap(),
                 },
             );
         }

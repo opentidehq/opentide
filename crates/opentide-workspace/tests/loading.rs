@@ -277,7 +277,7 @@ mod loading {
     }
 
     #[test]
-    fn a_signal_keeps_its_first_objective_and_a_reread_objective_its_own() {
+    fn a_signal_keeps_its_first_definition_even_when_a_later_file_shares_its_objectives_uuid() {
         let fs = Arc::new(MemoryFs::new());
         fs.write(
             "/ws/objects/objectives/a.yaml",
@@ -293,12 +293,15 @@ mod loading {
         );
         let workspace = open(&fs);
         let signals = &workspace.index().signals;
+        // c.yaml is `o-a` again: the index never keeps the last of two files (RFC 0011), and the
+        // first use of `s` is a.yaml's first definition, as `duplicate_id` names it.
         assert_eq!(signals["s"].owner, "o-a");
         assert_eq!(
             signals["s"].node.node().get("name").unwrap().as_str(),
-            Some("replaced")
+            Some("first")
         );
         assert_eq!(signals["t"].owner, "o-b");
+        assert_eq!(signals.len(), 2);
     }
 
     #[test]

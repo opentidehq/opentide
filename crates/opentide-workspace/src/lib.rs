@@ -46,6 +46,7 @@ mod paths;
 pub mod review;
 pub mod root;
 pub mod session;
+pub mod signals;
 pub mod splunk_macros;
 pub mod state;
 pub mod sysdig_falco;
@@ -63,6 +64,7 @@ pub use fs::{
 pub use index::{Index, Object};
 pub use root::RootOptions;
 pub use session::{Session, SessionStats};
+pub use signals::effective_signals;
 pub use workspace::{Change, ChangeKind, Invalidation, OpenError, Options, Stats, Workspace};
 
 use opentide_core::text::cut;

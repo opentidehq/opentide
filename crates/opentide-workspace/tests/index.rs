@@ -529,7 +529,7 @@ mod index {
             .unwrap(),
         );
         assert!(index.overlay("objective", "o-1", PathBuf::from("/ws/new.yaml"), document));
-        index.reindex_signals(&["o-1".to_owned()]);
+        index.rebuild_signals();
         let mut signals: Vec<(&str, &str)> = index
             .signals
             .values()
@@ -537,6 +537,70 @@ mod index {
             .collect();
         signals.sort_unstable();
         assert_eq!(signals, [("s-1", "o-2"), ("s-2", "o-1"), ("s-3", "o-2")]);
+    }
+
+    /// An overlay keeps `sources` (what `duplicate_id` and the signal library both read) in step:
+    /// a document that replaces another takes its place, a new object is the last of its
+    /// family, and the library read from them is what a full load of the same files has.
+    #[test]
+    fn an_overlay_keeps_the_sources_and_so_the_signal_library_in_order() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write(
+            "/ws/objects/objectives/o1.yaml",
+            "metadata: {uuid: o-1}\nobjective:\n  signals:\n    - {uuid: s-1}\n",
+        );
+        fs.write(
+            "/ws/objects/objectives/o2.yaml",
+            "metadata: {uuid: o-2}\nobjective:\n  signals:\n    - {uuid: s-2}\n",
+        );
+        fs.write("/ws/objects/rules/r1.yaml", "metadata: {uuid: r-1}\n");
+        let workspace = open(&fs);
+        let mut index = opentide_workspace::index::Index::clone(workspace.index());
+        let order = |index: &opentide_workspace::index::Index| -> Vec<String> {
+            index
+                .sources
+                .iter()
+                .map(|source| {
+                    source
+                        .path
+                        .to_string_lossy()
+                        .rsplit('/')
+                        .next()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(order(&index), ["o1.yaml", "o2.yaml", "r1.yaml"]);
+        let load = |text: &str| Arc::new(opentide_schema::node::load(text).unwrap());
+        // A replacement takes the place of the file it replaces; a new objective is the last
+        // of the objectives.
+        assert!(index.overlay(
+            "objective",
+            "o-1",
+            PathBuf::from("/ws/shard.yaml"),
+            load("metadata: {uuid: o-1}\nobjective:\n  signals:\n    - {uuid: s-1}\n    - {uuid: S-2}\n"),
+        ));
+        assert!(index.overlay(
+            "objective",
+            "o-3",
+            PathBuf::from("/ws/o3.yaml"),
+            load("metadata: {uuid: o-3}\nobjective:\n  signals:\n    - {uuid: s-3}\n"),
+        ));
+        assert_eq!(
+            order(&index),
+            ["shard.yaml", "o2.yaml", "o3.yaml", "r1.yaml"]
+        );
+        index.rebuild_signals();
+        let library: Vec<(&str, &str)> = index
+            .signals
+            .values()
+            .map(|signal| (signal.uuid.as_str(), signal.owner.as_str()))
+            .collect();
+        // o-1's shard takes o-1's place, ahead of o-2: its `S-2` is the first use of the UUID
+        // (compared without regard to case) and o-2's `s-2` is the later one.
+        assert_eq!(library, [("s-1", "o-1"), ("S-2", "o-1"), ("s-3", "o-3")]);
+        assert_eq!(index.signal("s-2").expect("in any case").owner, "o-1");
     }
 
     #[test]
@@ -578,7 +642,7 @@ mod index {
         );
         // #1614: the overlaid objective's signals are indexed again; the
         // other objective's are kept.
-        index.reindex_signals(&["o-1".to_owned()]);
+        index.rebuild_signals();
         let mut signals: Vec<(&str, &str)> = index
             .signals
             .values()

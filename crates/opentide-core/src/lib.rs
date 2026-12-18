@@ -3878,6 +3878,12 @@ pub mod codes {
             => "A signal binding (reuse) is written on an objective::1.0 document, which only takes definitions.";
         SIGNAL_ENTRY_MIXED = "signal_entry_mixed"
             => "An objective signal entry is both a binding and a definition, or neither.";
+        SELF_SIGNAL = "self_signal"
+            => "An objective binds a signal (reuse) that its own signals define.";
+        DUPLICATE_SIGNAL = "duplicate_signal"
+            => "An objective binds the same signal more than once.";
+        SIGNAL_TLP = "signal_tlp"
+            => "An objective binds a signal whose owning objective is more restrictive (TLP) than it is.";
         DUPLICATE_ID = "duplicate_id" => "Two object files carry the same UUID.";
         INVALID_REF = "invalid_ref" => "A reference names an object the workspace does not have.";
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"

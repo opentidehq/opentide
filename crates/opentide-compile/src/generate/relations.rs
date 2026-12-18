@@ -384,6 +384,10 @@ mod tests {
                     .unwrap()
                     .root_ref()
                     .unwrap(),
+                owner_node: opentide_schema::node::load("name: O\n")
+                    .unwrap()
+                    .root_ref()
+                    .unwrap(),
             },
         );
         let relations = Relations::new(&index);
