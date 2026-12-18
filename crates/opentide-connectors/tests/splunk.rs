@@ -720,3 +720,79 @@ fn splunk_a_saved_search_named_with_a_slash_is_updated_at_its_own_path() {
     assert_eq!(tenant.verify(), Vec::new());
     updated.unwrap();
 }
+
+/// A tenant that answers every call `status`, as Splunk answers a token it
+/// refuses (401) or a role that may not read (403): one `server/info`, the
+/// read that comes first.
+fn refusing(status: u16) -> Replayed {
+    use opentide_cassette::{Cassette, Interaction};
+    let cassette = Cassette::new(
+        "refused",
+        vec![],
+        vec![Interaction {
+            request: opentide_cassette::cassette::Request {
+                method: "GET".to_owned(),
+                url: "https://splunk.invalid:8089/services/server/info".to_owned(),
+                headers: vec![("authorization".to_owned(), "Splunk REDACTED".to_owned())],
+                body: Body::Text(String::new()),
+            },
+            response: opentide_cassette::cassette::Response {
+                status,
+                headers: vec![("content-type".to_owned(), "text/xml".to_owned())],
+                body: Body::Text(
+                    "<response><messages><msg type=\"WARN\">call not properly authenticated</msg></messages></response>"
+                        .to_owned(),
+                ),
+            },
+        }],
+    );
+    Replayed::start_with(
+        cassette,
+        splunk::PLATFORM,
+        SETUP,
+        "SPLUNK_TOKEN",
+        &splunk::http_settings(Duration::from_secs(120)),
+    )
+}
+
+/// `validate query --live` with a token Splunk refuses (HTTP 401), or a role
+/// it refuses (403): the tenant refused the check, which is
+/// `authentication_failed` naming the tenant, never a rejected query
+/// (`query_rejected`) listing the refusal (#4014). The refusal is the
+/// `server/info` read that chooses the endpoints, which comes before the
+/// parser and before a search.
+#[test]
+fn splunk_a_refused_credential_is_authentication_failed_not_a_rejected_query() {
+    for status in [401, 403] {
+        let tenant = refusing(status);
+        let connector = Splunk::new();
+        let window = window(
+            fixture("splunk")
+                .get("validate")
+                .unwrap()
+                .get("window")
+                .unwrap(),
+        );
+        let request = QueryRequest::new("index=main", "spl", window).for_check();
+        let checked = block_on(connector.check(tenant.cx(), &request)).unwrap();
+        match checked {
+            Err(ConnectorError::Authentication {
+                platform,
+                tenant: named,
+                status: held,
+                ..
+            }) => assert_eq!(
+                (platform.as_str(), named.as_str(), held),
+                ("splunk", "replayed", Some(status))
+            ),
+            other => panic!("{status}: {other:?}"),
+        }
+        // a search reads `server/info` first too
+        let tenant = refusing(status);
+        let run = block_on(connector.run(tenant.cx(), &request)).unwrap();
+        assert!(
+            matches!(run, Err(ConnectorError::Authentication { .. })),
+            "{status}: {run:?}"
+        );
+    }
+}
