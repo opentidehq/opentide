@@ -13,7 +13,7 @@
 //! time and median peak RSS (`wait4(2)`) as JSON ([`report::Report`]).
 //! `--check` holds such a report to `tests/bench/budgets.toml` and the last
 //! results of the base branch ([`check`]): the median of the last three on
-//! its CPU model, or the last one alone.
+//! its CPU model gates; with fewer, the last one alone is shown and advisory.
 //!
 //! The modules split computing from running: [`report`] and [`check`] are
 //! pure and tested without a process; [`measure`], [`lsp`], [`oracle`] and
@@ -48,9 +48,10 @@ const INTERNAL_GENERATE: &str = "--internal-generate";
 ///
 /// --check holds BENCH.json to BUDGETS (tests/bench/budgets.toml) and, with
 /// --previous, to the last results of the base branch (one report or a JSON
-/// array of them): the median of the last three comparable ones, or the last
-/// one alone with fewer. A median or peak RSS more than 10% over its
-/// reference fails. It prints a Markdown table per command
+/// array of them): the median of the last three comparable ones. A median or
+/// peak RSS more than 10% over it fails; with fewer than three, the last one
+/// alone is compared with as advice (reported, never failed), since one sample
+/// cannot tell a runner from a regression. It prints a Markdown table per command
 /// (median, RSS, budget, deltas), and appends it to FILE with --summary.
 #[derive(clap::Args, Debug)]
 #[command(

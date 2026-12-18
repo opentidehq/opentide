@@ -250,31 +250,4 @@ class SplunkContainer(Target):
             yield SplunkSession(exports)
 
 
-_MACRO_UNKNOWN = (
-    "`opentide validate` and `validate query` never report `splunk_macro_unknown` for a rule that "
-    "calls a macro the workspace does not define, although docs/cli/diagnostics.md says they do "
-    "(a warning without a tenant snapshot, once `platforms/splunk.toml` defines a macro): only the "
-    "language server resolves macros; https://github.com/opentidehq/opentide/issues/4013"
-)
-_BACKTEST_MACRO_405 = (
-    "`opentide backtest` of a rule that calls a tenant macro is `unreachable` (`query_rejected`, "
-    "no query sent) on Splunk 10.6: it expands the macro with GET /servicesNS/nobody/<app>/search/"
-    "parser?parse_only=t, which 10.6 answers HTTP 405 (the live check POSTs to the v2 parser); "
-    "https://github.com/opentidehq/opentide/issues/4015"
-)
-
-TARGETS = [
-    SplunkContainer(
-        "9.4",
-        known_failures={
-            "splunk_macro_unknown": _MACRO_UNKNOWN,
-        },
-    ),
-    SplunkContainer(
-        "10.6",
-        known_failures={
-            "splunk_macro_unknown": _MACRO_UNKNOWN,
-            "splunk_backtest_macro": _BACKTEST_MACRO_405,
-        },
-    ),
-]
+TARGETS = [SplunkContainer("9.4"), SplunkContainer("10.6")]

@@ -1,0 +1,6 @@
+- **More ESCU detection searches pass `opentide validate`** ([#4030](https://github.com/opentidehq/opentide/issues/4030)). The SPL engine reported `spl_parse_error` on these forms, which Splunk 10.6 parses. Of the 51 ESCU searches it refused, 39 now parse:
+  - `mstats`, read as `tstats` is: `mstats avg(tcp.*) as tcp.* where ... by host span=10s`, with metric globs in the aggregates and their aliases.
+  - A `-` glued to an eval's field name (`eval -time = _time`), and a stats function that reads that field (`min(-time)`).
+  - A parenthesis glued to a stats alias (`values(aceFlags) as aceFlags(inheritance)`).
+  - A trailing comma in a search's `IN` list (`process IN ("*auth *", "*req *", )`).
+  - `transaction`'s `startswith=` and `endswith=` with a search filter (`startswith=event="post_request"`, `endswith=(EventCode=5141)`).

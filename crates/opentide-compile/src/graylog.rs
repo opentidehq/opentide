@@ -4,7 +4,7 @@
 //! The author writes the query, the aggregation, the schedule, the event
 //! fields and the notifications; the rest comes from the opentide rule: the
 //! title, description, priority, tags and ATT&CK ids. Every request body is
-//! built for the server version deploy read from `GET /api/system`
+//! built for the server version deploy read from `GET /api/`
 //! (graylog-1.0, "Versions"): a body never carries a property that version
 //! does not define, because Graylog 6.3 accepts an unknown property on create
 //! and silently drops it.
@@ -459,7 +459,7 @@ pub fn is_vulnerable(version: Version) -> (r: bool)
 
 } // verus!
 
-/// `(major, minor, patch)` of a `GET /api/system` version (`6.3.5+eaa4b5d`):
+/// `(major, minor, patch)` of a `GET /api/` version (`6.3.5+eaa4b5d`):
 /// leading blanks, then `major.minor[.patch]`; `None` when it is not one
 /// (`parse_version`). The blanks are `str::trim_start`'s (the one step outside
 /// the proof, listed in `docs/internal/proofs.md`); [`parse_version_bytes`],

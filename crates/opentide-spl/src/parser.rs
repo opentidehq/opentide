@@ -178,7 +178,7 @@ fn command_stage(p: &mut Parser<'_>, first: bool) {
         expr::eval_command(p);
     } else if STATS_COMMANDS.contains(&p.current_text()) && at(p, K::IDENT) {
         stats::stats_command(p);
-    } else if at_name(p, "tstats") {
+    } else if at_name(p, "tstats") || at_name(p, "mstats") {
         stats::tstats_command(p);
     } else if at(p, K::IDENT) && table::is_table_command(p.current_text()) {
         table::command(p);

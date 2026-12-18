@@ -1,0 +1,2 @@
+``` prod:tstats_command valid
+| mstats avg(tcp.*) as tcp.* avg(_value) where index=metrics AND metric_name="cpu.*" by host span=10s
