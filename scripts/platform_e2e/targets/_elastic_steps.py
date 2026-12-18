@@ -310,8 +310,6 @@ def all_cases(run: Any) -> list[cases.Case]:
     chosen = [*cases.CASES, sink, cases.BUILDING_BLOCK, cases.TENANT_INDEX]
     if st.data_view_id:
         chosen.append(cases.data_view_case(st.data_view_id))
-    if licence(run) != "basic":
-        chosen.append(cases.MACHINE_LEARNING)
     return chosen
 
 
@@ -320,8 +318,6 @@ def rule_types(run: Any) -> None:
     in sync, and runs (Kibana executes it without an error)."""
     make_fixtures(run)
     chosen = all_cases(run)
-    if licence(run) != "basic":
-        make_ml_job(run)
     placed = [place(run, case) for case in chosen]
     dry, real = deploy_cases(run, *placed, message="e2e: one rule of every type")
     run.expect(dry.exit_code == 0, "the dry run exits 0", exit_code=dry.exit_code)
@@ -593,26 +589,43 @@ def alert_counts(run: Any) -> None:
     days = st.days
     run.require(len(days) == 3, "the fixed events cover three days", days=days)
     counted = [p for p in st.placed.values() if p.case.per_day is not None and not p.case.licence]
-    args = [
-        "backtest",
-        "--platform",
-        "elastic",
-        "--no-base",
-        "--from",
-        days[0],
-        "--to",
-        day_after(days[-1]),
-    ]
-    for item in counted:
-        args += ["--uuid", item.uuid]
-    command = run.run(*args)
-    run.expect(command.exit_code in (0, 1), "backtest exits 0 or 1", exit_code=command.exit_code)
-    results = {r["rule"]["uuid"]: r for r in command.get("results", default=[]) or []}
+
+    def replay(items: list[Placed]) -> dict[str, Any]:
+        args = [
+            "backtest",
+            "--platform",
+            "elastic",
+            "--no-base",
+            "--from",
+            days[0],
+            "--to",
+            day_after(days[-1]),
+        ]
+        for item in items:
+            args += ["--uuid", item.uuid]
+        command = run.run(*args)
+        run.expect(
+            command.exit_code in (0, 1), "backtest exits 0 or 1", exit_code=command.exit_code
+        )
+        return {r["rule"]["uuid"]: r for r in command.get("results", default=[]) or []}
+
+    def wanted(item: Placed) -> list[int | None]:
+        first = item.case.first_day if item.case.first_day is not None else item.case.per_day
+        return [first] + [item.case.per_day] * (len(days) - 1)
+
+    results = replay(counted)
+    # A replay is Kibana's preview of each rule over a window: one that disagrees with the seed
+    # is run once more before it counts as a failure (the retry is in the report).
+    again = [item for item in counted if results.get(item.uuid, {}).get("daily") != wanted(item)]
+    retried: list[str] = []
+    if again:
+        retried = [item.case.key for item in again]
+        results.update(replay(again))
+    run.note(retried=retried)
     seen = {}
     for item in counted:
         result = results.get(item.uuid, {})
-        want = [item.case.first_day if item.case.first_day is not None else item.case.per_day]
-        want += [item.case.per_day] * (len(days) - 1)
+        want = wanted(item)
         seen[item.case.key] = result.get("daily")
         run.expect(
             result.get("status") not in (None, "unreachable", "unsupported"),

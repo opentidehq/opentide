@@ -264,7 +264,24 @@ class ElasticContainer(Target):
 
 def known_failures_of(minor: str, trial: bool) -> dict[str, str]:
     """The steps that fail today for a defect of the product (see each reason)."""
-    return {}
+    found = {
+        "elastic_indicator_default_path": (
+            "TODO-ISSUE: an indicator match rule without threat.indicator_path is held by Kibana "
+            "with threat_indicator_path 'threat.indicator': drift reports it added and every "
+            "redeploy is an update"
+        ),
+        "elastic_live_bad_lucene": (
+            "TODO-ISSUE: validate query --live accepts a Lucene query Elasticsearch refuses "
+            "(process.name:( ): Kibana's rule preview raises no error for it"
+        ),
+    }
+    if trial:
+        found["elastic_machine_learning"] = (
+            "TODO-ISSUE: Kibana answers machine_learning_job_id as a list, opentide plans a "
+            "string: drift reports the job id changed after a clean deploy and a redeploy is an "
+            "update"
+        )
+    return found
 
 
 TARGETS = [

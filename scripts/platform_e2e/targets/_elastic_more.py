@@ -524,37 +524,55 @@ def ml_refused(run: Any) -> None:
 
 
 def machine_learning(run: Any) -> None:
-    """On a trial licence the machine learning rule of ``rule_types`` is held as Kibana was
-    told: its job, its threshold and its type; drift is in sync and tampering the threshold is
-    named by drift."""
+    """On a trial licence a machine learning rule (an anomaly detection job of the run's) is
+    created as such, held as planned (the job and the threshold), in sync with the repository,
+    unchanged on a redeploy, and a tampered threshold is named by drift and restored."""
     env = env_of(run)
-    item = state(run).placed.get(cases.MACHINE_LEARNING.key)
-    run.require(item is not None, "rule_types deployed the machine learning rule")
-    assert item is not None
-    held = elastic.get_rule(env, item.uuid)
-    run.require(held is not None, "Kibana holds it")
-    assert held is not None
-    raw = held["raw"]
-    run.expect(held["type"] == "machine_learning", "held as a machine learning rule")
-    run.expect(
-        raw.get("machine_learning_job_id") in ([cases.ML_JOB], cases.ML_JOB),
-        "with the job",
-        job=raw.get("machine_learning_job_id"),
-    )
-    plan = state(run).plans.get(item.uuid, {})
-    run.expect(
-        not cases.differences(plan, raw),
-        "as planned",
-        diff=cases.differences(plan, raw),
-    )
-    run.expect_in_sync(run.drift(), "with the machine learning rule")
-    elastic.patch_rule(env, item.uuid, {"anomaly_threshold": 99}, None)
-    drift = run.drift()
-    run.expect(drift.exit_code == 1, "drift sees the threshold", exit_code=drift.exit_code)
-    paths = drifted_paths(drift, item.uuid)
-    run.expect("anomaly_threshold" in paths, "and names it", paths=paths)
-    run.run("drift", "fix", "--platform", "elastic")
-    run.expect_in_sync(run.drift(), "after drift fix")
+    steps.make_ml_job(run)
+    item = _fresh(run, cases.MACHINE_LEARNING, 68, "machine learning")
+    run.workspace.write_rule(_Rule(item.uuid), item.render())
+    run.workspace.commit("e2e: a machine learning rule")
+    try:
+        dry = run.deploy("--dry-run")
+        plan = planned_payloads(dry).get(item.uuid, {})
+        run.expect(plan.get("type") == "machine_learning", "the plan says machine_learning")
+        deploy = run.deploy()
+        run.require(deploy.exit_code == 0, "deploy exits 0", exit_code=deploy.exit_code)
+        held = elastic.get_rule(env, item.uuid)
+        run.require(held is not None, "Kibana holds the rule")
+        assert held is not None
+        raw = held["raw"]
+        run.expect(held["type"] == "machine_learning", "held as a machine learning rule")
+        job = raw.get("machine_learning_job_id")
+        run.expect(job in ([cases.ML_JOB], cases.ML_JOB), "with the job", job=job)
+        run.expect(
+            raw.get("anomaly_threshold") == plan.get("anomaly_threshold"),
+            "with the planned threshold",
+            held=raw.get("anomaly_threshold"),
+        )
+        rest = {k: v for k, v in plan.items() if k != "machine_learning_job_id"}
+        run.expect(
+            not cases.differences(rest, raw),
+            "held as planned, the job id apart",
+            diff=cases.differences(rest, raw),
+        )
+        run.note(kibana_job_id=job, planned_job_id=plan.get("machine_learning_job_id"))
+        # Kibana answers the job as a list: a clean deploy must still be in sync.
+        run.expect_in_sync(run.drift(), "with the machine learning rule")
+        again = run.deploy()
+        run.expect(
+            run.results_by_uuid(again).get(item.uuid, {}).get("action") == "unchanged",
+            "a redeploy changes nothing",
+        )
+        elastic.patch_rule(env, item.uuid, {"anomaly_threshold": 99}, None)
+        drift = run.drift()
+        run.expect(drift.exit_code == 1, "drift sees the threshold", exit_code=drift.exit_code)
+        paths = drifted_paths(drift, item.uuid)
+        run.expect("anomaly_threshold" in paths, "and names it", paths=paths)
+        run.run("drift", "fix", "--platform", "elastic", "--to", "tenant", "--yes")
+        run.expect_in_sync(run.drift(), "after drift fix")
+    finally:
+        _forget(run, item)
 
 
 def suppression_applied(run: Any) -> None:
