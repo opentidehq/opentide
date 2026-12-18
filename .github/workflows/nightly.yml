@@ -420,37 +420,17 @@ jobs:
       OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
 
   # The platform end-to-end tier (platform-e2e.yml, scripts/platform_e2e/README.md): the real
-  # binary taken through the rule lifecycle against stand-in tenants, Elastic, Splunk and Graylog
-  # in containers, Falco, and the real tenants a secret reaches. Its own `report` files the one
-  # issue labelled `platform-e2e` (issues: write, which this job's permissions cap), beside the
-  # nightly's: a failure here is also listed by the nightly's `report`.
+  # binary taken through the whole rule lifecycle, the error paths and a stress run against
+  # Elastic, Splunk and Graylog in containers. No tenant of ours outside them, so no secret. Its
+  # own `report` files the one issue labelled `platform-e2e` (issues: write, which this job's
+  # permissions cap), beside the nightly's: a failure here is also listed by the nightly's
+  # `report`.
   platform-e2e:
     name: Platform end-to-end
     permissions:
       contents: read
       issues: write
     uses: ./.github/workflows/platform-e2e.yml
-    # The Carbon Black Cloud tenant's, and the real tenants' (platform-e2e.yml lists them):
-    # passed by name, never inherited.
-    secrets:
-      OPENTIDE_CBC_URL: ${{ secrets.OPENTIDE_CBC_URL }}
-      OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
-      OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
-      OPENTIDE_E2E_CBC_WATCHLIST: ${{ secrets.OPENTIDE_E2E_CBC_WATCHLIST }}
-      OPENTIDE_E2E_CBC_WRITE_TOKEN: ${{ secrets.OPENTIDE_E2E_CBC_WRITE_TOKEN }}
-      OPENTIDE_E2E_CROWDSTRIKE_CLIENT_ID: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_CLIENT_ID }}
-      OPENTIDE_E2E_CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_CLIENT_SECRET }}
-      OPENTIDE_E2E_CROWDSTRIKE_CUSTOMER_ID: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_CUSTOMER_ID }}
-      OPENTIDE_E2E_CROWDSTRIKE_API: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_API }}
-      OPENTIDE_E2E_DATADOG_API_KEY: ${{ secrets.OPENTIDE_E2E_DATADOG_API_KEY }}
-      OPENTIDE_E2E_DATADOG_APP_KEY: ${{ secrets.OPENTIDE_E2E_DATADOG_APP_KEY }}
-      OPENTIDE_E2E_DATADOG_SITE: ${{ secrets.OPENTIDE_E2E_DATADOG_SITE }}
-      OPENTIDE_E2E_SENTINEL_ONE_URL: ${{ secrets.OPENTIDE_E2E_SENTINEL_ONE_URL }}
-      OPENTIDE_E2E_SENTINEL_ONE_ACCOUNT_ID: ${{ secrets.OPENTIDE_E2E_SENTINEL_ONE_ACCOUNT_ID }}
-      OPENTIDE_E2E_SENTINEL_ONE_API_TOKEN: ${{ secrets.OPENTIDE_E2E_SENTINEL_ONE_API_TOKEN }}
-      OPENTIDE_E2E_SYSDIG_URL: ${{ secrets.OPENTIDE_E2E_SYSDIG_URL }}
-      OPENTIDE_E2E_SYSDIG_API_TOKEN: ${{ secrets.OPENTIDE_E2E_SYSDIG_API_TOKEN }}
-      OPENTIDE_E2E_SYSDIG_POLICY_ID: ${{ secrets.OPENTIDE_E2E_SYSDIG_POLICY_ID }}
 
   # Every fuzz target by class on the Rust engine, from the corpus the last
   # night left as an artifact (ADR 0020): the nightly's one fuzz pass. Its

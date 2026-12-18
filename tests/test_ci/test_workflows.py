@@ -500,6 +500,22 @@ def test_each_workflow_has_one_cadence_and_ci_calls_none() -> None:
     assert "schedule" not in triggers(load(WORKFLOWS / "release-check.yml"))
 
 
+def test_the_platform_e2e_tier_runs_three_platforms_in_containers_with_no_secret() -> None:
+    """The tier is Elastic, Splunk and Graylog in containers we run ourselves: no stand-in
+    tenant, no Falco job, no real tenant, so no secret passed in or read (#3995)."""
+    text = (WORKFLOWS / "platform-e2e.yml").read_text(encoding="utf-8")
+    workflow = load(WORKFLOWS / "platform-e2e.yml")
+    assert set(workflow["jobs"]) == {"plan", "build", "containers", "report"}
+    assert "secrets" not in triggers(load(WORKFLOWS / "platform-e2e.yml"))["workflow_call"]
+    assert "secrets." not in text
+    for gone in ("stand-in", "stand_in", "falco", "real-tenant", "real_tenant", "xtask"):
+        assert gone not in text.lower(), gone
+    nightly = load(WORKFLOWS / "nightly.yml")["jobs"]["platform-e2e"]
+    assert "secrets" not in nightly
+    assert nightly["permissions"] == {"contents": "read", "issues": "write"}
+    assert set(workflow["jobs"]["report"]["needs"]) == {"plan", "build", "containers"}
+
+
 def test_the_nightly_report_waits_for_every_job_and_closes_its_issue_on_a_pass() -> None:
     jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
     report = jobs["report"]

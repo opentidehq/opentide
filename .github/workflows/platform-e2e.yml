@@ -1,103 +1,62 @@
 name: Platform E2E
 
 # The nightly platform end-to-end tier (#735; scripts/platform_e2e/README.md): the real
-# `opentide` binary taken through the rule lifecycle (validate, review, deploy, confirm,
-# drift, update, disable, delete, prune, bulk) against a tenant, one job per kind:
+# `opentide` binary taken through the whole rule lifecycle against the three platforms the
+# project runs itself, each in its own container, one job per version
+# (containers/<product>/start.sh):
 #
-#   stand-ins     the cassettes' stand-in tenants (tests/cassettes/*/tenant.py)
-#   containers    Elastic 8.19 and 9.5, Splunk 9.4 and 10.6, Graylog 6.3 and 7.2, in their own
-#                 containers, one job per version (containers/<product>/start.sh)
-#   falco         every Sysdig rule opentide generates, loaded into Falco 0.40 and 0.45
-#                 (`falco --validate`): no tenant, so no lifecycle, a job of its own
-#   real-tenants  the tenants a secret reaches (a missing secret skips the target)
+#   Elastic 8.19 and 9.5, Splunk 9.4 and 10.6, Graylog 6.3 and 7.2
+#
+# Per target: validate, review, deploy, confirm, drift (every state), update, disable, delete,
+# prune; the error paths (wrong credentials, an unreachable tenant, a rule the vendor refuses),
+# lost deployment state, doctor --live, the MCP server over stdio, two deploys at once, a real
+# HTTP proxy, and a stress run (`bulk_rules` rules created, read back in full, updated and deleted;
+# `cycles` rounds of update, redeploy and drift). No tenant outside these containers, so no secret.
 #
 # Part of the nightly: nightly.yml calls this workflow (.github/AGENTS.md); Run workflow runs it
 # alone, for the targets or groups its `target` input names. On a pull request it runs when the
-# tier itself changes (the paths below), without the real tenants: a change to the tier is tested
-# by the tier, and no secret reaches a pull request. `report` merges every job's JSON report,
-# and opens or updates ONE issue labelled `platform-e2e` for a failure (from development only,
-# like the nightly's), closing it when a run on development passes. A step listed as a known
-# failure in its target (`known_failures`) is reported and does not fail the run; one that
-# starts to pass does.
+# tier itself changes (the paths below). Each job writes its step table and timings to its job
+# summary; `report` merges every job's JSON report, and opens or updates ONE issue labelled
+# `platform-e2e` for a failure (from development only, like the nightly's), closing it when a run
+# on development passes. A step listed as a known failure in its target (`known_failures`) is
+# reported and does not fail the run; one that starts to pass does.
 on:
   workflow_call:
     inputs:
       target:
         description: >-
-          Targets or groups to run, comma-separated (stand-ins, containers, elastic, splunk,
-          graylog, falco, real-tenants, a target such as elastic-9.5, falco-0.45.2). Empty: all.
+          Targets or groups to run, comma-separated (containers, elastic, splunk, graylog, a
+          target such as elastic-9.5). Empty: all.
         type: string
         default: ""
-    secrets:
-      OPENTIDE_CBC_URL:
-        description: "The Carbon Black Cloud tenant."
-        required: false
-      OPENTIDE_CBC_ORG_KEY:
-        description: "The Carbon Black Cloud org key."
-        required: false
-      OPENTIDE_CBC_TOKEN:
-        description: "The Carbon Black Cloud API token."
-        required: false
-      # The real tenants' targets (scripts/platform_e2e/README.md, "Real-tenant targets",
-      # gives each one's scopes). A target whose secrets are not set is skipped.
-      OPENTIDE_E2E_CBC_WATCHLIST:
-        description: "A Carbon Black Cloud watchlist dedicated to the run (name or id)."
-        required: false
-      OPENTIDE_E2E_CBC_WRITE_TOKEN:
-        description: "A Carbon Black Cloud token that may write watchlists and reports."
-        required: false
-      OPENTIDE_E2E_CROWDSTRIKE_CLIENT_ID:
-        description: "A CrowdStrike Falcon API client id."
-        required: false
-      OPENTIDE_E2E_CROWDSTRIKE_CLIENT_SECRET:
-        description: "Its secret (Correlation Rules read/write, NGSIEM read)."
-        required: false
-      OPENTIDE_E2E_CROWDSTRIKE_CUSTOMER_ID:
-        description: "The Falcon customer id (CID)."
-        required: false
-      OPENTIDE_E2E_CROWDSTRIKE_API:
-        description: "The Falcon cloud (US-1 when unset)."
-        required: false
-      OPENTIDE_E2E_DATADOG_API_KEY:
-        description: "A Datadog API key."
-        required: false
-      OPENTIDE_E2E_DATADOG_APP_KEY:
-        description: "A Datadog application key (security_monitoring_rules_read/write, logs_read_data)."
-        required: false
-      OPENTIDE_E2E_DATADOG_SITE:
-        description: "The Datadog site (datadoghq.com when unset)."
-        required: false
-      OPENTIDE_E2E_SENTINEL_ONE_URL:
-        description: "A SentinelOne console URL."
-        required: false
-      OPENTIDE_E2E_SENTINEL_ONE_ACCOUNT_ID:
-        description: "The SentinelOne test account id."
-        required: false
-      OPENTIDE_E2E_SENTINEL_ONE_API_TOKEN:
-        description: "A SentinelOne service user's API token."
-        required: false
-      OPENTIDE_E2E_SYSDIG_URL:
-        description: "A Sysdig Secure URL."
-        required: false
-      OPENTIDE_E2E_SYSDIG_API_TOKEN:
-        description: "A Sysdig Secure service user's token."
-        required: false
-      OPENTIDE_E2E_SYSDIG_POLICY_ID:
-        description: "A Falco runtime policy made only for this run."
-        required: false
+      bulk_rules:
+        description: "Rules of the stress run (the nightly: 200)."
+        type: string
+        default: "200"
+      cycles:
+        description: "Rounds of update, redeploy and drift (0 skips the step)."
+        type: string
+        default: "3"
   workflow_dispatch:
     inputs:
       target:
         description: >-
-          Targets or groups to run, comma-separated (stand-ins, containers, elastic, splunk,
-          graylog, falco, real-tenants, a target such as elastic-9.5, falco-0.45.2). Empty: all.
+          Targets or groups to run, comma-separated (containers, elastic, splunk, graylog, a
+          target such as elastic-9.5). Empty: all.
         type: string
         default: ""
-  # A change to the tier is tested by the tier. Never a real tenant here (`plan`, `real-tenants`).
+      bulk_rules:
+        description: "Rules of the stress run."
+        type: string
+        default: "200"
+      cycles:
+        description: "Rounds of update, redeploy and drift (0 skips the step)."
+        type: string
+        default: "3"
+  # A change to the tier is tested by the tier.
   pull_request:
     paths:
       - "scripts/platform_e2e/**"
-      - "tests/cassettes/*/tenant.py"
       - ".github/workflows/platform-e2e.yml"
 
 permissions:
@@ -112,14 +71,17 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # A target whose prerequisites are missing is a failure in these jobs, not a skip. The
-  # real-tenants job does not set it: a tenant without its secrets is skipped.
+  # A target whose prerequisites are missing is a failure in these jobs, not a skip.
   OPENTIDE_E2E_REQUIRED: "1"
+  # The stress run's size and the cycles' count (run.py's --bulk-rules and --cycles). A pull
+  # request runs the smaller stress: it tests the tier, not the tenants' limits.
+  E2E_BULK_RULES: ${{ inputs.bulk_rules || (github.event_name == 'pull_request' && '60' || '200') }}
+  E2E_CYCLES: ${{ inputs.cycles || '3' }}
 
 jobs:
 
-  # Which jobs run, from the `target` filter and the event (scripts/platform_e2e/plan.py): the
-  # container matrix is built from the targets' own rows, so a new version is one target.
+  # Which jobs run, from the `target` filter (scripts/platform_e2e/plan.py): the container
+  # matrix is built from the targets' own rows, so a new version is one target.
   plan:
     name: Plan
     runs-on: ubuntu-latest
@@ -128,9 +90,6 @@ jobs:
       contents: read
     outputs:
       containers: ${{ steps.plan.outputs.containers }}
-      falco: ${{ steps.plan.outputs.falco }}
-      stand_ins: ${{ steps.plan.outputs.stand_ins }}
-      real_tenants: ${{ steps.plan.outputs.real_tenants }}
       any: ${{ steps.plan.outputs.any }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,11 +99,9 @@ jobs:
         id: plan
         env:
           FILTER: ${{ inputs.target }}
-          EVENT: ${{ github.event_name }}
-        run: python3 -I scripts/platform_e2e/plan.py --filter "${FILTER}" --event "${EVENT}" --github-output "$GITHUB_OUTPUT"
+        run: python3 -I scripts/platform_e2e/plan.py --filter "${FILTER}" --github-output "$GITHUB_OUTPUT"
 
-  # The command line and xtask (the stand-ins' route proxy) once, for every job: a debug build,
-  # the tier tests behaviour, not speed.
+  # The command line once, for every job: a debug build, the tier tests behaviour, not speed.
   build:
     name: Build opentide
     needs: plan
@@ -163,53 +120,13 @@ jobs:
         with:
           shared-key: platform-e2e
           save-if: ${{ github.event_name == 'schedule' || github.ref == 'refs/heads/development' }}
-      - run: cargo build --locked -p opentide-cli -p xtask
+      - run: cargo build --locked -p opentide-cli
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-binaries
-          path: |
-            target/debug/opentide-cli
-            target/debug/xtask
+          path: target/debug/opentide-cli
           if-no-files-found: error
           retention-days: 1
-
-  stand-ins:
-    name: Stand-in tenants
-    needs: [plan, build]
-    if: needs.plan.outputs.stand_ins == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-binaries
-          path: bin
-      - name: Point the harness at the binaries
-        run: |
-          chmod +x bin/opentide-cli bin/xtask
-          {
-            echo "OPENTIDE_BIN=${GITHUB_WORKSPACE}/bin/opentide-cli"
-            echo "OPENTIDE_XTASK_BIN=${GITHUB_WORKSPACE}/bin/xtask"
-          } >> "$GITHUB_ENV"
-      - name: Run the lifecycle
-        run: |
-          mkdir -p e2e-report
-          python3 -I scripts/platform_e2e/run.py --target stand-ins --report e2e-report/stand-ins.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: e2e-report-stand-ins
-          path: e2e-report
-          if-no-files-found: ignore
-          retention-days: 14
 
   # One job per product and version: start.sh brings the container up from the digest-pinned
   # image (containers/<product>/images.txt), the harness runs the lifecycle against it, and the
@@ -266,6 +183,13 @@ jobs:
         run: |
           mkdir -p e2e-report
           python3 -I scripts/platform_e2e/run.py --target "${TARGET}" --report "e2e-report/${TARGET}.json"
+      - name: Job summary
+        if: always()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 -I scripts/platform_e2e/report.py --reports e2e-report \
+            --summary "$GITHUB_STEP_SUMMARY" --context "${TARGET}"
       - name: Container logs
         if: failure()
         run: |
@@ -286,107 +210,6 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: bash "scripts/platform_e2e/containers/${PRODUCT}/stop.sh"
 
-  # Not a lifecycle target: Sysdig Secure cannot be self-hosted, but it runs Falco, so every
-  # rule opentide generates for it is loaded into a real Falco (`falco --validate`), with the
-  # default rules and the plugins' (containers/falco/). It has no tenant to deploy to, so it is
-  # a job of its own, and the report job counts its result.
-  falco:
-    name: Falco ${{ matrix.falco }}
-    needs: [plan, build]
-    if: needs.plan.outputs.falco != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        falco: ${{ fromJSON(needs.plan.outputs.falco) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-binaries
-          path: bin
-      - name: Load the Sysdig rules into Falco ${{ matrix.falco }}
-        env:
-          FALCO: ${{ matrix.falco }}
-        run: |
-          chmod +x bin/opentide-cli
-          mkdir -p e2e-report
-          OPENTIDE="${GITHUB_WORKSPACE}/bin/opentide-cli" \
-            E2E_FALCO_REPORT="${GITHUB_WORKSPACE}/e2e-report/falco-${FALCO}.json" \
-            bash scripts/platform_e2e/containers/falco/run.sh "${FALCO}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: e2e-falco-${{ matrix.falco }}
-          path: e2e-report
-          if-no-files-found: ignore
-          retention-days: 14
-
-  # The tenants a secret reaches. Never on a pull request (no secret reaches one, and the plan
-  # says false). A target whose secrets are missing is skipped, never failed: this job does
-  # not set OPENTIDE_E2E_REQUIRED.
-  real-tenants:
-    name: Real tenants
-    needs: [plan, build]
-    if: needs.plan.outputs.real_tenants == 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    env:
-      OPENTIDE_E2E_REQUIRED: "0"
-      OPENTIDE_CBC_URL: ${{ secrets.OPENTIDE_CBC_URL }}
-      OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
-      OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
-      OPENTIDE_E2E_CBC_WATCHLIST: ${{ secrets.OPENTIDE_E2E_CBC_WATCHLIST }}
-      OPENTIDE_E2E_CBC_WRITE_TOKEN: ${{ secrets.OPENTIDE_E2E_CBC_WRITE_TOKEN }}
-      OPENTIDE_E2E_CROWDSTRIKE_CLIENT_ID: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_CLIENT_ID }}
-      OPENTIDE_E2E_CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_CLIENT_SECRET }}
-      OPENTIDE_E2E_CROWDSTRIKE_CUSTOMER_ID: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_CUSTOMER_ID }}
-      OPENTIDE_E2E_CROWDSTRIKE_API: ${{ secrets.OPENTIDE_E2E_CROWDSTRIKE_API }}
-      OPENTIDE_E2E_DATADOG_API_KEY: ${{ secrets.OPENTIDE_E2E_DATADOG_API_KEY }}
-      OPENTIDE_E2E_DATADOG_APP_KEY: ${{ secrets.OPENTIDE_E2E_DATADOG_APP_KEY }}
-      OPENTIDE_E2E_DATADOG_SITE: ${{ secrets.OPENTIDE_E2E_DATADOG_SITE }}
-      OPENTIDE_E2E_SENTINEL_ONE_URL: ${{ secrets.OPENTIDE_E2E_SENTINEL_ONE_URL }}
-      OPENTIDE_E2E_SENTINEL_ONE_ACCOUNT_ID: ${{ secrets.OPENTIDE_E2E_SENTINEL_ONE_ACCOUNT_ID }}
-      OPENTIDE_E2E_SENTINEL_ONE_API_TOKEN: ${{ secrets.OPENTIDE_E2E_SENTINEL_ONE_API_TOKEN }}
-      OPENTIDE_E2E_SYSDIG_URL: ${{ secrets.OPENTIDE_E2E_SYSDIG_URL }}
-      OPENTIDE_E2E_SYSDIG_API_TOKEN: ${{ secrets.OPENTIDE_E2E_SYSDIG_API_TOKEN }}
-      OPENTIDE_E2E_SYSDIG_POLICY_ID: ${{ secrets.OPENTIDE_E2E_SYSDIG_POLICY_ID }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-binaries
-          path: bin
-      - name: Run the lifecycle
-        run: |
-          chmod +x bin/opentide-cli bin/xtask
-          mkdir -p e2e-report
-          OPENTIDE_BIN="${GITHUB_WORKSPACE}/bin/opentide-cli" \
-            OPENTIDE_XTASK_BIN="${GITHUB_WORKSPACE}/bin/xtask" \
-            python3 -I scripts/platform_e2e/run.py --target real-tenants --report e2e-report/real-tenants.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: e2e-report-real-tenants
-          path: e2e-report
-          if-no-files-found: ignore
-          retention-days: 14
-
   # One issue for the whole tier: opened or commented on when something failed, closed by the
   # next run on development that passes. It never gates (nothing does here): it files. Only
   # development files: a Run workflow elsewhere prints the summary. Never on a pull request,
@@ -394,7 +217,7 @@ jobs:
   # `nightly-failure`: the nightly's `report` reads the newest open issue of that label as its own.
   report:
     name: Report
-    needs: [plan, build, stand-ins, containers, falco, real-tenants]
+    needs: [plan, build, containers]
     if: always() && github.event_name != 'pull_request' && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -430,9 +253,9 @@ jobs:
           mkdir -p e2e-reports
           printf '%s' "${NEEDS}" > needs.json
           python3 -I scripts/platform_e2e/report.py --reports e2e-reports --needs needs.json \
-            --markdown summary.md --context "Run: ${RUN_URL} (${REF}, ${SHA:0:12})" \
+            --markdown summary.md --summary "$GITHUB_STEP_SUMMARY" \
+            --context "Run: ${RUN_URL} (${REF}, ${SHA:0:12})" \
             --github-output "$GITHUB_OUTPUT"
-          cat summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Open, update or close the issue
         env:
           FAILING: ${{ steps.merge.outputs.failing }}

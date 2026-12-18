@@ -183,7 +183,7 @@ through `validate` and the language server, ~4 min of debug binary, so not in `r
 ([`coverage.yml`](workflows/coverage.yml)), `benchmarks` ([`bench.yml`](workflows/bench.yml), the
 budgeted Rust benchmarks and the language server's cold start, native and WASI, held to
 `tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
-oracles, with the Carbon Black Cloud tenant: its three secrets, passed by name), `platform-e2e` ([`platform-e2e.yml`](workflows/platform-e2e.yml): below) and `fuzz`
+oracles, with the Carbon Black Cloud tenant: its three secrets, passed by name), `platform-e2e` ([`platform-e2e.yml`](workflows/platform-e2e.yml): below, no secret) and `fuzz`
 ([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target on the Rust engine by class, the nightly's one
 fuzz pass: `plan`, a `fuzz` job per shard, `merge` for the corpus, `throughput` (inputs a second per target against its class's `floor_inputs` in `xtask/fuzz.toml`, #2890: a step-summary table and a warning per slow target, never a failure) and `report`, which opens one issue per
 new crash signature and alone holds `issues: write`; below), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
@@ -397,18 +397,17 @@ trigger stays harmless.
   `fuzz`, `merge` and `report` jobs, so the corpus lineage is one. `classes.rs` holds the rotation to the `deep` class.
 - [`platform-e2e.yml`](workflows/platform-e2e.yml) is the nightly platform end-to-end tier (#735,
   [`scripts/platform_e2e/README.md`](../scripts/platform_e2e/README.md), `docs/internal/test-plan.md`):
-  the real `opentide` binary through the rule lifecycle against a tenant. nightly.yml calls it (its
-  `platform-e2e` job passes the secrets by name and caps `issues: write`); Run workflow runs it with a
-  `target` filter (targets, groups, `falco-<version>`); a pull request that changes
-  `scripts/platform_e2e/**`, `tests/cassettes/*/tenant.py` or the workflow runs it, without the real
-  tenants and without `report`. Jobs: `plan` (`plan.py`: the matrices from the filter and the event),
-  `build` (`opentide-cli` and `xtask`, debug, one artifact for every job), `stand-ins` (the
-  cassettes' stand-in tenants), `containers` (a matrix, one job per product and version: Elastic
-  8.19 and 9.5, Splunk 9.4 and 10.6, Graylog 6.3 and 7.2; `start.sh` from digest-pinned images, the
-  generated secrets masked, `stop.sh` in an `if: always()` step, container logs on a failure),
-  `falco` (a matrix, 0.40 and 0.45: Sysdig's rules loaded into the real Falco, no tenant, so no
-  lifecycle), `real-tenants` (the tenants a secret reaches; a missing secret skips the target; never on a
-  pull request) and `report` (`report.py` merges every job's JSON report; from `development` it opens
+  the real `opentide` binary through the whole rule lifecycle, the error paths, lost state, `doctor
+  --live`, the MCP server, two deploys at once, a real HTTP proxy and a stress run, against Elastic,
+  Splunk and Graylog in containers we run ourselves. No other tenant, so no secret: nightly.yml's
+  `platform-e2e` job passes none and caps `issues: write`. Run workflow runs it with a `target` filter
+  (targets, groups), `bulk_rules` (the stress run's size, 200) and `cycles`; a pull request that changes
+  `scripts/platform_e2e/**` or the workflow runs it (stress of 60), without `report`. Jobs: `plan`
+  (`plan.py`: the matrix from the filter), `build` (`opentide-cli`, debug, one artifact for every job),
+  `containers` (a matrix, one job per product and version: Elastic 8.19 and 9.5, Splunk 9.4 and 10.6,
+  Graylog 6.3 and 7.2; `start.sh` from digest-pinned images, the generated secrets masked, `stop.sh` in
+  an `if: always()` step, the step table and timings in the job summary, container logs on a failure)
+  and `report` (`report.py` merges every job's JSON report into the summary; from `development` it opens
   or comments on **one** issue, "Nightly platform e2e: failures", label `platform-e2e` (not
   `nightly-failure`: the nightly's own `report` reads the newest open issue of that label as its own), and closes it on a pass).
   A step listed as a known failure of its target is reported and does not fail; one that passes
