@@ -13,8 +13,9 @@
 //!   leaves the other direction out (`excluded`).
 //! - **Toward the tenant** is `opentide deploy`, narrowed to exactly the
 //!   drifted objects of one tenant ([`super::deploy_send`] with its `tenants`
-//!   and `definitions` narrowing): rules and memberships by the rule's uuid,
-//!   Falco definitions by their key on the tenant. Nothing else writes to a
+//!   `definitions` and `splunk_macros` narrowing): rules and memberships by
+//!   the rule's uuid, Falco definitions by their key on the tenant, Splunk
+//!   search macros by their identity on the tenant. Nothing else writes to a
 //!   tenant, so preflight, the write check, `max_changed_rules`, the
 //!   strategies and the refusals all apply.
 //! - **Toward the repository** is the write-back engine
@@ -30,6 +31,8 @@ use std::path::Path;
 
 use indexmap::IndexMap;
 use opentide_connectors::Registry;
+use opentide_connectors::splunk::kinds as splunk_kinds;
+use opentide_connectors::splunk::macros::Identity;
 use opentide_connectors::sysdig::kinds as sysdig_kinds;
 use opentide_workspace::sysdig_falco::{Key, Kind};
 
@@ -60,7 +63,7 @@ pub const DRIFT_FIX_INVALID: &str = "drift_fix_invalid";
 pub const REASON_CODES: &[(&str, &str)] = &[
     (
         "definition_key_unknown",
-        "a Falco definition's key was not understood, so it cannot be deployed",
+        "a Falco definition's or a Splunk search macro's key was not understood, so it cannot be deployed",
     ),
     (
         "definition_unresolved",
@@ -638,13 +641,24 @@ fn by_state(index: usize, finding: &Finding, direction: Direction, args: &Args) 
 struct Group {
     uuids: Vec<String>,
     definitions: Vec<(String, Key)>,
+    splunk_macros: Vec<(String, Identity)>,
     fixes: Vec<usize>,
 }
 
 /// The id a deploy's result row names the object of *finding* by: a rule's
-/// uuid, a Falco entry's `kind/name[/append]`.
+/// uuid, a Falco entry's `kind/name[/append]`, a Splunk search macro's
+/// `splunk_macro/<app>/<stanza>`.
 fn row_id(finding: &Finding) -> Option<String> {
     let expected = &finding.expected;
+    if expected.kind == splunk_kinds::SEARCH_MACRO {
+        let identity = splunk_kinds::identity_of(expected.key.as_ref()?)?;
+        return Some(format!(
+            "{}/{}/{}",
+            super::deploy_macros::KIND,
+            identity.app,
+            identity.stanza()
+        ));
+    }
     if expected.kind == sysdig_kinds::FALCO_DEFINITION {
         let key = definition_key(finding)?;
         Some(format!(
@@ -697,6 +711,16 @@ fn apply(
                 continue;
             };
             group.definitions.push((expected.tenant.clone(), key));
+        } else if expected.kind == splunk_kinds::SEARCH_MACRO {
+            let Some(identity) = expected.key.as_ref().and_then(splunk_kinds::identity_of) else {
+                fix.result = Resolved::Failed;
+                fix.reason = Some("the search macro's key was not understood".to_owned());
+                fix.reason_code = Some("definition_key_unknown".to_owned());
+                continue;
+            };
+            group
+                .splunk_macros
+                .push((expected.tenant.clone(), identity));
         } else if !group.uuids.contains(&expected.uuid) {
             group.uuids.push(expected.uuid.clone());
         }
@@ -739,6 +763,7 @@ fn apply(
             // (`deploy_send::reading::promotes`).
             tenants: vec![tenant.clone()],
             definitions: group.definitions,
+            splunk_macros: group.splunk_macros,
             ..deploy_send::Args::default()
         };
         let sent = deploy_send::run(

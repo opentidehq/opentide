@@ -158,6 +158,12 @@ struct Scripted {
     closed: Arc<Mutex<HashMap<String, Result<Closures, Failure>>>>,
     /// What the store was asked.
     asked: Arc<Mutex<Vec<StoreAsked>>>,
+    /// The event ids whose searches answer a truncated result.
+    truncated: Arc<Mutex<Vec<u32>>>,
+    /// The event ids whose searches the tenant refuses.
+    refused: Arc<Mutex<Vec<u32>>>,
+    /// Whether the rules' sources hold no event at all.
+    silent: bool,
     /// Whether the platform has an alert store.
     has_store: bool,
     /// The platform's id (`sentinel`, or a platform that keeps deployment state).
@@ -173,6 +179,9 @@ impl Scripted {
             failures: Arc::default(),
             closed: Arc::default(),
             asked: Arc::default(),
+            truncated: Arc::default(),
+            refused: Arc::default(),
+            silent: false,
             has_store,
             platform: "sentinel",
         }
@@ -222,6 +231,45 @@ impl Scripted {
 
     fn real(&self, n: u32, count: Result<u64, ()>) {
         self.real.lock().unwrap().insert(uuid(n), count);
+    }
+
+    /// The sources of the rules hold no event.
+    fn silent(self) -> Self {
+        Self {
+            silent: true,
+            ..self
+        }
+    }
+
+    /// The searches for the event id `id` answer a truncated result: a lower
+    /// bound, so the rule is `incomplete`.
+    fn truncates(&self, id: u32) {
+        self.truncated.lock().unwrap().push(id);
+    }
+
+    /// The tenant refuses the searches for the event id `id`.
+    fn refuses(&self, id: u32) {
+        self.refused.lock().unwrap().push(id);
+    }
+
+    fn names(list: &Mutex<Vec<u32>>, text: &str) -> bool {
+        list.lock()
+            .unwrap()
+            .iter()
+            .any(|id| text.contains(&id.to_string()))
+    }
+
+    fn refusal(&self, text: &str) -> Result<(), ConnectorError> {
+        if Self::names(&self.refused, text) {
+            return Err(ConnectorError::Refused {
+                platform: "sentinel".into(),
+                tenant: "prod".into(),
+                status: None,
+                message: "vendor words that no report may print".into(),
+                detail: None,
+            });
+        }
+        Ok(())
     }
 
     fn searches(&self) -> usize {
@@ -348,12 +396,13 @@ impl Backtester for Scripted {
     ) -> BoxFuture<'a, Result<Rows, ConnectorError>> {
         Box::pin(async move {
             let per_day = self.serve(&request.text);
+            self.refusal(&request.text)?;
             Ok(Rows {
                 observations: events(per_day, &request.span)
                     .into_iter()
                     .map(Observation::new)
                     .collect(),
-                truncated: false,
+                truncated: Self::names(&self.truncated, &request.text),
                 partial: false,
             })
         })
@@ -366,6 +415,7 @@ impl Backtester for Scripted {
     ) -> BoxFuture<'a, Result<Bins, ConnectorError>> {
         Box::pin(async move {
             let per_day = self.serve(&request.text);
+            self.refusal(&request.text)?;
             let width = i64::try_from(request.bin.as_secs()).unwrap().max(1);
             let mut counts: std::collections::BTreeMap<i64, u64> =
                 std::collections::BTreeMap::new();
@@ -383,7 +433,7 @@ impl Backtester for Scripted {
                         group: Vec::new(),
                     })
                     .collect(),
-                truncated: false,
+                truncated: Self::names(&self.truncated, &request.text),
                 partial: false,
             })
         })
@@ -396,7 +446,7 @@ impl Backtester for Scripted {
     ) -> BoxFuture<'a, Result<SourceEvents, ConnectorError>> {
         Box::pin(async {
             Ok(SourceEvents {
-                events: 1_000,
+                events: if self.silent { 0 } else { 1_000 },
                 partial: false,
             })
         })
@@ -888,6 +938,67 @@ fn an_unreachable_store_is_unreachable_and_says_no_vendor_words() {
     let printed =
         opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
     assert!(!printed.contains("vendor words"), "{printed}");
+}
+
+/// A rule whose backtest could not be measured is not compared with the store,
+/// whatever the store holds for it: one the tenant refuses is `unreachable`
+/// with the backtest's own cause, one whose count is only a lower bound is
+/// `incomplete` with none, and the store is asked for neither.
+#[test]
+fn a_rule_that_was_not_measured_in_full_is_never_compared() {
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &block("PRODUCTION", 4689))),
+        ("c", rule(3, &block("PRODUCTION", 4690))),
+    ]);
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2), (4690, 2)], true);
+    scripted.refuses(4689);
+    scripted.truncates(4690);
+    for n in 1..=3 {
+        scripted.real(n, Ok(28));
+    }
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        statuses(&report),
+        vec![
+            row(1, "prod", "calibrated"),
+            row(2, "prod", "unreachable"),
+            row(3, "prod", "incomplete"),
+        ]
+    );
+    let rules = list(&report, "rules");
+    assert_eq!(text(&rules[1], "cause"), "query_rejected");
+    assert_eq!(text(&rules[2], "cause"), "");
+    assert_eq!(scripted.asked_ids(), vec![uuid(1)]);
+    let printed =
+        opentide_cli::json::document_text(&Json::Object(report.outcome.data.clone()), true);
+    assert!(!printed.contains("vendor words"), "{printed}");
+}
+
+/// A rule the backtest cannot replay (`unsupported`, with its reason) and one
+/// whose source held no event (`no_data`) are not compared with the store
+/// either, whatever the store holds for them.
+#[test]
+fn a_rule_that_cannot_be_replayed_or_has_no_data_is_never_compared() {
+    let odd = rule(1, &block("PRODUCTION", 4688)).replace("SingleAlert", "Odd");
+    let ws = repo(&[("a", odd), ("b", rule(2, &block("PRODUCTION", 4689)))]);
+    let scripted = Scripted::new(&[(4688, 2)], true).silent();
+    scripted.real(1, Ok(28));
+    scripted.real(2, Ok(28));
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        statuses(&report),
+        vec![row(1, "prod", "unsupported"), row(2, "prod", "no_data")]
+    );
+    let rules = list(&report, "rules");
+    assert_eq!(
+        text(&rules[0], "cause"),
+        "grouping.event \"Odd\" is neither SingleAlert nor AlertPerResult"
+    );
+    assert_eq!(text(&rules[1], "cause"), "");
+    assert!(scripted.asked_ids().is_empty());
 }
 
 /// A rule whose alerts the store shows were closed in bulk (10 or more together,

@@ -34,6 +34,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use super::path::{self, PatSeg, Segment};
+use crate::splunk::kinds as splunk;
 use crate::sysdig::kinds as sysdig;
 
 /// The code of every fault in the policy.
@@ -48,14 +49,26 @@ pub const FILE: &str = ".opentide/configurations/drift.toml";
 pub const RULE: &str = "rule";
 /// The object kinds a policy can name: every kind drift compares (specifications
 /// `specs/drift.md`, *The starting kinds*).
-pub const KINDS: [&str; 4] = [
+pub const KINDS: [&str; 5] = [
     RULE,
     sysdig::FALCO_DEFINITION,
     sysdig::POLICY_MEMBERSHIP,
     sysdig::POLICY_NAME,
+    splunk::SEARCH_MACRO,
 ];
-/// The platform the kinds other than `rule` belong to.
-const SYSDIG: &str = "sysdig";
+
+/// The one platform a kind other than `rule` has objects on: Sysdig's three,
+/// Splunk's search macros. `None` for `rule`, on every platform.
+#[must_use]
+pub fn platform_of(kind: &str) -> Option<&'static str> {
+    if sysdig::KINDS.contains(&kind) {
+        Some("sysdig")
+    } else if splunk::KINDS.contains(&kind) {
+        Some("splunk")
+    } else {
+        None
+    }
+}
 /// `inflight_max_age` when the file does not set it.
 pub const DEFAULT_INFLIGHT_MAX_AGE: u64 = 14;
 
@@ -810,7 +823,8 @@ fn platform_name(
     None
 }
 
-/// What a kind allows of a rule: a Sysdig kind only on `sysdig`, and only the
+/// What a kind allows of a rule: a Sysdig kind only on `sysdig`, a Splunk kind
+/// only on `splunk`, and only the
 /// directions it supports. *platform* and *direction* come with the span of
 /// their value.
 fn kind_checks(
@@ -821,13 +835,14 @@ fn kind_checks(
     found: &mut Found,
 ) {
     if let Some((platform, span)) = platform
-        && kind != RULE
-        && platform != SYSDIG
+        && let Some(home) = platform_of(kind)
+        && platform != home
     {
+        let owner = if home == "sysdig" { "Sysdig" } else { "Splunk" };
         found.at(
             &span,
             format!(
-                "policy {number}: kind `{kind}` is a Sysdig kind: it has no objects on \
+                "policy {number}: kind `{kind}` is a {owner} kind: it has no objects on \
                  platform `{platform}`"
             ),
         );

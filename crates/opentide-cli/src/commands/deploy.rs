@@ -427,6 +427,7 @@ fn finish(
 ) {
     with_retirements(dry, args, cx, workspace, owned);
     with_definitions(dry, args, workspace, owned);
+    with_macros(dry, args, cx, workspace, owned);
     super::deploy_replace::with_replacements(dry, workspace);
     super::deploy_bindings::with_policies(dry, workspace, owned);
     with_bulk(dry, args, cx, owned);
@@ -632,6 +633,84 @@ fn with_definitions(
         return;
     }
     append_changes(dry, rows, run.changes());
+}
+
+/// The Splunk search macros of `splunk.toml` the run would write, each a row
+/// of the plan (splunk-macros-1.0, "Plan, dry run, and `--json`"): a file
+/// that breaks a constraint, or a create its tenant's snapshot shows taken
+/// (`splunk_macro_name_taken`), fails the dry run as it refuses the run.
+fn with_macros(
+    dry: &mut DryRun,
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+) {
+    if !dry.outcome.ok() {
+        return;
+    }
+    let Ok(runs) = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    ) else {
+        return;
+    };
+    let rules = planned_rules(dry, super::deploy_macros::PLATFORM);
+    let run = super::deploy_macros::plan(&super::deploy_macros::Search {
+        workspace,
+        owned,
+        runs: &runs,
+        platform: args.platform.as_deref(),
+        retire: args.retire_definitions,
+        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        keys: &[],
+        rules: &rules,
+        env: cx.env,
+    });
+    let mut issues = run.issues.clone();
+    if issues.is_empty() {
+        issues = super::deploy_macros::names_taken(&run, workspace);
+    }
+    if let Some(issue) = issues.first() {
+        let message = issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        *dry = failed_with(issue.code, message);
+        return;
+    }
+    let rows = super::deploy_macros::rows(&run, workspace);
+    if rows.is_empty() {
+        return;
+    }
+    append_changes(dry, rows, run.changes());
+}
+
+/// The rules the plan sends to each tenant of *platform*: what a narrowed
+/// run's definitions and macros are named by.
+fn planned_rules(dry: &DryRun, platform: &str) -> indexmap::IndexMap<String, Vec<String>> {
+    let mut rules: indexmap::IndexMap<String, Vec<String>> = indexmap::IndexMap::new();
+    if let Some(Json::Object(tenants)) = dry
+        .result
+        .get("tenants")
+        .and_then(|platforms| platforms.get(platform))
+    {
+        for (tenant, uuids) in tenants {
+            if let Json::Array(uuids) = uuids {
+                rules.insert(
+                    tenant.clone(),
+                    uuids
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+        }
+    }
+    rules
 }
 
 /// *rows* added to the plan's `changes`, *counted* added to its tally: the

@@ -325,6 +325,89 @@ fn splunk_drift_is_the_deploys_check_and_explains_it() {
     );
 }
 
+/// `body` as `opentide deploy --dry-run` shows the request of a deployer
+/// platform: the list of its writes, here the one write that sends `body`.
+fn dry_run_shape(method: &str, url: &str, body: &Json) -> Json {
+    let mut write = opentide_compile::json::Object::new();
+    write.insert("method".into(), Json::str(method));
+    write.insert("url".into(), Json::str(url));
+    write.insert("body".into(), body.clone());
+    Json::Array(vec![Json::Object(write)])
+}
+
+/// Every case of `platform` audited with its body in the dry run's shape
+/// (`wrapped`) gives the audit of the body alone: the verdict and each
+/// difference. `audit` is the platform's read-back comparison, and `method`
+/// the method of the write that sends a body. The seam `drift_parity`'s other
+/// tests leave open: drift hands an auditor the dry run's body, which these
+/// platforms' fixtures (the specifications') hold unwrapped.
+fn check_dry_run_shape(
+    platform: &str,
+    url: &str,
+    method: fn(&Json) -> &'static str,
+    audit: fn(&AuditRequest, &Json) -> Audit,
+) {
+    let all = cases(platform);
+    assert!(all.len() >= 10, "{platform} has {} cases", all.len());
+    let mut in_sync = 0;
+    for case in all {
+        let name = format!("{platform}/{}", case.name);
+        let bare = audit(&case.request, &case.held);
+        let request = AuditRequest {
+            body: dry_run_shape(method(&case.request.body), url, &case.request.body),
+            ..case.request.clone()
+        };
+        let wrapped = audit(&request, &case.held);
+        assert_eq!(wrapped.state, bare.state, "{name}");
+        assert_eq!(
+            wrapped.differences.iter().map(four).collect::<Vec<_>>(),
+            bare.differences.iter().map(four).collect::<Vec<_>>(),
+            "{name}"
+        );
+        // And is the verdict the fixture holds.
+        assert_eq!(wrapped.state.name(), case.state, "{name}");
+        in_sync += usize::from(wrapped.state == AuditState::InSync);
+    }
+    assert!(in_sync > 0, "{platform}: no case is in sync");
+}
+
+#[test]
+fn crowdstrike_drift_reads_the_body_of_the_dry_runs_write() {
+    check_dry_run_shape(
+        "crowdstrike",
+        "https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1",
+        // An update's body is the one-rule list; a create's, the rule.
+        |body| {
+            if body.as_array().is_some() {
+                "PATCH"
+            } else {
+                "POST"
+            }
+        },
+        |request, held| crowdstrike::audit_held(request, Some(held)),
+    );
+}
+
+#[test]
+fn sentinel_one_drift_reads_the_body_of_the_dry_runs_write() {
+    check_dry_run_shape(
+        "sentinel_one",
+        "https://s1.invalid/web/api/v2.1/cloud-detection/rules/1900000000000000001",
+        |_| "PUT",
+        |request, held| sentinel_one::audit_held(request, Some(held)),
+    );
+}
+
+#[test]
+fn defender_drift_reads_the_body_of_the_dry_runs_write() {
+    check_dry_run_shape(
+        "microsoft_defender",
+        "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-id",
+        |_| "PATCH",
+        |request, held| microsoft_defender::audit_held(request, (!held.is_null()).then_some(held)),
+    );
+}
+
 /// One Sysdig case: the rule the tenant answers (`None`: it answers `404`
 /// naming the rule), the policies it lists and the ones deployment state
 /// records for the rule. `held/<case>.json` is

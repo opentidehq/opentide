@@ -2005,6 +2005,10 @@ exit: 0
       "meaning": "A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`."
     },
     {
+      "code": "splunk_macro_changed",
+      "meaning": "A Splunk search macro was written on the tenant since the last deploy, and deploy overwrites it."
+    },
+    {
       "code": "splunk_macro_config",
       "meaning": "`macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape."
     },
@@ -2029,8 +2033,24 @@ exit: 0
       "meaning": "With its macro calls expanded, a Splunk rule's search does not parse."
     },
     {
+      "code": "splunk_macro_failed",
+      "meaning": "Splunk refused a search macro's write, so the saved searches that call it are held back."
+    },
+    {
+      "code": "splunk_macro_in_use",
+      "meaning": "A Splunk search macro to retire is still called."
+    },
+    {
+      "code": "splunk_macro_managed",
+      "meaning": "A Splunk search macro to retire is shipped by an app, so it is not deleted."
+    },
+    {
       "code": "splunk_macro_name",
       "meaning": "A `[[macros]]` entry's `name` is not a Splunk macro name."
+    },
+    {
+      "code": "splunk_macro_name_taken",
+      "meaning": "A Splunk search macro deploy would create is already on the tenant, and the state file does not record it."
     },
     {
       "code": "splunk_macro_not_deployed",
@@ -2041,12 +2061,44 @@ exit: 0
       "meaning": "A Splunk rule calls a macro that exists only in another app, shared with that app alone."
     },
     {
+      "code": "splunk_macro_overwritten",
+      "meaning": "A Splunk search macro read back after deploy's write is not what deploy sent."
+    },
+    {
+      "code": "splunk_macro_recreated",
+      "meaning": "A Splunk search macro the state file records was gone from the tenant, and deploy created it again."
+    },
+    {
+      "code": "splunk_macro_retirable",
+      "meaning": "A Splunk search macro the state file records is no longer in the file for the tenant, and is kept until a run retires definitions."
+    },
+    {
+      "code": "splunk_macro_retire_skipped",
+      "meaning": "A Splunk search macro was not retired because a saved search of the run failed on the tenant."
+    },
+    {
       "code": "splunk_macro_tenant",
       "meaning": "A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`."
     },
     {
+      "code": "splunk_macro_unconfirmed",
+      "meaning": "A Splunk macro create got no answer, or a server error, and a read did not show it landed."
+    },
+    {
       "code": "splunk_macro_unknown",
       "meaning": "A Splunk rule calls a macro that no step of the resolution holds."
+    },
+    {
+      "code": "splunk_macro_unverified",
+      "meaning": "A Splunk search macro to retire is on a tenant with no committed snapshot."
+    },
+    {
+      "code": "splunk_snapshot_drift",
+      "meaning": "A Splunk tenant's snapshot in the workspace differs from the tenant."
+    },
+    {
+      "code": "splunk_sync_failed",
+      "meaning": "A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace."
     },
     {
       "code": "sysdig_create_unconfirmed",
@@ -2581,13 +2633,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "642 diagnostic codes",
+  "message": "655 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 642
+    "codes": 655
   }
 }
 

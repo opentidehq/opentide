@@ -409,9 +409,8 @@ async fn count_tenant(
             GateStatus::Incomplete | GateStatus::Skipped => {
                 Counted::Row(row_of(entry, result, Outcome::Incomplete, None))
             }
-            _ if result.measurement.fidelity.is_none() => {
-                Counted::Row(row_of(entry, result, Outcome::Incomplete, None))
-            }
+            // Every other status was graded on a count (the gate gives one with no
+            // figures only `skipped`, `unreachable` or `unsupported`, above).
             _ => match (store, &connection) {
                 (None, _) => Counted::Row(row_of(
                     entry,
@@ -480,7 +479,6 @@ async fn compared(
         }),
         // A store that cannot show how its alerts were closed counts the rule.
         Ok(_) => Counted::Row(Row {
-            outcome: Outcome::Calibrated,
             backtest: Some(result.measurement.alerts),
             real: Some(counted),
             ..row_of(entry, result, Outcome::Calibrated, None)

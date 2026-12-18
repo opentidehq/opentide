@@ -123,12 +123,16 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "drift.fix",
             "backtest",
         ],
-        122,
+        125,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
-    // `sync sysdig` (#3452).
-    ("query", &["query", "validate.query", "sync.sysdig"], 82),
+    // `sync sysdig` (#3452) and `sync splunk` (#3554).
+    (
+        "query",
+        &["query", "validate.query", "sync.sysdig", "sync.splunk"],
+        86,
+    ),
     // The MISP destinations served from cassettes.
     (
         "share",

@@ -6,6 +6,7 @@
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use opentide_cli::commands::drift::{Args, Context, run_with};
@@ -13,8 +14,8 @@ use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditFailure, AuditState, BoxFuture, KindAuditor, KindFinding, KindRequest,
-    Platform, TenantContext,
+    Audit, AuditError, AuditFailure, AuditRequest, AuditState, Auditor, BoxFuture, KindAuditor,
+    KindFinding, KindRequest, Platform, TenantContext,
 };
 
 /// A Sysdig whose every read of an object other than a rule fails with
@@ -239,4 +240,66 @@ fn the_kinds_of_sysdig_follow_the_platforms_the_run_names() {
             "{platforms:?}"
         );
     }
+}
+
+/// A Sysdig that holds every policy under the name the repository gives it
+/// and counts the runs it was told to begin.
+struct Counting {
+    begun: Arc<AtomicUsize>,
+}
+
+impl Auditor for Counting {
+    fn begin_run(&self) {
+        self.begun.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn audit<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        _request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        Box::pin(async { Err(AuditError::new(AuditFailure::Crashed)) })
+    }
+}
+
+impl KindAuditor for Counting {
+    fn audit_kind<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a KindRequest,
+    ) -> BoxFuture<'a, Result<Vec<KindFinding>, AuditError>> {
+        InSync.audit_kind(cx, request)
+    }
+}
+
+impl Platform for Counting {
+    fn id(&self) -> &'static str {
+        "sysdig"
+    }
+
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+
+    fn kind_auditor(&self) -> Option<&dyn KindAuditor> {
+        Some(self)
+    }
+}
+
+/// A run that reads only the objects of Sysdig that are not rules, with no
+/// Sysdig rule to begin the run, begins it before any tenant is read: once,
+/// so that the tenant is read afresh and not twice over.
+#[test]
+fn a_run_of_kinds_alone_begins_the_sysdig_run_once() {
+    let ws = workspace();
+    let begun = Arc::new(AtomicUsize::new(0));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Counting {
+            begun: Arc::clone(&begun),
+        }))
+        .unwrap();
+    let report = run(ws.path(), &names(), &registry);
+    assert_eq!(count(&report, "in_sync"), Json::from(2usize));
+    assert_eq!(begun.load(Ordering::SeqCst), 1);
 }

@@ -1421,3 +1421,61 @@ fn the_command_is_listed_and_eleven_capabilities_are_available() {
         .count();
     assert_eq!(available, 11);
 }
+
+// ---- a tenant's own setup -------------------------------------------------
+
+/// Each tenant is routed with its own `[tenants.setup]`: an Exabeam rule is
+/// not counted on the tenant whose setup has `test_mode = true`, and counted
+/// on the one whose setup has not, never the other way round.
+#[test]
+fn each_tenant_is_routed_with_its_own_setup() {
+    let ws = workspace(&[]);
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/exabeam.toml",
+        r#"[platform]
+enabled = true
+name = "Exabeam"
+
+[[tenants]]
+name = "live"
+strategies = ["RELEASE"]
+[tenants.setup]
+region = "eu"
+client_id = "$EXABEAM_CLIENT_ID"
+client_secret = "$EXABEAM_CLIENT_SECRET"
+
+[[tenants]]
+name = "trial"
+strategies = ["RELEASE"]
+[tenants.setup]
+region = "eu"
+test_mode = true
+client_id = "$EXABEAM_CLIENT_ID"
+client_secret = "$EXABEAM_CLIENT_SECRET"
+"#,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &rule(
+            1,
+            "  exabeam:\n    schema: platform::exabeam::1.0\n    status: PRODUCTION\n    sequences:\n      - query: 'a'\n",
+        ),
+    );
+    let report = plan(ws.path(), &all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        entries(&report),
+        vec![
+            entry(1, "exabeam", "live", "measure"),
+            entry(1, "exabeam", "trial", "measure"),
+        ]
+    );
+    let rows = list(&report, "entries");
+    assert_eq!(rows[0].get("not_counted"), Some(&Json::Null));
+    assert_eq!(
+        text(&rows[1], "not_counted"),
+        "test_mode is on: the rule triggers with no outcome, so its triggers are reported beside the budget"
+    );
+}

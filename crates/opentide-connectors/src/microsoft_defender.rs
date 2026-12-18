@@ -1339,8 +1339,9 @@ impl crate::connector::Auditor for MicrosoftDefender {
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
-/// none): [`changes`] decides, [`DRIFT`] explains, each on the body with its
-/// placeholders replaced by what the tenant holds. A rule expected disabled
+/// none): [`changes`] decides, [`DRIFT`] explains, each on the body of the
+/// dry run's one write ([`crate::drift::sent_body`]) with its placeholders
+/// replaced by what the tenant holds. A rule expected disabled
 /// that the tenant does not hold is in sync: a DISABLEMENT creates nothing
 /// (microsoft-defender-1.3, Deploy).
 pub fn audit_held(
@@ -1361,12 +1362,13 @@ pub fn audit_held(
         |held| {
             !changes(
                 held,
-                &crate::drift::resolve_placeholders(&request.body, held),
+                &crate::drift::resolve_placeholders(crate::drift::sent_body(&request.body), held),
             )
             .is_empty()
         },
         |held| {
-            let sent = crate::drift::resolve_placeholders(&request.body, held);
+            let sent =
+                crate::drift::resolve_placeholders(crate::drift::sent_body(&request.body), held);
             crate::drift::diff(&sent, held, &DRIFT)
         },
     )

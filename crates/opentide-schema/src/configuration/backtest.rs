@@ -1587,4 +1587,43 @@ mod tests {
         assert_eq!(Budget::bundled().daily_peak, Some(DEFAULT_DAILY_PEAK));
         assert_eq!(Budget::bundled().breach, Some(Level::default()));
     }
+
+    #[test]
+    fn today_is_the_clocks_utc_date() {
+        let utc = |at: jiff::Timestamp| jiff::tz::Offset::UTC.to_datetime(at).date();
+        let before = utc(jiff::Timestamp::now());
+        let today = today_utc();
+        let after = utc(jiff::Timestamp::now());
+        assert!(
+            before <= today && today <= after,
+            "{before} <= {today} <= {after}"
+        );
+        assert!(today > jiff::civil::date(2026, 1, 1), "{today}");
+    }
+
+    fn path(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| (*part).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_key_path_is_what_lies_inside_the_table_or_entry() {
+        assert_eq!(key_path(&path(&[])), "");
+        assert_eq!(key_path(&path(&["budget"])), "");
+        assert_eq!(key_path(&path(&["budget", "breach"])), "breach");
+        assert_eq!(
+            key_path(&path(&["overrides", "2", "conditions", "severity", "0"])),
+            "conditions.severity[0]"
+        );
+        assert_eq!(key_path(&path(&["exceptions", "0"])), "");
+        assert_eq!(key_path(&path(&["exceptions", "1", "until"])), "until");
+    }
+
+    /// Only a list's own index is skipped: for another table, or for a list
+    /// whose second part is not an index, the second part is a key.
+    #[test]
+    fn a_key_path_skips_an_index_only_after_overrides_or_exceptions() {
+        assert_eq!(key_path(&path(&["budget", "0", "a"])), "[0].a");
+        assert_eq!(key_path(&path(&["overrides", "x", "a"])), "x.a");
+        assert_eq!(key_path(&path(&["exceptions", "x"])), "x");
+    }
 }

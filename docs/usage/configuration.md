@@ -385,7 +385,7 @@ direction = "repository"
 | `default` | string | no | `report`, `tenant` or `repository`: the direction of a difference no rule matches. Default `report` |
 | `inflight_max_age` | integer | no | Days after which an inflight shard is stale, at least 1. Default 14 |
 | `[[policy]]` | array of tables | no | The rules |
-| `policy.kind` | string | yes | An object kind: `rule`, `sysdig_falco_definition`, `sysdig_policy_membership` or `sysdig_policy_name` |
+| `policy.kind` | string | yes | An object kind: `rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name` or `splunk_search_macro` |
 | `policy.platform` | string | no | A platform identifier. Narrows the rule |
 | `policy.tenant` | string | no | A tenant name. Narrows the rule |
 | `policy.fields` | array of strings | no | Path patterns, as a difference's `path` is written (`queries[0].query`, `properties.enabled`): `[]` matches any one list index and `*` any one key (`action.*`). A pattern covers a path it matches and everything below it, so `fields = ["queries"]` takes `queries[0].query`. Narrows the rule |
