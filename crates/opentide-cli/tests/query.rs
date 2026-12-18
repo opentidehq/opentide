@@ -973,7 +973,7 @@ fn graylog_queries_resolve_stream_aliases_and_run_a_rules_query() {
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 wiremock::ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": "6.3.0"})),

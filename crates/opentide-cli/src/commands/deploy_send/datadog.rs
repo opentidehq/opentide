@@ -56,6 +56,7 @@ impl Sender<'_, '_> {
         if let Err(error) = opened {
             // An unset key variable or a site that is not one: no rule
             // on the tenant can deploy.
+            let refused = error.refused_credential();
             let text = error.into_connector().text();
             tracing::error!(
                 tenant = tenant.as_str(),
@@ -63,7 +64,7 @@ impl Sender<'_, '_> {
                 critical = true,
                 "datadog_tenant_deployment_failed"
             );
-            self.unusable(platform, Some(&tenant), &text);
+            self.unusable(platform, Some(&tenant), &text, refused);
             log.unreached_on(
                 platform,
                 &tenant,

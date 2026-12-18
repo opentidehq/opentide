@@ -222,7 +222,11 @@ pub const BLOCK_KEYS: [&str; 52] = [
 /// whose request schema (`RuleCreateProps`) gives `interval` (default
 /// `5m`), `from` (default `now-6m`), `to` (default `now`) and `max_signals`
 /// (default `100`, the `DEFAULT_MAX_SIGNALS` of the `security_solution`
-/// plugin).
+/// plugin). `threat_indicator_path` is the one default read from Kibana
+/// itself, not from the reference: an indicator match rule created without
+/// it is held with `threat.indicator` (the plugin's
+/// `DEFAULT_INDICATOR_SOURCE_PATH`), recorded on Kibana 8.19.25 and 9.5.6
+/// (#4010).
 fn kibana_default(key: &str) -> Option<Json> {
     if !BLOCK_KEYS.contains(&key) {
         return None;
@@ -232,6 +236,7 @@ fn kibana_default(key: &str) -> Option<Json> {
         "interval" => Json::Str("5m".into()),
         "from" => Json::Str("now-6m".into()),
         "to" => Json::Str("now".into()),
+        "threat_indicator_path" => Json::Str("threat.indicator".into()),
         _ => return None,
     })
 }
@@ -275,11 +280,45 @@ pub fn holds(remote: &Json, compiled: &Json) -> bool {
     })
 }
 
+/// The job a machine learning rule names, in the form Kibana holds it: a rule
+/// sent with one job as a string (`"job"`) is answered with a list of that
+/// job (`["job"]`), on Kibana 8.19 and 9.5 (#4012). The one item of a list
+/// of one string, `None` for any other value.
+fn only_job(value: &Json) -> Option<&Json> {
+    match value {
+        Json::Array(jobs) => match jobs.as_slice() {
+            [job @ Json::Str(_)] => Some(job),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `expected`, the body a replace sends, with a machine learning rule's job
+/// in the form `remote` holds it ([`only_job`]): a drift report then names a
+/// job that differs, not the string a list of one was sent as.
+fn in_held_form(expected: Json, remote: &Json) -> Json {
+    let Json::Object(mut members) = expected else {
+        return expected;
+    };
+    let key = "machine_learning_job_id";
+    if let (Some(sent @ Json::Str(_)), Some(held)) = (members.get(key), remote.get(key))
+        && only_job(held) == Some(sent)
+    {
+        members.insert(key.into(), held.clone());
+    }
+    Json::Object(members)
+}
+
 /// The tenant's value for `key` (`held`) without what Kibana adds to the
 /// form the deploy sends (`sent`): each `required_fields` entry's `ecs`, each
-/// action's `uuid`, and the default `frequency` of an action sent without one.
+/// action's `uuid`, the default `frequency` of an action sent without one,
+/// and the list a single machine learning job is held as ([`only_job`]).
 fn as_sent(key: &str, sent: &Json, held: &Json) -> Json {
     match (key, held) {
+        ("machine_learning_job_id", held) if matches!(sent, Json::Str(_)) => {
+            only_job(held).unwrap_or(held).clone()
+        }
         ("required_fields", Json::Array(entries)) => Json::Array(
             entries
                 .iter()
@@ -884,6 +923,12 @@ fn distinct_non_empty(items: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The first line of an Elasticsearch error's text, shortened: the rest is a
+/// stack trace.
+fn first_line(text: &str) -> String {
+    crate::drift::shorten(text.lines().next().unwrap_or_default().trim())
+}
+
 fn tenant_error(action: &str, status: u16) -> ElasticError {
     ElasticError::Tenant(format!("Elasticsearch {action} failed: HTTP {status}"))
 }
@@ -1185,6 +1230,29 @@ impl Elastic {
         block: &Json,
         setup_index: &[String],
     ) -> Result<Vec<String>, ElasticError> {
+        self.checks_of(cx, block, setup_index, false).await
+    }
+
+    /// [`Elastic::checks`] and the syntax check of the rule's Lucene queries
+    /// (`validate query --live`): Kibana's preview raises no error for a
+    /// Lucene query Elasticsearch refuses (#4011), so Elasticsearch is asked.
+    /// A deploy does not send it.
+    pub async fn live_checks(
+        &self,
+        cx: TenantContext<'_>,
+        block: &Json,
+        setup_index: &[String],
+    ) -> Result<Vec<String>, ElasticError> {
+        self.checks_of(cx, block, setup_index, true).await
+    }
+
+    async fn checks_of(
+        &self,
+        cx: TenantContext<'_>,
+        block: &Json,
+        setup_index: &[String],
+        lucene: bool,
+    ) -> Result<Vec<String>, ElasticError> {
         let client = client(cx)?;
         let mut warnings = Vec::new();
         let query_type = Json::Str("query".into());
@@ -1195,6 +1263,9 @@ impl Elastic {
             esql_columns = Some(Self::esql_preflight(&client, cx, &query, &mut warnings).await?);
         }
         let resolved = Self::resolve_rule_sources(&client, cx, block, setup_index).await?;
+        if lucene {
+            Self::lucene_syntax(&client, cx, block, &mut warnings, &resolved).await?;
+        }
         Self::aggregation_fields(
             &client,
             cx,
@@ -1207,6 +1278,144 @@ impl Elastic {
         Self::timestamp_fields(&client, cx, block, &mut warnings, &resolved).await?;
         Self::threat_match_fields(&client, cx, block, &mut warnings, &resolved).await?;
         Ok(warnings)
+    }
+
+    /// The check that Elasticsearch parses each Lucene query of the rule: its
+    /// event query (`language: lucene`, on a `query`, `threshold`, `new_terms`
+    /// or `threat_match` rule) and an indicator match's `threat.query`
+    /// (`threat.language: lucene`). `POST <sources>/_validate/query` with a
+    /// `query_string` query, which is what Kibana sends a Lucene query as.
+    async fn lucene_syntax(
+        client: &Client,
+        cx: TenantContext<'_>,
+        block: &Json,
+        warnings: &mut Vec<String>,
+        resolved: &(Option<String>, bool),
+    ) -> Result<(), ElasticError> {
+        let query_type = Json::Str("query".into());
+        let rule_type = get_or(block, "type", &query_type)
+            .as_str()
+            .unwrap_or("query");
+        if !matches!(
+            rule_type,
+            "query" | "threshold" | "new_terms" | "threat_match"
+        ) {
+            return Ok(());
+        }
+        let lucene_of = |holder: &Json| -> Option<String> {
+            (holder.get("language").and_then(Json::as_str) == Some("lucene"))
+                .then(|| holder.get("query").filter(|query| query.is_filled()))
+                .flatten()
+                .map(Json::to_text)
+        };
+        let sources_of = |sources: Option<&str>| -> String {
+            sources
+                .filter(|sources| !sources.is_empty())
+                .unwrap_or("*")
+                .to_owned()
+        };
+        let mut queries: Vec<(&str, String, String)> = Vec::new();
+        if let Some(query) = lucene_of(block) {
+            queries.push(("Lucene query", query, sources_of(resolved.0.as_deref())));
+        }
+        if rule_type == "threat_match"
+            && let Some(threat) = block.get("threat").filter(|threat| threat.is_filled())
+            && let Some(query) = lucene_of(threat)
+        {
+            let index = texts(threat.get("index")).join(",");
+            queries.push((
+                "Threat indicator Lucene query",
+                query,
+                sources_of(Some(&index)),
+            ));
+        }
+        for (label, query, sources) in queries {
+            Self::validate_lucene(client, cx, label, query, &sources, warnings).await?;
+        }
+        Ok(())
+    }
+
+    /// One Lucene query of a rule, `label`led, parsed by Elasticsearch on
+    /// `sources` ([`Elastic::lucene_syntax`]).
+    async fn validate_lucene(
+        client: &Client,
+        cx: TenantContext<'_>,
+        label: &str,
+        query: String,
+        sources: &str,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), ElasticError> {
+        let payload = object(vec![(
+            "query",
+            object(vec![(
+                "query_string",
+                object(vec![
+                    ("query", Json::Str(query)),
+                    ("analyze_wildcard", Json::Bool(true)),
+                ]),
+            )]),
+        )]);
+        let url = client.es(&format!(
+            "/{}/_validate/query?explain=true&ignore_unavailable=true&allow_no_indices=true",
+            seg(&cx.tenant.label, sources)?
+        ));
+        let answer = client
+            .call(
+                cx,
+                crate::transport::Method::POST,
+                &url,
+                Some(&payload),
+                false,
+            )
+            .await?;
+        match answer.status {
+            401 | 403 => return Err(tenant_error("_validate/query", answer.status)),
+            // A query Elasticsearch cannot parse is answered `valid: false`
+            // (with `explain`, why); an answer of 400 is the same refusal.
+            400 => {
+                let (_, reason, _) = error_payload(&answer);
+                return Err(ElasticError::Rule(format!(
+                    "{label} is not valid: {}",
+                    first_line(&reason)
+                )));
+            }
+            200 => {}
+            status => {
+                return Err(ElasticError::Rule(format!(
+                    "{label} check failed (HTTP {status}): {}",
+                    answer.text()
+                )));
+            }
+        }
+        let data: Json = read_answer(&answer, cx, "_validate/query")?;
+        if data.get("valid").and_then(Json::as_bool) == Some(false) {
+            let reason = match data.get("explanations") {
+                Some(Json::Array(explanations)) => explanations
+                    .iter()
+                    .find_map(|explanation| explanation.get("error").and_then(Json::as_str))
+                    .map(first_line)
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            return Err(ElasticError::Rule(format!(
+                "{label} is not valid for sources {sources}: {}",
+                if reason.is_empty() {
+                    "Elasticsearch refused it".to_owned()
+                } else {
+                    reason
+                }
+            )));
+        }
+        let shards = data
+            .get("_shards")
+            .and_then(|shards| shards.get("total"))
+            .and_then(Json::as_i64);
+        if shards == Some(0) {
+            warnings.push(format!(
+                "{label} syntax not checked: sources not onboarded yet: {sources}"
+            ));
+        }
+        Ok(())
     }
 
     /// The check that the fields a rule aggregates on exist and can be aggregated.
@@ -1700,7 +1909,7 @@ impl Elastic {
         setup_index: &[String],
         now: jiff::Timestamp,
     ) -> Result<Vec<String>, ElasticError> {
-        let mut warnings = self.checks(cx, &rule.block, setup_index).await?;
+        let mut warnings = self.live_checks(cx, &rule.block, setup_index).await?;
         let preview = match self.preview_rule(cx, &rule.payload, now).await {
             Ok(preview) => preview,
             Err(ConnectorError::Authentication { message, .. }) => {
@@ -2075,8 +2284,10 @@ impl Deployer for Elastic {
 }
 
 /// A deploy's failure that is not a rule's answer: the tenant's. A refused
-/// key or privilege ([`ElasticError::Tenant`]) keeps no connector error,
-/// every connection failure keeps its own; [`ElasticError::Rule`], which
+/// key or privilege ([`ElasticError::Tenant`], an HTTP `401` or `403`) keeps
+/// no connector error and is `authentication_failed`, as every other
+/// platform's refused credential is; every connection failure keeps its own;
+/// [`ElasticError::Rule`], which
 /// the checks' own failure never is (that is `elasticsearch_checks_failed`),
 /// is the rule's `tenant_refused`.
 fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
@@ -2087,7 +2298,7 @@ fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
                 .with_field("tenant", tenant),
         ),
         ElasticError::Tenant(message) => DeployError::tenant(
-            DeployFailure::new("tenant_refused", message)
+            DeployFailure::new("authentication_failed", message)
                 .with_field("platform", PLATFORM)
                 .with_field("tenant", tenant),
         ),
@@ -2231,7 +2442,7 @@ pub fn audit_held(
             let body = with_held_placeholders(&request.body, remote);
             let (payload, block) = parts(&body);
             let expected = update_body(remote, &replaced(payload, request.disabled), block);
-            crate::drift::diff(&expected, remote, &DRIFT)
+            crate::drift::diff(&in_held_form(expected, remote), remote, &DRIFT)
         },
     )
 }
@@ -5260,6 +5471,110 @@ mod tests {
         assert!(!is_action_frequency("actions[x].frequency"));
         assert!(!is_action_frequency("actions[0].frequency.summary"));
         assert!(!is_action_frequency("response_actions[0].frequency"));
+    }
+
+    /// The audit of a rule sent as `sent` (a dry run's payload) against the
+    /// rule Kibana holds (`held`): its state, and the paths it names.
+    fn audited(sent: &str, held: &str) -> (crate::connector::AuditState, Vec<String>) {
+        let request = crate::connector::AuditRequest {
+            rule_id: "r".into(),
+            expect: crate::connector::Expect::Present,
+            disabled: false,
+            body: rule_json(sent),
+            compiled: None,
+        };
+        let audit = audit_held(&request, Some(&rule_json(held)));
+        let paths = audit.differences.iter().map(|d| d.path.clone()).collect();
+        (audit.state, paths)
+    }
+
+    /// #4010: Kibana holds an indicator match rule sent without
+    /// `threat_indicator_path` with its default, `threat.indicator`: the
+    /// deploy and drift take it as sent. Another path, held for a rule that
+    /// sent none, is a difference, and so is the default held for a rule that
+    /// sent another path.
+    #[test]
+    fn an_indicator_match_without_an_indicator_path_is_held_with_kibanas_default() {
+        use crate::connector::AuditState::{Drifted, InSync};
+        const SENT: &str =
+            r#"{"rule_id": "r", "type": "threat_match", "name": "N", "enabled": true}"#;
+        let held = |path: &str| {
+            format!(
+                r#"{{"rule_id": "r", "type": "threat_match", "name": "N", "enabled": true,
+                    "threat_indicator_path": "{path}"}}"#
+            )
+        };
+        assert_eq!(audited(SENT, &held("threat.indicator")), (InSync, vec![]));
+        assert!(holds(
+            &rule_json(&held("threat.indicator")),
+            &rule_json(SENT)
+        ));
+        assert_eq!(
+            audited(SENT, &held("custom.path")),
+            (Drifted, vec!["threat_indicator_path".to_owned()])
+        );
+        let named = SENT.replace(
+            r#""enabled": true"#,
+            r#""enabled": true, "threat_indicator_path": "custom.path""#,
+        );
+        assert_eq!(
+            audited(&named, &held("threat.indicator")),
+            (Drifted, vec!["threat_indicator_path".to_owned()])
+        );
+        assert_eq!(audited(&named, &held("custom.path")), (InSync, vec![]));
+    }
+
+    /// #4012: Kibana answers a machine learning rule's one job as a list,
+    /// `["job"]`, for the string a deploy sends: the same job. A different
+    /// job, more than one, or a list sent for a string are differences.
+    #[test]
+    fn a_machine_learning_job_held_as_a_list_of_one_is_the_job_sent() {
+        use crate::connector::AuditState::{Drifted, InSync};
+        let sent = |job: &str| {
+            format!(
+                r#"{{"rule_id": "r", "type": "machine_learning", "name": "N", "enabled": true,
+                    "machine_learning_job_id": {job}, "anomaly_threshold": 50}}"#
+            )
+        };
+        let job = r#"["auth_rare_user"]"#;
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(job)),
+            (InSync, vec![])
+        );
+        assert!(holds(
+            &rule_json(&sent(job)),
+            &rule_json(&sent(r#""auth_rare_user""#))
+        ));
+        // A list sent and held is as before, and so is a string held.
+        assert_eq!(audited(&sent(job), &sent(job)), (InSync, vec![]));
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(r#""auth_rare_user""#)),
+            (InSync, vec![])
+        );
+        let differs = (Drifted, vec!["machine_learning_job_id".to_owned()]);
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(r#"["other"]"#)),
+            differs
+        );
+        assert_eq!(
+            audited(
+                &sent(r#""auth_rare_user""#),
+                &sent(r#"["auth_rare_user", "other"]"#)
+            ),
+            differs
+        );
+        assert_eq!(
+            audited(&sent(r#""auth_rare_user""#), &sent(r#"[]"#)),
+            differs
+        );
+        assert!(!holds(
+            &rule_json(&sent(r#"["other"]"#)),
+            &rule_json(&sent(r#""auth_rare_user""#))
+        ));
+        assert!(!holds(
+            &rule_json(&sent(r#"["auth_rare_user", "other"]"#)),
+            &rule_json(&sent(r#""auth_rare_user""#))
+        ));
     }
 
     /// Drift reads Kibana's default `frequency` on an action sent without

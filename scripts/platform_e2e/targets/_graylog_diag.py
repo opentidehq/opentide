@@ -147,11 +147,12 @@ def diagnostics(run: Any) -> None:
 
 def regex_quote(run: Any) -> None:
     """``graylog_regex_quote`` (a warning, ``docs/cli/diagnostics.md``): the documented example
-    query ``command_line_lc:/.*"c:.*/`` is reported as that warning by ``opentide lint`` and
-    passes ``validate``. It is reported as the error ``lucene_regexp`` by ``validate`` instead
-    (#4022)."""
+    query ``command_line_lc:/.*"c:".*/`` (a paired quoted literal in a regex, which Lucene reads
+    as the text between the quotes) is reported as that warning by ``opentide lint`` and passes
+    ``validate``. An unpaired quote, ``command_line_lc:/.*"c:.*/``, is the error ``lucene_regexp``:
+    Graylog answers ``expected '"'`` to it, so ``validate`` is right to refuse it (#4022)."""
     with space(run, "regex quote") as sp:
-        sp.put(sp.rule("r", {"query": 'command_line_lc:/.*"c:.*/'}))
+        sp.put(sp.rule("r", {"query": 'command_line_lc:/.*"c:".*/'}))
         lint = sp.cmd("lint")
         found = {f.get("code") for f in lint.get("findings", default=[]) or []}
         validate = sp.cmd("validate")
@@ -164,12 +165,22 @@ def regex_quote(run: Any) -> None:
             exit_code=validate.exit_code,
             codes=dump(codes(validate)),
         )
+    with space(run, "regex unpaired quote") as sp:
+        sp.put(sp.rule("r", {"query": 'command_line_lc:/.*"c:.*/'}))
+        validate = sp.cmd("validate")
+        seen = codes(validate)
+        run.expect(
+            validate.exit_code == 1 and seen.get("lucene_regexp") == "error",
+            "an unpaired quote is the error lucene_regexp",
+            exit_code=validate.exit_code,
+            codes=dump(seen),
+        )
 
 
 def ghost_notification(run: Any) -> None:
-    """A notification id Graylog does not know is refused by Graylog with HTTP 400 and the field
-    named: ``graylog_definition_invalid`` (``docs/cli/diagnostics.md``), and nothing is written.
-    Graylog 7.2 creates the definition (#4019)."""
+    """A notification id Graylog does not know is refused before anything is sent that writes:
+    ``graylog_definition_invalid`` (``docs/cli/diagnostics.md``) names the field, and nothing is
+    written. Graylog itself saves such a definition (#4019), so deploy asks first."""
     ex = run.session.exports
     ghost = "0123456789abcdef01234567"
     tenant = {

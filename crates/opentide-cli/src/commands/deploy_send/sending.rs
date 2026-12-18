@@ -263,7 +263,7 @@ fn platform_step(
                 critical = true,
                 "platform_deployment_failed"
             );
-            sender.unusable(system, None, &error);
+            sender.unusable(system, None, &error, false);
             log.unreached(
                 Some(system),
                 "not_attempted",

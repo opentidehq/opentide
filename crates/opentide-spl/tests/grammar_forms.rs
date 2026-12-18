@@ -619,3 +619,100 @@ fn escu_forms_splunk_parses() {
         "| transaction host startswith=(EventCode=5137",
     ]);
 }
+
+/// #4030, the rest of ESCU's forms: each was run through Splunk 10.6.1's own
+/// parser (`POST /services/search/parser`, `parse_only=true`), and the ones
+/// here are the ones it accepts. The faults beside them are what it refuses
+/// (its message in the comment), which the grammar still refuses.
+#[test]
+fn escu_forms_splunk_parses_the_rest() {
+    assert_parses(&[
+        // A quote that a backslash escapes belongs to its word; the word goes on.
+        r#"index=a kubernetes.io/last-applied-configuration=*\"privileged\":true*"#,
+        r#"index=a a=\"x"#,
+        r#"index=a \"x\" b"#,
+        r#"index=a a=x\\\"y"#,
+        r#"index=a (a=x\"y OR b=z)"#,
+        r#"index=a a=x\"y | stats count by a"#,
+        r#"| tstats count where index=a a=x\"y by host"#,
+        // A field name with a `/` in it, in a `by` clause and elsewhere.
+        "index=a | stats count by userAgent verb requestObject.metadata.kubectl.kubernetes.io/last-applied",
+        "index=a | stats count by a/b, c",
+        "index=a | stats values(a/b) as x by c",
+        "index=a | table a/b c",
+        "index=a | sort - a/b",
+        "index=a | rename a/b as c/d",
+        "index=a | timechart count by a/b",
+        // A search's `IN` list may start with a comma, as it may end in one.
+        r#"index=a ScriptBlockText IN (,"*auth *","*req *",) AND b=c"#,
+        // A number with no digit before its point, where an operand starts.
+        "| where a >= 10 AND .25 > (success/failure)",
+        "| where a < .25",
+        "| eval x=.25+1, y=round(.5, 1), z=-.5",
+        "| eval x=a.25",
+        // tstats's options may come before its first `by` field.
+        "| tstats count where index=a by span=1h _time",
+        "| tstats count where index=a by span=1h _time host",
+        "| tstats count where index=a by span=1h, _time",
+        "| tstats count where index=a by prestats=t _time",
+        // convert's key is a wildcard pattern.
+        "index=a | convert ctime(*ttime)",
+        "index=a | convert ctime(*)",
+        "index=a | convert ctime(a*) none(foo*bar) num(_time)",
+        "index=a | convert timeformat=\"%H\" ctime(*time)",
+        // Empty parentheses glued to a wildcard are part of the term.
+        "index=a Processes.process=*GetCurrent()*",
+        "index=a a=*GetCurrent()",
+        "index=a *GetCurrent()*",
+        "index=a a=*foo()bar* b=c",
+        "| tstats count where index=a (x=*System* OR x=*GetCurrent()*) by host",
+        // stats reads a name that starts with a point.
+        "index=a | stats values(.process_hash) as process_hash",
+        "index=a | stats values(.a.b) dc(.c) by d",
+        // A comma between the terms of a group.
+        r#"index=a (x = "defaults" y = "* read *", z = "*/Library*",)"#,
+        r#"index=a ((a=b, c=d) OR e=f)"#,
+        "| tstats count where index=a (a=b, c=d) by host",
+        // A single quote that closes nothing is part of the field name.
+        "| makeresults | fields - count'",
+        "| makeresults | fields count' x",
+        "| makeresults | table a'",
+    ]);
+    assert_rejected(&[
+        // "Unbalanced quotes": `\\` is a pair, and the `"` after it opens a string.
+        r#"index=a a=x\\"y"#,
+        r#"index=a \\""#,
+        // Splunk's `where` and `eval` take no `\"` outside a string ("The operator
+        // at '\"y' is invalid", "The expression is malformed").
+        r#"| where a=x\"y"#,
+        r#"| eval z=a\"b"#,
+        // "The number . is invalid", "The number 0.25.5 is invalid", `head`'s own
+        // argument rule.
+        "| eval x=.",
+        "| eval x=.a",
+        "| eval x=.25.5",
+        "| eval x=..5",
+        "| head .5",
+        // `stats` takes no option before its by fields ("The argument 'span=1h' is
+        // invalid"), and tstats's `span` wants a field after it.
+        "| stats count by span=1h _time",
+        "| tstats count where index=a by span=1h",
+        // "unbalanced parentheses": a parenthesis with something in it is a group.
+        "index=a a=*Get(*",
+        "index=a a=*x(y*",
+        "index=a a=*x)y*",
+        "index=a a=*(*",
+        // "Comparator '=' has an invalid term on the left hand side: a=x,b".
+        "index=a a=x,b=y",
+        "index=a (a=b,",
+        // `where` and `eval` take a list with no leading or trailing comma.
+        r#"| where a IN (,"x")"#,
+        r#"| where a IN ("x",)"#,
+        r#"| eval b=if(a IN (,"x"),1,0)"#,
+        r#"| where (a="x",)"#,
+        r#"| eval z=(a="x",)"#,
+        // "The conversion specifier is invalid. It must be convert_type(key)."
+        "index=a | convert ctime(a b)",
+        "index=a | convert ctime(*time as x",
+    ]);
+}

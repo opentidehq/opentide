@@ -1207,7 +1207,7 @@ impl<'c> Sender<'_, 'c> {
         if on_a_rule {
             self.stop_tenant(platform, tenant, log);
         } else {
-            self.unused(platform, tenant, log, &error);
+            self.unused(platform, tenant, log, &error, raised.refused);
         }
         Ok(())
     }
@@ -1215,8 +1215,15 @@ impl<'c> Sender<'_, 'c> {
     /// A tenant that failed before any rule was sent to it: the run fails,
     /// and every rule of the tenant is `not attempted`, the one it failed
     /// on included (#1701).
-    fn unused(&mut self, platform: &str, tenant: &str, log: &mut DeployLog<'_>, error: &str) {
-        self.unusable(platform, Some(tenant), error);
+    fn unused(
+        &mut self,
+        platform: &str,
+        tenant: &str,
+        log: &mut DeployLog<'_>,
+        error: &str,
+        refused: bool,
+    ) {
+        self.unusable(platform, Some(tenant), error, refused);
         log.unreached_on(
             platform,
             tenant,
@@ -1277,7 +1284,7 @@ impl<'c> Sender<'_, 'c> {
             critical = true,
             "tenant_deployment_failed"
         );
-        self.unused(platform, tenant, log, &error);
+        self.unused(platform, tenant, log, &error, raised.refused);
         true
     }
 
@@ -1298,7 +1305,8 @@ impl<'c> Sender<'_, 'c> {
     }
 
     /// Records a tenant (or a platform) that could not deploy: the run fails.
-    fn unusable(&mut self, platform: &str, tenant: Option<&str>, error: &str) {
+    /// *refused*: the tenant refused the credential ([`Unusable::refused`]).
+    fn unusable(&mut self, platform: &str, tenant: Option<&str>, error: &str, refused: bool) {
         self.failed = true;
         if let Some(tenant) = tenant {
             self.stopped_tenants
@@ -1308,6 +1316,7 @@ impl<'c> Sender<'_, 'c> {
             platform: platform.to_owned(),
             tenant: tenant.map(str::to_owned),
             error: bounded(error),
+            refused,
         });
     }
 

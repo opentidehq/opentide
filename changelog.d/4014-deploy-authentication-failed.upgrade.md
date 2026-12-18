@@ -1,0 +1,1 @@
+1. If a script or CI step reads `failure.code` of `opentide --json deploy` (or `ship`) and treats `command_failed` as "a tenant refused the credential", also accept `authentication_failed`: the tenant is `tenant`, and `refused_tenants` lists every one when several refused. The exit code is unchanged (`1`).

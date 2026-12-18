@@ -73,7 +73,7 @@ reason, never faked. Assertions are on the `--json` fields (`results[].action`, 
 | `drift_reports` | `drift` | `drift --format markdown` and `--format json` with `--output` write files consistent with `--json`; `--allow-drift` exits 0 with drift present; `--kind rule` narrows; `--tenant <unknown>` is a usage error (exit 2, `usage_invalid_value`) |
 | `cycles` | | `--cycles` rounds of update, redeploy, drift on the main rules: each round one update per rule, the tenant shows the round's query, drift in sync, no duplicate, the ids stay; the seconds of each round are recorded |
 | `doctor_live` | `doctor_live` | `doctor --live` reports connectivity `pass`; with wrong credentials it fails cleanly (`doctor_checks_failed`, the connectivity check `fail`) |
-| `wrong_credentials` | `wrong_credentials` | every variable of `Session.credential_env` changed: deploy exits 1, rows `not_attempted` or `failed`, the HTTP status 401 or 403 named, nothing written to the tenant; `validate query --live` is `authentication_failed`; drift is `not_reached`, never a false `in_sync` |
+| `wrong_credentials` | `wrong_credentials` | every variable of `Session.credential_env` changed: deploy exits 1 with `failure.code` `authentication_failed` naming the tenant, rows `not_attempted` or `failed`, the HTTP status 401 or 403 named, nothing written to the tenant; `validate query --live` is `authentication_failed`; drift is `not_reached`, never a false `in_sync` |
 | `tenant_unreachable` | `unreachable` | the tenant on a closed port: `validate query --live` is `tenant_unreachable`, deploy exits 1 with nothing written, drift `not_reached`, `doctor --live` fails the connectivity check |
 | `partial_failure` | `rejects_bad_rule` | a batch of good rules and one the vendor rejects (`Session.bad_query`): the good ones land on the tenant, the bad one is reported `failed` with its error, the exit code is 1 (`issues_found`), drift shows the bad one `not_deployed` |
 | `state_loss` | `state_loss` | the deployment state lost (`git reset --hard HEAD~1`): drift says `not_deployed`; `deploy replay-state <commit>` rebuilds the shards byte for byte and drift is in sync again; the state dropped without replay and a redeploy: what the documentation says (a second rule on a platform that keeps ids, none on the others) |
@@ -81,7 +81,7 @@ reason, never faked. Assertions are on the `--json` fields (`results[].action`, 
 | `concurrent_disjoint` | `concurrency` | two `deploy` processes at once on disjoint rules: both exit 0, every rule exactly once |
 | `concurrent_same` | `concurrency` | two `deploy` processes at once on the same new rules: no duplicate on the tenant (counted by prefix), and each recorded id is the tenant's |
 | `mcp` | `mcp` | `opentide mcp start` over stdio: the tools list, `deploy_rule` (dry run and real), `deployment_status`, `validate_query`, `run_query` against the tenant, matching what the CLI said; no stray byte on stdout |
-| `proxy` | `proxy` | deploy, drift, query, `validate query --live` and `doctor --live` through a real tinyproxy container (`--proxy`): the proxy's access log shows the tenant's requests; without `--proxy` the same run cannot find the tenant |
+| `proxy` | `proxy` | deploy, drift, query, `validate query --live` and `doctor --live` through a real Squid container (`--proxy`): the proxy's access log shows the tenant's requests; without `--proxy` the same run cannot find the tenant |
 | `query` | `query` | `opentide query` against the tenant returns rows |
 | `backtest` | `backtest` | `opentide backtest` reaches the tenant and sends queries (fidelity and status are recorded, not pinned) |
 | `disable` | `disable` | status `DISABLED` (strategy `RELEASE`) disables on the tenant (`enabled` false) |
@@ -231,7 +231,7 @@ with the run's prefix.
 * `http_call(method, url, body, headers)` is a urllib client that never uses a proxy: the
   independent reads use it.
 * `mcp_client.McpClient` speaks newline-delimited JSON-RPC to `opentide mcp start` over its pipes.
-* `proxy.running(...)` starts the pinned tinyproxy container (`proxy.py`).
+* `proxy.running(...)` starts the pinned Squid container (`proxy.py`).
 
 ## Targets today
 
@@ -287,8 +287,10 @@ Splunk 2 GB, Graylog with OpenSearch and MongoDB 3 GB; run one at a time on a sm
 tenant is read and changed through the product's own API by `vendor/<product>.py` (stdlib only;
 `vendor/cli.py` is its command line, for debugging a run by hand), never through `opentide`.
 
-The `proxy` step needs Docker too: it pulls the pinned `vimagick/tinyproxy` image (by digest, about
-9 MB; `proxy.py`) from Docker Hub, else `mirror.gcr.io`, and runs it on the host's network. `opentide`
+The `proxy` step needs Docker too: it pulls the pinned `ubuntu/squid` image (by digest, about
+300 MB; `proxy.py`) from Docker Hub, else `mirror.gcr.io`, and runs it on the host's network. It is
+Squid and not tinyproxy because tinyproxy forwards as HTTP/1.0, and Elasticsearch answers an HTTP/1.0
+`_query` with a chunked body (#4025). `opentide`
 reaches a loopback tenant directly whatever `--proxy` says, so the step gives the tenant a name only the
 proxy resolves (`tenant.e2e.test`, in the proxy's `/etc/hosts`); that the run without `--proxy` fails and
 the one with it succeeds is what proves the traffic went through it. Without Docker the step is skipped.

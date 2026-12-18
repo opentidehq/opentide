@@ -1,14 +1,17 @@
 //! Moving vendor rule ids off rules into deployment state (RFC 0010 §3): what
 //! `opentide deploy migrate-state` plans (#1954).
 //!
-//! SentinelOne and CrowdStrike ids found on a rule are bound to a shard; the
+//! The ids found on a rule for a platform that keeps ids in deployment state
+//! ([`migrated_platform`]: SentinelOne, CrowdStrike, Sysdig, Bitdefender,
+//! Graylog, Exabeam, Google SecOps and Datadog) are bound to a shard; the
 //! YAML edit deletes whole lines located from the parsed node marks: the
 //! `rule_id::<tenant>` line, or the `rule_id` / `rule_id_bundle` key and every
 //! line of its mapping. Nothing else is rewritten, so comments, key order and
 //! whitespace survive. The edited text is parsed again and must equal the
 //! original document minus those keys, or the rule is left alone. Every other
-//! platform addresses its rules without a vendor id, so its keys are removed
-//! and reported, not copied into a shard. [`plan_file`] reads one rule file;
+//! platform addresses its rules without a vendor id (Sentinel, Splunk, Elastic
+//! and the rest), so its keys are removed and reported, not copied into a
+//! shard. [`plan_file`] reads one rule file;
 //! [`run`] finds the rule files, plans each, and writes what changed, the
 //! shard and then the stripped rule ([`run::apply`]), and answers with what
 //! it did ([`run::Migration`]); the log and the report are the command
@@ -26,8 +29,6 @@ use crate::fs::FileSystem;
 
 pub mod run;
 
-/// Platforms whose ids move into shards (`MIGRATED_PLATFORMS`).
-pub const MIGRATED_PLATFORMS: [&str; 2] = ["crowdstrike", "sentinel_one"];
 /// Platform-block keys that used to carry the vendor id on the rule.
 const LEGACY_MAP_KEYS: [&str; 2] = ["rule_id", "rule_id_bundle"];
 /// The prefix of a one-tenant id key (`rule_id::<tenant>`).
@@ -38,9 +39,12 @@ fn is_legacy_key(key: &str) -> bool {
     LEGACY_MAP_KEYS.contains(&key) || key.starts_with(LEGACY_TENANT_PREFIX)
 }
 
-/// Whether `platform`'s ids move into shards (`MIGRATED_PLATFORMS`).
+/// Whether `platform`'s ids move into shards: a built-in platform whose
+/// deployer addresses its rules by a vendor id kept in the deployment state
+/// (the registry's [`state_platforms`](crate::state::state_platforms)), the
+/// ones a deploy reads the shard of. Any other platform's keys are dropped.
 pub fn migrated_platform(platform: &str) -> bool {
-    MIGRATED_PLATFORMS.contains(&platform)
+    opentide_schema::platforms::get(platform).is_some_and(|row| row.external_id.is_stored())
 }
 
 /// One vendor id found on a rule.

@@ -634,14 +634,17 @@ fn os_problem(error: &std::io::Error) -> String {
 }
 
 /// An engine finding as a diagnostic, reported
-/// as `--queries` says: an error, or a warning with a note.
+/// as `--queries` says: an error, or a warning with a note. A finding that is
+/// a warning of its own ([`Finding::is_validate_warning`]: a Splunk macro call
+/// the workspace cannot resolve) stays a warning, with no note.
 fn engine_diagnostic(
     finding: &Finding,
     file_path: &Path,
     path: &str,
     queries: QueriesMode,
 ) -> Diagnostic {
-    let warn = queries == QueriesMode::Warn;
+    let own = finding.is_validate_warning();
+    let warn = own || queries == QueriesMode::Warn;
     let mut diagnostic = Diagnostic::new(
         &finding.code,
         if warn {
@@ -662,7 +665,7 @@ fn engine_diagnostic(
         &finding.code,
         finding.suggestion.as_deref(),
     ));
-    if warn {
+    if warn && !own {
         diagnostic
             .notes
             .push(("note".to_owned(), REPORTED_AS_WARNING_NOTE.to_owned()));
@@ -1285,7 +1288,9 @@ fn findings_report(
                 .query
                 .findings
                 .iter()
-                .filter(|finding| finding.severity == EngineSeverity::Error)
+                .filter(|finding| {
+                    finding.severity == EngineSeverity::Error || finding.is_validate_warning()
+                })
                 .map(|finding| engine_diagnostic(finding, &check.file_path, &check.path, queries))
         })
         .collect();

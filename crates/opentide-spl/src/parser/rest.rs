@@ -314,7 +314,10 @@ fn at_comparison(p: &Parser<'_>) -> bool {
 /// The arguments of a command with no rule: any run of the loose forms, as
 /// one node. `false` when there are none. With *filters* (`transaction`),
 /// `startswith=` and `endswith=` take a search filter.
-fn argument_list(p: &mut Parser<'_>, filters: bool) -> bool {
+///
+/// With *conversions* (`convert`), a call's key may be a wildcard pattern:
+/// `ctime(*ttime)` (ESCU's Okta searches, #4030).
+fn argument_list(p: &mut Parser<'_>, filters: bool, conversions: bool) -> bool {
     if !at_argument(p) {
         return false;
     }
@@ -336,7 +339,11 @@ fn argument_list(p: &mut Parser<'_>, filters: bool) -> bool {
         } else if at_bare_boolean(p) {
             p.err_and_bump("expected `(` after the name");
         } else if at_call(p) {
-            expr::name_or_call(p);
+            if conversions && wildcard_key(p) {
+                conversion(p);
+            } else {
+                expr::name_or_call(p);
+            }
         } else if kind == K::STRING_TOKEN.raw() {
             leaf(p, K::STR, K::STRING_TOKEN);
         } else if kind == K::GLOB_TOKEN.raw() {
@@ -363,6 +370,53 @@ fn argument_list(p: &mut Parser<'_>, filters: bool) -> bool {
     }
     m.complete(p, K::ARGUMENT_LIST.raw());
     true
+}
+
+/// How many tokens of a call's key [`wildcard_key`] reads before it gives up.
+const KEY_TOKENS: usize = 12;
+
+/// Whether the call at the current token has a wildcard key: a `*` among the
+/// tokens before its `)`, or a key that starts with a `.`. The expression
+/// reader takes the rest (`ctime(_time)`, `ctime(a.b)`).
+fn wildcard_key(p: &Parser<'_>) -> bool {
+    p.nth(2) == K::DOT.raw()
+        || (2..KEY_TOKENS)
+            .map(|n| p.nth(n))
+            .take_while(|&kind| kind != K::R_PAREN.raw() && kind != K::EOF.raw())
+            .any(|kind| kind == K::STAR.raw())
+}
+
+/// `ctime(*ttime)`, `none(a*b)`: the type and a key of glued tokens, which
+/// Splunk reads as one wildcard pattern. The key is a `Glob`, whatever its
+/// pieces.
+fn conversion(p: &mut Parser<'_>) {
+    let call = p.start();
+    name_leaf(p);
+    p.bump();
+    let key = p.start();
+    let mut end = p.current_range().map(|range| range.start());
+    while end.is_some()
+        && p.current_range().map(|range| range.start()) == end
+        && [
+            K::STAR,
+            K::DOT,
+            K::IDENT,
+            K::NUMBER_TOKEN,
+            K::GLOB_TOKEN,
+            K::FIELD_WORD,
+            K::SEARCH_WORD_TOKEN,
+        ]
+        .iter()
+        .any(|k| k.raw() == p.current())
+    {
+        end = p.current_range().map(|range| range.end());
+        p.bump();
+    }
+    key.complete(p, K::GLOB.raw());
+    if !p.eat(K::R_PAREN.raw()) {
+        p.error("missing `)`");
+    }
+    call.complete(p, K::FUNCTION_CALL.raw());
 }
 
 /// `startswith=(EventCode=4781)`, `endswith=event="create_user"`: a search
@@ -401,7 +455,7 @@ pub(super) fn catalog_or_unknown(p: &mut Parser<'_>) {
     } else {
         name_leaf(p);
     }
-    if !argument_list(p, name == "transaction") && needs_arguments {
+    if !argument_list(p, name == "transaction", name == "convert") && needs_arguments {
         p.error("this command needs arguments");
     }
     // What no argument takes (`| a=b`: a name, then `=`) is left to the

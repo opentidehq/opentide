@@ -24,7 +24,9 @@
 //!
 //! The one write the spec allows, a Datadog historical job on a tenant that
 //! sets `native_jobs`, is an entry of [`ALLOWED_WRITES`]: the file (its path
-//! under `src/backtest/`), and the forbidden string it may name.
+//! under `src/backtest/`), and the forbidden string it may name. Graylog's
+//! `POST /api/views/search/sync` is the other entry, though it is no write: a
+//! search run and stored nowhere (it sits under the path that saves views).
 
 #![expect(
     clippy::unwrap_used,
@@ -35,8 +37,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The writes the spec allows: `(file, forbidden string)`. A file may name
-/// that string of its list, and no other. Datadog's historical job (11j).
-const ALLOWED_WRITES: &[(&str, &str)] = &[("datadog_jobs.rs", "siem-historical-detections")];
+/// that string of its list, and no other. Datadog's historical job (11j), and
+/// Graylog's synchronous search, which stores nothing.
+const ALLOWED_WRITES: &[(&str, &str)] = &[
+    ("datadog_jobs.rs", "siem-historical-detections"),
+    ("graylog.rs", "api/views"),
+];
 
 /// The shared files of `src/backtest/`: checked against every list.
 const SHARED: [&str; 10] = [
@@ -702,10 +708,13 @@ fn an_empty_set_passes_and_one_bad_file_among_good_ones_fails_and_names_it() {
 }
 
 #[test]
-fn the_one_allowed_write_is_the_historical_job_in_its_own_file() {
+fn the_allowed_names_are_the_historical_job_and_graylogs_synchronous_search_in_their_own_files() {
     assert_eq!(
         ALLOWED_WRITES,
-        [("datadog_jobs.rs", "siem-historical-detections")]
+        [
+            ("datadog_jobs.rs", "siem-historical-detections"),
+            ("graylog.rs", "api/views")
+        ]
     );
 }
 

@@ -121,6 +121,10 @@ exit: 0
 {"event":"rule","platform":"sysdig","tenant":"lab","id":"00000000-0000-4000-8047-000000000033","status":"deployed","action":"disable","reason":null,"error":null}
 {"event":"progress","step":"sysdig","done":1,"total":1}
 
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644
+
 ━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000031.json · created 0644
 {
   "object_uuid": "00000000-0000-4000-8047-000000000031",

@@ -1,0 +1,2 @@
+``` prod:stats_command valid
+index=main | stats values(process) as process values(.process_hash) as process_hash by user dest

@@ -152,3 +152,7 @@ exit: 1
   "rule_id": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0004",
   "timestamp": "0000-00-00 00:00:00"
 }
+
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644

@@ -1,0 +1,2 @@
+``` prod:where_command valid
+| where user_dc >= 10 and .25 > (success/failure) and failed_dc > success_dc

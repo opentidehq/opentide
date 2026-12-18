@@ -2,10 +2,10 @@
   "state": "drifted",
   "differences": [
     {
-      "path": "config.streams[0]",
+      "path": "config.streams",
       "kind": "changed",
-      "expected": "65f0c0ffee0123456789abc1",
-      "observed": "65f0c0ffee0123456789abd2"
+      "expected": ["65f0c0ffee0123456789abc1"],
+      "observed": ["65f0c0ffee0123456789abd2"]
     }
   ]
 }
