@@ -608,51 +608,86 @@ fn rfind_word(haystack: &str, needle: &str) -> Option<usize> {
     None
 }
 
+/// The call the end of `before` is inside, with the number of commas it has passed.
+///
+/// A pipe ends a stage, and a call does not span stages: a `(` left open before a `|`
+/// (`in(ex=main | lookup `) is abandoned, not the call the next stage is in. A `|` or a
+/// bracket inside a quoted string is text. A `[` opens a subsearch, whose own stages the
+/// calls of the text before it are not part of: inside one, no call of the outer
+/// stage is innermost.
 pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
-    let bytes = before.as_bytes();
-    let mut depth = 0i32;
-    let mut open = None;
-    for (i, b) in bytes.iter().enumerate().rev() {
-        match b {
-            b')' => depth += 1,
-            b'(' => {
-                if depth == 0 {
-                    open = Some(i);
-                    break;
-                }
-                depth -= 1;
-            }
-            _ => {}
-        }
+    /// What is open at this point of the text.
+    enum Open {
+        /// A `(` at this byte, and the commas it has passed.
+        Paren(usize, u32),
+        /// A `[`.
+        Bracket,
     }
-    let open = open?;
-    let mut i = open;
-    while i > 0 {
-        let c = bytes[i - 1];
+    let bytes = before.as_bytes();
+    let mut stack: Vec<Open> = Vec::new();
+    let mut in_string = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            match b {
+                b'\\' => i += 1,
+                b'"' => in_string = false,
+                _ => {}
+            }
+        } else {
+            match b {
+                b'"' => in_string = true,
+                b'(' => stack.push(Open::Paren(i, 0)),
+                b')' => {
+                    if matches!(stack.last(), Some(Open::Paren(..))) {
+                        stack.pop();
+                    }
+                }
+                b'[' => stack.push(Open::Bracket),
+                b']' => {
+                    while let Some(open) = stack.pop() {
+                        if matches!(open, Open::Bracket) {
+                            break;
+                        }
+                    }
+                }
+                b'|' => {
+                    // The stage ends: its unclosed calls end with it, up to the
+                    // subsearch it is in.
+                    while matches!(stack.last(), Some(Open::Paren(..))) {
+                        stack.pop();
+                    }
+                }
+                b',' => {
+                    if let Some(Open::Paren(_, commas)) = stack.last_mut() {
+                        *commas += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    let Some(&Open::Paren(open, commas)) = stack.last() else {
+        return None;
+    };
+    let mut start = open;
+    while start > 0 {
+        let c = bytes[start - 1];
         if c.is_ascii_alphanumeric() || c == b'_' || c == b'`' {
-            i -= 1;
+            start -= 1;
         } else {
             break;
         }
     }
     #[expect(
         clippy::string_slice,
-        reason = "`i` and `open` index ASCII bytes (name bytes or the `(`): char boundaries"
+        reason = "`start` and `open` index ASCII bytes (name bytes or the `(`): char boundaries"
     )]
-    let (name, inside) = (&before[i..open], &before[open + 1..]);
-    let name = name.trim_matches('`').to_string();
+    let name = before[start..open].trim_matches('`').to_string();
     if name.is_empty() {
         return None;
-    }
-    let mut commas = 0u32;
-    let mut nested = 0i32;
-    for b in inside.bytes() {
-        match b {
-            b'(' => nested += 1,
-            b')' => nested -= 1,
-            b',' if nested == 0 => commas += 1,
-            _ => {}
-        }
     }
     Some((name, commas))
 }
