@@ -258,3 +258,46 @@ def delete_all(env: Mapping[str, str], prefix: str = "", space: str | None = Non
     for rule in rules:
         delete_rule(env, rule["rule_id"], space)
     return len(rules)
+
+
+def make_key(
+    env: Mapping[str, str],
+    name: str,
+    *,
+    kibana: list[str] | None,
+    indices: list[dict[str, Any]],
+    space: str | None = None,
+    cluster: list[str] | None = None,
+) -> str:
+    """An API key with the privileges named: a role (Kibana `base` privileges in `space`, `indices`
+    on Elasticsearch), a user with it and a key made as that user. Returns the encoded key; the
+    role and user are named `name`; `drop_key` removes them."""
+    space = space or env.get("E2E_ELASTIC_SPACE") or "default"
+    _call(
+        env,
+        "PUT",
+        f"/api/security/role/{quote(name)}",
+        {
+            "elasticsearch": {"cluster": cluster or ["manage_own_api_key"], "indices": indices},
+            "kibana": [{"base": kibana, "feature": {}, "spaces": [space]}] if kibana else [],
+        },
+        space="default",
+    )
+    password = f"e2e-{name}-pw-1"
+    es(env, "PUT", f"/_security/user/{quote(name)}", {"password": password, "roles": [name]})
+    token = base64.b64encode(f"{name}:{password}".encode()).decode()
+    _, data = _http.call(
+        "POST",
+        env["E2E_ELASTIC_ES_URL"].rstrip("/") + "/_security/api_key",
+        headers={"Authorization": f"Basic {token}", "Content-Type": "application/json"},
+        body=json.dumps({"name": name}).encode(),
+        ctx=_context(env),
+    )
+    return str(_http.loads(data)["encoded"])
+
+
+def drop_key(env: Mapping[str, str], name: str) -> None:
+    """Remove what `make_key` made: the user, the role and the keys of that name."""
+    es(env, "DELETE", f"/_security/user/{quote(name)}", ok=(404,))
+    _call(env, "DELETE", f"/api/security/role/{quote(name)}", ok=(404,), space="default")
+    es(env, "DELETE", "/_security/api_key", {"name": name}, ok=(404,))

@@ -182,6 +182,7 @@ class ElasticSession(Session):
             ExtraStep("elastic_offline_queries", _steps.offline_queries),
             ExtraStep("elastic_two_tenants", _steps.two_tenants),
             ExtraStep("elastic_extract_round_trip", _steps.extract_round_trip),
+            ExtraStep("elastic_weak_keys", _steps.weak_keys),
             ExtraStep(
                 "live_rejects_bad_query",
                 _containers.live_rejects_bad_query,

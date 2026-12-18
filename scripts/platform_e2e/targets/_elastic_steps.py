@@ -1326,3 +1326,86 @@ def extract_round_trip(run: Any) -> None:
             run.expect_in_sync(box.drift(), "after the extracted rules are deployed")
     finally:
         elastic.delete_all(env, run.prefix, space)
+
+
+# --------------------------------------------------------------------------------------------
+# Step: keys with too few privileges
+# --------------------------------------------------------------------------------------------
+
+READ_INDICES = [{"names": ["logs-*", "e2e-*"], "privileges": ["read", "view_index_metadata"]}]
+
+
+def weak_keys(run: Any) -> None:
+    """A key that may not write rules fails the deploy with the status the tenant answered,
+    and nothing is half written; the read-only commands say what they can and cannot do."""
+    env = env_of(run)
+    space = env["E2E_ELASTIC_SPACE"]
+    kinds = {
+        "no_kibana": dict(kibana=None, indices=READ_INDICES),
+        "kibana_read": dict(kibana=["read"], indices=READ_INDICES),
+        "no_indices": dict(kibana=["all"], indices=[]),
+    }
+    keys = {f"{run.prefix[:10]}_{kind}": kind for kind in kinds}
+    base = cases.CASES[0]
+    out = {}
+    try:
+        for name, kind in keys.items():
+            key = elastic.make_key(env, name, space=space, **kinds[kind])
+            item = Placed(
+                dataclasses.replace(base, key=kind),
+                run.session.new_uuid(run.prefix, 0),
+                f"{run.prefix} weak {kind}",
+            )
+            with sandbox(
+                run,
+                tenant_toml(env, key_variable="E2E_ELASTIC_WEAK_KEY"),
+                {"E2E_ELASTIC_WEAK_KEY": key},
+            ) as box:
+                box.write_rule(item)
+                box.commit("a rule")
+                deploy = box.deploy("--all")
+                row = (deploy.get("results", default=[{}]) or [{}])[0]
+                out[kind] = {
+                    "exit": deploy.exit_code,
+                    "failure": deploy.get("failure"),
+                    "message": deploy.get("message"),
+                    "row": row,
+                    "failures": deploy.get("failures"),
+                }
+                created = holds(run, item, space)
+                if kind == "no_indices":
+                    # Kibana does not check index privileges when a rule is created: the rule is
+                    # written and only its executions (and the ES pre-flight of `query`) fail.
+                    run.expect(deploy.exit_code == 0, f"{kind}: deploy writes the rule")
+                    run.expect(created is not None, f"{kind}: the rule exists")
+                else:
+                    run.expect(
+                        deploy.exit_code == 1,
+                        f"{kind}: deploy exits 1",
+                        exit_code=deploy.exit_code,
+                    )
+                    run.expect(created is None, f"{kind}: nothing is created")
+                    text = str((deploy.get("failure") or {}).get("message", ""))
+                    run.expect(
+                        "HTTP 403" in text and "auth error" in text,
+                        f"{kind}: the failure carries the tenant's status",
+                        message=text,
+                    )
+                    run.expect(
+                        (row or {}).get("status") == "not_attempted",
+                        f"{kind}: the rule is reported not attempted",
+                    )
+                live = box.cmd("validate", "query", "--live", "--platform", "elastic")
+                out[kind]["live"] = [live.exit_code, live.get("failure"), live.get("message")]
+                drift = box.drift()
+                out[kind]["drift"] = [drift.exit_code, drift.get("summary"), drift.get("message")]
+                ask = box.cmd(
+                    "query", "--platform", "elastic", "--tenant", "lab", "FROM e2e-fixed | LIMIT 1"
+                )
+                out[kind]["query"] = [ask.exit_code, ask.get("message")]
+                if created is not None:
+                    elastic.delete_rule(env, item.uuid, space)
+    finally:
+        for name in keys:
+            elastic.drop_key(env, name)
+    run.note(weak=out)
