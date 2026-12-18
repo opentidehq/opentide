@@ -531,6 +531,65 @@ fn a_refused_create_fails_the_macro_and_the_run_and_records_nothing() {
     assert_eq!(recorded["entries"].as_array().unwrap().len(), 1);
 }
 
+/// A macro still called by an entry of the file, which the snapshot and the
+/// tenant also hold, names that caller once in `splunk_macro_in_use`, and
+/// the dry run's `callers` lists it once (#4032).
+#[test]
+fn a_caller_the_file_the_snapshot_and_the_tenant_hold_is_named_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(CHAIN);
+    assert_eq!(json_run(&stand, ws.path(), &[]).0, 0);
+    let (code, out, err) = cli(&stand, ws.path(), &["--json", "sync", "splunk"]);
+    assert_eq!(code, 0, "{out}{err}");
+    // `inner` leaves the file; `outer` still calls it.
+    set_macros(
+        ws.path(),
+        "[[macros]]\nname = \"outer\"\nargs = [\"u\"]\n\
+         definition = '`inner` user=\"$u$\"'\ndescription = \"Outer.\"\ntenants = [\"prod\"]\n",
+    );
+    let (code, out, err) = cli(
+        &stand,
+        ws.path(),
+        &[&["--json"][..], &RUN[..], &["--dry-run"]].concat(),
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let document = Json::parse(&out).unwrap();
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{out}")
+    };
+    let row = changes
+        .iter()
+        .find(|row| row.get("name").and_then(Json::as_str) == Some("inner"))
+        .unwrap();
+    let Some(Json::Array(callers)) = row.get("callers") else {
+        panic!("{}", row.to_compact())
+    };
+    let outer: Vec<&str> = callers
+        .iter()
+        .filter_map(Json::as_str)
+        .filter(|caller| caller.contains("'outer(1)'"))
+        .collect();
+    assert_eq!(
+        outer,
+        ["macro 'outer(1)' (app search) of .opentide/configurations/platforms/splunk.toml"],
+        "{}",
+        row.to_compact()
+    );
+    let (code, document, err) = json_run(&stand, ws.path(), &["--retire-definitions"]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let Some(Json::Array(raw)) = document.get("results") else {
+        panic!("{}", document.to_compact())
+    };
+    let error = raw
+        .iter()
+        .filter_map(|row| row.get("error").and_then(Json::as_str))
+        .find(|error| error.starts_with("splunk_macro_in_use"))
+        .unwrap_or_else(|| panic!("{}", document.to_compact()));
+    assert_eq!(error.matches("'outer(1)'").count(), 1, "{error}");
+    assert!(stand.stanza("search", "inner").is_some());
+}
+
 #[test]
 fn a_dropped_macro_is_retirable_then_retired_with_a_snapshot_and_the_flag() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());

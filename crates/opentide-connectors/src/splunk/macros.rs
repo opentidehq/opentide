@@ -746,6 +746,39 @@ impl Retire {
     }
 }
 
+/// Who a retire's caller is, whatever source found it: a calling macro's
+/// `macro '<stanza>' (app <app>` (the file's entry, the snapshot's stanza and
+/// the tenant's are one macro), else the whole label (a rule, a saved
+/// search).
+#[must_use]
+pub fn caller_key(label: &str) -> &str {
+    let Some((stanza, rest)) = label
+        .strip_prefix("macro '")
+        .and_then(|rest| rest.split_once("' (app "))
+    else {
+        return label;
+    };
+    let Some(end) = rest.find([')', ',']) else {
+        return label;
+    };
+    let len = "macro '".len() + stanza.len() + "' (app ".len() + end;
+    label.get(..len).unwrap_or(label)
+}
+
+/// Adds each caller of *more* to *callers* unless one of them already names
+/// it ([`caller_key`]): the first source that found a caller names it, so a
+/// macro the file, the snapshot and the tenant all hold is listed once.
+pub fn add_callers(callers: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+    for caller in more {
+        if !callers
+            .iter()
+            .any(|known| caller_key(known) == caller_key(&caller))
+        {
+            callers.push(caller);
+        }
+    }
+}
+
 /// What to do with a recorded macro that left the file, after the tenant's
 /// saved searches: leave it retirable, or retire it. Built with
 /// [`MacroFinish::new`].
@@ -1517,10 +1550,12 @@ impl Splunk {
         outcome: &mut MacroOutcome,
     ) -> Result<(), Failure> {
         let identity = finish.recorded.identity();
-        let known = if finish.callers.is_empty() {
+        let mut offline = Vec::new();
+        add_callers(&mut offline, finish.callers.iter().cloned());
+        let known = if offline.is_empty() {
             String::new()
         } else {
-            format!("; called by {}", finish.callers.join(", "))
+            format!("; called by {}", offline.join(", "))
         };
         let Some(retire) = &finish.retire else {
             outcome.action = Some(MacroAction::Retirable);
@@ -1575,8 +1610,11 @@ impl Splunk {
             )
             .into());
         }
-        let mut callers = finish.callers.clone();
-        callers.extend(Self::callers(cx, &identity, &held.sharing).await?);
+        let mut callers = offline;
+        add_callers(
+            &mut callers,
+            Self::callers(cx, &identity, &held.sharing).await?,
+        );
         if !callers.is_empty() {
             return Err(MacroError::new(
                 IN_USE,
@@ -1697,6 +1735,61 @@ fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A calling macro is one caller whichever source names it; anything
+    /// else is its whole label (#4032).
+    #[test]
+    fn a_callers_key_is_the_calling_macro_or_the_whole_label() {
+        let key = "macro 'corp_hosts(1)' (app search";
+        assert_eq!(caller_key("macro 'corp_hosts(1)' (app search)"), key);
+        assert_eq!(
+            caller_key("macro 'corp_hosts(1)' (app search, snapshot)"),
+            key
+        );
+        assert_eq!(
+            caller_key("macro 'corp_hosts(1)' (app search) of splunk.toml"),
+            key
+        );
+        assert_ne!(caller_key("macro 'corp_hosts(1)' (app other)"), key);
+        assert_ne!(caller_key("macro 'corp_hosts(2)' (app search)"), key);
+        for label in [
+            "rule 0001 (Probe)",
+            "saved search 'x' (app search)",
+            "macro 'odd",
+            "macro 'x' (app y",
+        ] {
+            assert_eq!(caller_key(label), label);
+        }
+    }
+
+    /// Callers are added in order, each once, the first source's label kept.
+    #[test]
+    fn callers_are_added_once_in_the_order_found() {
+        let mut callers = vec![
+            "macro 'a' (app s) of splunk.toml".to_owned(),
+            "macro 'a' (app s, snapshot)".to_owned(),
+        ];
+        let first = callers.remove(0);
+        let mut found = vec![first];
+        add_callers(&mut found, callers);
+        add_callers(
+            &mut found,
+            [
+                "macro 'b' (app s)".to_owned(),
+                "macro 'a' (app s)".to_owned(),
+                "saved search 'x' (app s)".to_owned(),
+                "macro 'b' (app s)".to_owned(),
+            ],
+        );
+        assert_eq!(
+            found,
+            [
+                "macro 'a' (app s) of splunk.toml",
+                "macro 'b' (app s)",
+                "saved search 'x' (app s)",
+            ]
+        );
+    }
     use serde_json::json;
 
     fn args_macro() -> Macro {

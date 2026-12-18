@@ -1155,6 +1155,38 @@ fn another_macro_that_calls_it_keeps_it() {
     );
 }
 
+/// A macro the file, the snapshot and the tenant all hold calls it: the
+/// message lists it once, as the first source names it (#4032).
+#[test]
+fn a_caller_found_by_the_file_the_snapshot_and_the_tenant_is_listed_once() {
+    let stand = Stand::new();
+    hold_global(&stand, true);
+    stand.hold(json!({
+        "name": "corp_hosts(1)",
+        "acl": {"app": "search", "sharing": "global"},
+        "content": {"definition": "`corp_windows_process` site=$site$", "args": "site"},
+    }));
+    let outcome = finish(
+        &stand,
+        &MacroFinish::new(global_recorded())
+            .with_callers(vec![
+                "macro 'corp_hosts(1)' (app search) of splunk.toml".into(),
+                "macro 'corp_hosts(1)' (app search, snapshot)".into(),
+                "rule 0001 (Probe)".into(),
+            ])
+            .with_retire(Some(Retire::new(true))),
+    );
+    assert_eq!(failure_code(&outcome), macros::IN_USE);
+    let message = &outcome.failure.as_ref().unwrap().message;
+    assert_eq!(message.matches("corp_hosts(1)").count(), 1, "{message}");
+    assert!(
+        message.ends_with(
+            "is still called by macro 'corp_hosts(1)' (app search) of splunk.toml, rule 0001 (Probe); it is not deleted"
+        ),
+        "{message}"
+    );
+}
+
 #[test]
 fn a_caller_that_cannot_see_the_macro_or_calls_another_arity_does_not_keep_it() {
     let stand = Stand::new();
