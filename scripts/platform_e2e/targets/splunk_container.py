@@ -155,7 +155,7 @@ class SplunkSession(Session):
     def count(self, prefix: str) -> int:
         return sum(
             1
-            for r in splunk.list_rules(self.exports, prefix)
+            for r in splunk.list_rules(self.exports, prefix, every_app=True)
             if (r["name"] or "").startswith(prefix)
         )
 
@@ -167,7 +167,7 @@ class SplunkSession(Session):
             splunk.tamper(self.exports, rule.uuid, "query")
 
     def cleanup(self, prefix: str) -> None:
-        for found in splunk.list_rules(self.exports, prefix):
+        for found in splunk.list_rules(self.exports, prefix, every_app=True):
             if (found["name"] or "").startswith(prefix):
                 splunk.delete_rule(self.exports, found)
 

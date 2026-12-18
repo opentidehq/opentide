@@ -7,8 +7,8 @@ instead: its own git repository, its own ``splunk.toml``, its own binary environ
 it runs is also appended to the lifecycle's history, so the step's report shows it, and every check
 goes through the lifecycle's ``expect``.
 
-Rules are written as JSON, which is YAML: the Splunk block is nested, and the harness has no YAML
-writer (stdlib only).
+Rules are written as block-style YAML by a small writer of this module (stdlib only): JSON, which
+is YAML too, would do for deploy but the offline query check does not read a query out of it.
 """
 
 from __future__ import annotations
@@ -79,6 +79,43 @@ def platform_toml(*tenants: str, macros: str = "") -> str:
     )
 
 
+def _scalar(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(value)
+    return json.dumps(str(value))
+
+
+def _yaml(value: Any, indent: int = 0) -> list[str]:
+    """*value* as block-style YAML lines (a multi-line string as a literal block scalar, so that
+    the query checks see the query's own lines, as they do in a hand-written rule)."""
+    pad = " " * indent
+    lines: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, dict | list) and item:
+                lines.append(f"{pad}{key}:")
+                lines += _yaml(item, indent + 2)
+            elif isinstance(item, str) and "\n" in item:
+                lines.append(f"{pad}{key}: |-")
+                lines += [f"{pad}  {row}" if row else "" for row in item.split("\n")]
+            else:
+                text = "[]" if item == [] else "{}" if item == {} else _scalar(item)
+                lines.append(f"{pad}{key}: {text}")
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict | list):
+                inner = _yaml(item, indent + 2)
+                lines.append(f"{pad}- {inner[0].lstrip()}")
+                lines += inner[1:]
+            else:
+                lines.append(f"{pad}- {_scalar(item)}")
+    return lines
+
+
 class Rule:
     """One rule file of a sandbox: its uuid, its name and the document written."""
 
@@ -98,8 +135,8 @@ class Rule:
         return f"objects/rules/{self.uuid}.yaml"
 
     def text(self) -> str:
-        """The file's text (JSON, which is YAML)."""
-        return json.dumps(self.document, indent=2) + "\n"
+        """The file's YAML text."""
+        return "\n".join(_yaml(self.document)) + "\n"
 
 
 def make_rule(

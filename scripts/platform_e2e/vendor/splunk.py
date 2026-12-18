@@ -105,12 +105,22 @@ def normalise(entry: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _entries(env: Mapping[str, str], **filters: str) -> list[dict[str, Any]]:
+def apps(env: Mapping[str, str]) -> list[str]:
+    """The apps the run's tenants write to: the tenant's own and, when the container made one, the
+    second tenant's."""
+    return [a for a in (_app(env), env.get("E2E_SPLUNK_APP_B")) if a]
+
+
+def _entries(
+    env: Mapping[str, str], *, app: str | None = None, **filters: str
+) -> list[dict[str, Any]]:
     """Every saved search of the app, of any owner, filtered by Splunk's own
     `search` text match when one is given."""
     query = {"count": "0", **filters}
     _, body = _call(
-        env, "GET", f"/servicesNS/-/{quote(_app(env), safe='')}/saved/searches?{urlencode(query)}"
+        env,
+        "GET",
+        f"/servicesNS/-/{quote(app or _app(env), safe='')}/saved/searches?{urlencode(query)}",
     )
     return [normalise(entry) for entry in body.get("entry", [])]
 
@@ -130,12 +140,15 @@ def get_rule(env: Mapping[str, str], rule_ref: str) -> dict[str, Any] | None:
     return found[0] if found else None
 
 
-def list_rules(env: Mapping[str, str], prefix: str = "") -> list[dict[str, Any]]:
-    """Every saved search of the app whose name or marker uuid starts with
-    `prefix` (all of them, Splunk's own included, for an empty prefix)."""
+def list_rules(
+    env: Mapping[str, str], prefix: str = "", *, every_app: bool = False
+) -> list[dict[str, Any]]:
+    """Every saved search of the app (of both tenants' apps with `every_app`) whose name or
+    marker uuid starts with `prefix` (all of them, Splunk's own included, for an empty prefix)."""
     return [
         rule
-        for rule in _entries(env)
+        for app in (apps(env) if every_app else [_app(env)])
+        for rule in _entries(env, app=app)
         if (rule["name"] or "").startswith(prefix) or (rule["rule_id"] or "").startswith(prefix)
     ]
 
@@ -179,7 +192,7 @@ def delete_all(env: Mapping[str, str], prefix: str = "") -> int:
         raise ValueError(
             "delete_all needs a prefix: an empty one would match Splunk's own saved searches"
         )
-    rules = list_rules(env, prefix)
+    rules = list_rules(env, prefix, every_app=True)
     for rule in rules:
         _call(env, "DELETE", rule["edit"], ok=(404,))
     return len(rules)

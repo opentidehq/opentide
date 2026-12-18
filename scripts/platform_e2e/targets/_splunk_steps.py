@@ -661,3 +661,370 @@ def step_renames(lc: Any) -> None:
         splunk.delete_saved(env, mention)
         if other_app:
             splunk.delete_saved(env, elsewhere, other_app)
+
+
+# --------------------------------------------------------------------------------------------
+# Two tenants of one instance: strategies, apps, `tenants`, `manual`
+# --------------------------------------------------------------------------------------------
+
+
+def _tenants_of(command: Any, uuid: str) -> set[str]:
+    """The tenants a deploy document has a result row for the rule *uuid* on."""
+    return {
+        r.get("tenant")
+        for r in command.get("results", default=[]) or []
+        if r.get("id") == uuid and r.get("status") == "deployed"
+    }
+
+
+def step_two_tenants(lc: Any) -> None:
+    """One instance, two apps, two tenants with different strategies: a PREVIEW run reaches the
+    PREVIEW tenant only and a RELEASE run the RELEASE tenant only; DISABLEMENT and DELETION come
+    only with RELEASE, so the PREVIEW tenant keeps its copy; a block's `tenants` list and a
+    `manual` tenant narrow the routing; drift reads each tenant in its own app."""
+    exports = _env(lc)
+    app_b = exports.get("E2E_SPLUNK_APP_B")
+    app_a = exports.get("E2E_SPLUNK_APP", "search")
+    if not app_b:
+        lc.expect(False, "two tenants: the container has a second app (E2E_SPLUNK_APP_B)")
+        return
+    tenants = (
+        sb.tenant_block(exports, "preview", app=app_b, strategies=("PREVIEW",)),
+        sb.tenant_block(exports, "release", app=app_a, strategies=("RELEASE",)),
+        sb.tenant_block(exports, "manual", app=app_b, manual=True),
+    )
+    with sb.sandbox(lc, sb.platform_toml(*tenants)) as box:
+        box.workspace.write(
+            ".opentide/configurations/deployment.toml",
+            "".join(
+                f'[[statuses]]\nname = "{name}"\ndescription = "{name}"\nstrategy = "{strategy}"\n\n'
+                for name, strategy in (
+                    ("DESIGN", "INERT"),
+                    ("DEVELOPMENT", "PREVIEW"),
+                    ("PRODUCTION", "RELEASE"),
+                    ("BOTH", "UNIVERSAL"),
+                    ("DISABLED", "DISABLEMENT"),
+                    ("REMOVED", "DELETION"),
+                )
+            ),
+        )
+        q = {"query": "index=e2e EventCode=4688"}
+        dev = box.add(sb.make_rule(f"{lc.prefix} two dev", q, status="DEVELOPMENT"))
+        prod = box.add(sb.make_rule(f"{lc.prefix} two prod", q, status="PRODUCTION"))
+        both = box.add(sb.make_rule(f"{lc.prefix} two both", q, status="BOTH"))
+        only_release = box.add(sb.make_rule(f"{lc.prefix} two dev for release",
+                                            {**q, "tenants": ["release"]}, status="DEVELOPMENT"))
+        only_preview = box.add(sb.make_rule(f"{lc.prefix} two prod for preview",
+                                            {**q, "tenants": ["preview"]}, status="PRODUCTION"))
+        named = box.add(sb.make_rule(f"{lc.prefix} two manual", {**q, "tenants": ["manual"]},
+                                     status="PRODUCTION"))
+        box.commit()
+        validate = box.run("validate")
+        lc.expect(validate.exit_code == 0, "two tenants: validate passes", message=_quiet(validate))
+
+        def where(rule: sb.Rule) -> set[str]:
+            return {
+                label
+                for label, app in (("preview", app_b), ("release", app_a))
+                if splunk.saved(exports, rule.name, app) is not None
+            }
+
+        preview = box.deploy("--all", strategy="PREVIEW")
+        lc.expect(preview.exit_code == 0, "two tenants: a PREVIEW run exits 0", message=_quiet(preview))
+        lc.expect(_tenants_of(preview, dev.uuid) == {"preview"}, "two tenants: a PREVIEW status goes to the PREVIEW tenant")
+        lc.expect(_tenants_of(preview, both.uuid) == {"preview"},
+                  "two tenants: a UNIVERSAL status goes to the PREVIEW tenant only in a PREVIEW run")
+        lc.expect(where(dev) == {"preview"} and where(both) == {"preview"},
+                  "two tenants: the tenant's own app holds them, the other's does not",
+                  dev=sorted(where(dev)), both=sorted(where(both)))
+        lc.expect(where(prod) == set() and where(named) == set() and where(only_preview) == set(),
+                  "two tenants: a PREVIEW run deploys no RELEASE status")
+        lc.expect(where(only_release) == set(),
+                  "two tenants: a block that names only the RELEASE tenant sends nothing in a PREVIEW run")
+        release = box.deploy("--all")
+        lc.expect(release.exit_code == 0, "two tenants: a RELEASE run exits 0", message=_quiet(release))
+        lc.expect(_tenants_of(release, prod.uuid) == {"release"}, "two tenants: PRODUCTION goes to the RELEASE tenant")
+        lc.expect(_tenants_of(release, both.uuid) == {"release"}, "two tenants: UNIVERSAL goes to the RELEASE tenant")
+        lc.expect(where(prod) == {"release"} and where(both) == {"preview", "release"},
+                  "two tenants: each tenant holds what its strategy took", prod=sorted(where(prod)),
+                  both=sorted(where(both)))
+        lc.expect(where(dev) == {"preview"}, "two tenants: a RELEASE run does not deploy a PREVIEW status")
+        lc.expect(where(only_preview) == set(),
+                  "two tenants: a block that names only the PREVIEW tenant sends nothing in a RELEASE run")
+        lc.expect(where(only_release) == set(), "two tenants: a PREVIEW status stays out of RELEASE")
+        lc.expect(splunk.saved(exports, named.name, app_b) is not None,
+                  "two tenants: a manual tenant takes the rule that names it")
+        lc.expect(splunk.saved(exports, dev.name, app_b) is not None
+                  and splunk.saved(exports, prod.name, app_b) is None,
+                  "two tenants: a manual tenant takes no other rule")
+        # drift reads each tenant in its own app
+        for tenant, uuids in (("preview", {dev.uuid, both.uuid}), ("release", {prod.uuid, both.uuid})):
+            drift = box.drift("--tenant", tenant, "--strategy", "PREVIEW" if tenant == "preview" else "RELEASE")
+            lc.expect(drift.exit_code == 0 and drift.get("summary", "in_sync", default=0) >= len(uuids),
+                      f"two tenants: drift of {tenant} is in sync", summary=drift.get("summary"),
+                      findings=drift.get("findings"))
+        # a tamper on one tenant is that tenant's finding
+        splunk.set_saved(exports, both.name, {"alert.severity": "1"}, app=app_b)
+        drift = box.drift()
+        found = [(f["tenant"], f["uuid"]) for f in drift.get("findings", default=[]) or []]
+        lc.expect(found == [("preview", both.uuid)], "two tenants: drift names the tenant that drifted",
+                  found=found)
+        box.fix("--tenant", "preview", "--strategy", "PREVIEW")
+        lc.expect(box.drift().exit_code == 0, "two tenants: the fix of one tenant puts it back")
+        # DISABLEMENT and DELETION come with RELEASE only
+        dev.block["status"] = "DISABLED"
+        box.add(dev)
+        box.commit()
+        disabled_preview = box.deploy("--all", strategy="PREVIEW")
+        lc.expect(dev.uuid not in lc.results_by_uuid(disabled_preview),
+                  "two tenants: a PREVIEW run does not act on a DISABLED rule")
+        lc.expect((splunk.saved(exports, dev.name, app_b) or {}).get("enabled") is True,
+                  "two tenants: the PREVIEW tenant keeps its enabled copy")
+        released = box.deploy("--all", "--keep-deprecated")
+        lc.expect(released.exit_code == 0, "two tenants: a RELEASE run with a DISABLED rule exits 0",
+                  message=_quiet(released))
+        lc.expect(_tenants_of(released, dev.uuid) == {"release"},
+                  "two tenants: the disablement reaches the RELEASE tenant only")
+        lc.expect((splunk.saved(exports, dev.name, app_b) or {}).get("enabled") is True,
+                  "two tenants: the PREVIEW tenant still holds its enabled copy")
+        lc.expect((splunk.saved(exports, dev.name, app_a) or {}).get("enabled") is False,
+                  "two tenants: the RELEASE tenant holds it disabled")
+        dev.block["status"] = "REMOVED"
+        box.add(dev)
+        box.commit()
+        removed = box.deploy("--all", "--keep-deprecated")
+        lc.expect(removed.exit_code == 0, "two tenants: a RELEASE run with a REMOVED rule exits 0",
+                  message=_quiet(removed))
+        lc.expect(splunk.saved(exports, dev.name, app_a) is None,
+                  "two tenants: the deletion removes the RELEASE tenant's copy")
+        lc.expect(splunk.saved(exports, dev.name, app_b) is not None,
+                  "two tenants: and leaves the PREVIEW tenant's copy (it never takes a RELEASE run)")
+        # the copy a PREVIEW-only tenant keeps is not read by a RELEASE drift
+        drift = box.drift("--strategy", "RELEASE")
+        lc.expect(all(f["tenant"] != "preview" for f in drift.get("findings", default=[]) or []),
+                  "two tenants: a RELEASE drift does not read the PREVIEW tenant")
+        splunk.delete_saved(exports, dev.name, app_b)
+
+
+# --------------------------------------------------------------------------------------------
+# Search macros (#3554): offline in the workspace; on the tenant, Splunk's own
+# --------------------------------------------------------------------------------------------
+
+
+def _macro(name: str, definition: str, tenants: str = '["lab"]', extra: str = "") -> str:
+    """One ``[[macros]]`` entry of ``splunk.toml``."""
+    return (
+        f'[[macros]]\nname = "{name}"\ndefinition = "{definition}"\ntenants = {tenants}\n{extra}\n'
+    )
+
+
+def _codes(command: Any) -> set[str]:
+    """Every diagnostic code a ``validate`` or ``validate query`` document carries."""
+    found = {d.get("code") for d in command.get("diagnostics", default=[]) or []}
+    for key in ("issues", "warnings"):
+        found |= {d.get("code") for d in command.get("report", key, default=[]) or []}
+    return {code for code in found if code}
+
+
+def step_macros_offline(lc: Any) -> None:
+    """The workspace's macros against the real binary and a real tenant's names: the
+    configuration's faults, a cycle, a definition that does not parse, a duplicate, a macro
+    defined for another tenant (`splunk_macro_not_deployed`) and a call with the wrong argument
+    count (`splunk_macro_arity`) are named; a well-formed macro is resolved and passes. Nothing
+    reaches the tenant: opentide deploys no macro."""
+    env = _env(lc)
+    prefix = lc.prefix
+    exports = lc.session.exports
+    other = sb.tenant_block(exports, "elsewhere", strategies=("PREVIEW",))
+    lab = sb.tenant_block(exports, "lab")
+    good = _macro(f"{prefix}_ps", "EventCode=4688 NewProcessName=powershell.exe")
+    with sb.sandbox(lc, sb.platform_toml(lab, other, macros=good)) as box:
+        rule = box.add(sb.make_rule(f"{prefix} macro ok", {"query": f"index=e2e `{prefix}_ps`"}))
+        box.commit()
+        ok = box.run("validate", "query", "--platform", "splunk")
+        lc.expect(ok.exit_code in (0, 1) and "splunk_macro_unknown" not in _codes(ok),
+                  "macros offline: a defined macro resolves", codes=sorted(_codes(ok)))
+        shown = [c for c in _codes(ok) if c.startswith("splunk_macro_")]
+        lc.expect(shown == ["splunk_macro_not_deployed"],
+                  "macros offline: the macro defined for `lab` only is not deployed to `elsewhere`",
+                  codes=shown)
+        # the tenant has no macro of that name: opentide deploys none
+        splunk.delete_macro(env, f"{prefix}_ps")
+        # Splunk saves no search that calls a macro it does not hold, and opentide defines none:
+        # the deploy fails with Splunk's own answer and nothing is written
+        deploy = box.deploy("--all")
+        lc.expect(deploy.exit_code == 1 and f"{prefix}_ps" in str(deploy.get("error")),
+                  "macros offline: a workspace macro the tenant lacks fails the deploy, naming it",
+                  exit_code=deploy.exit_code, message=_quiet(deploy))
+        lc.expect("HTTP 400" in str(deploy.get("error")),
+                  "macros offline: the failure carries Splunk's HTTP status")
+        lc.expect(splunk.macro(env, f"{prefix}_ps") is None and splunk.saved(env, rule.name) is None,
+                  "macros offline: no macro and no saved search was written")
+        # faults
+        for label, text, want in (
+            ("a cycle", _macro(f"{prefix}_a", f"`{prefix}_b`") + _macro(f"{prefix}_b", f"`{prefix}_a`"),
+             "splunk_macro_cycle"),
+            ("a duplicate", good + good, "splunk_macro_duplicate"),
+            ("a definition that does not parse", _macro(f"{prefix}_bad", "x=1 | stats count by | where ("),
+             "splunk_macro_definition"),
+            ("a private macro", _macro(f"{prefix}_pv", "x=1", extra='sharing = "private"'),
+             "splunk_macro_config"),
+            ("an unknown tenant", _macro(f"{prefix}_gh", "x=1", tenants='["ghost"]'),
+             "splunk_macro_tenant"),
+        ):
+            box.set_toml(sb.platform_toml(lab, macros=text))
+            checked = box.run("validate")
+            lc.expect(checked.exit_code == 1 and want in _codes(checked) | _codes(
+                box.run("validate", "query", "--platform", "splunk")),
+                f"macros offline: {label} is {want}", codes=sorted(_codes(checked)))
+        # an argument count
+        box.set_toml(sb.platform_toml(lab, macros=good))
+        bad = box.add(sb.make_rule(f"{prefix} macro arity", {"query": f"index=e2e `{prefix}_ps(1)`"}))
+        box.commit()
+        arity = box.run("validate", "query", "--platform", "splunk")
+        lc.expect("splunk_macro_arity" in _codes(arity) and arity.exit_code == 1,
+                  "macros offline: a call with another argument count is splunk_macro_arity",
+                  codes=sorted(_codes(arity)))
+        box.remove(bad)
+
+
+def step_macro_unknown(lc: Any) -> None:
+    """A call that resolves nowhere is `splunk_macro_unknown` (docs/usage/concepts/platforms.md:
+    a warning without a tenant snapshot) once the workspace defines a macro."""
+    exports = lc.session.exports
+    good = _macro(f"{lc.prefix}_ps", "EventCode=4688")
+    with sb.sandbox(lc, sb.platform_toml(sb.tenant_block(exports, "lab"), macros=good)) as box:
+        box.add(sb.make_rule(f"{lc.prefix} macro none", {"query": f"index=e2e `{lc.prefix}_nodef`"}))
+        box.commit()
+        for args in (("validate", "query", "--platform", "splunk"),
+                     ("validate", "--queries", "warn")):
+            checked = box.run(*args)
+            lc.expect("splunk_macro_unknown" in _codes(checked),
+                      f"macro unknown: `{' '.join(args)}` reports splunk_macro_unknown",
+                      codes=sorted(_codes(checked)))
+
+
+def step_macros_live(lc: Any) -> None:
+    """Macros defined on the tenant by a Splunk admin: the live parser rejects a call the tenant
+    cannot find (the message names the macro) and accepts it once defined (with and without
+    arguments), a rule using it deploys as written, is in sync, and `query --rule` runs through
+    the tenant's expansion; removing the macro breaks the search and nothing else."""
+    env = _env(lc)
+    name = f"{lc.prefix}_ps"
+    named = f"{lc.prefix}_user"
+    with sb.sandbox(lc, toml(lc)) as box:
+        rules = [
+            box.add(sb.make_rule(f"{lc.prefix} macro live", {"query": f"index=e2e `{name}`"})),
+            box.add(sb.make_rule(f"{lc.prefix} macro args", {"query": f"index=e2e `{named}(alice)`"})),
+        ]
+        box.commit()
+        splunk.delete_macro(env, name)
+        splunk.delete_macro(env, f"{named}(1)")
+        try:
+            missing = box.run("validate", "query", "--live", "--platform", "splunk")
+            lc.expect(missing.exit_code == 1 and missing.get("failure", "code") == "query_rejected",
+                      "macros live: a macro the tenant lacks is rejected (query_rejected)",
+                      exit_code=missing.exit_code, failure=missing.get("failure"))
+            text = str(missing.get("rejected"))
+            lc.expect(name in text and "macro" in text.lower(),
+                      "macros live: the rejection names the macro", rejected=text[:300])
+            splunk.create_macro(env, name, "EventCode=4688 NewProcessName=powershell.exe")
+            splunk.create_macro(env, f"{named}(1)", "EventCode=4688 SubjectUserName=$u$", args="u")
+            accepted = box.run("validate", "query", "--live", "--platform", "splunk")
+            lc.expect(accepted.exit_code == 0 and accepted.get("queries_validated") == 2,
+                      "macros live: both rules are accepted once the macros exist",
+                      exit_code=accepted.exit_code, rejected=str(accepted.get("rejected"))[:300])
+            deployed = box.deploy("--all")
+            lc.expect(deployed.exit_code == 0, "macros live: deploy exits 0", message=_quiet(deployed))
+            for rule in rules:
+                held = splunk.saved(env, rule.name)
+                lc.expect(held is not None and held["query"] == rule.block["query"],
+                          f"macros live: {rule.name} holds its call as written")
+            lc.expect(box.drift().exit_code == 0, "macros live: in sync")
+            for rule, want in ((rules[0], 3 + 3 + 3 + 3), (rules[1], 2 + 2 + 2 + 2)):
+                ran = box.run("query", "--platform", "splunk", "--tenant", "lab", "--rule", rule.uuid,
+                              "--since", "7d")
+                got = ran.get("results", 0, "row_count")
+                truth = splunk.search(env, rule.block["query"].split("`")[0]
+                                      + _expanded(rule, name, named), "-7d")
+                lc.expect(ran.exit_code == 0 and got == len(truth) and got >= 2,
+                          f"macros live: `query --rule` of {rule.name} returns what the expansion does",
+                          rows=got, expected=len(truth), exit_code=ran.exit_code, want=want)
+            # an eval macro
+            splunk.delete_macro(env, name)
+            gone = box.run("query", "--platform", "splunk", "--tenant", "lab", "--rule", rules[0].uuid)
+            lc.expect(gone.exit_code == 1 and name in str(gone.get("results", 0, "detail")),
+                      "macros live: a removed macro fails the search, naming it",
+                      detail=str(gone.get("results", 0, "detail"))[:200])
+            lc.expect(box.drift().exit_code == 0, "macros live: the saved search is still in sync")
+            rejected = box.run("validate", "query", "--live", "--platform", "splunk")
+            lc.expect(rejected.exit_code == 1, "macros live: and the live check rejects it again")
+        finally:
+            splunk.delete_macro(env, name)
+            splunk.delete_macro(env, f"{named}(1)")
+
+
+def _expanded(rule: sb.Rule, name: str, named: str) -> str:
+    """The search a rule's macro call stands for, written out (the ground truth of a count)."""
+    text = rule.block["query"]
+    if f"`{name}`" in text:
+        return " EventCode=4688 NewProcessName=powershell.exe"
+    return " EventCode=4688 SubjectUserName=alice"
+
+
+def step_backtest_macro(lc: Any) -> None:
+    """`opentide backtest` of a rule whose query calls a tenant macro expands it through the
+    tenant's parser and counts alerts as for the same rule written out."""
+    env = _env(lc)
+    name = f"{lc.prefix}_ps"
+    days = seed_days(lc)
+    if not days:
+        lc.expect(False, "backtest macro: the index holds the seed's whole days")
+        return
+    sched = {"schedule": {"cron": "*/5 * * * *"}, "timerange": {"lookback": "5m"}}
+    with sb.sandbox(lc, toml(lc)) as box:
+        with_macro = box.add(sb.make_rule(f"{lc.prefix} bt macro",
+                                          {"query": f"index=e2e `{name}`", "scheduling": sched}))
+        plain = box.add(sb.make_rule(
+            f"{lc.prefix} bt plain",
+            {"query": "index=e2e EventCode=4688 NewProcessName=powershell.exe", "scheduling": sched}))
+        box.commit()
+        splunk.delete_macro(env, name)
+        splunk.create_macro(env, name, "EventCode=4688 NewProcessName=powershell.exe")
+        try:
+            counts = {}
+            for rule in (plain, with_macro):
+                day = days[0]
+                ran = box.run("backtest", "--uuid", rule.uuid, "--platform", "splunk", "--from", day,
+                              "--to", _next(day), "--no-base")
+                result = ran.get("results", 0) or {}
+                counts[rule.name] = result.get("alerts")
+                lc.expect(result.get("status") not in ("unreachable", "unsupported"),
+                          f"backtest macro: {rule.name} could be measured", status=result.get("status"),
+                          cause=result.get("cause"))
+            lc.expect(counts[with_macro.name] == counts[plain.name] and counts[plain.name],
+                      "backtest macro: the macro's alerts are the written out rule's", counts=counts)
+        finally:
+            splunk.delete_macro(env, name)
+
+
+def _next(day: str) -> str:
+    """The date after *day* (``YYYY-MM-DD``)."""
+    import datetime
+
+    return (datetime.date.fromisoformat(day) + datetime.timedelta(days=1)).isoformat()
+
+
+def seed_days(lc: Any) -> list[str]:
+    """The whole UTC days (newest first) whose events are the seed's six, found by a search of
+    the index itself, never by a clock: each holds exactly the six events at 10:02 to 10:08."""
+    env = _env(lc)
+    index = env.get("E2E_SPLUNK_INDEX", "e2e")
+    rows = splunk.search(
+        env,
+        f"| tstats count where index={index} by _time span=1d | eval day=strftime(_time,\"%F\") "
+        f"| eval hour=strftime(_time,\"%H\") | table day count",
+        "-30d",
+    )
+    days = sorted((r["day"] for r in rows if str(r.get("count")) == "6"), reverse=True)
+    return days
