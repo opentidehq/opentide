@@ -162,6 +162,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`drift_policy_invalid`](#drift_policy_invalid) | The drift policy, `.opentide/configurations/drift.toml`, does not read, or is ambiguous. |
 | [`duplicate_id`](#duplicate_id) | Two object files carry the same UUID. |
 | [`duplicate_name`](#duplicate_name) | Two `sharing.toml` blocks share a name. |
+| [`duplicate_signal`](#duplicate_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that an earlier binding of the same objective already names. |
 | [`ecs_type_mismatch`](#ecs_type_mismatch) | The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index. |
 | [`ecs_unknown_field`](#ecs_unknown_field) | The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields. |
 | [`elastic_dataset_not_declared`](#elastic_dataset_not_declared) | The index pattern is not one the workspace declares in visibility.toml. |
@@ -490,6 +491,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`schema_validation`](#schema_validation) | An object does not match the schema its `metadata.schema` names. |
 | [`schemas_fresh`](#schemas_fresh) | Every JSON schema this opentide version generates exists and matches what `opentide generate schemas` writes now. |
 | [`scope_no_match`](#scope_no_match) | A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated. |
+| [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
 | [`share_failed`](#share_failed) | `share` reached the destination, and every object failed. |
@@ -498,6 +500,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
+| [`signal_tlp`](#signal_tlp) | An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
 | [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
@@ -3466,6 +3469,8 @@ objects/rules/a.yaml     metadata.uuid: 00000000-0000-4000-8003-000000000001
 objects/rules/a-copy.yaml metadata.uuid: 00000000-0000-4000-8003-000000000001
 ```
 
+A signal definition's `uuid` is an identifier like `metadata.uuid`: it may not repeat another definition's or an object's. UUIDs compare without regard to case. The finding is on every use after the first in index order (the families `threat`, `objective`, `rule`, the files of a family by path, then an object's `metadata.uuid` before its signals in list order), at `metadata.uuid` or `objective.signals[i].uuid`. A later definition is not in the signal library, so a binding of the UUID resolves to the first use, or is `invalid_ref` when that is not a definition.
+
 ### How to fix
 
 Give the copy a fresh UUID v4. A copied file is the usual cause. Keep the UUID on the object that is already deployed or referenced, since references and deployment state follow the UUID.
@@ -3489,6 +3494,25 @@ name = "misp-prod"
 ### How to fix
 
 Give each block a unique `name`; `share --target` selects blocks by it.
+
+## duplicate_signal
+
+An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that an earlier binding of the same objective already names.
+
+Severity: error. Reported by `opentide validate` (schema check), at `objective.signals[i].reuse`, on the later binding; the context holds `entry`, the position of the earlier one.
+
+### Example
+
+```yaml
+objective:
+  signals:
+    - reuse: 00000000-0000-4000-8099-00000000020a
+    - reuse: 00000000-0000-4000-8099-00000000020A   # the same signal: case is ignored
+```
+
+### How to fix
+
+Remove the second binding. A signal counts once toward an objective however often it is written.
 
 ## ecs_type_mismatch
 
@@ -7032,13 +7056,13 @@ detection_model: 00000000-0000-4000-8002-DEADBEEF0000   # no such objective
 
 ### How to fix
 
-Point the field at an object that exists: `detection_model` takes an objective or signal UUID (`opentide info objectives`), `objective.threats` and `threat.chaining[].vector` take threat UUIDs (`opentide info threats`). When the value is close to the name of an object, `help` names that object's UUID. A reference field is also a vocabulary field, but a dangling value is reported once, under this code.
+Point the field at an object that exists: `detection_model` takes an objective or signal UUID (`opentide info objectives`), `objective.threats` and `threat.chaining[].vector` take threat UUIDs (`opentide info threats`). When the value is close to the name of an object, `help` names that object's UUID. On an `objective::1.1`, `reuse` of a binding takes the UUID of a signal definition in the workspace, and a definition's `parent` takes one too: a UUID found nowhere, or first used by an objective, a rule, a threat or an earlier definition, is this code, at `objective.signals[i].reuse` or `.parent`. A reference field is also a vocabulary field, but a dangling value is reported once, under this code.
 
 ## invalid_uuid
 
 An object's `metadata.uuid` is not a UUID v4.
 
-Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported as well, at `objective.signals[i].reuse` or `objective.signals[i].uuid` (schema check).
+Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
 
 ### Example
 
@@ -9322,6 +9346,29 @@ opentide validate --file objects/rules/sentinel-kql-rul.yaml
 
 Fix the path, file name or UUID. A `--file` path that does not exist on disk is reported as `file_not_found` instead. A path matches only that file; a bare file name matches every object file with that name. Every `--file` target must match. For `share`, name a target `opentide share targets` lists, and enable it in `sharing.toml`.
 
+## self_signal
+
+An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries.
+
+Severity: error. Reported by `opentide validate` (schema check), at `objective.signals[i].reuse`, on the binding.
+
+### Example
+
+```yaml
+metadata:
+  schema: objective::1.1
+objective:
+  signals:
+    - name: Delta
+      uuid: 00000000-0000-4000-8099-000000000204
+      # ...
+    - reuse: 00000000-0000-4000-8099-000000000204   # this objective defines it
+```
+
+### How to fix
+
+An objective lists a signal once. Remove the binding: the definition above it already counts. UUIDs compare without regard to case, so a `reuse` that differs from the definition's `uuid` only in case is the same signal.
+
 ## sentinel_frequency
 
 A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days.
@@ -9462,6 +9509,29 @@ objective:
 ### How to fix
 
 An entry is one or the other. A binding is `reuse` alone: the name, description, severity and data come from the signal it names. To define a signal here, remove `reuse` and write the definition in full; to reuse one, remove every other key. An entry with no keys, or with none of the definition fields and no `reuse`, is neither: write the definition or the binding it was meant to be.
+
+## signal_tlp
+
+An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution.
+
+Severity: error. Reported by `opentide validate` (schema check), at `objective.signals[i].reuse`. The context holds `owner` (the owning objective's UUID), `tlp` and `owner_tlp`.
+
+TLP is ranked `clear` &lt; `green` &lt; `amber` &lt; `amber+strict` &lt; `red`. The check reads the two objectives' `metadata.tlp`, not `sharing.toml`. When either value is not a `tlp` vocabulary value, the vocabulary error is the one reported.
+
+### Example
+
+```yaml
+metadata:
+  schema: objective::1.1
+  tlp: clear                                         # the owner is green
+objective:
+  signals:
+    - reuse: 00000000-0000-4000-8099-00000000020a   # signal_tlp
+```
+
+### How to fix
+
+Raise the consumer's `metadata.tlp` to the owner's or above, lower the owner's if it may be shared as widely, or define the signal on this objective instead of reusing it. Note that raising an owner's TLP can make an objective that binds its signals invalid without touching that objective: a full `opentide validate` reports it on the consumer.
 
 ## spl_command_without_pipe
 

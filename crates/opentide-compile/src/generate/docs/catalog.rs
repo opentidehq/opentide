@@ -14,7 +14,7 @@ use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::technique;
 use opentide_schema::{PinTable, Pins};
 use opentide_workspace::Index;
-use opentide_workspace::coverage::{IndirectCoverage, IndirectReason, Library, RuleCoverage};
+use opentide_workspace::coverage::{IndirectCoverage, IndirectReason, RuleCoverage};
 
 use super::flavor::slugify;
 use super::vocab::Vocab;
@@ -355,10 +355,9 @@ impl<'i> Catalog<'i> {
                 .entry(signal.uuid.clone())
                 .or_insert(position);
         }
-        let library = Library::new(index);
-        let signal_by_lower = signals_by_lower(&signals, &library);
+        let signal_by_lower = signals_by_lower(&signals, index);
         let objective_by_lower = objectives_by_lower(&objectives);
-        let (coverage, bound, implementing) = reuse(index, &library);
+        let (coverage, bound, implementing) = reuse(index);
         let (techniques, folded) = technique_maps(index);
         Ok(Self {
             rules,
@@ -1204,12 +1203,12 @@ fn technique_maps(
 
 /// The library signals by lower-case UUID: the record of the definition that is the first
 /// occurrence of its UUID (a later definition, in this objective or another, is not).
-fn signals_by_lower(signals: &[SignalRecord], library: &Library) -> HashMap<String, usize> {
+fn signals_by_lower(signals: &[SignalRecord], index: &Index) -> HashMap<String, usize> {
     let mut found = HashMap::new();
     for (position, signal) in signals.iter().enumerate() {
-        if library
+        if index
             .signal(&signal.uuid)
-            .is_some_and(|first| first.owner == signal.owner.to_lowercase())
+            .is_some_and(|first| first.owner.eq_ignore_ascii_case(&signal.owner))
         {
             found.entry(signal.uuid.to_lowercase()).or_insert(position);
         }
@@ -1238,7 +1237,7 @@ type Reuse = (
 
 /// Each rule's coverage, the library signals each objective binds and the rules that implement
 /// each signal, from one pass over the index.
-fn reuse(index: &Index, library: &Library) -> Reuse {
+fn reuse(index: &Index) -> Reuse {
     use opentide_workspace::coverage;
     let covered = coverage::rule_coverage_index(index);
     let mut implementing: HashMap<String, Vec<String>> = HashMap::new();
@@ -1255,13 +1254,14 @@ fn reuse(index: &Index, library: &Library) -> Reuse {
     }
     let bound = coverage::bucket(index, "objective")
         .into_iter()
-        .map(|(uuid, root)| (uuid.to_lowercase(), library.bound_signals(root)))
+        .map(|(uuid, root)| (uuid.to_lowercase(), coverage::bound_signals(root, index)))
         .collect();
     (covered.into_iter().collect(), bound, implementing)
 }
 
-/// The objective's model, read as the pages show it: an `objective::1.1` as its definitions
-/// ([`definitions_only`]), any other revision as `objective::1.0`.
+/// The objective's model, read as the pages show it: an `objective::1.0` as written, any other
+/// revision (as `rule_model` reads a rule) as the newest, `objective::1.1`, shown as its
+/// definitions ([`definitions_only`]).
 fn objective_model(
     document: &opentide_schema::node::Document,
 ) -> Result<ObjectiveV1_0, PhaseError> {
@@ -1271,10 +1271,10 @@ fn objective_model(
         .and_then(|metadata| metadata.get("schema"))
         .and_then(Node::as_str)
         .unwrap_or_default();
-    if schema == ObjectiveV1_1::SCHEMA_IDENTIFIER {
-        typed::<ObjectiveV1_1>(document).map(definitions_only)
-    } else {
+    if schema == ObjectiveV1_0::SCHEMA_IDENTIFIER {
         typed::<ObjectiveV1_0>(document)
+    } else {
+        typed::<ObjectiveV1_1>(document).map(definitions_only)
     }
 }
 
@@ -1417,6 +1417,32 @@ mod tests {
             name.to_owned(),
             Model::Threat(Box::new(threat)),
         )
+    }
+
+    /// An objective with one definition and one binding, under `schema`.
+    fn objective_text(schema: &str) -> String {
+        format!(
+            "name: O\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: {schema}\n  \
+             version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  tlp: clear\n\
+             objective:\n  priority: High\n  type: Threat\n  description: d\n  composition:\n    \
+             strategy: Combined\n    description: c\n  signals:\n    - reuse: \
+             00000000-0000-4000-8000-0000000000a1\n    - name: S\n      \
+             uuid: 00000000-0000-4000-8000-0000000000d4\n      description: d\n      \
+             severity: Medium\n      methodology: Artifacts\n      entities: [Host::Process]\n      \
+             data:\n        availability: Complete\n        requirements: logs\n"
+        )
+    }
+
+    #[test]
+    fn an_objective_1_1_is_shown_as_its_definitions_and_an_objective_1_0_as_written() {
+        let model = |schema: &str| {
+            objective_model(&opentide_schema::node::load(&objective_text(schema)).unwrap())
+        };
+        let objective = model("objective::1.1").unwrap();
+        assert_eq!(objective.objective.signals.len(), 1);
+        assert_eq!(objective.objective.signals[0].name, "S");
+        // `objective::1.0` has no bindings: its model reads the binding as written.
+        assert!(model("objective::1.0").is_err());
     }
 
     #[test]

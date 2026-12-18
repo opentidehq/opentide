@@ -198,7 +198,7 @@ py_model! {
 }
 
 py_model! {
-    SignalBinding = schema::objects::objective::SignalBinding, "SignalBinding", "A binding: a signal entry that reuses a signal another objective defines\n(`SignalBinding`, `objective::1.1`).\n\nIt has no name, description, severity or data of its own: those are the\ndefinition's. The value is any string here; the model's checks\n([`SignalEntry`]) hold it to a UUIDv4.";
+    SignalBinding = schema::objects::objective::SignalBinding, "SignalBinding", "A binding: a signal entry that reuses a signal another objective defines\n(`SignalBinding`, `objective::1.1`).\n\nIt has no name, description, severity or data of its own: those are the\ndefinition's. The value is any string here; the model's checks hold it to a\nUUIDv4.";
     identifier = ;
     schema_alias = ;
     rule = ;
@@ -255,7 +255,7 @@ py_model! {
 }
 
 py_model! {
-    ObjectiveV1_1 = schema::objects::objective::ObjectiveV1_1, "DetectionObjective_v1_1", "Detection objective schema ``objective::1.1``: `objective.signals` entries are definitions\nor bindings.";
+    ObjectiveV1_1 = schema::objects::objective::ObjectiveV1_1, "DetectionObjective_v1_1", "Detection objective schema `objective::1.1`: `objective.signals` entries are definitions\nor bindings.";
     identifier = schema::objects::objective::ObjectiveV1_1::SCHEMA_IDENTIFIER;
     schema_alias = ;
     rule = ;

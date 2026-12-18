@@ -9,8 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use opentide_compile::strategy::{StatusStrategy, Statuses};
 use opentide_schema::objects::FieldRole;
 use opentide_schema::tree::{Node, Value};
-use opentide_workspace::Index;
-use opentide_workspace::coverage::{Library, bucket};
+use opentide_workspace::coverage::{bucket, rule_objective_uuid};
 use opentide_workspace::index::ReferenceKind;
 use opentide_workspace::{Workspace, fields};
 
@@ -125,35 +124,6 @@ pub fn tool(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
     summarise(&workspace)
 }
 
-/// Each objective's rules, a signal's rules counted for its objective, and whether one of them is
-/// in production; and the rules' blocks counted. An objective is the one a `detection_model`
-/// resolves to in any case ([`Library::rule_objective_key`]), keyed as the index keys it.
-fn rules_of_objectives<'i>(
-    index: &'i Index,
-    rules: &[(&str, Node<'_>)],
-    release: &[String],
-) -> (HashMap<&'i str, usize>, HashSet<&'i str>, BlockCounts) {
-    let library = Library::new(index);
-    let mut rules_of: HashMap<&str, usize> = HashMap::new();
-    let mut released: HashSet<&str> = HashSet::new();
-    let mut blocks = BlockCounts::default();
-    for &(_, rule) in rules {
-        let key = library.rule_objective_key(rule);
-        let objective = key.and_then(|key| index.objects.get("objective")?.get_key_value(key));
-        if let Some((objective, _)) = objective {
-            *rules_of.entry(objective.as_str()).or_default() += 1;
-            if block_statuses(rule)
-                .iter()
-                .any(|status| release.contains(status))
-            {
-                released.insert(objective.as_str());
-            }
-        }
-        blocks.add(rule);
-    }
-    (rules_of, released, blocks)
-}
-
 /// `graph` with `detail: "summary"`; the error is why `deployment.toml`
 /// does not read ([`release_statuses`]).
 pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
@@ -174,7 +144,21 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
                 .push(reference.from.as_str());
         }
     }
-    let (rules_of, released, blocks) = rules_of_objectives(index, &rules, &release);
+    // Each objective's rules, a signal's rules counted for its objective;
+    // and whether one of them is in production.
+    let mut rules_of: HashMap<&str, usize> = HashMap::new();
+    let mut released: HashSet<&str> = HashSet::new();
+    let mut blocks = BlockCounts::default();
+    for &(_, rule) in &rules {
+        let statuses = block_statuses(rule);
+        if let Some(objective) = rule_objective_uuid(rule, index) {
+            *rules_of.entry(objective).or_default() += 1;
+            if statuses.iter().any(|status| release.contains(status)) {
+                released.insert(objective);
+            }
+        }
+        blocks.add(rule);
+    }
 
     let mut no_objective = Vec::new();
     let mut no_rule = Vec::new();

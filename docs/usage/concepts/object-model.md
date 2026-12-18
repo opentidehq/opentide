@@ -139,9 +139,17 @@ objective:
 - An entry is one or the other. `reuse` together with any definition field (`name`, `uuid`, `description`, `severity`, `methodology`, `entities`, `data`, `effort`, `detectors`, `examples`, `parent`) is [`signal_entry_mixed`](../../cli/diagnostics.md), and so is an entry with neither `reuse` nor a definition field. A `reuse` that is not a UUID v4 is [`invalid_uuid`](../../cli/diagnostics.md).
 - A binding is valid only on `objective::1.1`. On an `objective::1.0` document it is [`binding_requires_1_1`](../../cli/diagnostics.md); set `metadata.schema` to `objective::1.1`, or write the signal out as a definition.
 - Definitions and bindings may interleave, and the list order is the composition order. A list of bindings alone is valid.
-- Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. `objective::1.0` is not deprecated.
+- Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. A definition whose `uuid` is not a UUID v4, which `objective::1.0` never checked, is then [`invalid_uuid`](../../cli/diagnostics.md). `objective::1.0` is not deprecated.
 
-This release checks the shape of a binding. Whether the UUID names a definition elsewhere in the workspace is not checked yet. Coverage, the generated pages and the explorer do read bindings: a rule that implements a reused signal also covers the objectives that include it ([Indirect coverage](indirect-coverage.md)).
+`opentide validate` resolves a binding against every signal definition in the workspace, in every scope: a run narrowed with `--file`, `--uuid` or `--type` still sees the whole workspace, and the codes are reported on the objective that binds. The signal library is the first definition of each UUID, in the order threats, objectives, rules, then file paths. A signal's UUID compares without regard to case: a `reuse` finds its definition in any case. A binding gets at most one code, the first that applies:
+
+- [`binding_requires_1_1`](../../cli/diagnostics.md), [`signal_entry_mixed`](../../cli/diagnostics.md) and [`invalid_uuid`](../../cli/diagnostics.md), above.
+- [`invalid_ref`](../../cli/diagnostics.md): the UUID is not a signal definition in the workspace. It is found nowhere, or its first use is an objective, a rule, a threat or an earlier definition. A definition's `parent` on `objective::1.1` must be a definition too.
+- [`self_signal`](../../cli/diagnostics.md): the objective defines the UUID itself.
+- [`duplicate_signal`](../../cli/diagnostics.md): an earlier binding of the objective names it.
+- [`signal_tlp`](../../cli/diagnostics.md): the objective's `metadata.tlp` is less restrictive than the owner's (`clear < green < amber < amber+strict < red`). A binding may not widen distribution.
+
+A signal definition's `uuid` is an identifier like `metadata.uuid`: a second use of it is [`duplicate_id`](../../cli/diagnostics.md) on the later one, and only the first is in the library. A binding that resolves counts toward the one-signal minimum and toward the objective's effective signals, whatever code it gets. One that does not resolve does not count and is still an error. Raising an owner's TLP, or deleting a definition, can make an objective that binds it invalid without touching that objective: a full `opentide validate` reports it there. Coverage, the generated pages and the explorer read bindings too: a rule that implements a reused signal also covers the objectives that include it ([Indirect coverage](indirect-coverage.md)).
 
 ### 3. Rule — how we detect it
 

@@ -1725,6 +1725,13 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
             .map_or_else(|| object.uuid.clone(), |name| name.to_string());
         owners.insert(object.uuid.as_str());
         facts.insert((0, object.family.clone(), object.uuid.clone(), name));
+        // A binding's `signal_tlp` reads its owner's `metadata.tlp`: the findings of the
+        // objectives that bind one of its signals change with it.
+        if object.family == "objective"
+            && let Some((tlp, _)) = object.root().and_then(crate::signals::tlp_of)
+        {
+            facts.insert((4, String::new(), object.uuid.clone(), tlp.to_owned()));
+        }
     }
     for duplicate in index.duplicates.iter().filter(|d| paths.contains(&d.path)) {
         facts.insert((
@@ -1806,6 +1813,14 @@ fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<Stri
                 more.push(reference.target.clone());
             }
             if out.contains(&reference.target) {
+                more.push(reference.from.clone());
+            } else if reference.kind == index::ReferenceKind::Binding
+                && index
+                    .signal(&reference.target)
+                    .is_some_and(|signal| out.contains(&signal.owner))
+            {
+                // A binding names its signal in any case, and its findings are on the objective
+                // that binds: the owner's TLP or definition is what they read.
                 more.push(reference.from.clone());
             }
         }

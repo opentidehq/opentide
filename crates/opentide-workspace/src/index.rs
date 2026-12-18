@@ -140,7 +140,8 @@ pub struct SkippedFolder {
     pub problem: FolderProblem,
 }
 
-/// A signal of an objective, indexed on its own.
+/// A signal definition of the workspace's signal library, indexed on its own: the first occurrence,
+/// in index order, of its UUID (RFC 0011). [`Index::signals`] holds these and no other.
 #[derive(Debug, Clone)]
 pub struct Signal {
     /// Its UUID.
@@ -149,6 +150,9 @@ pub struct Signal {
     pub owner: String,
     /// The signal's mapping as written.
     pub node: NodeRef,
+    /// The root of the document the definition is in: the owner's own, which is not the one
+    /// [`Index::get`] gives when two files share the owner's UUID (`duplicate_id`).
+    pub owner_node: NodeRef,
 }
 
 /// What a reference names.
@@ -160,6 +164,8 @@ pub enum ReferenceKind {
     Threat,
     /// A signal an objective defines (`objective.signals[].uuid`).
     Signal,
+    /// A signal an objective binds (`objective.signals[].reuse`, `objective::1.1`).
+    Binding,
     /// A threat's `threat.chaining[].vector`, with its relation.
     Chaining {
         /// The link's `relation`, when it has one.
@@ -174,6 +180,7 @@ impl ReferenceKind {
             Self::DetectionModel => "detection_model",
             Self::Threat => "threat",
             Self::Signal => "signal",
+            Self::Binding => "binding",
             Self::Chaining { .. } => "chaining",
         }
     }
@@ -205,8 +212,15 @@ pub struct Index {
     /// The file each UUID was last read from, across families
     /// (`file_paths`).
     pub file_paths: IndexMap<String, PathBuf>,
-    /// Signals by UUID.
+    /// The signal library by UUID as written: each definition that is the first occurrence of its
+    /// UUID (compared without regard to case) in index order, which is the families in order, an
+    /// object's own UUID before the definitions of its `signals`. A definition whose UUID an
+    /// earlier object or definition already uses is not here ([`Index::signal`]).
     pub signals: IndexMap<String, Signal>,
+    /// [`Self::signals`]' keys in lower case, each with its place there: [`Index::signal`]'s
+    /// answer for a UUID written in another case, in one lookup. (An ordered map, so two
+    /// indexes built from the same files print alike.)
+    folded_signals: IndexMap<String, usize>,
     /// Files that did not load, or loaded without a UUID.
     pub load_errors: Vec<LoadError>,
     /// Objects a later file with the same UUID replaced.
@@ -252,7 +266,7 @@ fn items(node: Option<Node<'_>>) -> Items<'_> {
 /// `metadata.uuid`. A value left blank (null, `false`, an empty string,
 /// sequence or mapping) is not written; any other value is, for [`ingest`]
 /// to refuse when it is not a name.
-fn identifier(root: Node<'_>) -> Option<Node<'_>> {
+pub(crate) fn identifier(root: Node<'_>) -> Option<Node<'_>> {
     let written = |node: &Node<'_>| match node.value() {
         Value::Null | Value::Bool(false) => false,
         Value::Str(text) => !text.is_empty(),
@@ -1447,6 +1461,7 @@ pub fn assemble<S: std::hash::BuildHasher>(
     }
     // The parses, in discovery order (`ingest_all`, proved).
     ingest_all(&mut index, scans, parsed, display_base);
+    index.rebuild_signals();
     references(&mut index);
     index
 }
@@ -1542,46 +1557,104 @@ fn ingest(
         },
     );
     index.file_paths.insert(uuid.clone(), path.to_path_buf());
-    if family == "objective" {
-        index_signals(index, &uuid, root);
+}
+
+/// The `uuid` of a signal definition: an entry of `objective.signals` that is a mapping with a
+/// `uuid` that holds a name and no `reuse` (a binding, or an entry mixing the two, defines
+/// nothing).
+pub(crate) fn definition_uuid(entry: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(entry.value(), Value::Map(_)) || entry.get("reuse").is_some() {
+        return None;
+    }
+    entry.get("uuid").filter(|id| holds_name(*id))
+}
+
+/// A scalar as its text, borrowed where it is a string: what `node.to_string()` makes.
+pub(crate) fn scalar_text(node: Node<'_>) -> std::borrow::Cow<'_, str> {
+    match node.value() {
+        Value::Str(text) | Value::Datetime(text) => std::borrow::Cow::Borrowed(text),
+        _ => std::borrow::Cow::Owned(node.to_string()),
     }
 }
 
-/// The signal mappings an objective body authors.
-fn objective_signals(root: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    let signals = block(root, "objective").and_then(|objective| objective.get("signals"));
-    items(signals)
-        .iter()
-        .filter(|signal| matches!(signal.value(), Value::Map(_)))
+/// The node `validate`'s UUID scan lists for an object file: its `metadata.uuid`, when that holds
+/// a name. (The object's identity is [`identifier`], which prefers a top-level `uuid`; the two
+/// differ in a file that has both. An object claims its `metadata.uuid`, RFC 0011.)
+pub(crate) fn metadata_uuid_node(root: Node<'_>) -> Option<Node<'_>> {
+    root.get("metadata")
+        .filter(|m| matches!(m.value(), Value::Map(_)))
+        .and_then(|m| m.get("uuid"))
+        .filter(|uuid| holds_name(*uuid))
 }
 
-/// `index_objective_signals`: a UUID already indexed under another objective,
-/// or repeated in this one, keeps its first definition; a re-ingest of the
-/// same objective replaces its own.
-fn index_signals(index: &mut Index, objective: &str, root: Node<'_>) {
-    let mut here: HashSet<String> = HashSet::new();
-    for signal in objective_signals(root) {
-        let Some(id) = signal.get("uuid").filter(|id| holds_name(*id)) else {
-            continue;
-        };
-        let key = text(id);
-        let elsewhere = index
-            .signals
-            .get(&key)
-            .is_some_and(|existing| existing.owner != objective);
-        if here.contains(&key) || elsewhere {
-            continue;
-        }
-        index.signals.insert(
-            key.clone(),
-            Signal {
-                uuid: key.clone(),
-                owner: objective.to_owned(),
-                node: signal.to_ref(),
-            },
-        );
-        here.insert(key);
-    }
+/// An identifier an object file uses, in index order.
+pub(crate) struct Claim<'a> {
+    /// The file it is in.
+    pub source: &'a Source,
+    /// The root of the file's document.
+    pub root: Node<'a>,
+    /// The node that holds the UUID.
+    pub uuid: Node<'a>,
+    /// What the UUID names: the object (the root), or the signal's mapping.
+    pub holder: Node<'a>,
+    /// For a signal, its place in the objective's `signals`; `None` for the object's own.
+    pub signal: Option<usize>,
+}
+
+/// Every identifier the object files use, in index order: the sources in order (the families in
+/// order, inside one the files as discovered), and in a file its `metadata.uuid`, then each
+/// definition of an objective's `signals` in list order. This one walk is what `duplicate_id`
+/// reports and what the signal library is the first of ([`Index::rebuild_signals`]), so the two
+/// cannot disagree about which use of a UUID is the first.
+pub(crate) fn claims(sources: &[Source]) -> impl Iterator<Item = Claim<'_>> {
+    sources.iter().flat_map(|source| {
+        let root = source.document.root_node();
+        let own = root.and_then(|root| {
+            metadata_uuid_node(root).map(|uuid| Claim {
+                source,
+                root,
+                uuid,
+                holder: root,
+                signal: None,
+            })
+        });
+        let definitions = root
+            .filter(|_| source.family == "objective")
+            .and_then(|root| {
+                let signals = root
+                    .get("objective")
+                    .filter(|o| matches!(o.value(), Value::Map(_)))?
+                    .get("signals")?;
+                let Value::Seq(signals) = signals.value() else {
+                    return None;
+                };
+                Some((root, signals))
+            })
+            .into_iter()
+            .flat_map(move |(root, signals)| {
+                signals
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(position, entry)| {
+                        definition_uuid(entry).map(|uuid| Claim {
+                            source,
+                            root,
+                            uuid,
+                            holder: entry,
+                            signal: Some(position),
+                        })
+                    })
+            });
+        own.into_iter().chain(definitions)
+    })
+}
+
+/// The UUID an objective's signals belong to: its `metadata.uuid`, which is what the object
+/// claims, else the identifier it is indexed under.
+pub(crate) fn owner_uuid(root: Node<'_>) -> Option<String> {
+    metadata_uuid_node(root)
+        .map(|uuid| scalar_text(uuid).into_owned())
+        .or_else(|| identifier(root).filter(|id| holds_name(*id)).map(text))
 }
 
 /// The threats' chaining links: `{threat: {relation: [vector, ...]}}`.
@@ -1608,7 +1681,7 @@ fn reference_position(
 ) -> Option<(usize, usize)> {
     let family = match reference.kind {
         ReferenceKind::DetectionModel => "rule",
-        ReferenceKind::Threat | ReferenceKind::Signal => "objective",
+        ReferenceKind::Threat | ReferenceKind::Signal | ReferenceKind::Binding => "objective",
         ReferenceKind::Chaining { .. } => "threat",
     };
     let (family_at, _, members) = objects.get_full(family)?;
@@ -1680,18 +1753,23 @@ fn object_references(
             }
             let signals = objective.and_then(|o| o.get("signals"));
             for (position, signal) in items(signals).iter().enumerate() {
-                if let Some(id) = signal.get("uuid").filter(|id| holds_name(*id)) {
-                    found.push(Reference {
-                        from: from(),
-                        kind: ReferenceKind::Signal,
-                        target: text(id),
-                        field_path: vec![
-                            "objective".to_owned(),
-                            "signals".to_owned(),
-                            position.to_string(),
-                            "uuid".to_owned(),
-                        ],
-                    });
+                for (key, kind) in [
+                    ("uuid", ReferenceKind::Signal),
+                    ("reuse", ReferenceKind::Binding),
+                ] {
+                    if let Some(id) = signal.get(key).filter(|id| holds_name(*id)) {
+                        found.push(Reference {
+                            from: from(),
+                            kind,
+                            target: text(id),
+                            field_path: vec![
+                                "objective".to_owned(),
+                                "signals".to_owned(),
+                                position.to_string(),
+                                key.to_owned(),
+                            ],
+                        });
+                    }
                 }
             }
         }
@@ -1742,26 +1820,75 @@ fn object_references(
 }
 
 impl Index {
-    /// The signal `uuid` names: an exact key first, else the one whose key
-    /// matches ignoring case (UUIDs compare case-insensitively, RFC 9562).
-    /// Its `owner` is the objective that defines it.
+    /// The library signal `uuid` names, whatever the case it is written in (UUIDs compare
+    /// without regard to case, RFC 9562): the definition that is the first occurrence of the
+    /// UUID in index order. `None` for a UUID no definition has, and for one an object or an
+    /// earlier definition uses first. Its `owner` is the objective that defines it. One lookup,
+    /// or two for a UUID written in another case than the library's.
     pub fn signal(&self, uuid: &str) -> Option<&Signal> {
         let needle = uuid.trim();
         self.signals.get(needle).or_else(|| {
             let folded = needle.to_lowercase();
-            self.signals
-                .iter()
-                .find(|(key, _)| key.to_lowercase() == folded)
+            self.folded_signals
+                .get(&folded)
+                .and_then(|at| self.signals.get_index(*at))
                 .map(|(_, signal)| signal)
         })
+    }
+
+    /// Computes [`Self::signals`] again from [`Self::sources`]: a pure function of what the index
+    /// holds, so a full load, an incremental one and an overlay agree. It is the first
+    /// occurrence, in the walk `duplicate_id` reports from ([`claims`]), of each UUID, compared
+    /// without regard to case, when that occurrence is a definition under an objective's
+    /// `signals`. An object's own `metadata.uuid`, or an earlier definition, keeps a later
+    /// definition out (it is `duplicate_id`), and the library never keeps the last of two files
+    /// that share an objective's UUID.
+    pub fn rebuild_signals(&mut self) {
+        let mut claimed: HashSet<std::borrow::Cow<'_, str>> = HashSet::new();
+        let mut library: IndexMap<String, Signal> = IndexMap::new();
+        for claim in claims(&self.sources) {
+            let uuid = scalar_text(claim.uuid);
+            let folded = if uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                std::borrow::Cow::Owned(uuid.to_lowercase())
+            } else {
+                uuid.clone()
+            };
+            if !claimed.insert(folded) || claim.signal.is_none() {
+                continue;
+            }
+            // An objective that names no UUID is no object of the index: its definitions claim
+            // their UUIDs, and nothing resolves to them.
+            let Some(owner) = owner_uuid(claim.root) else {
+                continue;
+            };
+            library.insert(
+                uuid.clone().into_owned(),
+                Signal {
+                    uuid: uuid.into_owned(),
+                    owner,
+                    node: claim.holder.to_ref(),
+                    owner_node: claim.root.to_ref(),
+                },
+            );
+        }
+        let folded = library
+            .keys()
+            .enumerate()
+            .map(|(at, key)| (key.to_lowercase(), at))
+            .collect();
+        self.signals = library;
+        self.folded_signals = folded;
     }
 
     /// Puts `document`, read from `path`, in `family` as the object `uuid`,
     /// replacing the one indexed there (the inflight preview's overlay,
     /// `apply_inflight_overlay`). `false`, changing nothing, when the index
-    /// has no such family. An objective's signals are re-indexed with
-    /// [`Self::reindex_signals`] once every object is in place, and the
-    /// references and chains with [`Self::refresh_references`].
+    /// has no such family. The file the object was read from gives its place in
+    /// [`Self::sources`] to the document, and an object that was not there is
+    /// last among its family's (RFC 0011: a shard that adds an object comes after the committed
+    /// ones). The signal library is computed again with [`Self::rebuild_signals`] once every
+    /// object is in place, and the references and chains with
+    /// [`Self::refresh_references`].
     pub fn overlay(
         &mut self,
         family: &str,
@@ -1772,68 +1899,45 @@ impl Index {
         let Some(bucket) = self.objects.get_mut(family) else {
             return false;
         };
+        let replaced = bucket.get(uuid).map(|object| Arc::clone(&object.document));
         bucket.insert(
             uuid.to_owned(),
             Object {
                 uuid: uuid.to_owned(),
                 family: family.to_owned(),
                 path: path.clone(),
-                document,
+                document: Arc::clone(&document),
             },
         );
-        self.file_paths.insert(uuid.to_owned(), path);
+        self.file_paths.insert(uuid.to_owned(), path.clone());
+        let source = Source {
+            path,
+            family: family.to_owned(),
+            document,
+        };
+        let held = replaced.and_then(|replaced| {
+            self.sources
+                .iter()
+                .position(|held| held.family == family && Arc::ptr_eq(&held.document, &replaced))
+        });
+        match held {
+            Some(at) => {
+                if let Some(slot) = self.sources.get_mut(at) {
+                    *slot = source;
+                }
+            }
+            None => {
+                // After the last file of the family, or of an earlier one.
+                let rank = |name: &str| self.families.iter().position(|f| f == name);
+                let at = self
+                    .sources
+                    .iter()
+                    .rposition(|held| rank(&held.family) <= rank(family))
+                    .map_or(0, |last| last + 1);
+                self.sources.insert(at, source);
+            }
+        }
         true
-    }
-
-    /// Indexes the signals of `objectives` again from their documents, after
-    /// their documents were replaced (each objective's signals dropped, then
-    /// indexed again, in order): a signal one of them
-    /// no longer defines leaves the index, and one moved between two of them
-    /// lands on the objective that defines it now, whichever was replaced
-    /// first. A signal a replaced objective gave up that another objective,
-    /// one not replaced, still defines goes to that one (#3000), the first in
-    /// the index's order, as a full load gives it.
-    pub fn reindex_signals(&mut self, objectives: &[String]) {
-        let vacated: Vec<String> = self
-            .signals
-            .iter()
-            .filter(|(_, signal)| objectives.contains(&signal.owner))
-            .map(|(key, _)| key.clone())
-            .collect();
-        self.signals
-            .retain(|_, signal| !objectives.contains(&signal.owner));
-        for uuid in objectives {
-            let Some(document) = self
-                .objects
-                .get("objective")
-                .and_then(|bucket| bucket.get(uuid))
-                .map(|object| Arc::clone(&object.document))
-            else {
-                continue;
-            };
-            if let Some(root) = document.root_node() {
-                index_signals(self, uuid, root);
-            }
-        }
-        if vacated.iter().all(|key| self.signals.contains_key(key)) {
-            return;
-        }
-        // Only the objectives not replaced can hold one: the others were read
-        // above. Each of their own signals is indexed already, so this adds
-        // only what was vacated.
-        let others: Vec<(String, Arc<opentide_schema::node::Document>)> = self
-            .objects
-            .get("objective")
-            .into_iter()
-            .flat_map(|bucket| bucket.values())
-            .filter(|object| !objectives.contains(&object.uuid))
-            .map(|object| (object.uuid.clone(), Arc::clone(&object.document)))
-            .collect();
-        for (uuid, document) in others {
-            if let Some(root) = document.root_node() {
-                index_signals(self, &uuid, root);
-            }
-        }
     }
 
     /// Reads the references and the threats' chains again, after
@@ -1847,8 +1951,9 @@ impl Index {
     /// from, `after` the new one. `Some` only when [`Self::replace`] then
     /// leaves the index [`assemble`] makes from the new parses: no UUID is
     /// used twice in a family, and each file is, before and after, a document
-    /// whose UUID names the same object, indexed from that file alone, of a
-    /// family other than the objectives (whose signals depend on each other's).
+    /// whose UUID names the same object and claims the same `metadata.uuid`, indexed from
+    /// that file alone, of a family other than the objectives (whose signals depend on each
+    /// other's).
     pub(crate) fn replacements(
         &self,
         edits: &[(&Path, &Parsed, &Parsed)],
@@ -1864,6 +1969,17 @@ impl Index {
                 };
                 let id = identifier(after.root_node()?).filter(|id| holds_name(*id))?;
                 let uuid = text(id);
+                // The signal library is the first of the UUIDs the files claim: an edit that
+                // changes the one a file claims is a full load's.
+                let claim = |document: &Arc<Document>| {
+                    document
+                        .root_node()
+                        .and_then(metadata_uuid_node)
+                        .map(|uuid| scalar_text(uuid).into_owned())
+                };
+                if claim(before) != claim(after) {
+                    return None;
+                }
                 // The index's sources share the parse's document: the one
                 // source of this file is the one that holds it (`sole_source`,
                 // proved), its slot.

@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use opentide_workspace::coverage::{
-    bound_owners, effective_signals, objective_threats, rule_coverage_index, rules_by_signal,
+    bound_owners, objective_threats, rule_coverage_index, rules_by_signal,
 };
-use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+use opentide_workspace::{
+    FileSystem, MemoryFs, Options, RootOptions, Workspace, effective_signals,
+};
 use serde_json::Value;
 
 fn directory() -> PathBuf {

@@ -4,21 +4,22 @@
 //!
 //! Also which objectives a rule covers: the one it implements (direct), and
 //! every other objective that includes a signal the rule implements
-//! (indirect, RFC 0011): see [`effective_signals`] and [`rule_coverage`].
-//! Indirect coverage never reaches the ATT&CK techniques above: those stay
-//! on the direct objective.
+//! (indirect, RFC 0011): see [`crate::effective_signals`] and
+//! [`rule_coverage`]. The signal library is [`Index::signals`]; this module
+//! reads it, and keeps none of its own. Indirect coverage never reaches the
+//! ATT&CK techniques above: those stay on the direct objective.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use indexmap::IndexMap;
 use opentide_schema::objects::FieldRole;
-use opentide_schema::objects::objective::DEFINITION_KEYS;
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::technique;
 use serde::Serialize;
 
-use crate::fields::{as_list, get, mapping, role_values, schema_id, str_at};
-use crate::index::Index;
+use crate::fields::{as_list, get, mapping, role_values};
+use crate::index::{Index, Signal, owner_uuid};
+use crate::signals::{Entry, effective_signals, entries, takes_bindings};
 
 /// The objects of `family` in the index, by UUID.
 pub fn bucket<'i>(index: &'i Index, family: &str) -> Vec<(&'i str, Node<'i>)> {
@@ -47,8 +48,9 @@ pub fn own_techniques(root: Node<'_>) -> Vec<String> {
 }
 
 /// An objective's techniques: its own, else those of each threat it covers
-/// that exists (a UUID in any case), each once.
-fn objective_techniques(objective: Node<'_>, index: &Index, library: &Library) -> Vec<String> {
+/// that exists, each once. A threat is found by its UUID as written, as
+/// `validate` resolves `objective.threats`.
+fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
     let own = own_techniques(objective);
     if !own.is_empty() {
         return own;
@@ -57,9 +59,7 @@ fn objective_techniques(objective: Node<'_>, index: &Index, library: &Library) -
     let covered = mapping(objective, "objective").map(|section| get(section, "threats"));
     for threat in as_list(covered.flatten()) {
         if let Value::Str(uuid) = threat.value()
-            && let Some(parent) = library
-                .object_key("threat", uuid)
-                .and_then(|key| lookup(index, "threat", key))
+            && let Some(parent) = lookup(index, "threat", uuid)
         {
             for technique in own_techniques(parent) {
                 if !found.contains(&technique) {
@@ -71,288 +71,90 @@ fn objective_techniques(objective: Node<'_>, index: &Index, library: &Library) -
     found
 }
 
+/// What a rule's `detection_model` names, as `validate` resolves it: the
+/// objective it implements, as the index keys it, and the signal it narrows
+/// that to, when it names one. A signal is found by [`Index::signal`], in any
+/// case, and implemented through its owner; an objective is found by its UUID
+/// as written. `None` when it names no objective of the index.
+fn implemented<'i>(rule: Node<'_>, index: &'i Index) -> Option<(&'i str, Option<&'i Signal>)> {
+    let Some(Value::Str(target)) = get(rule, "detection_model").map(Node::value) else {
+        return None;
+    };
+    let signal = index.signal(target);
+    let owner = signal.map_or(target, |signal| signal.owner.as_str());
+    let (key, _) = index.objects.get("objective")?.get_key_value(owner)?;
+    Some((key, signal))
+}
+
 /// The objective a rule implements: its `detection_model`, or the owner of
 /// the signal it names.
-///
-/// Builds a [`Library`] for the call: to resolve many rules, build one and
-/// use [`Library::rule_objective`].
 pub fn rule_objective<'i>(rule: Node<'_>, index: &'i Index) -> Option<Node<'i>> {
-    Library::new(index).rule_objective(rule, index)
+    lookup(index, "objective", rule_objective_uuid(rule, index)?)
 }
 
 /// The UUID of the objective a rule implements, as the index keys it: its
 /// `detection_model`, or the owner of the signal it names. `None` when that
 /// is no objective of the index.
-///
-/// Builds a [`Library`] for the call, as [`rule_objective`] does.
 pub fn rule_objective_uuid<'i>(rule: Node<'_>, index: &'i Index) -> Option<&'i str> {
-    let key = Library::new(index).rule_objective_key(rule)?.to_owned();
-    index
-        .objects
-        .get("objective")?
-        .get_key_value(&key)
-        .map(|(uuid, _)| uuid.as_str())
+    Some(implemented(rule, index)?.0)
 }
 
-/// The UUID an objective is indexed under, as the index reads it: `uuid`,
-/// else `metadata.uuid`.
-fn own_uuid(objective: Node<'_>) -> Option<&str> {
-    str_at(objective, "uuid")
-        .or_else(|| mapping(objective, "metadata").and_then(|metadata| str_at(metadata, "uuid")))
+/// A UUID as coverage reports it: without the whitespace around it, in lower
+/// case. Only what is written out is folded; an object is still found by its
+/// UUID as written.
+fn fold(uuid: &str) -> String {
+    uuid.trim().to_lowercase()
 }
 
-/// One entry of an objective's `signals`, read as the spec reads it.
-enum Entry<'i> {
-    /// A definition: its `uuid`.
-    Definition(&'i str),
-    /// A binding: its `reuse`.
-    Binding(&'i str),
-}
-
-/// The entries of an objective's `signals` that are a definition with a
-/// `uuid` or a binding that stands alone, in list order. An entry that is
-/// neither (no `reuse` and no `uuid`, a `reuse` beside definition fields) is
-/// skipped, as is every binding on `objective::1.0`.
-fn entries(objective: Node<'_>) -> Vec<Entry<'_>> {
-    let bindings_allowed = schema_id(objective).as_deref() != Some("objective::1.0");
-    let signals = mapping(objective, "objective").map(|section| get(section, "signals"));
-    let mut found = Vec::new();
-    for entry in as_list(signals.flatten()) {
-        let Value::Map(_) = entry.value() else {
-            continue;
-        };
-        if let Some(reuse) = entry.get("reuse") {
-            let alone = DEFINITION_KEYS.iter().all(|key| entry.get(key).is_none());
-            if let Some(uuid) = reuse.as_str().filter(|_| alone && bindings_allowed) {
-                found.push(Entry::Binding(uuid));
+/// The library signals an objective's bindings (`reuse`) name, in entry
+/// order, each once, lower case. A binding that resolves counts whatever code
+/// `validate` gives it; one that does not, and any binding on a revision that
+/// takes none, is left out.
+pub fn bound_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    if !takes_bindings(objective) {
+        return found;
+    }
+    for entry in entries(objective) {
+        if let Entry::Binding {
+            reuse: Some(uuid), ..
+        } = entry
+            && index.signal(uuid).is_some()
+        {
+            let uuid = fold(uuid);
+            if !found.contains(&uuid) {
+                found.push(uuid);
             }
-        } else if let Some(uuid) = str_at(entry, "uuid") {
-            found.push(Entry::Definition(uuid));
         }
     }
     found
 }
 
-/// A UUID as every comparison reads it: without regard to case or the
-/// whitespace around it.
-fn fold(uuid: &str) -> String {
-    uuid.trim().to_lowercase()
-}
-
-/// A definition of the signal library: the first occurrence of its UUID.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LibrarySignal {
-    /// The signal's UUID, lower case.
-    pub uuid: String,
-    /// The UUID of the objective that defines it, lower case.
-    pub owner: String,
-    /// That objective as the index keys it.
-    pub owner_key: String,
-}
-
-/// Who holds the first occurrence of a UUID.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Claim {
-    /// An object of the index: its family and key.
-    Object { family: String, key: String },
-    /// A signal definition.
-    Signal(LibrarySignal),
-}
-
-/// The identifiers of a workspace in index order, each claimed by its first
-/// occurrence, case folded (RFC 0011, "Library and import", decisions 8, 10
-/// and 13): the signal library, and what any other UUID names.
-///
-/// Index order is the families `threat`, `objective`, `rule`, the objects of
-/// a family as the index met them (the workspace paths in byte order), and
-/// in an objective its own UUID before its definitions in list order. A
-/// definition is in the library only when it is the first occurrence of its
-/// UUID, so a UUID a threat, a rule, another objective or an earlier
-/// definition uses first is no signal, and a `detection_model` resolves to
-/// whatever holds its first occurrence.
-///
-/// Build one per walk: it reads the whole index.
-#[derive(Debug, Clone, Default)]
-pub struct Library {
-    claims: IndexMap<String, Claim>,
-}
-
-impl Library {
-    /// The first occurrences of `index`.
-    pub fn new(index: &Index) -> Self {
-        let mut claims: IndexMap<String, Claim> = IndexMap::new();
-        let first = ["threat", "objective", "rule"];
-        let others = index
-            .objects
-            .keys()
-            .map(String::as_str)
-            .filter(|family| !first.contains(family));
-        for family in first.iter().copied().chain(others) {
-            let Some(objects) = index.objects.get(family) else {
-                continue;
-            };
-            for (key, object) in objects {
-                claims.entry(fold(key)).or_insert_with(|| Claim::Object {
-                    family: family.to_owned(),
-                    key: key.clone(),
-                });
-                if family != "objective" {
-                    continue;
-                }
-                let Some(root) = object.root() else {
-                    continue;
-                };
-                for entry in entries(root) {
-                    if let Entry::Definition(uuid) = entry {
-                        claims.entry(fold(uuid)).or_insert_with(|| {
-                            Claim::Signal(LibrarySignal {
-                                uuid: fold(uuid),
-                                owner: fold(key),
-                                owner_key: key.clone(),
-                            })
-                        });
-                    }
-                }
-            }
-        }
-        Self { claims }
-    }
-
-    /// The library signal `uuid` names, in any case: the first occurrence of
-    /// the UUID, when it is a definition.
-    pub fn signal(&self, uuid: &str) -> Option<&LibrarySignal> {
-        match self.claims.get(&fold(uuid))? {
-            Claim::Signal(signal) => Some(signal),
-            Claim::Object { .. } => None,
-        }
-    }
-
-    /// Every signal of the library, in index order.
-    pub fn signals(&self) -> impl Iterator<Item = &LibrarySignal> {
-        self.claims.values().filter_map(|claim| match claim {
-            Claim::Signal(signal) => Some(signal),
-            Claim::Object { .. } => None,
-        })
-    }
-
-    /// The key of the object of `family` that `uuid` names, in any case,
-    /// when that object holds the first occurrence of the UUID.
-    pub fn object_key(&self, family: &str, uuid: &str) -> Option<&str> {
-        match self.claims.get(&fold(uuid))? {
-            Claim::Object { family: of, key } if of == family => Some(key),
-            _ => None,
-        }
-    }
-
-    /// The key of the objective a rule implements: what its `detection_model`
-    /// resolves to (its first occurrence, in any case), or the owner of that
-    /// signal. `None` when it names no objective or signal.
-    pub fn rule_objective_key(&self, rule: Node<'_>) -> Option<&str> {
-        match self.claims.get(&fold(str_at(rule, "detection_model")?))? {
-            Claim::Signal(signal) => Some(&signal.owner_key),
-            Claim::Object { family, key } if family == "objective" => Some(key),
-            Claim::Object { .. } => None,
-        }
-    }
-
-    /// The objective a rule implements ([`Self::rule_objective_key`]), read
-    /// from `index`.
-    pub fn rule_objective<'i>(&self, rule: Node<'_>, index: &'i Index) -> Option<Node<'i>> {
-        lookup(index, "objective", self.rule_objective_key(rule)?)
-    }
-
-    /// The signals an objective includes: the library UUIDs its entries name,
-    /// in list order, each once, lower case (RFC 0011, "Library and import").
-    ///
-    /// A definition counts only when it is the library definition of its UUID
-    /// (the first occurrence in the index; a later duplicate is neither a
-    /// library signal nor included). A binding counts when it resolves to the
-    /// library, whatever code `validate` gives it (`self_signal`,
-    /// `duplicate_signal`, `signal_tlp`). A binding that does not resolve, a
-    /// binding on `objective::1.0` and an entry that mixes `reuse` with
-    /// definition fields are left out.
-    pub fn effective_signals(&self, objective: Node<'_>) -> Vec<String> {
-        let me = own_uuid(objective).map(fold);
-        let mut found: Vec<String> = Vec::new();
-        for entry in entries(objective) {
-            let (Entry::Definition(uuid) | Entry::Binding(uuid)) = entry;
-            let included = self.signal(uuid).is_some_and(|signal| match entry {
-                Entry::Definition(_) => Some(&signal.owner) == me.as_ref(),
-                Entry::Binding(_) => true,
-            });
-            let uuid = fold(uuid);
-            if included && !found.contains(&uuid) {
-                found.push(uuid);
-            }
-        }
-        found
-    }
-
-    /// The signals an objective binds that resolve to the library, in entry
-    /// order, each once, lower case: its effective signals it does not define
-    /// itself, and any it also defines.
-    pub fn bound_signals(&self, objective: Node<'_>) -> Vec<String> {
-        let mut found: Vec<String> = Vec::new();
-        for entry in entries(objective) {
-            if let Entry::Binding(uuid) = entry
-                && self.signal(uuid).is_some()
-            {
-                let uuid = fold(uuid);
-                if !found.contains(&uuid) {
-                    found.push(uuid);
-                }
-            }
-        }
-        found
-    }
-
-    /// The owners of the signals an objective binds, each once, lower case,
-    /// ascending, never the objective itself: its MISP relations to the
-    /// objectives whose signals it reuses (misp-1.0).
-    pub fn bound_owners(&self, objective: Node<'_>) -> Vec<String> {
-        let me = own_uuid(objective).map(fold);
-        let owners: BTreeSet<String> = self
-            .bound_signals(objective)
-            .iter()
-            .filter_map(|uuid| self.signal(uuid))
-            .map(|signal| signal.owner.clone())
-            .filter(|owner| Some(owner) != me.as_ref())
-            .collect();
-        owners.into_iter().collect()
-    }
-
-    /// Every objective's effective signals, by lower-case UUID, in index
-    /// order. An objective that repeats an earlier one's UUID is not in it.
-    pub fn objective_signals(&self, index: &Index) -> IndexMap<String, Vec<String>> {
-        let mut found: IndexMap<String, Vec<String>> = IndexMap::new();
-        for (uuid, objective) in bucket(index, "objective") {
-            found
-                .entry(fold(uuid))
-                .or_insert_with(|| self.effective_signals(objective));
-        }
-        found
-    }
-}
-
-/// The library signal `uuid` names, in any case. Builds a [`Library`] for the
-/// call: look up many with one.
-pub fn library_signal(index: &Index, uuid: &str) -> Option<LibrarySignal> {
-    Library::new(index).signal(uuid).cloned()
-}
-
-/// The signals an objective includes ([`Library::effective_signals`]).
-pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
-    Library::new(index).effective_signals(objective)
-}
-
-/// The signals an objective binds ([`Library::bound_signals`]).
-pub fn bound_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
-    Library::new(index).bound_signals(objective)
-}
-
-/// The owners of the signals an objective binds ([`Library::bound_owners`]).
+/// The owners of the signals an objective binds, each once, lower case,
+/// ascending, never the objective itself: its MISP relations to the
+/// objectives whose signals it reuses (misp-1.0).
 pub fn bound_owners(objective: Node<'_>, index: &Index) -> Vec<String> {
-    Library::new(index).bound_owners(objective)
+    let me = owner_uuid(objective).map(|uuid| fold(&uuid));
+    let owners: BTreeSet<String> = bound_signals(objective, index)
+        .iter()
+        .filter_map(|uuid| index.signal(uuid))
+        .map(|signal| fold(&signal.owner))
+        .filter(|owner| Some(owner) != me.as_ref())
+        .collect();
+    owners.into_iter().collect()
+}
+
+/// Every objective's effective signals ([`effective_signals`]), by
+/// lower-case UUID, in index order. An objective that repeats an earlier
+/// one's UUID is not in it.
+pub fn objective_signal_index(index: &Index) -> IndexMap<String, Vec<String>> {
+    let mut found: IndexMap<String, Vec<String>> = IndexMap::new();
+    for (uuid, objective) in bucket(index, "objective") {
+        found
+            .entry(fold(uuid))
+            .or_insert_with(|| effective_signals(objective, index));
+    }
+    found
 }
 
 /// The threats an objective lists (`objective.threats`), lower case, each
@@ -416,11 +218,6 @@ pub struct RuleCoverage {
     pub indirect: Vec<IndirectCoverage>,
 }
 
-/// Every objective's effective signals, by lower-case UUID, in index order.
-pub fn objective_signal_index(index: &Index) -> IndexMap<String, Vec<String>> {
-    Library::new(index).objective_signals(index)
-}
-
 /// The objectives that include each signal, built once for a run over the
 /// rules: signal (lower case) to objectives (lower case), in index order.
 struct Includers(HashMap<String, Vec<String>>);
@@ -440,30 +237,23 @@ impl Includers {
     }
 }
 
-/// The coverage of one rule against `effective` (see
-/// [`Library::objective_signals`]); `None` when it has no `detection_model` or
-/// that names no objective or signal of the index.
+/// The coverage of one rule against `effective` ([`objective_signal_index`]);
+/// `None` when it has no `detection_model` or that names no objective or
+/// signal of the index.
 fn derive(
     rule: Node<'_>,
-    library: &Library,
+    index: &Index,
     effective: &IndexMap<String, Vec<String>>,
     includers: &Includers,
 ) -> Option<RuleCoverage> {
-    let (direct, scope, signals) = match library
-        .claims
-        .get(&fold(str_at(rule, "detection_model")?))?
-    {
-        Claim::Signal(signal) => (
-            signal.owner.clone(),
-            Some(signal.uuid.clone()),
-            vec![signal.uuid.clone()],
-        ),
-        Claim::Object { family, key } if family == "objective" => {
-            let objective = fold(key);
-            let signals = effective.get(&objective).cloned().unwrap_or_default();
-            (objective, None, signals)
+    let (key, signal) = implemented(rule, index)?;
+    let direct = fold(key);
+    let (scope, signals) = match signal {
+        Some(signal) => {
+            let uuid = fold(&signal.uuid);
+            (Some(uuid.clone()), vec![uuid])
         }
-        Claim::Object { .. } => return None,
+        None => (None, effective.get(&direct).cloned().unwrap_or_default()),
     };
     let mut via: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for signal in &signals {
@@ -477,9 +267,9 @@ fn derive(
         .into_iter()
         .map(|(objective, via)| {
             let owns = via.iter().any(|uuid| {
-                library
+                index
                     .signal(uuid)
-                    .is_some_and(|signal| signal.owner == objective)
+                    .is_some_and(|signal| fold(&signal.owner) == objective)
             });
             IndirectCoverage {
                 objective: objective.to_owned(),
@@ -505,24 +295,22 @@ fn derive(
 /// Reads the whole index for the call: for many rules, use
 /// [`rule_coverage_index`].
 pub fn rule_coverage(rule: Node<'_>, index: &Index) -> Option<RuleCoverage> {
-    let library = Library::new(index);
-    let effective = library.objective_signals(index);
+    let effective = objective_signal_index(index);
     let includers = Includers::new(&effective);
-    derive(rule, &library, &effective, &includers)
+    derive(rule, index, &effective, &includers)
 }
 
 /// Every rule's coverage that has any, by the rule's UUID as the index keys
 /// it, in index order.
 pub fn rule_coverage_index(index: &Index) -> IndexMap<String, RuleCoverage> {
-    let library = Library::new(index);
-    let effective = library.objective_signals(index);
+    let effective = objective_signal_index(index);
     let includers = Includers::new(&effective);
     bucket(index, "rule")
         .into_iter()
         .filter_map(|(uuid, rule)| {
             Some((
                 uuid.to_owned(),
-                derive(rule, &library, &effective, &includers)?,
+                derive(rule, index, &effective, &includers)?,
             ))
         })
         .collect()
@@ -532,9 +320,10 @@ pub fn rule_coverage_index(index: &Index) -> IndexMap<String, RuleCoverage> {
 /// rule's UUID as the index keys it, ascending. A signal no rule implements
 /// maps to none.
 pub fn rules_by_signal(index: &Index) -> IndexMap<String, Vec<String>> {
-    let mut found: IndexMap<String, Vec<String>> = Library::new(index)
-        .signals()
-        .map(|signal| (signal.uuid.clone(), Vec::new()))
+    let mut found: IndexMap<String, Vec<String>> = index
+        .signals
+        .values()
+        .map(|signal| (fold(&signal.uuid), Vec::new()))
         .collect();
     for (rule, coverage) in rule_coverage_index(index) {
         for signal in coverage.signals {
@@ -551,25 +340,11 @@ pub fn rules_by_signal(index: &Index) -> IndexMap<String, Vec<String>> {
 
 /// What an object gets from its parents: a rule its objective's
 /// techniques, an objective its threats'. May repeat the object's own.
-///
-/// Builds a [`Library`] for the call: for many objects, build one and use
-/// [`inherited_techniques_in`].
 pub fn inherited_techniques(family: &str, root: Node<'_>, index: &Index) -> Vec<String> {
-    inherited_techniques_in(family, root, index, &Library::new(index))
-}
-
-/// [`inherited_techniques`] against a [`Library`] built once.
-pub fn inherited_techniques_in(
-    family: &str,
-    root: Node<'_>,
-    index: &Index,
-    library: &Library,
-) -> Vec<String> {
     match family {
-        "objective" => objective_techniques(root, index, library),
-        "rule" => library
-            .rule_objective(root, index)
-            .map(|objective| objective_techniques(objective, index, library))
+        "objective" => objective_techniques(root, index),
+        "rule" => rule_objective(root, index)
+            .map(|objective| objective_techniques(objective, index))
             .unwrap_or_default(),
         _ => Vec::new(),
     }
@@ -586,13 +361,12 @@ pub struct RuleTechniques {
 
 /// Every rule's techniques, in index order.
 pub fn rule_technique_index(index: &Index) -> IndexMap<String, RuleTechniques> {
-    let library = Library::new(index);
     bucket(index, "rule")
         .into_iter()
         .map(|(uuid, rule)| {
             let own = own_techniques(rule);
             let mut inherited: Vec<String> = Vec::new();
-            for technique in inherited_techniques_in("rule", rule, index, &library) {
+            for technique in inherited_techniques("rule", rule, index) {
                 if !own.contains(&technique) && !inherited.contains(&technique) {
                     inherited.push(technique);
                 }

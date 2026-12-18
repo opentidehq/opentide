@@ -58,8 +58,17 @@ fn default_help(code: &str) -> Option<&'static str> {
              as a definition"
         }
         "signal_entry_mixed" => {
-            "a binding is `reuse` alone: remove the other keys to reuse the signal, or remove \
-             `reuse` to define one here"
+            "a signal entry is a binding (`reuse` alone) or a definition, never both and never \
+             neither: to reuse a signal keep `reuse` alone, to define one write its fields \
+             (`name`, `uuid`, `description`, ...) and no `reuse`"
+        }
+        "self_signal" => {
+            "this objective defines the signal itself: remove the binding, the definition counts"
+        }
+        "duplicate_signal" => "remove the repeated binding: a signal counts once per objective",
+        "signal_tlp" => {
+            "set metadata.tlp to the owner's level or a stricter one, or define the signal here \
+             instead of reusing it"
         }
         _ => return None,
     })
@@ -893,6 +902,9 @@ fn label(diagnostic: &Diagnostic) -> Option<String> {
     let context = |key: &str| diagnostic.context.get(key).and_then(ContextValue::as_str);
     match diagnostic.code.as_str() {
         "vocab_unknown" => context("vocab").map(|vocab| format!("not in {vocab}")),
+        "invalid_ref" if context("family") == Some("signal") => {
+            Some("no signal definition has this id".to_owned())
+        }
         "invalid_ref" => Some("no object has this id".to_owned()),
         "config_enum_unknown" => context("setting").map(|setting| format!("not in [[{setting}]]")),
         "chaining_relation_unknown" => Some("not a chaining relation".to_owned()),
@@ -1114,7 +1126,22 @@ mod tests {
         );
         assert!(
             default_help("signal_entry_mixed")
-                .is_some_and(|help| help.starts_with("a binding is `reuse` alone"))
+                .is_some_and(|help| help.starts_with("a signal entry is a binding")
+                    && help.contains("never neither"))
+        );
+        for (code, start) in [
+            ("self_signal", "this objective defines the signal itself"),
+            ("duplicate_signal", "remove the repeated binding"),
+            ("signal_tlp", "set metadata.tlp to the owner's level"),
+        ] {
+            assert!(
+                default_help(code).is_some_and(|help| help.starts_with(start)),
+                "{code}"
+            );
+        }
+        assert_eq!(
+            label(&Diagnostic::error("invalid_ref", "x").with("family", "signal")).as_deref(),
+            Some("no signal definition has this id")
         );
     }
 

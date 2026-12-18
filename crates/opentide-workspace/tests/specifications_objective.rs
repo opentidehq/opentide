@@ -2,8 +2,9 @@
 //! (opentidehq/specifications, PR #180, merged as c85aff6), vendored verbatim under
 //! `tests/fixtures/specifications/objective/`, validated one file at a time: each valid one
 //! raises nothing, each invalid one raises the code its name says, at the path it says, and
-//! nothing else. A binding's resolution against the other objectives (`unresolved_signal`, ...)
-//! is not this check's: `objective-reuses-signal.yaml` is held to its shape alone.
+//! nothing else. A binding's resolution against the other objectives (`invalid_ref`,
+//! `self_signal`, ...) is not this check's: `objective-reuses-signal.yaml` is held to its shape
+//! alone.
 
 #![expect(clippy::expect_used, reason = "a test: a panic fails it")]
 

@@ -9,7 +9,7 @@ A rule names one thing in `detection_model`: an objective, or one signal defined
 
 ## Terms
 
-- **Effective signals** of an objective: the signals its `objective.signals` entries name, in list order, each once. A definition counts when it is the workspace's definition of its UUID (the first one met; a later duplicate does not). A binding counts when its UUID names such a definition. A binding that names nothing, a binding on `objective::1.0` and an entry that mixes `reuse` with definition fields are left out. UUIDs compare without regard to case.
+- **Effective signals** of an objective: the signals its `objective.signals` entries name, in list order, each once. A definition counts when it is the workspace's definition of its UUID (the first one met; a later duplicate does not). A binding counts when its UUID names such a definition. A binding that names nothing, a binding on `objective::1.0` and an entry that mixes `reuse` with definition fields are left out. A signal's UUID compares without regard to case; an objective or a threat is found by its UUID as written, as `opentide validate` finds it.
 - **Direct** coverage: the objective the rule's `detection_model` names, or the objective that owns the signal it names.
 - **S**, the signals the rule implements: the one signal it names, or every effective signal of the objective it names.
 - **Indirect** coverage: every other objective whose effective signals include a signal of S.

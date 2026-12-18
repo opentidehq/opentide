@@ -17,6 +17,8 @@ use serde_json::Value as Json;
 use super::states;
 use crate::diagnostic::Diagnostic;
 use crate::fs::FileSystem;
+mod signals;
+
 use crate::index::{Index, Object, holds_name};
 
 /// The platform blocks a rule may carry.
@@ -151,10 +153,12 @@ impl<'a> Graph<'a> {
         })
     }
 
-    /// Whether `uuid` is an object of `family` (or a signal, for `signal`).
+    /// Whether `uuid` is an object of `family` (or a signal, for `signal`). An object is found by
+    /// its UUID as written, as every other consumer of the index finds it; a signal by any case,
+    /// as the signal library is (RFC 0011).
     fn has(&self, family: &str, uuid: &str) -> bool {
         if family == "signal" {
-            return self.index.signals.contains_key(uuid);
+            return self.index.signal(uuid).is_some();
         }
         self.index
             .objects
@@ -422,6 +426,9 @@ pub fn check_object(
     };
     if checks.uuid_format {
         found.issues.extend(uuid_format_issue(subject, root));
+        found
+            .issues
+            .extend(signal_uuid_issues(subject, root, graph));
     }
     if checks.schema {
         schema_checks(subject, graph, root, &mut found);
@@ -493,6 +500,62 @@ fn uuid_format_issue(subject: &Subject<'_>, root: Node<'_>) -> Option<Diagnostic
     )
 }
 
+/// `invalid_uuid` on the `objective.signals` of an `objective::1.1`: a binding's `reuse` and a
+/// definition's `uuid` that are not UUIDv4s, which the `uuid-format` check reports (the model
+/// finds them; the `schema` check leaves them to it, [`is_signal_uuid_error`]).
+///
+/// The model's own reading decides which entries are reported, so the precedence is the
+/// model's whatever checks run: an entry with an earlier code (a mixed entry, an unknown key,
+/// a binding on `objective::1.0`) has no `invalid_uuid`.
+fn signal_uuid_issues(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
+    if subject.family != "objective" || !has_signal_uuid_candidate(root) {
+        return Vec::new();
+    }
+    let Ok(read) = dispatch::read(subject.document, subject.family) else {
+        return Vec::new();
+    };
+    let Err(errors) = read.result else {
+        return Vec::new();
+    };
+    errors
+        .iter()
+        .filter(|error| is_signal_uuid_error(error))
+        .map(|error| schema_issue(error, subject, graph))
+        .collect()
+}
+
+/// Whether an `objective.signals` entry may have an `invalid_uuid`: it has a `reuse`, or a
+/// `uuid` that is not a UUIDv4. Entries that are plain valid definitions are the common case,
+/// and the objective is not read again for them.
+fn has_signal_uuid_candidate(root: Node<'_>) -> bool {
+    root.get("objective")
+        .and_then(|objective| objective.get("signals"))
+        .and_then(Node::items)
+        .into_iter()
+        .flat_map(|items| items.iter())
+        .any(|entry| {
+            entry.get("reuse").is_some()
+                || entry
+                    .get("uuid")
+                    .is_some_and(|uuid| uuid.as_str().is_some() && !is_uuid_v4(uuid))
+        })
+}
+
+/// Whether a model error is `invalid_uuid` on a signal entry's `reuse` or `uuid`: the
+/// `uuid-format` check's, not the `schema` check's.
+fn is_signal_uuid_error(error: &SchemaError) -> bool {
+    let path = error.field_path();
+    error.code(Surface::Object) == opentide_core::codes::INVALID_UUID
+        && matches!(
+            path.as_slice(),
+            [objective, signals, index, key]
+                if objective == "objective"
+                    && signals == "signals"
+                    && index.parse::<usize>().is_ok()
+                    && (key == "reuse" || key == "uuid")
+        )
+}
+
 /// The `schema` check: the model's errors, the vocabulary and platform
 /// findings, and the deprecation and platform warnings.
 fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found: &mut Found) {
@@ -518,7 +581,10 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                         shape_rejections
                             .insert((without_indexes(&error.field_path()), input.clone()));
                     }
-                    if is_superseded_extra_key(&error) || is_under_binding(&error, &bindings) {
+                    if is_superseded_extra_key(&error)
+                        || is_under_binding(&error, &bindings)
+                        || is_signal_uuid_error(&error)
+                    {
                         continue;
                     }
                     found.issues.push(schema_issue(&error, subject, graph));
@@ -763,6 +829,7 @@ fn binding_requires_1_1(subject: &Subject<'_>, bindings: &[usize]) -> Vec<Diagno
                  allows; this objective is `objective::1.0`"
                     .to_owned(),
             )
+            .with("schema", "objective::1.0")
             .at([
                 "objective".to_owned(),
                 "signals".to_owned(),
@@ -859,6 +926,21 @@ fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -
         && (diagnostic.code == "invalid_ref" || error.context.contains_key("suggestion"))
     {
         diagnostic = diagnostic.with("value", value);
+    }
+    // The model's own context (RFC 0011's code table): the value `invalid_uuid` refused and the
+    // definition fields a `signal_entry_mixed` entry carries beside `reuse`.
+    if diagnostic.code == opentide_core::codes::INVALID_UUID
+        && let Some(value) = error.context.get("value")
+    {
+        diagnostic = diagnostic.with("value", value.clone());
+    }
+    if diagnostic.code == opentide_core::codes::SIGNAL_ENTRY_MIXED
+        && let Some(fields) = error.context.get("fields")
+    {
+        diagnostic = diagnostic.with(
+            "fields",
+            fields.split(", ").map(str::to_owned).collect::<Vec<_>>(),
+        );
     }
     // What a field takes, when its check names it (an enum's or a literal's
     // values, a union's shapes, CrowdStrike's `details.trigger`): annotate's
@@ -1307,6 +1389,7 @@ fn references(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<D
             }
         }
         "objective" => {
+            out.extend(signals::signal_issues(subject, root, graph));
             if let Some(Value::Seq(threats)) = block("objective")
                 .and_then(|objective| objective.get("threats"))
                 .map(Node::value)

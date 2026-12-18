@@ -97,10 +97,10 @@ mod coverage {
     // --- Indirect coverage (RFC 0011) ----------------------------------------------------------
 
     use opentide_workspace::coverage::{
-        IndirectCoverage, IndirectReason, Library, bound_owners, effective_signals,
-        objective_threats, rule_coverage, rule_coverage_index, rule_objective_uuid,
-        rules_by_signal,
+        IndirectCoverage, IndirectReason, bound_owners, objective_threats, rule_coverage,
+        rule_coverage_index, rule_objective_uuid, rules_by_signal,
     };
+    use opentide_workspace::effective_signals;
 
     fn objective_text(uuid: &str, schema: &str, threats: &str, signals: &str) -> String {
         format!(
@@ -250,7 +250,7 @@ mod coverage {
     }
 
     #[test]
-    fn uuids_compare_without_regard_to_case_and_come_out_lower_case() {
+    fn a_signal_is_found_in_any_case_and_uuids_come_out_lower_case() {
         let workspace = open_with(&[
             (
                 "objectives/a.yaml",
@@ -262,11 +262,25 @@ mod coverage {
             ),
             (
                 "rules/r.yaml",
-                "metadata:\n  uuid: r-1\ndetection_model: O-A\n",
+                "metadata:\n  uuid: r-1\ndetection_model: o-a\n",
+            ),
+            // A signal is found in any case, an objective only as written (as `validate` finds
+            // it): `O-A` names no objective.
+            (
+                "rules/r2.yaml",
+                "metadata:\n  uuid: r-2\ndetection_model: S-1\n",
+            ),
+            (
+                "rules/r3.yaml",
+                "metadata:\n  uuid: r-3\ndetection_model: O-A\n",
             ),
         ]);
         assert_eq!(effective(&workspace, "o-a"), ["s-1"]);
         assert_eq!(effective(&workspace, "o-b"), ["s-1"]);
+        let all = rule_coverage_index(workspace.index());
+        assert_eq!(all.keys().collect::<Vec<_>>(), ["r-1", "r-2"]);
+        assert_eq!(all["r-2"].direct, "o-a");
+        assert_eq!(all["r-2"].scope.as_deref(), Some("s-1"));
         let coverage = rule_coverage(
             workspace.index().objects["rule"]["r-1"]
                 .root()
@@ -523,15 +537,14 @@ mod coverage {
             ),
         ]);
         let index = workspace.index();
-        let library = Library::new(index);
-        assert_eq!(library.signal("s-1").map(|s| s.owner.as_str()), Some("o-a"));
-        assert_eq!(library.signal(" S-1 "), library.signal("s-1"));
+        assert_eq!(index.signal("s-1").map(|s| s.owner.as_str()), Some("o-a"));
         assert_eq!(
-            library
-                .signals()
+            index
+                .signals
+                .values()
                 .map(|s| s.uuid.as_str())
                 .collect::<Vec<_>>(),
-            ["s-1", "s-2"]
+            ["S-1", "s-2"]
         );
         assert_eq!(effective(&workspace, "o-a"), ["s-1"]);
         assert_eq!(effective(&workspace, "o-b"), ["s-2"]);
@@ -598,10 +611,10 @@ mod coverage {
             ),
         ]);
         let index = workspace.index();
-        let library = Library::new(index);
         assert_eq!(
-            library
-                .signals()
+            index
+                .signals
+                .values()
                 .map(|s| s.uuid.as_str())
                 .collect::<Vec<_>>(),
             ["s-late", "s-ok", "s-b", "s-d"]
@@ -622,11 +635,11 @@ mod coverage {
         );
         assert_eq!(covers("r-3"), None);
         assert_eq!(
-            library.rule_objective_key(index.objects["rule"]["r-2"].root().expect("loads")),
+            rule_objective_uuid(index.objects["rule"]["r-2"].root().expect("loads"), index),
             Some("o-a")
         );
         assert_eq!(
-            library.rule_objective_key(index.objects["rule"]["r-3"].root().expect("loads")),
+            rule_objective_uuid(index.objects["rule"]["r-3"].root().expect("loads"), index),
             None
         );
     }
@@ -638,20 +651,20 @@ mod coverage {
                 "threats/t1.yaml",
                 "metadata:\n  uuid: t-1\nthreat:\n  mitre_attack: [T1059]\n",
             ),
-            // The threat in upper case, and a signal that shares the objective's UUID in another
-            // case: the objective's own UUID is first.
+            // A signal that shares the objective's UUID in another case: the objective's own
+            // UUID is first.
             (
                 "objectives/a.yaml",
                 &objective_text(
                     "o-a",
                     "objective::1.1",
-                    "[T-1]",
+                    "[t-1]",
                     &(def("O-A") + &def("s-1")),
                 ),
             ),
             (
                 "rules/r1.yaml",
-                "metadata:\n  uuid: r-1\ndetection_model: O-A\n",
+                "metadata:\n  uuid: r-1\ndetection_model: o-a\n",
             ),
             (
                 "rules/r2.yaml",
