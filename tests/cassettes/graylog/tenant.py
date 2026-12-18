@@ -4,7 +4,7 @@
 (printed on the first line of stdout) and routes ``graylog-tenant.invalid`` and
 ``graylog-63.invalid`` to it. It answers the calls the Python client makes:
 
-- ``GET /api/system``: the version, ``7.2.2+94adc86`` by default and
+- ``GET /api/``: the version, ``7.2.2+94adc86`` by default and
   ``6.3.5+eaa4b5d`` for a request whose ``Host`` is ``graylog-63.invalid``, so
   one recording covers both body shapes.
 - ``POST /api/search/validate``: ``OK`` for most queries, one ``WARNING``
@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-SYSTEM = "/api/system"
+SYSTEM = "/api/"
 VALIDATE = "/api/search/validate"
 MESSAGES = "/api/search/messages"
 DEFINITIONS = "/api/events/definitions"

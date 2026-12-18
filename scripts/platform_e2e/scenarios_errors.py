@@ -100,6 +100,14 @@ class ErrorScenarios:
             )
             self._nothing_deployed(refused, "deploy with refused credentials")
             self.expect(
+                refused.get("failure", "code") == "authentication_failed"
+                and bool(refused.get("tenant")),
+                "deploy with refused credentials: the failure is authentication_failed, naming "
+                "the tenant",
+                failure=refused.get("failure"),
+                tenant=refused.get("tenant"),
+            )
+            self.expect(
                 bool(REFUSED.search(refused.stdout)),
                 "the refusal carries the HTTP status (401 or 403)",
                 message=short(refused.get("message")),

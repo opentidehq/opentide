@@ -1000,12 +1000,99 @@ fn a_tenant_refusing_the_credentials_stops_only_its_own_rules() {
             "Deployment to sentinel failed on tenant soc: sentinel tenant 'soc': the credentials were refused"
         )
     );
-    // No rule failed: the run's code is not `issues_found`.
-    assert!(sent.result.failure.code.is_none(), "{:?}", sent.result);
+    // No rule failed, and the one tenant that failed refused its credential:
+    // `authentication_failed` naming it, not `issues_found`.
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("authentication_failed"),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(value(&sent, "tenant"), &Json::str("soc"));
+    assert!(sent.result.get("refused_tenants").is_none());
     assert_eq!(
         value(&sent, "deployed"),
         &Json::Array(vec![Json::str("sentinel")])
     );
+}
+
+/// A Sentinel workspace with the tenants `soc` and `lab`, whose deployer
+/// answers each tenant's first request with the next of `outcomes`.
+fn two_tenants_failing(outcomes: Vec<Result<(), ConnectorError>>) -> Sent {
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let second = text.replacen(
+        "[[tenants]]\nname = \"soc\"",
+        "[[tenants]]\nname = \"lab\"",
+        1,
+    );
+    let tenants = &second[second.find("[[tenants]]").unwrap()..];
+    std::fs::write(&config, format!("{text}\n{tenants}")).unwrap();
+    let (registry, _) = scripted("sentinel", outcomes);
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    deploy(ws.path(), "sentinel", &env, &registry, 0).0
+}
+
+fn refused_by(tenant: &str) -> ConnectorError {
+    ConnectorError::Authentication {
+        status: Some(401),
+        platform: "sentinel".into(),
+        tenant: tenant.into(),
+        message: "the credentials were refused".into(),
+        detail: None,
+    }
+}
+
+/// Every tenant that failed refused the credentials: `authentication_failed`
+/// names the first and lists them all, as `validate query --live` does.
+#[test]
+fn several_tenants_refusing_the_credentials_are_authentication_failed_naming_them() {
+    let sent = two_tenants_failing(vec![Err(refused_by("soc")), Err(refused_by("lab"))]);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("authentication_failed"),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(value(&sent, "tenant"), &Json::str("soc"));
+    assert_eq!(
+        value(&sent, "refused_tenants"),
+        &Json::Array(vec![Json::str("soc"), Json::str("lab")])
+    );
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    assert_eq!(failures.len(), 2, "{failures:?}");
+}
+
+/// A tenant that failed another way beside the refused one: the run has no
+/// one cause, and is `command_failed` as before, naming no tenant.
+#[test]
+fn a_refusal_beside_another_tenant_failure_is_not_authentication_failed() {
+    let unreachable = ConnectorError::Unreachable {
+        platform: "sentinel".into(),
+        tenant: "lab".into(),
+        address: "https://management.azure.com".into(),
+        reason: "connection refused".into(),
+    };
+    let sent = two_tenants_failing(vec![Err(refused_by("soc")), Err(unreachable)]);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert!(sent.result.failure.code.is_none(), "{:?}", sent.result);
+    assert!(sent.result.get("tenant").is_none());
+    assert!(sent.result.get("refused_tenants").is_none());
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    assert_eq!(failures.len(), 2, "{failures:?}");
 }
 
 /// A rule refused before planning (vendor ids on the rule) is a failure
@@ -1028,6 +1115,112 @@ fn a_rule_refused_before_planning_is_listed_with_the_failures() {
         failures[0].get("id"),
         Some(&Json::str("00000000-0000-4000-8099-000000000002"))
     );
+}
+
+/// Two deploys of one workspace never overlap (#4023): while another run
+/// holds the workspace's deployment state the deploy sends nothing, says it
+/// waits, and when the lock is released it plans from the state the other
+/// wrote and goes on.
+#[test]
+fn a_deploy_waits_while_another_holds_the_deployment_state() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    use opentide_workspace::state::lock;
+
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let (registry, deployer) = scripted("sentinel", Vec::new());
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let held = lock::acquire(ws.path(), &|| false, &mut |_| {}).unwrap();
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let sent = std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            tracing::subscriber::with_default(subscriber(layer), || {
+                deploy(ws.path(), "sentinel", &env, &registry, 0)
+            })
+            .0
+        });
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(
+            deployer.seen.lock().unwrap().is_empty(),
+            "the deploy sent while the lock was held"
+        );
+        assert!(
+            !run.is_finished(),
+            "the deploy ended while the lock was held"
+        );
+        drop(held);
+        run.join().unwrap()
+    });
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    assert_eq!(deployer.seen.lock().unwrap().len(), 3);
+    assert!(
+        captured.text().contains("deployment_state_wait")
+            || captured.text().contains("Deployment state wait"),
+        "{}",
+        captured.text()
+    );
+}
+
+/// Ctrl-C while the deploy waits for the lock ends it, interrupted, before
+/// anything is sent.
+#[test]
+fn an_interrupt_while_the_deploy_waits_for_the_state_sends_nothing() {
+    use opentide_workspace::state::lock;
+
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let (registry, deployer) = scripted("sentinel", Vec::new());
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let _held = lock::acquire(ws.path(), &|| false, &mut |_| {}).unwrap();
+    let started = std::time::Instant::now();
+    let pressed = move || started.elapsed() > Duration::from_millis(300);
+    let (sent, _) = deploy_watched(
+        ws.path(),
+        &Args {
+            all: true,
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            platform: Some("sentinel".into()),
+            ..Args::default()
+        },
+        &env,
+        (&registry, 0),
+        &Buffer::default(),
+        &pressed,
+    );
+    assert_eq!(sent.result.exit, ExitCode::Interrupted);
+    assert!(deployer.seen.lock().unwrap().is_empty());
+}
+
+/// A directory that is no workspace is refused as before, and the lock does
+/// not make a `.opentide/` there.
+#[test]
+fn a_folder_that_is_no_workspace_is_not_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (registry, deployer) = scripted("sentinel", Vec::new());
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let _ = deploy(dir.path(), "sentinel", &env, &registry, 0);
+    assert!(deployer.seen.lock().unwrap().is_empty());
+    assert!(!dir.path().join(".opentide").exists());
 }
 
 /// An interrupt still stops the run: the rule it came on fails, nothing
@@ -4592,7 +4785,7 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
     };
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 wiremock::ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": version})),
@@ -5792,7 +5985,7 @@ fn graylog_does_not_create_again_a_lost_definition_and_stops_on_a_refused_token(
     let refusing = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 wiremock::ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": "7.2.1"})),
@@ -5869,7 +6062,7 @@ fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
             wiremock::ResponseTemplate::new(403)
                 .set_body_json(serde_json::json!({"type": "ApiError", "message": "no"})),
             "graylog_forbidden",
-            "GET /api/system was refused (HTTP 403)",
+            "GET /api/ was refused (HTTP 403)",
         ),
         (
             wiremock::ResponseTemplate::new(200)
@@ -5881,14 +6074,14 @@ fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
             wiremock::ResponseTemplate::new(500)
                 .set_body_json(serde_json::json!({"type": "ApiError", "message": "down"})),
             "graylog_request_failed",
-            "GET /api/system",
+            "GET /api/",
         ),
     ];
     for (answer, code_logged, reason) in cases {
         let server = rt.block_on(wiremock::MockServer::start());
         rt.block_on(
             wiremock::Mock::given(method("GET"))
-                .and(path("/api/system"))
+                .and(path("/api/"))
                 .respond_with(answer)
                 .expect(1)
                 .mount(&server),
@@ -6273,7 +6466,7 @@ fn a_platform_whose_every_tenant_failed_on_a_rule_is_not_deployed() {
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 wiremock::ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": "7.2.1"})),
@@ -9188,7 +9381,7 @@ fn a_tenant_that_signs_in_then_refuses_the_first_rule_fails_before_any_rule() {
                 ("POST", "^/auth/v1/token$", serde_json::json!({"access_token": "t", "expires_in": 3600})),
                 ("POST", "^/token$", serde_json::json!({"access_token": "t", "expires_in": 3600})),
                 ("POST", ":verifyRuleText$", serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]})),
-                ("GET", "^/api/system$", serde_json::json!({"version": "7.2.1"})),
+                ("GET", "^/api/$", serde_json::json!({"version": "7.2.1"})),
                 ("POST", "^/api/search/validate$", serde_json::json!({"status": "OK"})),
                 ("GET", "/_field_caps$", serde_json::json!({"indices": ["logs-1"], "fields": {}})),
                 ("POST", "^/_query$", serde_json::json!({"columns": [], "values": []})),

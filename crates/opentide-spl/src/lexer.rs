@@ -24,7 +24,8 @@ use opentide_parse::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
-    lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within, no_work, paid, white_space_at,
+    backslashes_before, lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within, no_work,
+    paid, white_space_at,
 };
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -537,12 +538,25 @@ fn space_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
 }
 
 /// The rest of a search word: characters up to white space or an operator,
-/// bracket, quote or backtick (a callback, as [`space_tail`]).
+/// bracket, quote or backtick (a callback, as [`space_tail`]). A quote that a
+/// backslash escapes belongs to the word: the backslashes are read as pairs
+/// from the word's start (`a=*\"x\"*` is one word, `a=x\\"y` a word and a
+/// string, #4030), as the proved `stops_word` has it.
 fn word_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
-    let n = lex
-        .remainder()
-        .find(|c: char| c.is_whitespace() || "\"()[]|=<>!,`".contains(c))
-        .unwrap_or(lex.remainder().len());
+    let rest = lex.remainder();
+    // Whether the character before the next one is a backslash no pair took.
+    let mut escaped = lex.slice().ends_with('\\');
+    let mut n = rest.len();
+    for (at, c) in rest.char_indices() {
+        if c == '"' && escaped {
+            escaped = false;
+        } else if c.is_whitespace() || "\"()[]|=<>!,`".contains(c) {
+            n = at;
+            break;
+        } else {
+            escaped = c == '\\' && !escaped;
+        }
+    }
     lex.bump(n);
 }
 
@@ -749,7 +763,10 @@ fn is_field_word(word: &str) -> bool {
         .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'{'))
         && bytes.all(|b| {
             b.is_ascii_alphanumeric()
-                || matches!(b, b'_' | b'.' | b':' | b'@' | b'{' | b'}' | b'$' | b'-')
+                || matches!(
+                    b,
+                    b'_' | b'.' | b':' | b'@' | b'{' | b'}' | b'$' | b'-' | b'/'
+                )
         })
 }
 
@@ -3599,11 +3616,45 @@ pub open spec fn word_stop_byte(c: u8) -> bool {
         == 0x3Du8 || c == 0x3Cu8 || c == 0x3Eu8 || c == 0x21u8 || c == 0x2Cu8 || c == 0x60u8
 }
 
+/// Whether the `"` at `i` of `b` is escaped: Splunk reads the backslashes of
+/// a word as pairs from its start, so it is when an odd run of backslashes
+/// ends just before it (`opentide_spec::backslashes_before`). `a=*\"x\"*`
+/// is one word, `a=x\\"y` a word and a string (#4030).
+pub open spec fn escaped_quote(b: Seq<u8>, i: int) -> bool {
+    backslashes_before(b, i) % 2 == 1
+}
+
 /// Whether a search word stops at `i` of `b`: the end, white space, or a stop
 /// byte (logos's `Search::Word`: its first character is none of them, and
-/// `word_tail` reads up to the first).
+/// `word_tail` reads up to the first). A `"` that a backslash escapes is no
+/// stop byte: it belongs to the word.
 pub open spec fn stops_word(b: Seq<u8>, i: int) -> bool {
-    i < 0 || i >= b.len() || word_stop_byte(b[i]) || white_space_at(b, i)
+    i < 0 || i >= b.len() || (word_stop_byte(b[i]) && !(b[i] == 0x22u8 && escaped_quote(b, i)))
+        || white_space_at(b, i)
+}
+
+/// Whether byte `i` of `b`, a `"`, is escaped: the run of backslashes before it
+/// is odd. Counted back from `i`, once: runs of backslashes do not overlap, so
+/// a text's quotes read no byte twice.
+fn escaped_at(b: &[u8], i: usize) -> (r: bool)
+    requires
+        i <= b@.len(),
+    ensures
+        r == escaped_quote(b@, i as int),
+{
+    let mut k = i;
+    let mut odd = false;
+    while k > 0 && b[k - 1] == b'\\'
+        invariant
+            k <= i <= b@.len(),
+            backslashes_before(b@, i as int) == backslashes_before(b@, k as int) + (i - k),
+            odd == ((i - k) % 2 == 1),
+        decreases k,
+    {
+        k -= 1;
+        odd = !odd;
+    }
+    odd
 }
 
 /// `stops_word`, read.
@@ -3616,6 +3667,9 @@ fn word_stops(b: &[u8], i: usize) -> (r: bool)
         return true;
     }
     let c = b[i];
+    if c == b'"' {
+        return !escaped_at(b, i);
+    }
     if (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') {
         // Most of a word: no stop, no white space.
         return false;
@@ -3623,7 +3677,7 @@ fn word_stops(b: &[u8], i: usize) -> (r: bool)
     if c >= 0x80 {
         return is_white_space_at(b, i);
     }
-    c == b'"' || c == b'(' || c == b')' || c == b'[' || c == b']' || c == b'|' || c == b'='
+    c == b'(' || c == b')' || c == b'[' || c == b']' || c == b'|' || c == b'='
         || c == b'<' || c == b'>' || c == b'!' || c == b',' || c == b'`' || c == b' ' || (0x09
         <= c && c <= 0x0D)
 }
@@ -5841,6 +5895,46 @@ mod tests {
         );
     }
 
+    /// #4030: Splunk reads `a=*\"privileged\":true*` as one term: a `"` that a backslash
+    /// escapes belongs to its word. The backslashes are read as pairs from the word's start,
+    /// so `\\"` ends the word and the `"` opens a string, as Splunk's own parser reads it
+    /// ("Unbalanced quotes" for `a=x\\"y`, none for `a=x\\\"y`).
+    #[test]
+    fn a_quote_a_backslash_escapes_stays_in_its_word() {
+        assert_eq!(
+            kinds(r#"k=*\"privileged\":true*"#),
+            vec![
+                (K::IDENT, "k"),
+                (K::EQ, "="),
+                (K::GLOB_TOKEN, r#"*\"privileged\":true*"#),
+            ]
+        );
+        assert_eq!(
+            kinds(r#"\"x\" a"#),
+            vec![(K::SEARCH_WORD_TOKEN, r#"\"x\""#), (K::IDENT, "a"),]
+        );
+        // One backslash escapes the quote, two do not, three do.
+        assert_eq!(kinds(r#"a\"b"#), vec![(K::SEARCH_WORD_TOKEN, r#"a\"b"#)]);
+        assert_eq!(
+            kinds(r#"a\\"b c"#),
+            vec![
+                (K::SEARCH_WORD_TOKEN, r"a\\"),
+                (K::ERROR_TOKEN, "\""),
+                (K::IDENT, "b"),
+                (K::IDENT, "c"),
+            ]
+        );
+        assert_eq!(
+            kinds(r#"a\\\"b"#),
+            vec![(K::SEARCH_WORD_TOKEN, r#"a\\\"b"#)]
+        );
+        // A quote after another word byte or a space is not escaped.
+        assert_eq!(
+            kinds(r#"a\ "b""#),
+            vec![(K::SEARCH_WORD_TOKEN, r"a\"), (K::STRING_TOKEN, r#""b""#),]
+        );
+    }
+
     #[test]
     fn eval_splits_names_a_command_argument_keeps() {
         assert_eq!(
@@ -6374,6 +6468,17 @@ mod tests {
                         prefix_field_len(rest),
                         "{source:?} at {at}, with the memo"
                     );
+                    // A start in a run of backslashes, on one or on the quote it
+                    // ends in, is one the lexer never makes: a word takes every
+                    // backslash it meets, and a pair of them (`\\`) is read from
+                    // the word's start, which `rest` has lost. The proved scan
+                    // reads them from the source's, as `stops_word` says.
+                    if at > 0
+                        && source.as_bytes()[at - 1] == b'\\'
+                        && matches!(source.as_bytes()[at], b'"' | b'\\')
+                    {
+                        continue;
+                    }
                     let mut lexer = Search::lexer(rest);
                     let Some(Ok(token)) = lexer.next() else {
                         continue;
@@ -7247,10 +7352,13 @@ mod tests {
     /// win with a capped scan of the text (#2737): a hash of every lexeme's kind and range,
     /// FNV-1a. It was computed with the lexer of the commit before that change (`7a6b4eecf`);
     /// a change of the order of the raw-text checks changes it, and a deliberate change of what
-    /// the lexer returns is the only reason to compute it again.
+    /// the lexer returns is the only reason to compute it again. It was computed again for
+    /// #4030, which keeps a `"` a backslash escapes in its search word: every lexeme that
+    /// changed is of a text with a backslash before a quote, which a diff of the lexemes of
+    /// every text of the sweep, old lexer against new, showed (46,213 of 2,171,617 changed).
     #[test]
     fn raw_text_lexes_as_it_did_before_the_call_word_check_moved() {
-        const EXPECTED: u64 = 0x0457_86b3_3096_449e;
+        const EXPECTED: u64 = 0x216f_ff09_7960_c949;
         const PREFIXES: [&str; 8] = [
             "TERM(",
             "CASE(",

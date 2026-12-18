@@ -1,0 +1,2 @@
+``` prod:fields_command valid
+| makeresults | fields - count'

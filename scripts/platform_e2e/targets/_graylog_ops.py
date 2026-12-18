@@ -762,10 +762,10 @@ def auth(run: Any) -> None:
 
 
 def permissions_documented(run: Any) -> None:
-    """The documented least privilege (``docs/usage/concepts/platforms.md``: create, read, edit and
-    delete on event definitions and read on streams) is enough to deploy. It is not: deploy first
-    reads the server's version (``GET /api/system``), which needs ``system:read``, and fails
-    ``graylog_forbidden`` naming only the documented set (#4018)."""
+    """The documented least privilege (``graylog_forbidden`` in ``docs/cli/diagnostics.md``: create,
+    read, edit and delete on event definitions and read on streams) is enough to deploy: deploy
+    reads the server's version from ``GET /api/``, which needs no permission, not from
+    ``GET /api/system`` (``system:read``, #4018)."""
     ex = run.session.exports
     scoped = {"GRAYLOG_TOKEN": ex["E2E_GRAYLOG_TOKEN_SCOPED"]}
     role = "e2e-event-definitions"
@@ -788,8 +788,9 @@ def permissions_documented(run: Any) -> None:
 
 
 def permissions(run: Any) -> None:
-    """A user with the documented set and ``system:read`` deploys, reads drift, validates and
-    queries on the stream it may read, and is ``graylog_forbidden`` on another, writing nothing."""
+    """A user with the documented set and ``system:read`` (which nothing needs) deploys, reads
+    drift, validates and queries on the stream it may read, and is ``graylog_forbidden`` on
+    another, writing nothing."""
     version = server_version(run)
     ex = run.session.exports
     scoped = {"GRAYLOG_TOKEN": ex["E2E_GRAYLOG_TOKEN_SCOPED"]}

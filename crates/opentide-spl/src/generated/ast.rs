@@ -2169,7 +2169,7 @@ impl From<SearchWord> for SearchItem {
     }
 }
 
-/// `SearchExpression = SearchItem*`
+/// `SearchExpression = (SearchItem | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SearchExpression {
     syntax: SyntaxNode,
@@ -2209,10 +2209,15 @@ impl SearchExpression {
                 SyntaxKind::SEARCH_WORD as u16,
             ],
         );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The `SearchItem` children.
     pub fn search_items(&self) -> AstChildren<SearchItem> {
         support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -2584,7 +2589,7 @@ impl Str {
     }
 }
 
-/// `Glob = 'glob'`
+/// `Glob = ('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Glob {
     syntax: SyntaxNode,
@@ -2606,14 +2611,62 @@ impl AstNode for Glob {
 impl Glob {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
+        probe.token("star_token", self.star_token(), &[T![*] as u16]);
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.token(
+            "field_word_token",
+            self.field_word_token(),
+            &[T![field_word] as u16],
+        );
+        probe.token(
+            "search_word_token",
+            self.search_word_token(),
+            &[T![search_word] as u16],
+        );
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The token child.
     pub fn glob_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![glob])
     }
+    /// The token child.
+    pub fn star_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![*])
+    }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    /// The token child.
+    pub fn ident_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
+    }
+    /// The token child.
+    pub fn number_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![number])
+    }
+    /// The token child.
+    pub fn field_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![field_word])
+    }
+    /// The token child.
+    pub fn search_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![search_word])
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
+    }
 }
 
-/// `Identifier = 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'`
+/// `Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Identifier {
     syntax: SyntaxNode,
@@ -2662,6 +2715,11 @@ impl Identifier {
             self.prefix_field_token(),
             &[T![prefix_field] as u16],
         );
+        probe.token(
+            "search_word_token",
+            self.search_word_token(),
+            &[T![search_word] as u16],
+        );
     }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
@@ -2695,9 +2753,13 @@ impl Identifier {
     pub fn prefix_field_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![prefix_field])
     }
+    /// The token child.
+    pub fn search_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![search_word])
+    }
 }
 
-/// `Number = 'number'`
+/// `Number = '.'? 'number'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Number {
     syntax: SyntaxNode,
@@ -2718,7 +2780,12 @@ impl AstNode for Number {
 
 impl Number {
     fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
         probe.token("number_token", self.number_token(), &[T![number] as u16]);
+    }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
     }
     /// The token child.
     pub fn number_token(&self) -> Option<SyntaxToken> {
@@ -6487,21 +6554,24 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SEARCH_EXPRESSION as u16,
         name: "SearchExpression",
-        text: "SearchItem*",
+        text: "(SearchItem | ',')*",
         rule: Rule::Rep(&Rule::Alt(&[
-            Rule::Kind(SyntaxKind::SEARCH_BOOLEAN as u16),
-            Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
-            Rule::Kind(SyntaxKind::IN_CLAUSE as u16),
-            Rule::Kind(SyntaxKind::TERM_CLAUSE as u16),
-            Rule::Kind(SyntaxKind::CASE_CLAUSE as u16),
-            Rule::Kind(SyntaxKind::MACRO_CALL as u16),
-            Rule::Kind(SyntaxKind::SUBSEARCH as u16),
-            Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
-            Rule::Kind(SyntaxKind::STR as u16),
-            Rule::Kind(SyntaxKind::GLOB as u16),
-            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-            Rule::Kind(SyntaxKind::NUMBER as u16),
-            Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::SEARCH_BOOLEAN as u16),
+                Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
+                Rule::Kind(SyntaxKind::IN_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::TERM_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::CASE_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::GLOB as u16),
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+            ]),
+            Rule::Kind(T![,] as u16),
         ])),
     },
     NodeRule {
@@ -6600,29 +6670,45 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::GLOB as u16,
         name: "Glob",
-        text: "'glob'",
-        rule: Rule::Kind(T![glob] as u16),
+        text: "('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*",
+        rule: Rule::Rep(&Rule::Alt(&[
+            Rule::Kind(T![glob] as u16),
+            Rule::Kind(T![*] as u16),
+            Rule::Kind(T![.] as u16),
+            Rule::Kind(T![ident] as u16),
+            Rule::Kind(T![number] as u16),
+            Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![search_word] as u16),
+            Rule::Kind(T!['('] as u16),
+            Rule::Kind(T![')'] as u16),
+        ])),
     },
     NodeRule {
         kind: SyntaxKind::IDENTIFIER as u16,
         name: "Identifier",
-        text: "'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'",
-        rule: Rule::Alt(&[
-            Rule::Kind(T![ident] as u16),
-            Rule::Kind(T![number] as u16),
-            Rule::Kind(T![bool] as u16),
-            Rule::Kind(T![field_word] as u16),
-            Rule::Kind(T![dynamic_name] as u16),
-            Rule::Kind(T![token_name] as u16),
-            Rule::Kind(T![template_name] as u16),
-            Rule::Kind(T![prefix_field] as u16),
+        text: "('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[
+                Rule::Kind(T![ident] as u16),
+                Rule::Kind(T![number] as u16),
+                Rule::Kind(T![bool] as u16),
+                Rule::Kind(T![field_word] as u16),
+                Rule::Kind(T![dynamic_name] as u16),
+                Rule::Kind(T![token_name] as u16),
+                Rule::Kind(T![template_name] as u16),
+                Rule::Kind(T![prefix_field] as u16),
+            ]),
+            Rule::Opt(&Rule::Kind(T![search_word] as u16)),
         ]),
     },
     NodeRule {
         kind: SyntaxKind::NUMBER as u16,
         name: "Number",
-        text: "'number'",
-        rule: Rule::Kind(T![number] as u16),
+        text: "'.'? 'number'",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Kind(T![.] as u16)),
+            Rule::Kind(T![number] as u16),
+        ]),
     },
     NodeRule {
         kind: SyntaxKind::SEARCH_WORD as u16,

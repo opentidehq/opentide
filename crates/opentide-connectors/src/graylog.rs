@@ -12,8 +12,8 @@
 //! because titles are not unique and a retry may create a second definition
 //! (`graylog_create_unconfirmed`).
 //!
-//! Deploy reads `GET /api/system` once per tenant before any write and builds
-//! every body for that version ([`opentide_compile::graylog`]); before each
+//! Deploy reads `GET /api/` (the version; no permission needed) once per
+//! tenant before any write and builds every body for that version ([`opentide_compile::graylog`]); before each
 //! create and update, `POST /api/search/validate` checks the query, and a
 //! query Graylog reports as `ERROR` is never saved. Deploy never lists
 //! definitions and never calls `/execute`.
@@ -44,8 +44,14 @@ use crate::retry::RetryPolicy;
 /// The platform's identifier.
 pub const PLATFORM: &str = "graylog";
 
-/// The server's own description.
-pub const SYSTEM_PATH: &str = "/api/system";
+/// The API's root: the node's `version`, for any caller. It needs no
+/// permission, which `GET /api/system` (the server's overview, `system:read`)
+/// does, so a token with only the permissions deploy documents reads the
+/// version.
+pub const ROOT_PATH: &str = "/api/";
+/// A read every token that deploys may make (`eventdefinitions:read`), one row
+/// of it: the probe's proof that Graylog accepts the token.
+pub const PROBE_PATH: &str = "/api/events/definitions/paginated?page=1&per_page=1";
 /// The message search.
 pub const MESSAGES_PATH: &str = "/api/search/messages";
 /// The header Graylog requires on every write.
@@ -70,7 +76,7 @@ fn immutable_pattern() -> &'static Regex {
     #[expect(clippy::expect_used, reason = "a literal pattern, tested below")]
     PATTERN.get_or_init(|| {
         Regex::new(
-            r"(?i)immutable entity cannot be modified|non-deletable entity cannot be deleted",
+            r"(?i)immutable entity cannot be modified|non-deletable entity cannot be deleted|entity scope cannot be modified",
         )
         .expect("a valid pattern")
     })
@@ -143,13 +149,25 @@ impl ApiError {
                 .eq_ignore_ascii_case(&format!("Event definition <{definition_id}> doesn't exist"))
     }
 
+    /// Whether this is Graylog's answer for the notification `id` it does not
+    /// have: a `404` whose message is the one `EventNotificationsResource`'s
+    /// `GET` words, `Notification <id> doesn't exist`. The `404` of a route
+    /// words another message.
+    pub fn notification_missing(&self, id: &str) -> bool {
+        self.not_found()
+            && self
+                .message
+                .eq_ignore_ascii_case(&format!("Notification {id} doesn't exist"))
+    }
+
     /// `403`.
     pub fn forbidden(&self) -> bool {
         self.status == 403
     }
 
-    /// "Immutable entity cannot be modified" or "Non-deletable entity cannot
-    /// be deleted".
+    /// "Immutable entity cannot be modified", "Non-deletable entity cannot
+    /// be deleted" or, from 7.x's update of a definition outside the default
+    /// scope (HTTP 500), "Entity scope cannot be modified".
     pub fn immutable(&self) -> bool {
         immutable_pattern().is_match(&self.detail())
     }
@@ -473,14 +491,14 @@ impl Created {
     }
 }
 
-/// What `/api/system` answers: the server's `version`, as the JSON it is.
+/// What `GET /api/` answers: the server's `version`, as the JSON it is.
 #[derive(Default, Deserialize)]
 struct System {
     #[serde(default)]
     version: Member,
 }
 
-/// The version a `/api/system` answer names when Deploy supports it (6.3 and
+/// The version a `/api/` answer names when Deploy supports it (6.3 and
 /// later), else the text that says what it named: the text quoted, any other
 /// value as JSON, `no version` for none.
 fn supported_version(raw: Option<&Json>) -> Result<Version, String> {
@@ -618,19 +636,19 @@ impl<'a> Client<'a> {
         }
     }
 
-    /// The server version (`GET /api/system`), which deploy reads once per
+    /// The server version (`GET /api/`), which deploy reads once per
     /// tenant before any write (`version`).
     ///
     /// A version below 6.3, or none, refuses the tenant
     /// (`graylog_version_unsupported`).
     pub async fn version(&self) -> Result<Result<Version, ApiError>, CodedError> {
         let method = crate::transport::Method::GET;
-        let answer = match self.send(method.clone(), SYSTEM_PATH, None, None).await? {
+        let answer = match self.send(method.clone(), ROOT_PATH, None, None).await? {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
         let Some(system) = answer.read::<System>() else {
-            return Ok(Err(Self::not_json(&answer, &method, SYSTEM_PATH)));
+            return Ok(Err(Self::not_json(&answer, &method, ROOT_PATH)));
         };
         let raw = system.version.get().filter(|version| !version.is_null());
         match supported_version(raw) {
@@ -739,6 +757,18 @@ impl<'a> Client<'a> {
             Err(error) => return Ok(Err(error)),
         };
         Ok(Self::json(&answer, &method, &path))
+    }
+
+    /// `GET /api/events/notifications/{id}`: whether Graylog holds the
+    /// notification (`eventnotifications:read`). A `404` is the rule's
+    /// [`ApiError`] ([`ApiError::notification_missing`] tells a notification
+    /// that is not there from a route that is not).
+    pub async fn notification(&self, id: &str) -> Result<Result<(), ApiError>, CodedError> {
+        let path = format!("/api/events/notifications/{id}");
+        Ok(self
+            .send(crate::transport::Method::GET, &path, None, None)
+            .await?
+            .map(|_| ()))
     }
 
     /// `PUT /api/events/definitions/{id}?schedule=<enabled>` with the whole
@@ -891,8 +921,16 @@ const SERVER_FIELDS: [&str; 7] = [
     "_entity_source",
 ];
 
-/// The members whose items are a set: Graylog's tags and ATT&CK ids.
-const SETS: [&str; 2] = ["tags", "tactics_techniques"];
+/// The members whose items are a set, by path: Graylog's tags and ATT&CK ids,
+/// and the streams and stream categories an aggregation reads, which it keeps
+/// as sets and answers sorted (a rule that lists them in another order is not
+/// drifted).
+const SETS: [&str; 4] = [
+    "tags",
+    "tactics_techniques",
+    "config.streams",
+    "config.stream_categories",
+];
 
 /// Whether the definition the tenant *holds* is what a `PUT` of *expected*, with
 /// `?schedule=<enabled>`, would leave, so that deploying it changes nothing.
@@ -904,7 +942,9 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 /// until a write replaces it: the definition is then not unchanged. Numbers
 /// compare by value (`5` and `5.0`), lists in order but for `SETS`, and a
 /// member the tenant answers empty equals one opentide leaves out (Graylog
-/// returns a `count` series without a field as `"field": null`).
+/// returns a `count` series without a field as `"field": null`). What Graylog
+/// writes on a series the deploy leaves out is no difference
+/// (`without_series_defaults`).
 ///
 /// The scheduling is the `?schedule` of the `PUT`, not a member of its body:
 /// the tenant's `state` must be `ENABLED` when `enabled`, `DISABLED` otherwise.
@@ -915,7 +955,56 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 #[must_use]
 pub fn unchanged(held: &Json, expected: &Json, enabled: bool) -> bool {
     let wanted = if enabled { "ENABLED" } else { "DISABLED" };
-    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, "")
+    held.get("state").and_then(Json::as_str) == Some(wanted)
+        && same_object(expected, &without_series_defaults(held, expected), "")
+}
+
+/// What Graylog writes on a series a deploy leaves out, per function (the
+/// series classes of `org.graylog.plugins.views.search.searchtypes.pivot.series`,
+/// the same on 6.3 and 7.2): an `avg` series gets `whole_number: false`, a
+/// `percentage` series `strategy: COUNT`. No other function adds a member
+/// (`count`, `card`, `sum`, `min`, `max`, `stddev`, `variance`, `sumofsquares`,
+/// `latest` and `percentile` are answered as sent).
+fn is_series_default(function: &str, member: &str, value: &Json) -> bool {
+    match (function, member, value) {
+        ("avg", "whole_number", Json::Bool(false)) => true,
+        ("percentage", "strategy", Json::Str(strategy)) => strategy == "COUNT",
+        _ => false,
+    }
+}
+
+/// *held* without the defaults Graylog wrote on its series
+/// ([`is_series_default`]) where the series *sent* at the same place leaves the
+/// member out. A member the deploy sends is compared as a value, and so is one
+/// on another function's series or with another value (`strategy: SUM`,
+/// `whole_number: true`).
+fn without_series_defaults(held: &Json, sent: &Json) -> Json {
+    let mut held = held.clone();
+    let sent = sent.get("config").and_then(|config| config.get("series"));
+    let series = held
+        .get_mut("config")
+        .and_then(|config| config.get_mut("series"));
+    if let (Some(Json::Array(sent)), Some(Json::Array(series))) = (sent, series) {
+        for (sent, held) in sent.iter().zip(series.iter_mut()) {
+            let defaults: Vec<String> =
+                match (held.get("type").and_then(Json::as_str), held.as_object()) {
+                    (Some(function), Some(members)) => members
+                        .iter()
+                        .filter(|(member, value)| {
+                            sent.get(member).is_none() && is_series_default(function, member, value)
+                        })
+                        .map(|(member, _)| member.clone())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+            if let Some(members) = held.as_object_mut() {
+                for member in defaults {
+                    members.shift_remove(&member);
+                }
+            }
+        }
+    }
+    held
 }
 
 /// Whether *held* has what *sent* has and nothing more: an object's members one
@@ -937,7 +1026,7 @@ fn same_object(sent: &Json, held: &Json, at: &str) -> bool {
     sent.iter()
         .filter(|(key, _)| !(top && *key == "state"))
         .all(|(key, value)| match held.get(key) {
-            Some(have) if top && SETS.contains(&key.as_str()) => same_set(value, have),
+            Some(have) if SETS.contains(&below(key).as_str()) => same_set(value, have),
             Some(have) => same(value, have, &below(key)),
             None => is_empty(value),
         })
@@ -1047,9 +1136,34 @@ async fn run(
     if enabled && !query_accepted(client, &rule.compiled, outcome).await? {
         return Ok(());
     }
+    // Graylog saves a definition that notifies an id it does not hold (#4019):
+    // ask first, so that nothing is written. Not under a DISABLEMENT, which
+    // stays possible after a notification is deleted.
+    if enabled
+        && let Some(failure) =
+            unknown_notifications(client, &rule.compiled, &mut outcome.warnings).await?
+    {
+        outcome.failure = Some(failure);
+        return Ok(());
+    }
     let Some(definition_id) = definition_id else {
         return create(client, rule, outcome).await;
     };
+    // Graylog 6.3 rewrites a definition of another scope (its own) and 7.x
+    // answers HTTP 500 "Entity scope cannot be modified.": read the scope first
+    // and never send the update (#4021).
+    match client.get(&definition_id).await? {
+        Ok(held) => {
+            if let Some(scope) = foreign_scope(&held) {
+                outcome.failure = Some(immutable_scope(&definition_id, &scope));
+                return Ok(());
+            }
+        }
+        Err(error) if error.definition_missing(&definition_id) => {
+            return recreate(client, rule, outcome).await;
+        }
+        Err(error) => return Err(Failure::Rule(error)),
+    }
     let body = update_body(&rule.compiled, &definition_id);
     match client.update(&definition_id, &body, enabled).await? {
         Ok(()) => {
@@ -1059,6 +1173,121 @@ async fn run(
         Err(error) if error.not_found() => recreate(client, rule, outcome).await,
         Err(error) => Err(Failure::Rule(error)),
     }
+}
+
+/// The scope of a definition Graylog holds when it is not the default one
+/// opentide writes (`DEFAULT`): Graylog's own definitions are in another
+/// (`ILLUMINATE`, `NON_DELETABLE_SYSTEM`...), and a definition that names no
+/// scope is the default's.
+fn foreign_scope(held: &Json) -> Option<String> {
+    match held.get("_scope") {
+        Some(Json::Str(scope)) if scope != "DEFAULT" => Some(scope.clone()),
+        _ => None,
+    }
+}
+
+/// The failure of an update that would change a definition of another scope.
+fn immutable_scope(definition_id: &str, scope: &str) -> RuleFailure {
+    RuleFailure {
+        code: "graylog_definition_immutable",
+        reason: format!(
+            "definition {definition_id} is in the scope {scope}, not DEFAULT (Graylog's own \
+             definitions are not); deploy never changes a definition's scope, so it was not \
+             updated"
+        ),
+        status: None,
+        detail: None,
+    }
+}
+
+/// The ids of the notifications the definition names, each once, in order.
+fn notification_ids_of(compiled: &CompiledDefinition) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(Json::Array(entries)) = compiled.definition.get("notifications") {
+        for id in entries
+            .iter()
+            .filter_map(|entry| entry.get("notification_id").and_then(Json::as_str))
+        {
+            if !ids.iter().any(|seen| seen == id) {
+                ids.push(id.to_owned());
+            }
+        }
+    }
+    ids
+}
+
+/// The failure of a definition that names notifications Graylog does not hold,
+/// as Graylog would answer a body it refused (`graylog_definition_invalid`,
+/// the field `notifications`), or `None` when none is known to be missing. Only
+/// Graylog's own "doesn't exist" says one is. A notification that cannot be
+/// read (a `403` for want of `eventnotifications:read`, which the documented
+/// least privilege does not include; a route's `404`; a `5xx`) does not stop
+/// the deploy, which stays possible without that permission, but is never
+/// skipped silently: the rule's `warnings` get one
+/// [`NOTIFICATION_UNCHECKED`], naming each such id and why, and Graylog
+/// alone checks them.
+async fn unknown_notifications(
+    client: &Client<'_>,
+    compiled: &CompiledDefinition,
+    warnings: &mut Vec<Warning>,
+) -> Result<Option<RuleFailure>, Failure> {
+    let mut missing: Vec<String> = Vec::new();
+    let mut unchecked: Vec<(String, u16)> = Vec::new();
+    for id in notification_ids_of(compiled) {
+        // An id that is no 24-hex id is not put in a path.
+        if !definition_id_pattern().is_match(&id) {
+            continue;
+        }
+        match client.notification(&id).await? {
+            Ok(()) => {}
+            Err(error) if error.notification_missing(&id) => missing.push(id),
+            // Any other answer does not say the notification is missing:
+            // Graylog decides when it saves the definition.
+            Err(error) => unchecked.push((id, error.status)),
+        }
+    }
+    if let Some(warning) = notifications_unchecked(&unchecked) {
+        warnings.push(warning);
+    }
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let detail = missing
+        .iter()
+        .map(|id| format!("Notification {id} doesn't exist"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok(Some(RuleFailure {
+        code: "graylog_definition_invalid",
+        reason: format!("notifications: {detail}; nothing is saved"),
+        status: None,
+        detail: None,
+    }))
+}
+
+/// The warning for notifications that could not be read, each with the status
+/// Graylog answered, or `None` when there are none.
+fn notifications_unchecked(unchecked: &[(String, u16)]) -> Option<Warning> {
+    if unchecked.is_empty() {
+        return None;
+    }
+    let ids = unchecked
+        .iter()
+        .map(|(id, status)| match status {
+            403 => format!("{id} (HTTP 403: the token lacks `eventnotifications:read`)"),
+            status => format!("{id} (HTTP {status})"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(Warning {
+        event: NOTIFICATION_UNCHECKED,
+        detail: format!(
+            "could not read the notification(s) the definition names: {ids}; opentide does not \
+             check that they exist, and Graylog will not check them either, so an id Graylog \
+             does not hold is saved without an error; grant `eventnotifications:read` \
+             to check them before saving"
+        ),
+    })
 }
 
 /// Graylog's verdict on the query, before anything is saved: `false` on
@@ -1393,7 +1622,7 @@ impl Graylog {
         Self
     }
 
-    /// The tenant's version (`GET /api/system`), read as [`Deployer::deploy`]
+    /// The tenant's version (`GET /api/`), read as [`Deployer::deploy`]
     /// reads it before a rule, for a caller that reads it once per tenant and
     /// then deploys on it ([`Deployer::begin`]), as `opentide deploy`
     /// does: the rules it compiles depend on it.
@@ -1423,6 +1652,8 @@ impl Graylog {
 pub const DEFINITION_CREATED: &str = "graylog_definition_created";
 /// A version opentide cannot deploy to, or no version (a tenant's failure).
 pub const VERSION_UNSUPPORTED: &str = "graylog_version_unsupported";
+/// Notifications a definition names that deploy could not read (a warning).
+pub const NOTIFICATION_UNCHECKED: &str = "graylog_notification_unchecked";
 /// A version that does not revoke access tokens reliably (a warning).
 pub const VERSION_VULNERABLE: &str = "graylog_version_vulnerable";
 /// A token Graylog refuses (a tenant's failure).
@@ -1441,22 +1672,28 @@ fn resolve(cx: TenantContext<'_>) -> Result<(), ConnectorError> {
 
 impl Prober for Graylog {
     /// The credentials resolved as a deploy resolves them (Graylog has no
-    /// sign-in), then the one `GET /api/system` a deploy reads the version
-    /// from. Only the answer's status is judged: a version opentide cannot
-    /// deploy to is a deploy's failure, not an unreachable tenant. A 401 is
+    /// sign-in), then one page of one definition ([`PROBE_PATH`]): the root
+    /// ([`ROOT_PATH`]) answers anyone, so it says nothing of the token, and
+    /// the list needs the token and `eventdefinitions:read`, which every
+    /// deploy needs. Only the answer's status is judged. A 401 is
     /// `authentication_failed`, a 403 too; any other non-2xx `tenant_refused`.
     fn probe<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
         crate::connector::probing(async move {
             resolve(cx)?;
             let tenant = &cx.tenant.label.tenant;
             let status = match Client::new(cx)
-                .send(crate::transport::Method::GET, SYSTEM_PATH, None, None)
+                .send(crate::transport::Method::GET, PROBE_PATH, None, None)
                 .await?
             {
                 Ok(answer) => answer.status,
                 Err(error) => error.status,
             };
-            crate::connector::probe_verdict(PLATFORM, tenant, "reading the server", status)
+            crate::connector::probe_verdict(
+                PLATFORM,
+                tenant,
+                "reading the event definitions",
+                status,
+            )
         })
     }
 }
@@ -1679,7 +1916,7 @@ fn rule_uuid(definition: &opentide_compile::json::Object, rule_id: &str) -> Opti
         .and_then(opentide_core::ids::canonical)
 }
 
-/// The tenant's version (`GET /api/system`).
+/// The tenant's version (`GET /api/`).
 async fn tenant_version(cx: TenantContext<'_>) -> Result<Version, Failure> {
     Ok(Client::new(cx).version().await??)
 }
@@ -1951,7 +2188,8 @@ pub fn explain(held: &Json, expected: &Json, enabled: bool) -> Vec<crate::drift:
         // The scheduling is the `?schedule` of the `PUT`, not a member.
         members.shift_remove("state");
     }
-    found.extend(crate::drift::diff(&sent, held, &DRIFT));
+    let held = without_series_defaults(held, &sent);
+    found.extend(crate::drift::diff(&sent, &held, &DRIFT));
     found
 }
 
@@ -2273,6 +2511,11 @@ mod tests {
         );
         assert_eq!(
             api("DELETE", 400, "Non-deletable entity cannot be deleted").code(),
+            "graylog_definition_immutable"
+        );
+        // 7.x answers an update of a definition of another scope with a 500 (#4021).
+        assert_eq!(
+            api("PUT", 500, "Entity scope cannot be modified.").code(),
             "graylog_definition_immutable"
         );
         assert_eq!(
@@ -2797,7 +3040,7 @@ mod tests {
             ("query", |held| held["config"]["query"] = "r".into()),
             ("type", |held| held["config"]["type"] = "other".into()),
             ("streams", |held| {
-                held["config"]["streams"] = serde_json::json!(["s2", "s1"]);
+                held["config"]["streams"] = serde_json::json!(["s2", "s3"]);
             }),
             ("series", |held| {
                 held["config"]["series"][0]["type"] = "avg".into();
@@ -2974,8 +3217,9 @@ mod tests {
             |held| held["tags"] = "opentide".into(),
             true
         ));
-        // Streams are not a set, and a longer or shorter list differs.
-        assert!(!unchanged_with(
+        // Streams and categories are sets too (Graylog answers them sorted); a
+        // longer or shorter list, or another item, differs.
+        assert!(unchanged_with(
             |held| held["config"]["streams"] = serde_json::json!(["s2", "s1"]),
             true
         ));
@@ -2987,10 +3231,142 @@ mod tests {
             |held| held["config"]["streams"] = serde_json::json!(["s1", "s2", "s3"]),
             true
         ));
+        assert!(!unchanged_with(
+            |held| held["config"]["streams"] = serde_json::json!(["s1", "s3"]),
+            true
+        ));
         // A set named under `config` is no set.
         let sent = json_of(r#"{"config": {"tags": ["a", "b"]}}"#);
         let held = json_of(r#"{"state": "ENABLED", "config": {"tags": ["b", "a"]}}"#);
         assert!(!unchanged(&held, &sent, true));
+    }
+
+    /// A definition sent with streams and categories in the order the block
+    /// lists them, which Graylog answers sorted (#4017).
+    #[test]
+    fn streams_and_categories_in_another_order_are_in_sync() {
+        let sent = json_of(
+            r#"{"title": "T", "config": {"streams": ["s2", "s1"],
+                "stream_categories": ["windows", "linux"]}}"#,
+        );
+        let held = json_of(
+            r#"{"state": "ENABLED", "title": "T", "config": {"streams": ["s1", "s2"],
+                "stream_categories": ["linux", "windows"]}}"#,
+        );
+        assert!(unchanged(&held, &sent, true));
+        assert!(explain(&held, &sent, true).is_empty());
+        for (member, other) in [
+            ("streams", r#"["s1", "s3"]"#),
+            ("stream_categories", r#"["linux"]"#),
+        ] {
+            let mut changed = held.clone();
+            changed
+                .get_mut("config")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .put(member.to_owned(), json_of(other));
+            assert!(!unchanged(&changed, &sent, true), "{member}");
+            let found = explain(&changed, &sent, true);
+            assert_eq!(found.len(), 1, "{member}");
+            assert_eq!(found[0].path, format!("config.{member}"));
+        }
+    }
+
+    /// Graylog writes `whole_number: false` on an `avg` series and `strategy:
+    /// COUNT` on a `percentage` one (#4016); no other function adds a member.
+    #[test]
+    fn what_graylog_writes_on_a_series_is_no_difference_but_only_there() {
+        let sent = json_of(
+            r#"{"title": "T", "config": {"series": [
+                {"id": "count-", "type": "count"},
+                {"id": "avg-b", "type": "avg", "field": "b"},
+                {"id": "percentage-u", "type": "percentage", "field": "u"},
+                {"id": "sum-b", "type": "sum", "field": "b"},
+                {"id": "percentile-b-95", "type": "percentile", "field": "b", "percentile": 95.0}]}}"#,
+        );
+        let held_of = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut held: serde_json::Value = serde_json::from_str(
+                r#"{"state": "ENABLED", "title": "T", "config": {"series": [
+                    {"id": "count-", "type": "count", "field": null},
+                    {"id": "avg-b", "type": "avg", "field": "b", "whole_number": false},
+                    {"id": "percentage-u", "type": "percentage", "field": "u", "strategy": "COUNT"},
+                    {"id": "sum-b", "type": "sum", "field": "b"},
+                    {"id": "percentile-b-95", "type": "percentile", "field": "b",
+                     "percentile": 95.0}]}}"#,
+            )
+            .unwrap();
+            change(&mut held);
+            serde_json::from_value::<Json>(held).unwrap()
+        };
+        let held = held_of(&|_| {});
+        assert!(unchanged(&held, &sent, true));
+        assert!(explain(&held, &sent, true).is_empty());
+        for (what, at, member, value, path) in [
+            (
+                "a whole avg",
+                1,
+                "whole_number",
+                serde_json::json!(true),
+                "whole_number",
+            ),
+            (
+                "a summed percentage",
+                2,
+                "strategy",
+                serde_json::json!("SUM"),
+                "strategy",
+            ),
+            (
+                "a whole sum",
+                3,
+                "whole_number",
+                serde_json::json!(false),
+                "whole_number",
+            ),
+            (
+                "a strategy on a sum",
+                3,
+                "strategy",
+                serde_json::json!("COUNT"),
+                "strategy",
+            ),
+            (
+                "a strategy on an avg",
+                1,
+                "strategy",
+                serde_json::json!("COUNT"),
+                "strategy",
+            ),
+            (
+                "a whole number on a percentage",
+                2,
+                "whole_number",
+                serde_json::json!(false),
+                "whole_number",
+            ),
+        ] {
+            let changed = held_of(&|held| held["config"]["series"][at][member] = value.clone());
+            assert!(!unchanged(&changed, &sent, true), "{what}");
+            let found = explain(&changed, &sent, true);
+            assert_eq!(found.len(), 1, "{what}: {found:?}");
+            assert_eq!(
+                found[0].path,
+                format!("config.series[{at}].{path}"),
+                "{what}"
+            );
+        }
+        // What the deploy sends is compared as a value, whatever Graylog's default is.
+        let sent_whole = json_of(
+            r#"{"title": "T", "config": {"series": [
+                {"id": "avg-b", "type": "avg", "field": "b", "whole_number": true}]}}"#,
+        );
+        let held_default = json_of(
+            r#"{"state": "ENABLED", "title": "T", "config": {"series": [
+                {"id": "avg-b", "type": "avg", "field": "b", "whole_number": false}]}}"#,
+        );
+        assert!(!unchanged(&held_default, &sent_whole, true));
+        assert_eq!(explain(&held_default, &sent_whole, true).len(), 1);
     }
 
     #[test]

@@ -11,6 +11,10 @@ Skipped: No rule this run read has a status that maps to its strategies
 
 ━━━ stderr · empty
 
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644
+
 ━━━ tmp/github-step-summary.md · created 0644
 ### – opentide deploy
 

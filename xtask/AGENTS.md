@@ -81,8 +81,8 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   It is the scale where a keystroke's bookkeeping showed (#2122); its budget is an absolute `target_s`.
 - `--check` (`src/bench/check.rs`) fails a median or peak RSS more than `policy.regression` (10%)
   over the base branch's last results (`--previous`: one report or a JSON array of them; the
-  median of the last three comparable ones, each command's time and RSS on their own, or the
-  last one alone with fewer: below) or over the oracle baseline in the budgets
+  median of the last three comparable ones, each command's time and RSS on their own; with
+  fewer, the last one alone is advisory: below) or over the oracle baseline in the budgets
   (`python`), and a rust result over the absolute plan section 11 target (a time target + 10%:
   two runners of one CPU model differ by that much; or, where a
   `target_waiver` names the work item that will meet it, more than 10% over the Rust baseline;
@@ -97,10 +97,11 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   than it fails) and `accepted_s` / `accepted_rss_mib` (what it was measured at). A last
   result measured before then is not compared with for that command; the run is held to
   the accepted numbers + 10% and to its absolute budget instead, and the results on the
-  base branch since then become its reference (the last one alone until there are three). Record it with the profile that explains the change,
+  base branch since then become its reference (the median once there are three; until then
+  the last one alone, advisory). Record it with the profile that explains the change,
   as `[commands.lint]` does. With `--require-reference`
-  (CI), a measured command that no baseline, target or comparable previous result applies to
-  fails, and so does a report without a CPU model. It prints, and with `--summary` appends, a
+  (CI), a measured command that no baseline, target or gating previous result applies to
+  fails (the last result alone is advisory, so it does not count), and so does a report without a CPU model. It prints, and with `--summary` appends, a
   Markdown table per command.
 - Comparability: a report is held to the oracle baseline only with the same oracle, workspace and
   run count as recorded in the budgets. Times are kept per CPU model (`[baseline]` and
@@ -114,11 +115,15 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   seen many merges back would hold a run to that whole interval, and stay red.
 - The reference of a command is the median of the last `REFERENCE_RESULTS` (3) comparable
   results that measured it (since its accepted change, if one is recorded), its time and its
-  RSS each on their own; with fewer, the last one alone, and the summary and a note say so. A
-  red run never becomes a reference, so one fast runner's result held every later night of its
-  CPU model to it and kept them red with no regression in the code (#3733: the EPYC 7763's
-  `validate_clean` at 0.234 s against 0.273 to 0.279 s on its other nights). The tolerance
-  stays 10%, and a slow outlier among the three does not loosen it either.
+  RSS each on their own. With fewer, the last one alone is shown (the Δ column) and, over the
+  10% tolerance, noted on the row as advisory, but it never fails the run: one sample cannot
+  tell a runner from a regression, and a red run never becomes a reference, so holding a
+  CPU model to its one fast result kept every later night red with no regression in the code
+  (#3733: the EPYC 7763's `validate_clean` at 0.234 s against 0.273 to 0.279 s on its other
+  nights; the EPYC 9V74's every command +13% to +28%, `info` and `startup` included). The
+  absolute budgets (plan targets, oracle baselines, waivers) and the hold to an accepted
+  change's numbers still gate in that case; the median of three gates exactly as before. The
+  tolerance stays 10%, and a slow outlier among the three does not loosen it either.
 - Peak RSS has a floor: on Linux `exec` records the high-water mark of the memory a child shared
   with xtask until then, so a child's `ru_maxrss` is at least xtask's mark at the spawn. xtask
   resets its own mark to its current RSS before each spawn (`/proc/self/clear_refs`), generates

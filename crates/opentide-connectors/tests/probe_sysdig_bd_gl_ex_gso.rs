@@ -157,7 +157,7 @@ fn sysdig_with_an_unset_variable_sends_nothing() {
     });
 }
 
-// ---- Graylog: no sign-in, `GET /api/system` ----
+// ---- Graylog: no sign-in, `GET /api/events/definitions/paginated` ----
 
 fn graylog_probe(url: &str) -> impl std::future::Future<Output = Result<(), DeployError>> {
     let setup = format!("url = \"{url}\"\ntoken = \"$GRAYLOG_TEST_TOKEN\"\n");
@@ -175,14 +175,17 @@ fn graylog_probe(url: &str) -> impl std::future::Future<Output = Result<(), Depl
 }
 
 #[test]
-fn graylog_reads_the_system_and_judges_only_the_status() {
+fn graylog_reads_one_definition_and_judges_only_the_status() {
     runtime().block_on(async {
         // The answer holds no version: a deploy would refuse it, a probe
         // only asks whether the tenant answers with these credentials.
         let server = MockServer::start().await;
-        answering(&server, "GET", "/api/system", 200).await;
+        answering(&server, "GET", "/api/events/definitions/paginated", 200).await;
         graylog_probe(&server.uri()).await.unwrap();
-        assert_eq!(taken(&server).await, [pair("GET", "/api/system")]);
+        assert_eq!(
+            taken(&server).await,
+            [pair("GET", "/api/events/definitions/paginated")]
+        );
     });
 }
 
@@ -195,7 +198,7 @@ fn graylog_refusing_the_token_fails_authentication_and_a_5xx_is_refused() {
             (500, "tenant_refused"),
         ] {
             let server = MockServer::start().await;
-            answering(&server, "GET", "/api/system", status).await;
+            answering(&server, "GET", "/api/events/definitions/paginated", status).await;
             assert_eq!(
                 code(graylog_probe(&server.uri()).await),
                 expected,

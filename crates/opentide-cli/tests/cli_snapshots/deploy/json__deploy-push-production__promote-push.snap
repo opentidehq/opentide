@@ -27,3 +27,7 @@ exit: 0
 }
 
 ━━━ stderr · empty
+
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644
