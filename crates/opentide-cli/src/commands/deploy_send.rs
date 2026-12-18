@@ -187,7 +187,7 @@ pub struct Args {
     /// Like `--uuid`, they narrow the run, so it never retires.
     pub splunk_macros: Vec<(String, opentide_connectors::splunk::macros::Identity)>,
     /// `--verify` (the default of the command line) / `--no-verify`: read each
-    /// rule the run wrote back from its tenant (RFC 0034, [`verify`]). Off in
+    /// rule the run wrote back from its tenant (RFC 0034, the `verify` module). Off in
     /// `Args::default()`, so a run another command makes (`opentide drift
     /// fix`) reads nothing it did not ask for.
     pub verify: bool,
@@ -195,7 +195,7 @@ pub struct Args {
     /// back fails the run.
     pub strict: bool,
     /// How verification waits between two reads of a rejected rule; really
-    /// when unset (the platform's window, [`verify::window`]).
+    /// when unset (the platform's window, `verify::window`).
     pub pace: Pace,
 }
 
