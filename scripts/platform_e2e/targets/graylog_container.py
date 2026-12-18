@@ -275,11 +275,7 @@ class GraylogContainer(Target):
 
 
 #: Defects of every Graylog line (each is a step of its own, which holds only that defect).
-_COMMON = {
-    "graylog_regex_quote": _issue(4022)
-    + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
-    "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
-}
+_COMMON: dict[str, str] = {}
 
 TARGETS = [
     GraylogContainer("6.3", known_failures=dict(_COMMON)),
