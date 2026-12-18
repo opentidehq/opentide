@@ -840,7 +840,7 @@ def pagination(run: Any) -> None:
             sp.rule(f"{n:03d}", {"query": f"EventID:1 AND source:WS-{n:03d}"}) for n in range(total)
         ]
         sp.put(*rules)
-        command = sp.deploy("--allow-bulk") if False else sp.deploy()
+        command = sp.deploy()
         run.expect(command.exit_code == 0, f"{total} rules deploy", message=command.get("message"))
         for per_page in (7, 100):
             items, pages = graylog.read_pages(ex, per_page)

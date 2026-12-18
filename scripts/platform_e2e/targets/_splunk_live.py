@@ -507,7 +507,7 @@ def step_backtest_counts(lc: Any) -> None:
             "sched": HOURLY,
             "step": 60,
             "look": 60,
-            "rows": lambda events: len(events),
+            "rows": len,
             "span": "1h",
             "plan": "folded",
         },

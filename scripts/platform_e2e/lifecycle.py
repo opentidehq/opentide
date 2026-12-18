@@ -1014,7 +1014,7 @@ class Lifecycle(ErrorScenarios, StateScenarios, SurfaceScenarios, ScaleScenarios
         try:
             body()
         except StepAbort:
-            pass
+            pass  # the step already recorded its failure before aborting
         except StepSkip as skip:
             result.status = SKIPPED
             result.reason = str(skip)
