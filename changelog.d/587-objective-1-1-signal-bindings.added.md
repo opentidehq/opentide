@@ -4,3 +4,4 @@
   - `invalid_uuid`: a `reuse` that is not a UUID v4, at `objective.signals[i].reuse`; on `objective::1.1` a definition's `uuid` that is not a UUID v4, at `objective.signals[i].uuid` (`objective::1.0` does not check it)
   - `opentide generate schemas` writes `objective.1.1.schema.json`, so an editor offers `reuse` on `objective::1.1` documents only; `opentide generate templates` writes the matching template
   - The SDK has `DetectionObjective_v1_1`, `ObjectiveBody_v1_1` and `SignalBinding`; the Rust facade has `ObjectiveV1_1`, `ObjectiveBodyV1_1`, `SignalEntry` and `SignalBinding`. `Objective` now names `ObjectiveV1_1`, as `Rule` names `RuleV1_1`; `ObjectiveV1_0` keeps its fields.
+  - `opentide new objective` writes `objective::1.1`, the newest revision, as `new rule` writes `rule::1.1`; its skeleton is the same definition as before, so a new objective needs no `reuse`

@@ -77,6 +77,10 @@ exit: 0
       "meaning": "A `[[overrides]]` entry's `conditions` names a platform, tenant, status or severity that does not exist."
     },
     {
+      "code": "binding_requires_1_1",
+      "meaning": "A signal binding (`reuse`) is written on an `objective::1.0` document, which only takes signal definitions."
+    },
+    {
       "code": "bitdefender_action_scope",
       "meaning": "An automatic action is not allowed for the rule's kind or target."
     },
@@ -1945,6 +1949,10 @@ exit: 0
       "meaning": "A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file."
     },
     {
+      "code": "signal_entry_mixed",
+      "meaning": "An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither."
+    },
+    {
       "code": "spl_command_without_pipe",
       "meaning": "The query starts with a command name but no |, so Splunk searches for the word instead of running the command."
     },
@@ -2633,13 +2641,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "655 diagnostic codes",
+  "message": "657 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 655
+    "codes": 657
   }
 }
 
