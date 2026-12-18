@@ -1,0 +1,2 @@
+``` prod:search_expression valid
+index=main Processes.process=*System.Security.Principal.WindowsIdentity* OR Processes.process=*GetCurrent()*

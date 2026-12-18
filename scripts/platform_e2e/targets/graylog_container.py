@@ -284,10 +284,6 @@ _COMMON = {
     + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
     "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
     "as ordered lists",
-    "graylog_immutable_update": _issue(4021)
-    + "updating a definition outside the default scope is Graylog's HTTP 500 \"Entity scope "
-    'cannot be modified.", reported as `graylog_request_failed`, not '
-    "`graylog_definition_immutable`",
     "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
     "them; the state keeps one set and the other is orphaned",
 }

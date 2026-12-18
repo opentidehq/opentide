@@ -1,0 +1,2 @@
+``` prod:search_group valid
+index=main (Processes.process_name = "defaults" Processes.process = "* read *", Processes.process = "*/Library/*",) OR (a=b)
