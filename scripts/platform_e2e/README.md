@@ -95,6 +95,12 @@ reason, never faked. Assertions are on the `--json` fields (`results[].action`, 
 | `stress_delete` | `delete` | the bulk rules deleted in one deploy (status `REMOVED`), the tenant holds none |
 | `cleanup` | | `Session.cleanup(prefix)` ran in a `finally`; afterwards the count of the run's rules is 0 |
 
+Every `deploy` of every step is also read for its read-back (RFC 0034, `Lifecycle.run`): each result
+row it wrote (status `deployed`, action create, update, upsert, disable or delete) must carry
+`verified: true`; a row that is `unverified` or `unreadable` fails the step with its `differences` or
+`verify_reason`. The step's `details.verification` records how many rules were written and verified.
+Dry runs, `--no-verify`, `replay-state` and `migrate-state` are not checked.
+
 Roles in the main rule set: the first third is updated, rule 1 disabled, rule 2 deleted, rule 3
 pruned, the last one tampered with. Scenario rules use indexes from 7000, stress rules from 5000.
 
