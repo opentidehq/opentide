@@ -116,16 +116,29 @@ pub fn hover_tide(source: &str, offset: usize, workspace: &[IndexedObject]) -> O
         .map(str::trim)
         .filter(|v| !v.is_empty() && !is_block_scalar_marker(v))
     {
-        if let Some(uuid) = extract_uuid(value)
-            && let Some(o) = workspace.iter().find(|o| o.uuid == uuid)
-        {
-            return Some(format!(
-                "**{}** (`{}::1.0`)\n\n`{}`\n\n{}",
-                o.name, o.object_type, o.uuid, o.path
-            ));
-        }
-        if let Some(md) = crate::tide::signals::signal_hover(&cursor, value, workspace) {
-            return Some(md);
+        if let Some(uuid) = extract_uuid(value) {
+            let library = crate::tide::signals::SignalLibrary::new(workspace);
+            let object = match library.resolve(&uuid) {
+                Some(crate::tide::signals::Claim::Object(o)) => Some(*o),
+                Some(crate::tide::signals::Claim::Signal(_)) => {
+                    if let Some(md) = crate::tide::signals::signal_hover(
+                        &cursor,
+                        &uuid,
+                        &library,
+                        (source, offset),
+                    ) {
+                        return Some(md);
+                    }
+                    workspace.iter().find(|o| o.uuid == uuid)
+                }
+                None => None,
+            };
+            if let Some(o) = object {
+                return Some(format!(
+                    "**{}** (`{}::1.0`)\n\n`{}`\n\n{}",
+                    o.name, o.object_type, o.uuid, o.path
+                ));
+            }
         }
         if let Some(field) = field_for(source, &cursor) {
             if let Some(md) = enum_hover(field, value) {

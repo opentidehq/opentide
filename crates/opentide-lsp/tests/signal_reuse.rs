@@ -245,11 +245,14 @@ fn references_list_definitions_bindings_parents_and_models() {
         entry(CONSUMER, at(&consumer, &upper, 0)),
     ];
     all.sort();
+    assert_eq!(all.len(), 4);
     let from_binding = position(CONSUMER, span(&consumer, &upper, 0), 3);
     assert_eq!(ask(&mut lsp, from_binding.clone(), true), all);
-    // Without the declarations: bindings and parents only.
+    // Without the declaration (the library's own definition, `a-owner`'s):
+    // the twin definition is a reference, with the bindings and parents.
     let without = vec![
         entry(OWNER, at(&owner, S1, 1)),
+        entry(OTHER, at(&other, S1, 0)),
         entry(CONSUMER, at(&consumer, &upper, 0)),
     ];
     let mut without = without;
@@ -339,4 +342,51 @@ fn a_mixed_entry_shows_the_code_validate_reports() {
         .filter_map(|d| d["code"].as_str().map(str::to_owned))
         .collect();
     assert!(codes.iter().any(|c| c == "signal_entry_mixed"), "{codes:?}");
+}
+
+/// A UUID goes to its first claim in index order: a threat comes before any
+/// objective, so a definition whose UUID a threat uses is no signal, and its
+/// definition is the threat's file (any case); a rule comes after, so its UUID
+/// is the signal's.
+#[test]
+fn a_threat_that_has_the_uuid_first_takes_it_from_the_definition() {
+    let mut lsp = open_all();
+    let s5 = "00000000-0000-4000-8004-000000000005";
+    let s6 = "00000000-0000-4000-8004-000000000006";
+    let threat_uri = "file:///w/objects/threats/t.yaml";
+    let defs_uri = "file:///w/objects/objectives/e-defs.yaml";
+    let rule_uri = "file:///w/objects/rules/s.yaml";
+    let threat = format!(
+        "name: T\nmetadata:\n  uuid: {}\n  schema: threat::1.0\n",
+        s5.to_uppercase()
+    );
+    let defs = format!(
+        "name: Defs\nmetadata:\n  uuid: 00000000-0000-4000-8002-00000000000f\n  schema: objective::1.1\nobjective:\n  signals:\n    - name: Five\n      uuid: {s5}\n    - name: Six\n      uuid: {s6}\n"
+    );
+    let rule =
+        format!("name: S\nmetadata:\n  uuid: {s6}\n  schema: rule::1.0\ndetection_model: {s5}\n");
+    for (uri, text) in [(threat_uri, &threat), (defs_uri, &defs), (rule_uri, &rule)] {
+        lsp.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+        );
+    }
+    // S5 names the threat, whatever the case of the text asked.
+    let def = lsp.request(
+        "textDocument/definition",
+        position(rule_uri, span(&rule, s5, 0), 5),
+    );
+    assert_eq!(def["result"]["uri"], threat_uri);
+    let hover = lsp.request(
+        "textDocument/hover",
+        position(defs_uri, span(&defs, s5, 0), 5),
+    );
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(!value.contains("(signal)"), "{value}");
+    // S6 is the signal's: the rule's own UUID comes after the objective.
+    let def = lsp.request(
+        "textDocument/definition",
+        position(rule_uri, span(&rule, s6, 0), 5),
+    );
+    assert_eq!(def["result"]["uri"], defs_uri);
 }

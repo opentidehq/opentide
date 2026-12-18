@@ -14,6 +14,8 @@ use crate::tide::yaml_path::YamlCursor;
 use opentide_core::tree::Node;
 use opentide_core::{CompletionItem, Range};
 use std::collections::BTreeSet;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// A signal definition of the library.
 #[derive(Debug, Clone)]
@@ -68,6 +70,16 @@ pub enum SignalRefKind {
 }
 
 impl SignalRefKind {
+    /// The index of the `objective.signals` entry a field path is in.
+    fn position(field_path: &str) -> Option<usize> {
+        field_path
+            .strip_prefix("objective.signals.")?
+            .split_once('.')?
+            .0
+            .parse()
+            .ok()
+    }
+
     fn of(field_path: &str) -> Option<Self> {
         if field_path == "detection_model" {
             return Some(Self::DetectionModel);
@@ -86,6 +98,15 @@ impl SignalRefKind {
     }
 }
 
+/// A signal definition entry: it has a `uuid` and is no binding. An entry
+/// that holds a `reuse` is a binding, whatever else it carries.
+fn definition_uuid<'a>(item: Node<'a>) -> Option<&'a str> {
+    if item.get("reuse").is_some() {
+        return None;
+    }
+    item.get("uuid")?.as_str().filter(|u| !u.trim().is_empty())
+}
+
 fn definitions_of(object: &IndexedObject) -> Vec<SignalDef<'_>> {
     let Some(items) = object
         .body
@@ -100,10 +121,7 @@ fn definitions_of(object: &IndexedObject) -> Vec<SignalDef<'_>> {
         .iter()
         .enumerate()
         .filter_map(|(position, item)| {
-            let uuid = item
-                .get("uuid")?
-                .as_str()
-                .filter(|u| !u.trim().is_empty())?;
+            let uuid = definition_uuid(item)?;
             let text = |key: &str| item.get(key).and_then(Node::as_str).unwrap_or("");
             Some(SignalDef {
                 uuid,
@@ -117,52 +135,128 @@ fn definitions_of(object: &IndexedObject) -> Vec<SignalDef<'_>> {
         .collect()
 }
 
-/// The library: each UUID's first definition in index order, in that order.
-#[must_use]
-pub fn signal_library(workspace: &[IndexedObject]) -> Vec<SignalDef<'_>> {
-    let mut objectives: Vec<&IndexedObject> = workspace
-        .iter()
-        .filter(|object| object.object_type == "objective")
-        .collect();
-    objectives.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
-    let mut seen = BTreeSet::new();
-    objectives
-        .into_iter()
-        .flat_map(definitions_of)
-        .filter(|def| seen.insert(def.uuid.to_ascii_lowercase()))
-        .collect()
+/// What a UUID of the library names: the first claim in index order.
+#[derive(Debug, Clone)]
+pub enum Claim<'a> {
+    /// An object (a threat, an objective, a rule...) has the UUID.
+    Object(&'a IndexedObject),
+    /// A signal definition has it, and no object comes first.
+    Signal(SignalDef<'a>),
 }
 
-/// The library definition of `uuid`, whatever its case.
-#[must_use]
-pub fn find_signal<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Option<SignalDef<'a>> {
-    signal_library(workspace)
-        .into_iter()
-        .find(|def| def.uuid.eq_ignore_ascii_case(uuid))
-}
-
-/// Every place the workspace names the signal `uuid`: its definition,
-/// bindings, `parent`s and rules' `detection_model`s, each with the entry that
-/// holds it. The definitions are left out unless `with_definition`. Empty
-/// when no definition in the library has the UUID.
-#[must_use]
-pub fn signal_refs<'a>(
+/// The library of the index: every UUID goes to its first claim, objects and
+/// signal definitions together, in index order. The families come threat,
+/// objective, rule (then any other), each by path in byte order; an
+/// objective's own UUID comes before its definitions. A UUID matches whatever
+/// its case. Build it once for a request and ask it as often as needed.
+#[derive(Debug)]
+pub struct SignalLibrary<'a> {
     workspace: &'a [IndexedObject],
-    uuid: &str,
-    with_definition: bool,
-) -> Vec<(&'a IndexedObject, &'a ObjectRef)> {
-    if find_signal(workspace, uuid).is_none() {
-        return Vec::new();
+    claims: HashMap<String, Claim<'a>>,
+    signals: Vec<SignalDef<'a>>,
+}
+
+fn fold(uuid: &str) -> String {
+    uuid.trim().to_ascii_lowercase()
+}
+
+fn family_rank(object: &IndexedObject) -> u8 {
+    match object.object_type.as_str() {
+        "threat" => 0,
+        "objective" => 1,
+        "rule" => 2,
+        _ => 3,
     }
-    workspace
-        .iter()
-        .flat_map(|object| object.refs.iter().map(move |found| (object, found)))
-        .filter(|(_, found)| found.uuid.eq_ignore_ascii_case(uuid))
-        .filter(|(_, found)| {
-            SignalRefKind::of(&found.field_path)
-                .is_some_and(|kind| with_definition || kind != SignalRefKind::Definition)
-        })
-        .collect()
+}
+
+impl<'a> SignalLibrary<'a> {
+    /// The library of `workspace`.
+    #[must_use]
+    pub fn new(workspace: &'a [IndexedObject]) -> Self {
+        let mut objects: Vec<&IndexedObject> = workspace.iter().collect();
+        objects.sort_by(|a, b| {
+            family_rank(a)
+                .cmp(&family_rank(b))
+                .then_with(|| a.path.as_bytes().cmp(b.path.as_bytes()))
+        });
+        let mut claims = HashMap::new();
+        let mut signals = Vec::new();
+        for object in objects {
+            if !object.uuid.trim().is_empty() {
+                claims
+                    .entry(fold(&object.uuid))
+                    .or_insert(Claim::Object(object));
+            }
+            if object.object_type != "objective" {
+                continue;
+            }
+            for def in definitions_of(object) {
+                if let Entry::Vacant(slot) = claims.entry(fold(def.uuid)) {
+                    slot.insert(Claim::Signal(def.clone()));
+                    signals.push(def);
+                }
+            }
+        }
+        Self {
+            workspace,
+            claims,
+            signals,
+        }
+    }
+
+    /// What `uuid` names, whatever its case.
+    #[must_use]
+    pub fn resolve(&self, uuid: &str) -> Option<&Claim<'a>> {
+        self.claims.get(&fold(uuid))
+    }
+
+    /// The library definition of `uuid`: none when an object has the UUID
+    /// first, or nothing does.
+    #[must_use]
+    pub fn signal(&self, uuid: &str) -> Option<&SignalDef<'a>> {
+        match self.resolve(uuid)? {
+            Claim::Signal(def) => Some(def),
+            Claim::Object(_) => None,
+        }
+    }
+
+    /// The signals of the library, in index order.
+    #[must_use]
+    pub fn signals(&self) -> &[SignalDef<'a>] {
+        &self.signals
+    }
+
+    /// Every place the workspace names the signal `uuid`: its bindings,
+    /// `parent`s and rules' `detection_model`s, and the `uuid` of each
+    /// definition entry, each with the entry that holds it. Only the
+    /// library's own definition is the declaration, left out unless
+    /// `with_declaration`; a twin definition is a reference. Empty when no
+    /// definition of the library has the UUID.
+    #[must_use]
+    pub fn refs(
+        &self,
+        uuid: &str,
+        with_declaration: bool,
+    ) -> Vec<(&'a IndexedObject, &'a ObjectRef)> {
+        let Some(def) = self.signal(uuid) else {
+            return Vec::new();
+        };
+        let uuid = fold(uuid);
+        self.workspace
+            .iter()
+            .flat_map(|object| object.refs.iter().map(move |found| (object, found)))
+            .filter(|(_, found)| fold(&found.uuid) == uuid)
+            .filter(|(object, found)| {
+                let Some(kind) = SignalRefKind::of(&found.field_path) else {
+                    return false;
+                };
+                let declaration = kind == SignalRefKind::Definition
+                    && std::ptr::eq(*object, def.owner)
+                    && SignalRefKind::position(&found.field_path) == Some(def.position);
+                with_declaration || !declaration
+            })
+            .collect()
+    }
 }
 
 /// The Markdown a hover on a signal UUID shows.
@@ -199,17 +293,37 @@ pub fn on_signal_field(cursor: &YamlCursor) -> bool {
 }
 
 /// The hover of a signal UUID at the cursor: only on the fields that name
-/// one, and only for a UUID the library defines.
+/// one, and only for a UUID whose first claim is a signal of the library.
+/// `source` is the buffer, `at` the cursor's byte offset: a value the cursor
+/// path does not place (a flow mapping, `- {reuse: ...}`) is found by the
+/// buffer's references.
 #[must_use]
 pub fn signal_hover(
     cursor: &YamlCursor,
-    value: &str,
-    workspace: &[IndexedObject],
+    uuid: &str,
+    library: &SignalLibrary<'_>,
+    buffer: (&str, usize),
 ) -> Option<String> {
-    if !on_signal_field(cursor) {
-        return None;
-    }
-    find_signal(workspace, value.trim()).map(|def| signal_markdown(&def))
+    let def = library.signal(uuid)?;
+    (on_signal_field(cursor) || names_signal_at(buffer.0, buffer.1)).then(|| signal_markdown(def))
+}
+
+/// Whether a reference field the buffer parses to, that names a signal,
+/// covers the byte offset `at`.
+fn names_signal_at(source: &str, at: usize) -> bool {
+    let Some(body) = crate::tide::yaml::parse(source) else {
+        return false;
+    };
+    let position = opentide_core::offset_to_position(source, at);
+    crate::tide::refs::object_refs(source, body.node(), "")
+        .iter()
+        .any(|found| {
+            SignalRefKind::of(&found.field_path).is_some()
+                && (found.range.start.line, found.range.start.character)
+                    <= (position.line, position.character)
+                && (position.line, position.character)
+                    <= (found.range.end.line, found.range.end.character)
+        })
 }
 
 /// The completions of an `objective::1.1` `signals[i].reuse` value: the
@@ -233,16 +347,28 @@ pub fn reuse_completions(
     {
         return None;
     }
-    let typed = cursor.value.as_deref().map(str::trim).unwrap_or("");
-    let own = crate::tide::intel::document_uuid(source).unwrap_or_default();
-    let mut bound: BTreeSet<String> = bound_in(source);
-    bound.remove(&typed.to_ascii_lowercase());
+    let typed = cursor
+        .value
+        .as_deref()
+        .map(|value| value.trim().trim_matches(['"', '\'']).trim())
+        .unwrap_or("");
     let lowered = typed.to_ascii_lowercase();
+    let buffer = Buffer::parse(source);
+    let mut bound = buffer.bound;
+    bound.remove(&lowered);
+    let library = SignalLibrary::new(workspace);
     Some(
-        signal_library(workspace)
-            .into_iter()
-            .filter(|def| !def.owner.uuid.eq_ignore_ascii_case(&own))
-            .filter(|def| !bound.contains(&def.uuid.to_ascii_lowercase()))
+        library
+            .signals()
+            .iter()
+            .filter(|def| !buffer.defined.contains(&fold(def.uuid)))
+            .filter(|def| {
+                buffer
+                    .own
+                    .as_ref()
+                    .is_none_or(|own| !def.owner.uuid.trim().eq_ignore_ascii_case(own))
+            })
+            .filter(|def| !bound.contains(&fold(def.uuid)))
             .filter(|def| {
                 let label = format!("{}::{}", def.owner.name, def.name).to_ascii_lowercase();
                 lowered.is_empty()
@@ -257,7 +383,7 @@ pub fn reuse_completions(
                 }
                 CompletionItem::new(label.clone(), "reference")
                     .with_detail(detail)
-                    .with_docs(signal_markdown(&def))
+                    .with_docs(signal_markdown(def))
                     .with_filter_text(format!("{} {label}", def.uuid))
                     .with_insert_text(def.uuid)
             })
@@ -265,23 +391,47 @@ pub fn reuse_completions(
     )
 }
 
-/// The lower-cased `reuse` values the document binds.
-fn bound_in(source: &str) -> BTreeSet<String> {
-    let Some(body) = crate::tide::yaml::parse(source) else {
-        return BTreeSet::new();
-    };
-    body.node()
-        .get("objective")
-        .and_then(|objective| objective.get("signals"))
-        .and_then(Node::items)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.get("reuse")?.as_str())
-                .map(|uuid| uuid.trim().to_ascii_lowercase())
-                .collect()
-        })
-        .unwrap_or_default()
+/// What the buffer being edited says of signals, parsed, not scanned.
+#[derive(Default)]
+struct Buffer {
+    /// The lower-cased `reuse` values.
+    bound: BTreeSet<String>,
+    /// The lower-cased UUIDs of the definition entries.
+    defined: BTreeSet<String>,
+    /// The buffer's own UUID: the top-level `uuid`, else `metadata.uuid`.
+    own: Option<String>,
+}
+
+impl Buffer {
+    fn parse(source: &str) -> Self {
+        let Some(body) = crate::tide::yaml::parse(source) else {
+            return Self::default();
+        };
+        let root = body.node();
+        let own = root
+            .get("uuid")
+            .or_else(|| root.get("metadata").and_then(|m| m.get("uuid")))
+            .and_then(Node::as_str)
+            .map(|uuid| uuid.trim().to_owned())
+            .filter(|uuid| !uuid.is_empty());
+        let mut buffer = Self {
+            own,
+            ..Self::default()
+        };
+        let items = root
+            .get("objective")
+            .and_then(|objective| objective.get("signals"))
+            .and_then(Node::items)
+            .unwrap_or_default();
+        for item in items {
+            if let Some(uuid) = item.get("reuse").and_then(Node::as_str) {
+                buffer.bound.insert(fold(uuid));
+            } else if let Some(uuid) = definition_uuid(item) {
+                buffer.defined.insert(fold(uuid));
+            }
+        }
+        buffer
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +439,31 @@ mod tests {
     use super::*;
     use crate::tide::index_object;
     use crate::tide::yaml_path::yaml_cursor;
+
+    fn signal_library(workspace: &[IndexedObject]) -> Vec<SignalDef<'_>> {
+        SignalLibrary::new(workspace).signals().to_vec()
+    }
+
+    fn find_signal<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Option<SignalDef<'a>> {
+        SignalLibrary::new(workspace).signal(uuid).cloned()
+    }
+
+    fn signal_refs<'a>(
+        workspace: &'a [IndexedObject],
+        uuid: &str,
+        with_declaration: bool,
+    ) -> Vec<(&'a IndexedObject, &'a ObjectRef)> {
+        SignalLibrary::new(workspace).refs(uuid, with_declaration)
+    }
+
+    fn signal_hover(
+        cursor: &YamlCursor,
+        uuid: &str,
+        workspace: &[IndexedObject],
+        buffer: (&str, usize),
+    ) -> Option<String> {
+        super::signal_hover(cursor, uuid, &SignalLibrary::new(workspace), buffer)
+    }
 
     const A: &str = "00000000-0000-4000-8004-00000000000a";
     const B: &str = "00000000-0000-4000-8004-00000000000b";
@@ -446,7 +621,7 @@ mod tests {
         let hover = |source: &str| {
             let at = source.find(A).unwrap() + 3;
             let cursor = yaml_cursor(source, at);
-            signal_hover(&cursor, A, &workspace)
+            signal_hover(&cursor, A, &workspace, (source, at))
         };
         for field in [
             format!("name: n\nobjective:\n  signals:\n    - reuse: {A}\n"),
@@ -606,5 +781,198 @@ mod tests {
                 .unwrap()
                 .contains("TLP `green`")
         );
+    }
+
+    fn plain(path: &str, kind: &str, uuid: &str) -> IndexedObject {
+        index_object(
+            path,
+            &format!("name: {kind}\nmetadata:\n  uuid: {uuid}\n  schema: {kind}::1.0\n"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_object_with_the_uuid_first_takes_it_from_a_definition() {
+        let owner = objective("/w/a.yaml", 1, "objective::1.0", "", &def("alpha", A));
+        // A threat comes before every objective, whatever the path.
+        let threat = plain("/w/z.yaml", "threat", &A.to_uppercase());
+        // A rule comes after: its UUID is the signal's.
+        let rule = plain("/w/0.yaml", "rule", B);
+        let late = objective("/w/b.yaml", 2, "objective::1.0", "", &def("bee", B));
+        let workspace = [owner, threat, rule, late];
+        let library = SignalLibrary::new(&workspace);
+        assert!(matches!(library.resolve(A), Some(Claim::Object(o)) if o.object_type == "threat"));
+        assert!(library.signal(A).is_none());
+        assert!(library.refs(A, true).is_empty());
+        assert!(matches!(library.resolve(B), Some(Claim::Signal(d)) if d.name == "bee"));
+        let names: Vec<&str> = library.signals().iter().map(|d| d.name).collect();
+        assert_eq!(names, ["bee"]);
+    }
+
+    #[test]
+    fn an_objectives_own_uuid_comes_before_its_definitions() {
+        let own = "00000000-0000-4000-8002-000000000001";
+        let o = objective("/w/a.yaml", 1, "objective::1.0", "", &def("self", own));
+        let workspace = [o];
+        let library = SignalLibrary::new(&workspace);
+        assert!(
+            library
+                .signal(&own.replace("8002", "8002").to_uppercase())
+                .is_none()
+        );
+        assert!(matches!(library.resolve(own), Some(Claim::Object(_))));
+        assert!(library.signals().is_empty());
+    }
+
+    #[test]
+    fn a_mixed_entry_is_no_definition_and_a_twin_is_a_reference() {
+        let mixed = objective(
+            "/w/a.yaml",
+            1,
+            "objective::1.1",
+            "",
+            &format!("    - name: both\n      uuid: {A}\n      reuse: {B}\n"),
+        );
+        let owner = objective(
+            "/w/b.yaml",
+            2,
+            "objective::1.0",
+            "",
+            &(def("alpha", A) + &def("bee", B)),
+        );
+        let twin = objective("/w/c.yaml", 3, "objective::1.0", "", &def("twin", A));
+        let workspace = [mixed, owner, twin];
+        let library = SignalLibrary::new(&workspace);
+        let owners = |uuid, with| {
+            library
+                .refs(uuid, with)
+                .into_iter()
+                .map(|(o, r)| (o.path.as_str(), r.field_path.as_str()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(library.signal(A).unwrap().owner.path, "/w/b.yaml");
+        // The declaration is `b`'s alone: the mixed entry and the twin stay.
+        assert_eq!(
+            owners(A, false),
+            [
+                ("/w/a.yaml", "objective.signals.0.uuid"),
+                ("/w/c.yaml", "objective.signals.0.uuid")
+            ]
+        );
+        assert_eq!(owners(A, true).len(), 3);
+        // The mixed entry binds B.
+        assert!(owners(B, false).contains(&("/w/a.yaml", "objective.signals.0.reuse")));
+    }
+
+    #[test]
+    fn the_definition_has_its_range_and_a_blank_description_adds_nothing() {
+        let o = objective(
+            "/w/a.yaml",
+            1,
+            "objective::1.0",
+            "",
+            &format!("    - name: alpha\n      uuid: {A}\n      description: '   '\n"),
+        );
+        let workspace = [o];
+        let found = find_signal(&workspace, A).unwrap();
+        assert_eq!(
+            found.uuid_range().unwrap(),
+            opentide_core::Range::new(
+                opentide_core::Position::new(7, 12),
+                opentide_core::Position::new(7, 48)
+            )
+        );
+        assert_eq!(
+            signal_markdown(&found),
+            format!("**alpha** (signal)\n\n`{A}`\n\nOwner: **O1**")
+        );
+    }
+
+    #[test]
+    fn completion_reads_the_buffer_not_its_text() {
+        let owner = objective(
+            "/w/a.yaml",
+            1,
+            "objective::1.0",
+            "",
+            &(def("alpha", A)
+                + &def("bee", B)
+                + &def("cee", "00000000-0000-4000-8004-00000000000c")),
+        );
+        let workspace = [owner];
+        let head = "name: c\nmetadata:\n  schema: objective::1.1\nobjective:\n  signals:\n";
+        // A definition of the buffer, anywhere in it, is left out, not
+        // only a `uuid:` the buffer's top has; text that mentions a UUID
+        // does not count.
+        let source = format!(
+            "{head}    - name: mine\n      uuid: {}\n      description: see {B}\n    - reuse: ",
+            A.to_uppercase()
+        );
+        assert_eq!(
+            complete(&source, "objective::1.1", &workspace),
+            Some(vec!["O1::bee".to_owned(), "O1::cee".to_owned()])
+        );
+        // The typed text may be quoted; a bare quote filters nothing.
+        let quoted = |typed: &str| {
+            complete(
+                &format!("{head}    - reuse: {typed}"),
+                "objective::1.1",
+                &workspace,
+            )
+        };
+        let all = Some(vec![
+            "O1::alpha".to_owned(),
+            "O1::bee".to_owned(),
+            "O1::cee".to_owned(),
+        ]);
+        assert_eq!(quoted("\""), all);
+        assert_eq!(
+            quoted("'00000000-0000-4000-8004-00000000000b"),
+            Some(vec!["O1::bee".to_owned()])
+        );
+        // A shared strict prefix keeps every UUID it starts, a substring in
+        // the middle of a UUID none, and the label matches in the middle.
+        assert_eq!(quoted("00000000-0000-4000-8004-"), all);
+        assert_eq!(quoted("4000-8004-00000000000b"), Some(Vec::new()));
+        assert_eq!(
+            quoted("ee"),
+            Some(vec!["O1::bee".to_owned(), "O1::cee".to_owned()])
+        );
+        assert_eq!(quoted("O1::ALPHA"), Some(vec!["O1::alpha".to_owned()]));
+        // The objective's own definitions, by its own uuid, are left out
+        // (a top-level `uuid` first, else `metadata.uuid`).
+        let own = objective(
+            "/w/c.yaml",
+            9,
+            "objective::1.1",
+            "",
+            &def("mine", "00000000-0000-4000-8004-0000000000c1"),
+        );
+        let both = [workspace[0].clone(), own];
+        let source = "name: c\nuuid: 00000000-0000-4000-8002-000000000009\nmetadata:\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+        assert_eq!(complete(source, "objective::1.1", &both).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn hover_works_in_a_flow_mapping_on_a_quoted_value_and_not_on_the_key() {
+        let owner = objective("/w/a.yaml", 1, "objective::1.0", "", &def("alpha", A));
+        let consumer = objective("/w/c.yaml", 2, "objective::1.1", "", "");
+        let workspace = [owner, consumer];
+        let hover = |source: &str, at: usize| crate::tide::hover_tide(source, at, &workspace);
+        let head = "name: n\nobjective:\n  signals:\n";
+        for line in [
+            format!("    - {{reuse: {A}}}\n"),
+            format!("    - reuse: \"{A}\"\n"),
+            format!("    - reuse: '{A}'\n"),
+        ] {
+            let source = format!("{head}{line}");
+            let at = source.find(A).unwrap() + 4;
+            let md = hover(&source, at).unwrap_or_default();
+            assert!(md.starts_with("**alpha** (signal)"), "{line}: {md}");
+        }
+        // On the `reuse` key: the field's hover, not a signal's.
+        let source = format!("{head}    - reuse: {A}\n");
+        let at = source.find("reuse").unwrap() + 2;
+        assert!(!hover(&source, at).unwrap_or_default().contains("(signal)"));
     }
 }

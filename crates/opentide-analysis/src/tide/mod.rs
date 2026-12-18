@@ -68,9 +68,7 @@ pub use parts::InjectionPart;
 pub use placeholder::is_placeholder_query;
 pub use refs::{ObjectRef, object_refs};
 pub use repair::repairs;
-pub use signals::{
-    SignalDef, SignalRefKind, find_signal, signal_library, signal_markdown, signal_refs,
-};
+pub use signals::{Claim as SignalClaim, SignalDef, SignalLibrary, SignalRefKind, signal_markdown};
 pub use splunk_macros::with_splunk_macros;
 pub use vocabs::{Vocab, VocabKey, bundled_vocabs, vocab_for_field};
 pub use yaml_path::{
