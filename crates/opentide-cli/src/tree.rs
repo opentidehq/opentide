@@ -150,6 +150,14 @@ toggle::pair! {
 }
 
 toggle::pair! {
+    /// `--verify` / `--no-verify`.
+    Verify {
+        on: ("verify", "verify", "Read each rule the run wrote back from its tenant and check the tenant holds it as sent (RFC 0034). Default: on. A rule the tenant does not hold as sent is a deploy_unverified warning; nothing is written again"),
+        off: ("no_verify", "no-verify", "Do not read the written rules back: the run ends at the writes"),
+    }
+}
+
+toggle::pair! {
     /// `--include-prebuilt` / `--custom-only`.
     IncludePrebuilt {
         on: ("include_prebuilt", "include-prebuilt", "Include prebuilt rules converted to custom rules with derived UUIDs"),
@@ -1491,6 +1499,13 @@ pub struct DeployArgs {
     pub dry_run: bool,
     #[command(flatten)]
     pub keep_deprecated: Toggle<KeepDeprecated>,
+    #[command(flatten)]
+    pub verify: Toggle<Verify>,
+    #[arg(
+        long = "strict",
+        help = "Fail the run (exit 1) when a written rule is unverified or could not be read back: deploy_unverified, verify_unreadable. Without it they are warnings"
+    )]
+    pub strict: bool,
     #[arg(
         long = "skip-promotion",
         help = "Skip the status promotion of a RELEASE run on a push to the default branch"

@@ -19,6 +19,7 @@ pub(crate) const SECONDARY: &[(&str, &str, &str, &str)] = &[
         "drop_deprecated",
         "--drop-deprecated",
     ),
+    ("deploy", "verify", "no_verify", "--no-verify"),
     ("share", "publish", "no_publish", "--no-publish"),
     ("share push", "publish", "no_publish", "--no-publish"),
     ("setup", "staging", "no_staging", "--no-staging"),
@@ -80,6 +81,7 @@ pub(crate) const SECONDARY: &[(&str, &str, &str, &str)] = &[
 pub(crate) const DEFAULTS: &[(&str, &str, &str)] = &[
     ("lint", "check", "[]"),
     ("deploy", "keep_deprecated", "null"),
+    ("deploy", "verify", "null"),
     ("share", "publish", "null"),
     ("share push", "publish", "null"),
     ("setup", "platform", "[]"),

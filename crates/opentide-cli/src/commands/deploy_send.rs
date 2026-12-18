@@ -73,6 +73,7 @@ mod sending;
 mod splunk_macros;
 mod sysdig;
 mod tenant;
+mod verify;
 
 use ending::{Ran, ending, stopped_by};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
@@ -87,6 +88,7 @@ pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
 use tenant::{Outgoing, Prep};
+pub use verify::Pace;
 
 /// The command path.
 pub const COMMAND: &str = "deploy";
@@ -184,6 +186,17 @@ pub struct Args {
     /// (tenant, app, name, arity): the macros a drift fix names (#3555).
     /// Like `--uuid`, they narrow the run, so it never retires.
     pub splunk_macros: Vec<(String, opentide_connectors::splunk::macros::Identity)>,
+    /// `--verify` (the default of the command line) / `--no-verify`: read each
+    /// rule the run wrote back from its tenant (RFC 0034, [`verify`]). Off in
+    /// `Args::default()`, so a run another command makes (`opentide drift
+    /// fix`) reads nothing it did not ask for.
+    pub verify: bool,
+    /// `--strict`: a written rule that is unverified or could not be read
+    /// back fails the run.
+    pub strict: bool,
+    /// How verification waits between two reads of a rejected rule; really
+    /// when unset (the platform's window, [`verify::window`]).
+    pub pace: Pace,
 }
 
 impl Args {
@@ -640,8 +653,12 @@ fn send_order(
 }
 
 /// A run that sends: checks the run's options, plans, compiles, sends each
-/// rule and builds the result. An `Err` is a result that ends the run
-/// before anything is sent.
+/// rule, reads each written rule back and builds the result. An `Err` is a
+/// result that ends the run before anything is sent.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the run from its options to its result, one step after another"
+)]
 fn deploy(
     args: &Args,
     cx: &Context<'_>,
@@ -702,6 +719,9 @@ fn deploy(
     .concat();
     changes.extend(definitions.changes());
     changes.extend(macros.changes());
+    // The ids a delete will drop from deployment state, for the read-back that
+    // verifies the rule is gone.
+    let before = verify::captured(&changes, workspace.root());
     let order = send_order(&deployment, &found, &definitions, &macros);
     bulk_guard(args, cx, &owned, &guarded)?;
     // The Sysdig rules the run replaces, read before it sends anything and
@@ -733,17 +753,34 @@ fn deploy(
         (&definitions, &macros),
     );
     let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
+    let mut results = log.results.clone();
+    // Every platform was sent to: each rule the run wrote is read back (an
+    // interrupted run reads nothing more).
+    let verification = (args.verify && !sender.interrupted()).then(|| {
+        let reads = verify::Verifying {
+            args,
+            cx,
+            workspace,
+            owned: &owned,
+            runs: &runs,
+            before: &before,
+        };
+        verify::run(&reads, &mut results)
+    });
     let seconds = started.elapsed().as_secs_f64();
-    let results = log.results.clone();
+    let mut summary = run_summary(&results, order.len(), tenant_count, seconds);
+    if let Some(verification) = &verification {
+        verify::summary(&mut summary, verification.counts);
+    }
     let ran = Ran {
         deployed,
         plan: plan_payload,
         strategies: names(&runs),
         changes: Json::Array(replacing),
         results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
-        summary: run_summary(&results, order.len(), tenant_count, seconds),
+        summary,
     };
-    Ok(match failure {
+    let mut result = match failure {
         Some((system, raised)) => stopped_by(
             &system,
             &raised,
@@ -754,7 +791,11 @@ fn deploy(
             seconds,
         ),
         None => ending(ran, &results, &sender, refused, &selection.refused, seconds),
-    })
+    };
+    if let Some(verification) = &verification {
+        verification.apply(&mut result, args.strict);
+    }
+    Ok(result)
 }
 
 // ---------------------------------------------------------------- sending
