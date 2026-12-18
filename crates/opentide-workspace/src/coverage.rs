@@ -316,6 +316,97 @@ pub fn rule_coverage_index(index: &Index) -> IndexMap<String, RuleCoverage> {
         .collect()
 }
 
+/// An objective a rule covers indirectly, as coverage output reports it
+/// (`opentide info coverage`, the MCP `coverage` tool): [`IndirectCoverage`]
+/// with the objective's threats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IndirectObjective {
+    /// The objective's UUID, lower case.
+    pub objective: String,
+    /// Why it is covered: `owns` or `shares`.
+    pub reason: IndirectReason,
+    /// Always true: the cover is of the shared signals, not of the
+    /// objective's whole composition, and is not a second `detection_model`.
+    pub partial: bool,
+    /// The signals the rule implements that the objective includes,
+    /// ascending.
+    pub via: Vec<String>,
+    /// The threats the objective lists (`objective.threats`), lower case,
+    /// ascending. Their techniques are not the rule's.
+    pub threats: Vec<String>,
+}
+
+/// What one rule covers, as coverage output reports it: the objective it
+/// implements and the others it covers indirectly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CoveredObjectives {
+    /// The rule's UUID, as the index keys it (as `rules` lists it).
+    pub rule: String,
+    /// The objective the rule implements (UUID, lower case).
+    pub direct: String,
+    /// The signal a signal-level `detection_model` narrows the direct cover
+    /// to, lower case.
+    pub scope: Option<String>,
+    /// The other objectives that include a signal the rule implements,
+    /// ascending by UUID. Empty for a rule that shares none.
+    pub indirect: Vec<IndirectObjective>,
+}
+
+/// What each of `rules` (UUIDs as the index keys them) covers, in the order
+/// asked, for coverage output. A rule with no `detection_model`, or one that
+/// names no objective or signal of the index, covers nothing and is left out.
+///
+/// The same derivation as [`rule_coverage_index`], run for the rules asked
+/// alone: the objectives' signals and the includers of each signal are read
+/// once, and each threat list once per objective.
+pub fn covered_objectives<'r>(
+    index: &Index,
+    rules: impl IntoIterator<Item = &'r str>,
+) -> Vec<CoveredObjectives> {
+    let effective = objective_signal_index(index);
+    let includers = Includers::new(&effective);
+    let mut objectives: HashMap<String, Node<'_>> = HashMap::new();
+    for (uuid, objective) in bucket(index, "objective") {
+        objectives.entry(fold(uuid)).or_insert(objective);
+    }
+    let mut threats: HashMap<String, Vec<String>> = HashMap::new();
+    let mut found = Vec::new();
+    for uuid in rules {
+        let Some(rule) = lookup(index, "rule", uuid) else {
+            continue;
+        };
+        let Some(coverage) = derive(rule, index, &effective, &includers) else {
+            continue;
+        };
+        let indirect = coverage
+            .indirect
+            .into_iter()
+            .map(|covered| IndirectObjective {
+                threats: threats
+                    .entry(covered.objective.clone())
+                    .or_insert_with(|| {
+                        objectives
+                            .get(&covered.objective)
+                            .map(|objective| objective_threats(*objective))
+                            .unwrap_or_default()
+                    })
+                    .clone(),
+                objective: covered.objective,
+                reason: covered.reason,
+                partial: true,
+                via: covered.via,
+            })
+            .collect();
+        found.push(CoveredObjectives {
+            rule: uuid.to_owned(),
+            direct: coverage.direct,
+            scope: coverage.scope,
+            indirect,
+        });
+    }
+    found
+}
+
 /// The rules that implement each library signal (lower-case UUID), by the
 /// rule's UUID as the index keys it, ascending. A signal no rule implements
 /// maps to none.

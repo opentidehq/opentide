@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use opentide_workspace::coverage::{
-    bound_owners, objective_threats, rule_coverage_index, rules_by_signal,
+    bound_owners, covered_objectives, objective_threats, rule_coverage_index, rules_by_signal,
 };
 use opentide_workspace::{
     FileSystem, MemoryFs, Options, RootOptions, Workspace, effective_signals,
@@ -161,6 +161,88 @@ fn every_rules_direct_and_indirect_coverage_is_the_specs() {
             );
         }
     }
+}
+
+#[test]
+fn coverage_output_is_the_specs_coverage_with_each_indirect_objectives_threats() {
+    let expected = expected();
+    let workspace = open("valid");
+    let want = expected["valid"]["coverage"]
+        .as_object()
+        .expect("a mapping");
+    // Asked in reverse index order, with an unknown rule between: the answer
+    // keeps the order asked and leaves out what covers nothing.
+    let mut asked: Vec<&str> = want.keys().map(String::as_str).collect();
+    asked.reverse();
+    asked.insert(2, "00000000-0000-4000-8003-0000000009ff");
+    let got = covered_objectives(workspace.index(), asked.iter().copied());
+    assert_eq!(
+        got.iter()
+            .map(|rule| rule.rule.as_str())
+            .collect::<Vec<_>>(),
+        want.keys().rev().map(String::as_str).collect::<Vec<_>>()
+    );
+    for rule in &got {
+        let want = &want[rule.rule.as_str()];
+        assert_eq!(rule.direct, want["direct"].as_str().expect("direct"));
+        assert_eq!(rule.scope.as_deref(), want["scope"].as_str());
+        let indirect = want["indirect"].as_array().expect("a list");
+        assert_eq!(rule.indirect.len(), indirect.len(), "{}", rule.rule);
+        for (got, want) in rule.indirect.iter().zip(indirect) {
+            assert_eq!(
+                got.objective,
+                want["objective"].as_str().expect("objective")
+            );
+            assert_eq!(
+                got.reason.as_str(),
+                want["reason"].as_str().expect("reason")
+            );
+            assert!(got.partial);
+            assert_eq!(got.via, strings(&want["via"]));
+            assert_eq!(got.threats, strings(&want["threats"]));
+        }
+    }
+    // The same cover the whole-index derivation gives.
+    let all = rule_coverage_index(workspace.index());
+    for rule in &got {
+        let whole = &all[rule.rule.as_str()];
+        assert_eq!(rule.direct, whole.direct);
+        assert_eq!(rule.scope, whole.scope);
+        let objectives: Vec<&str> = rule.indirect.iter().map(|o| o.objective.as_str()).collect();
+        assert_eq!(
+            objectives,
+            whole
+                .indirect
+                .iter()
+                .map(|o| o.objective.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn coverage_output_serialises_the_fields_the_json_documents() {
+    let workspace = open("valid");
+    let got = covered_objectives(workspace.index(), ["00000000-0000-4000-8003-000000000104"]);
+    let json = serde_json::to_value(&got).expect("serialises");
+    assert_eq!(
+        json,
+        serde_json::json!([{
+            "rule": "00000000-0000-4000-8003-000000000104",
+            "direct": "00000000-0000-4000-8002-000000000103",
+            "scope": null,
+            "indirect": [{
+                "objective": "00000000-0000-4000-8002-000000000102",
+                "reason": "owns",
+                "partial": true,
+                "via": [
+                    "00000000-0000-4000-8099-000000000102",
+                    "00000000-0000-4000-8099-000000000103"
+                ],
+                "threats": ["00000000-0000-4000-8001-000000000102"]
+            }]
+        }])
+    );
 }
 
 #[test]
