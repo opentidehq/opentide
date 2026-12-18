@@ -9,18 +9,9 @@ test_query_runners.py``, ``test_sentinel_one_deployer.py``):
   ``fails`` ends FAILED; ``| syntax`` is refused (400) with the API's detail; any
   other finishes at once;
 - a STAR rule update of an id the console does not hold is a 404;
-- a read of the rules (``GET .../cloud-detection/rules?ids=``, as a deploy
-  reads a rule back after its delete, and as drift reads it) lists those of the rules
-  created that were not deleted since, on one page, each as the last write left it
-  with the members the console writes itself (``id``, ``createdAt``, ``updatedAt``,
-  the scope ids of the filter the rule was written under, ...); without ``ids`` it
-  lists them all. An update (``PUT .../rules/<id>``) replaces the rule's ``data``
-  whole, the disable (``PUT .../rules`` with a filter of ids) sets its status to
-  ``Disabled``, and the delete forgets it (a second delete of the same id is a 400,
-  as the console answers for a rule it does not hold).
-- ``GET /__stand-in/stats`` counts the writes the console received, and
-  ``GET /__stand-in/requests`` lists what it received (method, path, body); the
-  nightly platform lifecycle (``scripts/platform_e2e/``) reads both.
+- a read of the rules by id (``GET .../cloud-detection/rules?ids=``, as a deploy
+  reads a rule back after its delete) lists those of the rules created that were not
+  deleted since, on one page.
 
 ``POST /__stand-in/reset`` forgets every rule and query, as a fresh start would:
 the cross-SDK conformance suite (``tests/conformance/``) runs each SDK's runner
@@ -30,12 +21,9 @@ ids. Standard library only; deterministic answers.
 
 from __future__ import annotations
 
-import copy
 import json
 import os
 import sys
-import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -45,35 +33,10 @@ RULES = API + "/cloud-detection/rules"
 PQ = API + "/dv/events/pq"
 PING = API + "/dv/events/pq-ping"
 RESET = "/__stand-in/reset"
-STATS = "/__stand-in/stats"
-REQUESTS = "/__stand-in/requests"
 
 RULE_IDS: list[str] = []
 DELETED: set[str] = set()
 QUERIES: dict[str, dict[str, Any]] = {}
-#: The rules created and not deleted, as a read answers them, by id.
-HELD: dict[str, dict[str, Any]] = {}
-WRITES = {"count": 0}
-LOG: list[dict[str, Any]] = []
-LOCK = threading.RLock()
-
-#: The scope lists of a filter and the member of a read rule that carries each.
-SCOPES = {"accountIds": "accountId", "siteIds": "siteId", "groupIds": "groupId"}
-
-
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S.000000Z", time.gmtime())
-
-
-def _scope(filter_: dict[str, Any] | None) -> dict[str, str]:
-    """The scope ids a rule is written under, as a read carries them."""
-    found: dict[str, str] = {}
-    for key, member in SCOPES.items():
-        ids = (filter_ or {}).get(key) or []
-        if ids:
-            found[member] = str(ids[0])
-    return found
-
 
 COLUMNS = [{"name": "src.process.name", "type": "string"}, {"name": "endpoint.name"}]
 ROWS = [["cmd.exe", "ws-1"], ["powershell.exe", "ws-2"]]
@@ -103,10 +66,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read(self) -> Any:
         data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        body = json.loads(data) if data else None
-        if len(LOG) < 20000:
-            LOG.append({"method": self.command, "path": self.path, "body": body})
-        return body
+        return json.loads(data) if data else None
 
     def _authorised(self) -> bool:
         if self.headers.get("Authorization") == f"ApiToken {os.environ['S1_API_TOKEN']}":
@@ -117,33 +77,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
         if path == RESET:
-            with LOCK:
-                RULE_IDS.clear()
-                DELETED.clear()
-                QUERIES.clear()
-                HELD.clear()
-                LOG.clear()
-                WRITES["count"] = 0
+            RULE_IDS.clear()
+            DELETED.clear()
+            QUERIES.clear()
             self._json(200, {"reset": True})
             return
         if not self._authorised():
             return
         body = self._read()
         if path == RULES:
-            with LOCK:
-                remote = str(1900000000000000001 + len(RULE_IDS))
-                RULE_IDS.append(remote)
-                WRITES["count"] += 1
-                HELD[remote] = {
-                    **copy.deepcopy(body["data"]),
-                    "id": remote,
-                    **_scope(body.get("filter")),
-                    "createdAt": _now(),
-                    "updatedAt": _now(),
-                    "creator": "opentide",
-                    "creatorId": "1",
-                    "generatedAlerts": 0,
-                }
+            remote = str(1900000000000000001 + len(RULE_IDS))
+            RULE_IDS.append(remote)
             self._json(200, {"data": {"id": remote, **body["data"]}})
         elif path == PQ:
             query = str(body.get("query") or "")
@@ -152,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             query_id = f"pq-{len(QUERIES) + 1}"
             pending = "slow" in query or "fails" in query
-            QUERIES[query_id] = {"query": query, "polls": 0, "from": body.get("fromDate")}
+            QUERIES[query_id] = {"query": query, "polls": 0}
             if pending:
                 self._json(200, {"data": {"queryId": query_id, "status": "RUNNING", "progress": 0}})
             else:
@@ -161,18 +105,6 @@ class Handler(BaseHTTPRequestHandler):
             self._errors(404, 4040000, "Not Found", "no such resource")
 
     def _finished(self, query_id: str) -> dict[str, Any]:
-        state = QUERIES.get(query_id, {})
-        if str(state.get("query", "")).endswith("| columns event.time"):
-            # The backtest's replay: three events inside the window it asks for.
-            start = str(state.get("from") or "2026-01-01T00:00:00.000Z")[:11]
-            stamps = [f"{start}00:0{minute}:00.000Z" for minute in (1, 2, 3)]
-            return {
-                "queryId": query_id,
-                "status": "FINISHED",
-                "progress": 100,
-                "columns": [{"name": "event.time", "type": "string"}],
-                "data": [[stamp] for stamp in stamps],
-            }
         return {
             "queryId": query_id,
             "status": "FINISHED",
@@ -183,26 +115,13 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     def do_GET(self) -> None:
-        parts = urlsplit(self.path)
-        if parts.path == STATS:
-            self._json(200, {"writes": WRITES["count"], "rules": len(HELD)})
-            return
-        if parts.path == REQUESTS:
-            with LOCK:
-                self._json(200, {"requests": list(LOG)})
-            return
         if not self._authorised():
             return
+        parts = urlsplit(self.path)
         if parts.path == RULES:
-            asked = parse_qs(parts.query).get("ids")
-            wanted = ",".join(asked).split(",") if asked is not None else None
-            with LOCK:
-                live = [remote for remote in RULE_IDS if remote not in DELETED]
-                held = [
-                    copy.deepcopy(HELD.get(remote, {"id": remote}))
-                    for remote in live
-                    if wanted is None or remote in wanted
-                ]
+            wanted = ",".join(parse_qs(parts.query).get("ids", [])).split(",")
+            live = [remote for remote in RULE_IDS if remote not in DELETED]
+            held = [{"id": remote} for remote in live if remote in wanted]
             pagination = {"totalItems": len(held), "nextCursor": None}
             self._json(200, {"data": held, "pagination": pagination})
             return
@@ -229,32 +148,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         body = self._read()
         if path == RULES:
-            ids = [str(remote) for remote in body["filter"]["ids"]]
-            with LOCK:
-                WRITES["count"] += 1
-                for remote in ids:
-                    if remote in HELD:
-                        HELD[remote]["status"] = "Disabled"
-                        HELD[remote]["updatedAt"] = _now()
-            self._json(200, {"data": {"affected": len(ids)}})
+            self._json(200, {"data": {"affected": len(body["filter"]["ids"])}})
             return
         remote = path.removeprefix(RULES + "/")
-        if remote not in RULE_IDS or remote in DELETED:
+        if remote not in RULE_IDS:
             self._errors(404, 4040010, "Not Found", f"Rule {remote} not found")
             return
-        with LOCK:
-            WRITES["count"] += 1
-            if remote in HELD:
-                held = HELD[remote]
-                scope = _scope(body.get("filter")) or {
-                    member: held[member] for member in SCOPES.values() if member in held
-                }
-                keep = {
-                    key: held[key]
-                    for key in ("id", "createdAt", "creator", "creatorId", "generatedAlerts")
-                    if key in held
-                }
-                HELD[remote] = {**copy.deepcopy(body["data"]), **keep, **scope, "updatedAt": _now()}
         self._json(200, {"data": {"id": remote, **body["data"]}})
 
     def do_DELETE(self) -> None:
@@ -262,16 +161,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = self._read()
         ids = [str(remote) for remote in body["filter"]["ids"]]
-        with LOCK:
-            WRITES["count"] += 1
-            if any(remote in DELETED for remote in ids):
-                self._errors(
-                    400, 4000010, "Validation Error", f"Could not find rule with id {ids[0]}"
-                )
-                return
-            DELETED.update(ids)
-            for remote in ids:
-                HELD.pop(remote, None)
+        DELETED.update(ids)
         self._json(200, {"data": {"affected": len(ids)}})
 
 

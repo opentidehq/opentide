@@ -1,8 +1,0 @@
-{
-  "_comment": "Rules opentide generates that Falco OSS refuses for a reason that is not a defect: Sysdig serves fields no open-source Falco or plugin has. `case` is a substring of the case id (file@tenant); `versions` limits the entry. Add an entry only with a reason a reader can check.",
-  "cases": [
-    {"case": "conformance/sysdig/valid/syscall-agent-fields.yaml", "reason": "proc.hash.sha256 and the other fields only the Sysdig agent serves"},
-    {"case": "conformance/sysdig/valid/syscall-dns.yaml", "reason": "dns.* fields only the Sysdig agent serves"},
-    {"case": "conformance/sysdig/valid/awscloudtrail-console-login.yaml", "reason": "ct.request.rolename: a field Sysdig's awscloudtrail source serves that the open-source cloudtrail plugin does not have"}
-  ]
-}

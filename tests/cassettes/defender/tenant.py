@@ -34,15 +34,13 @@ Standard library only; deterministic answers.
 
 from __future__ import annotations
 
-import copy
 import json
 import os
 import re
 import sys
-from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 TOKEN = "graph-access-token-for-the-stand-in"
 RULES = "/beta/security/rules/detectionRules"
@@ -137,12 +135,6 @@ CREATED: dict[str, dict[str, Any]] = {
         "detectionAction": {"alertTemplate": {"title": "Defender name held rule"}},
     },
 }
-SEED = copy.deepcopy(CREATED)
-#: ``STAND_IN_LIFECYCLE=1``: ``GET {base}`` lists the rules the tenant holds (what a deploy wrote,
-#: and the seeded ones) in pages of ``STAND_IN_PAGE_SIZE`` (default 50) joined by ``$skiptoken``
-#: offsets, in place of the fixed extract set.
-LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
-PAGE_SIZE = int(os.environ.get("STAND_IN_PAGE_SIZE") or 50)
 # Ids whose GET Graph refuses (403): a dry run warns that it could not read them (#3437).
 READ_REFUSED = {"opentide-00000000-0000-4000-8047-0000000000d9"}
 # Ids another run creates as soon as this run's GET has found none.
@@ -231,40 +223,6 @@ def _row(names: list[str], number: int) -> dict[str, Any]:
         "ReportId": 1000 + number,
     }
     return {name: values.get(name, f"{name.lower()}-{number}") for name in names}
-
-
-SPAN = re.compile(r"opentide_at >= datetime\(([^)]+)\) and opentide_at < datetime\(([^)]+)\)")
-
-
-def _replay(query: str) -> dict[str, Any] | None:
-    """The answer to a backtest's query (``STAND_IN_LIFECYCLE=1``), or ``None`` for any other.
-
-    For a span, one event at its middle (the rows) or one bin at its start with a count of one (the
-    bins); the columns are the ones the query's last line names, bracket quoted.
-    """
-    span = SPAN.search(query)
-    if span is None:
-        return None
-
-    def moment(text: str) -> datetime:
-        return datetime.fromisoformat(text)
-
-    def stamp(value: datetime) -> str:
-        return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
-
-    start, end = moment(span.group(1)), moment(span.group(2))
-    tail = query.rsplit("\n", 1)[-1]
-    extras = re.findall(r"\['([^']+)'\]", tail)
-    if "summarize opentide_count" in tail:
-        columns = [("opentide_count", "Int64"), ("opentide_bin", "DateTime")]
-        row: dict[str, Any] = {"opentide_count": 1, "opentide_bin": stamp(start)}
-    else:
-        columns = [("opentide_at", "DateTime")]
-        row = {"opentide_at": stamp(start + (end - start) / 2)}
-    for name in extras:
-        columns.append((name, "String"))
-        row[name] = f"{name.lower()}-1"
-    return {"schema": [{"name": n, "type": t} for n, t in columns], "results": [row]}
 
 
 def _listed(rule_id: str, name: str, **changes: Any) -> dict[str, Any]:
@@ -387,13 +345,7 @@ class Handler(BaseHTTPRequestHandler):
         # One rule, read before deploy writes it (#3404); or the custom detection rules
         # `generate extract defender` lists (UC-4.4b): two pages, the second through
         # `@odata.nextLink`.
-        if self.path.startswith("/__stand-in/"):
-            self._out_of_band("GET")
-            return
         if not self._authorised():
-            return
-        if LIFECYCLE and self.path.split("?")[0] == RULES:
-            self._list_held()
             return
         if self.path.startswith(RULES + "/"):
             remote = self.path.removeprefix(RULES + "/")
@@ -421,44 +373,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._error(404, "ResourceNotFound", "no such resource")
 
-    def _list_held(self) -> None:
-        """The rules the tenant holds, a page of ``PAGE_SIZE`` from the ``$skiptoken`` offset."""
-        offset = int(parse_qs(urlsplit(self.path).query).get("$skiptoken", ["0"])[0])
-        held = [_stored(remote, rule) for remote, rule in sorted(CREATED.items()) if rule]
-        page: dict[str, Any] = {"value": held[offset : offset + PAGE_SIZE]}
-        if offset + PAGE_SIZE < len(held):
-            page["@odata.nextLink"] = (
-                f"https://graph.microsoft.com{RULES}?$skiptoken={offset + PAGE_SIZE}"
-            )
-        self._json(200, page)
-
-    def _out_of_band(self, method: str) -> None:
-        """``reset`` (seeded rules again), ``state``, ``tamper`` (``merge`` or ``delete`` by id)."""
-        path = self.path.split("?")[0]
-        if path == "/__stand-in/reset" and method == "POST":
-            CREATED.clear()
-            CREATED.update(copy.deepcopy(SEED))
-            self._json(200, {"reset": True})
-        elif path == "/__stand-in/state" and method == "GET":
-            self._json(200, {"rules": {key: _stored(key, rule) for key, rule in CREATED.items()}})
-        elif path == "/__stand-in/tamper" and method == "POST":
-            change = json.loads(self._read() or b"{}")
-            remote = str(change.get("id"))
-            if remote not in CREATED:
-                self._json(404, {"detail": "no such rule"})
-            elif change.get("delete"):
-                del CREATED[remote]
-                self._json(200, {"deleted": remote})
-            else:
-                CREATED[remote].update(change.get("merge") or {})
-                self._json(200, CREATED[remote])
-        else:
-            self._json(404, {"detail": "no such stand-in route"})
-
     def do_POST(self) -> None:
-        if self.path.startswith("/__stand-in/"):
-            self._out_of_band("POST")
-            return
         if self.path.endswith("/oauth2/v2.0/token"):
             form = parse_qs(self._read().decode())
             secret = form.get("client_secret", [""])[0]
@@ -499,8 +414,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(502, page, "text/html")
             elif "whre" in query:
                 self._error(400, "BadRequest", "Syntax error near 'whre'")
-            elif LIFECYCLE and _replay(query) is not None:
-                self._json(200, _replay(query))
             else:
                 project = re.search(r"\|\s*project\s+([^|\n]+)", query)
                 if project:

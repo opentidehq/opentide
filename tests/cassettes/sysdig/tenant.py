@@ -15,23 +15,13 @@ server-side validation (``400``). For ``opentide sync sysdig`` (#3452) it also
 serves a synthetic catalogue: the rules', macros' and lists' summaries and
 their ``groups?name=``, the rules created besides. Standard library only;
 deterministic answers.
-
-The nightly platform lifecycle (``scripts/platform_e2e/``) also drives it: the Falco
-macros and lists a run creates are kept and served (``POST``, ``GET``, ``PUT`` and
-``DELETE`` of ``/api/secure/falco/macros`` and ``/lists``; an append needs its base,
-a second base of a name is refused, deleting a base deletes its appends, and a macro
-a rule's condition names cannot be deleted, as the tenant answers), and
-``GET /__stand-in/stats`` counts the writes received, ``GET /__stand-in/requests``
-lists the requests and ``GET /__stand-in/rules`` the rules and definitions held.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -41,13 +31,7 @@ POLICIES: list[dict[str, Any]] = [
     {"id": 7, "name": POLICY, "ruleNames": ["Other rule"], "type": "falco", "version": 2},
     {"id": 8, "name": "Ünïcode policy", "ruleNames": [], "type": "falco", "version": 1},
 ]
-STATE = {"next_id": 42, "writes": 0, "next_definition": 7300}
-LOCK = threading.RLock()
-LOG: list[dict[str, Any]] = []
-#: The ids of rules created and deleted since.
-GONE: set[int] = set()
-#: The macros and lists a run created, by kind then id.
-CREATED: dict[str, dict[int, dict[str, Any]]] = {"macros": {}, "lists": {}}
+STATE = {"next_id": 42}
 
 # The catalogue `opentide sync sysdig` reads (#3452), synthetic: one rule name
 # two rules share (a base rule and its tuning), one rule of its own, one macro
@@ -108,22 +92,6 @@ LISTS = {
 }
 
 
-def _named(kind: str, name: str) -> list[dict[str, Any]]:
-    """Every entry of *name* the tenant holds: the synthetic catalogue's, then the created ones."""
-    static = (MACROS if kind == "macros" else LISTS).get(name, [])
-    return [*static, *(each for each in CREATED[kind].values() if each["name"] == name)]
-
-
-def _names(kind: str) -> dict[str, list[dict[str, Any]]]:
-    """Every definition by name: the synthetic catalogue's, then the created ones."""
-    static = MACROS if kind == "macros" else LISTS
-    names = [
-        *static,
-        *(each["name"] for each in CREATED[kind].values() if each["name"] not in static),
-    ]
-    return {name: _named(kind, name) for name in dict.fromkeys(names)}
-
-
 class Handler(BaseHTTPRequestHandler):
     """Sysdig Secure's rules and policies."""
 
@@ -151,22 +119,12 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length) or b"null")
 
     def _handle(self, method: str) -> None:
-        path = self.path.split("?", 1)[0]
-        if path.startswith("/__stand-in/"):
-            self._admin(path)
-            return
         if self.headers.get("Authorization") != f"Bearer {os.environ['SYSDIG_SECURE_API_TOKEN']}":
             self._answer(401, {"message": "Bad credentials"})
             return
         body = self._body() if method in ("POST", "PUT") else None
-        with LOCK:
-            if len(LOG) < 20000:
-                LOG.append({"method": method, "path": self.path, "body": body})
-            if method != "GET":
-                STATE["writes"] += 1
+        path = self.path.split("?", 1)[0]
         parts = path.strip("/").split("/")
-        if self._definitions(method, path, body):
-            return
         if method == "GET" and self._catalogue(path):
             return
         if path == "/api/secure/rules" and method == "POST":
@@ -185,10 +143,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._answer(403, {"message": "Forbidden: missing permission secure.rules.read"})
                 return
             if rule_id not in RULES:
-                # A rule this stand-in deleted is answered as the tenant does, naming
-                # the id (drift reads that as `missing`); any other id as recorded.
-                message = f"Rule {rule_id} not found" if rule_id in GONE else "not found"
-                self._answer(404, {"message": message})
+                self._answer(404, {"message": "not found"})
                 return
             if method == "GET":
                 self._answer(200, RULES[rule_id])
@@ -208,7 +163,6 @@ class Handler(BaseHTTPRequestHandler):
                     self._answer(400, {"message": "Rule is still being used by policies"})
                     return
                 del RULES[rule_id]
-                GONE.add(rule_id)
                 self._answer(204)
                 return
         if path == "/api/v2/policies" and method == "GET":
@@ -235,91 +189,6 @@ class Handler(BaseHTTPRequestHandler):
                     return
         self._answer(404, {"message": f"no route for {method} {path}"})
 
-    def _admin(self, path: str) -> None:
-        """The stand-in's own routes (no token): what the nightly lifecycle reads."""
-        with LOCK:
-            if path.endswith("/stats"):
-                self._answer(200, {"writes": STATE["writes"], "rules": len(RULES)})
-            elif path.endswith("/requests"):
-                self._answer(200, {"requests": list(LOG)})
-            elif path.endswith("/rules"):
-                held = {
-                    "rules": list(RULES.values()),
-                    "policies": POLICIES,
-                    "macros": list(CREATED["macros"].values()),
-                    "lists": list(CREATED["lists"].values()),
-                }
-                self._answer(200, held)
-            else:
-                self._answer(404, {"message": f"no route {path}"})
-
-    def _definitions(self, method: str, path: str, body: Any) -> bool:
-        """The Falco macros and lists a run creates; whether *path* was theirs."""
-        match = re.fullmatch(r"/api/secure/falco/(macros|lists)(?:/(\d+))?", path)
-        if match is None:
-            return False
-        kind, raw_id = match.group(1), match.group(2)
-        created = CREATED[kind]
-        with LOCK:
-            if raw_id is None:
-                if method != "POST":
-                    return False
-                return self._create_definition(kind, body)
-            entry = created.get(int(raw_id))
-            if entry is None:
-                self._answer(404, {"message": "not found"})
-                return True
-            if method == "GET":
-                self._answer(200, entry)
-            elif method == "PUT":
-                content = "condition" if kind == "macros" else "items"
-                entry = {**entry, content: body[content], "version": entry["version"] + 1}
-                created[entry["id"]] = entry
-                self._answer(200, entry)
-            elif method == "DELETE":
-                return self._delete_definition(kind, entry)
-            else:
-                return False
-        return True
-
-    def _create_definition(self, kind: str, body: dict[str, Any]) -> bool:
-        name, append = body["name"], bool(body.get("append"))
-        held = [*_named(kind, name)]
-        if append and not any(not each["append"] for each in held):
-            self._answer(400, {"message": f"could not find the parent {kind[:-1]} '{name}'"})
-            return True
-        if not append and any(not each["append"] for each in held):
-            self._answer(400, {"message": f"{kind[:-1]} '{name}' exists without append flag"})
-            return True
-        entry = {
-            **body,
-            "id": STATE["next_definition"],
-            "version": 1,
-            "origin": "Secure UI",
-            "versionId": None,
-        }
-        STATE["next_definition"] += 1
-        CREATED[kind][entry["id"]] = entry
-        self._answer(201, entry)
-        return True
-
-    def _delete_definition(self, kind: str, entry: dict[str, Any]) -> bool:
-        name = entry["name"]
-        if kind == "macros" and not entry["append"]:
-            for rule in RULES.values():
-                condition = str(rule.get("details", {}).get("condition", {}).get("condition", ""))
-                if re.search(rf"\b{re.escape(name)}\b", condition):
-                    self._answer(
-                        400, {"message": f"Undefined macro '{name}' in rule '{rule['name']}'"}
-                    )
-                    return True
-        # A base takes its appends with it.
-        for each in [each for each in CREATED[kind].values() if each["name"] == name]:
-            if each["id"] == entry["id"] or not entry["append"]:
-                del CREATED[kind][each["id"]]
-        self._answer(204)
-        return True
-
     def _catalogue(self, path: str) -> bool:
         """The catalogue's summaries and groups; whether *path* was one."""
         from urllib.parse import parse_qs, urlsplit
@@ -334,13 +203,13 @@ class Handler(BaseHTTPRequestHandler):
 
         summaries = {
             "/api/secure/rules/summaries": RULE_SUMMARIES,
-            "/api/secure/falco/macros/summaries": summary(_names("macros")),
-            "/api/secure/falco/lists/summaries": summary(_names("lists")),
+            "/api/secure/falco/macros/summaries": summary(MACROS),
+            "/api/secure/falco/lists/summaries": summary(LISTS),
         }
         groups = {
             "/api/secure/rules/groups": RULE_GROUPS,
-            "/api/secure/falco/macros/groups": _names("macros"),
-            "/api/secure/falco/lists/groups": _names("lists"),
+            "/api/secure/falco/macros/groups": MACROS,
+            "/api/secure/falco/lists/groups": LISTS,
         }
         if path in summaries:
             self._answer(200, summaries[path])

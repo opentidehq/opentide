@@ -20,7 +20,6 @@ pub mod lsp;
 pub mod parallel;
 pub mod pymodels;
 pub(crate) mod recorded;
-pub mod route_proxy;
 #[cfg(unix)]
 pub mod script;
 pub mod spec_fields;

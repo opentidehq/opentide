@@ -20,7 +20,6 @@ deterministic answers.
 
 from __future__ import annotations
 
-import copy
 import json
 import os
 import re
@@ -83,15 +82,6 @@ STATE: dict[str, Any] = {
 }
 
 
-SEED = copy.deepcopy(STATE)
-#: ``STAND_IN_LIFECYCLE=1``: a new report never takes a held report's id (the recorded
-#: scenarios rely on ``report-<count>``, reused after a delete).
-LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
-RESET = "/__stand-in/reset"
-STATE_PATH = "/__stand-in/state"
-TAMPER = "/__stand-in/tamper"
-
-
 def _process(number: int) -> dict[str, Any]:
     return {
         "process_name": "c:\\windows\\system32\\cmd.exe",
@@ -133,9 +123,6 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         args = parse_qs(url.query)
         body = self._read()
-        if url.path.startswith("/__stand-in/"):
-            self._out_of_band(url.path, body)
-            return
         if self.headers.get("X-Auth-Token") != os.environ["CBC_TOKEN"]:
             self._send(401, {"success": False, "message": "Unauthorized"})
             return
@@ -157,9 +144,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == REPORTS and self.command == "POST":
             number = len(STATE["reports"])
-            while LIFECYCLE and f"report-{number}" in STATE["reports"]:
-                # A delete left a gap: the next id is a new one, never a held report's.
-                number += 1
             report = dict(body, id=f"report-{number}")
             STATE["reports"][report["id"]] = report
             self._send(200, report)
@@ -250,31 +234,6 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         self._send(404, {"error_code": "NOT_FOUND", "message": f"no route {self.command} {path}"})
-
-    def _out_of_band(self, path: str, body: Any) -> None:
-        """``reset`` (the seeded org again), ``state``, ``tamper`` (a console edit of a report)."""
-        if path == RESET and self.command == "POST":
-            STATE.clear()
-            STATE.update(copy.deepcopy(SEED))
-            self._send(200, {"reset": True})
-        elif path == STATE_PATH and self.command == "GET":
-            self._send(200, STATE)
-        elif path == TAMPER and self.command == "POST":
-            report_id = str((body or {}).get("id"))
-            report = STATE["reports"].get(report_id)
-            if report is None:
-                self._send(404, {"detail": "no such report"})
-            elif body.get("delete"):
-                del STATE["reports"][report_id]
-                for watchlist in STATE["watchlists"].values():
-                    if report_id in watchlist["report_ids"]:
-                        watchlist["report_ids"].remove(report_id)
-                self._send(200, {"deleted": report_id})
-            else:
-                report.update(body.get("merge") or {})
-                self._send(200, report)
-        else:
-            self._send(404, {"detail": "no such stand-in route"})
 
     do_GET = do_POST = do_PUT = do_DELETE = _serve
 

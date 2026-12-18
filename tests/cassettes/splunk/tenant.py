@@ -97,9 +97,6 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode() if length else url.query
         args = dict(urllib.parse.parse_qsl(raw, keep_blank_values=True))
         path = urllib.parse.unquote_plus(url.path).rstrip("/")
-        if path.startswith("/__stand-in/"):
-            self._out_of_band(path, raw)
-            return
         if self.headers.get("Authorization") != f"Splunk {os.environ['SPLUNK_TOKEN']}":
             self._reply(
                 401,
@@ -233,9 +230,6 @@ class Handler(BaseHTTPRequestHandler):
                 for saved, content in SAVED.items()
                 if needle in saved or any(needle in value for value in content.values())
             ]
-            # Splunk's paging: `count` entries from `offset`; 0 (what opentide sends) is all.
-            count, offset = int(args.get("count") or 0), int(args.get("offset") or 0)
-            found = found[offset : offset + count] if count else found[offset:]
             self._reply(200, _feed(*found))
             return
         if name in SAVED:
@@ -247,27 +241,6 @@ class Handler(BaseHTTPRequestHandler):
             b'    <msg type="ERROR">Could not find object id=absent</msg>\n  </messages>\n'
             b"</response>\n",
         )
-
-    def _out_of_band(self, path: str, raw: str) -> None:
-        """``reset``, ``state``, ``tamper``: ``{"name", "merge"}`` or ``{"name", "delete"}``."""
-        if path == "/__stand-in/reset" and self.command == "POST":
-            SAVED.clear()
-            self._json(200, {"reset": True})
-        elif path == "/__stand-in/state" and self.command == "GET":
-            self._json(200, {"saved_searches": SAVED})
-        elif path == "/__stand-in/tamper" and self.command == "POST":
-            change = json.loads(raw or "{}")
-            name = str(change.get("name"))
-            if name not in SAVED:
-                self._json(404, {"detail": "no such saved search"})
-            elif change.get("delete"):
-                del SAVED[name]
-                self._json(200, {"deleted": name})
-            else:
-                SAVED[name].update({k: str(v) for k, v in (change.get("merge") or {}).items()})
-                self._json(200, SAVED[name])
-        else:
-            self._json(404, {"detail": "no such stand-in route"})
 
     do_GET = do_POST = do_DELETE = _serve
 

@@ -37,18 +37,10 @@ import json
 import os
 import re
 import sys
-from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-#: ``STAND_IN_PAGE_SIZE=n``: the rule list comes in pages of n rules (``$skipToken`` is the offset)
-#: instead of the recorded one rule, then the rest.
-PAGE_SIZE = int(os.environ.get("STAND_IN_PAGE_SIZE") or 0)
-#: ``STAND_IN_LIFECYCLE=1``: the backtest's own queries are answered (the oldest record, the rows
-#: and
-#: the bins of a span), which the recorded scenarios never send.
-LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
 TOKEN = "arm-access-token-for-the-stand-in"
 LOGIN = "https://login.microsoftonline.com"
 RULES: dict[str, dict[str, Any]] = {}
@@ -251,56 +243,6 @@ def _openid(tenant: str) -> dict[str, Any]:
     }
 
 
-SPAN = re.compile(r"opentide_at >= datetime\(([^)]+)\) and opentide_at < datetime\(([^)]+)\)")
-
-
-def _time(text: str) -> datetime:
-    return datetime.fromisoformat(text)
-
-
-def _stamp(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-
-def _replay(text: str) -> dict[str, Any] | None:
-    """The answer to a backtest's query (``LIFECYCLE``), or ``None`` for any other query.
-
-    The oldest record of the workspace (thirty days back); for a span, one event at its middle (the
-    rows) or one bin at its start with a count of one (the bins). Columns are the ones the query
-    names,
-    bracket quoted, after ``opentide_at`` (or ``opentide_bin``, ``opentide_count``).
-    """
-    if "summarize opentide_oldest" in text:
-        oldest = _stamp(datetime.now(UTC) - timedelta(days=30))
-        table = {
-            "name": "PrimaryResult",
-            "columns": [{"name": "opentide_oldest", "type": "datetime"}],
-            "rows": [[oldest]],
-        }
-        return {"tables": [table]}
-    span = SPAN.search(text)
-    if span is None:
-        return None
-    start, end = _time(span.group(1)), _time(span.group(2))
-    tail = text.rsplit("\n", 1)[-1]
-    if "summarize opentide_count" in tail:
-        extras = re.findall(r"\['([^']+)'\]", tail)
-        columns = [("opentide_count", "long"), ("opentide_bin", "datetime")] + [
-            (name, "string") for name in extras
-        ]
-        row: list[Any] = [1, _stamp(start)] + [f"{name.lower()}-1" for name in extras]
-    else:
-        extras = re.findall(r"\['([^']+)'\]", tail)
-        columns = [("opentide_at", "datetime")] + [(name, "string") for name in extras]
-        row = [_stamp(start + (end - start) / 2)] + [f"{name.lower()}-1" for name in extras]
-    table = {
-        "name": "PrimaryResult",
-        "columns": [{"name": name, "type": kind} for name, kind in columns],
-        "rows": [row],
-    }
-    return {"tables": [table]}
-
-
 def _rows(names: list[str], count: int) -> list[list[Any]]:
     values = {
         "TimeGenerated": "2026-10-27T07:5{n}:00Z",
@@ -359,9 +301,6 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         body = self._read()
         path = url.path
-        if path.startswith("/__stand-in/"):
-            self._out_of_band(path, body)
-            return
         if path.endswith("/v2.0/.well-known/openid-configuration"):
             self._send(200, _openid(path.split("/")[1]))
             return
@@ -447,10 +386,6 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
                 return
-            replay = _replay(text) if LIFECYCLE else None
-            if replay is not None:
-                self._send(200, replay)
-                return
             project = re.search(r"\|\s*project\s+([^|\n]+)", text)
             names = (
                 [name.strip() for name in project.group(1).split(",")]
@@ -523,16 +458,6 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         self._send(200, {"value": items[3:]})
                     return
-                if PAGE_SIZE:
-                    offset = int(skip or 0)
-                    page = {"value": items[offset : offset + PAGE_SIZE]}
-                    if offset + PAGE_SIZE < len(items):
-                        page["nextLink"] = (
-                            f"https://management.azure.com{path}"
-                            f"?api-version=2025-10-01-preview&$skipToken={offset + PAGE_SIZE}"
-                        )
-                    self._send(200, page)
-                    return
                 if not skip:
                     next_link = f"https://management.azure.com{path}?api-version=2025-10-01-preview&$skipToken=page2"
                     self._send(200, {"value": items[:1], "nextLink": next_link})
@@ -542,32 +467,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(
             404, {"error": {"code": "NotFound", "message": f"no route {self.command} {path}"}}
         )
-
-    def _out_of_band(self, path: str, body: bytes) -> None:
-        """``reset``, ``state``, ``tamper`` (``{"name", "merge"}`` or ``{"name", "delete"}``)."""
-        if path == "/__stand-in/reset" and self.command == "POST":
-            RULES.clear()
-            self._send(200, {"reset": True})
-        elif path == "/__stand-in/state" and self.command == "GET":
-            self._send(200, {"rules": RULES})
-        elif path == "/__stand-in/tamper" and self.command == "POST":
-            change = json.loads(body or b"{}")
-            name = str(change.get("name"))
-            if name not in RULES:
-                self._send(404, {"detail": "no such rule"})
-            elif change.get("delete"):
-                del RULES[name]
-                self._send(200, {"deleted": name})
-            else:
-                held = RULES[name]
-                for key, value in (change.get("merge") or {}).items():
-                    if key == "properties" and isinstance(value, dict):
-                        held["properties"] = {**held.get("properties", {}), **value}
-                    else:
-                        held[key] = value
-                self._send(200, held)
-        else:
-            self._send(404, {"detail": "no such stand-in route"})
 
     do_GET = do_POST = do_PUT = do_DELETE = _serve
 

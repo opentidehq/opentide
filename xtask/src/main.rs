@@ -72,10 +72,6 @@ enum Cmd {
         #[command(subcommand)]
         command: xtask::cassettes::Cmd,
     },
-    /// Start the recording proxy with hosts routed to local stand-in tenants,
-    /// print its URL and CA, and run until killed (the nightly's platform
-    /// lifecycle, scripts/platform_e2e/)
-    RouteProxy(xtask::route_proxy::RouteProxyArgs),
     /// Run the benchmarks against their budgets (UC-0.8, #806)
     Bench(xtask::bench::BenchArgs),
     /// Count each language's parse and analysis in instructions (callgrind) and
@@ -227,7 +223,6 @@ fn main() -> ExitCode {
         Cmd::Lsp { command } => status("lsp", xtask::lsp::run(&command)),
         Cmd::Codegen(args) => status("codegen", xtask::codegen::run(&args)),
         Cmd::Cassettes { command } => status("cassettes", xtask::cassettes::run(&command)),
-        Cmd::RouteProxy(args) => status("route-proxy", xtask::route_proxy::run(&args)),
         Cmd::Bench(args) => xtask::bench::main(args),
         Cmd::Throughput(args) => xtask::throughput::main(&args),
         Cmd::Vocab { command } => xtask::vocab::main(&command),

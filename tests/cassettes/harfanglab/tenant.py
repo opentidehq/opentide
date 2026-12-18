@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -25,17 +24,6 @@ SIGMA = "/api/data/threat_intelligence/SigmaRule/"
 YARA = "/api/data/threat_intelligence/YaraFile/"
 TELEMETRY = "/api/data/telemetry/"
 RESET = "/__stand-in/reset"
-STATE = "/__stand-in/state"
-TAMPER = "/__stand-in/tamper"
-#: ``STAND_IN_LIFECYCLE=1``: a Sigma rule created with ``POST`` is held under the ``id`` of its
-#: Sigma ``content`` (HarfangLab reads it there), not ``sigma-<count>``, so the ``PUT``, ``GET`` and
-#: ``DELETE`` at the rule's uuid find it; the recorded scenarios hold the generated id.
-LIFECYCLE = bool(os.environ.get("STAND_IN_LIFECYCLE"))
-#: Rules a ``DELETE`` removed: a second ``DELETE`` (or a ``GET``) of one is the vendor's own 404.
-#: A delete of an id that was never held keeps the 204 the recorded scenario holds.
-DELETED: set[str] = set()
-#: Rules a ``GET`` list answers per page (HarfangLab's DRF default ``limit`` is 20).
-LIST_LIMIT = 20
 
 SIGMA_RULES: dict[str, dict[str, Any]] = {}
 YARA_FILES: dict[str, dict[str, Any]] = {}
@@ -123,23 +111,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == RESET:
             SIGMA_RULES.clear()
             YARA_FILES.clear()
-            DELETED.clear()
             self._answer(200, {"reset": True})
-            return
-        if path == TAMPER:
-            # A console edit: ``{"id", "merge": {...}}`` or ``{"id", "delete": true}``.
-            change = self._body()
-            rule_id = str(change.get("id"))
-            store = SIGMA_RULES if rule_id in SIGMA_RULES else YARA_FILES
-            if rule_id not in store:
-                self._answer(404, {"detail": "no such rule"})
-            elif change.get("delete"):
-                del store[rule_id]
-                DELETED.add(rule_id)
-                self._answer(200, {"deleted": rule_id})
-            else:
-                store[rule_id].update(change.get("merge") or {})
-                self._answer(200, store[rule_id])
             return
         if not self._authorised():
             return
@@ -147,21 +119,13 @@ class Handler(BaseHTTPRequestHandler):
         if self._refused(rule):
             return
         if path == SIGMA:
-            # A body with its own ``id`` is held under it; one without gets a generated id.
-            rule_id = str(rule.get("id") or f"sigma-{len(SIGMA_RULES) + 1}")
-            declared = re.search(
-                r"^id:\s*['\"]?([^\s'\"]+)", str(rule.get("content", "")), re.MULTILINE
-            )
-            if LIFECYCLE and not rule.get("id") and declared:
-                rule_id = declared.group(1)
-            SIGMA_RULES[rule_id] = {"id": rule_id, **rule}
-            DELETED.discard(rule_id)
+            rule_id = f"sigma-{len(SIGMA_RULES) + 1}"
+            SIGMA_RULES[rule_id] = rule
             self._answer(201, {"id": rule_id, "name": rule.get("name")})
             return
         if path == YARA:
             rule_id = str(rule.get("id") or f"yara-{len(YARA_FILES) + 1}")
             YARA_FILES[rule_id] = rule
-            DELETED.discard(rule_id)
             self._answer(201, {"id": rule_id, "name": rule.get("name")})
             return
         self._answer(404, {"detail": "Not found."})
@@ -173,53 +137,17 @@ class Handler(BaseHTTPRequestHandler):
         for prefix in (SIGMA, YARA):
             if path.startswith(prefix):
                 rule_id = path[len(prefix) :].strip("/")
-                store = SIGMA_RULES if prefix == SIGMA else YARA_FILES
-                if rule_id.endswith("-missing") or rule_id in DELETED:
+                if rule_id.endswith("-missing"):
                     self._answer(404, {"detail": "Not found."})
                 else:
-                    if store.pop(rule_id, None) is not None:
-                        DELETED.add(rule_id)
                     self._answer(204, None)
                 return
         self._answer(404, {"detail": "Not found."})
 
-    def _read_rules(self, parts: Any, prefix: str, store: dict[str, dict[str, Any]]) -> None:
-        """``GET`` of one rule (``<kind>/<id>/``) or of the list (``limit``, ``offset``)."""
-        rule_id = parts.path[len(prefix) :].strip("/")
-        if rule_id:
-            rule = store.get(rule_id)
-            if rule is None:
-                self._answer(404, {"detail": "Not found."})
-            else:
-                self._answer(200, {"id": rule_id, **rule})
-            return
-        query = dict(parse_qsl(parts.query))
-        limit = max(1, int(query.get("limit") or LIST_LIMIT))
-        offset = max(0, int(query.get("offset") or 0))
-        ids = sorted(store)
-        page = ids[offset : offset + limit]
-        base = f"{prefix}?limit={limit}&offset="
-        self._answer(
-            200,
-            {
-                "count": len(ids),
-                "next": base + str(offset + limit) if offset + limit < len(ids) else None,
-                "previous": base + str(max(0, offset - limit)) if offset else None,
-                "results": [{"id": i, **store[i]} for i in page],
-            },
-        )
-
     def do_GET(self) -> None:
-        if urlsplit(self.path).path == STATE:
-            self._answer(200, {"sigma": SIGMA_RULES, "yara": YARA_FILES})
-            return
         if not self._authorised():
             return
         parts = urlsplit(self.path)
-        for prefix, store in ((SIGMA, SIGMA_RULES), (YARA, YARA_FILES)):
-            if parts.path.startswith(prefix):
-                self._read_rules(parts, prefix, store)
-                return
         if parts.path.startswith(TELEMETRY):
             params = dict(parse_qsl(parts.query))
             if params.get("process_name") == "gateway.exe":
