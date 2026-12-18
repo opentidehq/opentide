@@ -921,8 +921,16 @@ const SERVER_FIELDS: [&str; 7] = [
     "_entity_source",
 ];
 
-/// The members whose items are a set: Graylog's tags and ATT&CK ids.
-const SETS: [&str; 2] = ["tags", "tactics_techniques"];
+/// The members whose items are a set, by path: Graylog's tags and ATT&CK ids,
+/// and the streams and stream categories an aggregation reads, which it keeps
+/// as sets and answers sorted (a rule that lists them in another order is not
+/// drifted).
+const SETS: [&str; 4] = [
+    "tags",
+    "tactics_techniques",
+    "config.streams",
+    "config.stream_categories",
+];
 
 /// Whether the definition the tenant *holds* is what a `PUT` of *expected*, with
 /// `?schedule=<enabled>`, would leave, so that deploying it changes nothing.
@@ -934,7 +942,9 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 /// until a write replaces it: the definition is then not unchanged. Numbers
 /// compare by value (`5` and `5.0`), lists in order but for `SETS`, and a
 /// member the tenant answers empty equals one opentide leaves out (Graylog
-/// returns a `count` series without a field as `"field": null`).
+/// returns a `count` series without a field as `"field": null`). What Graylog
+/// writes on a series the deploy leaves out is no difference
+/// (`without_series_defaults`).
 ///
 /// The scheduling is the `?schedule` of the `PUT`, not a member of its body:
 /// the tenant's `state` must be `ENABLED` when `enabled`, `DISABLED` otherwise.
@@ -945,7 +955,56 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 #[must_use]
 pub fn unchanged(held: &Json, expected: &Json, enabled: bool) -> bool {
     let wanted = if enabled { "ENABLED" } else { "DISABLED" };
-    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, "")
+    held.get("state").and_then(Json::as_str) == Some(wanted)
+        && same_object(expected, &without_series_defaults(held, expected), "")
+}
+
+/// What Graylog writes on a series a deploy leaves out, per function (the
+/// series classes of `org.graylog.plugins.views.search.searchtypes.pivot.series`,
+/// the same on 6.3 and 7.2): an `avg` series gets `whole_number: false`, a
+/// `percentage` series `strategy: COUNT`. No other function adds a member
+/// (`count`, `card`, `sum`, `min`, `max`, `stddev`, `variance`, `sumofsquares`,
+/// `latest` and `percentile` are answered as sent).
+fn is_series_default(function: &str, member: &str, value: &Json) -> bool {
+    match (function, member, value) {
+        ("avg", "whole_number", Json::Bool(false)) => true,
+        ("percentage", "strategy", Json::Str(strategy)) => strategy == "COUNT",
+        _ => false,
+    }
+}
+
+/// *held* without the defaults Graylog wrote on its series
+/// ([`is_series_default`]) where the series *sent* at the same place leaves the
+/// member out. A member the deploy sends is compared as a value, and so is one
+/// on another function's series or with another value (`strategy: SUM`,
+/// `whole_number: true`).
+fn without_series_defaults(held: &Json, sent: &Json) -> Json {
+    let mut held = held.clone();
+    let sent = sent.get("config").and_then(|config| config.get("series"));
+    let series = held
+        .get_mut("config")
+        .and_then(|config| config.get_mut("series"));
+    if let (Some(Json::Array(sent)), Some(Json::Array(series))) = (sent, series) {
+        for (sent, held) in sent.iter().zip(series.iter_mut()) {
+            let defaults: Vec<String> =
+                match (held.get("type").and_then(Json::as_str), held.as_object()) {
+                    (Some(function), Some(members)) => members
+                        .iter()
+                        .filter(|(member, value)| {
+                            sent.get(member).is_none() && is_series_default(function, member, value)
+                        })
+                        .map(|(member, _)| member.clone())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+            if let Some(members) = held.as_object_mut() {
+                for member in defaults {
+                    members.shift_remove(&member);
+                }
+            }
+        }
+    }
+    held
 }
 
 /// Whether *held* has what *sent* has and nothing more: an object's members one
@@ -967,7 +1026,7 @@ fn same_object(sent: &Json, held: &Json, at: &str) -> bool {
     sent.iter()
         .filter(|(key, _)| !(top && *key == "state"))
         .all(|(key, value)| match held.get(key) {
-            Some(have) if top && SETS.contains(&key.as_str()) => same_set(value, have),
+            Some(have) if SETS.contains(&below(key).as_str()) => same_set(value, have),
             Some(have) => same(value, have, &below(key)),
             None => is_empty(value),
         })
@@ -2091,7 +2150,8 @@ pub fn explain(held: &Json, expected: &Json, enabled: bool) -> Vec<crate::drift:
         // The scheduling is the `?schedule` of the `PUT`, not a member.
         members.shift_remove("state");
     }
-    found.extend(crate::drift::diff(&sent, held, &DRIFT));
+    let held = without_series_defaults(held, &sent);
+    found.extend(crate::drift::diff(&sent, &held, &DRIFT));
     found
 }
 
@@ -2942,7 +3002,7 @@ mod tests {
             ("query", |held| held["config"]["query"] = "r".into()),
             ("type", |held| held["config"]["type"] = "other".into()),
             ("streams", |held| {
-                held["config"]["streams"] = serde_json::json!(["s2", "s1"]);
+                held["config"]["streams"] = serde_json::json!(["s2", "s3"]);
             }),
             ("series", |held| {
                 held["config"]["series"][0]["type"] = "avg".into();
@@ -3119,8 +3179,9 @@ mod tests {
             |held| held["tags"] = "opentide".into(),
             true
         ));
-        // Streams are not a set, and a longer or shorter list differs.
-        assert!(!unchanged_with(
+        // Streams and categories are sets too (Graylog answers them sorted); a
+        // longer or shorter list, or another item, differs.
+        assert!(unchanged_with(
             |held| held["config"]["streams"] = serde_json::json!(["s2", "s1"]),
             true
         ));
@@ -3132,10 +3193,142 @@ mod tests {
             |held| held["config"]["streams"] = serde_json::json!(["s1", "s2", "s3"]),
             true
         ));
+        assert!(!unchanged_with(
+            |held| held["config"]["streams"] = serde_json::json!(["s1", "s3"]),
+            true
+        ));
         // A set named under `config` is no set.
         let sent = json_of(r#"{"config": {"tags": ["a", "b"]}}"#);
         let held = json_of(r#"{"state": "ENABLED", "config": {"tags": ["b", "a"]}}"#);
         assert!(!unchanged(&held, &sent, true));
+    }
+
+    /// A definition sent with streams and categories in the order the block
+    /// lists them, which Graylog answers sorted (#4017).
+    #[test]
+    fn streams_and_categories_in_another_order_are_in_sync() {
+        let sent = json_of(
+            r#"{"title": "T", "config": {"streams": ["s2", "s1"],
+                "stream_categories": ["windows", "linux"]}}"#,
+        );
+        let held = json_of(
+            r#"{"state": "ENABLED", "title": "T", "config": {"streams": ["s1", "s2"],
+                "stream_categories": ["linux", "windows"]}}"#,
+        );
+        assert!(unchanged(&held, &sent, true));
+        assert!(explain(&held, &sent, true).is_empty());
+        for (member, other) in [
+            ("streams", r#"["s1", "s3"]"#),
+            ("stream_categories", r#"["linux"]"#),
+        ] {
+            let mut changed = held.clone();
+            changed
+                .get_mut("config")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .put(member.to_owned(), json_of(other));
+            assert!(!unchanged(&changed, &sent, true), "{member}");
+            let found = explain(&changed, &sent, true);
+            assert_eq!(found.len(), 1, "{member}");
+            assert_eq!(found[0].path, format!("config.{member}"));
+        }
+    }
+
+    /// Graylog writes `whole_number: false` on an `avg` series and `strategy:
+    /// COUNT` on a `percentage` one (#4016); no other function adds a member.
+    #[test]
+    fn what_graylog_writes_on_a_series_is_no_difference_but_only_there() {
+        let sent = json_of(
+            r#"{"title": "T", "config": {"series": [
+                {"id": "count-", "type": "count"},
+                {"id": "avg-b", "type": "avg", "field": "b"},
+                {"id": "percentage-u", "type": "percentage", "field": "u"},
+                {"id": "sum-b", "type": "sum", "field": "b"},
+                {"id": "percentile-b-95", "type": "percentile", "field": "b", "percentile": 95.0}]}}"#,
+        );
+        let held_of = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut held: serde_json::Value = serde_json::from_str(
+                r#"{"state": "ENABLED", "title": "T", "config": {"series": [
+                    {"id": "count-", "type": "count", "field": null},
+                    {"id": "avg-b", "type": "avg", "field": "b", "whole_number": false},
+                    {"id": "percentage-u", "type": "percentage", "field": "u", "strategy": "COUNT"},
+                    {"id": "sum-b", "type": "sum", "field": "b"},
+                    {"id": "percentile-b-95", "type": "percentile", "field": "b",
+                     "percentile": 95.0}]}}"#,
+            )
+            .unwrap();
+            change(&mut held);
+            serde_json::from_value::<Json>(held).unwrap()
+        };
+        let held = held_of(&|_| {});
+        assert!(unchanged(&held, &sent, true));
+        assert!(explain(&held, &sent, true).is_empty());
+        for (what, at, member, value, path) in [
+            (
+                "a whole avg",
+                1,
+                "whole_number",
+                serde_json::json!(true),
+                "whole_number",
+            ),
+            (
+                "a summed percentage",
+                2,
+                "strategy",
+                serde_json::json!("SUM"),
+                "strategy",
+            ),
+            (
+                "a whole sum",
+                3,
+                "whole_number",
+                serde_json::json!(false),
+                "whole_number",
+            ),
+            (
+                "a strategy on a sum",
+                3,
+                "strategy",
+                serde_json::json!("COUNT"),
+                "strategy",
+            ),
+            (
+                "a strategy on an avg",
+                1,
+                "strategy",
+                serde_json::json!("COUNT"),
+                "strategy",
+            ),
+            (
+                "a whole number on a percentage",
+                2,
+                "whole_number",
+                serde_json::json!(false),
+                "whole_number",
+            ),
+        ] {
+            let changed = held_of(&|held| held["config"]["series"][at][member] = value.clone());
+            assert!(!unchanged(&changed, &sent, true), "{what}");
+            let found = explain(&changed, &sent, true);
+            assert_eq!(found.len(), 1, "{what}: {found:?}");
+            assert_eq!(
+                found[0].path,
+                format!("config.series[{at}].{path}"),
+                "{what}"
+            );
+        }
+        // What the deploy sends is compared as a value, whatever Graylog's default is.
+        let sent_whole = json_of(
+            r#"{"title": "T", "config": {"series": [
+                {"id": "avg-b", "type": "avg", "field": "b", "whole_number": true}]}}"#,
+        );
+        let held_default = json_of(
+            r#"{"state": "ENABLED", "title": "T", "config": {"series": [
+                {"id": "avg-b", "type": "avg", "field": "b", "whole_number": false}]}}"#,
+        );
+        assert!(!unchanged(&held_default, &sent_whole, true));
+        assert_eq!(explain(&held_default, &sent_whole, true).len(), 1);
     }
 
     #[test]
