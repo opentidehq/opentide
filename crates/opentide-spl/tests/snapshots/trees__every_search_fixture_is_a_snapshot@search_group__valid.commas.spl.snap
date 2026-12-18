@@ -1,0 +1,72 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/search_group__valid.commas.spl
+---
+SOURCE_FILE@0..124
+  PIPELINE@0..124
+    BARE_SEARCH@0..124
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+      WHITESPACE@10..11 " "
+      SEARCH_GROUP@11..115
+        L_PAREN@11..12 "("
+        SEARCH_EXPRESSION@12..114
+          FIELD_VALUE@12..47
+            FIELD_REF@12..34
+              IDENTIFIER@12..34
+                IDENT@12..34 "Processes.process_name"
+            WHITESPACE@34..35 " "
+            EQ@35..36 "="
+            WHITESPACE@36..37 " "
+            FIELD_VALUE_RHS@37..47
+              STR@37..47
+                STRING_TOKEN@37..47 "\"defaults\""
+          WHITESPACE@47..48 " "
+          FIELD_VALUE@48..78
+            FIELD_REF@48..65
+              IDENTIFIER@48..65
+                IDENT@48..65 "Processes.process"
+            WHITESPACE@65..66 " "
+            EQ@66..67 "="
+            WHITESPACE@67..68 " "
+            FIELD_VALUE_RHS@68..78
+              STR@68..78
+                STRING_TOKEN@68..78 "\"* read *\""
+          COMMA@78..79 ","
+          WHITESPACE@79..80 " "
+          FIELD_VALUE@80..113
+            FIELD_REF@80..97
+              IDENTIFIER@80..97
+                IDENT@80..97 "Processes.process"
+            WHITESPACE@97..98 " "
+            EQ@98..99 "="
+            WHITESPACE@99..100 " "
+            FIELD_VALUE_RHS@100..113
+              STR@100..113
+                STRING_TOKEN@100..113 "\"*/Library/*\""
+          COMMA@113..114 ","
+        R_PAREN@114..115 ")"
+      WHITESPACE@115..116 " "
+      SEARCH_BOOLEAN@116..118
+        OR_KW@116..118 "OR"
+      WHITESPACE@118..119 " "
+      SEARCH_GROUP@119..124
+        L_PAREN@119..120 "("
+        SEARCH_EXPRESSION@120..123
+          FIELD_VALUE@120..123
+            FIELD_REF@120..121
+              IDENTIFIER@120..121
+                IDENT@120..121 "a"
+            EQ@121..122 "="
+            FIELD_VALUE_RHS@122..123
+              IDENTIFIER@122..123
+                IDENT@122..123 "b"
+        R_PAREN@123..124 ")"
+--

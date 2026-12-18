@@ -65,7 +65,7 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 14] = [
+    let cases: [Case; 17] = [
         ("unclosed quotes", |n| "a=\"b ".repeat(n)),
         ("unclosed single quotes", |n| "a='b ".repeat(n)),
         ("escaped single quotes", |n| {
@@ -90,6 +90,17 @@ fn broken_inputs_are_linear() {
             s
         }),
         ("loose operators", |n| "a==b c<>d ".repeat(n)),
+        // A quote reads back the run of backslashes before it (#4030): a word of
+        // them, then quotes, each read back once.
+        ("a backslash run before a quote", |n| {
+            format!("a={}\"", "\\".repeat(n))
+        }),
+        ("escaped quotes in a word", |n| {
+            format!("a={}", "\\\"".repeat(n))
+        }),
+        ("a backslash run, a quote, again", |n| {
+            "a=\\\\\\\\\"b ".repeat(n)
+        }),
     ];
     for (name, build) in cases {
         grows_linearly(name, build);

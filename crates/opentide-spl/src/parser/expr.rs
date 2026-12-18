@@ -52,22 +52,36 @@ fn infix(p: &Parser<'_>) -> Option<(u8, K)> {
 /// Whether the current token can start an expression.
 pub(super) fn starts_expr(p: &Parser<'_>) -> bool {
     let kind = p.current();
-    [
-        K::IDENT,
-        K::NUMBER_TOKEN,
-        K::STRING_TOKEN,
-        K::MACRO_TOKEN,
-        K::DYNAMIC_NAME,
-        K::TOKEN_NAME,
-        K::TEMPLATE_NAME,
-        K::L_PAREN,
-        K::L_BRACKET,
-        K::BANG,
-        K::MINUS,
-        K::PLUS,
-    ]
-    .iter()
-    .any(|k| k.raw() == kind)
+    dotted_number(p)
+        || [
+            K::IDENT,
+            K::NUMBER_TOKEN,
+            K::STRING_TOKEN,
+            K::MACRO_TOKEN,
+            K::DYNAMIC_NAME,
+            K::TOKEN_NAME,
+            K::TEMPLATE_NAME,
+            K::L_PAREN,
+            K::L_BRACKET,
+            K::BANG,
+            K::MINUS,
+            K::PLUS,
+        ]
+        .iter()
+        .any(|k| k.raw() == kind)
+}
+
+/// `.25`: a number with no digit before its point, the dot glued to the digits
+/// (ESCU's `where ... AND .25 > (success/failure)`, #4030). Splunk reads it as
+/// the number 0.25 wherever an operand is wanted, and `a.25` as `a` joined
+/// to `25`, which the grammar's binary `.` still reads: this is only asked
+/// where an operand starts. `.25.5` is no number there (Splunk: "The number
+/// 0.25.5 is invalid"), so the digits after the point are digits alone.
+fn dotted_number(p: &Parser<'_>) -> bool {
+    p.current() == K::DOT.raw()
+        && p.nth(1) == K::NUMBER_TOKEN.raw()
+        && glued(p, 0, 1)
+        && p.nth_text(1).bytes().all(|b| b.is_ascii_digit())
 }
 
 /// An expression; `None` (and nothing consumed) when none starts here.
@@ -182,6 +196,11 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         Some(leaf_marker(p, K::MACRO_CALL, K::MACRO_TOKEN))
     } else if is(K::NUMBER_TOKEN) {
         Some(leaf_marker(p, K::NUMBER, K::NUMBER_TOKEN))
+    } else if dotted_number(p) {
+        let m = p.start();
+        p.bump();
+        p.bump_as(K::NUMBER_TOKEN.raw());
+        Some(m.complete(p, K::NUMBER.raw()))
     } else if is(K::STRING_TOKEN) {
         Some(leaf_marker(p, K::STR, K::STRING_TOKEN))
     } else if is(K::TOKEN_NAME) || is(K::TEMPLATE_NAME) {

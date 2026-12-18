@@ -1,0 +1,2 @@
+``` prod:catalog_command valid
+index=main | convert timeformat="%H" ctime(*ttime) ctime(firstTime)
