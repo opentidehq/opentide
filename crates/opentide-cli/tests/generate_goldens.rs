@@ -1575,11 +1575,9 @@ fn docs_preview_shards_refresh_signals_and_references() {
         // The renamed signal and the pull request's signal both get a section.
         "### Renamed logon signal\n",
         "### Pull request signal\n",
-        // The signals summary links each, and names the rule that implements one.
-        "| [Renamed logon signal](#renamed-logon-signal) | Medium | Statistical | - | \
-         *None yet* | - |\n",
-        "| [Pull request signal](#pull-request-signal) | Medium | Statistical | - | \
-         [Signal Rule](../rules/signal-rule.md) | Microsoft Defender `STAGING` |\n",
+        // The signals summary links each.
+        "| [Renamed logon signal](#renamed-logon-signal) | Medium | Statistical | - | ",
+        "| [Pull request signal](#pull-request-signal) | Medium | Statistical | - | ",
         // The related-objects table reaches the pull request's objects.
         "| Signal | [Pull request signal](credential-access-objective.md#pull-request-signal) | \
          Downstream |\n",
@@ -1589,6 +1587,17 @@ fn docs_preview_shards_refresh_signals_and_references() {
         assert!(page.contains(line), "{line}: {page}");
     }
     assert!(!page.contains("Suspicious logon signal"), "{page}");
+    // A rule that names an objective implements each of its signals (RFC 0011), one that names a
+    // signal only that one: the objective's rule is on both rows, the signal's on its own.
+    let row = |signal: &str| {
+        page.lines()
+            .find(|line| line.starts_with(&format!("| [{signal}](#")))
+            .unwrap_or_else(|| panic!("{signal} has a row: {page}"))
+    };
+    assert!(row("Renamed logon signal").contains("[Objective Rule](../rules/objective-rule.md)"));
+    assert!(!row("Renamed logon signal").contains("[Signal Rule]"));
+    assert!(row("Pull request signal").contains("[Objective Rule](../rules/objective-rule.md)"));
+    assert!(row("Pull request signal").contains("[Signal Rule](../rules/signal-rule.md)"));
     let threat = std::fs::read_to_string(ws.join("docs/threats/simulated-actor.md")).unwrap();
     // The pull request's threat chains into this one: the page's own threat
     // first (thr1, outlined), the shard's second, linked the `preceeds` way.
