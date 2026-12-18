@@ -3,10 +3,11 @@
 //!
 //! `threat.chaining` links two threats with a relation from the
 //! `chaining_relations` vocabulary. Each stage has a pair of inverse
-//! relations (`sequence::preceeds` and `sequence::succeeds`,
-//! `atomicity::implemented` and `atomicity::implements`, `support::enabled`
-//! and `support::enabling`), and `support::synergize` goes both ways, so the
-//! same link can be written from either end. [`chain_edges`] reads every link
+//! relations (`preceeds` and `succeeds` of `sequence`, `implemented` and
+//! `implements` of `atomicity`, `enabled` and `enabling` of `support`), and
+//! `synergize` goes both ways, so the same link can be written from either
+//! end. A relation is written bare (`preceeds`, #4073); with its stage
+//! (`sequence::preceeds`) it reads the same. [`chain_edges`] reads every link
 //! once, as its `from` form (`A preceeds B` for `B succeeds A`), with the
 //! description each end gives.
 //!
@@ -35,7 +36,7 @@ pub struct ChainEdge {
     pub stage: String,
     /// How it reads from source to target: `then`, `enables`, `implemented by`…
     pub label: &'static str,
-    /// The relation each end wrote, as written (`sequence::preceeds`).
+    /// The relation each end wrote, as written (`preceeds`).
     pub relations: Vec<String>,
     /// Each end's `description`, when it gives one, each once.
     pub descriptions: Vec<String>,
@@ -85,14 +86,30 @@ pub struct Neighbourhood {
     pub totals: BTreeMap<String, usize>,
 }
 
-/// `(stage, name)` of a relation as written, lowercased; `None` without `::`.
+/// The stage a bare relation belongs to: the relations are unique across the stages.
+fn stage_of(name: &str) -> Option<&'static str> {
+    match name {
+        "preceeds" | "succeeds" => Some("sequence"),
+        "implemented" | "implements" => Some("atomicity"),
+        "enabled" | "enabling" | "synergize" => Some("support"),
+        _ => None,
+    }
+}
+
+/// `(stage, name)` of a relation as written, lowercased: bare (`preceeds`) or with its stage
+/// (`sequence::preceeds`). `None` for a relation no stage has.
 fn relation(raw: &str) -> Option<(String, String)> {
-    let (stage, name) = raw.split_once("::")?;
-    let name = name.trim().to_lowercase();
+    let (stage, name) = match raw.split_once("::") {
+        Some((stage, name)) => (stage.trim().to_lowercase(), name.trim().to_lowercase()),
+        None => {
+            let name = raw.trim().to_lowercase();
+            (stage_of(&name)?.to_owned(), name)
+        }
+    };
     if name.is_empty() {
         return None;
     }
-    Some((stage.trim().to_lowercase(), name))
+    Some((stage, name))
 }
 
 /// How a relation's `from` form reads, source to target.
@@ -413,8 +430,8 @@ mod tests {
     #[test]
     fn a_link_written_from_both_ends_is_read_once_with_both_descriptions() {
         let docs = threats(&[
-            ("a", &link("sequence::preceeds", "b", "A  first")),
-            ("b", &link("sequence::succeeds", "a", "then B")),
+            ("a", &link("preceeds", "b", "A  first")),
+            ("b", &link("succeeds", "a", "then B")),
         ]);
         let edges = edges_of(&docs);
         assert_eq!(edges.len(), 1);
@@ -423,16 +440,55 @@ mod tests {
         assert_eq!(edge.label, "then");
         assert!(edge.merged && edge.directed && !edge.missing);
         assert_eq!(edge.descriptions, ["A first", "then B"]);
-        assert_eq!(edge.relations, ["sequence::preceeds", "sequence::succeeds"]);
+        assert_eq!(edge.relations, ["preceeds", "succeeds"]);
+    }
+
+    #[test]
+    fn a_relation_with_its_stage_reads_as_the_bare_one() {
+        // `validate` accepts `sequence::preceeds` for `preceeds` (#4073): the two forms are one
+        // link, and a stage the relation is not in is no relation.
+        let docs = threats(&[
+            ("a", &link("preceeds", "b", "bare")),
+            ("b", &link("Sequence::Succeeds", "a", "scoped")),
+            ("c", &link("support::enabled", "d", "scoped")),
+            ("d", &link("enabling", "c", "bare")),
+            ("e", &link("support::preceeds", "a", "wrong stage")),
+            ("f", &link("::preceeds", "a", "no stage")),
+        ]);
+        let edges = edges_of(&docs);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        let (sequence, support) = (&edges[0], &edges[1]);
+        assert_eq!(
+            (sequence.source.as_str(), sequence.target.as_str()),
+            ("a", "b")
+        );
+        assert_eq!(
+            (sequence.stage.as_str(), sequence.label),
+            ("sequence", "then")
+        );
+        assert!(sequence.merged);
+        assert_eq!(sequence.relations, ["preceeds", "Sequence::Succeeds"]);
+        assert_eq!(
+            (support.source.as_str(), support.target.as_str()),
+            ("c", "d")
+        );
+        assert_eq!(
+            (support.stage.as_str(), support.label),
+            ("support", "enables")
+        );
+        assert!(support.merged);
+        assert_eq!(support.relations, ["support::enabled", "enabling"]);
     }
 
     #[test]
     fn inverse_forms_read_from_their_source_and_unknown_relations_are_skipped() {
         let docs = threats(&[
-            ("a", &link("atomicity::implements", "b", "x")),
-            ("c", &link("Support::Synergize", "a", "y")),
-            ("d", &link("sequence::sideways", "a", "z")),
-            ("e", &link("support::enabled", "nowhere", "w")),
+            ("a", &link("implements", "b", "x")),
+            ("c", &link("Synergize", "a", "y")),
+            ("d", &link("sideways", "a", "z")),
+            ("e", &link("enabled", "nowhere", "w")),
+            ("f", &link("sequence::sideways", "a", "v")),
+            ("g", &link("support::sideways", "a", "u")),
         ]);
         let edges = edges_of(&docs);
         let read: Vec<(&str, &str, &str, bool, bool)> = edges
@@ -461,9 +517,9 @@ mod tests {
     fn each_inverse_form_and_each_description_once() {
         let docs = threats(&[
             // #1614: `enabling` is read from its source, as `enabled`.
-            ("a", &link("support::enabling", "b", "same")),
-            ("b", &link("support::enabled", "a", "same")),
-            ("c", &link("sequence::preceeds", "d", "'  '")),
+            ("a", &link("enabling", "b", "same")),
+            ("b", &link("enabled", "a", "same")),
+            ("c", &link("preceeds", "d", "'  '")),
         ]);
         let edges = edges_of(&docs);
         let read: Vec<(&str, &str, &str, bool, &[String])> = edges

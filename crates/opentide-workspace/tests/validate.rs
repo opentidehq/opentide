@@ -1231,6 +1231,60 @@ mod validate {
     }
 
     #[test]
+    fn chaining_relations_are_written_bare() {
+        // #4073: `relation: preceeds` is the canonical spelling (RFC 0009), and the one the
+        // vocabulary's keys have. A relation with its stage, which `validate` read before, stays
+        // accepted, as an unscoped field accepts its stage everywhere; the suggestion is bare.
+        let found = |relation: &str| {
+            let fs = workspace();
+            fs.write(
+                "/ws/objects/threats/b.yaml",
+                format!("name: B\nmetadata:\n  uuid: {U2}\n  schema: threat::1.0\nthreat:\n  cve: [CVE-2024-3400]\n"),
+            );
+            fs.write(
+                "/ws/objects/threats/a.yaml",
+                format!(
+                    "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n    \
+                     - vector: {U2}\n      relation: {relation}\n"
+                ),
+            );
+            let validation = run(&fs, &Options::default());
+            with_code(&validation, "chaining_relation_unknown")
+                .into_iter()
+                .map(|d| (d.message.clone(), d.suggestion.clone()))
+                .collect::<Vec<_>>()
+        };
+        for relation in [
+            "preceeds",
+            "succeeds",
+            "implemented",
+            "implements",
+            "enabled",
+            "enabling",
+            "synergize",
+            "sequence::preceeds",
+            "support::enabled",
+        ] {
+            assert_eq!(found(relation), [], "{relation}");
+        }
+        assert_eq!(
+            found("succeds"),
+            [(
+                "Unknown chaining relation \"succeds\"".to_owned(),
+                Some("succeeds".to_owned())
+            )]
+        );
+        assert_eq!(
+            found("sequence::succeds"),
+            [(
+                "Unknown chaining relation \"sequence::succeds\"".to_owned(),
+                Some("succeeds".to_owned())
+            )]
+        );
+        assert_eq!(found("bogus::preceeds").len(), 1);
+    }
+
+    #[test]
     fn a_chaining_link_holds_vector_and_relation_and_never_itself() {
         // B15 (smoke test): a link with `vectr:`/`relaton:` and a link to
         // the threat itself passed `validate`. A `description`, which
@@ -1244,11 +1298,11 @@ mod validate {
             "/ws/objects/threats/a.yaml",
             format!(
                 "name: A\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\nthreat:\n  chaining:\n    \
-                 - vector: {U1}\n      relation: sequence::preceeds\n    \
-                 - vectr: {U2}\n      relaton: sequence::preceeds\n    \
+                 - vector: {U1}\n      relation: preceeds\n    \
+                 - vectr: {U2}\n      relaton: preceeds\n    \
                  - vector: {U2}\n    \
-                 - vector: {U2}\n      relation: sequence::preceeds\n      description: then this\n    \
-                 - vector: {U2}\n      relation: sequence::preceeds\n      weight: high\n"
+                 - vector: {U2}\n      relation: preceeds\n      description: then this\n    \
+                 - vector: {U2}\n      relation: preceeds\n      weight: high\n"
             ),
         );
         let validation = run(&fs, &Options::default());
