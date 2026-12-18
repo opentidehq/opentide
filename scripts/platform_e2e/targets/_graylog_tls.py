@@ -11,8 +11,8 @@ process names (opentide has no per-tenant CA setting; ``SSL_CERT_FILE``, ``REQUE
 from __future__ import annotations
 
 import contextlib
-import http.client
 import http.server
+import socket
 import socketserver
 import ssl
 import subprocess
@@ -115,32 +115,30 @@ def tls_proxy(
         protocol_version = "HTTP/1.1"
 
         def _forward(self) -> None:
+            # The request is relayed as bytes over a socket to the fixed *target*, and the
+            # answer is relayed back as bytes: nothing from the request picks the host, and no
+            # header is rebuilt from what the upstream sent.
             length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else None
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
-            if not self.path.startswith("/") or self.path.startswith("//"):
-                self.send_error(400)
-                return
-            upstream = http.client.HTTPConnection(host, port, timeout=120)
+            body = self.rfile.read(length) if length else b""
+            lines = [f"{self.command} {self.path} HTTP/1.1", f"Host: {host}:{port}"]
+            lines += [f"{k}: {v}" for k, v in self.headers.items() if k.lower() not in HOP]
+            if body:
+                lines.append(f"Content-Length: {len(body)}")
+            lines.append("Connection: close")
+            raw = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
+            chunks: list[bytes] = []
             try:
-                upstream.request(self.command, self.path, body=body, headers=headers)
-                answer = upstream.getresponse()
-                data = answer.read()
+                with socket.create_connection((host, port), timeout=120) as upstream:
+                    upstream.sendall(raw)
+                    while chunk := upstream.recv(65536):
+                        chunks.append(chunk)
             except OSError:
                 self.send_error(502)
                 return
-            finally:
-                upstream.close()
+            self.close_connection = True
             if drop is not None and drop(self.command, self.path):
-                self.close_connection = True
                 return
-            self.send_response(answer.status)
-            for name, value in answer.getheaders():
-                if name.lower() not in HOP and not any(c in value for c in "\r\n"):
-                    self.send_header(name, value)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self.wfile.write(b"".join(chunks))
 
         do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _forward
 
