@@ -218,7 +218,7 @@ def foreign_definition(run: Any) -> tuple[Any, dict[str, Any]] | None:
 
 def immutable(run: Any, action: str) -> None:
     """A rule bound (by its deployment state) to a definition of another scope: an update and a
-    delete are ``graylog_definition_immutable``, the binding stays and Graylog's own is not changed."""
+    delete are ``graylog_definition_immutable``, the binding stays and Graylog keeps its own."""
     found = foreign_definition(run)
     if found is None:
         run.note(immutable="Graylog holds no definition outside the default scope here")

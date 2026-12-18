@@ -262,22 +262,53 @@ _TAGS_6_3 = (
     "https://github.com/opentidehq/opentide/issues/3994"
 )
 
+_TODO = "TODO-ISSUE: "
+
+#: Defects of every Graylog line (each is a step of its own, which holds only that defect).
+_COMMON = {
+    "graylog_drift_series_defaults": _TODO
+    + "a freshly deployed aggregation whose condition calls `avg` or `percentage` is drifted: "
+    "Graylog writes `whole_number: false` and `strategy: COUNT` on the series, which drift "
+    "reports as `added` (the specification lists only `event_limit` and `exclude_empty_fields`)",
+    "graylog_drift_stream_order": _TODO
+    + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
+    "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
+    "as ordered lists",
+    "graylog_permissions_documented": _TODO
+    + "the permissions documented as the least privilege (eventdefinitions create, read, edit, "
+    "delete and streams read) are not enough: deploy reads `GET /api/system` first, which needs "
+    "`system:read`",
+    "graylog_regex_quote": _TODO
+    + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
+    "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
+    "graylog_ghost_notification": _TODO
+    + "a notification id Graylog does not know is accepted: the definition is created; "
+    "`graylog_definition_invalid` (HTTP 400) is documented",
+    "graylog_immutable_update": _TODO
+    + "updating a definition outside the default scope is Graylog's HTTP 500 \"Entity scope "
+    'cannot be modified.", reported as `graylog_request_failed`, not '
+    "`graylog_definition_immutable`",
+}
+
 TARGETS = [
     GraylogContainer(
         "6.3",
-        known_failures=dict.fromkeys(
-            (
-                "confirm_drift",
-                "update_drift",
-                "drift_detect",
-                "drift_fix",
-                "drift_missing",
-                "graylog_aggregation",
-                "disable_drift",
-                "delete_drift",
+        known_failures={
+            **_COMMON,
+            **dict.fromkeys(
+                (
+                    "confirm_drift",
+                    "update_drift",
+                    "drift_detect",
+                    "drift_fix",
+                    "drift_missing",
+                    "graylog_aggregation",
+                    "disable_drift",
+                    "delete_drift",
+                ),
+                _TAGS_6_3,
             ),
-            _TAGS_6_3,
-        ),
+        },
     ),
-    GraylogContainer("7.2"),
+    GraylogContainer("7.2", known_failures=dict(_COMMON)),
 ]
