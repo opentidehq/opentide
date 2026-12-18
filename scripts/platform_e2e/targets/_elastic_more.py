@@ -579,7 +579,17 @@ def machine_learning(run: Any) -> None:
             run.results_by_uuid(again).get(item.uuid, {}).get("action") == "unchanged",
             "a redeploy changes nothing",
         )
-        elastic.patch_rule(env, item.uuid, {"anomaly_threshold": 99}, None)
+        # Kibana 8.19 ignores a type's own field (here the threshold) in a PATCH that does not
+        # name the rule's `type`, and still answers 200: send it, and check the change took.
+        elastic.patch_rule(
+            env, item.uuid, {"type": "machine_learning", "anomaly_threshold": 99}, None
+        )
+        tampered = (elastic.get_rule(env, item.uuid) or {}).get("raw", {})
+        run.require(
+            tampered.get("anomaly_threshold") == 99,
+            "Kibana took the tampered threshold",
+            held=tampered.get("anomaly_threshold"),
+        )
         drift = run.drift()
         run.expect(drift.exit_code == 1, "drift sees the threshold", exit_code=drift.exit_code)
         paths = drifted_paths(drift, item.uuid)

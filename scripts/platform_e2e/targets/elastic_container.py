@@ -274,24 +274,10 @@ class ElasticContainer(Target):
 
 def known_failures_of(minor: str, trial: bool) -> dict[str, str]:
     """The steps that fail today for a defect of the product (see each reason)."""
-    found = {
-        "elastic_indicator_default_path": (
-            _issue(4010) + "an indicator match rule "
-            "without threat.indicator_path is held by Kibana "
-            "with threat_indicator_path 'threat.indicator': drift reports it added and every "
-            "redeploy is an update"
-        ),
-    }
+    found: dict[str, str] = {}
     found["concurrent_same"] = (
         _issue(4023) + "two concurrent deploys of the same new rules both create them"
     )
-    if trial:
-        found["elastic_machine_learning"] = (
-            _issue(4012) + "Kibana answers "
-            "machine_learning_job_id as a list, opentide plans a "
-            "string: drift reports the job id changed after a clean deploy and a redeploy is an "
-            "update"
-        )
     return found
 
 
