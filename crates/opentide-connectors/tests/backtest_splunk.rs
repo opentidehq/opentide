@@ -182,13 +182,25 @@ impl Stand {
             .collect()
     }
 
+    /// The jobs created: the parser's POSTs are not jobs.
     async fn posts(&self) -> Vec<Request> {
         self.server
             .received_requests()
             .await
             .unwrap()
             .into_iter()
-            .filter(|request| request.method.as_str() == "POST")
+            .filter(|request| request.method.as_str() == "POST" && request.url.path() != PARSER)
+            .collect()
+    }
+
+    /// The requests the v2 parser received.
+    async fn parser_calls(&self) -> Vec<Request> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| request.url.path() == PARSER)
             .collect()
     }
 
@@ -1899,7 +1911,11 @@ async fn no_index_named_is_the_shortest_enabled_non_internal_one_whatever_a_disa
 
 // --- macros, expanded through the tenant --------------------------------
 
-const PARSER: &str = "/servicesNS/nobody/search/search/parser";
+/// The v2 parser, which the live check calls and Splunk 10.6 keeps (#4015).
+const PARSER: &str = "/servicesNS/nobody/search/search/v2/parser";
+/// The v1 parser, which Splunk 10.6 answers HTTP 405 and a tenant before 9.0.2
+/// has alone.
+const PARSER_V1: &str = "/servicesNS/nobody/search/search/parser";
 
 /// The parser's answer: the events search, macros expanded.
 fn expansion(events: &str) -> serde_json::Value {
@@ -1918,7 +1934,7 @@ async fn a_macro_that_expands_to_a_writer_is_refused_and_no_job_is_created() {
     let stand = Stand::new().await;
     stand
         .mount(
-            "GET",
+            "POST",
             PARSER,
             200,
             &expansion("search index=a | outputlookup x.csv"),
@@ -1934,18 +1950,23 @@ async fn a_macro_that_expands_to_a_writer_is_refused_and_no_job_is_created() {
         "the backtest will not send the rule's search on soc: it has the command outputlookup, which writes"
     );
     assert!(matches!(error, ConnectorError::Refused { .. }));
-    // the parser was asked, nothing else
+    // the parser was asked, nothing else: by POST to the v2 route, the
+    // search in the form (Splunk 10.6 answers the v1 route's GET with 405)
     let seen = stand.seen().await;
     assert_eq!(seen.len(), 1);
     assert_eq!(
         (seen[0].method.as_str(), seen[0].path.as_str()),
-        ("GET", PARSER)
+        ("POST", PARSER)
     );
-    assert!(seen[0].query.contains("parse_only=t"), "{}", seen[0].query);
-    assert!(
-        seen[0].query.contains("output_mode=json"),
-        "{}",
-        seen[0].query
+    assert_eq!(seen[0].query, "", "the search is the form's, not the URL's");
+    let asked = form(&stand.parser_calls().await[0]);
+    assert_eq!(
+        asked,
+        [
+            ("q".to_owned(), "search index=a `exfiltrate(1)`".to_owned()),
+            ("parse_only".to_owned(), "t".to_owned()),
+            ("output_mode".to_owned(), "json".to_owned()),
+        ]
     );
 }
 
@@ -1954,7 +1975,7 @@ async fn a_macro_expanding_to_a_rest_that_is_not_a_get_is_refused() {
     let stand = Stand::new().await;
     stand
         .mount(
-            "GET",
+            "POST",
             PARSER,
             200,
             &expansion("| rest /services/x method=post"),
@@ -1977,7 +1998,7 @@ async fn a_writer_in_the_commands_the_parser_lists_is_refused_too() {
     let stand = Stand::new().await;
     let mut answer = expansion("search index=a");
     answer["commands"] = serde_json::json!([{"command": "search"}, {"command": "SendAlert"}]);
-    stand.mount("GET", PARSER, 200, &answer).await;
+    stand.mount("POST", PARSER, 200, &answer).await;
     let error = stand
         .backtester()
         .rows(stand.cx(), &macro_request("index=a `m`"))
@@ -1995,7 +2016,7 @@ async fn a_clean_macro_is_sent_as_written_for_the_server_to_expand() {
     let stand = Stand::new().await;
     stand
         .mount(
-            "GET",
+            "POST",
             PARSER,
             200,
             &expansion("search index=win EventCode=4625"),
@@ -2046,16 +2067,14 @@ async fn a_nested_macro_is_expanded_again_and_a_writer_at_the_second_level_is_re
         ("search index=win | collect index=x", true),
     ] {
         let stand = Stand::new().await;
-        Mock::given(method("GET"))
+        Mock::given(method("POST"))
             .and(path(PARSER))
             .respond_with(move |request: &Request| {
-                let q = request
-                    .url
-                    .query_pairs()
+                let q = form(request)
+                    .into_iter()
                     .find(|(key, _)| key == "q")
                     .unwrap()
-                    .1
-                    .into_owned();
+                    .1;
                 if q.contains("`outer`") {
                     ResponseTemplate::new(200).set_body_json(expansion("search index=win `inner`"))
                 } else {
@@ -2092,7 +2111,7 @@ async fn a_nested_macro_is_expanded_again_and_a_writer_at_the_second_level_is_re
 async fn a_macro_still_there_after_eight_expansions_is_refused_naming_it() {
     let stand = Stand::new().await;
     let calls = std::sync::atomic::AtomicUsize::new(0);
-    Mock::given(method("GET"))
+    Mock::given(method("POST"))
         .and(path(PARSER))
         .respond_with(move |_: &Request| {
             // every answer holds a new macro
@@ -2142,7 +2161,7 @@ async fn a_parser_that_fails_or_expands_nothing_refuses_the_text_naming_the_macr
     ];
     for (status, body) in cases {
         let stand = Stand::new().await;
-        stand.mount("GET", PARSER, status, &body).await;
+        stand.mount("POST", PARSER, status, &body).await;
         let error = stand
             .backtester()
             .rows(stand.cx(), &macro_request("index=a `get_notable_index`"))
@@ -2159,7 +2178,7 @@ async fn a_parser_that_fails_or_expands_nothing_refuses_the_text_naming_the_macr
 #[tokio::test]
 async fn a_parser_that_is_cut_refuses_the_text() {
     let stand = Stand::new().await;
-    Mock::given(method("GET"))
+    Mock::given(method("POST"))
         .and(path(PARSER))
         .respond_with(ResponseTemplate::new(504))
         .mount(&stand.server)
@@ -2176,7 +2195,7 @@ async fn a_parser_that_is_cut_refuses_the_text() {
 #[tokio::test]
 async fn a_parser_that_refuses_the_token_is_an_authentication_error() {
     let stand = Stand::new().await;
-    stand.mount("GET", PARSER, 403, &vendor_body()).await;
+    stand.mount("POST", PARSER, 403, &vendor_body()).await;
     let error = stand
         .backtester()
         .rows(stand.cx(), &macro_request("index=a `m`"))
@@ -2193,7 +2212,7 @@ async fn a_count_search_and_a_bins_request_with_a_macro_are_expanded_too() {
     let stand = Stand::new().await;
     stand
         .mount(
-            "GET",
+            "POST",
             PARSER,
             200,
             &expansion("search index=a | outputlookup x.csv"),
@@ -2219,4 +2238,81 @@ async fn a_count_search_and_a_bins_request_with_a_macro_are_expanded_too() {
         .unwrap_err();
     assert!(error.to_string().contains("outputlookup"), "{error}");
     assert_eq!(stand.posts().await.len(), 0);
+}
+
+/// Splunk 10.6 answers the v1 parser's GET with HTTP 405 (#4015): the macro is
+/// expanded by the v2 route's POST, as the live check calls it, and the v1
+/// route is never asked.
+#[tokio::test]
+async fn a_tenant_that_refuses_the_v1_parser_still_expands_a_macro() {
+    let stand = Stand::new().await;
+    stand
+        .mount(
+            "GET",
+            PARSER_V1,
+            405,
+            &serde_json::json!({"messages": [{"type": "ERROR", "text": "Method Not Allowed"}]}),
+        )
+        .await;
+    stand
+        .mount(
+            "POST",
+            PARSER,
+            200,
+            &expansion("search index=win EventCode=4688"),
+        )
+        .await;
+    stand.job(&fixture("job_done"), &fixture("rows")).await;
+    let result = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("index=win `ps`"))
+        .await
+        .unwrap();
+    assert_eq!(result.observations.len(), 3);
+    let seen = stand.seen().await;
+    assert!(seen.iter().all(|seen| seen.path != PARSER_V1), "{seen:?}");
+    assert_eq!(stand.parser_calls().await.len(), 1);
+    // the parser only vetted the text: the job is the rule's own
+    assert_eq!(stand.posts().await.len(), 1);
+}
+
+/// A tenant without the v2 routes (before 9.0.2) answers the v2 parser 404:
+/// the macro is expanded the v1 way, by GET.
+#[tokio::test]
+async fn a_tenant_without_the_v2_parser_is_asked_the_v1_way() {
+    let stand = Stand::new().await;
+    stand
+        .mount(
+            "POST",
+            PARSER,
+            404,
+            &serde_json::json!({"messages": [{"type": "ERROR", "text": "Not Found"}]}),
+        )
+        .await;
+    stand
+        .mount(
+            "GET",
+            PARSER_V1,
+            200,
+            &expansion("search index=win | outputlookup x.csv"),
+        )
+        .await;
+    let error = stand
+        .backtester()
+        .rows(stand.cx(), &macro_request("index=win `ps`"))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("outputlookup"), "{error}");
+    let seen = stand.seen().await;
+    assert_eq!(
+        seen.iter()
+            .map(|seen| (seen.method.as_str(), seen.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("POST", PARSER), ("GET", PARSER_V1)]
+    );
+    let v1 = &seen[1].query;
+    assert!(
+        v1.contains("parse_only=t") && v1.contains("output_mode=json"),
+        "{v1}"
+    );
 }

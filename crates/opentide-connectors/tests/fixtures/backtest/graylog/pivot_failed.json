@@ -1,0 +1,34 @@
+{
+  "synthetic": "synthetic: the data is synthetic (a throwaway Graylog 6.3.5 seeded by a generator); the shape of the answer is what that tenant returned: a pivot whose query OpenSearch cannot run (a Lucene syntax error) answers HTTP 200, with `errors` and no result for the search type.",
+  "status": 200,
+  "body": {
+    "execution": {
+      "done": true,
+      "cancelled": false,
+      "completed_exceptionally": true
+    },
+    "results": {
+      "q": {
+        "query": {
+          "id": "q"
+        },
+        "execution_stats": {
+          "duration": 71
+        },
+        "search_types": {},
+        "errors": [
+          {
+            "type": "search_type",
+            "description": "OpenSearch exception [type=search_phase_execution_exception, reason=all shards failed].",
+            "search_type_id": "count",
+            "query_id": "q"
+          }
+        ],
+        "state": "COMPLETED"
+      }
+    },
+    "id": "6b25003deafcaaa159149c89",
+    "search_id": "6b25003deafcaaa159149c87",
+    "owner": "admin"
+  }
+}

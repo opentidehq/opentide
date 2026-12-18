@@ -6,12 +6,12 @@
     "tests/cassettes/graylog/client.py",
     "query"
   ],
-  "digest": "sha256:087af54600aa386f89ce77523415e5bacc078c16bbda1b5dadc3aca59143a1ce",
+  "digest": "sha256:071c644c076bb47f4d3f45328084a7d020c37f7c1252e3c65fca439777a22ebb",
   "interactions": [
     {
       "request": {
         "method": "GET",
-        "url": "https://graylog-tenant.invalid/api/system",
+        "url": "https://graylog-tenant.invalid/api/",
         "headers": [
           [
             "accept",
@@ -85,7 +85,7 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://graylog-63.invalid/api/system",
+        "url": "https://graylog-63.invalid/api/",
         "headers": [
           [
             "accept",

@@ -82,6 +82,10 @@ export NO_PROXY=splunk.internal.example
 opentide --proxy http://proxy.internal.example:8080 deploy --strategy RELEASE
 ```
 
+A proxy that closes a keep-alive connection as opentide reuses it fails the request with `connection closed before message completed`. A request that is safe to send twice (a read, a query, a write marked idempotent) is sent once more on a new connection, so the run does not fail on it; a create or an update is never sent twice, and fails with that message.
+
+A proxy that forwards the request to the tenant as HTTP/1.0 (tinyproxy does, whatever the client sent) can break an answer the tenant streams: Elasticsearch answers an HTTP/1.0 `POST /_query` with `HTTP/1.0 200 OK` and `Transfer-Encoding: chunked` together, which HTTP/1.1 forbids, and `opentide query` fails with `unexpected transfer-encoding parsed`. The answer is the tenant's, not opentide's to repair: use a proxy that speaks HTTP/1.1 to the tenant (Squid does), or set `NO_PROXY` for that tenant. Deploy, drift and the live checks are not streamed and work through such a proxy.
+
 A `proxy` key under a tenant's `[tenants.setup]`, in `deployment.toml` `[proxy]` or in `[cve]` is retired: the command fails and names `opentide --proxy`. For pipelines behind a proxy, see [CI/CD → Behind a proxy or a private CA](../usage/workflows/ci-cd.md#behind-a-proxy-or-a-private-ca).
 
 ## Debug

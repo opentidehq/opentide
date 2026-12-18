@@ -2,8 +2,14 @@
 
 ``opentide --proxy http://127.0.0.1:<port>`` sends a tenant's requests through it; the step then
 reads the proxy's own access log to prove the tenant's requests went that way. The proxy is
-tinyproxy (about 9 MB), pinned by digest, on the host's network so that it reaches the tenant's
+Squid (about 300 MB), pinned by digest, on the host's network so that it reaches the tenant's
 published port on the loopback, and removed when the step ends.
+
+Squid and not tinyproxy (the proxy this step used through #4025): tinyproxy forwards every request
+to the tenant as HTTP/1.0, and Elasticsearch answers an HTTP/1.0 request to ``POST /_query`` with
+``HTTP/1.0 200`` and ``Transfer-Encoding: chunked`` together, which no HTTP/1.1 client accepts
+(hyper: "unexpected transfer-encoding parsed"). The fault is the pair's, not opentide's; Squid
+speaks HTTP/1.1 to the tenant, as a corporate proxy does.
 
 ``opentide`` reaches a loopback tenant directly whatever ``--proxy`` says, so the step gives the
 tenant a name only the proxy can resolve (``TENANT_HOST``, mapped to 127.0.0.1 in the proxy's
@@ -22,27 +28,35 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-#: ``repository@digest`` of the proxy image: the manifest list of vimagick/tinyproxy (tinyproxy
-#: 1.11.0), as Docker Hub and mirror.gcr.io both serve it.
-IMAGE_REPOSITORY = "vimagick/tinyproxy"
-IMAGE_DIGEST = "sha256:72b441b95ee1e641af948f68f09492f9f795ead72b73954414e339168c98ad8c"
+#: ``repository@digest`` of the proxy image: the manifest list of ubuntu/squid (Squid 6.13), as
+#: Docker Hub and mirror.gcr.io both serve it.
+IMAGE_REPOSITORY = "ubuntu/squid"
+IMAGE_DIGEST = "sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029"
 #: Registries tried in turn: a registry answers a burst of pulls with 429.
 REGISTRIES = ("docker.io", "mirror.gcr.io")
 
 #: The name the tenant has when it is reached through the proxy (``.test`` is reserved: no DNS).
 TENANT_HOST = "tenant.e2e.test"
 
-#: The configuration: every client the loopback allows, every CONNECT port, and a log line per
-#: request on stderr (``docker logs``).
+#: Where Squid writes its access log in the container.
+ACCESS_LOG = "/var/log/squid/access.log"
+
+#: The configuration: every client the loopback allows, every port (CONNECT included), no cache,
+#: no ``Via`` or ``X-Forwarded-For``, and a line per request, ``GET http://host:port/path 200``
+#: or ``CONNECT host:port 200`` for a TLS tunnel.
 CONFIG = """\
-User nobody
-Group nobody
-Port {port}
-Listen 127.0.0.1
-Timeout 600
-LogLevel Info
-MaxClients 100
-DisableViaHeader Yes
+http_port 127.0.0.1:{port}
+acl everyone src all
+http_access allow everyone
+logformat e2e %rm %ru %>Hs
+access_log stdio:/var/log/squid/access.log e2e
+cache deny all
+cache_log /dev/stderr
+pid_filename /var/run/squid/squid.pid
+forwarded_for delete
+via off
+dns_v4_first on
+shutdown_lifetime 1 seconds
 """
 
 
@@ -86,18 +100,19 @@ class ProxyContainer:
         return f"http://127.0.0.1:{self.port}"
 
     def log_lines(self) -> list[str]:
-        """Every line the proxy logged so far."""
-        done = docker_run("logs", self.name)
-        return (done.stdout + done.stderr).splitlines()
+        """Every line the proxy logged so far: its access log, then its own messages."""
+        done = docker_run("exec", self.name, "cat", ACCESS_LOG)
+        own = docker_run("logs", self.name)
+        return (done.stdout + own.stdout + own.stderr).splitlines()
 
     def requests(self, host: str = TENANT_HOST) -> list[str]:
-        """The requests the proxy logged for *host*: ``Request (file descriptor 8): GET
-        http://host:port/path HTTP/1.1`` for a plain request, ``... CONNECT host:port ...`` for
-        a TLS tunnel."""
-        return [line for line in self.log_lines() if REQUEST.search(line) and host in line]
+        """The requests the proxy logged for *host*: ``GET http://host:port/path 200`` for a
+        plain request, ``CONNECT host:port 200`` for a TLS tunnel."""
+        return [line for line in self.log_lines() if REQUEST.match(line) and host in line]
 
 
-REQUEST = re.compile(r"Request \(file descriptor")
+#: An access log line: the method, then the URL. Squid's own messages start with a date.
+REQUEST = re.compile(r"[A-Z]+ \S+ \d{3}$")
 
 
 @contextlib.contextmanager
@@ -108,7 +123,7 @@ def running(
     if shutil.which("docker") is None:
         raise RuntimeError("docker is not installed")
     image = pull_image(log)
-    config = workdir / "tinyproxy.conf"
+    config = workdir / "squid.conf"
     config.write_text(CONFIG.format(port=port), encoding="utf-8")
     hosts = workdir / "proxy-hosts"
     hosts.write_text(f"127.0.0.1 localhost\n127.0.0.1 {TENANT_HOST}\n", encoding="utf-8")
@@ -121,14 +136,10 @@ def running(
         "--network",
         "host",
         "-v",
-        f"{config}:/etc/tinyproxy/tinyproxy.conf:ro",
+        f"{config}:/etc/squid/squid.conf:ro",
         "-v",
         f"{hosts}:/etc/hosts:ro",
         image,
-        "tinyproxy",
-        "-d",
-        "-c",
-        "/etc/tinyproxy/tinyproxy.conf",
     )
     try:
         if done.returncode != 0:

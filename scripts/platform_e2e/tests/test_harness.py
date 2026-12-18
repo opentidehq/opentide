@@ -467,19 +467,27 @@ class ProxyTests(unittest.TestCase):
 
     def test_the_proxy_listens_on_the_loopback_and_logs_requests(self) -> None:
         text = proxy.CONFIG.format(port=1234)
-        self.assertIn("Port 1234", text)
-        self.assertIn("Listen 127.0.0.1", text)
-        self.assertIn("LogLevel Info", text)
+        self.assertIn("http_port 127.0.0.1:1234", text)
+        self.assertIn("access_log stdio:" + proxy.ACCESS_LOG, text)
+        self.assertIn("logformat e2e %rm %ru %>Hs", text)
+
+    def test_the_proxy_speaks_http_1_1_to_the_tenant(self) -> None:
+        # tinyproxy forwards as HTTP/1.0, and Elasticsearch then answers `_query` with
+        # `Transfer-Encoding: chunked` on an HTTP/1.0 response (#4025): the step's proxy is not it.
+        self.assertNotIn("tinyproxy", proxy.IMAGE_REPOSITORY)
 
     def test_a_request_line_is_counted_and_a_start_up_line_is_not(self) -> None:
-        line = (
-            "INFO Jan 01 00:00:00 [1]: Request (file descriptor 4): "
-            "GET http://tenant.e2e.test:29000/api HTTP/1.1"
-        )
-        self.assertTrue(proxy.REQUEST.search(line))
-        self.assertFalse(
-            proxy.REQUEST.search("INFO Jan 01 00:00:00 [1]: Setting the various signals.")
-        )
+        for line in (
+            "GET http://tenant.e2e.test:29000/api 200",
+            "POST http://tenant.e2e.test:29000/_query 200",
+            "CONNECT tenant.e2e.test:443 200",
+        ):
+            self.assertTrue(proxy.REQUEST.match(line), line)
+        for line in (
+            "2026/12/18 11:16:33| Accepting HTTP Socket connections at conn2",
+            "2026/12/18 11:16:34| storeLateRelease: released 0 objects",
+        ):
+            self.assertFalse(proxy.REQUEST.match(line), line)
 
 
 class SelectionTests(unittest.TestCase):

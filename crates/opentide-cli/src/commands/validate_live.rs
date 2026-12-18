@@ -2936,7 +2936,7 @@ async fn elastic_rule(
     }
     warnings.extend(codes);
     let index: Vec<String> = setup.index.clone().unwrap_or_default();
-    match connector.checks(context, &block, &index).await {
+    match connector.live_checks(context, &block, &index).await {
         Ok(found) => {
             for warning in found {
                 tracing::warn!(

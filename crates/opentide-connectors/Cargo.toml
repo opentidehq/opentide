@@ -87,6 +87,8 @@ vstd.workspace = true
 # through the transport `opentide serve` installs (its client's
 # `opentide/fetch`), and tokio's net, its threads and ring's C are left out.
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
+# `is_incomplete_message`: a connection closed before the answer (#4025).
+hyper.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
