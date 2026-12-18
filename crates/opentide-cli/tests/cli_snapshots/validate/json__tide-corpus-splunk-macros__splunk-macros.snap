@@ -1,0 +1,184 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-splunk-macros/splunk-macros
+---
+args: opentide --json validate
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "failed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "failed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "passed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json explain splunk_macro_definition",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
+  "report": {
+    "issues": [
+      {
+        "code": "splunk_macro_definition",
+        "column": 14,
+        "context": {
+          "source": "engine"
+        },
+        "end_column": 28,
+        "end_line": 25,
+        "explain": "opentide explain splunk_macro_definition",
+        "field_path": [],
+        "file_path": "<WS>/.opentide/configurations/platforms/splunk.toml",
+        "fix": null,
+        "help": null,
+        "line": 25,
+        "message": "the definition of `corp_broken(1)(1)` does not parse as a search fragment: spl_parse_error: unbalanced parentheses: this '(' is never closed",
+        "object_type": "configuration",
+        "object_uuid": "",
+        "path": ".opentide/configurations/platforms/splunk.toml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": null
+      },
+      {
+        "code": "splunk_macro_name",
+        "column": 8,
+        "context": {
+          "file": "platforms/splunk.toml"
+        },
+        "end_column": 24,
+        "end_line": 23,
+        "explain": "opentide explain splunk_macro_name",
+        "field_path": [],
+        "file_path": "<WS>/.opentide/configurations/platforms/splunk.toml",
+        "fix": null,
+        "help": null,
+        "line": 23,
+        "message": "'corp_broken(1)' is not a macro name (`[A-Za-z0-9_-]+`): write the arguments in `args`, not the count in the name",
+        "object_type": "configuration",
+        "object_uuid": "",
+        "path": ".opentide/configurations/platforms/splunk.toml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": null
+      },
+      {
+        "code": "splunk_macro_tenant",
+        "column": 20,
+        "context": {
+          "file": "platforms/splunk.toml"
+        },
+        "end_column": 24,
+        "end_line": 26,
+        "explain": "opentide explain splunk_macro_tenant",
+        "field_path": [],
+        "file_path": "<WS>/.opentide/configurations/platforms/splunk.toml",
+        "fix": null,
+        "help": null,
+        "line": 26,
+        "message": "the macro 'corp_broken(1)' names tenant 'dr', which is no Splunk tenant of platforms/splunk.toml",
+        "object_type": "configuration",
+        "object_uuid": "",
+        "path": ".opentide/configurations/platforms/splunk.toml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": null
+      },
+      {
+        "code": "splunk_macro_arity",
+        "column": 30,
+        "context": {
+          "language": "spl",
+          "platform": "splunk",
+          "position": {
+            "column": 30,
+            "end_column": 42,
+            "end_line": 27,
+            "line": 27
+          },
+          "source": "engine"
+        },
+        "end_column": 42,
+        "end_line": 27,
+        "explain": "opentide explain splunk_macro_arity",
+        "field_path": [
+          "configurations",
+          "splunk",
+          "query"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0003-splunk-spl.yaml",
+        "fix": null,
+        "help": "opentide explain splunk_macro_arity describes it",
+        "line": 27,
+        "message": "`corp_hosts` takes 1 argument(s) on tenant 'prod', not 0: `corp_hosts` is not defined there",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000003",
+        "path": "objects/rules/rule-0003-splunk-spl.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 26
+      }
+    ],
+    "ok": false,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 12,
+      "parallel": "<CORES>",
+      "queries_checked": 8,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": []
+  },
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "errors": 4,
+    "files": 2,
+    "fixable": 0,
+    "objects": 12,
+    "queries": 8,
+    "warning_files": 0,
+    "warnings": 0
+  },
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

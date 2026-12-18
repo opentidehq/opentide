@@ -1,0 +1,10 @@
+# splunk_macro_cycle: two macros that call each other on one tenant.
+[[macros]]
+name = "corp_a"
+definition = "`corp_b` EventCode=1"
+tenants = ["splunk-prod"]
+
+[[macros]]
+name = "corp_b"
+definition = "index=main `corp_a`"
+tenants = ["splunk-prod"]

@@ -28,6 +28,7 @@ pub mod backtest;
 pub mod config;
 #[cfg(feature = "queries")]
 pub mod queries;
+pub mod splunk_macros;
 pub mod sysdig_falco;
 pub mod sysdig_setup;
 pub mod tide;
@@ -111,6 +112,19 @@ pub trait WorkspaceHost {
         None
     }
 
+    /// The workspace's Splunk search macros (the `[[macros]]` of
+    /// `.opentide/configurations/platforms/splunk.toml`, the Splunk tenants
+    /// with their apps and their snapshots, read by
+    /// `opentide_workspace::splunk_macros::workspace`): a Splunk rule's
+    /// backtick calls resolve and expand against them per tenant
+    /// (splunk-macros-1.0, #3554). `None` (the default): none, and the calls
+    /// stay opaque.
+    fn splunk_macros(
+        &self,
+    ) -> Option<std::sync::Arc<opentide_core::splunk_macros::MacroWorkspace>> {
+        None
+    }
+
     /// The policies of each Sysdig tenant's snapshot (`opentide sync
     /// sysdig`, `.opentide/catalogs/sysdig/<tenant>/`) that a rule's
     /// `configurations.sysdig.policies` is completed and checked against
@@ -125,7 +139,9 @@ pub trait WorkspaceHost {
 /// ([`WorkspaceHost::falco_definitions`]).
 pub(crate) fn with_sysdig<R>(host: &dyn WorkspaceHost, f: impl FnOnce() -> R) -> R {
     crate::tide::with_sysdig_tenants(host.sysdig_tenants(), || {
-        crate::tide::with_falco_definitions(host.falco_definitions(), f)
+        crate::tide::with_falco_definitions(host.falco_definitions(), || {
+            crate::tide::with_splunk_macros(host.splunk_macros(), f)
+        })
     })
 }
 
@@ -878,6 +894,9 @@ pub fn hover(
                         with_sysdig(host, || crate::tide::falco_context(text, &inj.field_path));
                     return opentide_falco::hover(&inj.inner, inner, &ctx);
                 }
+                if let Some(md) = splunk_macro_hover(host, text, &inj, inner) {
+                    return Some(md);
+                }
                 return query_hover(inj.language, &inj.inner, inner, &inj.platform);
             }
             // Only a Sysdig rule, and only with snapshots, pays for the
@@ -895,6 +914,73 @@ pub fn hover(
         }
         query => query_hover(query, text, offset, ""),
     }
+}
+
+/// Whether `inj` is a Splunk rule's query, whose macro calls resolve
+/// against the workspace's macros (splunk-macros-1.0).
+fn splunk_rule_query(inj: &crate::tide::InjectedQuery) -> bool {
+    inj.language == LanguageId::Spl
+        && inj.platform == "splunk"
+        && inj.field_path.first().map(String::as_str) == Some("configurations")
+}
+
+/// The hover of a macro call in a Splunk rule's query: where it resolves on
+/// each tenant, its definition and its expansion.
+fn splunk_macro_hover(
+    host: &dyn WorkspaceHost,
+    text: &str,
+    inj: &crate::tide::InjectedQuery,
+    inner: usize,
+) -> Option<String> {
+    if !splunk_rule_query(inj) {
+        return None;
+    }
+    let named = crate::tide::splunk_macros::object_tenants(text);
+    crate::tide::with_splunk_macros(host.splunk_macros(), || {
+        crate::tide::splunk_macros::hover(&inj.inner, inner, named.as_deref())
+    })
+}
+
+/// The macro names a Splunk rule's query offers inside a call being typed,
+/// with their signatures.
+fn splunk_macro_completions(
+    host: &dyn WorkspaceHost,
+    text: &str,
+    inj: &crate::tide::InjectedQuery,
+    query: &str,
+    at: usize,
+) -> Option<Vec<CompletionItem>> {
+    if !splunk_rule_query(inj) {
+        return None;
+    }
+    let named = crate::tide::splunk_macros::object_tenants(text);
+    crate::tide::with_splunk_macros(host.splunk_macros(), || {
+        crate::tide::splunk_macros::completions(query, at, named.as_deref())
+    })
+}
+
+/// The `[[macros]]` entry of `platforms/splunk.toml` that the call at byte
+/// `offset` of the Tide object `text` resolves to, by its index among the
+/// file's entries: on the first tenant the rule deploys to where it resolves
+/// to the file. `None` off a call, or for a call the file does not define.
+pub fn splunk_macro_entry(host: &dyn WorkspaceHost, text: &str, offset: usize) -> Option<usize> {
+    let (text, offset) = opentide_core::strip_bom_at(text, offset);
+    let (inj, inner) = crate::tide::injection_at_offset(text, offset)?;
+    if !splunk_rule_query(&inj) {
+        return None;
+    }
+    let workspace = host.splunk_macros()?;
+    let call = crate::tide::splunk_macros::call_at(&inj.inner, inner)?;
+    let named = crate::tide::splunk_macros::object_tenants(text);
+    crate::tide::splunk_macros::resolutions(&workspace, named.as_deref(), &call.name, call.arity())
+        .into_iter()
+        .find_map(|(_, found)| match found {
+            Ok(opentide_core::splunk_macros::Found::Macro(m)) => match m.origin {
+                opentide_core::splunk_macros::Origin::File(index) => Some(index),
+                opentide_core::splunk_macros::Origin::Snapshot => None,
+            },
+            _ => None,
+        })
 }
 
 /// Hover inside one query language: its engine's, then, for the Elastic
@@ -968,6 +1054,9 @@ pub fn completions(
                 let mut query = inj.inner.clone();
                 query.insert_str(inner, &typed);
                 let at = inner + typed.len();
+                if let Some(items) = splunk_macro_completions(host, text, &inj, &query, at) {
+                    return items;
+                }
                 return query_completions(inj.language, &query, at, &inj.platform);
             }
             if let Some(policies) = sysdig_policies_for(host, text) {

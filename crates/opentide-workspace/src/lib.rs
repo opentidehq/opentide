@@ -46,6 +46,7 @@ mod paths;
 pub mod review;
 pub mod root;
 pub mod session;
+pub mod splunk_macros;
 pub mod state;
 pub mod sysdig_falco;
 pub mod validate;

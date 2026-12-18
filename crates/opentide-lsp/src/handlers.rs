@@ -1141,6 +1141,7 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                         // The Falco entries and the Sysdig tenants it names
                         // are configuration.
                         session.roots[root].drop_falco();
+                        session.roots[root].drop_splunk();
                         session.touch();
                     }
                 }
@@ -1172,20 +1173,29 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         } else if normalized.contains(".opentide/configurations/") {
             configuration_changed(session, &path);
             everything = true;
-        } else if is_sysdig_snapshot(&normalized) {
-            // Every open Sysdig rule reads the snapshots: its analysis is
-            // out of date ([`Session::sysdig_policies`] reads them again), and
-            // its names resolve against them (#3493).
-            if let Some(root) = session.root_for(&path).and_then(|i| session.roots.get(i)) {
-                root.drop_sysdig();
-            }
-            session.touch();
+        } else if is_splunk_snapshot(&normalized) || is_sysdig_snapshot(&normalized) {
+            snapshot_changed(session, &path, is_sysdig_snapshot(&normalized));
             everything = true;
         }
     }
     if everything {
         session.mark_all();
     }
+}
+
+/// A tenant's snapshot changed. Every open Splunk rule's calls resolve
+/// against the Splunk snapshots (splunk-macros-1.0); every open Sysdig rule
+/// reads the Sysdig ones: its analysis is out of date
+/// ([`Session::sysdig_policies`] reads them again), and its names resolve
+/// against them (#3493). `.opentide/catalogs` itself holds both.
+fn snapshot_changed(session: &Session, path: &str, sysdig: bool) {
+    if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
+        if sysdig {
+            root.drop_sysdig();
+        }
+        root.drop_splunk();
+    }
+    session.touch();
 }
 
 /// A tenant's Falco state file changed: the ids deploy recorded say which
@@ -1204,6 +1214,12 @@ fn falco_state_changed(session: &Session, path: &str) {
 fn is_falco_state(path: &str) -> bool {
     path.ends_with("/.opentide/states/sysdig-falco")
         || path.contains("/.opentide/states/sysdig-falco/")
+}
+
+/// Whether `path` (with `/` separators) is a Splunk tenant's snapshot or
+/// the folder holding them (`.opentide/catalogs/splunk/`).
+fn is_splunk_snapshot(path: &str) -> bool {
+    path.ends_with("/.opentide/catalogs/splunk") || path.contains("/.opentide/catalogs/splunk/")
 }
 
 /// Whether `path` (with `/` separators) is a Sysdig tenant's snapshot or a
@@ -1240,6 +1256,8 @@ fn configuration_changed(session: &Session, path: &str) {
         // The Falco entries are `sysdig.toml`'s, and so are the configured
         // Sysdig tenants a rule that names none reaches.
         root.drop_falco();
+        // The Splunk macros are `splunk.toml`'s, with its tenants' apps.
+        root.drop_splunk();
         root.checks.borrow_mut().changed([PathBuf::from(path)]);
     }
 }
@@ -1779,6 +1797,11 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
         crate::falco_config::is_falco_configuration(&path)
             .then(|| crate::falco_config::hover(&doc.text, offset))
             .flatten()
+    })
+    .or_else(|| {
+        crate::splunk_config::is_splunk_configuration(&path)
+            .then(|| crate::splunk_config::hover(&doc.text, offset))
+            .flatten()
     });
     let value = if let Some(value) = setup {
         value
@@ -2198,6 +2221,11 @@ fn handle_definition(
 ) -> Option<lsp::GotoDefinitionResponse> {
     let position = &params.text_document_position_params;
     let doc = session.docs.get(position.text_document.uri.as_str())?;
+    if doc.language == LanguageId::TideYaml
+        && let Some(location) = splunk_macro_location(session, doc, position.position)
+    {
+        return Some(lsp::GotoDefinitionResponse::Scalar(location));
+    }
     let Some(uuid) = uuid_at(&doc.text, position.position) else {
         // A YARA string or rule.
         let at = offset(&doc.text, position.position);
@@ -2211,6 +2239,33 @@ fn handle_definition(
     let workspace = workspace_index(&host);
     let object = opentide_analysis::tide::definition(&workspace, &uuid)?;
     object_location(&host, &object.path, &uuid).map(lsp::GotoDefinitionResponse::Scalar)
+}
+
+/// Where the Splunk macro a rule's call at `position` resolves to is defined:
+/// its entry's `name` in `platforms/splunk.toml`, as the editor holds the
+/// file, else as it is on disk (splunk-macros-1.0).
+fn splunk_macro_location(
+    session: &Session,
+    doc: &Document,
+    position: lsp::Position,
+) -> Option<lsp::Location> {
+    let at = offset(&doc.text, position);
+    let host = session.host(doc.root);
+    let index = opentide_analysis::splunk_macro_entry(&host, &doc.text, at)?;
+    let root = doc.root.and_then(|i| session.roots.get(i))?;
+    let path = root.path.join(opentide_workspace::splunk_macros::FILE);
+    let uri = file_uri(&path.display().to_string())?;
+    let text = session
+        .docs
+        .get(uri.as_str())
+        .map(|open| open.text.clone())
+        .or_else(|| crate::session::read_text(&path).ok())?;
+    let text = opentide_core::strip_bom(&text);
+    let span = crate::splunk_config::entry_location(text, index)?;
+    Some(lsp::Location {
+        uri,
+        range: span_range(text, ByteSpan::new(span.start, span.end)),
+    })
 }
 
 /// The spans of the YARA string or rule at a position, in the document.

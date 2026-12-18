@@ -67,6 +67,17 @@ A tenant without a snapshot is not checked.
 
 A sync that changes a snapshot reaches open rules at once when the editor watches files (the server asks to watch `.opentide/catalogs/sysdig/`); otherwise with the next request.
 
+### Splunk search macros
+
+In a Splunk rule's `configurations.splunk.query`, the server reads the `[[macros]]` of `.opentide/configurations/platforms/splunk.toml` and the tenants' snapshots under `.opentide/catalogs/splunk/<tenant>/`, as [`opentide validate`](./validate.md) does ([Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros)). Without an entry or a snapshot, nothing below is offered or reported.
+
+- **Diagnostics:** each backtick call is resolved for every tenant the rule deploys to, and the search is checked with the calls expanded: [`splunk_macro_unknown`](./diagnostics.md#splunk_macro_unknown), [`splunk_macro_arity`](./diagnostics.md#splunk_macro_arity), [`splunk_macro_not_deployed`](./diagnostics.md#splunk_macro_not_deployed), [`splunk_macro_not_visible`](./diagnostics.md#splunk_macro_not_visible), [`splunk_macro_call`](./diagnostics.md#splunk_macro_call), [`splunk_macro_cycle`](./diagnostics.md#splunk_macro_cycle), [`splunk_macro_depth`](./diagnostics.md#splunk_macro_depth) and [`splunk_macro_expansion`](./diagnostics.md#splunk_macro_expansion), each at the call.
+- **Completion** after a backtick lists the macros the rule's tenants can see, each with its stanza and sharing (`corp_hosts(1) (global)`).
+- **Hover** over a call shows, per tenant, the macro it resolves to, its description and its expansion.
+- **Go to definition** on a call opens its `[[macros]]` entry in `splunk.toml`.
+
+In `platforms/splunk.toml` itself, the `[[macros]]` entries report what `opentide validate` reports of them, for the open buffer and the closed file: the entries' checks (`splunk_macro_config`, `splunk_macro_tenant`, `splunk_macro_name`, `splunk_macro_args`, `splunk_macro_duplicate`, `splunk_macro_cycle`) and `splunk_macro_definition` at a definition or `validation` that does not parse. Hovering an entry's `name` shows its stanza, sharing and tenants. The server reads the file and the snapshots again when a watcher reports a change, or on each batch for a client that watches nothing.
+
 ### Languages
 
 The server picks each document's language once, when the editor opens it:

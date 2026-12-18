@@ -508,6 +508,20 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
+| [`splunk_macro_args`](#splunk_macro_args) | An argument name of a `[[macros]]` entry is not valid, or is given twice. |
+| [`splunk_macro_arity`](#splunk_macro_arity) | A Splunk rule calls a macro with an argument count that no macro of that name has. |
+| [`splunk_macro_call`](#splunk_macro_call) | A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`. |
+| [`splunk_macro_config`](#splunk_macro_config) | `macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape. |
+| [`splunk_macro_cycle`](#splunk_macro_cycle) | Search macros call each other in a cycle. |
+| [`splunk_macro_definition`](#splunk_macro_definition) | A macro's `definition`, or its `validation`, does not parse on its own. |
+| [`splunk_macro_depth`](#splunk_macro_depth) | Expanding a Splunk rule's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes. |
+| [`splunk_macro_duplicate`](#splunk_macro_duplicate) | Two enabled `[[macros]]` entries define one macro on a tenant. |
+| [`splunk_macro_expansion`](#splunk_macro_expansion) | With its macro calls expanded, a Splunk rule's search does not parse. |
+| [`splunk_macro_name`](#splunk_macro_name) | A `[[macros]]` entry's `name` is not a Splunk macro name. |
+| [`splunk_macro_not_deployed`](#splunk_macro_not_deployed) | A Splunk rule calls a macro that `platforms/splunk.toml` defines for other tenants, not for one the rule reaches. |
+| [`splunk_macro_not_visible`](#splunk_macro_not_visible) | A Splunk rule calls a macro that exists only in another app, shared with that app alone. |
+| [`splunk_macro_tenant`](#splunk_macro_tenant) | A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`. |
+| [`splunk_macro_unknown`](#splunk_macro_unknown) | A Splunk rule calls a macro that no step of the resolution holds. |
 | [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
 | [`sysdig_definition_duplicate`](#sysdig_definition_duplicate) | A name is defined more than once across the block's macros and lists. |
 | [`sysdig_definition_name`](#sysdig_definition_name) | A block macro or list name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
@@ -9602,6 +9616,231 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
+
+## splunk_macro_args
+
+An argument name of a `[[macros]]` entry is not valid, or is given twice.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the argument. Each name of `args` matches `^[A-Za-z0-9_-]+$` and appears once, as Splunk's `macros.conf` requires.
+
+### Example
+
+```text illustrative
+splunk_macro_args: the argument 'site' of macro 'corp_hosts' is named twice
+```
+
+### How to fix
+
+Rename the argument with letters, digits, `_` and `-` only, and give each argument a name of its own.
+
+## splunk_macro_arity
+
+A Splunk rule calls a macro with an argument count that no macro of that name has.
+
+Severity: an error; a warning when only the bundled catalogue knows the name. Splunk treats `name(1)` and `name(2)` as different macros, so this is an unknown macro that names its likely cause. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_arity: `corp_hosts` takes 1 argument(s) on tenant 'prod', not 0: `corp_hosts` is not defined there
+```
+
+### How to fix
+
+Call the macro with the arguments its `args` lists, or define the macro with this many.
+
+## splunk_macro_call
+
+A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`.
+
+Severity: error. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written. The arguments are split at the commas outside double quotes and nested parentheses; an empty argument, `name()`, unbalanced parentheses or quotes, or a backtick that is never closed is refused.
+
+### Example
+
+```text illustrative
+splunk_macro_call: the call's parentheses are not balanced
+```
+
+### How to fix
+
+Close the call with a backtick, balance its parentheses and quotes, and give every argument a value.
+
+## splunk_macro_config
+
+`macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the key or entry. An entry holds only `name`, `args`, `definition`, `iseval`, `validation`, `errormsg`, `description`, `app`, `sharing`, `tenants` and `enabled`; `name`, `definition` and `tenants` are set, `definition` is not blank, `tenants` is a non-empty array of strings, `sharing` is `app` or `global` (`private` is refused: a private macro is no one's to deploy), and `errormsg` needs a non-blank `validation`.
+
+### Example
+
+```text illustrative
+splunk_macro_config: [[macros]] needs `definition`
+```
+
+### How to fix
+
+Give the entry the keys it lacks, with the types above; remove a key Splunk macros do not have.
+
+## splunk_macro_cycle
+
+Search macros call each other in a cycle.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the first entry of the cycle, when the enabled entries on a tenant call each other in a cycle (a call in a definition resolves in the entry's own app). Also reported by the analysis engine at a rule's outermost call when expanding it reaches a macro that is already being expanded: Splunk refuses such a search.
+
+### Example
+
+```text illustrative
+splunk_macro_cycle: the macros on tenant 'prod' call each other in a cycle: `a` → `b` → `a`
+```
+
+### How to fix
+
+Break the cycle: inline what one of the macros needs instead of calling the other.
+
+## splunk_macro_definition
+
+A macro's `definition`, or its `validation`, does not parse on its own.
+
+Severity: error. Reported by the analysis engine on the `definition` (or `validation`) of a `[[macros]]` entry of `platforms/splunk.toml`, by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. Each `$arg$` is replaced by the neutral token `opentide_arg`; a plain definition is parsed as the arguments of a `search` command, and an `iseval` definition and a `validation` as an eval expression. A definition that is valid alone but breaks where it is called is `splunk_macro_expansion`, on the rule.
+
+### Example
+
+```text illustrative
+splunk_macro_definition: the definition of `corp_hosts(1)` does not parse as a search fragment: spl_parse_error: SPL syntax error: unexpected ')'
+```
+
+### How to fix
+
+Fix the definition so that it parses alone, such as by balancing its parentheses and quotes.
+
+## splunk_macro_depth
+
+Expanding a Splunk rule's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes.
+
+Severity: error, at the outermost call. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The budget holds for the whole search on a tenant, the calls of an expansion that was stopped included: a macro that calls another several times multiplies the calls at every level, so a fan-out a few levels deep reaches it well within the 16 levels; the call that reaches it, and every outermost call after it, stays as written. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_depth: the expansion of `a` on tenant 'prod' nests deeper than 16 macros
+splunk_macro_depth: the expansion of `b` on tenant 'prod' grows past 10000 calls or 1048576 bytes
+```
+
+### How to fix
+
+Flatten the macros: inline the innermost definitions into their callers. For the budget, call a macro once where it is called many times (a subsearch or an `eval` over its result), or split the search.
+
+## splunk_macro_duplicate
+
+Two enabled `[[macros]]` entries define one macro on a tenant.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the second entry's `name`. A macro is its name, its argument count and its app (the entry's `app`, else the tenant's): one enabled entry per tenant for each. And a name and argument count can be shared globally by one entry only.
+
+### Example
+
+```text illustrative
+splunk_macro_duplicate: the macro `corp_hosts(1)` is defined twice in app 'search' on tenant 'prod'
+```
+
+### How to fix
+
+Remove or disable (`enabled = false`) one of the entries, or narrow their `tenants` so that they do not meet.
+
+## splunk_macro_expansion
+
+With its macro calls expanded, a Splunk rule's search does not parse.
+
+Severity: error, at the outermost call in the rule, naming the macro chain and the SPL engine's own code and message. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written. Each call is replaced by its definition with every `$arg$` substituted (an `iseval` macro by a placeholder string), recursively, and the SPL engine checks the whole search.
+
+### Example
+
+```text illustrative
+splunk_macro_expansion: with `corp_piped` expanded on tenant 'prod', the search does not parse: spl_parse_error: SPL syntax error: expected a command before '|'
+```
+
+### How to fix
+
+Fix the definition so that it fits where it is called, or call the macro where its definition is valid.
+
+## splunk_macro_name
+
+A `[[macros]]` entry's `name` is not a Splunk macro name.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the `name`. A name matches `^[A-Za-z0-9_-]+$`: no space, no backtick and no argument count. The stanza name, such as `corp_hosts(1)`, is derived from `args`.
+
+### Example
+
+```text illustrative
+splunk_macro_name: 'corp_hosts(1)' is not a macro name (`[A-Za-z0-9_-]+`): write the arguments in `args`, not the count in the name
+```
+
+### How to fix
+
+Write the bare name, and list the arguments in `args`: `name = "corp_hosts"`, `args = ["site"]`.
+
+## splunk_macro_not_deployed
+
+A Splunk rule calls a macro that `platforms/splunk.toml` defines for other tenants, not for one the rule reaches.
+
+Severity: error. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_not_deployed: `corp_hosts(1)` is a macro that `platforms/splunk.toml` defines for other tenants, not for tenant 'dr'
+```
+
+### How to fix
+
+Add the tenant to the entry's `tenants`, or limit the rule's `tenants` to those that have the macro.
+
+## splunk_macro_not_visible
+
+A Splunk rule calls a macro that exists only in another app, shared with that app alone.
+
+Severity: error. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written. A macro with `sharing = "app"` is visible to searches of its own app; the rule's saved search runs in the tenant's `app`.
+
+### Example
+
+```text illustrative
+splunk_macro_not_visible: `corp_hosts(1)` is shared only in another app on tenant 'prod': a search in app 'search' cannot see it
+```
+
+### How to fix
+
+Share the macro globally (`sharing = "global"`), or define it in the rule's app.
+
+## splunk_macro_tenant
+
+A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) at the entry's `tenants`. An entry is defined on the tenants it names, and Splunk only has the ones the workspace configures.
+
+### Example
+
+```text illustrative
+splunk_macro_tenant: the macro 'corp_hosts' names tenant 'dr', which is no Splunk tenant of platforms/splunk.toml
+```
+
+### How to fix
+
+Name a tenant by the `name` of a `[[tenants]]` table of `platforms/splunk.toml`, or add the tenant there.
+
+## splunk_macro_unknown
+
+A Splunk rule calls a macro that no step of the resolution holds.
+
+Severity: an error when the tenant has a snapshot, a warning without one (the tenant may hold the macro). Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+
+### Example
+
+```text illustrative
+splunk_macro_unknown: `corp_nope` is not a known macro on tenant 'prod': the file does not define it and the tenant has no snapshot (`opentide sync splunk`)
+```
+
+### How to fix
+
+Define the macro in a `[[macros]]` entry of `platforms/splunk.toml`, fix the name, or refresh the tenant's snapshot.
 
 ## sysdig_create_unconfirmed
 

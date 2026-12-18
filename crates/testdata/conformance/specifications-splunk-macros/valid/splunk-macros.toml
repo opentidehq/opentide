@@ -1,0 +1,30 @@
+# Splunk search macros, every key (illustrative).
+# The [[macros]] tables of .opentide/configurations/platforms/splunk.toml (splunk-macros-1.0)
+[[macros]]
+name = "corp_process_by_user"
+args = ["user", "process"]
+definition = '`corp_windows_process` user="$user$" process_name="$process$"'
+iseval = false
+validation = 'len("$process$") > 0'
+errormsg = "process must not be empty"
+description = "Process creations by one user on the corporate Windows hosts."
+app = "search"
+sharing = "app"
+tenants = ["splunk-prod"]
+enabled = true
+
+[[macros]]
+name = "corp_windows_process"
+definition = 'index=wineventlog sourcetype="XmlWinEventLog:Security" EventCode=4688'
+description = "Windows process creation events. Owner: detection engineering."
+sharing = "global"
+tenants = ["splunk-prod", "splunk-es"]
+
+[[macros]]
+name = "corp_lookback"
+args = ["days"]
+definition = '"earliest=-" . "$days$" . "d"'
+iseval = true
+validation = "isint($days$) AND $days$ > 0"
+errormsg = "days must be a positive integer"
+tenants = ["splunk-prod"]
