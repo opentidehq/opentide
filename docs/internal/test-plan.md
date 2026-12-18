@@ -120,3 +120,60 @@ Final tree: `tests/{test_core,test_models,test_platforms,test_validation,test_ge
 3. Phase 9+: pytest primary gate; ≥80% core coverage.
 4. Capability invariants block merge at any phase.
 5. Validate ↔ language-server parity (#678): for every registered schema revision, one-fault variants of a valid object (a required field missing, an unknown key, a field of another revision, a value outside its vocabulary, a malformed UUID). Every object-schema error `opentide validate` reports, the language server (as `opentide tui` runs it) reports on the same field. An intended difference goes in `KNOWN_DIFFERENCES` with its reason; one that disappears fails the test too. Python's `tests/test_lsp/test_parity.py` held this and went with the Python implementation. Rust holds it twice: `cargo xtask lsp parity --corpus faults` (every fault kind `validate` reports, through the engine; its own tests are in `xtask/src/lsp.rs`) and `crates/opentide-cli/tests/validate_lsp_parity.rs` (the binary's `validate --json` against `opentide_lsp::ObjectFindings`, as `opentide tui` reads it, on four one-fault files). The per-schema-revision variants of the Python test are not ported.
+
+## Platform end-to-end tier (nightly)
+
+Issue #735, rescoped to the Rust codebase and, since the scope was narrowed, to the three platforms the
+project runs itself: Elastic, Splunk and Graylog, in containers. The real `opentide` binary is taken
+through a rule's whole life against a tenant, then through what goes wrong around it. Assertions are on
+the `--json` fields and on the tenant's own answer (the product's API, never `opentide`), not on
+wording. The tier is the nightly's and never gates a merge. There is no stand-in tenant (the cassettes
+test the connectors elsewhere), no Falco (it is Sysdig's engine) and no real SaaS tenant, so no secret.
+
+| Group of steps | What it holds |
+|---|---|
+| The lifecycle | `validate`, `validate query --live`, a dry run, `deploy`, an independent read of the tenant, `drift`, an idempotent redeploy, an update, a tampered rule (`drift`, `drift fix`), a rule lost on the tenant, the target's own steps, `query`, `backtest`, a disable, a delete, `deploy --prune` |
+| Drift | `drift --format markdown` and `--format json` with `--output` (consistent with `--json`), `--allow-drift`, `--kind rule`, an unknown `--tenant`; `--cycles N` rounds of update, redeploy and drift |
+| Error paths | wrong credentials (the documented code, exit 1, nothing written); an unreachable tenant (a closed port: `tenant_unreachable`); a rule the vendor refuses in a batch with good rules (the good ones land, the bad one is reported) |
+| Deployment state | the state deleted and the rules redeployed (what the documentation says: a second rule on a platform that keeps ids, none on the others); `deploy replay-state`; `deploy migrate-state` |
+| Surfaces | `doctor --live` (passes; fails cleanly with wrong credentials); the MCP server over stdio (its tools against the tenant, matching the CLI); a real HTTP proxy (`--proxy`, read back from the proxy's access log) |
+| Concurrency | two `deploy` processes at once: on disjoint rules, and on the same rules |
+| Stress | `--bulk-rules` rules (the nightly: 200) refused past `max_changed_rules`, created, read back in full, updated and deleted in bulk, with wall-clock timings |
+
+Each step records its seconds; the volume steps record phases and rules a second. `report.py` writes
+them to the job summary (a step table, the slowest steps, the volume timings, each failure).
+
+| Where | What | Runs |
+|---|---|---|
+| Containers | Elastic 8.19 and 9.5 (Elasticsearch and Kibana; each also as `-trial`: a trial licence over HTTPS), Splunk 9.4 and 10.6, Graylog 6.3 and 7.2 (with OpenSearch and MongoDB), from digest-pinned images | `containers`, one job per version; by hand `E2E_START_CONTAINERS=1 run.py --target elastic-9.5` |
+
+**Where it runs.** `.github/workflows/platform-e2e.yml`: nightly.yml calls it; Run workflow runs it
+with a `target` filter (a target or a group), `bulk_rules` and `cycles`; a pull request that changes
+`scripts/platform_e2e/**` or the workflow runs it too (a change to the tier is tested by the tier;
+stress of 60). The CLI is built once (debug) and shared as an artifact. `report` merges every job's
+JSON report and, from `development`, opens or updates **one** issue ("Nightly platform e2e:
+failures", label `platform-e2e`), closing it when a night passes.
+
+**How to run it locally.** The tier is stdlib Python 3.12 and a built binary:
+
+```bash
+export OPENTIDE_BIN=target/debug/opentide-cli          # cargo build -p opentide-cli
+python3 -I scripts/platform_e2e/run.py --list
+E2E_START_CONTAINERS=1 python3 -I scripts/platform_e2e/run.py --target graylog-7.2 \
+    --bulk-rules 200 --cycles 3 --report e2e.json                                 # Docker, minutes
+python3 -I scripts/platform_e2e/run.py --target graylog-7.2 --step proxy          # one step (and what it needs)
+python3 -I scripts/platform_e2e/report.py --reports . --summary summary.md        # the tables
+python3 -I -m unittest discover -s scripts/platform_e2e/tests                     # the harness's tests
+```
+
+`E2E_START_CONTAINERS=1` starts the product's container with its `start.sh` on free ports and
+removes it at the end; `E2E_CONTAINER_PREFIX` keeps two runs' containers apart. A start takes 3 to
+5 minutes: to iterate, `eval "$(bash scripts/platform_e2e/containers/<product>/start.sh <version>)"`
+once and run the harness against it as often as needed, then `stop.sh`. `scripts/platform_e2e/README.md`
+has the options, how to write a target, and the capabilities.
+
+**Known failures** are product defects this tier found: a target lists the step and the issue
+(`known_failures`), the step is reported `known_failure` and does not fail the night, and a listed
+step that starts to pass **fails** it until the entry is removed. Each target module lists its own
+(`known_failures` in `scripts/platform_e2e/targets/*_container.py`, each reason starting with its
+issue's URL); the tier opened #4010 to #4025 for the defects it found first.
