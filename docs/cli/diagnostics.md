@@ -7062,7 +7062,7 @@ Point the field at an object that exists: `detection_model` takes an objective o
 
 An object's `metadata.uuid` is not a UUID v4.
 
-Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported as well, at `objective.signals[i].reuse` or `objective.signals[i].uuid` (schema check).
+Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported by the same check, at `objective.signals[i].reuse` or `objective.signals[i].uuid`. A binding that already has another error (`binding_requires_1_1`, `signal_entry_mixed` or an unknown key) is reported for that error only.
 
 ### Example
 

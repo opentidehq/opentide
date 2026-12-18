@@ -106,7 +106,7 @@ fn an_objective_1_1_dispatches_to_its_struct_and_is_the_newest() {
         panic!("objective::1.1")
     };
     assert_eq!(
-        objective.effective_signal_uuids(),
+        objective.signal_uuids(),
         ["00000000-0000-4000-8000-0000000000a1"]
     );
     assert_eq!(

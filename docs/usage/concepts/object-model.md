@@ -139,7 +139,7 @@ objective:
 - An entry is one or the other. `reuse` together with any definition field (`name`, `uuid`, `description`, `severity`, `methodology`, `entities`, `data`, `effort`, `detectors`, `examples`, `parent`) is [`signal_entry_mixed`](../../cli/diagnostics.md), and so is an entry with neither `reuse` nor a definition field. A `reuse` that is not a UUID v4 is [`invalid_uuid`](../../cli/diagnostics.md).
 - A binding is valid only on `objective::1.1`. On an `objective::1.0` document it is [`binding_requires_1_1`](../../cli/diagnostics.md); set `metadata.schema` to `objective::1.1`, or write the signal out as a definition.
 - Definitions and bindings may interleave, and the list order is the composition order. A list of bindings alone is valid.
-- Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. `objective::1.0` is not deprecated.
+- Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. A definition whose `uuid` is not a UUID v4, which `objective::1.0` never checked, is then [`invalid_uuid`](../../cli/diagnostics.md). `objective::1.0` is not deprecated.
 
 `opentide validate` resolves a binding against every signal definition in the workspace, in every scope: a run narrowed with `--file`, `--uuid` or `--type` still sees the whole workspace, and the codes are reported on the objective that binds. The signal library is the first definition of each UUID, in the order threats, objectives, rules, then file paths. A signal's UUID compares without regard to case: a `reuse` finds its definition in any case. A binding gets at most one code, the first that applies:
 

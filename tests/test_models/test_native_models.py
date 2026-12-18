@@ -409,7 +409,9 @@ def test_an_objective_1_1_holds_definitions_and_bindings_in_the_order_written():
     assert type(objective.objective) is m.ObjectiveBody_v1_1
     kinds = [type(entry) for entry in objective.objective.signals]
     assert kinds == [m.SignalBinding, m.DetectionSignal, m.SignalBinding]
-    assert [entry.reuse for entry in objective.objective.signals if isinstance(entry, m.SignalBinding)] == [
+    assert [
+        entry.reuse for entry in objective.objective.signals if isinstance(entry, m.SignalBinding)
+    ] == [
         SIGNAL_A,
         SIGNAL_A.upper(),
     ]
@@ -424,9 +426,13 @@ def test_an_objective_1_1_holds_definitions_and_bindings_in_the_order_written():
 
 def test_an_objective_1_1_refuses_a_mixed_entry_and_a_reuse_that_is_no_uuid_v4():
     mixed = fails(m.DetectionObjective_v1_1, objective_1_1({"reuse": SIGNAL_A, "name": "n"}))
-    assert [(e["type"], e["loc"]) for e in mixed.errors()] == [("signal_entry_mixed", ("objective", "signals", 0))]
+    assert [(e["type"], e["loc"]) for e in mixed.errors()] == [
+        ("signal_entry_mixed", ("objective", "signals", 0))
+    ]
     bad = fails(m.DetectionObjective_v1_1, objective_1_1(DEFINED, {"reuse": "not-a-uuid"}))
-    assert [(e["type"], e["loc"]) for e in bad.errors()] == [("invalid_uuid", ("objective", "signals", 1, "reuse"))]
+    assert [(e["type"], e["loc"]) for e in bad.errors()] == [
+        ("invalid_uuid", ("objective", "signals", 1, "reuse"))
+    ]
     # objective::1.0 holds definitions only: a binding is an unknown key there.
     old = objective_1_1({"reuse": SIGNAL_A})
     old["metadata"]["schema"] = "objective::1.0"

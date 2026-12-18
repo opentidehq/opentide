@@ -726,7 +726,7 @@ fn an_objective_1_1_reads_definitions_and_bindings_in_the_order_written() {
     );
     // Written order, as written (a binding's `reuse`, a definition's `uuid`).
     assert_eq!(
-        objective.effective_signal_uuids(),
+        objective.signal_uuids(),
         [
             SIGNAL_B,
             SIGNAL_A,
@@ -734,7 +734,7 @@ fn an_objective_1_1_reads_definitions_and_bindings_in_the_order_written() {
             "00000000-0000-4000-8000-0000000000d4"
         ]
     );
-    assert_eq!(objective.objective.effective_signal_uuids().len(), 4);
+    assert_eq!(objective.objective.signal_uuids().len(), 4);
     let definitions: Vec<&str> = objective.definitions().map(|d| d.uuid.as_str()).collect();
     assert_eq!(
         definitions,
@@ -755,7 +755,7 @@ fn an_objective_1_1_of_bindings_only_is_valid() {
     let objective: ObjectiveV1_1 = read(&objective_1_1(&binding(SIGNAL_A))).unwrap();
     assert_eq!(objective.objective.signals.len(), 1);
     assert_eq!(objective.definitions().count(), 0);
-    assert_eq!(objective.effective_signal_uuids(), [SIGNAL_A]);
+    assert_eq!(objective.signal_uuids(), [SIGNAL_A]);
 }
 
 #[test]
@@ -763,7 +763,7 @@ fn an_objective_1_1_without_entries_is_read_as_an_empty_list() {
     // The model, as `objective::1.0`'s, holds no minimum: `signals: []` reads.
     let objective: ObjectiveV1_1 = read(&objective_1_1(" []")).unwrap();
     assert!(objective.objective.signals.is_empty());
-    assert!(objective.effective_signal_uuids().is_empty());
+    assert!(objective.signal_uuids().is_empty());
     assert_eq!(objective.definitions().count(), 0);
     assert_eq!(objective.bindings().count(), 0);
 }
@@ -772,7 +772,7 @@ fn an_objective_1_1_without_entries_is_read_as_an_empty_list() {
 fn an_uppercase_reuse_is_a_uuid_and_is_kept_as_written() {
     let upper = SIGNAL_A.to_uppercase();
     let objective: ObjectiveV1_1 = read(&objective_1_1(&binding(&upper))).unwrap();
-    assert_eq!(objective.effective_signal_uuids(), [upper.as_str()]);
+    assert_eq!(objective.signal_uuids(), [upper.as_str()]);
 }
 
 #[test]
@@ -828,6 +828,23 @@ fn a_binding_with_an_unknown_key_is_an_unknown_key_and_no_mixed_entry() {
         errors[0].field_path(),
         ["objective", "signals", "0", "extra"]
     );
+}
+
+#[test]
+fn an_unknown_key_beside_a_bad_reuse_is_the_unknown_key_only() {
+    // objective-1.1.md: an unknown key is the model's error and no later code is reported for
+    // the entry, so `invalid_uuid` does not follow it.
+    for bad in ["nope", "'00000000-0000-1000-8000-0000000000a1'", "''"] {
+        let text = objective_1_1(&format!("\n    - reuse: {bad}\n      note: x"));
+        let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+        assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        assert_eq!(errors[0].kind, crate::ErrorKind::UnknownKey, "{bad}");
+        assert_eq!(
+            errors[0].field_path(),
+            ["objective", "signals", "0", "note"],
+            "{bad}"
+        );
+    }
 }
 
 #[test]

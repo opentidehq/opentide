@@ -58,8 +58,9 @@ fn default_help(code: &str) -> Option<&'static str> {
              as a definition"
         }
         "signal_entry_mixed" => {
-            "a binding is `reuse` alone: remove the other keys to reuse the signal, or remove \
-             `reuse` to define one here"
+            "a signal entry is a binding (`reuse` alone) or a definition, never both and never \
+             neither: to reuse a signal keep `reuse` alone, to define one write its fields \
+             (`name`, `uuid`, `description`, ...) and no `reuse`"
         }
         "self_signal" => {
             "this objective defines the signal itself: remove the binding, the definition counts"
@@ -1125,7 +1126,8 @@ mod tests {
         );
         assert!(
             default_help("signal_entry_mixed")
-                .is_some_and(|help| help.starts_with("a binding is `reuse` alone"))
+                .is_some_and(|help| help.starts_with("a signal entry is a binding")
+                    && help.contains("never neither"))
         );
         for (code, start) in [
             ("self_signal", "this objective defines the signal itself"),
