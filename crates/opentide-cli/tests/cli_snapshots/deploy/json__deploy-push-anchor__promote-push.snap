@@ -47,3 +47,7 @@ exit: 0
   "path": "<WS>/objects/rules/splunk-a-create.yaml",
   "timestamp": "0000-00-00 00:00:00"
 }
+
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644

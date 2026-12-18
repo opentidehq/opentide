@@ -279,8 +279,6 @@ _COMMON = {
     "graylog_regex_quote": _issue(4022)
     + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
     "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
-    "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
-    "them; the state keeps one set and the other is orphaned",
 }
 
 TARGETS = [
