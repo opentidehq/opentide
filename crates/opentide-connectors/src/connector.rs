@@ -699,7 +699,7 @@ impl DeployError {
     /// a gateway's error and a network that is not there are not: they stay
     /// what they are, whatever code the platform gave them. What a command
     /// reports as `tenant_unreachable`.
-    pub fn unreachable(&self) -> bool {
+    pub fn is_unreachable(&self) -> bool {
         if let Some(error) = self.connector.as_deref() {
             if error.is_unreachable() {
                 return true;
@@ -2282,7 +2282,7 @@ mod tests {
     /// timeout, a gateway's error, no network and a refusal are not.
     #[test]
     fn a_failure_is_an_unreachable_tenant_by_the_connector_error_or_the_platforms_code() {
-        let unreachable = |error: ConnectorError| DeployError::from(error).unreachable();
+        let unreachable = |error: ConnectorError| DeployError::from(error).is_unreachable();
         assert!(unreachable(ConnectorError::Unreachable {
             platform: "splunk".into(),
             tenant: "soc".into(),
@@ -2327,14 +2327,14 @@ mod tests {
         };
         let reached = coded("graylog_tenant_unreachable", refused_connection);
         assert_eq!(reached.failure.code, "graylog_tenant_unreachable");
-        assert!(reached.unreachable());
+        assert!(reached.is_unreachable());
         let slow = coded("sysdig_tenant_unreachable", timeout());
         assert_eq!(slow.failure.code, "sysdig_tenant_unreachable");
-        assert!(!slow.unreachable());
+        assert!(!slow.is_unreachable());
         // A platform whose own code carries no connector error (Bitdefender's
         // no answer is a refusal without a status), or a failure a deployer
         // built itself, by its code.
-        let built = |code| DeployError::tenant(DeployFailure::new(code, "no")).unreachable();
+        let built = |code| DeployError::tenant(DeployFailure::new(code, "no")).is_unreachable();
         assert!(built("tenant_unreachable"));
         assert!(built("sysdig_tenant_unreachable"));
         assert!(built("bitdefender_tenant_unreachable"));

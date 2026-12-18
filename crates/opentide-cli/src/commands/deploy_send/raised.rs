@@ -37,11 +37,11 @@ pub(super) enum TenantCause {
 
 impl TenantCause {
     /// The cause of *error*, by the connector error or the platform's own
-    /// code ([`DeployError::refused_credential`], [`DeployError::unreachable`]).
+    /// code ([`DeployError::refused_credential`], [`DeployError::is_unreachable`]).
     pub(super) fn of(error: &DeployError) -> Option<Self> {
         if error.refused_credential() {
             Some(Self::Refused)
-        } else if error.unreachable() {
+        } else if error.is_unreachable() {
             Some(Self::Unreachable)
         } else {
             None
