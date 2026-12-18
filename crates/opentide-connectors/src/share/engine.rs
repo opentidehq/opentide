@@ -930,7 +930,7 @@ fn upsert(
     };
     if let ([remote], Some(line)) = (ours.as_slice(), &line)
         && line.get("state").and_then(Json::as_str) == Some("synced")
-        && line.get("content_hash").and_then(Json::as_str) == Some(push.hash.as_str())
+        && document.matches_ledger(line)
     {
         return push.unchanged(remote, notes);
     }
@@ -1070,6 +1070,7 @@ impl Push<'_> {
             ),
             ("object_version", version),
             ("content_hash", Json::Str(self.hash.clone())),
+            ("relations_hash", Json::Str(document.relations_hash())),
             ("integration", Json::Str(INTEGRATION_MISP.into())),
             ("target", Json::Str(self.block.name.clone())),
             ("organisation_uuid", Json::Str(self.org.to_owned())),
@@ -1372,6 +1373,10 @@ impl Retract<'_> {
             );
             record.insert("content_hash".into(), Json::Str(document.content_hash()));
             record.insert(
+                "relations_hash".into(),
+                Json::Str(document.relations_hash()),
+            );
+            record.insert(
                 "object_version".into(),
                 document.meta("version").cloned().unwrap_or(Json::Null),
             );
@@ -1401,7 +1406,7 @@ fn predict(ledger: &Ledger, document: &TideDocument, target: &str, publish: bool
         return "updated";
     }
     if state == Some("synced")
-        && line.get("content_hash").and_then(Json::as_str) == Some(document.content_hash().as_str())
+        && document.matches_ledger(&line)
         && (!publish || line.get("published") == Some(&Json::Bool(true)))
     {
         return "unchanged";
@@ -1682,7 +1687,15 @@ mod tests {
         opts: &Options<'_>,
         ledger: Ledger,
     ) -> (ShareRun, Vec<String>) {
-        let documents = documents_for_test(texts);
+        run_documents(fake, &documents_for_test(texts), opts, ledger)
+    }
+
+    fn run_documents(
+        fake: Fake,
+        documents: &[TideDocument],
+        opts: &Options<'_>,
+        ledger: Ledger,
+    ) -> (ShareRun, Vec<String>) {
         let shared = std::sync::Arc::new(fake);
         let handle = std::sync::Arc::clone(&shared);
         struct Shared(std::sync::Arc<Fake>);
@@ -1721,7 +1734,7 @@ mod tests {
         let factory = move |_block: &Block| -> Result<Box<dyn Misp>, MispCallError> {
             Ok(Box::new(Shared(std::sync::Arc::clone(&shared))))
         };
-        let outcome = run(&documents, &[block("t")], opts, ledger, &factory);
+        let outcome = run(documents, &[block("t")], opts, ledger, &factory);
         let calls = handle.calls.lock().unwrap().clone();
         (outcome, calls)
     }
@@ -2004,6 +2017,80 @@ mod tests {
                 .reason
                 .as_deref(),
             Some("organisation_uuid_missing")
+        );
+    }
+
+    /// RFC 0011, Sharing: a binding does not change the consumer's hash (`content_hash` is the
+    /// document's SHA-256), but a signal that moves to another owner changes the consumer's
+    /// event, so the push sends it again; a ledger line from before the fingerprint is not an
+    /// error, and an object without owners is still unchanged by it.
+    #[test]
+    fn moving_a_bound_signal_s_owner_pushes_the_consumer_again() {
+        let uuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        let text = format!(
+            "name: C\nmetadata:\n  uuid: {uuid}\n  schema: objective::1.1\n  version: 1\n  \
+             created: 2026-01-01\n  tlp: green\nobjective:\n  threats: []\n"
+        );
+        let document = |owners: &[&str]| {
+            let mut documents = documents_for_test(&[("c.yaml", &text)]);
+            documents[0].bound_owners = owners.iter().map(|owner| (*owner).to_owned()).collect();
+            documents
+        };
+        let fake = || Fake {
+            events: StdMutex::new(vec![remote("e-7", 7, ORG, uuid, false)]),
+            ..Fake::default()
+        };
+        let opts = options(Mode::Push, "2026-01-01T00:00:00Z");
+        let (dir, ledger) = ledger();
+        let path = super::super::ledger::path(dir.path());
+        let owner_a = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"];
+        let owner_b = ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
+        let push = |owners: &[&str]| {
+            let ledger = Ledger::load(&path);
+            let (outcome, _) = run_documents(fake(), &document(owners), &opts, ledger);
+            outcome.records[0].action.clone()
+        };
+        let _ = ledger;
+        // Nothing in the ledger yet: the event is edited to the document's.
+        assert_eq!(push(&owner_a), "updated");
+        let line = Ledger::load(&path)
+            .get(uuid, INTEGRATION_MISP, "t")
+            .unwrap();
+        let documents = document(&owner_a);
+        // The ledger's content hash is the document's SHA-256, owners or not.
+        assert_eq!(
+            line.get("content_hash").and_then(Json::as_str),
+            Some(opentide_core::text::sha256_hex(text.as_bytes()).as_str())
+        );
+        assert_eq!(
+            line.get("relations_hash").and_then(Json::as_str),
+            Some(documents[0].relations_hash().as_str())
+        );
+        // The same owner: nothing to send. The signal's owner moved: the consumer goes again.
+        assert_eq!(push(&owner_a), "unchanged");
+        assert_eq!(push(&owner_b), "updated");
+        assert_eq!(push(&owner_b), "unchanged");
+        // Its owners gone: the event changed too.
+        assert_eq!(push(&[]), "updated");
+        assert_eq!(push(&[]), "unchanged");
+        // A ledger line without the field (an older ledger) holds an object without owners.
+        let mut older = Ledger::load(&path)
+            .get(uuid, INTEGRATION_MISP, "t")
+            .unwrap();
+        older.shift_remove("relations_hash");
+        let mut ledger = Ledger::load(&path);
+        ledger.put(older);
+        ledger.save().unwrap();
+        assert_eq!(push(&[]), "unchanged");
+        // ...and an object with owners is sent once, and then holds the field.
+        assert_eq!(push(&owner_a), "updated");
+        assert_eq!(push(&owner_a), "unchanged");
+        // The preview and the status read it the same way.
+        let documents = document(&owner_b);
+        let selected: Vec<&TideDocument> = documents.iter().collect();
+        assert_eq!(
+            preview(&selected, &[block("t")], &Ledger::load(&path), None)[0].action,
+            "updated"
         );
     }
 
