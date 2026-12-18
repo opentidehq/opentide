@@ -41,7 +41,7 @@ from harness import (
 )
 from vendor import splunk
 
-from targets import _containers
+from targets import _containers, _splunk_live, _splunk_ops, _splunk_steps
 
 #: ``alert.severity`` by the rule model's severity (Splunk: 1 debug .. 6 critical).
 SEVERITY_NUMBER = {"Informational": "2", "Low": "3", "Medium": "4", "High": "5", "Critical": "6"}
@@ -155,7 +155,7 @@ class SplunkSession(Session):
     def count(self, prefix: str) -> int:
         return sum(
             1
-            for r in splunk.list_rules(self.exports, prefix)
+            for r in splunk.list_rules(self.exports, prefix, every_app=True)
             if (r["name"] or "").startswith(prefix)
         )
 
@@ -167,7 +167,7 @@ class SplunkSession(Session):
             splunk.tamper(self.exports, rule.uuid, "query")
 
     def cleanup(self, prefix: str) -> None:
-        for found in splunk.list_rules(self.exports, prefix):
+        for found in splunk.list_rules(self.exports, prefix, every_app=True):
             if (found["name"] or "").startswith(prefix):
                 splunk.delete_rule(self.exports, found)
 
@@ -175,13 +175,40 @@ class SplunkSession(Session):
     bad_query = "index=e2e EventCode=4688 | stats count by | where ("
 
     def extra_steps(self) -> list[ExtraStep]:
-        return [
+        """The Splunk steps, in the order they run: the block's fields, drift and renames, the
+        tenants, the macros, the searches that read, then what changes the instance (the
+        restart, the certificate)."""
+        steps = [
             ExtraStep(
                 "live_rejects_bad_query",
                 _containers.live_rejects_bad_query,
                 capability=LIVE_VALIDATE,
-            )
+            ),
+            ExtraStep("splunk_fields", _splunk_steps.step_fields),
+            ExtraStep("splunk_tamper", _splunk_steps.step_tamper, capability=DRIFT_FIX),
+            ExtraStep("splunk_renames", _splunk_steps.step_renames),
+            ExtraStep("splunk_two_tenants", _splunk_steps.step_two_tenants),
+            ExtraStep("splunk_enterprise_security", _splunk_ops.step_enterprise_security),
+            ExtraStep("splunk_macros_offline", _splunk_steps.step_macros_offline),
+            ExtraStep("splunk_macro_unknown", _splunk_steps.step_macro_unknown),
+            ExtraStep("splunk_macros_live", _splunk_steps.step_macros_live, capability=QUERY),
+            ExtraStep(
+                "splunk_live_validate", _splunk_live.step_live_validate, capability=LIVE_VALIDATE
+            ),
+            ExtraStep("splunk_query_ranges", _splunk_live.step_query_ranges, capability=QUERY),
+            ExtraStep(
+                "splunk_backtest_counts", _splunk_live.step_backtest_counts, capability=BACKTEST
+            ),
+            ExtraStep(
+                "splunk_backtest_macro", _splunk_steps.step_backtest_macro, capability=BACKTEST
+            ),
+            ExtraStep("splunk_auth", _splunk_ops.step_auth),
+            ExtraStep("splunk_failure_codes", _splunk_ops.step_failure_codes),
+            ExtraStep("splunk_pagination", _splunk_ops.step_pagination),
+            ExtraStep("splunk_restart", _splunk_ops.step_restart),
+            ExtraStep("splunk_tls", _splunk_ops.step_tls),
         ]
+        return steps
 
     def notes(self) -> dict[str, Any]:
         return {
@@ -214,4 +241,39 @@ class SplunkContainer(Target):
             yield SplunkSession(exports)
 
 
-TARGETS = [SplunkContainer("9.4"), SplunkContainer("10.6")]
+_MACRO_UNKNOWN = (
+    "`opentide validate` and `validate query` never report `splunk_macro_unknown` for a rule that "
+    "calls a macro the workspace does not define, although docs/cli/diagnostics.md says they do "
+    "(a warning without a tenant snapshot, once `platforms/splunk.toml` defines a macro): only the "
+    "language server resolves macros; TODO-ISSUE"
+)
+_FAILURE_CODES = (
+    "A refused token (HTTP 401), a role without write (403) and an untrusted certificate are "
+    "`query_rejected` (validate query --live, the 401 listed as a rejected query) or "
+    "`command_failed` / `issues_found` (deploy) where docs/cli/diagnostics.md documents "
+    "`authentication_failed` and `tenant_unreachable` for the same refusals; TODO-ISSUE"
+)
+_BACKTEST_MACRO_405 = (
+    "`opentide backtest` of a rule that calls a tenant macro is `unreachable` (`query_rejected`, "
+    "no query sent) on Splunk 10.6: it expands the macro with GET /servicesNS/nobody/<app>/search/"
+    "parser?parse_only=t, which 10.6 answers HTTP 405 (the live check POSTs to the v2 parser); "
+    "TODO-ISSUE"
+)
+
+TARGETS = [
+    SplunkContainer(
+        "9.4",
+        known_failures={
+            "splunk_macro_unknown": _MACRO_UNKNOWN,
+            "splunk_failure_codes": _FAILURE_CODES,
+        },
+    ),
+    SplunkContainer(
+        "10.6",
+        known_failures={
+            "splunk_macro_unknown": _MACRO_UNKNOWN,
+            "splunk_failure_codes": _FAILURE_CODES,
+            "splunk_backtest_macro": _BACKTEST_MACRO_405,
+        },
+    ),
+]
