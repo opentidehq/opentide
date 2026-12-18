@@ -17,6 +17,7 @@ from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import _util
 import harness
 import lifecycle
 import mcp_client
@@ -576,6 +577,74 @@ class SummaryTests(unittest.TestCase):
         self.assertLess(len(cut), 1200)
         self.assertIn("The rest is in the run's summary", cut)
         self.assertEqual(report.fit("short"), "short")
+
+
+class VerificationTests(unittest.TestCase):
+    """``verification_problems``: a deploy's written rows must all be read back as sent."""
+
+    ARGV = ("deploy", "--strategy", "RELEASE", "--platform", "elastic", "--all")
+
+    @staticmethod
+    def row(**fields: object) -> dict[str, object]:
+        return {"id": "u1", "name": "r1", "status": "deployed", "action": "create", **fields}
+
+    def problems(self, rows: list[object], argv: tuple[str, ...] = ARGV) -> list[str]:
+        return _util.verification_problems(argv, {"results": rows})
+
+    def test_a_verified_row_of_every_write_action_is_fine(self) -> None:
+        rows = [
+            self.row(action=action, verified=True, verification="verified")
+            for action in ("create", "update", "upsert", "disable", "delete")
+        ]
+        self.assertEqual(self.problems(rows), [])
+
+    def test_an_unverified_row_is_a_problem_with_its_differences(self) -> None:
+        row = self.row(
+            verified=False,
+            verification="unverified",
+            differences=[{"path": "query", "expected": "a", "held": "b"}],
+        )
+        [problem] = self.problems([row])
+        self.assertIn("r1", problem)
+        self.assertIn("unverified", problem)
+        self.assertIn("query", problem)
+
+    def test_an_unreadable_row_is_a_problem_with_its_reason(self) -> None:
+        row = self.row(verified=None, verification="unreadable", verify_reason="HTTP 503")
+        [problem] = self.problems([row])
+        self.assertIn("unreadable", problem)
+        self.assertIn("HTTP 503", problem)
+
+    def test_unsupported_and_a_missing_verdict_are_problems(self) -> None:
+        self.assertEqual(
+            len(self.problems([self.row(verified=None, verification="unsupported")])), 1
+        )
+        [problem] = self.problems([self.row()])
+        self.assertIn("no verdict", problem)
+
+    def test_rows_that_wrote_nothing_are_not_read(self) -> None:
+        rows = [
+            self.row(status="failed"),
+            self.row(status="not_attempted"),
+            self.row(action="unchanged"),
+            self.row(status="skipped", action="skip"),
+        ]
+        self.assertEqual(self.problems(rows), [])
+
+    def test_runs_without_a_read_back_are_not_checked(self) -> None:
+        bad = [self.row()]
+        for argv in (
+            (*self.ARGV, "--dry-run"),
+            (*self.ARGV, "--no-verify"),
+            ("deploy", "replay-state", "abc123"),
+            ("deploy", "migrate-state"),
+            ("drift", "--platform", "elastic"),
+        ):
+            self.assertEqual(self.problems(bad, argv), [], argv)
+
+    def test_a_document_that_is_not_a_deploy_result_is_left_alone(self) -> None:
+        for document in (None, [], {"results": None}, {"results": ["x"]}, {}):
+            self.assertEqual(_util.verification_problems(self.ARGV, document), [])
 
 
 if __name__ == "__main__":
