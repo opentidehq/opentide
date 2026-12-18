@@ -149,6 +149,17 @@ impl ApiError {
                 .eq_ignore_ascii_case(&format!("Event definition <{definition_id}> doesn't exist"))
     }
 
+    /// Whether this is Graylog's answer for the notification `id` it does not
+    /// have: a `404` whose message is the one `EventNotificationsResource`'s
+    /// `GET` words, `Notification <id> doesn't exist`. The `404` of a route
+    /// words another message.
+    pub fn notification_missing(&self, id: &str) -> bool {
+        self.not_found()
+            && self
+                .message
+                .eq_ignore_ascii_case(&format!("Notification {id} doesn't exist"))
+    }
+
     /// `403`.
     pub fn forbidden(&self) -> bool {
         self.status == 403
@@ -747,6 +758,18 @@ impl<'a> Client<'a> {
         Ok(Self::json(&answer, &method, &path))
     }
 
+    /// `GET /api/events/notifications/{id}`: whether Graylog holds the
+    /// notification (`eventnotifications:read`). A `404` is the rule's
+    /// [`ApiError`] ([`ApiError::notification_missing`] tells a notification
+    /// that is not there from a route that is not).
+    pub async fn notification(&self, id: &str) -> Result<Result<(), ApiError>, CodedError> {
+        let path = format!("/api/events/notifications/{id}");
+        Ok(self
+            .send(crate::transport::Method::GET, &path, None, None)
+            .await?
+            .map(|_| ()))
+    }
+
     /// `PUT /api/events/definitions/{id}?schedule=<enabled>` with the whole
     /// definition (`update`).
     pub async fn update(
@@ -1053,6 +1076,13 @@ async fn run(
     if enabled && !query_accepted(client, &rule.compiled, outcome).await? {
         return Ok(());
     }
+    // Graylog saves a definition that notifies an id it does not hold (#4019):
+    // ask first, so that nothing is written. Not under a DISABLEMENT, which
+    // stays possible after a notification is deleted.
+    if enabled && let Some(failure) = unknown_notifications(client, &rule.compiled).await? {
+        outcome.failure = Some(failure);
+        return Ok(());
+    }
     let Some(definition_id) = definition_id else {
         return create(client, rule, outcome).await;
     };
@@ -1065,6 +1095,63 @@ async fn run(
         Err(error) if error.not_found() => recreate(client, rule, outcome).await,
         Err(error) => Err(Failure::Rule(error)),
     }
+}
+
+/// The ids of the notifications the definition names, each once, in order.
+fn notification_ids_of(compiled: &CompiledDefinition) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(Json::Array(entries)) = compiled.definition.get("notifications") {
+        for id in entries
+            .iter()
+            .filter_map(|entry| entry.get("notification_id").and_then(Json::as_str))
+        {
+            if !ids.iter().any(|seen| seen == id) {
+                ids.push(id.to_owned());
+            }
+        }
+    }
+    ids
+}
+
+/// The failure of a definition that names notifications Graylog does not hold,
+/// as Graylog would answer a body it refused (`graylog_definition_invalid`,
+/// the field `notifications`), or `None` when none is known to be missing. Only
+/// Graylog's own "doesn't exist" says one is: a notification that cannot be
+/// read (`eventnotifications:read`, which the documented least privilege does
+/// not include) is left to Graylog, as before.
+async fn unknown_notifications(
+    client: &Client<'_>,
+    compiled: &CompiledDefinition,
+) -> Result<Option<RuleFailure>, Failure> {
+    let mut missing: Vec<String> = Vec::new();
+    for id in notification_ids_of(compiled) {
+        // An id that is no 24-hex id is not put in a path.
+        if !definition_id_pattern().is_match(&id) {
+            continue;
+        }
+        match client.notification(&id).await? {
+            Ok(()) => {}
+            Err(error) if error.notification_missing(&id) => missing.push(id),
+            // Any other answer (403 for want of `eventnotifications:read`, a
+            // route's 404, a 5xx) does not say the notification is missing: Graylog
+            // decides, as before.
+            Err(_) => {}
+        }
+    }
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let detail = missing
+        .iter()
+        .map(|id| format!("Notification {id} doesn't exist"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok(Some(RuleFailure {
+        code: "graylog_definition_invalid",
+        reason: format!("notifications: {detail}; nothing is saved"),
+        status: None,
+        detail: None,
+    }))
 }
 
 /// Graylog's verdict on the query, before anything is saved: `false` on
