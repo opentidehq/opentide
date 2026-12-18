@@ -1,0 +1,58 @@
+# "Which budget applies" step 4: a value a step set explicitly stays. unmeasured = "error" in [budget] does not follow the later override's breach = "off";
+# estimated_breach is not set, so it follows breach.
+
+
+[config.budget]
+breach = "error"
+unmeasured = "error"
+
+[[config.overrides]]
+name = "informational"
+conditions = { severity = ["Informational"] }
+breach = "off"
+
+[[case]]
+name = "explicit unmeasured stays"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "off"
+unmeasured = "error"
+estimated_breach = "off"
+grandfather = true
+level_if_over = "off"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "override informational"
+unmeasured = "[budget]"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "other rules"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "[budget]"
+estimated_breach = "as breach"
+grandfather = "[budget]"

@@ -46,7 +46,7 @@ use serde::Deserialize;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, CodedError, DeployError, DeployEvent,
     DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, Platform,
-    TenantContext,
+    RULE_GONE, TenantContext,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -136,6 +136,8 @@ pub struct ApiError {
     pub message: String,
     /// `error.data.details`, when given.
     pub details: Option<String>,
+    /// The HTTP status of the answer that failed, `None` where none came.
+    pub status: Option<u16>,
 }
 
 impl ApiError {
@@ -145,7 +147,14 @@ impl ApiError {
             code,
             message: message.into(),
             details: None,
+            status: None,
         }
+    }
+
+    /// This error, answered with the HTTP *status*.
+    fn answered(mut self, status: u16) -> Self {
+        self.status = Some(status);
+        self
     }
 
     /// The error and its details, as one text (`text`).
@@ -413,6 +422,7 @@ impl<'a> Client<'a> {
                 Some(TOO_MANY_REQUESTS),
                 format!("still rate limited after {MAX_RATE_LIMITED} waits"),
             )
+            .answered(429)
             .into()
         })
     }
@@ -441,10 +451,16 @@ impl<'a> Client<'a> {
 }
 
 /// The refusal of the tenant *tenant*, coded *code*.
-fn refusal(tenant: &str, code: &'static str, message: String) -> CallError {
+fn refusal(tenant: &str, status: u16, code: &'static str, message: String) -> CallError {
     CallError::Tenant(CodedError::new(
         code,
-        ConnectorError::refused(PLATFORM, tenant, format!("{code}: {message}"), None),
+        ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            Some(status),
+            format!("{code}: {message}"),
+            None,
+        ),
     ))
 }
 
@@ -458,7 +474,7 @@ fn interpret(
     bytes: &[u8],
     credentials: &crate::answer::Credentials,
 ) -> Result<Attempt<Json>, CallError> {
-    let refused = |code: &'static str, message: String| refusal(tenant, code, message);
+    let refused = |code: &'static str, message: String| refusal(tenant, status, code, message);
     if matches!(status, 401 | 403) {
         return Err(refused(
             TENANT_UNAUTHORIZED,
@@ -474,6 +490,7 @@ fn interpret(
             None,
             format!("HTTP {status}: the answer is not JSON"),
         )
+        .answered(status)
         .into());
     };
     if let Some(error) = answer.error {
@@ -501,7 +518,7 @@ fn interpret(
                 ),
             )),
             _ => {
-                let mut failure = ApiError::new(method, code, message);
+                let mut failure = ApiError::new(method, code, message).answered(status);
                 failure.details =
                     details(error.data.get()).map(|details| credentials.mask_text(&details));
                 Err(failure.into())
@@ -509,11 +526,15 @@ fn interpret(
         };
     }
     if status >= 300 {
-        return Err(ApiError::new(method, None, format!("HTTP {status}")).into());
+        return Err(ApiError::new(method, None, format!("HTTP {status}"))
+            .answered(status)
+            .into());
     }
     match answer.result {
         Member::Present(result) => Ok(Attempt::Done(result)),
-        Member::Absent => Err(ApiError::new(method, None, "the answer has no result").into()),
+        Member::Absent => Err(ApiError::new(method, None, "the answer has no result")
+            .answered(status)
+            .into()),
     }
 }
 
@@ -624,6 +645,9 @@ pub struct RuleOutcome {
     pub warnings: Vec<Warning>,
     /// The rule's failure.
     pub failure: Option<Failure>,
+    /// A delete GravityZone answered with [`NOT_FOUND`]: the rule was gone
+    /// already, and nothing was deleted (#3849).
+    pub gone: bool,
 }
 
 impl RuleOutcome {
@@ -654,12 +678,14 @@ fn tenant_error(error: CallError, tenant: &str) -> CodedError {
             ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                // Nothing came back: no status.
+                None,
                 format!("{TENANT_UNREACHABLE}: {}", error.text()),
                 None,
             ),
         ),
         CallError::Api(error) => {
-            ConnectorError::refused(PLATFORM, tenant, error.text(), None).into()
+            ConnectorError::refused(PLATFORM, tenant, error.status, error.text(), None).into()
         }
     }
 }
@@ -686,6 +712,7 @@ pub async fn deploy_rule_with(
         state: IdChange::Keep,
         warnings: Vec::new(),
         failure: None,
+        gone: false,
     };
     let tenant = cx.tenant.label.tenant.clone();
     run(&client, rule, &mut outcome)
@@ -703,7 +730,8 @@ async fn run(
         Action::Delete(rule_id) => {
             match client.call(DELETE, &delete_params(rule_id)).await {
                 Ok(_) => {}
-                Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => {}
+                // GravityZone's "the rule does not exist": nothing to delete.
+                Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => outcome.gone = true,
                 Err(CallError::Api(error)) => {
                     outcome.fail(REQUEST_FAILED, error.to_string(), None);
                     return Ok(());
@@ -977,6 +1005,8 @@ impl Deployer for Bitdefender {
                 DeployError::from(ConnectorError::refused(
                     PLATFORM,
                     tenant,
+                    // Found before any request: no answer.
+                    None,
                     "the request body is not createCustomRule params",
                     None,
                 ))
@@ -1022,6 +1052,11 @@ impl Deployer for Bitdefender {
             done.events = match &outcome.state {
                 IdChange::Record(id) => {
                     vec![DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str())]
+                }
+                // A delete of a rule GravityZone does not have deleted
+                // nothing: the sender skips it ([`RULE_GONE`]).
+                IdChange::Forget if outcome.gone => {
+                    vec![DeployEvent::new(RULE_GONE).with_field("rule_id", &request.rule_id)]
                 }
                 IdChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
                 IdChange::Keep => Vec::new(),
@@ -1261,14 +1296,24 @@ pub fn list_page(result: &Json) -> Result<(Vec<Json>, u64), AuditError> {
 /// unreadable.
 fn audit_error(error: &CallError) -> AuditError {
     match error {
-        CallError::Api(api) => match api.code {
-            Some(NOT_FOUND) => AuditError::new(AuditFailure::Route),
-            Some(_) => AuditError::new(AuditFailure::Refused),
-            None => AuditError::new(AuditFailure::Unreadable),
+        CallError::Api(api) => match (api.code, api.status) {
+            (Some(NOT_FOUND), _) => AuditError::new(AuditFailure::Route),
+            // An error status (a gateway's page, a rate limit) is classed by
+            // its status, whatever the body said.
+            (_, Some(status)) if !(200..300).contains(&status) => AuditError::answered(status),
+            (Some(_), _) => AuditError::new(AuditFailure::Refused),
+            (None, Some(status)) => AuditError::with_status(AuditFailure::Unreadable, status),
+            (None, None) => AuditError::new(AuditFailure::Unreadable),
         },
         CallError::NoAnswer(error) | CallError::Unsent(error) => AuditError::of(error),
         CallError::Tenant(coded) => match coded.code {
-            Some(TENANT_UNAUTHORIZED) => AuditError::new(AuditFailure::Authentication),
+            Some(TENANT_UNAUTHORIZED) => AuditError {
+                class: AuditFailure::Authentication,
+                status: coded
+                    .error
+                    .status()
+                    .filter(|status| matches!(status, 401 | 403)),
+            },
             Some(INCIDENTS_API_UNAVAILABLE) => AuditError::new(AuditFailure::Route),
             _ => AuditError::of(&coded.error),
         },
@@ -1527,7 +1572,15 @@ mod tests {
         assert_eq!(made.get("targets"), Some(&parsed("{}")));
         assert_eq!(made.get("returnRuleId"), None);
         // Anything else is no expectation.
-        for body in ["null", "[]", "\"x\"", r#"{"params":{"name":"n"}}"#] {
+        for body in [
+            "null",
+            "[]",
+            "\"x\"",
+            r#"{"params":{"name":"n"}}"#,
+            // An update needs its `ruleId` and its `settings`, both.
+            r#"{"ruleId":"r1","name":"n"}"#,
+            r#"{"settings":{"status":1},"name":"n"}"#,
+        ] {
             assert_eq!(sent(body, false), None, "{body}");
         }
         // Expected disabled, the settings must say status 0.

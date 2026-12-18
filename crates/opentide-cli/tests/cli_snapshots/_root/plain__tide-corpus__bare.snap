@@ -1,6 +1,5 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
-assertion_line: 1248
 description: _root/plain/tide-corpus/bare
 ---
 args: opentide
@@ -66,6 +65,7 @@ Author:
 Ship:
   deploy    Deploy rules to platform tenants
   drift     Compare each tenant's rules with the repository and report drift
+  backtest  Count the alerts a rule would raise over a past window and hold it to its budget
   share     Publish objects to intelligence platforms
 
 Workspace:

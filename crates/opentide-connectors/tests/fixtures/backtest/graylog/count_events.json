@@ -1,0 +1,33 @@
+{
+  "synthetic": "synthetic: the data is synthetic (a throwaway Graylog 6.3.15 seeded by a generator); the shape of the answer to a `timestamp` grouping with a `timeunit` is what that tenant returned. Graylog's `/api/search/aggregate` refuses an empty `group_by`, so a count of the whole is the sum of these day buckets.",
+  "status": 200,
+  "body": {
+    "schema": [
+      {
+        "column_type": "grouping",
+        "type": "string",
+        "field": "timestamp",
+        "name": "grouping: timestamp"
+      },
+      {
+        "column_type": "metric",
+        "type": "numeric",
+        "function": "count",
+        "name": "metric: count()"
+      }
+    ],
+    "datarows": [
+      [
+        "2026-12-01T00:00:00.000Z",
+        1840233
+      ]
+    ],
+    "metadata": {
+      "effective_timerange": {
+        "from": "2026-12-01T10:00:00.000Z",
+        "to": "2026-12-01T10:09:59.999Z",
+        "type": "absolute"
+      }
+    }
+  }
+}

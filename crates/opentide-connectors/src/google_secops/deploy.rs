@@ -2,7 +2,9 @@
 //!
 //! Google assigns every rule an id (`ru_<uuid>`) at create time; deployment
 //! state keeps it, and every create, update, disable, archive and delete is
-//! planned from it: deploy never lists rules nor finds one by name. Each
+//! planned from it: deploy never finds a rule by name, and lists the
+//! instance's rules only to confirm that a DELETION's `NOT_FOUND` is the
+//! rule's, not a missing instance's (#3849). Each
 //! create and each text update is compiled by `verifyRuleText` first; an
 //! unchanged text is never sent again, so the rule keeps its revision. A
 //! bound rule is unarchived first, and its text, `scope` and run state are
@@ -350,7 +352,7 @@ pub async fn deploy_rule(
     endpoint: &str,
     instance: &str,
     rule: &RuleDeploy,
-) -> Result<RuleOutcome, CodedError> {
+) -> Result<RuleOutcome, Stopped> {
     let client = Client::new(cx, auth, endpoint, instance);
     let mut outcome = RuleOutcome {
         state: IdChange::Keep,
@@ -363,7 +365,28 @@ pub async fn deploy_rule(
         Action::Create => create(&client, rule, &mut outcome).await,
         Action::Update(rule_id) => update(&client, rule, rule_id, &mut outcome).await,
     };
-    run.map(|()| outcome)
+    match run {
+        Ok(()) => Ok(outcome),
+        Err(error) => Err(Stopped { error, outcome }),
+    }
+}
+
+/// The tenant's failure that stopped a rule's deploy, with what the deploy
+/// did before it: a rule created, then its run state refused by a token the
+/// tenant no longer takes, keeps [`IdChange::Record`] (#3484), so the next
+/// deploy updates that rule instead of creating another.
+#[derive(Debug)]
+pub struct Stopped {
+    /// The tenant's failure.
+    pub error: CodedError,
+    /// What the deploy did before it.
+    pub outcome: RuleOutcome,
+}
+
+impl From<Stopped> for CodedError {
+    fn from(stopped: Stopped) -> Self {
+        stopped.error
+    }
 }
 
 /// A failure the rule records, or the tenant's error.
@@ -699,6 +722,71 @@ async fn gone(
     create(client, rule, outcome).await
 }
 
+/// Whether a DELETION's failed request is Google's "no such rule": `404`
+/// with `NOT_FOUND` in Google's error envelope. A `404` without it (a proxy's
+/// page, an endpoint that is not the Chronicle API) is the route's, and
+/// fails the rule. A project, location or instance that does not exist may
+/// answer `NOT_FOUND` too, so the rule is gone only once the instance's rule
+/// list confirms it ([`confirm_gone`], #3849).
+fn rule_not_found(error: &ApiError) -> bool {
+    error.http_status == 404 && error.status == "NOT_FOUND"
+}
+
+/// The rule to retire is gone from the instance ([`rule_not_found`], then
+/// [`confirm_gone`]): forgotten and said with [`RULE_MISSING`]. Nothing was
+/// deleted, so the DELETION is gone already ([`deletion_found_gone`], #3849).
+fn retired_gone(outcome: &mut RuleOutcome) {
+    outcome.warn(
+        RULE_MISSING,
+        "the recorded rule no longer exists on the instance; its id is removed",
+    );
+    outcome.state = IdChange::Forget;
+}
+
+/// A DELETION's request answered Google's `NOT_FOUND` (*error*): the rule's,
+/// or a project, location or instance that does not exist. The instance's
+/// rule list ([`Client::rule_listed`]) tells them apart (#3849): a list that
+/// answers and does not name the rule confirms it gone ([`retired_gone`]); a
+/// list that names it, or one that fails, fails the rule with *error* and
+/// what the list showed, and keeps its id.
+async fn confirm_gone(
+    client: &Client<'_>,
+    rule_id: &str,
+    error: &ApiError,
+    outcome: &mut RuleOutcome,
+) -> Result<(), CodedError> {
+    let shown = match client.rule_listed(rule_id).await {
+        Ok(false) => {
+            retired_gone(outcome);
+            return Ok(());
+        }
+        Ok(true) => "the instance still lists the rule".to_owned(),
+        Err(failure) => format!(
+            "listing the instance's rules to confirm it gone failed ({})",
+            api(failure)?.short()
+        ),
+    };
+    outcome.fail(
+        crate::tenant_codes::GOOGLE_SECOPS.request_failed,
+        format!("{}; {shown}", error.short()),
+    );
+    Ok(())
+}
+
+/// Whether the *outcome* of a DELETION ([`Action::Delete`]) found the rule
+/// gone from the instance already: its id forgotten with [`RULE_MISSING`],
+/// which a DELETION raises only on Google's "no such rule" (`404` with
+/// `NOT_FOUND` in Google's error envelope) that the instance's rule list
+/// confirms ([`Client::rule_listed`]). Nothing was deleted (#3849). A DISABLEMENT
+/// forgets a lost rule the same way, and is not a deletion.
+pub fn deletion_found_gone(outcome: &RuleOutcome) -> bool {
+    outcome.state == IdChange::Forget
+        && outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.code == RULE_MISSING)
+}
+
 /// DELETION: archive the rule, or delete it without `force`.
 async fn retire(
     client: &Client<'_>,
@@ -722,10 +810,11 @@ async fn retire(
             );
             return archive(client, rule_id, outcome).await;
         }
-        if !error.not_found() {
-            outcome.request_failed(&error);
-            return Ok(());
+        if rule_not_found(&error) {
+            return confirm_gone(client, rule_id, &error, outcome).await;
         }
+        outcome.request_failed(&error);
+        return Ok(());
     }
     outcome.state = IdChange::Forget;
     Ok(())
@@ -750,15 +839,10 @@ async fn archive(
     };
     if let Err(failure) = steps.await {
         let error = api(failure)?;
-        if error.not_found() {
-            outcome.warn(
-                RULE_MISSING,
-                "the recorded rule no longer exists on the instance; its id is removed",
-            );
-            outcome.state = IdChange::Forget;
-        } else {
-            outcome.request_failed(&error);
+        if rule_not_found(&error) {
+            return confirm_gone(client, rule_id, &error, outcome).await;
         }
+        outcome.request_failed(&error);
     }
     Ok(())
 }

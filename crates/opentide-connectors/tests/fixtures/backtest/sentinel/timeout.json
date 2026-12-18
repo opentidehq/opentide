@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "answer": {
+    "error": {
+      "code": "PartialError",
+      "message": "There were some errors when processing your query.",
+      "details": [
+        {
+          "code": "QueryExecutionTimeoutError",
+          "message": "The query ran out of time."
+        }
+      ]
+    },
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {
+            "name": "opentide_at",
+            "type": "datetime"
+          },
+          {
+            "name": "Account",
+            "type": "string"
+          }
+        ],
+        "rows": [
+          [
+            "2026-12-01T10:00:00Z",
+            "alice"
+          ]
+        ]
+      }
+    ]
+  }
+}

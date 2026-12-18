@@ -45,7 +45,6 @@
   "rule_source": {
     "type": "internal"
   },
-  "execution_summary": {},
   "actions": [
     {
       "group": "default",
@@ -69,6 +68,5 @@
   "author": [],
   "false_positives": [],
   "references": [],
-  "license": "",
   "setup": ""
 }

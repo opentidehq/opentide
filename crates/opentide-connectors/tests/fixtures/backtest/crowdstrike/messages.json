@@ -1,0 +1,12 @@
+{
+  "synthetic": true,
+  "answer": {
+    "done": true,
+    "cancelled": false,
+    "events": [
+      {"@timestamp": 1796119200000, "user": "alice", "aid": "a1"},
+      {"@timestamp": 1796119500000, "user": "bob", "aid": "a2"}
+    ],
+    "messages": [{"message": "the search timed out and exceeded a limit"}]
+  }
+}

@@ -16,10 +16,10 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployFailure,
-    DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober,
-    QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext, TimeWindow,
-    probe_verdict, quoted_code, utc_z,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
+    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator,
+    Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Row,
+    TenantContext, TimeWindow, probe_verdict, quoted_code, utc_z,
 };
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};
@@ -99,6 +99,25 @@ pub enum SentinelOneError {
 }
 
 impl SentinelOneError {
+    /// This error with *shown*, what the read of the rule after a delete
+    /// showed (#3849), after the console's answer.
+    fn with_read(self, shown: &str) -> Self {
+        let more = |text: String| format!("{text}; {shown}");
+        match self {
+            Self::Invalid { detail } => Self::Invalid {
+                detail: more(detail),
+            },
+            Self::NotFound { detail } => Self::NotFound {
+                detail: more(detail),
+            },
+            Self::Unforeseen { status, context } => Self::Unforeseen {
+                status,
+                context: more(context),
+            },
+            other => other,
+        }
+    }
+
     /// The error as a deploy's failure on *tenant*: each kind its code,
     /// scope and the console's status and answer (`detail`), its message
     /// this error's; a connector error as [`DeployError::from`] has it.
@@ -155,14 +174,14 @@ pub enum QueryValidation {
 pub struct SentinelOne;
 
 /// The tenant's `url`, `api_token`, `account_id` and `site_id`.
-struct Setup {
-    url: String,
-    token: Secret,
-    account_id: String,
-    site_id: Option<String>,
+pub(crate) struct Setup {
+    pub(crate) url: String,
+    pub(crate) token: Secret,
+    pub(crate) account_id: String,
+    pub(crate) site_id: Option<String>,
 }
 
-fn setup(cx: TenantContext<'_>) -> Result<Setup, ConnectorError> {
+pub(crate) fn setup(cx: TenantContext<'_>) -> Result<Setup, ConnectorError> {
     let url = cx.tenant.secret("url")?.expose().to_owned();
     let token = cx.tenant.secret("api_token")?.clone();
     let account_id = cx.tenant.secret("account_id")?.expose().to_owned();
@@ -282,17 +301,104 @@ impl SentinelOne {
         rule_id: i64,
     ) -> Result<(), SentinelOneError> {
         let setup = setup(cx)?;
+        let answer = Self::send_filter(cx, &setup, method, rule_id).await?;
+        if answer.status == 200 {
+            return Ok(());
+        }
+        Err(http_error(&answer))
+    }
+
+    /// *method* on the rules with the filter `{"filter": {"ids": [rule_id]}}`.
+    async fn send_filter(
+        cx: TenantContext<'_>,
+        setup: &Setup,
+        method: crate::transport::Method,
+        rule_id: i64,
+    ) -> Result<Answer, SentinelOneError> {
         let mut ids = Object::new();
         ids.insert("ids".into(), Json::Array(vec![Json::Int(rule_id)]));
         let mut filter = Object::new();
         filter.insert("filter".into(), Json::Object(ids));
         let bytes = write(cx, &Json::Object(filter))?;
         let url = format!("{}{RULES_PATH}", setup.url);
-        let answer = Self::call(cx, &setup, method, &url, Some(bytes)).await?;
-        if answer.status == 200 {
-            return Ok(());
+        Ok(Self::call(cx, setup, method, &url, Some(bytes)).await?)
+    }
+
+    /// Deletes rule *rule_id* as a deploy does (#3849); `Ok(true)` when the
+    /// console held it no longer, so nothing was deleted. The delete is a
+    /// filter: SentinelOne answers `200` with `data.affected`, the count of
+    /// the rules it matched, and a filter that names an id it does not hold
+    /// with `400` "Could not find rule with id"; a `404` may be the route's.
+    /// A `200` does not prove the rule deleted either: the console counts in
+    /// `affected` a rule it only disabled (one still activating, or `Active`
+    /// ones), and the vendor's notes on the [Custom Detection Rule API][s1]
+    /// say to list the ids again and delete those still listed. So every
+    /// `DELETE` is followed by the read of the rule drift makes
+    /// (`GET ?ids=`, [`held_rule`]):
+    ///
+    /// - a 2xx that does not list it: deleted when a pass's `200` matched
+    ///   the rule, else gone;
+    /// - the rule still listed after a `200` that matched it: deleted again
+    ///   and read again, [`DELETE_PASSES`] passes at most, then the rule
+    ///   fails (`the console still lists the rule (<status>) after 3
+    ///   deletes`);
+    /// - anything else fails the rule with the `DELETE`'s answer and what the
+    ///   read showed. A `DELETE` answered otherwise than `200`, `400` or
+    ///   `404` fails it with nothing read.
+    ///
+    /// [s1]: https://github.com/Sentinel-One/ai-siem/blob/main/plugins/s1-secops-skills/skills/mgmt-console-api/references/detection-rules.md
+    ///
+    /// # Errors
+    ///
+    /// The delete's refusal, with what the read showed in its detail.
+    pub async fn delete_unless_gone(
+        &self,
+        cx: TenantContext<'_>,
+        rule_id: i64,
+    ) -> Result<bool, SentinelOneError> {
+        let setup = setup(cx)?;
+        let id = rule_id.to_string();
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("ids", &id)
+            .finish();
+        let url = format!("{}{RULES_PATH}?{query}", setup.url);
+        let mut deleted = false;
+        let mut pass = 1;
+        loop {
+            let answer =
+                Self::send_filter(cx, &setup, crate::transport::Method::DELETE, rule_id).await?;
+            let refusal = match answer.status {
+                200 if affected(&answer) != Some(0) => {
+                    deleted = true;
+                    None
+                }
+                200 => Some(SentinelOneError::Unforeseen {
+                    status: 200,
+                    context: format!("the delete matched no rule: {}", answer.text()),
+                }),
+                400 | 404 => Some(http_error(&answer)),
+                _ => return Err(http_error(&answer)),
+            };
+            let read = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
+            let shown = match confirms_gone(read.status, read.json().as_ref(), &id) {
+                Ok(()) => return Ok(!deleted),
+                Err(NotGone::Held(_)) if refusal.is_none() && pass < DELETE_PASSES => {
+                    pass += 1;
+                    continue;
+                }
+                Err(held @ NotGone::Held(_)) if refusal.is_none() => {
+                    format!("{held} after {DELETE_PASSES} deletes")
+                }
+                Err(shown) => shown.to_string(),
+            };
+            return Err(match refusal {
+                Some(refusal) => refusal.with_read(&shown),
+                None => SentinelOneError::Unforeseen {
+                    status: 200,
+                    context: format!("the delete answered {}; {shown}", answer.text()),
+                },
+            });
         }
-        Err(http_error(&answer))
     }
 
     /// Runs *query* as a PowerQuery over the minute before *now*
@@ -387,6 +493,7 @@ impl SentinelOne {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &tenant,
+                    Some(answer.status),
                     format!("SentinelOne returned no query id on {tenant}"),
                     None,
                 ));
@@ -701,6 +808,7 @@ fn finished(data: &Data, tenant: &str) -> Result<bool, ConnectorError> {
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             format!("the PowerQuery ended {}", status.to_lowercase()),
             detail,
         ));
@@ -714,6 +822,7 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!("SentinelOne did not answer the PowerQuery on {tenant} with JSON"),
             answer.not_json_detail(),
         ));
@@ -741,12 +850,14 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
             return Err(ConnectorError::authentication(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("SentinelOne refused the API token on {tenant} (HTTP 401){reason}"),
             ));
         }
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
+            Some(answer.status),
             format!(
                 "SentinelOne refused the PowerQuery on {tenant} (HTTP {})",
                 answer.status
@@ -787,7 +898,7 @@ const WRITABLE: [&str; 13] = [
     "expiration",
     "networkQuarantine",
     "treatAsThreat",
-    "coolOffSetting",
+    "coolOffSettings",
     "correlationParams",
 ];
 
@@ -811,7 +922,8 @@ const SELF_WRITTEN: [&str; 11] = [
 ];
 
 /// The scope ids of a read rule, each paired with the `filter` list that
-/// names it (`accountIds`, `siteIds`, `groupIds`).
+/// names it (`accountIds`, `siteIds`, `groupIds`), the widest first: an
+/// account holds sites, a site groups ([`holds_scope`]).
 const SCOPES: [(&str, &str); 3] = [
     ("accountIds", "accountId"),
     ("siteIds", "siteId"),
@@ -830,8 +942,8 @@ const SCOPES: [(&str, &str); 3] = [
 ///   difference, whichever side it is;
 /// - a member of `held` that is neither writable nor in `SELF_WRITTEN` and
 ///   has a value is a difference (a member the model does not know, or
-///   `coolOffSettings` where the connector writes `coolOffSetting`: the
-///   console may ignore what is sent under the other name);
+///   `coolOffSetting`, which SentinelOne's API does not name: the connector
+///   writes `coolOffSettings`, [#3599]);
 /// - the scope: `sent.filter` must name exactly one id in exactly one of
 ///   `accountIds`, `siteIds`, `groupIds`, and `held` must carry that id as
 ///   `accountId`, `siteId` or `groupId` and no other of the three. A
@@ -851,10 +963,14 @@ const SCOPES: [(&str, &str); 3] = [
 /// `treatAsThreat`, `coolOffSettings`, `correlationParams`, `accountId`,
 /// `siteId`, `groupId`, `scope`, `createdAt`, `updatedAt`, `creator`,
 /// `creatorId`, `lastAlertTime`, `generatedAlerts`) and `PUT
-/// /cloud-detection/rules/{id}`. That reference is served from the console
-/// (`<console>/api-doc/`) behind a sign-in, so these names are from it as
-/// recalled, not re-fetched here, and no repository cassette records the read.
+/// /cloud-detection/rules/{id}`. The reference is served from the console
+/// (`<console>/api-doc/`) behind a sign-in; `coolOffSettings` (plural, #3599) is
+/// confirmed from SentinelOne's published copy of it and its detection-as-code
+/// examples (sources in `opentide-compile`'s `sentinel_one::body`), and no
+/// repository cassette records the read, so the other names are as recalled.
 /// Where the read's form is uncertain this errs towards `false`.
+///
+/// [#3599]: https://github.com/opentidehq/opentide/issues/3599
 pub fn unchanged(held: &Json, sent: &Json) -> bool {
     let (Some(held), Some(sent)) = (held.as_object(), sent.as_object()) else {
         return false;
@@ -980,21 +1096,21 @@ fn same_scope(held: &Object, filter: &Object) -> bool {
         } else {
             // The parent a site or group sits under is its own, not a move.
             // Only a narrower scope than the one written is a move.
-            value.is_none() || narrower_ok(held_member, member)
+            value.is_none() || holds_scope(held_member, member)
         }
     })
 }
 
-/// Whether the held rule may carry `held_member` when the written scope is
-/// `written`: an account holds no site or group, a site no group; a site's
-/// rule carries its account, a group's its site and account.
-fn narrower_ok(held_member: &str, written: &str) -> bool {
-    let depth = |member: &str| match member {
-        "accountId" => 0,
-        "siteId" => 1,
-        _ => 2,
-    };
-    depth(held_member) < depth(written)
+/// Whether `held_member` names a scope that holds the written scope
+/// `written`, one before it in [`SCOPES`]: a site's rule carries its account,
+/// a group's its site and account; an account's carries no site or group, a
+/// site's no group.
+fn holds_scope(held_member: &str, written: &str) -> bool {
+    SCOPES
+        .iter()
+        .map(|(_, member)| *member)
+        .take_while(|member| *member != written)
+        .any(|member| member == held_member)
 }
 
 /// What `opentide drift` reads of a SentinelOne rule: the profile its report
@@ -1104,26 +1220,87 @@ pub fn held_rule(
     }
 }
 
+/// The `data.affected` of a filter call's answer: how many rules it matched.
+/// `None` when the answer does not say.
+fn affected(answer: &Answer) -> Option<i64> {
+    answer
+        .json()?
+        .get("data")?
+        .get("affected")
+        .and_then(Json::as_i64)
+}
+
+/// Why the read of a rule after its delete does not confirm it gone
+/// ([`confirms_gone`], #3849).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotGone {
+    /// The console still lists the rule, with its `status` when the item
+    /// has one as text.
+    Held(Option<String>),
+    /// The read answered otherwise: what it showed.
+    Unread(String),
+}
+
+impl std::fmt::Display for NotGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Held(Some(status)) => write!(f, "the console still lists the rule ({status})"),
+            Self::Held(None) => f.write_str("the console still lists the rule"),
+            Self::Unread(shown) => f.write_str(shown),
+        }
+    }
+}
+
+/// Whether the read of *rule_id* (`GET ?ids=`) that answered `status` with
+/// `body` confirms the rule gone (#3849): a 2xx whose `data` does not hold
+/// it ([`held_rule`]: no item for the id, no `errors`, no further page). Only
+/// a 2xx confirms: it proves the console's address and the token right,
+/// where a `404` may be a route's, whatever its words.
+///
+/// # Errors
+///
+/// What the read showed instead, for the failure's detail: the rule still
+/// held ([`NotGone::Held`]), an answer that is not a 2xx, or a 2xx that is
+/// not the console's envelope.
+pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<(), NotGone> {
+    if !(200..300).contains(&status) {
+        return Err(NotGone::Unread(format!(
+            "reading the rule back answered HTTP {status}, which does not show it gone"
+        )));
+    }
+    match held_rule(status, body, rule_id) {
+        Ok(None) => Ok(()),
+        Ok(Some(held)) => Err(NotGone::Held(
+            held.get("status").and_then(Json::as_str).map(str::to_owned),
+        )),
+        Err(_) => Err(NotGone::Unread(format!(
+            "reading the rule back answered HTTP {status} without a readable list of rules"
+        ))),
+    }
+}
+
 /// The `{data, filter}` envelope an update sends for *request*, in the form
-/// [`unchanged`] takes: the compiled body itself. `None` for a body that is
+/// [`unchanged`] takes: the compiled body itself (the one write's body, when
+/// the dry run shows the writes: [`crate::drift::sent_body`]). `None` for a body that is
 /// not that envelope with a filter naming exactly one scope id, and for a
 /// rule expected disabled whose `data.status` is not `Disabled`: the
 /// comparison is then changed, never a pass.
 pub fn sent_by_update(request: &AuditRequest) -> Option<&Json> {
-    let data = request.body.get("data")?.as_object()?;
-    let filter = request.body.get("filter")?.as_object()?;
+    let body = crate::drift::sent_body(&request.body);
+    let data = body.get("data")?.as_object()?;
+    let filter = body.get("filter")?.as_object()?;
     wanted_scope(filter)?;
     if request.disabled && data.get("status").and_then(Json::as_str) != Some("Disabled") {
         return None;
     }
-    Some(&request.body)
+    Some(body)
 }
 
 /// The fields of *held* that [`unchanged`] rejects against *sent*, each where
 /// it is: the walk of [`unchanged`], member by member. A member the tenant
 /// holds that the update does not send, and the model does not know as
-/// SentinelOne's own, is [`Kind::Added`] (`coolOffSettings` where the deploy
-/// writes `coolOffSetting`, [#3599]); a scope id the tenant holds that is not
+/// SentinelOne's own, is [`Kind::Added`] (`coolOffSetting` where the deploy
+/// writes `coolOffSettings`, [#3599]); a scope id the tenant holds that is not
 /// the one written is where it is.
 ///
 /// [#3599]: https://github.com/opentidehq/opentide/issues/3599
@@ -1163,7 +1340,7 @@ pub fn differences(held: &Json, sent: &Json) -> Vec<Difference> {
                     let wanted = Json::Str(wanted.clone());
                     explain(&at, Some(&wanted), value, &mut found);
                 }
-            } else if value.is_some() && !narrower_ok(held_member, member) {
+            } else if value.is_some() && !holds_scope(held_member, member) {
                 explain(&at, None, value, &mut found);
             }
         }
@@ -1316,6 +1493,7 @@ impl Deployer for SentinelOne {
                     })
                 })
             };
+            let mut events = Vec::new();
             let remote_id = match request.operation {
                 Operation::Create => Some(
                     self.create_update_rule(cx, &body()?, None)
@@ -1335,14 +1513,19 @@ impl Deployer for SentinelOne {
                 }
                 Operation::Delete => {
                     let id = rule_id(&request.rule_id).map_err(answer)?;
-                    self.delete_rule(cx, id).await.map_err(answer)?;
+                    if self.delete_unless_gone(cx, id).await.map_err(answer)? {
+                        events.push(
+                            DeployEvent::new(crate::connector::RULE_GONE)
+                                .with_field("rule_id", request.rule_id.clone()),
+                        );
+                    }
                     None
                 }
             };
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
-                events: Vec::new(),
+                events,
                 remote_id,
                 operation: request.operation,
                 warnings: Vec::new(),
@@ -1404,6 +1587,10 @@ impl Platform for SentinelOne {
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&crate::backtest::sentinel_one::BACKTEST)
+    }
 }
 
 #[cfg(test)]
@@ -1415,11 +1602,121 @@ mod tests {
         Json::parse(text).unwrap()
     }
 
+    /// Only a 2xx that does not list the rule confirms it gone (#3849): the
+    /// status bounds, the rule held (with its status, when it has one as
+    /// text), an envelope that cannot be read.
+    #[test]
+    fn a_rule_is_confirmed_gone_only_by_a_2xx_that_does_not_list_it() {
+        let empty = json(r#"{"data":[],"pagination":{"nextCursor":null}}"#);
+        assert_eq!(confirms_gone(200, Some(&empty), "7"), Ok(()));
+        assert_eq!(confirms_gone(299, Some(&empty), "7"), Ok(()));
+        assert_eq!(
+            confirms_gone(200, Some(&json(r#"{"data":[{"id":"70"}]}"#)), "7"),
+            Ok(())
+        );
+        for status in [199, 300, 404] {
+            assert_eq!(
+                confirms_gone(status, Some(&empty), "7"),
+                Err(NotGone::Unread(format!(
+                    "reading the rule back answered HTTP {status}, which does not show it gone"
+                )))
+            );
+        }
+        assert_eq!(
+            confirms_gone(200, Some(&json(r#"{"data":[{"id":7}]}"#)), "7"),
+            Err(NotGone::Held(None))
+        );
+        assert_eq!(
+            confirms_gone(
+                200,
+                Some(&json(r#"{"data":[{"id":7,"status":"Disabled"}]}"#)),
+                "7"
+            ),
+            Err(NotGone::Held(Some("Disabled".to_owned())))
+        );
+        assert_eq!(
+            confirms_gone(200, Some(&json(r#"{"data":[{"id":7,"status":1}]}"#)), "7"),
+            Err(NotGone::Held(None))
+        );
+        let unreadable = Err(NotGone::Unread(
+            "reading the rule back answered HTTP 200 without a readable list of rules".into(),
+        ));
+        assert_eq!(confirms_gone(200, None, "7"), unreadable);
+        assert_eq!(
+            confirms_gone(200, Some(&json(r#"{"data":[],"errors":["x"]}"#)), "7"),
+            unreadable
+        );
+    }
+
+    /// What a read that does not confirm a rule gone says.
+    #[test]
+    fn a_read_that_does_not_confirm_gone_says_what_it_showed() {
+        assert_eq!(
+            NotGone::Held(Some("Active".into())).to_string(),
+            "the console still lists the rule (Active)"
+        );
+        assert_eq!(
+            NotGone::Held(None).to_string(),
+            "the console still lists the rule"
+        );
+        assert_eq!(NotGone::Unread("x y".into()).to_string(), "x y");
+    }
+
+    /// A read error's detail gets what the read showed; the kinds without a
+    /// detail are as they were.
+    #[test]
+    fn a_read_after_a_delete_is_told_after_the_consoles_answer() {
+        let shown = "the console still lists the rule";
+        let detail = |error: SentinelOneError| error.with_read(shown).to_string();
+        assert_eq!(
+            detail(SentinelOneError::Invalid { detail: "x".into() }),
+            "SentinelOne refused the rule (HTTP 400): x; the console still lists the rule"
+        );
+        assert!(
+            detail(SentinelOneError::NotFound { detail: "y".into() })
+                .starts_with("SentinelOne has no such rule (HTTP 404): y; the console still")
+        );
+        assert_eq!(
+            detail(SentinelOneError::Unforeseen {
+                status: 200,
+                context: "z".into()
+            }),
+            "Unforeseen error with code [200]: z; the console still lists the rule"
+        );
+        assert_eq!(
+            detail(SentinelOneError::BadId("q".into())),
+            "deployment id \"q\" is not a number"
+        );
+    }
+
+    /// A float is a whole number held exactly only below 2^53: the last
+    /// float under it is, 2^53 itself (which 2^53 + 1 rounds to) is not.
+    #[test]
+    fn a_float_is_whole_only_below_two_to_the_53() {
+        assert_eq!(
+            whole(&Json::Float(9_007_199_254_740_991.0)),
+            Some(9_007_199_254_740_991)
+        );
+        assert_eq!(whole(&Json::Float(9_007_199_254_740_992.0)), None);
+        assert_eq!(whole(&Json::Float(-9_007_199_254_740_992.0)), None);
+        assert_eq!(whole(&Json::Float(-3.0)), Some(-3));
+        assert_eq!(whole(&Json::Float(0.5)), None);
+        assert_eq!(whole(&Json::Float(f64::INFINITY)), None);
+        assert!(!same_value(
+            &Json::Float(9_007_199_254_740_992.0),
+            &Json::Int(9_007_199_254_740_992)
+        ));
+        assert!(same_value(
+            &Json::Float(9_007_199_254_740_991.0),
+            &Json::Int(9_007_199_254_740_991)
+        ));
+    }
+
     /// What a deploy of a correlation rule to a site sends.
     const SENT: &str = r#"{"data":{"expirationMode":"Temporary","name":"N","description":"D",
         "queryType":"correlation","severity":"High","status":"Active","networkQuarantine":false,
         "treatAsThreat":"Malicious","queryLang":"2.0","expiration":"2027-01-01T00:00:00.000000Z",
-        "coolOffSetting":{"renotifyMinutes":30},
+        "coolOffSettings":{"renotifyMinutes":30},
         "correlationParams":{"entity":"host","matchInOrder":true,"timeWindow":{"windowMinutes":60},
         "subQueries":[{"matchesRequired":1,"subQuery":"a"},{"matchesRequired":2,"subQuery":"b"}]}},
         "filter":{"siteIds":["77"]}}"#;
@@ -1431,7 +1728,7 @@ mod tests {
         "siteName":"S","groupId":null,"expirationMode":"Temporary","name":"N","description":"D",
         "queryType":"correlation","severity":"High","status":"Active","networkQuarantine":false,
         "treatAsThreat":"Malicious","queryLang":"2.0","expiration":"2027-01-01T00:00:00.000000Z",
-        "s1ql":null,"coolOffSetting":{"renotifyMinutes":30},
+        "s1ql":null,"coolOffSettings":{"renotifyMinutes":30},
         "correlationParams":{"entity":"host","matchInOrder":true,"timeWindow":{"windowMinutes":60},
         "subQueries":[{"matchesRequired":1,"subQuery":"a"},{"matchesRequired":2,"subQuery":"b"}]}}"#;
 
@@ -1467,7 +1764,7 @@ mod tests {
             ("expiration", json(r#""2027-01-01T00:00:00Z""#)),
             ("networkQuarantine", json("true")),
             ("treatAsThreat", json(r#""Suspicious""#)),
-            ("coolOffSetting", json(r#"{"renotifyMinutes":31}"#)),
+            ("coolOffSettings", json(r#"{"renotifyMinutes":31}"#)),
             ("correlationParams", json(r#"{"entity":"user"}"#)),
         ];
         for (key, value) in flipped {
@@ -1516,19 +1813,19 @@ mod tests {
         // Member order is not a difference; a member the tenant adds in an object is.
         let reordered = r#"{"renotifyMinutes":30}"#;
         assert!(unchanged(
-            &held_with(|h| _ = h.put("coolOffSetting".into(), json(reordered))),
+            &held_with(|h| _ = h.put("coolOffSettings".into(), json(reordered))),
             &json(SENT)
         ));
         assert!(!unchanged(
             &held_with(|h| _ = h.put(
-                "coolOffSetting".into(),
+                "coolOffSettings".into(),
                 json(r#"{"renotifyMinutes":30,"x":1}"#)
             )),
             &json(SENT)
         ));
         let nulled = r#"{"renotifyMinutes":30,"x":null}"#;
         assert!(unchanged(
-            &held_with(|h| _ = h.put("coolOffSetting".into(), json(nulled))),
+            &held_with(|h| _ = h.put("coolOffSettings".into(), json(nulled))),
             &json(SENT)
         ));
     }
@@ -1536,18 +1833,18 @@ mod tests {
     #[test]
     fn a_writable_member_the_body_omits_is_a_difference() {
         let sent = sent_with(|d| {
-            _ = d.take("coolOffSetting");
+            _ = d.take("coolOffSettings");
             _ = d.take("expiration");
         });
         assert!(!unchanged(&json(HELD), &sent));
         let held = held_with(|h| {
-            _ = h.take("coolOffSetting");
+            _ = h.take("coolOffSettings");
             _ = h.take("expiration");
         });
         assert!(unchanged(&held, &sent));
         // `null` is as missing as a missing member.
         let nulls = held_with(|h| {
-            _ = h.put("coolOffSetting".into(), Json::Null);
+            _ = h.put("coolOffSettings".into(), Json::Null);
             _ = h.put("expiration".into(), Json::Null);
         });
         assert!(unchanged(&nulls, &sent));
@@ -1557,8 +1854,8 @@ mod tests {
     fn numbers_compare_by_value_never_through_f64() {
         let cool = |held: &str, sent: &str| {
             unchanged(
-                &held_with(|h| _ = h.put("coolOffSetting".into(), json(held))),
-                &sent_with(|d| _ = d.put("coolOffSetting".into(), json(sent))),
+                &held_with(|h| _ = h.put("coolOffSettings".into(), json(held))),
+                &sent_with(|d| _ = d.put("coolOffSettings".into(), json(sent))),
             )
         };
         assert!(cool(
@@ -1638,10 +1935,11 @@ mod tests {
 
     #[test]
     fn a_member_the_model_does_not_know_is_a_difference_unless_null() {
-        // The console's plural spelling of the cool-off is not what is written.
-        let plural =
-            held_with(|h| _ = h.put("coolOffSettings".into(), json(r#"{"renotifyMinutes":30}"#)));
-        assert!(!unchanged(&plural, &json(SENT)));
+        // The singular spelling of the cool-off is no member (#3599): a tenant
+        // that holds it, beside the written plural, is a difference.
+        let singular =
+            held_with(|h| _ = h.put("coolOffSetting".into(), json(r#"{"renotifyMinutes":30}"#)));
+        assert!(!unchanged(&singular, &json(SENT)));
         let extra = held_with(|h| _ = h.put("somethingNew".into(), json("1")));
         assert!(!unchanged(&extra, &json(SENT)));
         let null = held_with(|h| _ = h.put("somethingNew".into(), Json::Null));
@@ -1813,7 +2111,7 @@ mod tests {
         let status = |status| held_rule(status, None, "1").unwrap_err();
         assert_eq!(status(401).class, AuditFailure::Authentication);
         assert_eq!(status(403).class, AuditFailure::Authentication);
-        assert_eq!(status(429).class, AuditFailure::Refused);
+        assert_eq!(status(429).class, AuditFailure::Unavailable);
         assert_eq!(status(503).class, AuditFailure::Unavailable);
     }
 
@@ -1867,12 +2165,13 @@ mod tests {
     }
 
     #[test]
-    fn differences_agree_with_unchanged_on_a_cool_off_the_console_names_in_the_plural() {
-        // #3599: if the console answers `coolOffSettings`, the written
-        // `coolOffSetting` is gone and the plural is a member nobody sent.
+    fn differences_agree_with_unchanged_on_a_cool_off_held_under_the_singular_name() {
+        // #3599: `coolOffSettings` is the member; if a tenant holds the value
+        // under `coolOffSetting`, the written plural is gone and the singular
+        // is a member nobody sent.
         let held = held_with(|held| {
-            let cool = held.shift_remove("coolOffSetting").unwrap();
-            held.insert("coolOffSettings".into(), cool);
+            let cool = held.shift_remove("coolOffSettings").unwrap();
+            held.insert("coolOffSetting".into(), cool);
         });
         assert!(!unchanged(&held, &json(SENT)));
         let paths: Vec<_> = differences(&held, &json(SENT))
@@ -1882,8 +2181,8 @@ mod tests {
         assert_eq!(
             paths,
             [
-                ("coolOffSetting".to_owned(), Kind::Missing),
-                ("coolOffSettings".to_owned(), Kind::Added),
+                ("coolOffSettings".to_owned(), Kind::Missing),
+                ("coolOffSetting".to_owned(), Kind::Added),
             ]
         );
     }
@@ -2218,5 +2517,50 @@ mod tests {
         assert_eq!(outside_parentheses("(a\nb)\r\nc"), "  \n  \r\nc");
         // An unmatched `)` does not go below the outer level.
         assert_eq!(outside_parentheses(") (a) b"), "      b");
+    }
+
+    /// A scope id is a string or a whole number, one above `i64::MAX`
+    /// included, as its exact digits; anything else names no scope.
+    #[test]
+    fn a_scope_id_above_i64_max_is_its_exact_digits() {
+        let object = |text: &str| json(text).as_object().unwrap().clone();
+        let filter = object(r#"{"siteIds": [18446744073709551615]}"#);
+        assert_eq!(
+            wanted_scope(&filter),
+            Some(("siteId", "18446744073709551615".to_owned()))
+        );
+        assert!(same_scope(
+            &object(r#"{"siteId": "18446744073709551615"}"#),
+            &filter
+        ));
+        assert_eq!(
+            wanted_scope(&object(r#"{"groupIds": [-7]}"#)),
+            Some(("groupId", "-7".to_owned()))
+        );
+        assert_eq!(
+            wanted_scope(&object(r#"{"accountIds": ["a-1"]}"#)),
+            Some(("accountId", "a-1".to_owned()))
+        );
+        assert_eq!(wanted_scope(&object(r#"{"siteIds": [1.5]}"#)), None);
+    }
+
+    /// A held rule carries the scopes that hold the written one (a site's
+    /// rule its account, a group's its site and account), never a narrower.
+    #[test]
+    fn a_scope_is_held_by_the_wider_ones_only() {
+        for (held_member, written, holds) in [
+            ("accountId", "siteId", true),
+            ("accountId", "groupId", true),
+            ("siteId", "groupId", true),
+            ("siteId", "accountId", false),
+            ("groupId", "accountId", false),
+            ("groupId", "siteId", false),
+        ] {
+            assert_eq!(
+                holds_scope(held_member, written),
+                holds,
+                "{held_member} beside {written}"
+            );
+        }
     }
 }

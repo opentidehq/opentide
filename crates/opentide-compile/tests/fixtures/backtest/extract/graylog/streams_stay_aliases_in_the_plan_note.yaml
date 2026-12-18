@@ -1,0 +1,7 @@
+# Source: https://go2docs.graylog.org/current/interacting_with_your_log_data/event_definitions.html
+# Source: https://github.com/Graylog2/graylog2-server/blob/master/graylog2-server/src/main/java/org/graylog/events/processor/aggregation/AggregationEventProcessorConfig.java
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: The streams a block lists are aliases a tenant resolves; extraction has no tenant and keeps them in the source note for the plan.
+block:
+  query: "action:deny"
+  streams: [firewall, dns]

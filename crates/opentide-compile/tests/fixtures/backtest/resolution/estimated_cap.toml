@@ -1,0 +1,140 @@
+# unmeasured and estimated_breach left unset follow the resulting breach, and estimated_breach is capped at breach (Which budget applies, step 4).
+# level_if_over is the level of an over-budget result of the case's fidelity ("Statuses and levels": estimated_breach when estimated, else breach).
+# high-warn sets estimated_breach above its own breach: capped, and named `as breach`.
+
+
+[config.budget]
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+
+[[config.overrides]]
+name = "lenient"
+conditions = { severity = ["Low"] }
+breach = "info"
+
+[[config.overrides]]
+name = "high-warn"
+conditions = { severity = ["High"] }
+breach = "warning"
+estimated_breach = "error"
+
+[[case]]
+name = "estimated result is graded estimated_breach"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+fidelity = "estimated"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "warning"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "[budget]"
+estimated_breach = "[budget]"
+grandfather = "[budget]"
+
+[[case]]
+name = "replayed result is graded breach"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+fidelity = "replayed"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "[budget]"
+estimated_breach = "[budget]"
+grandfather = "[budget]"
+
+[[case]]
+name = "native result is graded breach"
+rule = "c1d2e3f4-0a5b-4c7d-8e9f-a0b1c2d3e4f5"
+platform = "elastic"
+tenant = "elastic-prod"
+fidelity = "native"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "error"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "[budget]"
+estimated_breach = "[budget]"
+grandfather = "[budget]"
+
+[[case]]
+name = "estimated_breach capped by a later, lower breach"
+rule = "7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d"
+platform = "sentinel"
+tenant = "sentinel-dev"
+fidelity = "estimated"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "info"
+unmeasured = "error"
+estimated_breach = "info"
+grandfather = true
+level_if_over = "info"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "override lenient"
+unmeasured = "[budget]"
+estimated_breach = "as breach"
+grandfather = "[budget]"
+
+[[case]]
+name = "estimated_breach set above breach is capped"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+fidelity = "estimated"
+[case.expect]
+daily_mean = 5
+daily_peak = 25
+breach = "warning"
+unmeasured = "error"
+estimated_breach = "warning"
+grandfather = true
+level_if_over = "warning"
+notes = []
+[case.expect.from]
+daily_mean = "[budget]"
+daily_peak = "[budget]"
+max_increase = "[budget]"
+breach = "override high-warn"
+unmeasured = "[budget]"
+estimated_breach = "as breach"
+grandfather = "[budget]"

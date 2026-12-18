@@ -121,6 +121,8 @@ pub struct GoogleSecops {
     env: Environment,
     clock: Clock,
     authorizers: Mutex<BTreeMap<TenantLabel, Arc<Authorizer>>>,
+    /// How fast a backtest may call (`backtest::google_secops`).
+    pub(crate) pace: Arc<crate::backtest::google_secops::Pace>,
 }
 
 impl std::fmt::Debug for GoogleSecops {
@@ -141,7 +143,15 @@ impl GoogleSecops {
             env,
             clock,
             authorizers: Mutex::new(BTreeMap::new()),
+            pace: crate::backtest::google_secops::Pace::shared(),
         }
+    }
+
+    /// The same connector backtesting at `pace`.
+    #[must_use]
+    pub fn paced(mut self, pace: crate::backtest::google_secops::Pace) -> Self {
+        self.pace = Arc::new(pace);
+        self
     }
 
     /// The tenant's authorizer, its credentials loaded on first use.
@@ -272,6 +282,7 @@ impl LiveValidator for GoogleSecops {
                 return Err(ConnectorError::refused(
                     PLATFORM,
                     &cx.tenant.label.tenant,
+                    None,
                     format!(
                         "Google SecOps tenant {} does not compile the rule",
                         cx.tenant.label.tenant
@@ -310,6 +321,7 @@ impl QueryRunner for GoogleSecops {
                     Err(ConnectorError::refused(
                         PLATFORM,
                         &cx.tenant.label.tenant,
+                        Some(error.http_status),
                         format!(
                             "Google SecOps refused the search on {} ({status})",
                             cx.tenant.label.tenant
@@ -371,6 +383,7 @@ impl GoogleSecops {
             Err(Failure::Api(error)) if error.http_status < 300 => Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(error.http_status),
                 format!(
                     "{PLATFORM} tenant '{tenant}' answered HTTP {} with something other \
                      than the API's JSON (listing the rules)",
@@ -523,7 +536,12 @@ impl Deployer for GoogleSecops {
                 &rule,
             )
             .await
-            .map_err(tenant_failure)?;
+            .map_err(|stopped| {
+                // A rule created before the tenant failed keeps its id (#3484).
+                let (mut done, recorded, _) = parts_of(stopped.outcome, request);
+                done.remote_id = recorded;
+                tenant_failure(stopped.error).with_partial(done)
+            })?;
             outcome_of(outcome, request, tenant)
         })
     }
@@ -537,28 +555,8 @@ fn outcome_of(
     request: &DeployRequest,
     tenant: &str,
 ) -> Result<DeployOutcome, DeployError> {
-    let unchanged = outcome.unchanged && outcome.failures.is_empty();
-    let recorded = match &outcome.state {
-        deploy::IdChange::Record(id) => Some(id.clone()),
-        deploy::IdChange::Keep | deploy::IdChange::Forget => None,
-    };
-    let mut done =
-        DeployOutcome::with_id_change(outcome.state.clone(), &request.rule_id, request.operation)
-            .with_warnings(
-                outcome
-                    .warnings
-                    .into_iter()
-                    .map(|warning| DeployWarning::new(warning.code, warning.detail))
-                    .collect(),
-            )
-            .with_events(
-                recorded
-                    .iter()
-                    .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
-                    .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
-                    .collect(),
-            );
-    let mut failures = outcome.failures.into_iter().map(|failure| {
+    let (mut done, recorded, failures) = parts_of(outcome, request);
+    let mut failures = failures.into_iter().map(|failure| {
         DeployFailure::new(failure.code, failure.message)
             .with_field("platform", PLATFORM)
             .with_field("tenant", tenant)
@@ -572,6 +570,43 @@ fn outcome_of(
     Err(DeployError::rule(first)
         .with_more(failures)
         .with_partial(done))
+}
+
+/// What *outcome* did, as a [`DeployOutcome`], the id a create recorded
+/// (the `remote_id` a failure's partial keeps), and its failures.
+fn parts_of(
+    outcome: deploy::RuleOutcome,
+    request: &DeployRequest,
+) -> (DeployOutcome, Option<String>, Vec<deploy::RuleFailure>) {
+    let unchanged = outcome.unchanged && outcome.failures.is_empty();
+    // A DELETION of a rule Google no longer has deleted nothing: the sender
+    // skips it (#3849).
+    let gone = request.operation == Operation::Delete && deploy::deletion_found_gone(&outcome);
+    let recorded = match &outcome.state {
+        deploy::IdChange::Record(id) => Some(id.clone()),
+        deploy::IdChange::Keep | deploy::IdChange::Forget => None,
+    };
+    let done =
+        DeployOutcome::with_id_change(outcome.state.clone(), &request.rule_id, request.operation)
+            .with_warnings(
+                outcome
+                    .warnings
+                    .into_iter()
+                    .map(|warning| DeployWarning::new(warning.code, warning.detail))
+                    .collect(),
+            )
+            .with_events(
+                recorded
+                    .iter()
+                    .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id.as_str()))
+                    .chain(unchanged.then(|| DeployEvent::new(RULE_UNCHANGED)))
+                    .chain(gone.then(|| {
+                        DeployEvent::new(crate::connector::RULE_GONE)
+                            .with_field("rule_id", request.rule_id.as_str())
+                    }))
+                    .collect(),
+            );
+    (done, recorded, outcome.failures)
 }
 
 /// The event a created rule's id is logged with.
@@ -668,6 +703,10 @@ impl Platform for GoogleSecops {
     }
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         Some(self)
     }
 }

@@ -16,6 +16,22 @@ use tokio_util::sync::CancellationToken;
 /// The resource group the generated pipeline's production job is in.
 pub const GROUP: &str = "opentide-production";
 
+/// The resource group the deploy jobs share when a tenant accepts both
+/// strategies (#3680).
+pub const SHARED_GROUP: &str = "opentide-deploy";
+
+/// The group the pipeline's production job is in: [`SHARED_GROUP`] or
+/// [`GROUP`], read from a `resource_group:` line; `None` for a pipeline that
+/// is neither (not the generated one).
+pub fn group_of(pipeline: &str) -> Option<&'static str> {
+    let has = |group: &str| {
+        pipeline
+            .lines()
+            .any(|line| line.trim() == format!("resource_group: {group}"))
+    };
+    [SHARED_GROUP, GROUP].into_iter().find(|group| has(group))
+}
+
 /// The one mode that deploys in pipeline order.
 pub const WANTED: &str = "oldest_first";
 
@@ -67,9 +83,9 @@ pub struct Project {
 }
 
 impl Project {
-    /// The group's URL.
-    pub fn url(&self) -> String {
-        format!("{}/projects/{}/resource_groups/{GROUP}", self.api, self.id)
+    /// The URL of `group`, one of [`GROUP`] and [`SHARED_GROUP`].
+    pub fn url_of(&self, group: &str) -> String {
+        format!("{}/projects/{}/resource_groups/{group}", self.api, self.id)
     }
 }
 
@@ -316,11 +332,40 @@ pub(crate) mod tests {
         assert_eq!(project_of(Some("https://host/"), None), None);
     }
 
+    /// The production job's group is read from a `resource_group:` line of
+    /// its own, shared or not; any other pipeline has none.
+    #[test]
+    fn the_pipelines_group_is_the_shared_one_or_the_production_one() {
+        assert_eq!(
+            group_of("deploy_production:\n  resource_group: opentide-production\n"),
+            Some("opentide-production")
+        );
+        assert_eq!(
+            group_of("deploy_staging:\n  resource_group: opentide-deploy\n"),
+            Some("opentide-deploy")
+        );
+        // Not a group of this pipeline: another name, a longer name, a comment.
+        for text in [
+            "",
+            "  resource_group: other\n",
+            "  resource_group: opentide-deploys\n",
+            "  resource_group: opentide-staging\n",
+            "# resource_group: opentide-deploy\n",
+        ] {
+            assert_eq!(group_of(text), None, "{text:?}");
+        }
+        let project = project_of(Some("git@gitlab.example.com:g/p.git"), None).unwrap();
+        assert_eq!(
+            project.url_of(SHARED_GROUP),
+            "https://gitlab.example.com/api/v4/projects/g%2Fp/resource_groups/opentide-deploy"
+        );
+    }
+
     #[test]
     fn the_group_url_is_the_documented_endpoint() {
         let project = project_of(Some("git@gitlab.example.com:g/p.git"), None).unwrap();
         assert_eq!(
-            project.url(),
+            project.url_of(GROUP),
             "https://gitlab.example.com/api/v4/projects/g%2Fp/resource_groups/opentide-production"
         );
     }
@@ -469,14 +514,12 @@ pub(crate) mod tests {
 
     #[test]
     fn an_unreachable_gitlab_is_an_error_that_does_not_quote_the_token() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!(
-            "http://127.0.0.1:{}/api/v4/projects/7/resource_groups/opentide-production",
-            listener.local_addr().unwrap().port()
-        );
-        drop(listener);
+        // Port 1: nothing listens there, and no server of a test running at
+        // the same time can take it, as a port bound and released can be
+        // (#3749).
+        let url = "http://127.0.0.1:1/api/v4/projects/7/resource_groups/opentide-production";
         let environment = Environment::from_pairs([("NO_PROXY", "127.0.0.1")]);
-        let error = fetch(&url, "glpat-secret", &environment, None).unwrap_err();
+        let error = fetch(url, "glpat-secret", &environment, None).unwrap_err();
         assert!(!error.contains("glpat-secret"), "{error}");
     }
 }

@@ -1,0 +1,222 @@
+//! A rule block's schedule and alert model, extracted offline and without a
+//! tenant (`specs/backtest.md`, Schedules and runs; The alert model).
+//!
+//! One file per platform (`extract/<platform>.rs`), each with the same
+//! `extract(block, tenant_setup)` that [`extract`] dispatches to: issues 04a to
+//! 04c replace the body of their own files and touch no other. Harfanglab,
+//! Sysdig and Bitdefender have no backtest, and answer
+//! [`Unsupported::Platform`] for good. What no backtest replays on a platform
+//! that has one (a rule's kind) is [`unsupported`]'s, checked before dispatch.
+
+use std::time::Duration;
+
+use opentide_schema::platforms::PlatformId;
+
+use super::NotModelled;
+use super::alert_model::AlertModel;
+use super::schedule::Schedule;
+use crate::Json;
+
+mod bitdefender;
+mod carbon_black;
+mod crowdstrike;
+mod datadog;
+mod elastic;
+pub use elastic::DATA_VIEW_SCOPE_PREFIX;
+mod exabeam;
+mod google_secops;
+mod graylog;
+mod harfanglab;
+mod microsoft_defender;
+mod sentinel;
+mod sentinel_one;
+mod splunk;
+mod sysdig;
+pub mod unsupported;
+
+/// What a block says about when its rule runs and what it raises.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extracted {
+    /// When the rule runs and what each run reads.
+    pub schedule: Schedule,
+    /// How one run's results become alerts.
+    pub model: AlertModel,
+    /// How long the platform keeps the data the rule reads, where the block
+    /// states or implies it; `None` when it does not.
+    pub retention: Option<Duration>,
+    /// A sentence for `--plan` about where the rule's source is named in the
+    /// block (the table, index or stream), where it can be said.
+    pub source_note: Option<String>,
+    /// Behaviours the model leaves off because no vendor source confirms them
+    /// (`specs/backtest.md`, Platforms, **(unverified)**), one sentence each;
+    /// `--plan` prints them. Empty when there are none.
+    pub unverified: Vec<String>,
+    /// The reason this rule's alerts are reported beside the budget, not
+    /// counted (`specs/backtest.md`, What counts as an alert); `None` for a
+    /// rule that counts. Per-alert exclusions stay in the simulator.
+    pub not_counted: Option<String>,
+    /// Query text in the rule's own language, appended to the replayed search
+    /// by the planner (#3644). Splunk's `trigger.custom_condition` is the one
+    /// user today; `None` for a rule that has none.
+    pub append_search: Option<String>,
+    /// Where the block says the rule reads, exactly as deploy sends it, and
+    /// empty when the block names none (the tenant's default applies, as in
+    /// deploy): Elastic's `index` patterns, Graylog's `streams` aliases. The
+    /// planner copies it to each request's `scope`. Every other platform names
+    /// its sources in the query text, so its `scope` is empty and its
+    /// backtester ignores a request's. Fill it only for a platform whose
+    /// backtester counts a scope (`Backtester::counts_scope_source`, now Elastic
+    /// and Graylog): the planner prefers a block's scope to the query's source
+    /// for the data-presence count, and a backtester that reads none is not sent
+    /// that count, so its presence would read unknown.
+    pub scope: Vec<String>,
+    /// Whether the rule reads the tenant's default sources: it names no
+    /// `scope` and its platform falls back on the tenant's setting (a Graylog
+    /// rule with no `streams` reads the tenant's default streams; an Elastic
+    /// KQL, EQL or Lucene rule with no `index` reads the tenant's `index`
+    /// list; an ES|QL rule names its sources in its `FROM`). Distinct from "no
+    /// scope known": the data-presence count over that default is a real
+    /// count, where a rule that does not read one has none. Set it only for a
+    /// platform whose backtester counts the default
+    /// (`Backtester::counts_scope_source`).
+    pub reads_tenant_default: bool,
+}
+
+/// Why a block has no schedule and alert model to extract.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unsupported {
+    /// The function that extracts it is not filled in yet.
+    #[error(transparent)]
+    NotModelled(#[from] NotModelled),
+    /// The platform has no backtest (HarfangLab, Sysdig, Bitdefender), or the
+    /// plugin platform has none: its rules are `unsupported`.
+    #[error("{0} has no backtest")]
+    Platform(PlatformId),
+    /// A rule type with no backtest on a platform that has one (Splunk
+    /// finding-based detections, Datadog `from: signals` and `third_party`):
+    /// `unsupported`. The text says which.
+    #[error("{0}")]
+    Kind(String),
+}
+
+/// The longest span, in seconds, a block's duration may name: the longest
+/// Graylog accepts (`MAX_DURATION_SECONDS`, whose milliseconds fit an `i64`),
+/// which is far past any vendor's own maximum. Past it deploy refuses the rule,
+/// and a run time less than it could not be subtracted from a timestamp.
+pub(super) const MAX_SPAN_SECONDS: u128 =
+    opentide_schema::objects::platform::graylog::MAX_DURATION_SECONDS;
+
+/// `seconds` as a span, or `None` past [`MAX_SPAN_SECONDS`].
+pub(super) fn bounded(seconds: u128) -> Option<Duration> {
+    if seconds > MAX_SPAN_SECONDS {
+        return None;
+    }
+    u64::try_from(seconds).ok().map(Duration::from_secs)
+}
+
+/// The schedule and alert model of `block`, a rule's `platform` block as
+/// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
+/// `setup` (`tenant_setup`).
+pub fn extract(
+    platform: PlatformId,
+    block: &Json,
+    tenant_setup: &Json,
+) -> Result<Extracted, Unsupported> {
+    // What no backtest replays is decided in one place, before any platform's
+    // file reads the block.
+    if let Some(reason) = unsupported::kind(platform, block) {
+        return Err(reason);
+    }
+    match platform {
+        PlatformId::Bitdefender => bitdefender::extract(block, tenant_setup),
+        PlatformId::CarbonBlackCloud => carbon_black::extract(block, tenant_setup),
+        PlatformId::Crowdstrike => crowdstrike::extract(block, tenant_setup),
+        PlatformId::Datadog => datadog::extract(block, tenant_setup),
+        PlatformId::Elastic => elastic::extract(block, tenant_setup),
+        PlatformId::Exabeam => exabeam::extract(block, tenant_setup),
+        PlatformId::GoogleSecops => google_secops::extract(block, tenant_setup),
+        PlatformId::Graylog => graylog::extract(block, tenant_setup),
+        PlatformId::Harfanglab => harfanglab::extract(block, tenant_setup),
+        PlatformId::MicrosoftDefender => microsoft_defender::extract(block, tenant_setup),
+        PlatformId::Sentinel => sentinel::extract(block, tenant_setup),
+        PlatformId::SentinelOne => sentinel_one::extract(block, tenant_setup),
+        PlatformId::Splunk => splunk::extract(block, tenant_setup),
+        PlatformId::Sysdig => sysdig::extract(block, tenant_setup),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each platform's file answers for itself: the three that have no backtest
+    /// are unsupported; the other eleven are filled in, so an empty block is
+    /// missing what each needs, which is not "not modelled". (Tested in their
+    /// own files and `tests/backtest_extract_{a,b,c}.rs`.)
+    #[test]
+    fn each_platform_dispatches_to_its_own_file() {
+        let without = [
+            PlatformId::Harfanglab,
+            PlatformId::Sysdig,
+            PlatformId::Bitdefender,
+        ];
+        for platform in without {
+            assert_eq!(
+                extract(platform, &Json::Null, &Json::Null),
+                Err(Unsupported::Platform(platform)),
+                "{platform}"
+            );
+        }
+        let mut filled = 0;
+        for platform in PlatformId::ALL {
+            if without.contains(&platform) {
+                continue;
+            }
+            assert!(
+                !matches!(
+                    extract(platform, &Json::Null, &Json::Null),
+                    Err(Unsupported::NotModelled(_))
+                ),
+                "{platform}"
+            );
+            filled += 1;
+        }
+        assert_eq!(filled + without.len(), PlatformId::ALL.len());
+        assert_eq!(filled, 11);
+    }
+
+    /// What `--plan` and the platforms table read is the registry: a platform
+    /// has no backtest to extract exactly when its row says `Unsupported`.
+    #[test]
+    fn the_unsupported_platforms_are_the_registrys() {
+        use opentide_schema::platforms::{BacktestSupport, PLATFORMS};
+        for (id, row) in PlatformId::ALL.into_iter().zip(PLATFORMS) {
+            let unsupported = matches!(
+                extract(id, &Json::Null, &Json::Null),
+                Err(Unsupported::Platform(_))
+            );
+            assert_eq!(
+                unsupported,
+                row.backtest == BacktestSupport::Unsupported,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_errors_say_what_is_missing() {
+        assert_eq!(
+            Unsupported::Platform(PlatformId::Sysdig).to_string(),
+            "sysdig has no backtest"
+        );
+        assert_eq!(
+            Unsupported::Kind("Splunk finding-based detections are out of scope".into())
+                .to_string(),
+            "Splunk finding-based detections are out of scope"
+        );
+        assert_eq!(
+            Unsupported::from(NotModelled::new("extract::splunk")).to_string(),
+            "extract::splunk is not modelled yet (backtest epic #3632)"
+        );
+    }
+}

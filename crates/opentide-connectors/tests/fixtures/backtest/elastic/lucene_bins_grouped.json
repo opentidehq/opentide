@@ -1,0 +1,51 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "aggregations": {
+      "bins": {
+        "buckets": [
+          {
+            "key": 1796119200000,
+            "doc_count": 9,
+            "groups": {
+              "sum_other_doc_count": 0,
+              "buckets": [
+                {
+                  "key": [
+                    "web-01",
+                    "alice"
+                  ],
+                  "doc_count": 6
+                },
+                {
+                  "key": [
+                    "web-02",
+                    "bob"
+                  ],
+                  "doc_count": 3
+                }
+              ]
+            }
+          },
+          {
+            "key": 1796119500000,
+            "doc_count": 4,
+            "groups": {
+              "sum_other_doc_count": 3,
+              "buckets": [
+                {
+                  "key": [
+                    "web-01",
+                    "alice"
+                  ],
+                  "doc_count": 1
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

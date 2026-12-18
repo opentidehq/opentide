@@ -172,18 +172,23 @@ impl Sender<'_, '_> {
                         result.removed.push(warning.message.clone());
                     }
                 }
+                // The connector read the tenant's own "no such rule": nothing
+                // was deleted, as on a status-driven delete (#3910).
+                if done.gone() {
+                    result.skip(super::ALREADY_GONE);
+                }
             }
             // Gone already: nothing to retire, and nothing to keep. A
             // Defender rule opentide 1.0.0 deployed under the bare uuid may
             // still run, so the row names the id asked for (#1886).
-            Err(failed) if failed.failure.status == Some(404) => {
+            Err(failed) if failed.failure.status == Some(404) && a_404_is_gone(platform) => {
                 if PlatformId::parse(platform) == Some(PlatformId::MicrosoftDefender) {
                     result.skip(&format!(
                         "no rule {} on the tenant",
                         opentide_compile::microsoft_defender::rule_id_of(&request.rule_id)
                     ));
                 } else {
-                    result.skip("already gone from the tenant");
+                    result.skip(super::ALREADY_GONE);
                 }
             }
             Err(failed) => return Err(coded_failure(failed)),
@@ -192,5 +197,34 @@ impl Sender<'_, '_> {
             self.forget(result, platform, tenant);
         }
         Ok(())
+    }
+}
+
+/// Whether a retirement *platform*'s connector fails with `404` answers that
+/// the rule is gone: on Microsoft Defender, whose delete takes any `404` for
+/// the rule's, and on a plugin. The other built-in platforms report their
+/// own "no such rule" as gone
+/// ([`RULE_GONE`](opentide_connectors::connector::RULE_GONE)), so a `404`
+/// that fails their delete is the route's (Graylog's read, Sysdig's policy
+/// listing, a SentinelOne or CrowdStrike read that did not confirm the rule
+/// gone): the retirement fails and the binding is kept (#3910, #3849).
+fn a_404_is_gone(platform: &str) -> bool {
+    match PlatformId::parse(platform) {
+        None | Some(PlatformId::MicrosoftDefender) => true,
+        Some(
+            PlatformId::SentinelOne
+            | PlatformId::Sentinel
+            | PlatformId::Splunk
+            | PlatformId::Crowdstrike
+            | PlatformId::Harfanglab
+            | PlatformId::CarbonBlackCloud
+            | PlatformId::Elastic
+            | PlatformId::Sysdig
+            | PlatformId::Bitdefender
+            | PlatformId::Graylog
+            | PlatformId::Exabeam
+            | PlatformId::GoogleSecops
+            | PlatformId::Datadog,
+        ) => false,
     }
 }

@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **`rename` reads a quoted name glued to the rest of its word as one name, and `IN` takes a macro call as its list.** `rename "Web".* AS *` (ES's `drop_dm_object_name("Web")` expanded) no longer reports `expected `as``, and `dest IN `private_ranges`` in a search or in `where` no longer reports `expected `(` after `IN``. `InClause` gains a `macro_call` accessor: its grammar is `field:FieldRef 'IN' (ValueList | MacroCall)` ([#4026](https://github.com/opentidehq/opentide/issues/4026)).

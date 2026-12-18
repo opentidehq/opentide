@@ -672,8 +672,8 @@ mod tests {
     /// The home screen names the platforms every other command does: the
     /// 0.x `systems.toml` counts (#1935), and the configuration is placed as
     /// `doctor` places it ([`super::super::placement`]), so the parent
-    /// folder's configuration does not count, as it does not for `doctor`
-    /// (#1996).
+    /// instance's configuration counts, as it does for `doctor` (#1996,
+    /// #3683); `OPENTIDE_TIDE_WORKSPACE` alone skips it.
     #[test]
     fn the_platforms_are_those_of_the_resolved_configuration() {
         let folder = tempfile::tempdir().unwrap();
@@ -689,11 +689,17 @@ mod tests {
         std::fs::create_dir_all(&parent).unwrap();
         std::fs::write(parent.join("elastic.toml"), "[platform]\nenabled = true\n").unwrap();
         let facts = gather("1", &root, &Env::default());
-        assert_eq!(facts.platforms, [("splunk".to_owned(), 1)]);
+        assert_eq!(
+            facts.platforms,
+            [("elastic".to_owned(), 0), ("splunk".to_owned(), 1)]
+        );
         let (_, options) = super::super::placement(None, &Env::default(), &root);
         let roots = opentide_workspace::root::resolve(&opentide_workspace::OsFs, &options);
         let doctor = opentide_workspace::config::load(&opentide_workspace::OsFs, &roots).unwrap();
-        assert_eq!(doctor.resolved.enabled_platform_ids(), ["splunk"]);
+        assert_eq!(
+            doctor.resolved.enabled_platform_ids(),
+            ["elastic", "splunk"]
+        );
     }
 
     /// `OPENTIDE_TIDE_WORKSPACE` names the workspace whose configuration

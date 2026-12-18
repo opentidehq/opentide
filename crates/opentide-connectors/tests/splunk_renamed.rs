@@ -42,10 +42,29 @@ struct State {
     acl: BTreeMap<String, (String, String)>,
     seen: Vec<String>,
     refuse: Vec<(Method, String)>,
+    /// The (method, name) it answers with a status of its own (`403`, ...).
+    answers: Vec<(Method, String, u16)>,
+    /// A route that is not found (a wrong app): every call answers `404
+    /// Action forbidden.`, as Splunk does for an app it does not have.
+    route_404: bool,
     /// How `authentication/current-context` answers (#1727).
     context: Context,
     /// The answers for the tokens named here, in place of `context`.
     by_token: BTreeMap<String, Context>,
+}
+
+impl State {
+    /// The answer a test scripted for this call, if it did: a route that is
+    /// not found, or a status of its own.
+    fn scripted(&self, method: &Method, name: &str) -> Option<(u16, Vec<u8>)> {
+        if self.route_404 {
+            return Some((404, message("Action forbidden.")));
+        }
+        self.answers
+            .iter()
+            .find(|(answered, answered_name, _)| answered == method && answered_name == name)
+            .map(|(_, _, status)| (*status, message("refused")))
+    }
 }
 
 /// How `authentication/current-context` answers a request.
@@ -80,6 +99,18 @@ type Shown<'a> = (
 
 /// No settings written.
 static NO_SETTINGS: BTreeMap<String, String> = BTreeMap::new();
+
+/// An error body as Splunk answers it.
+fn message(text: &str) -> Vec<u8> {
+    format!("<response><messages><msg type=\"ERROR\">{text}</msg></messages></response>")
+        .into_bytes()
+}
+
+/// What Splunk answers for a saved search it does not hold (recorded on
+/// Splunk Enterprise 10.6.1.1).
+fn not_found(name: &str) -> Vec<u8> {
+    message(&format!("Could not find object id={}", escaped(name)))
+}
 
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;")
@@ -199,6 +230,9 @@ impl FakeSplunk {
                     .to_vec(),
             );
         }
+        if let Some(scripted) = state.scripted(&method, &name) {
+            return scripted;
+        }
         match (method, name.as_str()) {
             (Method::GET, "") => {
                 let needle = query.get("search").cloned().unwrap_or_default();
@@ -214,7 +248,7 @@ impl FakeSplunk {
             }
             (Method::GET, name) => match state.entry(&name.to_owned()) {
                 Some(found) => (200, feed(&[found])),
-                None => (404, Vec::new()),
+                None => (404, not_found(name)),
             },
             (Method::POST, "") => {
                 let name = form.get("name").cloned().unwrap();
@@ -225,7 +259,7 @@ impl FakeSplunk {
             (Method::POST, name) => {
                 let name = name.to_owned();
                 let Some(description) = state.saved.get_mut(&name) else {
-                    return (404, Vec::new());
+                    return (404, not_found(&name));
                 };
                 if let Some(updated) = form.get("description") {
                     description.clone_from(updated);
@@ -243,7 +277,7 @@ impl FakeSplunk {
                     state.settings.remove(name);
                     (200, feed(&[]))
                 }
-                None => (404, Vec::new()),
+                None => (404, not_found(name)),
             },
             _ => (405, Vec::new()),
         }
@@ -268,7 +302,12 @@ impl Transport for FakeSplunk {
         Box::pin(async move {
             Ok(Response::new(
                 StatusCode::from_u16(status).unwrap(),
-                HeaderMap::new(),
+                {
+                    // No test waits on the real clock: a retry waits no time.
+                    let mut headers = HeaderMap::new();
+                    headers.insert("retry-after", "0".parse().unwrap());
+                    headers
+                },
                 url,
                 (Duration::ZERO, Duration::ZERO),
                 Ok(body),
@@ -1199,4 +1238,95 @@ fn each_tenant_has_its_own_user_read() {
     assert_eq!(names(&fake), ["New name"]);
     // One read for the first run, then one per tenant of the second.
     assert_eq!(context_reads(&fake), 3);
+}
+
+// ---------------------------------------------------------------- delete
+
+/// A delete the tenant answers for its own "no such saved search" deleted
+/// nothing: the rule is gone from the tenant already (`RULE_GONE`), and no
+/// `DELETE` is sent (#3849).
+#[test]
+fn a_delete_of_a_saved_search_the_tenant_does_not_hold_is_gone() {
+    let fake = holding(&[("Other rule", B)]);
+    let outcomes = send_outcomes(&fake, &[DeployRequest::delete("Name now")]);
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert!(outcome.gone());
+    assert!(!outcome.unchanged());
+    assert_eq!(warnings(outcome), Vec::new());
+    assert_eq!(names(&fake), ["Other rule"]);
+    let seen = fake.0.lock().unwrap().seen.clone();
+    assert!(
+        !seen.iter().any(|call| call.starts_with("DELETE")),
+        "{seen:?}"
+    );
+}
+
+/// A copy an earlier name left is deleted all the same: something was
+/// deleted, so the rule is not gone.
+#[test]
+fn a_delete_that_removes_a_renamed_copy_is_not_gone() {
+    let fake = holding(&[("Old name", A)]);
+    let outcomes = send_outcomes(
+        &fake,
+        &[DeployRequest::new(
+            "New name",
+            Operation::Delete,
+            body(Operation::Delete, A, ""),
+        )],
+    );
+    assert!(!outcomes[0].as_ref().unwrap().gone());
+    assert_eq!(names(&fake), Vec::<String>::new());
+}
+
+/// Every other failure of a delete fails the rule, and deletes nothing: a
+/// refused credential or permission (`401`, `403`), a server error, on the
+/// read of the saved search or on its delete.
+#[test]
+fn a_delete_the_tenant_refuses_fails_the_rule() {
+    for status in [401, 403, 500, 503] {
+        for method in [Method::GET, Method::DELETE] {
+            let fake = holding(&[("Name now", A)]);
+            fake.0
+                .lock()
+                .unwrap()
+                .answers
+                .push((method.clone(), "Name now".to_owned(), status));
+            let outcomes = send_outcomes(&fake, &[DeployRequest::delete("Name now")]);
+            let failed = outcomes[0].as_ref().unwrap_err();
+            assert!(
+                failed.failure.message.contains(&format!("HTTP {status}")),
+                "{method} {status}: {}",
+                failed.failure.message
+            );
+            assert_eq!(names(&fake), ["Name now"], "{method} {status}");
+        }
+    }
+}
+
+/// A `404` that is not Splunk's "no such saved search" is the route's (a
+/// wrong app answers `Action forbidden.`): the rule fails, it is not gone,
+/// and nothing is deleted or created.
+#[test]
+fn a_route_that_is_not_found_is_an_error_not_a_gone_rule() {
+    let fake = holding(&[("Name now", A)]);
+    fake.0.lock().unwrap().route_404 = true;
+    let outcomes = send_outcomes(&fake, &[DeployRequest::delete("Name now")]);
+    let failed = outcomes[0].as_ref().unwrap_err();
+    assert!(
+        failed.failure.message.contains("HTTP 404"),
+        "{}",
+        failed.failure.message
+    );
+    assert!(failed.failure.message.contains("Action forbidden"));
+    assert_eq!(names(&fake), ["Name now"]);
+    // The same route fails a write, rather than creating what it cannot.
+    let outcomes = send_outcomes(
+        &fake,
+        &[DeployRequest::new(
+            "Name now",
+            Operation::Update,
+            body(Operation::Update, A, "index=main"),
+        )],
+    );
+    assert!(outcomes[0].is_err());
 }

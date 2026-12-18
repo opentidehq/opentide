@@ -1,0 +1,1 @@
+- **`opentide backtest` replays a Splunk search on an index whose name is a number** ([#3879](https://github.com/opentidehq/opentide/issues/3879)). `index=123` was read as a value it could not resolve, so the rule was reported `unsupported` (`splunk_risk_unresolved`). A name of digits is a literal index name, and only `risk` is the risk index.

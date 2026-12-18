@@ -1,0 +1,508 @@
+//! The macro plan of a run (splunk-macros-1.0, "Lifecycle", "Ordering"):
+//! which macros a run writes or leaves retirable on which tenant, in what
+//! order, what a saved search that calls a failed macro is held back by, and
+//! the offline checks (`splunk_macro_name_taken`, callers).
+
+use std::path::PathBuf;
+
+use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
+
+use super::*;
+
+const SPLUNK: &str = "/ws/.opentide/configurations/platforms/splunk.toml";
+
+/// `splunk.toml` with tenants `prod` (app `search`) and `es` (app
+/// `$SPLUNK_APP`), and `macros` after them.
+fn splunk_toml(macros: &str) -> String {
+    format!(
+        "[platform]\nenabled = true\nname = \"Splunk\"\n\n\
+         [[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://prod.example\"\napp = \"search\"\n\n\
+         [[tenants]]\nname = \"es\"\n[tenants.setup]\nurl = \"https://es.example\"\napp = \"$SPLUNK_APP\"\n\n\
+         {macros}"
+    )
+}
+
+fn open(fs: Arc<MemoryFs>) -> (Workspace, Owned) {
+    let workspace = Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    (workspace, owned)
+}
+
+fn fs_with(macros: &str) -> Arc<MemoryFs> {
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations/platforms");
+    fs.write(SPLUNK, splunk_toml(macros));
+    fs
+}
+
+fn env() -> Env {
+    Env::from_pairs([(
+        "SPLUNK_APP".to_owned(),
+        "SplunkEnterpriseSecuritySuite".to_owned(),
+    )])
+}
+
+/// The plan of a run of *runs*, narrowed when *selecting*, with *keys*.
+fn plan_of(
+    workspace: &Workspace,
+    owned: &Owned,
+    runs: &[StatusStrategy],
+    selecting: bool,
+    keys: &[(String, Identity)],
+    retire: bool,
+) -> Run {
+    let env = env();
+    let rules = IndexMap::new();
+    plan(&Search {
+        workspace,
+        owned,
+        runs,
+        platform: None,
+        retire,
+        selecting,
+        keys,
+        rules: &rules,
+        env: &env,
+    })
+}
+
+fn ids(run: &Run) -> Vec<(String, String)> {
+    run.items
+        .iter()
+        .map(|item| (item.tenant.clone(), item.id()))
+        .collect()
+}
+
+const CHAIN: &str = "[[macros]]\nname = \"outer\"\nargs = [\"u\"]\ndefinition = '`inner` user=$u$'\ntenants = [\"prod\", \"es\"]\n\n\
+     [[macros]]\nname = \"inner\"\ndefinition = 'index=main'\nsharing = \"global\"\ntenants = [\"prod\", \"es\"]\n\n\
+     [[macros]]\nname = \"alone\"\ndefinition = 'index=other'\ntenants = [\"prod\"]\n";
+
+#[test]
+fn a_full_run_writes_each_tenants_macros_callees_first_in_its_app() {
+    let (workspace, owned) = open(fs_with(CHAIN));
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    assert!(run.issues.is_empty(), "{:?}", run.issues);
+    assert_eq!(
+        ids(&run),
+        [
+            ("prod".into(), "splunk_macro/search/alone".into()),
+            ("prod".into(), "splunk_macro/search/inner".into()),
+            ("prod".into(), "splunk_macro/search/outer(1)".into()),
+            (
+                "es".into(),
+                "splunk_macro/SplunkEnterpriseSecuritySuite/inner".into()
+            ),
+            (
+                "es".into(),
+                "splunk_macro/SplunkEnterpriseSecuritySuite/outer(1)".into()
+            ),
+        ]
+    );
+    assert_eq!(run.tenants(), ["prod", "es"]);
+    let outer = &run.items[2];
+    let want = outer.want.as_ref().unwrap();
+    assert_eq!(want.args, ["u"]);
+    assert_eq!(want.sharing, wire::Sharing::App);
+    assert_eq!(
+        run.items[1].want.as_ref().unwrap().sharing,
+        wire::Sharing::Global
+    );
+    assert_eq!(outer.action(false), Some("create"));
+    let row = outer.row("create", &[]);
+    assert_eq!(
+        row.to_compact(),
+        r#"{"platform":"splunk","tenant":"prod","id":"splunk_macro/search/outer(1)","name":"outer","action":"create","kind":"splunk_macro","app":"search","arity":1}"#
+    );
+}
+
+#[test]
+fn a_run_that_does_not_carry_release_or_is_narrowed_writes_no_macro_unless_named() {
+    let (workspace, owned) = open(fs_with(CHAIN));
+    assert!(
+        plan_of(
+            &workspace,
+            &owned,
+            &[StatusStrategy::Preview],
+            false,
+            &[],
+            false
+        )
+        .is_empty()
+    );
+    assert!(
+        plan_of(
+            &workspace,
+            &owned,
+            &[StatusStrategy::Release],
+            true,
+            &[],
+            false
+        )
+        .is_empty()
+    );
+    // A key opens its tenant and writes its macro alone.
+    let keys = [("prod".to_owned(), Identity::new("search", "inner", 0))];
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Preview],
+        true,
+        &keys,
+        false,
+    );
+    assert_eq!(
+        ids(&run),
+        [("prod".into(), "splunk_macro/search/inner".into())]
+    );
+}
+
+#[test]
+fn a_recorded_macro_the_file_dropped_is_retirable_after_the_writes_and_only_on_a_full_run() {
+    let fs = fs_with(CHAIN);
+    fs.write(
+        "/ws/.opentide/states/splunk-macros/prod.json",
+        "{\n  \"entries\": [\n    {\"app\": \"search\", \"arity\": 0, \"name\": \"gone\", \"owner\": \"nobody\", \"sharing\": \"app\"},\n    {\"app\": \"search\", \"arity\": 0, \"name\": \"inner\", \"owner\": \"nobody\", \"sharing\": \"global\", \"updated\": \"t1\"}\n  ],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}\n",
+    );
+    let (workspace, owned) = open(fs);
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    let prod: Vec<(String, Option<&str>)> = run
+        .of("prod")
+        .map(|item| (item.id(), item.action(false)))
+        .collect();
+    assert_eq!(
+        prod,
+        [
+            ("splunk_macro/search/alone".into(), Some("create")),
+            ("splunk_macro/search/inner".into(), Some("update")),
+            ("splunk_macro/search/outer(1)".into(), Some("create")),
+            ("splunk_macro/search/gone".into(), Some("retirable")),
+        ]
+    );
+    let gone = run.of("prod").last().unwrap();
+    assert_eq!(gone.action(true), Some("retire"));
+    assert_eq!(gone.change(false), None);
+    assert_eq!(
+        gone.change(true).map(|change| change.action),
+        Some("delete")
+    );
+    // Updates are left out of the bulk count; creates and deletes are not.
+    let bulk: Vec<&str> = run.bulk_changes().iter().map(|c| c.action).collect();
+    assert_eq!(bulk, ["create", "create", "create", "create"]);
+    assert_eq!(run.changes().len(), 5);
+    // A narrowed run never retires.
+    let keys = [("prod".to_owned(), Identity::new("search", "alone", 0))];
+    let narrowed = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        true,
+        &keys,
+        true,
+    );
+    assert!(narrowed.items.iter().all(Item::writes));
+    // Callers of a dropped macro: none in the workspace.
+    let row = gone.row("retirable", &callers(gone, &run, &workspace));
+    assert_eq!(row.get("callers").unwrap().to_compact(), "[]");
+}
+
+#[test]
+fn a_file_that_breaks_a_constraint_or_a_definition_that_does_not_parse_plans_nothing() {
+    let (workspace, owned) = open(fs_with(
+        "[[macros]]\nname = \"m(1)\"\ndefinition = 'x'\ntenants = [\"prod\"]\n",
+    ));
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    assert!(run.is_empty());
+    assert_eq!(run.issues[0].code, "splunk_macro_name");
+    let (workspace, owned) = open(fs_with(
+        "[[macros]]\nname = \"m\"\ndefinition = 'index=x | where ('\ntenants = [\"prod\"]\n",
+    ));
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    assert!(run.is_empty());
+    assert_eq!(run.issues[0].code, "splunk_macro_definition");
+}
+
+#[test]
+fn a_state_file_out_of_shape_is_refused() {
+    let fs = fs_with(CHAIN);
+    fs.write("/ws/.opentide/states/splunk-macros/prod.json", "{}");
+    let (workspace, owned) = open(fs);
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    assert_eq!(run.issues.len(), 1, "{:?}", run.issues);
+    assert!(run.of("prod").next().is_none());
+}
+
+#[test]
+fn a_search_that_calls_a_failed_macro_through_another_is_held_back() {
+    let (workspace, owned) = open(fs_with(CHAIN));
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    let query = "`outer(alice)` | stats count";
+    assert_eq!(
+        uses(&run.resolver, "prod", query),
+        BTreeSet::from([
+            Identity::new("search", "inner", 0),
+            Identity::new("search", "outer", 1)
+        ])
+    );
+    assert_eq!(run.holding("prod", query), None);
+    run.hold("prod", &Identity::new("search", "inner", 0));
+    assert_eq!(
+        run.holding("prod", query),
+        Some(Identity::new("search", "inner", 0))
+    );
+    assert_eq!(run.holding("es", query), None);
+    assert_eq!(run.holding("prod", "index=x `alone`"), None);
+    assert!(uses(&run.resolver, "nowhere", query).is_empty());
+}
+
+#[test]
+fn a_placeholder_app_is_read_from_the_environment() {
+    let env = env();
+    assert_eq!(
+        resolve_app("$SPLUNK_APP", &env),
+        "SplunkEnterpriseSecuritySuite"
+    );
+    assert_eq!(resolve_app("$UNSET_APP", &env), "$UNSET_APP");
+    assert_eq!(resolve_app(" search ", &env), "search");
+    assert_eq!(resolve_app("", &env), "search");
+    assert_eq!(resolve_app("$", &env), "$");
+}
+
+#[test]
+fn a_create_the_snapshot_shows_taken_is_name_taken_and_a_recorded_one_reads_unchanged() {
+    let fs = fs_with(CHAIN);
+    let dir = "/ws/.opentide/catalogs/splunk/prod";
+    fs.write(
+        format!("{dir}/meta.json"),
+        "{\n  \"taken\": \"2026-12-17T09:00:00Z\",\n  \"tenant\": \"prod\",\n  \"url\": \"https://prod.example:8089\"\n}\n",
+    );
+    let stanza = |name: &str, definition: &str, sharing: &str| {
+        format!(
+            "{{\"app\": \"search\", \"args\": [], \"definition\": \"{definition}\", \"description\": \"\", \"disabled\": false, \"errormsg\": \"\", \"iseval\": false, \"name\": \"{name}\", \"owner\": \"nobody\", \"removable\": true, \"sharing\": \"{sharing}\", \"stanza\": \"{name}\", \"validation\": \"\"}}"
+        )
+    };
+    fs.write(
+        format!("{dir}/macros.json"),
+        format!(
+            "{{\"macros\": [{}, {}, {}]}}",
+            stanza("alone", "index=taken", "app"),
+            stanza("inner", "index=main", "global"),
+            stanza("caller", "`inner` x", "app"),
+        ),
+    );
+    fs.write(
+        "/ws/.opentide/states/splunk-macros/prod.json",
+        "{\n  \"entries\": [\n    {\"app\": \"search\", \"arity\": 0, \"name\": \"inner\", \"owner\": \"nobody\", \"sharing\": \"global\"}\n  ],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}\n",
+    );
+    let (workspace, owned) = open(fs);
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    let taken = names_taken(&run, &workspace);
+    assert_eq!(taken.len(), 1, "{taken:?}");
+    assert_eq!(taken[0].code, "splunk_macro_name_taken");
+    assert!(
+        taken[0].message.contains("'alone' in app search"),
+        "{}",
+        taken[0].message
+    );
+    let rows = rows(&run, &workspace);
+    let actions: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|row| row.get("tenant").and_then(Json::as_str) == Some("prod"))
+        .map(|row| {
+            (
+                row.get("name").and_then(Json::as_str).unwrap(),
+                row.get("action").and_then(Json::as_str).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("alone", "create"),
+            ("inner", "unchanged"),
+            ("outer", "create")
+        ]
+    );
+    assert!(has_snapshot(&workspace, "prod"));
+    assert!(!has_snapshot(&workspace, "es"));
+    // The snapshot's `caller` and the file's `outer` call `inner`: the
+    // file's first, then the snapshot's.
+    let inner = run.of("prod").nth(1).unwrap().clone();
+    let found = callers(&inner, &run, &workspace);
+    assert_eq!(
+        found,
+        [
+            "macro 'outer(1)' (app search) of .opentide/configurations/platforms/splunk.toml",
+            "macro 'caller' (app search, snapshot)",
+        ]
+    );
+    run.retired("prod", &Identity::new("search", "caller", 0));
+    assert_eq!(callers(&inner, &run, &workspace).len(), 1);
+}
+
+#[test]
+fn removals_go_before_the_removed_macros_they_call() {
+    let item = |name: &str| Item {
+        tenant: "prod".into(),
+        identity: Identity::new("search", name, 0),
+        want: None,
+        recorded: Some(StateEntry::new(
+            &Identity::new("search", name, 0),
+            wire::Sharing::App,
+            None,
+        )),
+    };
+    let mut snapshots = BTreeMap::new();
+    snapshots.insert(
+        ("prod".to_owned(), Identity::new("search", "b_caller", 0)),
+        vec![("a_callee".to_owned(), 0)],
+    );
+    let ordered = order(
+        vec![item("a_callee"), item("b_caller"), item("c")],
+        &MacroWorkspace::default(),
+        &snapshots,
+    );
+    let names: Vec<&str> = ordered.iter().map(|i| i.identity.name.as_str()).collect();
+    assert_eq!(names, ["b_caller", "a_callee", "c"]);
+}
+
+#[test]
+fn a_rule_narrowed_deploy_sends_nothing_for_an_unknown_rule_and_none_for_a_broken_file() {
+    let (workspace, owned) = open(fs_with(CHAIN));
+    let sent = macros_sent_with_rule(&workspace, &owned, &env(), "prod", "nope").unwrap();
+    assert!(sent.is_empty());
+    let (workspace, owned) = open(fs_with("[[macros]]\nname = 1\n"));
+    assert_eq!(
+        macros_sent_with_rule(&workspace, &owned, &env(), "prod", "nope"),
+        None
+    );
+}
+
+/// A Splunk rule deploying to every tenant, with *query*.
+fn splunk_rule(query: &str) -> String {
+    format!(
+        "name: Caller\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000099\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\n\
+         description: |\n  Calls a macro.\nstatus: STAGING\nseverity: High\n\n\
+         configurations:\n  splunk:\n    enabled: true\n    name: Caller\n    status: STAGING\n    query: '{query}'\n    scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n"
+    )
+}
+
+#[test]
+fn a_caller_of_a_macro_that_left_the_file_is_found_through_the_recorded_identity() {
+    let state = |sharing: &str, app: &str| {
+        format!(
+            "{{\n  \"entries\": [\n    {{\"app\": \"{app}\", \"arity\": 0, \"name\": \"gone\", \"owner\": \"nobody\", \"sharing\": \"{sharing}\"}}\n  ],\n  \"schema\": \"splunk.macros.state::1.0\",\n  \"tenant\": \"prod\"\n}}\n"
+        )
+    };
+    let callers_of = |sharing: &str, app: &str, query: &str, macros: &str| {
+        let fs = fs_with(macros);
+        fs.create_dir("/ws/objects/rules");
+        fs.write("/ws/objects/rules/caller.yaml", splunk_rule(query));
+        fs.write(
+            "/ws/.opentide/states/splunk-macros/prod.json",
+            state(sharing, app),
+        );
+        let (workspace, owned) = open(fs);
+        assert_eq!(workspace.index().rules().count(), 1);
+        let run = plan_of(
+            &workspace,
+            &owned,
+            &[StatusStrategy::Release],
+            false,
+            &[],
+            true,
+        );
+        let gone = run
+            .of("prod")
+            .find(|item| item.identity.name == "gone")
+            .unwrap()
+            .clone();
+        callers(&gone, &run, &workspace)
+    };
+    let rule = "rule 00000000-0000-4000-8003-000000000099 (Caller)";
+    // A rule calling it directly, and through a macro of the file that calls it.
+    let via = "[[macros]]\nname = \"via\"\ndefinition = '`gone` x'\ntenants = [\"prod\"]\n";
+    assert_eq!(
+        callers_of("app", "search", "`gone` | head 1", ""),
+        [rule.to_owned()]
+    );
+    assert_eq!(
+        callers_of("app", "search", "`via` | head 1", via),
+        [
+            "macro 'via' (app search) of .opentide/configurations/platforms/splunk.toml".to_owned(),
+            rule.to_owned(),
+        ]
+    );
+    // Shared in another app only, it is not what the rule's call reaches;
+    // shared globally, it is.
+    assert!(callers_of("app", "other", "`gone` | head 1", "").is_empty());
+    assert_eq!(
+        callers_of("global", "other", "`gone` | head 1", ""),
+        [rule.to_owned()]
+    );
+    // Another arity is another macro.
+    assert!(callers_of("app", "search", "`gone(1)` | head 1", "").is_empty());
+}

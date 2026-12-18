@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "answer": {
+    "done": true,
+    "cancelled": false,
+    "events": [
+      {"_bucket": "1796119200000", "opentide_count": "3", "user": "alice"},
+      {"_bucket": "1796119200000", "opentide_count": "1", "user": "bob"},
+      {"_bucket": 1796119500000, "opentide_count": 7, "user": "alice"},
+      {"_bucket": "1796119800000", "opentide_count": "2", "user": ""}
+    ],
+    "metaData": {"eventCount": 4, "isAggregate": true}
+  }
+}

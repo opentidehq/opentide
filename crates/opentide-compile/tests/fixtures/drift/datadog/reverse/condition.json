@@ -1,0 +1,8 @@
+{
+  "field": "condition",
+  "held": "failed > 5 && success > 0",
+  "text": "failed > 5 && success > 0",
+  "index": [
+    0
+  ]
+}

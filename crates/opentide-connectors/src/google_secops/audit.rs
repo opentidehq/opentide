@@ -242,6 +242,7 @@ pub fn audit_held(
         Expect::Present if request.disabled && held.is_none() => Ok(Audit {
             state: AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         }),
         Expect::Present => {
             let expected = expected_of(&request.body, scope, request.disabled)
@@ -374,6 +375,7 @@ mod tests {
                     tenant: "t".to_owned(),
                     message: "refused".to_owned(),
                     detail: None,
+                    status: Some(403),
                 }
                 .into(),
             ),
@@ -381,6 +383,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(refused.class, AuditFailure::Authentication);
+        assert_eq!(refused.status, Some(403));
         assert!(refused.stops_the_tenant());
         assert!(
             read_failed(Failure::Api(api(404, "")), "ru_1")

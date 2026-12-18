@@ -89,6 +89,7 @@ impl Deployer for Acme {
                 return Err(ConnectorError::Authentication {
                     platform: "acme".into(),
                     tenant: cx.tenant.label.tenant.clone(),
+                    status: Some(401),
                     message: "Acme refused the token".into(),
                     detail: None,
                 });
@@ -97,6 +98,7 @@ impl Deployer for Acme {
                 return Err(ConnectorError::Refused {
                     platform: "acme".into(),
                     tenant: cx.tenant.label.tenant.clone(),
+                    status: Some(422),
                     message: "Acme answered 422".into(),
                     detail: Some("severity 9 is out of range".into()),
                 });

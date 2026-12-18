@@ -251,6 +251,11 @@ pub struct Profiles {
     /// names resolve against before the snapshot (sysdig-1.1 1.13, #3493);
     /// `None` when there are none.
     pub falco_definitions: Option<std::sync::Arc<opentide_core::sysdig::FalcoWorkspace>>,
+    /// The workspace's Splunk search macros (the `[[macros]]` of
+    /// `splunk.toml`, the Splunk tenants and their snapshots), which a Splunk
+    /// rule's calls resolve against (splunk-macros-1.0, #3554); `None` when
+    /// there is no entry and no snapshot.
+    pub splunk_macros: Option<std::sync::Arc<opentide_core::splunk_macros::MacroWorkspace>>,
 }
 
 /// Why a workspace file that sets a profile could not be read
@@ -327,6 +332,20 @@ impl Profiles {
             })
             .filter(|workspace| !workspace.definitions.is_empty())
             .map(std::sync::Arc::new);
+        let splunk_macros = root
+            .and_then(|root| {
+                opentide_workspace::splunk_macros::workspace(fs, root, |tenant, error| {
+                    tracing::warn!("the Splunk snapshot of {tenant} was not read: {error}");
+                })
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        "the Splunk macros were not read, the configuration is not usable: {error}"
+                    );
+                })
+                .ok()
+            })
+            .filter(|workspace| !workspace.is_empty())
+            .map(std::sync::Arc::new);
         Self {
             host: MemoryWorkspace { files },
             datasets,
@@ -334,6 +353,7 @@ impl Profiles {
             graylog_tenants,
             sysdig_tenants,
             falco_definitions,
+            splunk_macros,
         }
     }
 
@@ -429,7 +449,9 @@ impl Profiles {
     /// tenants and the `[[macros]]` and `[[lists]]` of `sysdig.toml`.
     fn with_sysdig<R>(&self, f: impl FnOnce() -> R) -> R {
         crate::tide::with_sysdig_tenants(self.sysdig_tenants.clone(), || {
-            crate::tide::with_falco_definitions(self.falco_definitions.clone(), f)
+            crate::tide::with_falco_definitions(self.falco_definitions.clone(), || {
+                crate::tide::with_splunk_macros(self.splunk_macros.clone(), f)
+            })
         })
     }
 
@@ -1236,6 +1258,7 @@ impl QueryCheck for EngineQueries {
             }
         }
         falco_file_findings(&profiles, fs, root, severity, as_warnings, &mut found);
+        splunk_file_findings(&profiles, fs, root, severity, as_warnings, &mut found);
         found
     }
 }
@@ -1288,6 +1311,57 @@ fn falco_file_findings(
             severity
         } else {
             Severity::Warning
+        };
+        let mut diagnostic = Diagnostic::new(finding.code, level, finding.message)
+            .object("", "configuration")
+            .with("source", ENGINE_SOURCE);
+        diagnostic.file_path = Some(root.join(FILE));
+        diagnostic.path = Some(FILE.to_owned());
+        diagnostic.line = Some(line);
+        diagnostic.column = Some(column);
+        diagnostic.end_line = Some(end_line);
+        diagnostic.end_column = Some(end_column);
+        if level == Severity::Warning {
+            found.warnings.push(diagnostic);
+        } else {
+            found.errors.push(diagnostic);
+        }
+    }
+}
+
+/// What the SPL engine finds in the `[[macros]]` of `platforms/splunk.toml`:
+/// each enabled entry's definition and validation parsed standalone
+/// (`splunk_macro_definition`, [`crate::splunk_macros::definition_findings`]),
+/// at the value. A finding the file's own reader reports (shape, tenants,
+/// names, arguments, duplicates, cycles) is `validate`'s configuration check.
+fn splunk_file_findings(
+    profiles: &Profiles,
+    fs: &dyn FileSystem,
+    root: &Path,
+    severity: Severity,
+    as_warnings: bool,
+    found: &mut QueryFindings,
+) {
+    use opentide_workspace::splunk_macros::FILE;
+    let Some(workspace) = profiles.splunk_macros.as_deref() else {
+        return;
+    };
+    let Ok(bytes) = fs.read(&root.join(FILE)) else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let engine_only = crate::splunk_macros::diagnostics(&text, &workspace.tenants)
+        .into_iter()
+        .filter(|finding| finding.code == opentide_core::codes::SPLUNK_MACRO_DEFINITION);
+    for finding in engine_only {
+        let (line, column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.start);
+        let (end_line, end_column) =
+            opentide_workspace::validate::line_and_column(&text, finding.span.end);
+        let level = if as_warnings {
+            Severity::Warning
+        } else {
+            severity
         };
         let mut diagnostic = Diagnostic::new(finding.code, level, finding.message)
             .object("", "configuration")
@@ -1403,6 +1477,7 @@ mod tests {
             graylog_tenants: Vec::new(),
             sysdig_tenants: None,
             falco_definitions: None,
+            splunk_macros: None,
         };
         let queries = profiles.check_object(text);
         assert_eq!(queries.len(), 2, "{queries:?}");
@@ -1445,6 +1520,7 @@ mod tests {
             graylog_tenants: Vec::new(),
             sysdig_tenants: None,
             falco_definitions: None,
+            splunk_macros: None,
         };
         let queries = profiles.check_object(text);
         let rule = queries
@@ -1897,6 +1973,7 @@ mod tests {
             graylog_tenants: Vec::new(),
             sysdig_tenants: None,
             falco_definitions: None,
+            splunk_macros: None,
         };
         let workspace = profiles(Some(&declares("Declared_CL")));
         let objects: Vec<String> = (0..64)

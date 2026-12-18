@@ -1,0 +1,3 @@
+# expect: drift_policy_invalid
+default = "report"
+mode = "strict"

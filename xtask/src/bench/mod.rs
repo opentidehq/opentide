@@ -12,7 +12,8 @@
 //! each in a fresh copy of the workspace) and reports each one's median wall
 //! time and median peak RSS (`wait4(2)`) as JSON ([`report::Report`]).
 //! `--check` holds such a report to `tests/bench/budgets.toml` and the last
-//! result of the base branch ([`check`]).
+//! results of the base branch ([`check`]): the median of the last three on
+//! its CPU model, or the last one alone.
 //!
 //! The modules split computing from running: [`report`] and [`check`] are
 //! pure and tested without a process; [`measure`], [`lsp`], [`oracle`] and
@@ -46,8 +47,10 @@ const INTERNAL_GENERATE: &str = "--internal-generate";
 /// JSON on stdout (progress goes to stderr); --out writes it to FILE as well.
 ///
 /// --check holds BENCH.json to BUDGETS (tests/bench/budgets.toml) and, with
-/// --previous, to the last result of the base branch: a median or peak RSS more
-/// than 10% over its reference fails. It prints a Markdown table per command
+/// --previous, to the last results of the base branch (one report or a JSON
+/// array of them): the median of the last three comparable ones, or the last
+/// one alone with fewer. A median or peak RSS more than 10% over its
+/// reference fails. It prints a Markdown table per command
 /// (median, RSS, budget, deltas), and appends it to FILE with --summary.
 #[derive(clap::Args, Debug)]
 #[command(
@@ -58,7 +61,8 @@ pub struct BenchArgs {
     /// Hold BENCH.json to BUDGETS instead of running the benchmarks
     #[arg(long, num_args = 2, value_names = ["BUDGETS", "BENCH.json"])]
     check: Option<Vec<PathBuf>>,
-    /// With --check: also hold the report to the base branch's last result
+    /// With --check: also hold the report to the base branch's last results
+    /// (one report, or a JSON array of them)
     #[arg(long, value_name = "LAST.json", requires = "check")]
     previous: Option<PathBuf>,
     /// With --check: append the Markdown table to FILE
@@ -539,7 +543,7 @@ pub struct CheckOptions {
     pub budgets: PathBuf,
     /// The report to check.
     pub report: PathBuf,
-    /// The base branch's last result.
+    /// The base branch's last results: one report, or a JSON array of them.
     pub previous: Option<PathBuf>,
     /// A file to append the Markdown summary to (`$GITHUB_STEP_SUMMARY`).
     pub summary: Option<PathBuf>,

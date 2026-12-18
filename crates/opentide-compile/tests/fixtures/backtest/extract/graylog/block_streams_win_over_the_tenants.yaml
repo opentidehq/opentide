@@ -1,0 +1,9 @@
+# Source: https://go2docs.graylog.org/current/interacting_with_your_log_data/event_definitions.html
+# Source: https://github.com/Graylog2/graylog2-server/blob/master/graylog2-server/src/main/java/org/graylog/events/processor/aggregation/AggregationEventProcessorConfig.java
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A block's own streams win over the tenant's setup.streams, as in deploy.
+setup:
+  streams: [main, audit]
+block:
+  query: "action:deny"
+  streams: [dns]

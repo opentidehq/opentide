@@ -6,8 +6,8 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`; warnings `asset_unknown` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -21,6 +21,7 @@
 //! without them it reports nothing.
 
 pub mod annotate;
+pub mod backtest;
 pub mod modified;
 pub(crate) mod names;
 pub mod objects;
@@ -124,6 +125,8 @@ impl Check {
                 "external_id_in_rule",
                 "external_id_shape",
                 "binding_requires_1_1",
+                opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
+                opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
                 "exabeam_name_duplicate",
                 "google_secops_name_duplicate",
                 "deployment_state_uuid_mismatch",
@@ -166,6 +169,9 @@ impl Check {
                 "promotion_target_unknown",
                 "modifier_legacy_syntax",
                 "modifier_invalid",
+                // A `[[modifiers]]` entry of `platforms/carbon_black_cloud.toml`
+                // that writes the block's removed `report` (#3619).
+                opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 "config_parse",
                 "retired_configuration_file",
                 // The `[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`,
@@ -177,6 +183,16 @@ impl Check {
                 "falco_append_condition",
                 "falco_definition_cycle",
                 "sysdig_falco_file_moved",
+                // The `[[macros]]` of `platforms/splunk.toml`, read by
+                // `splunk_macros::read`.
+                "splunk_macro_config",
+                "splunk_macro_tenant",
+                "splunk_macro_name",
+                "splunk_macro_args",
+                "splunk_macro_duplicate",
+                "splunk_macro_cycle",
+                // `drift.toml`, read by the host's [`DriftPolicyCheck`].
+                DRIFT_POLICY_INVALID,
             ],
         }
     }
@@ -190,6 +206,8 @@ pub const VALIDATION_CODES: &[&str] = &[
     "api_key_literal",
     "asset_unknown",
     "binding_requires_1_1",
+    "carbon_black_report_collision",
+    "carbon_black_report_removed",
     "chaining_relation_unknown",
     "compile_empty_block",
     "compile_failed",
@@ -203,6 +221,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "deployment_state_shape",
     "deployment_state_uuid_mismatch",
     "deprecated_field",
+    "drift_policy_invalid",
     "duplicate_id",
     "duplicate_name",
     "engine_unavailable",
@@ -239,6 +258,12 @@ pub const VALIDATION_CODES: &[&str] = &[
     "scope_no_match",
     "sharing_directory",
     "signal_entry_mixed",
+    "splunk_macro_args",
+    "splunk_macro_config",
+    "splunk_macro_cycle",
+    "splunk_macro_duplicate",
+    "splunk_macro_name",
+    "splunk_macro_tenant",
     "sysdig_falco_config",
     "sysdig_falco_duplicate",
     "sysdig_falco_file_moved",
@@ -375,7 +400,89 @@ pub trait CompileCheck: Sync {
         rules: &[CompileRule<'_>],
         enabled: &BTreeSet<String>,
     ) -> Vec<Vec<CompileFailure>>;
+
+    /// The findings of `backtest.toml` that need the catalogue
+    /// (`backtest_unknown_selector`, `backtest_peak_below_mean`,
+    /// `backtest_exception_overlap`, `backtest_exception_stale`): `config` is
+    /// the folded file, which holds no error. Only a host that passes a
+    /// `CompileCheck` to `validate` runs it: the command line's `validate`
+    /// (`opentide_compile::validate::Compilers`) does, the language server
+    /// does not (it calls `validate` without one), so the editor does not show
+    /// these codes. A host that resolves no budget reports none.
+    fn backtest(
+        &self,
+        ws: &Workspace,
+        config: &opentide_schema::configuration::backtest::BacktestConfig,
+        today: jiff::civil::Date,
+    ) -> Vec<backtest::BacktestFinding> {
+        let _ = (ws, config, today);
+        Vec::new()
+    }
 }
+
+/// The drift policy check, which the host supplies: the policy is read with
+/// the connectors' path patterns (`opentide-connectors`' `drift::policy`),
+/// which sit above this crate.
+pub trait DriftPolicyCheck: Sync {
+    /// The faults of the `drift.toml` of the configuration `folders` (the
+    /// workspace's, then its parent instance's, which wins), layered as the configuration
+    /// is, against the built-in platforms and the `plugins` (`drift_policy_invalid`):
+    /// none when it is valid or does not exist.
+    fn check(
+        &self,
+        fs: &dyn FileSystem,
+        folders: &[PathBuf],
+        plugins: &[String],
+    ) -> Vec<DriftPolicyFault>;
+
+    /// The faults of one `drift.toml` as `text` (an editor's buffer), alone:
+    /// not layered with another file, so each fault is in that text.
+    fn check_text(&self, text: &str, plugins: &[String]) -> Vec<DriftPolicyFault>;
+}
+
+/// One fault of the drift policy ([`DriftPolicyCheck`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DriftPolicyFault {
+    /// What is wrong, one sentence.
+    pub message: String,
+    /// The bytes of the file the fault points at, when it has a position.
+    pub span: Option<std::ops::Range<usize>>,
+    /// The file it is in; `None` is the workspace's own.
+    pub file: Option<PathBuf>,
+}
+
+impl DriftPolicyFault {
+    /// A fault with no position in the file.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            span: None,
+            file: None,
+        }
+    }
+
+    /// The fault at `span`, bytes of the file.
+    #[must_use]
+    pub fn at(mut self, span: std::ops::Range<usize>) -> Self {
+        self.span = Some(span);
+        self
+    }
+
+    /// The fault in `file`.
+    #[must_use]
+    pub fn in_file(mut self, file: PathBuf) -> Self {
+        self.file = Some(file);
+        self
+    }
+}
+
+/// The drift policy's file, relative to the workspace.
+const DRIFT_POLICY_FILE: &str = ".opentide/configurations/drift.toml";
+
+/// The code of a fault of the drift policy.
+pub const DRIFT_POLICY_INVALID: &str = "drift_policy_invalid";
 
 /// One finding of a plugin platform's own check of a rule's block
 /// ([`PlatformConfigurations`]).
@@ -440,6 +547,9 @@ pub struct Options<'a> {
     /// The platform compilers (the compile check); without them nothing is
     /// compiled.
     pub compile_check: Option<&'a dyn CompileCheck>,
+    /// The drift policy check (`.opentide/configurations/drift.toml`); without
+    /// it the file is not checked.
+    pub drift_policy: Option<&'a dyn DriftPolicyCheck>,
     /// Where a run that may stop keeps what it checked, so that the next
     /// run goes on from there (see [`Options::stop`]).
     pub memo: Option<&'a ObjectMemo>,
@@ -449,6 +559,10 @@ pub struct Options<'a> {
     /// uninterrupted run would. Without a `memo` it is not asked. The command
     /// line passes neither: its run never stops.
     pub stop: Option<&'a dyn Fn() -> bool>,
+    /// Today (UTC) for `backtest.toml`'s date checks
+    /// (`backtest_exception_too_long`, `backtest_exception_expired`). `None`
+    /// reads the clock once, here at the edge; a test pins the day.
+    pub today: Option<jiff::civil::Date>,
 }
 
 /// What a run that stopped ([`Options::stop`]) had checked: each object's
@@ -498,6 +612,7 @@ impl std::fmt::Debug for Options<'_> {
                 &self.platform_configurations.is_some(),
             )
             .field("compile_check", &self.compile_check.is_some())
+            .field("drift_policy", &self.drift_policy.is_some())
             .field("memo", &self.memo.is_some())
             .field("stop", &self.stop.is_some())
             .finish()
@@ -865,6 +980,77 @@ fn title_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) ->
                 .at(["configurations".to_owned(), "graylog".to_owned()])
                 .suggest(Some(suggestion))
                 .with("value", title);
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            Some(diagnostic)
+        })
+        .collect()
+}
+
+/// The `[[modifiers]]` of `platforms/carbon_black_cloud.toml` that load
+/// (`platforms` the resolved configuration's table), for the tenants
+/// `tenants`: a modifier may set the block's `watchlist` per tenant.
+fn carbon_black_modifiers(
+    platforms: Option<opentide_schema::tree::Node<'_>>,
+    tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
+) -> Vec<opentide_schema::configuration::modifiers::Modifier> {
+    use opentide_schema::configuration::modifiers::{Scope, read};
+    let Some(listed) = platforms
+        .and_then(|platforms| platforms.get("carbon_black_cloud"))
+        .and_then(|platform| platform.get("modifiers"))
+    else {
+        return Vec::new();
+    };
+    let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
+    read(
+        &opentide_core::json::Json::from_node(listed),
+        Scope {
+            platform: Some(opentide_schema::platforms::PlatformId::CarbonBlackCloud),
+            statuses: None,
+            tenants: Some(&names),
+        },
+    )
+    .0
+}
+
+/// `carbon_black_report_collision`: each rule in `work` whose Carbon Black
+/// Cloud report another rule deploys onto too (the same title, the same
+/// watchlist on a tenant both reach, `tenants` the configured ones, after the
+/// platform's `modifiers`), on its
+/// block. Each rule is its own report, found by its title, so two such rules
+/// would overwrite each other (#3619).
+fn report_collisions(
+    index: &Index,
+    groups: &NameGroups,
+    work: &[Subject<'_>],
+    tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
+    modifiers: &[opentide_schema::configuration::modifiers::Modifier],
+) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::carbon_black::{collision_message, report_target};
+    let Some(rules) = index.objects.get("rule") else {
+        return Vec::new();
+    };
+    work.iter()
+        .filter(|subject| subject.family == "rule")
+        .filter_map(|subject| {
+            cross_rule_steps(1);
+            let target = report_target(rules.get(subject.uuid)?.root()?)?;
+            let collisions =
+                groups
+                    .carbon_black
+                    .collisions(subject.uuid, &target, tenants, modifiers);
+            if collisions.is_empty() {
+                return None;
+            }
+            let (message, suggestion) = collision_message(&target.title, &collisions);
+            let mut diagnostic = Diagnostic::error(
+                opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
+                message,
+            )
+            .object(subject.uuid, "rule")
+            .file(subject.path)
+            .at(["configurations".to_owned(), "carbon_black_cloud".to_owned()])
+            .suggest(Some(suggestion))
+            .with("value", target.title.as_str());
             diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
             Some(diagnostic)
         })
@@ -1969,8 +2155,54 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// The search macros of the Splunk tenants (the `[[macros]]` of
+    /// `platforms/splunk.toml`, splunk-macros-1.0): what their one reader
+    /// finds wrong, against the Splunk tenants of the same file.
+    fn splunk_macro_findings(&self) -> Vec<Diagnostic> {
+        let (fs, root) = (self.fs, self.root);
+        let mut out = Vec::new();
+        let splunk_tenants =
+            crate::splunk_macros::configured_tenants(self.ws.configuration().resolved.tree.node());
+        let splunk_text = fs
+            .read(&root.join(crate::splunk_macros::FILE))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+        for issue in crate::splunk_macros::read(fs, root, &splunk_tenants).issues {
+            let file = crate::splunk_macros::FILE;
+            let finding = opentide_schema::configuration::Finding::new(
+                issue.code,
+                opentide_schema::configuration::Severity::Error,
+                Vec::new(),
+                issue.message,
+                Some(file),
+            )
+            .with(
+                "file",
+                file.strip_prefix(".opentide/configurations/")
+                    .unwrap_or(file),
+            );
+            let mut diagnostic = configuration_diagnostic(finding);
+            diagnostic.file_path = Some(root.join(file));
+            diagnostic.path = Some(file.to_owned());
+            let (line, column) = line_and_column(&splunk_text, issue.span.start);
+            let (end_line, end_column) = line_and_column(&splunk_text, issue.span.end);
+            diagnostic.line = Some(line);
+            diagnostic.column = Some(column);
+            diagnostic.end_line = Some(end_line);
+            diagnostic.end_column = Some(end_column);
+            out.push(diagnostic);
+        }
+        out
+    }
+
     /// The `configuration` check.
     fn configuration_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
+        // The drift policy is checked in either scope (validation 1.30): a
+        // narrowed run (`--file`, `--uuid`) still reads `drift.toml`.
+        if self.has(Check::Configuration) {
+            issues.extend(self.drift_policy_faults());
+        }
         if !(self.has(Check::Configuration) && (self.scope.is_full() || self.checks.len() == 1)) {
             return;
         }
@@ -1991,6 +2223,21 @@ impl<'a> Run<'a> {
                     diagnostic.file_path = Some(file);
                 }
             }
+            if diagnostic.is_error() {
+                issues.push(diagnostic);
+            } else {
+                warnings.push(diagnostic);
+            }
+        }
+        // `backtest.toml`, layered by name (bundled, then each folder's), whole
+        // entries replacing earlier ones: every finding the files decide on
+        // their own, in the file of the layer it is in.
+        let today = self
+            .options
+            .today
+            .unwrap_or_else(configuration::backtest::today_utc);
+        for finding in backtest_findings(self.ws, today, self.options.compile_check) {
+            let diagnostic = configuration_diagnostic(finding);
             if diagnostic.is_error() {
                 issues.push(diagnostic);
             } else {
@@ -2042,6 +2289,7 @@ impl<'a> Run<'a> {
             diagnostic.end_column = Some(end_column);
             issues.push(diagnostic);
         }
+        issues.extend(self.splunk_macro_findings());
         for diagnostic in self.sysdig_tenant_policies() {
             if diagnostic.is_error() {
                 issues.push(diagnostic);
@@ -2049,6 +2297,58 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
+    }
+
+    /// The drift policy (`drift.toml`, `drift.policy::1.0`): what the host's
+    /// check finds wrong in it, each as `drift_policy_invalid` at the file it
+    /// is in (the workspace's, or its parent instance's), at its line and
+    /// column.
+    fn drift_policy_faults(&self) -> Vec<Diagnostic> {
+        let Some(check) = self.options.drift_policy else {
+            return Vec::new();
+        };
+        let folders = &self.ws.configuration().folders;
+        let plugins = self
+            .options
+            .platform_configurations
+            .map(PlatformConfigurations::platforms)
+            .unwrap_or_default();
+        let own = self.root.join(DRIFT_POLICY_FILE);
+        check
+            .check(self.fs, folders, &plugins)
+            .into_iter()
+            .map(|fault| {
+                let file = fault.file.unwrap_or_else(|| own.clone());
+                let text = self
+                    .fs
+                    .read(&file)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .unwrap_or_default();
+                let shown = file.strip_prefix(self.root).map_or_else(
+                    |_| file.display().to_string(),
+                    |relative| relative.to_string_lossy().replace('\\', "/"),
+                );
+                let mut diagnostic = Diagnostic::error(
+                    DRIFT_POLICY_INVALID,
+                    format!("drift.toml: {}", fault.message),
+                )
+                .object("", "")
+                .with("file", "drift.toml");
+                diagnostic.file_path = Some(file);
+                diagnostic.path = Some(shown);
+                // A fault with a position points there; one about the file as
+                // a whole points at its start.
+                let span = fault.span.unwrap_or(0..0);
+                let (line, column) = line_and_column(&text, span.start);
+                let (end_line, end_column) = line_and_column(&text, span.end);
+                diagnostic.line = Some(line);
+                diagnostic.column = Some(column);
+                diagnostic.end_line = Some(end_line);
+                diagnostic.end_column = Some(end_column);
+                diagnostic
+            })
+            .collect()
     }
 
     /// sysdig-1.1, Tenant policy checks, offline: each policy a Sysdig
@@ -2276,6 +2576,11 @@ impl<'a> Run<'a> {
             warnings.extend(title_duplicates(index, groups, work));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
+            let platforms = self.ws.configuration().resolved.get("platforms");
+            let tenants =
+                opentide_schema::objects::platform::carbon_black::configured_tenants(platforms);
+            let modifiers = carbon_black_modifiers(platforms, &tenants);
+            issues.extend(report_collisions(index, groups, work, &tenants, &modifiers));
             issues.extend(datadog_rule_references(index, work));
         }
     }
@@ -2365,6 +2670,15 @@ fn validation(
     }
 }
 
+/// The objects a resumable run checks between two asks of its `stop`, on the
+/// current rayon pool: 32, or 4 per thread on a pool of more than 8. What a
+/// run reports does not depend on it, only how often it is asked.
+#[doc(hidden)] // Tests size their workspaces with it (#3914); not the facade's API.
+#[must_use]
+pub fn batch_len() -> usize {
+    32.max(4 * rayon::current_num_threads())
+}
+
 /// The findings of each of `work`'s objects, in order, checked in batches
 /// (each on the threads the host has) with `stop` asked before each; what is
 /// checked is kept in `memo`, and an object `memo` holds is not checked
@@ -2382,7 +2696,7 @@ fn check_in_batches(
     // Objects checked between two asks of `stop`: a few milliseconds on a
     // host with one thread; more on a host with many, so that its threads
     // are not joined every few objects.
-    let batch_len = 32.max(4 * rayon::current_num_threads());
+    let batch_len = batch_len();
     let lock = || {
         memo.found
             .lock()
@@ -2617,6 +2931,68 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         .map(configuration::checks::status_names)
         .unwrap_or_else(configuration::checks::bundled_status_names);
     configuration::checks::sharing_config_issues(&layers, &statuses)
+}
+
+/// The findings of `backtest.toml` across the configuration folders (the
+/// `configuration` check): the bundled file, then each folder's, as
+/// [`configuration::checks::backtest_config_issues`] reads them.
+fn backtest_findings(
+    ws: &Workspace,
+    today: jiff::civil::Date,
+    host: Option<&dyn CompileCheck>,
+) -> Vec<Finding> {
+    let fs = ws.fs().as_ref();
+    let mut layers = vec![(
+        "<bundled>/backtest.toml".to_owned(),
+        configuration::bundled::text("backtest.toml").map(str::to_owned),
+    )];
+    for folder in &ws.configuration().folders {
+        if !fs.is_dir(folder) {
+            continue;
+        }
+        let file = folder.join("backtest.toml");
+        let text = fs
+            .is_file(&file)
+            .then(|| fs.read(&file).ok())
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        layers.push((file.to_string_lossy().into_owned(), text));
+    }
+    let mut found = configuration::checks::backtest_config_issues(&layers, today);
+    // The checks that need the catalogue run on a file that holds no error,
+    // which is the one `opentide backtest` would read.
+    let Some(host) = host else {
+        return found;
+    };
+    if found
+        .iter()
+        .any(|finding| finding.severity == configuration::Severity::Error)
+    {
+        return found;
+    }
+    let documents: Vec<(&str, opentide_schema::tree::NodeRef)> = layers
+        .iter()
+        .filter_map(|(file, text)| {
+            let text = text.as_deref()?.trim_start_matches('\u{feff}');
+            Some((file.as_str(), configuration::toml::parse(text).ok()?))
+        })
+        .collect();
+    let nodes: Vec<Node<'_>> = documents
+        .iter()
+        .map(|(_, document)| document.node())
+        .collect();
+    let Some(config) = configuration::backtest::read_layers(&nodes, today).config else {
+        return found;
+    };
+    let placed: Vec<backtest::Layer<'_>> = documents
+        .iter()
+        .map(|(file, document)| backtest::Layer {
+            file,
+            node: document.node(),
+        })
+        .collect();
+    found.extend(backtest::placed(host.backtest(ws, &config, today), &placed));
+    found
 }
 
 /// `--file` names a path where nothing exists.
@@ -2879,7 +3255,8 @@ mod tests {
                     format!(
                         "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8000-{i:012}\n  \
                          schema: rule::1.1\nconfigurations:\n  graylog:\n    enabled: true\n  \
-                         exabeam:\n    enabled: true\n  google_secops:\n    enabled: true\n"
+                         exabeam:\n    enabled: true\n  google_secops:\n    enabled: true\n  \
+                         carbon_black_cloud:\n    query: q\n"
                     ),
                 );
             }
@@ -2908,6 +3285,7 @@ mod tests {
             assert_eq!(found("graylog_title_duplicate"), n / 10 * 2);
             assert_eq!(found("exabeam_name_duplicate"), n / 10 * 2);
             assert_eq!(found("google_secops_name_duplicate"), n / 10 * 2);
+            assert_eq!(found("carbon_black_report_collision"), n / 10 * 2);
             CROSS_RULE_STEPS.get() - before
         };
         let (small, large) = (steps(100), steps(400));
@@ -3044,7 +3422,8 @@ mod tests {
         const KEY_RULES: usize = 40;
         const KEY_OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
         const KEY_BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
-                                  google_secops:\n    enabled: true\n";
+                                  google_secops:\n    enabled: true\n  carbon_black_cloud:\n    \
+                                  query: process_name:cmd.exe\n";
 
         type Found = (Vec<Diagnostic>, Vec<Diagnostic>);
 
@@ -3085,7 +3464,7 @@ mod tests {
                 .iter()
                 .chain(&found.1)
                 .map(|d| d.code.clone())
-                .filter(|code| code.contains("duplicate"))
+                .filter(|code| code.contains("duplicate") || code.contains("collision"))
                 .collect()
         }
 
@@ -3185,12 +3564,12 @@ mod tests {
             let (_, found, steps) = k.edit("a keystroke in the open rule", &writes, &changes);
             assert_eq!(
                 (steps, key_codes(&found)),
-                (3, key_set(&[])),
+                (4, key_set(&[])),
                 "a keystroke in the open rule"
             );
             let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
             let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
-            assert_eq!(steps, 3, "a keystroke in another rule");
+            assert_eq!(steps, 4, "a keystroke in another rule");
             assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
         }
 
@@ -3202,7 +3581,11 @@ mod tests {
             assert!(steps > 2 * KEY_RULES, "a rename groups the rules again");
             assert_eq!(
                 key_codes(&found),
-                key_set(&["exabeam_name_duplicate", "google_secops_name_duplicate"])
+                key_set(&[
+                    "carbon_black_report_collision",
+                    "exabeam_name_duplicate",
+                    "google_secops_name_duplicate"
+                ])
             );
             let (writes, changes) = key_write(1, key_rule(1));
             let (_, found, _) = k.edit("the rename undone", &writes, &changes);
@@ -3332,11 +3715,11 @@ mod tests {
                 )],
                 &[Change::changed(&objective)],
             );
-            assert_eq!(steps, 3, "an objective's edit groups no rule");
+            assert_eq!(steps, 4, "an objective's edit groups no rule");
             let held = k.ws.clone();
             let (writes, changes) = key_write(5, key_rule(5).replace("typed", "typed again"));
             let (_, _, steps) = k.edit("a keystroke while the index is held", &writes, &changes);
-            assert_eq!(steps, 3, "a keystroke while the index is held");
+            assert_eq!(steps, 4, "a keystroke while the index is held");
             drop(held);
         }
 
@@ -3510,6 +3893,23 @@ mod tests {
         ("sysdig_falco_tenant", "configuration"),
         ("sysdig_falco_duplicate", "configuration"),
         ("sysdig_falco_file_moved", "configuration"),
+        // A Splunk rule's macro calls against the `[[macros]]` of
+        // `splunk.toml` (#3554): the queries check's; the entries' own
+        // findings are the configuration check's.
+        ("splunk_macro_config", "configuration"),
+        ("splunk_macro_tenant", "configuration"),
+        ("splunk_macro_name", "configuration"),
+        ("splunk_macro_args", "configuration"),
+        ("splunk_macro_duplicate", "configuration"),
+        ("splunk_macro_cycle", "configuration"),
+        ("splunk_macro_definition", "engine"),
+        ("splunk_macro_call", "engine"),
+        ("splunk_macro_unknown", "engine"),
+        ("splunk_macro_arity", "engine"),
+        ("splunk_macro_not_deployed", "engine"),
+        ("splunk_macro_not_visible", "engine"),
+        ("splunk_macro_depth", "engine"),
+        ("splunk_macro_expansion", "engine"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),

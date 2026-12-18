@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "answer": {
+    "preview": false,
+    "init_offset": 0,
+    "messages": [],
+    "fields": [
+      {
+        "name": "opentide_at"
+      },
+      {
+        "name": "user"
+      }
+    ],
+    "results": [
+      {
+        "opentide_at": "1796119200",
+        "user": "alice"
+      }
+    ],
+    "highlighted": {}
+  }
+}

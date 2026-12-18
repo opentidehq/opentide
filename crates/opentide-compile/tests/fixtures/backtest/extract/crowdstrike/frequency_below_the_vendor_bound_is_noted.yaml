@@ -1,0 +1,12 @@
+# Source: https://developer.crowdstrike.com/ngsiem/correlation-rules/
+# Source: https://developer.crowdstrike.com/cac/terraform/provider/next-gen-siem/resources/correlation-rule/
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: schedule.frequency of 4m is below the vendor's 5m bound (unverified): extracted, and the plan names this rule's value.
+block:
+  query: "#event_simpleName=ProcessRollup2"
+  schedule:
+    frequency: 4m
+    lookback: 1h
+  details:
+    trigger: summary
+    outcome: detection

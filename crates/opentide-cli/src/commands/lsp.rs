@@ -38,6 +38,29 @@ pub struct Host<'a> {
     pub stdin_tty: bool,
 }
 
+/// The drift policy check of the editor's buffers: the connectors', with the
+/// platforms the plugins add.
+struct EditorDriftPolicy;
+
+impl opentide_workspace::validate::DriftPolicyCheck for EditorDriftPolicy {
+    fn check(
+        &self,
+        fs: &dyn opentide_workspace::FileSystem,
+        folders: &[std::path::PathBuf],
+        _: &[String],
+    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+        opentide_connectors::drift::policy::Check.check(fs, folders, &crate::plugins::plugin_ids())
+    }
+
+    fn check_text(
+        &self,
+        text: &str,
+        _: &[String],
+    ) -> Vec<opentide_workspace::validate::DriftPolicyFault> {
+        opentide_connectors::drift::policy::Check.check_text(text, &crate::plugins::plugin_ids())
+    }
+}
+
 /// Serves the language server on stdio with `serve`, after preparing the
 /// process for it; the exit code.
 pub fn start(
@@ -49,6 +72,7 @@ pub fn start(
         writeln!(err, "{TERMINAL_HINT}")?;
     }
     opentide_lsp::set_host_info(crate::catalog::PROGRAM, host.version);
+    opentide_lsp::set_drift_policy_check(&EditorDriftPolicy);
     err.flush()?;
     match serve() {
         // 0 after `shutdown` then `exit`, 1 otherwise.
@@ -73,7 +97,9 @@ pub fn start_stdio(version: &str, err: &mut dyn Write) -> std::io::Result<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Host, TERMINAL_HINT, start};
+    use opentide_workspace::validate::{DriftPolicyCheck, DriftPolicyFault};
+
+    use super::{EditorDriftPolicy, Host, TERMINAL_HINT, start};
 
     fn run(stdin_tty: bool, serve: impl FnOnce() -> std::io::Result<bool>) -> (i32, String) {
         let mut err = Vec::new();
@@ -116,5 +142,57 @@ mod tests {
             Ok(true)
         });
         assert_eq!(code, 0);
+    }
+
+    /// A policy with a key the format does not have.
+    const UNKNOWN_KEY: &str = "default = \"report\"\nmode = \"strict\"\n";
+
+    /// The fault of [`UNKNOWN_KEY`], at the key.
+    const UNKNOWN_KEY_FAULT: (&str, Option<std::ops::Range<usize>>) = (
+        "unknown key `mode`: expected `default`, `inflight_max_age` or `policy`",
+        Some(19..23),
+    );
+
+    fn messages(faults: &[DriftPolicyFault]) -> Vec<(&str, Option<std::ops::Range<usize>>)> {
+        faults
+            .iter()
+            .map(|fault| (fault.message.as_str(), fault.span.clone()))
+            .collect()
+    }
+
+    /// The editor's buffer is checked as `validate` checks the file: an
+    /// unknown key is a fault at the key, and a valid policy has none.
+    #[test]
+    fn a_buffer_is_checked_as_validate_checks_the_file() {
+        let faults = EditorDriftPolicy.check_text(UNKNOWN_KEY, &[]);
+        assert_eq!(messages(&faults), [UNKNOWN_KEY_FAULT]);
+        assert_eq!(
+            faults,
+            opentide_connectors::drift::policy::Check.check_text(UNKNOWN_KEY, &[])
+        );
+        let valid = "default = \"report\"\n[[policy]]\nkind = \"rule\"\ndirection = \"tenant\"\n";
+        assert_eq!(EditorDriftPolicy.check_text(valid, &[]), []);
+    }
+
+    /// The workspace's file is read through the filesystem the server
+    /// serves, each fault naming it; no file is the default policy.
+    #[test]
+    fn the_workspaces_file_is_read_through_the_servers_filesystem() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let folder = std::path::PathBuf::from("/ws/.opentide/configurations");
+        assert_eq!(
+            EditorDriftPolicy.check(&fs, std::slice::from_ref(&folder), &[]),
+            []
+        );
+        fs.write(folder.join("drift.toml"), UNKNOWN_KEY);
+        let faults = EditorDriftPolicy.check(&fs, std::slice::from_ref(&folder), &[]);
+        assert_eq!(messages(&faults), [UNKNOWN_KEY_FAULT]);
+        assert_eq!(
+            faults
+                .iter()
+                .map(|fault| fault.file.clone())
+                .collect::<Vec<_>>(),
+            [Some(folder.join("drift.toml"))]
+        );
     }
 }

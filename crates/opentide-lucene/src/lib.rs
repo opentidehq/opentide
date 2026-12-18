@@ -32,6 +32,9 @@ mod syntax;
 mod tests;
 mod tree;
 
+#[doc(hidden)]
+pub use syntax::{Lucene as Lang, SyntaxKind, SyntaxNode};
+
 pub use assist::{completions, completions_dialect, fields, hover, hover_dialect};
 pub use ecs::ecs_diagnostics;
 
@@ -116,6 +119,16 @@ pub use opentide_highlight::AnalyzeResult;
 #[must_use]
 pub fn parses(source: &str) -> bool {
     parser::accepts(source)
+}
+
+/// The tree of `source` when it parses without a syntax error, `None` otherwise: a broken tree's
+/// parts are not certain. For `opentide-analysis`'s backtest classification, which reads the tree
+/// and never the text. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn syntax_tree(source: &str) -> Option<SyntaxNode> {
+    let (root, parse) = parser::parse(source);
+    parse.errors.is_empty().then_some(root)
 }
 
 /// The parse [`analyze`] runs, tree included, and its error count: the

@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": "Word starts a shell",
@@ -6,6 +7,5 @@
       "observed": "Edited in the console",
       "path": "description"
     }
-  ],
-  "in_sync": false
+  ]
 }

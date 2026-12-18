@@ -130,16 +130,17 @@ impl ApiError {
         self.status == 404
     }
 
-    /// Whether Graylog's message names `definition_id`: the `404` of a
-    /// `GET` for a definition it does not have says `Event definition
-    /// <id> doesn't exist`, and the `404` of a route (a wrong address, a proxy)
-    /// names no definition.
-    pub fn names(&self, definition_id: &str) -> bool {
-        !definition_id.is_empty()
+    /// Whether this is Graylog's answer for `definition_id` it does not
+    /// have: a `404` whose message is the one `EventDefinitionsResource`'s
+    /// `GET` words, `Event definition <id> doesn't exist` (in either case).
+    /// The `404` of a route (a wrong address, a proxy) words another
+    /// message, even one that quotes the id; any other status is not a
+    /// missing definition, whatever its message.
+    pub fn definition_missing(&self, definition_id: &str) -> bool {
+        self.not_found()
             && self
                 .message
-                .to_lowercase()
-                .contains(&definition_id.to_lowercase())
+                .eq_ignore_ascii_case(&format!("Event definition <{definition_id}> doesn't exist"))
     }
 
     /// `403`.
@@ -576,6 +577,7 @@ impl<'a> Client<'a> {
                         self.tenant()
                     ),
                     detail: None,
+                    status: Some(401),
                 },
             ));
         }
@@ -644,6 +646,7 @@ impl<'a> Client<'a> {
                         self.tenant()
                     ),
                     detail: None,
+                    status: Some(answer.status),
                 },
             )),
         }
@@ -724,9 +727,10 @@ impl<'a> Client<'a> {
     }
 
     /// `GET /api/events/definitions/{id}`: the definition as the tenant holds
-    /// it, read only (`opentide drift`). A `404` is the rule's [`ApiError`]
-    /// ([`ApiError::names`] tells a definition that is gone from a route that
-    /// is not there); a 2xx that is not JSON is an error with that status.
+    /// it, read by `opentide drift` and before a deploy's delete. A `404` is
+    /// the rule's [`ApiError`] ([`ApiError::definition_missing`] tells a
+    /// definition that is gone from a route that is not there); a 2xx that is
+    /// not JSON is an error with that status.
     pub async fn get(&self, definition_id: &str) -> Result<Result<Json, ApiError>, CodedError> {
         let method = crate::transport::Method::GET;
         let path = delete_path(definition_id);
@@ -911,35 +915,71 @@ const SETS: [&str; 2] = ["tags", "tactics_techniques"];
 #[must_use]
 pub fn unchanged(held: &Json, expected: &Json, enabled: bool) -> bool {
     let wanted = if enabled { "ENABLED" } else { "DISABLED" };
-    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, true)
+    held.get("state").and_then(Json::as_str) == Some(wanted) && same_object(expected, held, "")
 }
 
 /// Whether *held* has what *sent* has and nothing more: an object's members one
-/// by one (`top`: the definition itself, whose members Graylog also writes).
-fn same_object(sent: &Json, held: &Json, top: bool) -> bool {
+/// by one (the definition itself, whose members Graylog also writes, has the
+/// empty path `at`; elsewhere `at` is the object's path as the drift report
+/// prints it).
+fn same_object(sent: &Json, held: &Json, at: &str) -> bool {
     let (Some(sent), Some(held)) = (sent.as_object(), held.as_object()) else {
         return false;
+    };
+    let top = at.is_empty();
+    let below = |key: &str| {
+        if top {
+            key.to_owned()
+        } else {
+            format!("{at}.{key}")
+        }
     };
     sent.iter()
         .filter(|(key, _)| !(top && *key == "state"))
         .all(|(key, value)| match held.get(key) {
             Some(have) if top && SETS.contains(&key.as_str()) => same_set(value, have),
-            Some(have) => same(value, have),
+            Some(have) => same(value, have, &below(key)),
             None => is_empty(value),
         })
         && held.iter().all(|(key, have)| {
             sent.contains_key(key)
                 || (top && SERVER_FIELDS.contains(&key.as_str()))
                 || is_empty(have)
+                || is_default(&below(key), have)
         })
 }
 
+/// The value Graylog writes for a member a deploy leaves out, at `path` (as
+/// the drift report prints it): an aggregation's `config.event_limit` is `0`
+/// (a filter keeps the limit it was sent), and each template provider of the
+/// `field_spec` gets `exclude_empty_fields: true`. Recorded from Graylog
+/// 7.2.2. Only a member the deploy does not send is excused: a deploy that
+/// sends either with another value is compared as a value, and a tenant that
+/// holds another value (`event_limit: 7`) is a difference.
+fn is_default(path: &str, value: &Json) -> bool {
+    match value {
+        Json::Int(0) => path == "config.event_limit",
+        Json::Float(float) => *float == 0.0 && path == "config.event_limit",
+        Json::Bool(true) => {
+            path.starts_with("field_spec.")
+                && path.contains(".providers[")
+                && path.ends_with("].exclude_empty_fields")
+        }
+        _ => false,
+    }
+}
+
 /// Whether a member sent and the one held are the same value.
-fn same(sent: &Json, held: &Json) -> bool {
+fn same(sent: &Json, held: &Json, at: &str) -> bool {
     match (sent, held) {
-        (Json::Object(_), Json::Object(_)) => same_object(sent, held, false),
+        (Json::Object(_), Json::Object(_)) => same_object(sent, held, at),
         (Json::Array(sent), Json::Array(held)) => {
-            sent.len() == held.len() && sent.iter().zip(held).all(|(sent, held)| same(sent, held))
+            sent.len() == held.len()
+                && sent
+                    .iter()
+                    .zip(held)
+                    .enumerate()
+                    .all(|(index, (sent, held))| same(sent, held, &format!("{at}[{index}]")))
         }
         (Json::Int(whole), Json::Float(float)) | (Json::Float(float), Json::Int(whole)) => {
             #[expect(
@@ -956,7 +996,7 @@ fn same(sent: &Json, held: &Json) -> bool {
 /// Whether two lists hold the same items, in any order.
 fn same_set(sent: &Json, held: &Json) -> bool {
     let (Json::Array(sent), Json::Array(held)) = (sent, held) else {
-        return same(sent, held);
+        return same(sent, held, "");
     };
     sent.iter().all(|item| held.contains(item)) && held.iter().all(|item| sent.contains(item))
 }
@@ -979,6 +1019,20 @@ async fn run(
 ) -> Result<(), Failure> {
     let definition_id = match &rule.action {
         Action::Delete(definition_id) => {
+            // Graylog answers the `DELETE` of an id it does not have with
+            // `204`, so only a read tells a definition gone already from one
+            // deleted (#3849). Only Graylog's own "doesn't exist", which
+            // names the definition, is gone; any other `404` is the route's
+            // and fails the rule.
+            match client.get(definition_id).await? {
+                Ok(_) => {}
+                Err(error) if error.definition_missing(definition_id) => {
+                    outcome.state = IdChange::Forget;
+                    outcome.event = Some((crate::connector::RULE_GONE, definition_id.clone()));
+                    return Ok(());
+                }
+                Err(error) => return Err(Failure::Rule(error)),
+            }
             client.delete(definition_id).await??;
             outcome.state = IdChange::Forget;
             outcome.event = Some(("graylog_definition_deleted", definition_id.clone()));
@@ -1199,7 +1253,7 @@ pub fn resolve_streams(
     aliases: &[String],
 ) -> Result<Vec<String>, ConnectorError> {
     let names: Vec<String> = if aliases.is_empty() {
-        cx.tenant.list("streams").to_vec()
+        cx.tenant.strings("streams")
     } else {
         aliases.to_vec()
     };
@@ -1226,6 +1280,8 @@ pub fn resolve_streams(
                 cx.tenant.label.tenant
             ),
             detail: None,
+            // Found in the tenant's setup before any request.
+            status: None,
         });
     }
     Ok(names
@@ -1322,6 +1378,7 @@ fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
         tenant: tenant.to_owned(),
         message: format!("Graylog refused the query on {tenant}"),
         detail: Some(error.detail()),
+        status: Some(error.status),
     }
 }
 
@@ -1576,6 +1633,7 @@ impl DefinitionError {
         DeployError::from(ConnectorError::refused(
             PLATFORM,
             tenant,
+            None,
             self.to_string(),
             None,
         ))
@@ -1709,6 +1767,9 @@ impl LiveValidator for Graylog {
                     tenant: cx.tenant.label.tenant.clone(),
                     message: format!("Graylog refused the query on {}", cx.tenant.label.tenant),
                     detail: Some(errors.join("; ")),
+                    // The validation's answer was a success that lists the
+                    // query's errors: no error status.
+                    status: None,
                 });
             }
             Ok(LiveCheck {
@@ -1807,6 +1868,10 @@ impl Platform for Graylog {
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
     }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(crate::backtest::graylog::shared())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1826,7 +1891,7 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     server: &SERVER_FIELDS,
     report_added: true,
     false_is_empty: false,
-    default: crate::drift::no_default,
+    default: is_default,
     omitted: crate::drift::no_default,
     required: &[],
     null_is_absent: false,
@@ -1904,6 +1969,7 @@ pub fn audit_held(
         return Audit {
             state: AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         };
     }
     let enabled = !request.disabled;
@@ -1953,7 +2019,7 @@ impl crate::connector::Auditor for Graylog {
                 Ok(answer) => {
                     Some(held_definition(&answer).ok_or_else(|| AuditError::answered(200))?)
                 }
-                Err(error) if error.not_found() && error.names(&request.rule_id) => None,
+                Err(error) if error.definition_missing(&request.rule_id) => None,
                 Err(error) if error.not_found() => {
                     return Err(AuditError::with_status(AuditFailure::Route, 404));
                 }
@@ -1967,6 +2033,31 @@ impl crate::connector::Auditor for Graylog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only Graylog's own defaults are excused: `config.event_limit: 0` and a
+    /// template provider's `exclude_empty_fields: true` under `field_spec`,
+    /// each part of that path needed.
+    #[test]
+    fn only_graylogs_own_defaults_are_excused() {
+        let limit = "config.event_limit";
+        assert!(is_default(limit, &Json::Int(0)));
+        assert!(is_default(limit, &Json::Float(0.0)));
+        assert!(!is_default(limit, &Json::Int(7)));
+        assert!(!is_default(limit, &Json::Float(7.0)));
+        assert!(!is_default("config.limit", &Json::Int(0)));
+        assert!(!is_default("config.limit", &Json::Float(0.0)));
+        let excluded = "field_spec.state.providers[0].exclude_empty_fields";
+        assert!(is_default(excluded, &Json::Bool(true)));
+        assert!(!is_default(excluded, &Json::Bool(false)));
+        assert!(!is_default(excluded, &Json::Int(0)));
+        for path in [
+            "config.state.providers[0].exclude_empty_fields",
+            "field_spec.state.templates[0].exclude_empty_fields",
+            "field_spec.state.providers[0].require_values",
+        ] {
+            assert!(!is_default(path, &Json::Bool(true)), "{path}");
+        }
+    }
 
     /// A request body with no event definition is refused with the text the
     /// deploy has always reported; a delete reads nothing from its body.
@@ -2954,18 +3045,36 @@ mod tests {
         }
     }
 
-    /// A message names a definition when it holds its id, in either case.
+    /// A definition is missing on Graylog's own `404` for its id, in either
+    /// case; never on another status with those words, another message that
+    /// quotes the id (a route's), or another id.
     #[test]
-    fn a_404_names_the_definition_it_is_for() {
-        let gone = api(
-            "GET",
-            404,
-            "Event definition <65F1C0DE2A3B4C5D6E7F8091> doesn't exist",
-        );
-        assert!(gone.names("65f1c0de2a3b4c5d6e7f8091"));
-        assert!(!gone.names("65f1c0de2a3b4c5d6e7f8092"));
-        assert!(!gone.names(""));
-        assert!(!api("GET", 404, "HTTP 404 Not Found").names("65f1c0de2a3b4c5d6e7f8091"));
+    fn a_definition_is_missing_on_graylogs_own_404_for_it() {
+        const ID: &str = "65f1c0de2a3b4c5d6e7f8091";
+        let words = "Event definition <65F1C0DE2A3B4C5D6E7F8091> doesn't exist";
+        let gone = api("GET", 404, words);
+        assert!(gone.definition_missing(ID));
+        assert!(!gone.definition_missing("65f1c0de2a3b4c5d6e7f8092"));
+        assert!(!gone.definition_missing("65f1c0de2a3b4c5d6e7f809"));
+        assert!(!gone.definition_missing(""));
+        for status in [400, 403, 500] {
+            assert!(
+                !api("GET", status, words).definition_missing(ID),
+                "{status}"
+            );
+        }
+        for message in [
+            "HTTP 404 Not Found",
+            "no route GET /api/events/definitions/65f1c0de2a3b4c5d6e7f8091",
+            "Event definition <65f1c0de2a3b4c5d6e7f8091> doesn't exist (proxy)",
+            "HTTP 404 with a body that is not JSON (\"Event definition \
+             <65f1c0de2a3b4c5d6e7f8091> doesn't exist\")",
+        ] {
+            assert!(
+                !api("GET", 404, message).definition_missing(ID),
+                "{message}"
+            );
+        }
     }
 
     fn request(body: &str, disabled: bool) -> crate::connector::AuditRequest {

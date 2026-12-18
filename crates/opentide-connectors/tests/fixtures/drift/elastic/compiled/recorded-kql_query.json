@@ -1,0 +1,65 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000001",
+    "type": "query",
+    "name": "Drift KQL basic",
+    "description": "Drift KQL basic rule for the live drift pass.",
+    "enabled": true,
+    "severity": "medium",
+    "risk_score": 47,
+    "interval": "5m",
+    "from": "now-6m",
+    "to": "now",
+    "language": "kuery",
+    "query": "process.name: \"wmic.exe\"",
+    "index": [
+      "logs-*"
+    ],
+    "tags": [
+      "opentide",
+      "drift-test"
+    ],
+    "threat": [
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0002",
+          "name": "Execution",
+          "reference": "https://attack.mitre.org/tactics/TA0002/"
+        },
+        "technique": [
+          {
+            "id": "T1059",
+            "name": "Command and Scripting Interpreter",
+            "reference": "https://attack.mitre.org/techniques/T1059",
+            "subtechnique": [
+              {
+                "id": "T1059.001",
+                "name": "PowerShell",
+                "reference": "https://attack.mitre.org/techniques/T1059/001"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "query",
+    "query": "process.name: \"wmic.exe\"",
+    "language": "kuery",
+    "scheduling": {
+      "interval": "5m",
+      "lookback": "1m"
+    },
+    "risk": 47,
+    "tags": [
+      "drift-test"
+    ],
+    "building_block": false
+  }
+}

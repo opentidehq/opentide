@@ -52,6 +52,13 @@ impl Slips {
         }
     }
 
+    /// Whether a slip is still to be applied: before the query is written, whether
+    /// it was drawn one.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Whether the query's slip is `kind`: true once, and it is spent.
     pub fn take(&mut self, kind: Slip) -> bool {
         if self.pending == Some(kind) {
@@ -294,7 +301,7 @@ mod ip_tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("fieldquery.rs"),
-            0x8d71_72c5_677b_0685,
+            0x3890_442f_2db9_70ea,
             |written| {
                 for bytes in super::super::tests::buffers(3_000, 0x2771_0000_0001) {
                     written.add(&super::super::kuery::query(&mut Unstructured::new(&bytes)));

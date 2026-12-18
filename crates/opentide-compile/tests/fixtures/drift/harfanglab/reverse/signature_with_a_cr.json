@@ -1,0 +1,5 @@
+{
+  "field": "signature",
+  "held": "rule A {\r\n condition:\r\n  true\r\n}\r\n",
+  "refused": "forward_normalises"
+}

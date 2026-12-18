@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "sharing",
+      "kind": "changed",
+      "expected": "global",
+      "observed": "app"
+    }
+  ]
+}

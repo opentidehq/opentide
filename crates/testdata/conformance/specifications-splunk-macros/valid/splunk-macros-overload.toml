@@ -1,0 +1,25 @@
+# One name, three identities on splunk-prod (illustrative): (name, arity, app) is the identity.
+# corp_hosts and corp_hosts(1) are two macros, as Splunk names them `corp_hosts` and `corp_hosts(1)`;
+# the third lives in another app. The disabled entry is absent: enabled, it duplicates the first.
+[[macros]]
+name = "corp_hosts"
+definition = "host=corp-*"
+tenants = ["splunk-prod", "splunk-es"]
+
+[[macros]]
+name = "corp_hosts"
+args = ["site"]
+definition = "host=corp-$site$-*"
+tenants = ["splunk-prod"]
+
+[[macros]]
+name = "corp_hosts"
+definition = "host=soc-*"
+app = "corp_soc"
+tenants = ["splunk-prod"]
+
+[[macros]]
+name = "corp_hosts"
+definition = "host=*"
+tenants = ["splunk-prod"]
+enabled = false

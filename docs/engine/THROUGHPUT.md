@@ -123,12 +123,30 @@ counts as it did there.
 A fall, or a rise made on purpose, fails the check with this as its message. In the same pull
 request:
 
-1. On an `ubuntu-24.04` host with valgrind 3.22 (a container or VM of it will do; the check says
-   which environment it was recorded in), run `cargo xtask throughput --record`. It counts every
-   pass three times and writes the highest, and the budgets file keeps its environment line. When
-   the line changes, the host is not the pinned image: do not commit that file.
-   `cargo xtask throughput --record --language <name>` records one language and leaves the others'
-   budgets as they are; use it only when nothing but that language's code changed.
+1. Record on the pinned image, `ubuntu-24.04` with valgrind 3.22 (the budgets file's environment
+   line names it), in one of two ways. Both write the highest of each pass's three runs, keep the
+   file's environment line, and are the only ways the file is written: never type a number into
+   it (a test holds the file to the layout a record writes).
+   - **From CI's runner** (no `ubuntu-24.04` host needed). Run the full CI on the branch,
+     `gh workflow run ci.yml --ref <branch>`, which runs the `throughput` job on the pinned runner.
+     Its check leaves every run of every pass in `target/throughput/counts.json`, and on GitHub
+     Actions prints the same document in its log (the lines after `throughput-counts| `, in a
+     folded group). When the check failed, download the counts with the profiles,
+     `gh run download <run> -n throughput-profiles -D throughput-profiles`; when it passed, no
+     artifact is uploaded, so save the job's log, `gh run view <run> --job <job> --log >
+     throughput.log`. Then `cargo xtask throughput --record-from <the folder, counts.json or the
+     log>`. It counts nothing, and refuses counts taken in another environment than the budgets
+     file names, counts of fewer or more runs than a record takes (`--runs`), counts of only some
+     languages without `--language`, and a counts file whose count is not its lowest run (a file
+     edited by hand). The counts are those of the commit the run checked out (`sha` in the file):
+     record from a run of the branch's head, and commit nothing but the budgets after it.
+   - **On a host of the image** (a container or VM of it will do; the check says which
+     environment it was recorded in), `cargo xtask throughput --record`. It counts every pass three
+     times. When the environment line changes, the host is not the pinned image: do not commit
+     that file.
+
+   `--language <name>` with either records one language and leaves the others' budgets as they
+   are; use it only when nothing but that language's code changed.
 2. Put the reason in the pull request: what moved each count, and whether it was intended (the
    tables at the end of this page are the form). A rise nobody intended is a regression: recover
    it instead of recording it.

@@ -1,0 +1,5 @@
+{
+  "field": "query",
+  "held": "index=auth action=failure | stats count by user",
+  "text": "index=auth action=failure | stats count by user"
+}

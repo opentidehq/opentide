@@ -144,10 +144,35 @@ fn collect(
 /// A rule file drawn from `u`, for the profile `dialect` names (`None`: a raw
 /// `.yar` file).
 pub fn rule(u: &mut Unstructured<'_>, dialect: Option<Dialect>) -> String {
+    drawn(u, dialect).text
+}
+
+/// A rule file and what the generator knows is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawn {
+    /// The file.
+    pub text: String,
+    /// Its [`Flaw`], when the flaw drawn found a place.
+    pub flaw: Option<Flaw>,
+    /// A Bitdefender file that may have a character outside ASCII, the one
+    /// error that profile adds.
+    pub non_ascii: bool,
+    /// A file under a profile that refuses YARA-X-only syntax whose every rule
+    /// ends its condition with a `with`: a `yara_x_only_syntax` error.
+    pub yara_x: bool,
+}
+
+/// [`rule`], with its [`Drawn::flaw`]: a file with no flaw has no error but,
+/// under [`Drawn::non_ascii`], Bitdefender's ASCII check, and under
+/// [`Drawn::yara_x`], the profile's refusal of YARA-X-only syntax (the `yara`
+/// target holds every draw to it). One file in thirty of a profile slips.
+pub fn drawn(u: &mut Unstructured<'_>, dialect: Option<Dialect>) -> Drawn {
     let mut draw = Draw::new(u);
     let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
+    let drawn_flaw = flaws.flaw();
     let non_ascii = dialect == Some(Dialect::Bitdefender) && draw.chance(1, 30);
-    File {
+    let yara_x = dialect.is_some() && draw.chance(1, 30);
+    let mut file = File {
         d: draw,
         flaws,
         dialect,
@@ -159,14 +184,26 @@ pub fn rule(u: &mut Unstructured<'_>, dialect: Option<Dialect>) -> String {
         loops: Vec::new(),
         depth: Depth::new(3),
         booleans: false,
+        yara_x_slip: yara_x,
+    };
+    let text = file.file();
+    Drawn {
+        text,
+        flaw: drawn_flaw.filter(|_| !file.flaws.pending()),
+        non_ascii,
+        yara_x,
     }
-    .file()
 }
 
 /// A rule file drawn from `u` for the platform a setting names (`harfanglab`,
 /// `bitdefender`, or none).
 pub fn rule_for(u: &mut Unstructured<'_>, platform: &str) -> String {
     rule(u, Dialect::for_platform(platform))
+}
+
+/// [`drawn`] for the platform a setting names.
+pub fn drawn_for(u: &mut Unstructured<'_>, platform: &str) -> Drawn {
+    drawn(u, Dialect::for_platform(platform))
 }
 
 /// A string of the rule being written.
@@ -192,6 +229,9 @@ struct File<'u, 'a> {
     depth: Depth,
     /// Whether the last set of an `of` is a tuple of booleans (YARA-X only), which takes no `at` or `in`.
     booleans: bool,
+    /// Whether each rule's condition ends with a `with` (YARA-X only) under a
+    /// profile that refuses it ([`Drawn::yara_x`]).
+    yara_x_slip: bool,
 }
 
 /// Text values, as the body of a double-quoted string: escapes, inner quotes,
@@ -260,6 +300,25 @@ const META_KEYS: &[&str] = &[
 
 /// Regexp atoms with a lazy quantifier, which only go with each other.
 const LAZY_ATOMS: &[&str] = &["a.*?b", "\\w+?x", "[0-9]{2,}?", "y*?z+?"];
+
+/// The heads of YARA-X's groups (`(?flags:...)`, `(?P<name>...)`): flags set,
+/// cleared, both, and the two ways to name a group.
+const FLAG_GROUPS: &[&str] = &["i", "s", "is", "i-s", "-s", "P<g1>", "<g_2>"];
+
+/// The `with` a file drawn to slip writes under a profile that refuses
+/// YARA-X-only syntax: its one error, `yara_x_only_syntax`.
+fn slip_with(depth: usize) -> String {
+    format!("with slip{depth} = 1 : ( slip{depth} == 1 )")
+}
+
+/// `rest` in a group with the head `head`: `(?i-s:rest)`, `(?P<g1>rest)`.
+fn flag_group(head: &str, rest: &str) -> String {
+    if head.ends_with('>') {
+        format!("(?{head}{rest})")
+    } else {
+        format!("(?{head}:{rest})")
+    }
+}
 
 /// A regexp's building blocks, each a complete atom of a regexp.
 const REGEX_ATOMS: &[&str] = &[
@@ -385,7 +444,10 @@ impl File<'_, '_> {
         out.push_str(&strings);
         self.used = vec![false; self.strings.len()];
         self.loops.clear();
-        let condition = self.condition();
+        let mut condition = self.condition();
+        if self.yara_x_slip {
+            condition = format!("({condition}) and {}", slip_with(self.loops.len()));
+        }
         out.push_str(&format!("  condition:\n    {condition}\n}}\n"));
         out
     }
@@ -429,7 +491,11 @@ impl File<'_, '_> {
 
     fn strings_section(&mut self) -> String {
         let mut out = String::from("  strings:\n");
-        let count = length(&mut self.d, 1, 5);
+        // A rule of more than eight strings, which the engine looks up by an index.
+        let count = choose!(self.d;
+            12 => length(&mut self.d, 1, 5),
+            else 1 => length(&mut self.d, 9, 12),
+        );
         for at in 0..count {
             let anonymous = self.d.chance(1, 12);
             let hidden = self.d.chance(1, 10);
@@ -629,16 +695,22 @@ impl File<'_, '_> {
     /// A regexp string. It starts with a literal run, so that it cannot match the
     /// empty string, which the compiler refuses.
     fn regex_string(&mut self) -> String {
-        let mut body = self.d.word().to_owned();
+        let word = self.d.word().to_owned();
+        let mut rest = String::new();
         if self.d.chance(1, 8) {
             // Lazy quantifiers only: the compiler refuses a mix of greedy and lazy.
-            body.push_str(self.d.pick_ref(LAZY_ATOMS));
+            rest.push_str(self.d.pick_ref(LAZY_ATOMS));
         } else {
             let atoms = length(&mut self.d, 0, 3);
             for _ in 0..atoms {
-                body.push_str(self.d.pick_ref(REGEX_ATOMS));
+                rest.push_str(self.d.pick_ref(REGEX_ATOMS));
             }
         }
+        // YARA-X's flag and named groups (`(?i:...)`, `(?P<g1>...)`), in a raw file only.
+        if self.dialect.is_none() && self.d.chance(1, 6) {
+            rest = flag_group(self.d.pick_ref(FLAG_GROUPS), &rest);
+        }
+        let mut body = format!("{word}{rest}");
         if self.d.chance(1, 8) {
             body.insert(0, '^');
         }
@@ -1388,7 +1460,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yara.rs"),
-            0x9b65_3ae1_179d_b1b5,
+            0x862d_7a14_ff62_f184,
             |written| {
                 for dialect in [None, Some(Dialect::Harfanglab), Some(Dialect::Bitdefender)] {
                     for bytes in crate::generate::query::tests::buffers(3_000, 0x3165) {
@@ -1793,6 +1865,7 @@ mod tests {
             loops: Vec::new(),
             depth: Depth::new(3),
             booleans: false,
+            yara_x_slip: false,
         };
         f(&mut file)
     }

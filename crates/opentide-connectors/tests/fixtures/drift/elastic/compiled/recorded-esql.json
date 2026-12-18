@@ -1,0 +1,56 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000002",
+    "type": "esql",
+    "name": "Drift ESQL",
+    "description": "Drift ESQL rule for the live drift pass.",
+    "enabled": true,
+    "severity": "high",
+    "risk_score": 73,
+    "interval": "1h",
+    "from": "now-1h",
+    "to": "now",
+    "language": "esql",
+    "query": "FROM logs-* | WHERE process.name == \"powershell.exe\"",
+    "tags": [
+      "opentide"
+    ],
+    "threat": [
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0002",
+          "name": "Execution",
+          "reference": "https://attack.mitre.org/tactics/TA0002/"
+        },
+        "technique": [
+          {
+            "id": "T1059",
+            "name": "Command and Scripting Interpreter",
+            "reference": "https://attack.mitre.org/techniques/T1059",
+            "subtechnique": [
+              {
+                "id": "T1059.001",
+                "name": "PowerShell",
+                "reference": "https://attack.mitre.org/techniques/T1059/001"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "esql",
+    "query": "FROM logs-* | WHERE process.name == \"powershell.exe\"",
+    "scheduling": {
+      "interval": "PT1H",
+      "lookback": "0s"
+    },
+    "building_block": false
+  }
+}

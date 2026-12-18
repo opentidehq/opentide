@@ -95,10 +95,16 @@ impl Interrupt {
         self.requested.store(false, Ordering::SeqCst);
     }
 
-    /// Prints `error: interrupted` once, whoever reports it first; 130.
+    /// Prints `error: interrupted` once, whoever reports it first, and names
+    /// every Datadog historical job that may remain on a tenant (backtest 1.4:
+    /// whatever ends the run, a second Ctrl-C included, the job is named); 130.
     pub fn report(&self, err: &mut dyn Write) -> i32 {
         if !self.reported.swap(true, Ordering::SeqCst) {
             let _ignored = err.write_all(b"error: interrupted\n");
+            let _ignored = err.write_all(
+                jobs_may_remain_text(&opentide_connectors::backtest::datadog_jobs::pending_jobs())
+                    .as_bytes(),
+            );
             let _ignored = err.flush();
         }
         INTERRUPTED_EXIT_CODE
@@ -106,8 +112,46 @@ impl Interrupt {
 }
 
 /// How long the run has to stop after the first Ctrl-C before the process
-/// ends without it.
+/// ends without it. A backtest that has a Datadog job to cancel and delete
+/// gets longer ([`interrupt_grace_over`]).
 pub const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+
+/// One line per Datadog historical job that may remain on a tenant: the job's
+/// name, for a person to delete it (backtest 1.4). Empty for none.
+pub fn jobs_may_remain_text(pending: &[String]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for name in pending {
+        let _ignored = writeln!(
+            text,
+            "warning: a Datadog historical job may remain on the tenant and runs on until it is deleted: {name}"
+        );
+    }
+    text
+}
+
+/// What the first Ctrl-C tells a person while a backtest cleans up its Datadog
+/// jobs: that the jobs are being cancelled and deleted, and that a second
+/// Ctrl-C abandons them (and names them). Empty when no job is pending.
+pub fn cleaning_up_text(pending: &[String]) -> String {
+    if pending.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Datadog historical jobs are being cancelled and deleted (up to {} s): press Ctrl-C again to abandon them\n",
+        opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT.as_secs()
+    )
+}
+
+/// Whether the process ends now, `elapsed` after the first Ctrl-C: once the
+/// grace has run out, unless a Datadog job is still being cancelled and
+/// deleted (`pending`: the jobs [`opentide_connectors::backtest::datadog_jobs::pending_jobs`]
+/// names), which gets the settle bound (never longer).
+pub fn interrupt_grace_over(elapsed: Duration, pending: &[String]) -> bool {
+    elapsed >= INTERRUPT_GRACE
+        && (pending.is_empty()
+            || elapsed >= opentide_connectors::backtest::datadog_jobs::SETTLE_WAIT)
+}
 
 /// The parsed root options and global flags: what every command shares.
 #[expect(
@@ -379,6 +423,22 @@ impl Run<'_> {
                 .host
                 .width
                 .filter(|_| tty && matches!(self.mode, Mode::Human | Mode::Plain)),
+        }
+    }
+
+    /// The lines of a command that sends to tenants (`deploy`, `drift fix`):
+    /// drawn on stderr, none in the machine modes, a failed rule's error
+    /// wrapped under itself only in `human` mode at a terminal (`plain` mode
+    /// keeps each line whole there), and no live checklist (`deploy` adds it).
+    fn send_lines(&self) -> crate::commands::deploy_send::Lines {
+        crate::commands::deploy_send::Lines {
+            sink: self.host.log_sink.clone(),
+            console: self.console(self.host.stderr_tty),
+            silent: matches!(self.mode, Mode::Json | Mode::Mcp),
+            quiet: self.globals.quiet,
+            progress: crate::render::progress::Progress::from_env(self.env).enabled(),
+            terminal: self.mode == Mode::Human && self.host.stderr_tty,
+            live: None,
         }
     }
 
@@ -954,7 +1014,14 @@ pub fn install_interrupt_handler(interrupt: Interrupt) {
         }
         let interrupt = interrupt.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(INTERRUPT_GRACE);
+            let pressed = Instant::now();
+            loop {
+                std::thread::sleep(Duration::from_millis(50));
+                let pending = opentide_connectors::backtest::datadog_jobs::pending_jobs();
+                if interrupt_grace_over(pressed.elapsed(), &pending) {
+                    break;
+                }
+            }
             crate::commands::deploy_promote::restore_pending();
             std::process::exit(interrupt.report(&mut std::io::stderr().lock()));
         });
@@ -983,6 +1050,10 @@ pub fn on_interrupt(interrupt: &Interrupt, err: &mut dyn Write) -> Option<i32> {
     if interrupt.request() || interrupt.at_once.load(Ordering::SeqCst) {
         Some(interrupt.report(err))
     } else {
+        // The run stops and cleans up: what it is waiting for is said.
+        let text = cleaning_up_text(&opentide_connectors::backtest::datadog_jobs::pending_jobs());
+        let _ignored = err.write_all(text.as_bytes());
+        let _ignored = err.flush();
         None
     }
 }

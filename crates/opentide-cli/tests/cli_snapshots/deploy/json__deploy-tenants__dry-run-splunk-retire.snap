@@ -32,9 +32,21 @@ exit: 0
   "payloads": {
     "splunk": [
       {
-        "api_request": [],
+        "api_request": [
+          {
+            "body": null,
+            "method": "DELETE",
+            "url": "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/Splunk+retire+rule"
+          }
+        ],
         "bodies": {
-          "lab": []
+          "lab": [
+            {
+              "body": null,
+              "method": "DELETE",
+              "url": "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/Splunk+retire+rule"
+            }
+          ]
         },
         "name": "Splunk retire rule",
         "tenant": "lab",

@@ -1,0 +1,31 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "a:/a(b)c/ OR a:/ab+c/ OR a:/[a-z]x/ OR a:/[^a-z]+/",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:9 string",
+      "0:10-0:12 keyword",
+      "0:13-0:14 property",
+      "0:14-0:15 operator",
+      "0:15-0:21 string",
+      "0:22-0:24 keyword",
+      "0:25-0:26 property",
+      "0:26-0:27 operator",
+      "0:27-0:35 string",
+      "0:36-0:38 keyword",
+      "0:39-0:40 property",
+      "0:40-0:41 operator",
+      "0:41-0:50 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

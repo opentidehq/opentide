@@ -91,6 +91,8 @@ pub enum DefenderError {
     Authentication {
         /// What Entra ID answered.
         detail: String,
+        /// The HTTP status Entra ID answered, `None` where it answered none.
+        status: Option<u16>,
     },
     /// Graph refused a rule call (create, update or delete).
     #[error("{message}")]
@@ -99,6 +101,8 @@ pub enum DefenderError {
         message: String,
         /// Graph's answer, as text.
         context: Option<String>,
+        /// The HTTP status Graph answered, `None` where it answered none.
+        status: Option<u16>,
     },
     /// The tenant could not be reached, or the run was cancelled.
     #[error(transparent)]
@@ -112,24 +116,35 @@ impl DefenderError {
     pub fn into_connector(self, tenant: &str) -> ConnectorError {
         match self {
             Self::Connector(error) => error,
-            Self::Authentication { detail } => ConnectorError::Authentication {
+            Self::Authentication { detail, status } => ConnectorError::Authentication {
                 platform: PLATFORM.into(),
                 tenant: tenant.to_owned(),
                 message: "Cannot authenticate with the tenant configuration".into(),
                 detail: Some(detail),
+                status,
             },
-            Self::Refused { message, context } => {
-                ConnectorError::refused(PLATFORM, tenant, message, context)
-            }
+            Self::Refused {
+                message,
+                context,
+                status,
+            } => ConnectorError::refused(PLATFORM, tenant, status, message, context),
         }
     }
 }
 
 /// The Microsoft Defender connector. A tenant's token serves every call
 /// until it is due for renewal.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MicrosoftDefender {
     tokens: Arc<TokenCache>,
+    /// The read-only backtester (`Platform::backtester`), on the same tokens.
+    backtest: crate::backtest::microsoft_defender::DefenderBacktest,
+}
+
+impl Default for MicrosoftDefender {
+    fn default() -> Self {
+        Self::with_tokens(Arc::default())
+    }
 }
 
 /// A sign-in Entra ID refused as [`DefenderError::Authentication`]; any
@@ -137,12 +152,16 @@ pub struct MicrosoftDefender {
 fn authentication(error: ConnectorError) -> DefenderError {
     match error {
         ConnectorError::Authentication {
-            message, detail, ..
+            message,
+            detail,
+            status,
+            ..
         } => DefenderError::Authentication {
             detail: match detail {
                 Some(said) => format!("{message}: {said}"),
                 None => message,
             },
+            status,
         },
         other => DefenderError::Connector(other),
     }
@@ -156,7 +175,12 @@ impl MicrosoftDefender {
 
     /// A connector whose tokens are kept in *tokens*.
     pub fn with_tokens(tokens: Arc<TokenCache>) -> Self {
-        Self { tokens }
+        Self {
+            backtest: crate::backtest::microsoft_defender::DefenderBacktest::new(Arc::clone(
+                &tokens,
+            )),
+            tokens,
+        }
     }
 
     /// The tenant's bearer token, signing in when none is kept.
@@ -219,6 +243,7 @@ impl MicrosoftDefender {
                 tenant: cx.tenant.label.tenant.clone(),
                 address: GRAPH_HOST.into(),
                 reason: format!("listing the detection rules: {error}"),
+                status: None,
             })
         };
         let mut links = crate::paging::NextLinks::new(DETECTION_RULES_ENDPOINT).map_err(refused)?;
@@ -240,6 +265,7 @@ impl MicrosoftDefender {
                         cx.tenant.label.tenant, answer.status
                     ),
                     context: None,
+                    status: Some(answer.status),
                 });
             }
             let Some((items, link)) = page_of(&answer) else {
@@ -251,6 +277,7 @@ impl MicrosoftDefender {
                         "listing the detection rules: {}",
                         answer.not_json_page().unwrap_or_default()
                     ),
+                    status: Some(answer.status),
                 }));
             };
             rules.extend(items);
@@ -278,6 +305,7 @@ impl MicrosoftDefender {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                None,
                 format!(
                     "advanced hunting keeps {MAX_LOOKBACK_DAYS} days of data: start the window after {}",
                     utc_z(oldest)
@@ -316,6 +344,7 @@ impl MicrosoftDefender {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
+                Some(answer.status),
                 format!("Graph did not answer the hunting query on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
@@ -376,6 +405,7 @@ fn hunting_failure(answer: &Answer, tenant: &str) -> ConnectorError {
         return ConnectorError::authentication(
             PLATFORM,
             tenant,
+            Some(status),
             format!(
                 "Graph refused the hunting query with HTTP 403{code} on {tenant}: the app \
                  registration needs ThreatHunting.Read.All: {detail}"
@@ -394,6 +424,7 @@ fn hunting_failure(answer: &Answer, tenant: &str) -> ConnectorError {
     ConnectorError::refused(
         PLATFORM,
         tenant,
+        Some(status),
         format!("Graph refused the hunting query with HTTP {status}{code} on {tenant}"),
         Some(detail),
     )
@@ -1308,8 +1339,9 @@ impl crate::connector::Auditor for MicrosoftDefender {
 }
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
-/// none): [`changes`] decides, [`DRIFT`] explains, each on the body with its
-/// placeholders replaced by what the tenant holds. A rule expected disabled
+/// none): [`changes`] decides, [`DRIFT`] explains, each on the body of the
+/// dry run's one write ([`crate::drift::sent_body`]) with its placeholders
+/// replaced by what the tenant holds. A rule expected disabled
 /// that the tenant does not hold is in sync: a DISABLEMENT creates nothing
 /// (microsoft-defender-1.3, Deploy).
 pub fn audit_held(
@@ -1321,6 +1353,7 @@ pub fn audit_held(
         return Audit {
             state: AuditState::InSync,
             differences: Vec::new(),
+            held: None,
         };
     }
     Audit::of(
@@ -1329,12 +1362,13 @@ pub fn audit_held(
         |held| {
             !changes(
                 held,
-                &crate::drift::resolve_placeholders(&request.body, held),
+                &crate::drift::resolve_placeholders(crate::drift::sent_body(&request.body), held),
             )
             .is_empty()
         },
         |held| {
-            let sent = crate::drift::resolve_placeholders(&request.body, held);
+            let sent =
+                crate::drift::resolve_placeholders(crate::drift::sent_body(&request.body), held);
             crate::drift::diff(&sent, held, &DRIFT)
         },
     )
@@ -1389,6 +1423,10 @@ impl Platform for MicrosoftDefender {
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
         Some(self)
+    }
+
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        Some(&self.backtest)
     }
 }
 

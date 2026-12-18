@@ -1,0 +1,14 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: cases are tested in order and the first that matches raises the signal
+block:
+  queries:
+    - query: "@evt.name:authentication @evt.outcome:error"
+      group_by: ["@usr.name"]
+  cases:
+    - name: high
+      condition: "a > 50"
+      severity: high
+    - name: low
+      condition: "a > 5"
+      severity: low

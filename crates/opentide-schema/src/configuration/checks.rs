@@ -17,7 +17,9 @@ use super::models::{
     SysdigConfiguration, VisibilityConfig,
 };
 use super::sharing::{SharingIssue, merge_sharing_documents};
-use super::{Finding, Severity, bundled, codes, models::TLP_ORDER, modifiers, repr, toml};
+use super::{
+    Finding, Severity, backtest, bundled, codes, models::TLP_ORDER, modifiers, repr, toml,
+};
 use crate::from_node::{Context, FromNode};
 use crate::platforms::PlatformId;
 use crate::tree::{Builder, Node, NodeRef, Value};
@@ -51,19 +53,33 @@ fn read_elsewhere(key: &str, field_path: &[String]) -> bool {
     };
     (key.starts_with("platforms/") && first == "modifiers")
         || (key == "platforms/sysdig.toml" && SYSDIG_FALCO_KEYS.contains(&first.as_str()))
+        || (key == "platforms/splunk.toml" && first == SPLUNK_MACROS_KEY)
 }
+
+/// The top-level key of `platforms/splunk.toml` that holds the search macros
+/// of its tenants (splunk-macros-1.0, #3554). Its own reader
+/// (`opentide_workspace::splunk_macros`) reports what is wrong in it, under
+/// the `splunk_macro_*` codes, so the model's findings there are left out.
+pub const SPLUNK_MACROS_KEY: &str = "macros";
 
 /// Router key of a platform file opentide has no dedicated model for.
 pub const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";
 
 /// The configuration files with a model of their own, by file name.
-pub const FILE_MODELS: [&str; 5] = [
+pub const FILE_MODELS: [&str; 6] = [
     "paths.toml",
     "deployment.toml",
     "visibility.toml",
     "documentation.toml",
     "sharing.toml",
+    "backtest.toml",
 ];
+
+/// The files the resolver leaves out of the merged tree because each is
+/// layered by its own reader: `sharing.toml` merges block by block
+/// ([`super::sharing`]), `backtest.toml` merges its arrays by name and whole
+/// ([`super::backtest`]).
+pub const READ_BY_OWN_LAYERING: [&str; 2] = ["sharing.toml", "backtest.toml"];
 
 /// Entries of a configuration folder opentide does not read, and what
 /// replaces each.
@@ -190,6 +206,10 @@ pub struct Layers<'a> {
     /// Skip the required-key checks: a layer checked without the layers it
     /// overrides.
     pub partial: bool,
+    /// Today (UTC) for `backtest.toml`'s date checks
+    /// (`backtest_exception_too_long`, `backtest_exception_expired`); `None`
+    /// reads the clock, once, here at the edge ([`backtest::today_utc`]).
+    pub today: Option<jiff::civil::Date>,
 }
 
 fn finding(
@@ -246,7 +266,13 @@ pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> 
     match toml::parse(text) {
         Ok(document) => file_issues(path, document.node(), layers),
         Err(error) => vec![finding(
-            codes::CONFIG_PARSE,
+            // The budget file's own code for a file that is not TOML
+            // (`specs/backtest.md`, Validation).
+            if file_key(path).as_deref() == Some("backtest.toml") {
+                codes::BACKTEST_INVALID_VALUE
+            } else {
+                codes::CONFIG_PARSE
+            },
             Severity::Error,
             Vec::new(),
             if error.too_deep {
@@ -325,6 +351,14 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             layers.partial,
             Some(earlier.len()),
             Some(path),
+        );
+    }
+    if key == "backtest.toml" {
+        return backtest_issues(
+            &all,
+            earlier.len(),
+            path,
+            layers.today.unwrap_or_else(backtest::today_utc),
         );
     }
     let merged = match merge_layers(all) {
@@ -460,21 +494,55 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
                 && error.path[0] == RESPONDERS
                 && !error.path[1].is_empty()
                 && error.path[1].chars().all(|ch| ch.is_ascii_digit());
+            let message = native_jobs_message(key, &error.path)
+                .unwrap_or_else(|| describe_error(error.kind, &error.message));
             Finding::new(
-                code_of(error.kind),
+                backtest_code(&error.path, code_of(error.kind)),
                 if tolerated {
                     Severity::Warning
                 } else {
                     Severity::Error
                 },
                 error.path,
-                describe_error(error.kind, &error.message),
+                message,
                 None,
             )
         })
         .collect();
     issues.extend(cross.into_iter().flatten());
     issues
+}
+
+/// The code of a finding inside a tenant's `[tenants.backtest]` (specifications
+/// `backtest` 1.0, "Validation"): a key the table does not take is
+/// `backtest_unknown_key`, any other fault (a wrong type, a literal where a
+/// `$NAME` placeholder belongs) `backtest_invalid_value`. `code` for a finding
+/// elsewhere.
+fn backtest_code(path: &[String], code: &'static str) -> &'static str {
+    let inside =
+        matches!(path, [tenants, _, table, ..] if tenants == "tenants" && table == "backtest");
+    match (inside, code == codes::UNKNOWN_KEY) {
+        (false, _) => code,
+        (true, true) => codes::BACKTEST_UNKNOWN_KEY,
+        (true, false) => codes::BACKTEST_INVALID_VALUE,
+    }
+}
+
+/// What `[tenants.backtest]`'s `native_jobs` says on a platform file that is not
+/// Datadog's, naming the platform: only Datadog has a historical job to opt in
+/// to. `None` for any other finding.
+fn native_jobs_message(key: &str, path: &[String]) -> Option<String> {
+    let platform = key.strip_prefix("platforms/")?.strip_suffix(".toml")?;
+    let [.., table, field] = path else {
+        return None;
+    };
+    (platform != "datadog" && table == "backtest" && field == super::models::NATIVE_JOBS_KEY).then(
+        || {
+            format!(
+                "native_jobs is Datadog-only: {platform} has no historical job a backtest could run"
+            )
+        },
+    )
 }
 
 /// The model over `merged`, and its errors placed in it.
@@ -560,6 +628,86 @@ pub fn visibility_cross_issues(config: &VisibilityConfig) -> Vec<Finding> {
             .with("asset", asset)
         })
         .collect()
+}
+
+/// Every `backtest.toml` finding for `layers`, folded by entry name in order
+/// (`backtest::read_layers`), as the file at `path`, the layer `checked`
+/// (its position in `layers`), shows them: a finding in that layer carries
+/// its key path in the file; one in another layer (the bundled file's, a
+/// parent instance's), the empty path.
+pub fn backtest_issues(
+    layers: &[Node<'_>],
+    checked: usize,
+    path: &str,
+    today: jiff::civil::Date,
+) -> Vec<Finding> {
+    backtest::read_layers(layers, today)
+        .issues
+        .into_iter()
+        .map(|issue| Finding {
+            field_path: if issue.layer == checked {
+                issue.field_path
+            } else {
+                Vec::new()
+            },
+            ..Finding::new(
+                issue.code,
+                issue.severity,
+                Vec::new(),
+                issue.message,
+                Some(path),
+            )
+        })
+        .collect()
+}
+
+/// The findings of `backtest.toml` across the configuration folders, as
+/// `validate --check configuration` reports them. Each layer is `(file path
+/// as shown, its text if the file exists)`, the bundled file first; a finding
+/// names the file of the layer it is in, with its key path there. A file
+/// that is not TOML is `backtest_invalid_value` and is left out of the fold.
+pub fn backtest_config_issues(
+    layers: &[(String, Option<String>)],
+    today: jiff::civil::Date,
+) -> Vec<Finding> {
+    let mut issues = Vec::new();
+    let mut documents = Vec::new();
+    let mut files = Vec::new();
+    for (file, text) in layers {
+        let Some(text) = text else {
+            continue;
+        };
+        match toml::parse(text.trim_start_matches('\u{feff}')) {
+            Ok(document) => {
+                documents.push(document);
+                files.push(file.as_str());
+            }
+            Err(error) => issues.push(
+                Finding::new(
+                    codes::BACKTEST_INVALID_VALUE,
+                    Severity::Error,
+                    Vec::new(),
+                    format!("Not valid TOML: {}.", error.message.trim_end_matches('.')),
+                    Some(file),
+                )
+                .with("file", "backtest.toml"),
+            ),
+        }
+    }
+    let nodes: Vec<Node<'_>> = documents.iter().map(NodeRef::node).collect();
+    for issue in backtest::read_layers(&nodes, today).issues {
+        issues.push(
+            Finding::new(
+                issue.code,
+                issue.severity,
+                issue.field_path,
+                issue.message,
+                files.get(issue.layer).copied(),
+            )
+            .with("file", "backtest.toml"),
+        );
+    }
+    issues
 }
 
 fn sharing_directory(path: &str) -> Finding {

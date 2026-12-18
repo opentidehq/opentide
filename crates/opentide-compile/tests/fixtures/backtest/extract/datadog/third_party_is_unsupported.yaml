@@ -1,0 +1,13 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a third_party rule is built on another product's findings: unsupported
+block:
+  queries:
+    - query: "source:guardduty"
+  detection:
+    method: third_party
+    signal_title: "{{@title}}"
+  cases:
+    - query: "@severity:high"
+      severity: high

@@ -1,0 +1,53 @@
+{
+  "_scope": "DEFAULT",
+  "id": "6b21131f212f31852a2e907c",
+  "title": "GL Basic",
+  "description": "GL Basic test rule.",
+  "updated_at": "2026-12-15T10:15:11.250Z",
+  "matched_at": null,
+  "priority": 3,
+  "alert": true,
+  "config": {
+    "type": "aggregation-v1",
+    "query": "winlog_event_id:4688 AND process_name:powershell*",
+    "query_parameters": [],
+    "filters": [],
+    "streams": [
+      "6b2110b2212f31852a2e8f4b"
+    ],
+    "stream_categories": [],
+    "group_by": [],
+    "series": [],
+    "conditions": {
+      "expression": null
+    },
+    "search_within_ms": 300000,
+    "execute_every_ms": 300000,
+    "use_cron_scheduling": false,
+    "cron_expression": null,
+    "cron_timezone": null,
+    "event_limit": 100
+  },
+  "field_spec": {},
+  "key_spec": [],
+  "notification_settings": {
+    "grace_period_ms": 0,
+    "backlog_size": 0
+  },
+  "notifications": [],
+  "storage": [
+    {
+      "type": "persist-to-streams-v1",
+      "streams": [
+        "000000000000000000000002"
+      ]
+    }
+  ],
+  "tags": [
+    "opentide",
+    "opentide.eb658a33-c6c7-4e25-bf35-dc2f4e07dcad"
+  ],
+  "scheduler": null,
+  "state": "ENABLED",
+  "tactics_techniques": []
+}

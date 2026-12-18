@@ -185,11 +185,55 @@ pub struct Options {
     /// a schedule setting `OPENTIDE_DRIFT` starts, every other job kept
     /// out of scheduled pipelines). Recorded in the header.
     pub drift: bool,
+    /// What the nightly drift run compares and when it runs
+    /// (`--drift-strategy`, `--drift-platform`, `--drift-schedule`,
+    /// `--drift-issue`, `--drift-fix-pr`); read only with [`Self::drift`].
+    /// Each non-default value is recorded in the header.
+    pub drift_options: DriftOptions,
+    /// The backtest step (`--backtest`): one step per platform of
+    /// [`Options::backtest_platforms`] that the repository enables, which
+    /// runs `opentide backtest --changed` on pull requests ([`backtest_command`]).
+    /// Recorded in the header once a step is written.
+    pub backtest: bool,
+    /// The platforms whose `backtest` capability is `Available`
+    /// ([`backtest_platforms`]; callers pass that, tests inject a set). A
+    /// platform outside it gets no step, so with none the pipeline is the
+    /// one written before the step existed.
+    pub backtest_platforms: Vec<String>,
+    /// For each enabled platform that has tenants, the variables a backtest
+    /// of those tenants needs: each tenant's `[tenants.backtest]` credential
+    /// where it has one, else its `setup`'s (the connectors' `backtest_setup`
+    /// merge), so the backtest step maps a read-only credential and not the
+    /// deploy one. A platform with no entry uses [`Options::credentials`].
+    pub backtest_credentials: IndexMap<String, Vec<String>>,
+    /// The tenants that accept both `PREVIEW` and `RELEASE`, as
+    /// `<platform>/<tenant>` ([`tenants_accepting_both`]): the staging and the
+    /// production deploy both write them (#3680). GitLab's deploy jobs then
+    /// share one lock ([`Self::shared_lock`]); GitHub and Azure cannot, and
+    /// `setup ci` warns ([`shared_tenants_warning`]).
+    pub shared_tenants: Vec<String>,
     /// What sits between the markers of the pipeline's user-owned region
     /// ([`USER_BEGIN`], [`USER_END`]), as [`user_region`] read it from the
     /// file being replaced; `None` for an empty region.
     pub user_region: Option<String>,
 }
+
+impl Options {
+    /// Whether a tenant is written by two deploy jobs, or read by the drift
+    /// job while the other strategy's deploy writes it: a tenant accepts both
+    /// strategies, and the pull-request deploy is generated (`--staging`) or
+    /// the drift run reads `PREVIEW` tenants beside the production deploy.
+    /// Without either, every tenant has one writer and every lock is its own.
+    pub fn shared_lock(&self) -> bool {
+        !self.shared_tenants.is_empty()
+            && (self.staging
+                || (self.drift && self.drift_options.strategy == DriftStrategy::Preview))
+    }
+}
+
+/// The resource group GitLab's deploy jobs and drift job share when
+/// [`Options::shared_lock`] holds.
+pub const SHARED_RESOURCE_GROUP: &str = "opentide-deploy";
 
 /// Why a pipeline could not be rendered: a template that does not render,
 /// which is a bug.
@@ -229,28 +273,271 @@ pub const DRIFT_WAIT_SECONDS: u32 = 1800;
 /// Where the drift run writes its Markdown report.
 pub const DRIFT_MARKDOWN: &str = "opentide-reports/drift.md";
 
-/// The shell every provider's drift run starts with: the tenants compared
-/// (`$OPENTIDE_DRIFT_STRATEGY`, default `RELEASE`, production; `PREVIEW` or
-/// `all` add the staging tenants, which hold a pull request's preview), and
-/// optionally one platform and one tenant, each passed as one argument
-/// (`$OPENTIDE_DRIFT_PLATFORM`, `$OPENTIDE_DRIFT_TENANT`); the report as
-/// Markdown and as the `--json` document, and the exit code in `$code` (0:
-/// in sync, or nothing could be compared; 1: a finished comparison that found
-/// drift or could not read a tenant; 2: the run could not be made). Exit 1
-/// always means a finished comparison, so its report exists; the status
-/// (`passed`, `skipped`, `issues`, `failed`) is in `drift.json`.
-pub const DRIFT_RUN: &str = "mkdir -p opentide-reports
+/// The tenants a drift run compares (`--drift-strategy`): the strategies of
+/// the tenants in scope. One job holds one environment's credentials and one
+/// deploy lock, so there is no `all`: the strategy is fixed when the file is
+/// generated ([drift](https://github.com/opentidehq/specifications/blob/main/specs/drift.md)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DriftStrategy {
+    /// `RELEASE`: production tenants only.
+    #[default]
+    Release,
+    /// `PREVIEW`: staging tenants, which hold the inflight shards.
+    Preview,
+}
+
+impl DriftStrategy {
+    /// The word the command line and the header spell it with.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Release => "RELEASE",
+            Self::Preview => "PREVIEW",
+        }
+    }
+
+    /// The strategy `name` spells, exactly as [`Self::name`] does.
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Release, Self::Preview]
+            .into_iter()
+            .find(|strategy| strategy.name() == name)
+    }
+}
+
+/// What `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
+/// `--drift-issue` and `--drift-fix-pr` set on the nightly drift run.
+/// [`Default`] is the run `--drift` alone writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriftOptions {
+    /// The tenants compared; a manual run can still pick another.
+    pub strategy: DriftStrategy,
+    /// The platforms read, as `configurations` keys, in the order given;
+    /// empty for every enabled platform. Also limits the credentials the
+    /// job maps.
+    pub platforms: Vec<String>,
+    /// The cron the schedule runs on, UTC ([`validate_cron`] has checked it).
+    pub schedule: String,
+    /// Open, update and close the issue; off, the run only fails and keeps
+    /// its reports.
+    pub issue: bool,
+    /// Write the findings whose drift policy says `repository` back on a
+    /// branch and open a pull request (`opentide drift fix`, which an
+    /// opentide without it answers with a usage error).
+    pub fix_pr: bool,
+}
+
+impl Default for DriftOptions {
+    fn default() -> Self {
+        Self {
+            strategy: DriftStrategy::default(),
+            platforms: Vec::new(),
+            schedule: DRIFT_CRON.to_owned(),
+            issue: true,
+            fix_pr: false,
+        }
+    }
+}
+
+/// Why a `--drift-schedule` is not a cron the providers accept.
+///
+/// # Errors
+///
+/// The reason, naming the field.
+pub fn validate_cron(cron: &str) -> Result<String, String> {
+    const MONTHS: [&str; 12] = [
+        "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+    ];
+    const DAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+    // (name, lowest, highest, the names a value may be spelled with, and
+    // the number the first of them stands for)
+    let fields: [(&str, u32, u32, &[&str], u32); 5] = [
+        ("minute", 0, 59, &[], 0),
+        ("hour", 0, 23, &[], 0),
+        ("day of month", 1, 31, &[], 0),
+        ("month", 1, 12, &MONTHS, 1),
+        ("day of week", 0, 6, &DAYS, 0),
+    ];
+    let words: Vec<&str> = cron.split_whitespace().collect();
+    if words.len() != fields.len() {
+        return Err(format!(
+            "a cron has five fields (minute hour day-of-month month day-of-week), not {}",
+            words.len()
+        ));
+    }
+    for (word, (field, low, high, names, first)) in words.iter().zip(fields) {
+        let value = |text: &str| -> Option<u32> {
+            text.parse::<u32>().ok().or_else(|| {
+                names
+                    .iter()
+                    .position(|name| name.eq_ignore_ascii_case(text))
+                    .and_then(|at| u32::try_from(at).ok())
+                    .map(|at| at + first)
+            })
+        };
+        for part in word.split(',') {
+            let (range, step) = match part.split_once('/') {
+                Some((range, step)) => (range, Some(step)),
+                None => (part, None),
+            };
+            if let Some(step) = step
+                && !step
+                    .parse::<u32>()
+                    .is_ok_and(|step| (1..=high).contains(&step))
+            {
+                return Err(format!(
+                    "the {field} field has the step `{step}`: a step is a number from 1 to {high}"
+                ));
+            }
+            let bounds = if range == "*" {
+                Some((low, high))
+            } else if let Some((from, to)) = range.split_once('-') {
+                value(from).zip(value(to))
+            } else {
+                value(range).map(|at| (at, at))
+            };
+            let Some((from, to)) = bounds else {
+                return Err(format!(
+                    "the {field} field has `{part}`: expected `*`, a number or name, a range `a-b`, each with an optional `/step`, joined by commas"
+                ));
+            };
+            if from < low || to > high || from > to {
+                return Err(format!(
+                    "the {field} field has `{part}`, outside {low} to {high}"
+                ));
+            }
+        }
+    }
+    Ok(words.join(" "))
+}
+
+/// Every character a platform id may hold, for a shell bracket expression:
+/// listed, never a range, which some shells match by the locale's collation.
+const PLATFORM_ID_CHARACTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789_";
+
+/// The shell that turns the drift run's scope into `"$@"`, the arguments
+/// `opentide drift` and `opentide drift fix` share: the strategy the pipeline
+/// was written with (fixed at generation: the job's environment and lock follow
+/// it), the platforms (`$OPENTIDE_DRIFT_PLATFORM` for one or several, split on
+/// white space with no globbing and each checked to be a platform id; none
+/// named, one
+/// `--platform` per `--drift-platform`, else every enabled platform) and
+/// optionally one tenant (`$OPENTIDE_DRIFT_TENANT`), each passed as one
+/// argument.
+///
+/// The check lists the characters of a platform id one by one
+/// (`PLATFORM_ID_CHARACTERS`): a range such as `[a-z]` follows the
+/// runner's collation in some shells (macOS's `/bin/sh`, bash 3.2, under
+/// `en_US.UTF-8` takes `S` for one of `a-z`), so `Splunk` would pass it.
+pub fn drift_scope(options: &Options) -> String {
+    let drift = &options.drift_options;
+    let mut shell = format!(
+        "set -- --strategy {}
+if [ -n \"${{OPENTIDE_DRIFT_PLATFORM:-}}\" ]; then
+  set -f
+  for platform in $OPENTIDE_DRIFT_PLATFORM; do
+    case \"$platform\" in *[!{PLATFORM_ID_CHARACTERS}]*) echo \"not a platform id: $platform\" >&2; exit 2 ;; esac
+    set -- \"$@\" --platform \"$platform\"
+  done
+  set +f
+fi",
+        drift.strategy.name()
+    );
+    if !drift.platforms.is_empty() {
+        // A value of white space only names no platform: the generated ones
+        // stand (the strategy is the two arguments so far).
+        let names: Vec<String> = drift
+            .platforms
+            .iter()
+            .map(|name| shell_word(name).into_owned())
+            .collect();
+        shell.push_str(&format!(
+            "
+if [ \"$#\" -eq 2 ]; then for platform in {}; do set -- \"$@\" --platform \"$platform\"; done; fi",
+            names.join(" ")
+        ));
+    }
+    shell.push_str(
+        "
+if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi",
+    );
+    shell
+}
+
+/// The shell every provider's drift run starts with: [`drift_scope`], then
+/// the comparison. In `PREVIEW` scope it first prunes the inflight shards the
+/// default branch already holds, in its own workspace and without committing.
+/// The report is written as Markdown and as the `--json` document, and the
+/// exit code is left in `$code` (0: in sync, or nothing could be compared; 1:
+/// a finished comparison that found drift or could not read a tenant; 2: the
+/// run could not be made). Exit 1 always means a finished comparison, so its
+/// report exists; the status (`passed`, `skipped`, `issues`, `failed`) is in
+/// `drift.json`.
+pub fn drift_run(options: &Options) -> String {
+    let prune = if options.drift_options.strategy == DriftStrategy::Preview {
+        "opentide generate inflight prune || exit $?\n"
+    } else {
+        ""
+    };
+    format!(
+        "mkdir -p opentide-reports
 set +e
-set -- --strategy \"${OPENTIDE_DRIFT_STRATEGY:-RELEASE}\"
-if [ -n \"${OPENTIDE_DRIFT_PLATFORM:-}\" ]; then set -- \"$@\" --platform \"$OPENTIDE_DRIFT_PLATFORM\"; fi
-if [ -n \"${OPENTIDE_DRIFT_TENANT:-}\" ]; then set -- \"$@\" --tenant \"$OPENTIDE_DRIFT_TENANT\"; fi
-opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
+{}
+{prune}opentide --json drift \"$@\" --format markdown --output opentide-reports/drift.md > opentide-reports/drift.json
 code=$?
-set -e";
+set -e",
+        drift_scope(options),
+    )
+}
+
+/// The label of the pull request `--drift-fix-pr` opens.
+pub const DRIFT_FIX_LABEL: &str = "opentide-drift-fix";
+
+/// The branch prefix of that pull request: the branch is
+/// `opentide/drift-fix-<date>`, and never the default branch.
+pub const DRIFT_FIX_BRANCH: &str = "opentide/drift-fix-";
+
+/// The title of that pull request.
+pub const DRIFT_FIX_TITLE: &str = "opentide drift fix: write back what the tenants changed";
+
+/// `--drift-fix-pr`: the shell after [`drift_run`] (the scope in `"$@"`, the
+/// exit code in `$code`) that writes the findings whose drift policy says
+/// `repository` back and pushes them to a branch, never the default one.
+/// `opentide drift fix --only repository --yes` writes only the repository
+/// (the other findings are listed as `excluded` and stay in the issue), and its
+/// exit 1, `drift_unresolved`, keeps the pull request; any other failure fails
+/// the job. It leaves `$branch` set, and `$fixed` set to `true` when a commit
+/// was pushed; the provider opens or updates the pull request (`$branch`
+/// names the branch of the open one, when there is one, so one pull request
+/// is kept). Needs an opentide that has `drift fix`.
+fn drift_fix(push: &str) -> String {
+    format!(
+        "# opentide drift fix needs an opentide release that has it.
+mkdir -p opentide-reports
+set +e
+opentide --json drift fix --only repository --yes \"$@\" > opentide-reports/drift-fix.json
+fix=$?
+set -e
+if [ \"$fix\" -gt 1 ]; then echo \"opentide drift fix failed (exit $fix)\" >&2; exit \"$fix\"; fi
+# What the inflight prune removed is not a write-back.
+git checkout -- .opentide/inflight 2>/dev/null || true
+fixed=false
+if git diff --quiet; then
+  echo \"drift fix: no finding is written back to the repository\"
+else
+  branch=\"${{branch:-{DRIFT_FIX_BRANCH}$(date -u +%F)}}\"
+  git config user.name \"opentide drift\"
+  git config user.email \"opentide-drift@users.noreply.invalid\"
+  git switch -C \"$branch\"
+  git add -u
+  git commit -q -m \"fix(drift): write back what the tenants changed\"
+  {push}
+  fixed=true
+fi"
+    )
+}
 
 /// GitLab: opens, updates or closes the drift issue through the issues API
 /// with `$OPENTIDE_DRIFT_TOKEN` (a project access token with the `api`
-/// scope; the job token cannot write issues), after [`DRIFT_RUN`]. It uses
+/// scope; the job token cannot write issues), after [`drift_run`]. It uses
 /// the standard library of `python3` only: the job's image has nothing else.
 pub const GITLAB_DRIFT_ISSUE: &str = r#"if [ -z "${OPENTIDE_DRIFT_TOKEN:-}" ]; then
   echo "OPENTIDE_DRIFT_TOKEN is not set: no issue is opened or closed" >&2
@@ -292,6 +579,166 @@ elif issue:
     call("PUT", f"/issues/{issue}", {"state_event": "close"})
 PY
 fi"#;
+
+/// What the fix pull request says about the findings it leaves out: they stay
+/// in the drift issue only when there is one.
+fn fix_body(issue: bool) -> &'static str {
+    if issue {
+        "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. The others stay in the drift issue. Review the diff and merge it."
+    } else {
+        "opentide drift fix wrote back, on this branch, the findings whose drift policy says repository. The others are not written back; they are in the run's report. Review the diff and merge it."
+    }
+}
+
+/// GitHub, `--drift-fix-pr`: [`drift_scope`], then [`drift_fix`] pushing the
+/// branch, then the pull request: the open one labelled
+/// [`DRIFT_FIX_LABEL`] on a branch of [`DRIFT_FIX_BRANCH`] is updated
+/// (its branch replaced), else one is opened. `$RUN_URL` names the run.
+fn github_drift_fix(options: &Options) -> String {
+    format!(
+        "{scope}
+label=\"{DRIFT_FIX_LABEL}\"
+gh label create \"$label\" --color 0E8A16 --description \"Findings of opentide drift written back to the repository\" 2>/dev/null || true
+existing=\"$(gh pr list --label \"$label\" --state open --json number,headRefName --jq '[.[] | select(.headRefName | startswith(\"{DRIFT_FIX_BRANCH}\"))][0] // empty | \"\\(.number) \\(.headRefName)\"')\"
+pr=\"\"
+branch=\"\"
+if [ -n \"$existing\" ]; then pr=\"${{existing% *}}\"; branch=\"${{existing#* }}\"; fi
+{fix}
+if [ \"$fixed\" = true ]; then
+  if [ -n \"$pr\" ]; then
+    gh pr comment \"$pr\" --body \"Updated by $RUN_URL\"
+  else
+    gh pr create --base {base} --head \"$branch\" --title \"{DRIFT_FIX_TITLE}\" --label \"$label\" --body \"{body} Run: $RUN_URL\"
+  fi
+fi",
+        scope = drift_scope(options),
+        fix = drift_fix("git push --force origin \"HEAD:refs/heads/$branch\""),
+        base = shell_word(&options.default_branch),
+        body = fix_body(options.drift_options.issue),
+    )
+}
+
+/// The Python the GitLab and Azure drift runs ask their API for the open
+/// pull request of `--drift-fix-pr` with (`find`: print the branch of the
+/// open one, if any) and open one with (`open BRANCH`). Standard library only.
+fn gitlab_drift_pr_script(issue: bool) -> String {
+    let body = fix_body(issue);
+    format!(
+        r#"helper="$(cat <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+api = f"{{os.environ['CI_API_V4_URL']}}/projects/{{os.environ['CI_PROJECT_ID']}}"
+def call(method, path, data=None):
+    body = urllib.parse.urlencode(data).encode() if data else None
+    request = urllib.request.Request(api + path, data=body, method=method, headers={{"PRIVATE-TOKEN": os.environ["OPENTIDE_DRIFT_TOKEN"]}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+open_ones = call("GET", "/merge_requests?" + urllib.parse.urlencode({{"labels": "{DRIFT_FIX_LABEL}", "state": "opened", "per_page": 20}}))
+mine = [mr for mr in open_ones if mr["source_branch"].startswith("{DRIFT_FIX_BRANCH}")]
+if sys.argv[1] == "find":
+    print(mine[0]["source_branch"] if mine else "")
+elif mine:
+    call("POST", f"/merge_requests/{{mine[0]['iid']}}/notes", {{"body": f"Updated by {{os.environ.get('CI_PIPELINE_URL', '')}}"}})
+else:
+    call("POST", "/merge_requests", {{"source_branch": sys.argv[2], "target_branch": os.environ["CI_DEFAULT_BRANCH"], "title": "{DRIFT_FIX_TITLE}", "labels": "{DRIFT_FIX_LABEL}", "remove_source_branch": "true", "description": "{body} Run: " + os.environ.get("CI_PIPELINE_URL", "")}})
+PY
+)""#
+    )
+}
+
+/// GitLab, `--drift-fix-pr`, after the issue: with `$OPENTIDE_DRIFT_TOKEN`
+/// (it pushes the branch and opens the merge request; the job token can do
+/// neither) and a finished comparison that found drift.
+fn gitlab_drift_fix(options: &Options) -> String {
+    format!(
+        r#"if [ -z "${{OPENTIDE_DRIFT_TOKEN:-}}" ]; then
+  echo "OPENTIDE_DRIFT_TOKEN is not set: no merge request is opened" >&2
+elif [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
+{scope}
+  branch="$(python3 -c "$helper" find)"
+{fix}
+  if [ "$fixed" = true ]; then python3 -c "$helper" open "$branch"; fi
+fi"#,
+        scope = indent_lines(&drift_scope(options), 2),
+        fix = indent_lines(
+            &drift_fix(
+                "git -c \"http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' \"$OPENTIDE_DRIFT_TOKEN\" | base64 | tr -d '\\n')\" push --force \"${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git\" \"HEAD:refs/heads/$branch\""
+            ),
+            2
+        ),
+    )
+}
+
+/// The GitLab drift job's script: the run, the issue (`--drift-issue`), the
+/// merge request (`--drift-fix-pr`), then the run's exit code.
+fn gitlab_drift_script(options: &Options) -> String {
+    let mut script = drift_run(options);
+    script.push('\n');
+    if options.drift_options.issue {
+        script.push_str(GITLAB_DRIFT_ISSUE);
+        script.push('\n');
+    }
+    if options.drift_options.fix_pr {
+        // The helper is written at the margin: a heredoc's terminator and a
+        // Python body cannot be indented with the `if` that runs it.
+        script.push_str(&gitlab_drift_pr_script(options.drift_options.issue));
+        script.push('\n');
+        script.push_str(&gitlab_drift_fix(options));
+        script.push('\n');
+    }
+    script.push_str("exit \"$code\"\n");
+    script
+}
+
+/// Azure Pipelines, `--drift-fix-pr`: the same, through the Azure DevOps
+/// pull request API with the build's `$SYSTEM_ACCESSTOKEN`.
+fn azure_drift_fix(options: &Options) -> String {
+    let body = fix_body(false);
+    format!(
+        r#"helper="$(cat <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+api = f"{{os.environ['SYSTEM_COLLECTIONURI']}}{{urllib.parse.quote(os.environ['SYSTEM_TEAMPROJECT'])}}/_apis/git/repositories/{{os.environ['BUILD_REPOSITORY_ID']}}/pullrequests"
+def call(method, query, data=None):
+    body = json.dumps(data).encode() if data else None
+    request = urllib.request.Request(api + query, data=body, method=method, headers={{"Authorization": "Bearer " + os.environ["SYSTEM_ACCESSTOKEN"], "Content-Type": "application/json"}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+active = call("GET", "?api-version=7.1&searchCriteria.status=active&$top=100")["value"]
+mine = [pr for pr in active if pr["sourceRefName"].startswith("refs/heads/{DRIFT_FIX_BRANCH}") and any(label["name"] == "{DRIFT_FIX_LABEL}" for label in pr.get("labels", []))]
+if sys.argv[1] == "find":
+    print(mine[0]["sourceRefName"].removeprefix("refs/heads/") if mine else "")
+elif not mine:
+    call("POST", "?api-version=7.1", {{"sourceRefName": "refs/heads/" + sys.argv[2], "targetRefName": "refs/heads/" + sys.argv[3], "title": "{DRIFT_FIX_TITLE}", "labels": [{{"name": "{DRIFT_FIX_LABEL}"}}], "description": "{body}"}})
+PY
+)"
+if [ "$code" -eq 1 ] && [ -f opentide-reports/drift.md ]; then
+{scope}
+  branch="$(python3 -c "$helper" find)"
+{fix}
+  if [ "$fixed" = true ]; then python3 -c "$helper" open "$branch" {base}; fi
+fi"#,
+        scope = indent_lines(&drift_scope(options), 2),
+        fix = indent_lines(
+            &drift_fix("git push --force origin \"HEAD:refs/heads/$branch\""),
+            2
+        ),
+        base = shell_word(&options.default_branch),
+    )
+}
+
+/// `text` with every non-empty line `by` spaces further in.
+fn indent_lines(text: &str, by: usize) -> String {
+    let pad = " ".repeat(by);
+    text.lines()
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("{pad}{line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// The nightly drift pipeline's file, when `options` ask for it
 /// (`--drift`) and the provider keeps it in a file of its own: its path and
@@ -493,6 +940,96 @@ fn trusted_config(branch: &str) -> Vec<String> {
     ]
 }
 
+/// Where the backtest step of `platform` writes its report.
+pub fn backtest_report(platform: &str) -> String {
+    format!("{REPORTS_DIR}/backtest-{platform}.md")
+}
+
+/// The backtest command of one platform: the rules the run changed, replayed
+/// on the tenants they deploy to, the report written as Markdown.
+pub fn backtest_command(platform: &str) -> String {
+    format!(
+        "opentide backtest --changed --platform {platform} --format markdown --output {}",
+        backtest_report(platform)
+    )
+}
+
+/// The platforms whose `backtest` capability is `Available`, in the platform
+/// table's order: the registry's, with no list of names here. A platform with
+/// no backtest (HarfangLab, Sysdig, Bitdefender) gets no step.
+pub fn backtest_platforms() -> Vec<&'static str> {
+    opentide_schema::platforms::PLATFORMS
+        .iter()
+        .filter(|platform| platform.backtest.is_available())
+        .map(|platform| platform.id)
+        .collect()
+}
+
+/// The `opentide backtest` step, in a script that keeps its exit code: the
+/// report is handed to the provider (`publish`, run only when the report
+/// exists, whatever the code), then the script exits with the command's
+/// code. There is no credential guard: a tenant whose variables are unset is
+/// `unreachable` in the report, and fails the step only once the gate is on.
+fn backtest_script(platform: &str, publish: &str) -> String {
+    let report = backtest_report(platform);
+    format!(
+        "code=0\n{} || code=$?\nif [ -f {report} ]; then\n{publish}\nfi\nexit \"$code\"",
+        backtest_command(platform)
+    )
+}
+
+/// Azure: the report becomes a build summary.
+fn azure_backtest_script(platform: &str) -> String {
+    backtest_script(
+        platform,
+        &format!(
+            "  echo \"##vso[task.uploadsummary]$PWD/{}\"",
+            backtest_report(platform)
+        ),
+    )
+}
+
+/// GitLab: the report is posted as a merge-request note through the notes
+/// API with `$OPENTIDE_BACKTEST_TOKEN` (a project access token with the `api`
+/// scope; the job token cannot write notes), as the drift job's issue script
+/// is ([`GITLAB_DRIFT_ISSUE`]). A note this job posted before (it starts with
+/// a marker naming the platform) is updated, so a pipeline run adds none.
+/// Without the token the job says so and posts nothing. It uses the standard
+/// library of `python3` only: the job's image has nothing else.
+fn gitlab_backtest_script(platform: &str) -> String {
+    let publish = format!(
+        r#"  if [ -z "${{OPENTIDE_BACKTEST_TOKEN:-}}" ]; then
+    echo "OPENTIDE_BACKTEST_TOKEN is not set: no merge request note is posted" >&2
+  else
+    python3 - <<'PY' || echo "opentide: could not post the backtest report as a merge request note" >&2
+import json, os, urllib.parse, urllib.request
+api = f"{{os.environ['CI_API_V4_URL']}}/projects/{{os.environ['CI_PROJECT_ID']}}/merge_requests/{{os.environ['CI_MERGE_REQUEST_IID']}}/notes"
+marker = "<!-- opentide-backtest:{platform} -->"
+def call(method, url, data=None):
+    body = urllib.parse.urlencode(data).encode() if data else None
+    request = urllib.request.Request(url, data=body, method=method, headers={{"PRIVATE-TOKEN": os.environ["OPENTIDE_BACKTEST_TOKEN"]}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+with open("{report}", encoding="utf-8") as report:
+    text = marker + "\n" + report.read()
+page = 1
+while True:
+    notes = call("GET", api + "?" + urllib.parse.urlencode({{"per_page": 100, "page": page}}))
+    mine = [note["id"] for note in notes if note.get("body", "").startswith(marker)]
+    if mine:
+        call("PUT", f"{{api}}/{{mine[0]}}", {{"body": text}})
+        break
+    if len(notes) < 100:
+        call("POST", api, {{"body": text}})
+        break
+    page += 1
+PY
+  fi"#,
+        report = backtest_report(platform)
+    );
+    backtest_script(platform, &publish)
+}
+
 /// The live check of the rules a run changed, skipped (exit 2) when a
 /// variable the tenants name is unset.
 fn query_check(platform: &str, variables: &[String]) -> String {
@@ -616,6 +1153,28 @@ pub fn platform_secret_names(options: &Options, platform: &str) -> Vec<String> {
     )
 }
 
+/// The variables the backtest step of `platform` maps, sorted: the tenants'
+/// backtest credentials ([`Options::backtest_credentials`]), else
+/// [`platform_secret_names`]. Deploy and query steps keep the `setup`'s.
+pub fn backtest_secret_names(options: &Options, platform: &str) -> Vec<String> {
+    match options.backtest_credentials.get(platform) {
+        Some(names) => mappable(names.clone()),
+        None => platform_secret_names(options, platform),
+    }
+}
+
+/// Every variable the pipeline's header lists: [`secret_names`] and the
+/// backtest steps' ([`backtest_secret_names`]) of the platforms that get one.
+pub fn header_secret_names(options: &Options) -> Vec<String> {
+    let mut names = secret_names(options);
+    for platform in backtest_steps(options) {
+        names.extend(backtest_secret_names(options, platform));
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The variables the deploy steps map, sorted: [`platform_secret_names`] of
 /// every platform the repository enables, as a deploy reaches each of them.
 /// A platform it does not enable contributes nothing.
@@ -624,6 +1183,22 @@ pub fn secret_names(options: &Options) -> Vec<String> {
         .platforms
         .iter()
         .chain(options.credentials.keys())
+        .flat_map(|platform| platform_secret_names(options, platform))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The variables the drift job maps: [`secret_names`], limited to the
+/// platforms `--drift-platform` names when it names any.
+pub fn drift_secret_names(options: &Options) -> Vec<String> {
+    let platforms = &options.drift_options.platforms;
+    if platforms.is_empty() {
+        return secret_names(options);
+    }
+    let mut names: Vec<String> = platforms
+        .iter()
         .flat_map(|platform| platform_secret_names(options, platform))
         .collect();
     names.sort();
@@ -750,8 +1325,9 @@ fn references(text: &str) -> Vec<String> {
     found
 }
 
-/// The tenants a platform file configures. A file that is not TOML has none.
-fn tenants_of(text: &str) -> Vec<toml::Value> {
+/// The tenants a platform file configures, as written. A file that is not
+/// TOML has none.
+pub fn tenants_of(text: &str) -> Vec<toml::Value> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Ok(document) = text.parse::<toml::Table>() else {
         return Vec::new();
@@ -761,6 +1337,70 @@ fn tenants_of(text: &str) -> Vec<toml::Value> {
         Some(table @ toml::Value::Table(_)) => vec![table.clone()],
         _ => Vec::new(),
     }
+}
+
+/// Whether a tenant, as a platform file writes it, accepts both `PREVIEW` and
+/// `RELEASE`: no `strategies` (the default), or a list, or one string, that
+/// names both, trimmed and in any case, as `opentide deploy` reads them
+/// (`plan::Tenant::from_config`). A `strategies` that is neither a list nor a
+/// string names none.
+pub fn accepts_both(tenant: &toml::Value) -> bool {
+    let named: Vec<&str> = match tenant.get("strategies") {
+        None => return true,
+        Some(toml::Value::String(text)) => vec![text.as_str()],
+        Some(toml::Value::Array(items)) => items.iter().filter_map(toml::Value::as_str).collect(),
+        Some(_) => return false,
+    };
+    crate::strategy::DEPLOYABLE.into_iter().all(|strategy| {
+        named
+            .iter()
+            .any(|text| text.trim().eq_ignore_ascii_case(strategy.name()))
+    })
+}
+
+/// The tenants of `platform`'s file that accept both strategies, as
+/// `<platform>/<tenant>`, in file order.
+pub fn tenants_accepting_both(platform: &str, text: &str) -> Vec<String> {
+    tenants_of(text)
+        .iter()
+        .filter(|tenant| accepts_both(tenant))
+        .map(|tenant| {
+            let name = tenant
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("(unnamed)");
+            format!("{platform}/{name}")
+        })
+        .collect()
+}
+
+/// What `setup ci` says when a GitHub or Azure pipeline has two jobs that
+/// write a tenant under no lock in common ([`Options::shared_lock`]): the
+/// tenants, the race, and the fix. `None` on GitLab, where the jobs share
+/// one lock, and when no tenant is shared.
+pub fn shared_tenants_warning(options: &Options) -> Option<String> {
+    if options.provider == Provider::GitLab || !options.shared_lock() {
+        return None;
+    }
+    let (provider, why) = match options.provider {
+        Provider::GitHub => (
+            "GitHub Actions",
+            "the staging and production deploy jobs each hold a concurrency group of their own, so neither waits for the other",
+        ),
+        _ => (
+            "Azure Pipelines",
+            "the staging and production environments each hold their own Exclusive Lock check, which YAML cannot share",
+        ),
+    };
+    let race = if options.staging {
+        "the pull-request deploy and the production deploy can write them at the same time, and the last write wins"
+    } else {
+        "the production deploy can write them while the PREVIEW drift run reads them, and the run can report drift that is not"
+    };
+    Some(format!(
+        "{} accept both PREVIEW and RELEASE, so {race}: on {provider} {why}. List one strategy in each tenant's `strategies` (PREVIEW for a staging tenant, RELEASE for a production one) and give each strategy its own tenant",
+        options.shared_tenants.join(", "),
+    ))
 }
 
 /// Whether a platform file configures at least one tenant: then its
@@ -1047,13 +1687,146 @@ pub fn drift(text: &str) -> bool {
     records(text, "--drift")
 }
 
+/// The flags of `drift` that the header records: each one that is not the
+/// default, so that a regenerate keeps it.
+pub fn drift_flags(drift: &DriftOptions) -> String {
+    let mut flags = String::new();
+    if drift.strategy != DriftStrategy::default() {
+        flags.push_str(&format!(" --drift-strategy {}", drift.strategy.name()));
+    }
+    for platform in &drift.platforms {
+        flags.push_str(&format!(" --drift-platform {}", shell_word(platform)));
+    }
+    if drift.schedule != DRIFT_CRON {
+        flags.push_str(&format!(
+            " --drift-schedule {}",
+            shell_word(&drift.schedule)
+        ));
+    }
+    if !drift.issue {
+        flags.push_str(" --no-drift-issue");
+    }
+    if drift.fix_pr {
+        flags.push_str(" --drift-fix-pr");
+    }
+    flags
+}
+
+/// The words of the command the header's first line gives to run again: what
+/// is between its backticks, split as a shell does for single quotes.
+fn header_words(text: &str) -> Vec<String> {
+    let line = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .next()
+        .unwrap_or_default();
+    let Some((_, rest)) = line.split_once('`') else {
+        return Vec::new();
+    };
+    let command = rest.rsplit_once('`').map_or(rest, |(command, _)| command);
+    let (mut words, mut word) = (Vec::new(), None::<String>);
+    let (mut quoted, mut escaped) = (false, false);
+    for character in command.chars() {
+        match character {
+            _ if escaped => {
+                word.get_or_insert_with(String::new).push(character);
+                escaped = false;
+            }
+            '\\' if !quoted => escaped = true,
+            '\'' => {
+                quoted = !quoted;
+                word.get_or_insert_with(String::new);
+            }
+            _ if character.is_whitespace() && !quoted => words.extend(word.take()),
+            _ => word.get_or_insert_with(String::new).push(character),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// Whether the header of `text` records `--drift-strategy all`, which a
+/// build before the first release wrote and no release accepts.
+pub fn records_drift_strategy_all(text: &str) -> bool {
+    header_words(text)
+        .windows(2)
+        .any(|pair| pair[0] == "--drift-strategy" && pair[1] == "all")
+}
+
+/// The drift options the pipeline `text` was written with: its header's
+/// `regenerate with` line records each one that is not the default. A value
+/// that is no longer valid is left out.
+pub fn drift_options(text: &str) -> DriftOptions {
+    let words = header_words(text);
+    let mut options = DriftOptions::default();
+    let mut words = words.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        match word {
+            "--drift-strategy" => {
+                if let Some(strategy) = words.next().and_then(DriftStrategy::parse) {
+                    options.strategy = strategy;
+                }
+            }
+            "--drift-platform" => {
+                if let Some(platform) = words.next()
+                    && is_platform_id(platform)
+                    && !options.platforms.iter().any(|kept| kept == platform)
+                {
+                    options.platforms.push(platform.to_owned());
+                }
+            }
+            "--drift-schedule" => {
+                if let Some(cron) = words.next().and_then(|cron| validate_cron(cron).ok()) {
+                    options.schedule = cron;
+                }
+            }
+            "--no-drift-issue" => options.issue = false,
+            "--drift-fix-pr" => options.fix_pr = true,
+            _ => {}
+        }
+    }
+    options
+}
+
+/// Whether `name` is spelled as a platform id (`microsoft_defender`).
+fn is_platform_id(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Whether the pipeline `text` was written with `--backtest`: its header's
+/// `regenerate with` line records the flag (once the pipeline has a backtest
+/// step; [`Options::backtest_platforms`]).
+pub fn backtest(text: &str) -> bool {
+    records(text, "--backtest")
+}
+
+/// The platforms that get a backtest step: those the repository enables
+/// that [`Options::backtest_platforms`] lists, in the repository's order,
+/// none without `--backtest`.
+fn backtest_steps(options: &Options) -> Vec<&String> {
+    if !options.backtest {
+        return Vec::new();
+    }
+    options
+        .platforms
+        .iter()
+        .filter(|platform| options.backtest_platforms.contains(platform))
+        .collect()
+}
+
 /// The first lines of the drift pipeline's own file: how to regenerate
 /// it, what it needs, and the variables it maps.
 fn drift_header(options: &Options, names: &[String]) -> String {
     let mut header = header(options, names);
     let provider = match options.provider {
-        Provider::GitHub => {
+        Provider::GitHub if options.drift_options.issue => {
             "It opens one issue labelled opentide-drift while a tenant is out of step, updates it every night, and closes it once every tenant is in sync.\n"
+        }
+        Provider::GitHub => {
+            "A run that finds drift fails, with the report as its summary and an artifact: it opens no issue (--no-drift-issue).\n"
         }
         Provider::Azure => {
             "Create a pipeline from this file in Azure DevOps. A run that finds drift fails, with the report as its summary.\n"
@@ -1107,7 +1880,13 @@ fn header(options: &Options, names: &[String]) -> String {
         "# Generated by opentide — regenerate with `opentide setup ci {}`\n",
         options.provider.name()
     );
-    if !options.variable_groups.is_empty() || options.app_token || !options.prune || options.drift {
+    let backtests = !backtest_steps(options).is_empty();
+    if !options.variable_groups.is_empty()
+        || options.app_token
+        || !options.prune
+        || options.drift
+        || backtests
+    {
         // Keep the flags through a regenerate: the line is what people run.
         header.truncate(header.len() - "`\n".len());
         for group in &options.variable_groups {
@@ -1121,12 +1900,40 @@ fn header(options: &Options, names: &[String]) -> String {
         }
         if options.drift {
             header.push_str(" --drift");
+            header.push_str(&drift_flags(&options.drift_options));
+        }
+        if backtests {
+            header.push_str(" --backtest");
         }
         header.push_str("`\n");
     }
     if options.drift && options.provider == Provider::GitLab {
+        let drift = &options.drift_options;
+        header.push_str(&format!(
+            "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the cron {} (UTC) and the variable OPENTIDE_DRIFT=true; any other schedule starts nothing.\n",
+            shell_word(&drift.schedule)
+        ));
+        if drift.issue || drift.fix_pr {
+            header.push_str(&format!(
+                "#   OPENTIDE_DRIFT_TOKEN (masked variable: a project access token with the {}, {})\n",
+                if drift.fix_pr {
+                    "api and write_repository scopes"
+                } else {
+                    "api scope"
+                },
+                match (drift.issue, drift.fix_pr) {
+                    (true, true) => {
+                        "which opens, updates and closes the drift issue and the merge request of --drift-fix-pr"
+                    }
+                    (true, false) => "which opens, updates and closes the drift issue",
+                    _ => "which pushes the branch and opens the merge request of --drift-fix-pr",
+                }
+            ));
+        }
+    }
+    if backtests && options.provider == Provider::GitLab {
         header.push_str(
-            "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the variable OPENTIDE_DRIFT=true; any other schedule starts nothing.\n#   OPENTIDE_DRIFT_TOKEN (masked variable: a project access token with the api scope, which opens, updates and closes the drift issue)\n",
+            "# --backtest: the report of each backtest job is posted on the merge request as a note.\n#   OPENTIDE_BACKTEST_TOKEN (masked variable: a project access token with the api scope; without it the report is a job artifact only)\n",
         );
     }
     if options.app_token {
@@ -1146,11 +1953,35 @@ fn header(options: &Options, names: &[String]) -> String {
     header
 }
 
+/// The template's `backtests`: one entry per platform that gets a step.
+fn backtest_values(options: &Options) -> Vec<Value> {
+    backtest_steps(options)
+        .into_iter()
+        .map(|platform| {
+            context! {
+                platform => platform,
+                id => platform.replace('_', "-"),
+                command => backtest_command(platform),
+                report => backtest_report(platform),
+                gitlab_script => gitlab_backtest_script(platform),
+                azure_script => azure_backtest_script(platform),
+                secrets => backtest_secret_names(options, platform),
+            }
+        })
+        .collect()
+}
+
 /// The template's values.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one context entry per template variable of every provider"
+)]
 fn values(options: &Options) -> Value {
     let branch = options.default_branch.as_str();
     let quoted_branch = shell_word(branch).into_owned();
-    let header_names = secret_names(options);
+    let header_names = header_secret_names(options);
+    let deploy_names = secret_names(options);
+    let drift_names = drift_secret_names(options);
     let header = header(options, &header_names);
     let restore = match options.provider {
         Provider::GitLab => trusted_config("\"$CI_DEFAULT_BRANCH\""),
@@ -1171,6 +2002,7 @@ fn values(options: &Options) -> Value {
             }
         })
         .collect();
+    let backtests = backtest_values(options);
     let docs = vec![format!(
         "opentide generate docs --output {}",
         shell_word(&options.docs_output)
@@ -1185,7 +2017,7 @@ fn values(options: &Options) -> Value {
     };
     context! {
         header => header,
-        credentials => header_names,
+        credentials => deploy_names,
         sharing_credentials => sharing_names(options),
         branch => branch,
         quoted_branch => quoted_branch,
@@ -1194,14 +2026,29 @@ fn values(options: &Options) -> Value {
         variable_groups => options.variable_groups,
         app_token => options.app_token,
         drift => options.drift,
-        drift_header => drift_header(options, &header_names),
-        drift_run => DRIFT_RUN,
+        drift_header => drift_header(options, &drift_names),
+        drift_run => drift_run(options),
+        drift_credentials => drift_names,
+        drift_strategy => options.drift_options.strategy.name(),
+        drift_platforms => options.drift_options.platforms,
+        drift_issue => options.drift_options.issue,
+        drift_fix_pr => options.drift_options.fix_pr,
+        github_drift_fix => github_drift_fix(options),
+        gitlab_drift_fix => gitlab_drift_fix(options),
+        azure_drift_fix => azure_drift_fix(options),
+        drift_site => if options.drift_options.strategy == DriftStrategy::Preview { "staging" } else { "production" },
+        drift_preview_only => options.drift_options.strategy == DriftStrategy::Preview,
+        drift_resource_group => if options.shared_lock() { SHARED_RESOURCE_GROUP } else if options.drift_options.strategy == DriftStrategy::Preview { "opentide-staging" } else { "opentide-production" },
+        staging_resource_group => if options.shared_lock() { SHARED_RESOURCE_GROUP } else { "opentide-staging" },
+        production_resource_group => if options.shared_lock() { SHARED_RESOURCE_GROUP } else { "opentide-production" },
+        drift_environment => if options.drift_options.strategy == DriftStrategy::Preview { "staging/drift" } else { "production" },
+        gitlab_drift_script => gitlab_drift_script(options),
         deploy_workflow => Provider::GitHub.path().rsplit('/').next().unwrap_or_default(),
         drift_wait_seconds => DRIFT_WAIT_SECONDS,
         drift_markdown => DRIFT_MARKDOWN,
         drift_label => DRIFT_LABEL,
         drift_title => DRIFT_TITLE,
-        drift_cron => DRIFT_CRON,
+        drift_cron => options.drift_options.schedule.clone(),
         gitlab_issue => GITLAB_DRIFT_ISSUE,
         user_region => user_block(options),
         version_json => serde_json::to_string(&options.opentide_version).unwrap_or_default(),
@@ -1212,6 +2059,7 @@ fn values(options: &Options) -> Value {
         pip => PIP_INSTALL,
         restore => restore,
         queries => queries,
+        backtests => backtests,
         lint_changed => options.lint_changed,
         validate_sarif => gate("sarif", options.lint_changed),
         validate_codequality => gate("codequality", options.lint_changed),
@@ -1253,6 +2101,25 @@ fn values(options: &Options) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The drift run's platform check lists its characters: every registry
+    /// id is made of them, and they are exactly the lower-case ASCII letters,
+    /// the digits and `_`, with no range a shell could widen by its locale.
+    #[test]
+    fn the_platform_check_lists_the_characters_of_every_platform_id() {
+        let expected: String = ('a'..='z').chain('0'..='9').chain(['_']).collect();
+        assert_eq!(PLATFORM_ID_CHARACTERS, expected);
+        for platform in opentide_schema::platforms::PLATFORMS {
+            assert!(
+                platform
+                    .id
+                    .chars()
+                    .all(|c| PLATFORM_ID_CHARACTERS.contains(c)),
+                "{}",
+                platform.id
+            );
+        }
+    }
 
     #[test]
     fn words_are_quoted_as_the_shell_reads_them() {
@@ -1397,6 +2264,11 @@ mod tests {
             app_token: false,
             prune: true,
             drift: false,
+            drift_options: DriftOptions::default(),
+            backtest: false,
+            backtest_platforms: Vec::new(),
+            backtest_credentials: IndexMap::new(),
+            shared_tenants: Vec::new(),
             user_region: None,
         }
     }
@@ -1441,6 +2313,179 @@ mod tests {
                 "{header}"
             );
         }
+    }
+
+    /// A tenant accepts both strategies when it names none, or both, as
+    /// `opentide deploy` reads the names (trimmed, any case, a list or one
+    /// string); one name, an empty list, or a value of another type does not.
+    #[test]
+    fn a_tenant_accepts_both_strategies_by_default_or_by_naming_both() {
+        let tenant = |line: &str| {
+            toml::Value::Table(
+                format!("name = \"t\"\n{line}")
+                    .parse::<toml::Table>()
+                    .unwrap(),
+            )
+        };
+        for (line, both) in [
+            ("", true),
+            ("strategies = [\"PREVIEW\", \"RELEASE\"]", true),
+            ("strategies = [\"release\", \" Preview \"]", true),
+            ("strategies = [\"RELEASE\", \"PREVIEW\", \"RELEASE\"]", true),
+            ("strategies = [\"PREVIEW\"]", false),
+            ("strategies = [\"RELEASE\"]", false),
+            ("strategies = \" preview \"", false),
+            ("strategies = \"PREVIEW, RELEASE\"", false),
+            ("strategies = []", false),
+            ("strategies = 2", false),
+            ("strategies = [\"PREVIEW\", 2]", false),
+        ] {
+            assert_eq!(accepts_both(&tenant(line)), both, "{line:?}");
+        }
+    }
+
+    /// Each such tenant is named `<platform>/<tenant>`, in file order, and
+    /// only those; a file that is not TOML names none.
+    #[test]
+    fn the_tenants_accepting_both_are_named_with_their_platform() {
+        let file = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\nstrategies = [\"RELEASE\"]\n\n[[tenants]]\nname = \"lab\"\n\n[[tenants]]\nname = \"both\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\n[[tenants]]\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n";
+        assert_eq!(
+            tenants_accepting_both("sentinel", file),
+            ["sentinel/lab", "sentinel/both", "sentinel/(unnamed)"]
+        );
+        assert!(tenants_accepting_both("sentinel", "not toml [").is_empty());
+        assert!(tenants_accepting_both("sentinel", "[platform]\nenabled = true\n").is_empty());
+    }
+
+    /// The lock is shared only where two jobs write or read a shared tenant:
+    /// the pull-request deploy is generated, or the drift run reads
+    /// `PREVIEW` tenants (either scope of drift races with the staging
+    /// deploy, but then `staging` already holds).
+    #[test]
+    fn the_lock_is_shared_only_where_two_jobs_reach_a_shared_tenant() {
+        let mut options = options(Provider::GitLab);
+        options.shared_tenants = vec!["sentinel/lab".into()];
+        for (staging, drift, strategy, shared) in [
+            (true, false, DriftStrategy::Release, true),
+            (true, true, DriftStrategy::Release, true),
+            (true, true, DriftStrategy::Preview, true),
+            (false, true, DriftStrategy::Preview, true),
+            (false, true, DriftStrategy::Release, false),
+            (false, false, DriftStrategy::Preview, false),
+            (false, false, DriftStrategy::Release, false),
+        ] {
+            options.staging = staging;
+            options.drift = drift;
+            options.drift_options.strategy = strategy;
+            assert_eq!(
+                options.shared_lock(),
+                shared,
+                "staging {staging}, drift {drift}, {strategy:?}"
+            );
+            options.shared_tenants.clear();
+            assert!(!options.shared_lock(), "no shared tenant");
+            options.shared_tenants = vec!["sentinel/lab".into()];
+        }
+    }
+
+    /// GitLab's staging and production deploy jobs hold one group when a
+    /// tenant accepts both strategies (#3680), and their own otherwise.
+    #[test]
+    fn gitlab_deploy_jobs_share_one_resource_group_for_a_shared_tenant() {
+        let group_of = |written: &str, job: &str| -> String {
+            let (_, rest) = written.split_once(job).unwrap();
+            let line = rest
+                .lines()
+                .find(|line| line.starts_with("  resource_group: "))
+                .unwrap();
+            line.trim_start_matches("  resource_group: ").to_owned()
+        };
+        let mut gitlab = options(Provider::GitLab);
+        let own = render(&gitlab).unwrap();
+        assert_eq!(group_of(&own, "\ndeploy_staging:\n"), "opentide-staging");
+        assert_eq!(
+            group_of(&own, "\ndeploy_production:\n"),
+            "opentide-production"
+        );
+        assert!(!own.contains("resource_group: opentide-deploy\n"), "{own}");
+
+        gitlab.shared_tenants = vec!["sentinel/lab".into()];
+        let shared = render(&gitlab).unwrap();
+        assert_eq!(group_of(&shared, "\ndeploy_staging:\n"), "opentide-deploy");
+        assert_eq!(
+            group_of(&shared, "\ndeploy_production:\n"),
+            "opentide-deploy"
+        );
+        assert!(!shared.contains("opentide-staging"), "{shared}");
+        assert!(!shared.contains("opentide-production"), "{shared}");
+
+        // Without the staging job nothing else writes the tenant.
+        gitlab.staging = false;
+        let alone = render(&gitlab).unwrap();
+        assert_eq!(
+            group_of(&alone, "\ndeploy_production:\n"),
+            "opentide-production"
+        );
+    }
+
+    /// GitHub and Azure keep their locks whatever the tenants accept: the
+    /// production job in no concurrency group (specifications#43), the
+    /// pipeline byte for byte the one without a shared tenant.
+    #[test]
+    fn github_and_azure_pipelines_do_not_change_for_a_shared_tenant() {
+        for provider in [Provider::GitHub, Provider::Azure] {
+            let plain = options(provider);
+            let mut shared = plain.clone();
+            shared.shared_tenants = vec!["sentinel/lab".into()];
+            assert_eq!(
+                render(&plain).unwrap(),
+                render(&shared).unwrap(),
+                "{provider:?}"
+            );
+            assert!(!render(&shared).unwrap().contains("resource_group"));
+        }
+    }
+
+    /// GitHub and Azure warn, once, naming each tenant, the race and the
+    /// fix; GitLab does not, since its jobs share a lock; nor does a
+    /// workspace without a shared tenant or without a second writer.
+    #[test]
+    fn github_and_azure_warn_for_a_shared_tenant_and_gitlab_does_not() {
+        let mut github = options(Provider::GitHub);
+        assert_eq!(shared_tenants_warning(&github), None);
+        github.shared_tenants = vec!["sentinel/lab".into(), "splunk/main".into()];
+        let message = shared_tenants_warning(&github).unwrap();
+        assert!(
+            message.starts_with("sentinel/lab, splunk/main accept both PREVIEW and RELEASE, so the pull-request deploy and the production deploy can write them at the same time, and the last write wins: on GitHub Actions the staging and production deploy jobs each hold a concurrency group of their own"),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("List one strategy in each tenant's `strategies` (PREVIEW for a staging tenant, RELEASE for a production one) and give each strategy its own tenant"),
+            "{message}"
+        );
+
+        let mut azure = options(Provider::Azure);
+        azure.shared_tenants = vec!["sentinel/lab".into()];
+        let message = shared_tenants_warning(&azure).unwrap();
+        assert!(message.contains("on Azure Pipelines the staging and production environments each hold their own Exclusive Lock check"), "{message}");
+
+        let mut gitlab = options(Provider::GitLab);
+        gitlab.shared_tenants = vec!["sentinel/lab".into()];
+        assert_eq!(shared_tenants_warning(&gitlab), None);
+
+        // Production alone, with a RELEASE drift run: one writer.
+        azure.staging = false;
+        assert_eq!(shared_tenants_warning(&azure), None);
+        // Production beside a PREVIEW drift run: the drift run is the second.
+        azure.drift = true;
+        azure.drift_options.strategy = DriftStrategy::Preview;
+        let message = shared_tenants_warning(&azure).unwrap();
+        assert!(
+            message.contains(
+                "so the production deploy can write them while the PREVIEW drift run reads them"
+            ),
+            "{message}"
+        );
     }
 
     /// A Library variable group makes Azure's `variables:` a list, since a
@@ -1880,5 +2925,37 @@ mod tests {
     fn references_around_multi_byte_characters() {
         // #1946: the scan never slices inside a character.
         assert_eq!(references("é$AB 😀$C_1$é $😀"), ["AB", "C_1"]);
+    }
+
+    /// The `--drift` note about a pipeline schedule is GitLab's alone: a
+    /// GitHub or Azure pipeline carries its schedule in its own file.
+    #[test]
+    fn the_gitlab_schedule_note_is_only_in_a_gitlab_header() {
+        for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
+            let mut drifting = options(provider);
+            drifting.drift = true;
+            let text = render(&drifting).unwrap();
+            let note = text
+                .lines()
+                .any(|line| line.starts_with("# --drift: create a pipeline schedule"));
+            assert_eq!(note, provider == Provider::GitLab, "{provider:?}: {text}");
+        }
+        let plain = render(&options(Provider::GitLab)).unwrap();
+        assert!(!plain.contains("# --drift: create a pipeline schedule"));
+    }
+
+    /// The `--backtest` note about the merge-request token is GitLab's alone.
+    #[test]
+    fn the_gitlab_backtest_note_is_only_in_a_gitlab_header() {
+        for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
+            let mut testing = options(provider);
+            testing.backtest = true;
+            testing.backtest_platforms = vec!["sentinel".into()];
+            let text = render(&testing).unwrap();
+            let note = text
+                .lines()
+                .any(|line| line.starts_with("# --backtest: the report of each backtest job"));
+            assert_eq!(note, provider == Provider::GitLab, "{provider:?}: {text}");
+        }
     }
 }

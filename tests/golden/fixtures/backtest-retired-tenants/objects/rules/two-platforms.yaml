@@ -1,0 +1,36 @@
+name: Rule on two platforms
+metadata:
+  uuid: 00000000-0000-4000-8047-000000000010
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: Rule on two platforms.
+response:
+  alert_severity: High
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |
+      SecurityEvent
+      | where EventID == 4688
+    scheduling:
+      frequency: PT1H
+      lookback: PT2H
+    alert:
+      title: Rule on two platforms
+    grouping:
+      event: SingleAlert
+      alert:
+        enabled: false
+  splunk:
+    status: PRODUCTION
+    query: index=main EventCode=4688 | stats count by host
+    scheduling:
+      schedule:
+        cron: '*/15 * * * *'
+      timerange:
+        lookback: 1h
+    trigger:
+      type: once

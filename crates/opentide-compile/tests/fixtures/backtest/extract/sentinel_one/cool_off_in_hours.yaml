@@ -1,0 +1,9 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: a cool_off in hours is read as deploy reads it
+block:
+  condition:
+    type: Single Event
+    single_event:
+      query: "event.type = 'Login'"
+    cool_off: 2h

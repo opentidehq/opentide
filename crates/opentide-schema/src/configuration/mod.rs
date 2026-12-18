@@ -15,6 +15,7 @@
 //!   [`checks::buffer_issues`]), and of a resolved workspace
 //!   ([`checks::workspace_issues`]);
 //! - [`sharing`]: `sharing.toml`, merged block by block;
+//! - [`backtest`]: `backtest.toml`, its arrays merged by name, whole;
 //! - [`lint`]: `lint.toml`, its `[lint]` tables checked in a fixed order.
 //!
 //! `$NAME` placeholders stay strings: resolving them is the connectors' work
@@ -23,6 +24,7 @@
 //! The module is I/O-free: a host reads the files and hands their text over.
 //! The bundled defaults are compiled in ([`bundled`]).
 
+pub mod backtest;
 pub mod bundled;
 pub mod checks;
 pub mod errors;
@@ -44,6 +46,16 @@ use serde::Serialize;
 /// The codes configuration findings carry, `sharing.toml`'s included.
 pub mod codes {
     pub use crate::error::codes::{CONFIG_PARSE, MISSING_FIELD, SCHEMA_VALIDATION, UNKNOWN_KEY};
+    pub use opentide_core::codes::{
+        BACKTEST_DUPLICATE_NAME, BACKTEST_EMPTY_CONDITIONS, BACKTEST_EXCEPTION_EXPIRED,
+        BACKTEST_EXCEPTION_INCOMPLETE, BACKTEST_EXCEPTION_OVERLAP, BACKTEST_EXCEPTION_STALE,
+        BACKTEST_EXCEPTION_TOO_LONG, BACKTEST_MISSING_KEY, BACKTEST_PEAK_BELOW_MEAN,
+        BACKTEST_UNKNOWN_SELECTOR,
+    };
+    /// A key `[tenants.backtest]` does not take (`native_jobs` off Datadog, a setting).
+    pub const BACKTEST_UNKNOWN_KEY: &str = "backtest_unknown_key";
+    /// A `[tenants.backtest]` value of the wrong type, or a literal secret.
+    pub const BACKTEST_INVALID_VALUE: &str = "backtest_invalid_value";
     /// `promotion.promotion_target` names no `[[statuses]]` entry.
     pub const PROMOTION_TARGET_UNKNOWN: &str = "promotion_target_unknown";
     /// A log source or detector names an asset `[[assets]]` does not declare.

@@ -18,6 +18,8 @@ flowchart LR
   client --> parent["4 · Parent instance<br/>(nested workspaces)"]
 ```
 
+The parent instance is the `.opentide/configurations/` folder directly above your workspace's folder (`../.opentide/configurations/`). When there is one, its files are layered last, so on a key both set, the parent wins; a workspace whose parent folder has no `.opentide/configurations/` reads layers 1 to 3 alone. An invalid file in the parent stops a command as one of your own does, and names the parent's path. Every command reads it, `--repo` included. A folder `GIT_CEILING_DIRECTORIES` lists is never read as a parent.
+
 You only ever edit **layer 3** — your workspace. You override just the keys you care about; everything else falls through to the package defaults.
 
 ```
@@ -26,7 +28,9 @@ You only ever edit **layer 3** — your workspace. You override just the keys yo
 ├── deployment.toml         # statuses, promotion + the bulk-change guard
 ├── visibility.toml         # what is exposed/deployed
 ├── documentation.toml      # `opentide generate docs` settings
+├── drift.toml              # the direction in which `opentide drift` findings are resolved
 ├── lint.toml               # `opentide lint` checks and required metadata
+├── backtest.toml           # the alert budget: limits, overrides, exceptions
 ├── organisation.toml       # the organisation `opentide new` writes (from `setup --org`)
 └── platforms/
     ├── sentinel.toml
@@ -85,6 +89,34 @@ azure_client_secret = "$AZURE_CLIENT_SECRET"
 ```
 
 A `setup` value that is `$NAME` or `${NAME}` as a whole, `NAME` being letters, digits and underscores, is read from that environment variable. Any other value is used as written, one that starts with `$` (a secret such as `$uP3r-S3cret!`) included. Releases through 0.21.0 read any value that starts with `$` from the variable named by the rest; when a variable of exactly that name is set (`$AZ-SECRET` and a variable `AZ-SECRET`), it is still read, with a warning to rename it: a later release will use the value as written.
+
+### A read-only credential for backtests
+
+A backtest should not need a deploy credential in CI. A tenant may carry a `[tenants.backtest]` table holding a separate credential that replaces the tenant's `setup` credentials for backtests, and for backtests alone. A deploy, a query and a drift run never read it.
+
+```toml
+[[tenants]]
+name = "Primary"
+
+[tenants.setup]
+resource_group = "rg-soc"
+workspace_name = "soc-sentinel"
+workspace_id = "$AZURE_WORKSPACE_ID"
+azure_tenant_id = "$AZURE_TENANT_ID"
+azure_subscription_id = "$AZURE_SUBSCRIPTION_ID"
+azure_client_id = "$AZURE_CLIENT_ID"
+azure_client_secret = "$AZURE_CLIENT_SECRET"
+
+[tenants.backtest]
+azure_client_id = "$AZURE_RO_CLIENT_ID"
+azure_client_secret = "$AZURE_RO_CLIENT_SECRET"
+```
+
+- **The keys are the platform's own credential keys**, such as `api_token`, `api_key`, `client_secret` or `azure_client_secret`, each a `$NAME` or `${NAME}` placeholder. A literal value is refused (`backtest_invalid_value`), and the message names the key, never the value. A key that is not a credential (`url`, `workspace_id`) is `backtest_unknown_key`: those stay the `setup`'s.
+- **The table supplies the credential; it is not merged with the `setup`'s.** On Sentinel and Microsoft Defender it holds the whole credential for its `auth` mode (the table's own `auth`, else the `setup`'s): a client id and a client secret, or a client id and one OpenID Connect token source. The `setup`'s secret, token and audience are never used for a backtest, so a deploy token cannot sign in a read-only run. An incomplete credential is an error naming the missing key, and so is a table that sets only a client or tenant id. CrowdStrike and Exabeam take `client_id` and `client_secret` together, and Datadog `api_key` and `app_key` together; elsewhere the one secret key is replaced. The settings (URLs, workspace ids, region) stay the `setup`'s. A tenant with no table, or an empty one, uses its `setup` credentials.
+- **A read-only credential is recommended, not required, and is never assumed.** With one, CI holds no write scope. Elastic's rule preview is tried with whichever credential the backtest has: a tenant that refuses it for privilege (HTTP 403) is replayed instead, and the result's fidelity says so; a rule with no replay (on Elastic, Kibana KQL and EQL sequences) is `unsupported`, with the reason; a credential the tenant does not accept (HTTP 401) is `unreachable`. Datadog's historical job creates an object, so it runs only with `native_jobs`.
+- **`native_jobs`** (Datadog only, default `false`) lets a backtest run a Datadog historical job, the one write a backtest may make. It needs a credential that may write, so it has no effect beside a read-only one. On any other platform it is `backtest_unknown_key`, naming the platform; a value that is not a boolean is `backtest_invalid_value`.
+- **An unset variable** is reported by name: a backtest of that tenant does not run and lists the variables to set.
 
 <Callout type="info">
 Exact connection keys differ per platform. The commented `[[tenants]]` template that `opentide setup platforms` writes into `.opentide/configurations/platforms/<name>.toml` lists the keys a platform expects; `opentide info --platform <name>` shows the tenants it configures. Never commit real secrets — see [CI/CD](./workflows/ci-cd.md#secrets) for injecting them in pipelines.
@@ -322,7 +354,51 @@ opentide 0.17.0 removed deployment plans: `--plan`, `DEPLOYMENT_PLAN`, and the t
 
 ## Unknown keys are errors
 
-Each file is checked against its model when a command reads it, after your file is merged onto the package default. A misspelt key, a value of the wrong type, or a strategy outside the enum fails the command and names the file and key, for example `deployment.toml is invalid: promotion.enabeld: unknown key`. The value itself is never printed, so a credential in a tenant `setup` table stays out of logs. The JSON Schema of each file, for editor completion and hover, is generated from the same models; see [Configuration models](../sdk/configuration.md).
+Each file is checked against its model when a command reads it, after your file is merged onto the package default (`drift.toml` has none: it is checked as `drift_policy_invalid`, below). A misspelt key, a value of the wrong type, or a strategy outside the enum fails the command and names the file and key, for example `deployment.toml is invalid: promotion.enabeld: unknown key`. The value itself is never printed, so a credential in a tenant `setup` table stays out of logs. The JSON Schema of each file, for editor completion and hover, is generated from the same models; see [Configuration models](../sdk/configuration.md).
+
+## The drift policy
+
+`.opentide/configurations/drift.toml` (contract `drift.policy::1.0`) sets, ahead of a run, the direction in which a finding of [`opentide drift`](../cli/drift.md) is resolved: `tenant` (the repository is right, and the tenant is realigned with it), `repository` (the tenant is right, and the workspace is updated to hold what it holds) or `report` (the finding is only reported, the default). The file is optional: without it, `default = "report"` and there are no rules.
+
+```toml
+default = "report"                 # report | tenant | repository
+inflight_max_age = 14              # days after which an inflight shard is stale
+
+[[policy]]
+kind = "rule"                      # the repository wins for every rule …
+direction = "tenant"
+
+[[policy]]
+kind = "rule"                      # … except a Splunk search tuned by hand in production
+platform = "splunk"
+tenant = "splunk-prod"
+fields = ["search"]
+direction = "repository"
+
+[[policy]]
+kind = "sysdig_policy_name"
+direction = "repository"
+```
+
+| Key | Type | Required | Meaning |
+|-----|------|:--------:|---------|
+| `default` | string | no | `report`, `tenant` or `repository`: the direction of a difference no rule matches. Default `report` |
+| `inflight_max_age` | integer | no | Days after which an inflight shard is stale, at least 1. Default 14 |
+| `[[policy]]` | array of tables | no | The rules |
+| `policy.kind` | string | yes | An object kind: `rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name` or `splunk_search_macro` |
+| `policy.platform` | string | no | A platform identifier. Narrows the rule |
+| `policy.tenant` | string | no | A tenant name. Narrows the rule |
+| `policy.fields` | array of strings | no | Path patterns, as a difference's `path` is written (`queries[0].query`, `properties.enabled`): `[]` matches any one list index and `*` any one key (`action.*`). A pattern covers a path it matches and everything below it, so `fields = ["queries"]` takes `queries[0].query`. Narrows the rule |
+| `policy.direction` | string | yes | `report`, `tenant` or `repository` |
+
+- **The most specific rule wins.** Each difference takes the direction of the most specific rule that matches it. Specificity, highest first: `fields`, then `tenant`, then `platform`, then `kind` alone, then `default`. A rule is as specific as the highest of the narrowing keys it sets. A rule with `fields` matches only a difference that has a path, so a missing, lingering or not deployed object, which carries no field, takes the direction of the kind, platform and tenant. A rule of `report` is a rule like any other: it wins over the less specific ones and gives the difference no direction.
+- **Rules must not overlap.** Two rules of the same specificity that could match one difference are an error, whatever their directions: the same `kind`; each of `platform` and `tenant` unset in either rule or equal in both; and, for rules with `fields`, a pattern of one and a pattern of the other that both cover some path (`items[]` and `items[0]`, `a.*` and `a.b`, `queries` and `queries[0].query`). Rules of different specificity may overlap, which is how an exception is written.
+- **`platform` is a platform identifier**, as `--platform` takes it (lower case: `splunk`, not `Splunk`), a plugin platform included. A kind other than `rule` (`sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`) belongs to `sysdig` and cannot name another platform. A tenant name is not checked against the platform files. `kind`, `platform` and `tenant` do not take an empty string. `fields` must name at least one pattern (`fields = []` is refused), and no pattern may be empty: `fields = [""]` would cover every path.
+- **One direction for a kind.** `sysdig_policy_name` is `repository` only, because opentide never renames a policy, so a rule that sets `tenant` for it is an error. A `default` that a kind does not support is not: that kind's findings have no direction.
+- **Where it applies.** `opentide drift` prints each difference's `direction` under the policy (`null` for `report`), and `opentide drift fix` resolves each finding by it. `opentide drift fix --to tenant|repository` sets the direction for the whole run, whatever the file's rules say; the file's `inflight_max_age` still applies, and a policy with a fault still stops the run. `inflight_max_age` is the days after which `opentide drift` treats an inflight shard as stale.
+- **Layering.** The file is layered like every configuration file: a table merges key by key and an array replaces what was there, so a later layer's `default` and `inflight_max_age` replace the earlier ones and its `[[policy]]` list replaces the earlier list whole; a layer that sets no `policy` keeps the earlier list. Every check runs on each layer's file on its own, so an overlap or a bad value in a file a later layer overrides is still an error. There is no package default: without any `drift.toml`, `default = "report"` and there are no rules. A fault is reported at the file it is in.
+
+A file that cannot be read (its permissions, bytes that are not UTF-8), TOML that does not parse (reported at its line and column), an unknown key, a `direction` or `default` outside the three words, a rule without `kind` or `direction`, an unknown kind or platform, an `inflight_max_age` below 1, a `fields` entry that is not a path pattern, and two overlapping rules are all `drift_policy_invalid`, never `config_parse`, and each is reported at its line and column. [`opentide validate`](../cli/validate.md) reports it in its `configuration` check, and so do `opentide validate --watch` and the editor (`opentide lsp start`, in an open `drift.toml`); `opentide drift` and `opentide drift fix` stop with exit `2` before they read a tenant. See [`drift_policy_invalid`](../cli/diagnostics.md).
 
 ## Visibility and documentation
 
@@ -476,6 +552,99 @@ kql_unknown_table = "error"
 A `codes` table under any check sets one finding code's severity (or `off`), so one inherited warning can be tamed without silencing its neighbours: see [Severity per code](../cli/lint.md#severity-per-code). A `[filenames.<kind>]` table sets `style` and `pattern` for one kind of object; a key it leaves unset comes from `[filenames]`. See [A convention per object kind](../cli/lint.md#a-convention-per-object-kind).
 
 The editor (`opentide lsp start`) reports what `opentide validate` reports; the file-name and metadata recommendations are `opentide lint`'s alone.
+
+## Backtest budget
+
+For what a budget is, how overrides and exceptions combine, and how to adopt the gate, read [Alert budgets and backtesting](./concepts/alert-budgets.md); this section is the reference.
+
+`backtest.toml` is the SOC's alert budget: how many alerts a day a rule may raise, over which window, and which rules and tenants get their own limits. `opentide validate` checks the file, and [`opentide backtest`](../cli/backtest.md) measures a changed rule against it. The bundled default measures and reports, and fails nothing. Turning the gate on is one key:
+
+```toml
+# .opentide/configurations/backtest.toml
+[budget]
+breach = "error"
+```
+
+The whole file, every key at its default where the comment says so:
+
+```toml
+[backtest]
+window = "14d"                 # default; whole UTC days, "1d" to "90d"
+max_queries_per_rule = 200     # default; at least 1
+timeout = "30m"                # default; a positive whole number and m, h or d
+max_exception_days = 90        # default; 1 to 365: the furthest an exception may expire
+
+[budget]                       # every rule on every tenant, unless an override says otherwise
+daily_mean = 5                 # default; mean alerts a day, a finite number from 0
+daily_peak = 25                # default; alerts on the busiest UTC day, a whole number from 0
+max_increase = 2               # not set by default; alerts a day a change may add over the base
+breach = "error"               # default "warning"; "error" | "warning" | "info" | "off"
+# unmeasured = "error"         # default: as breach; incomplete or unreachable results
+estimated_breach = "warning"   # default: as breach; an over-budget estimate, never above breach
+grandfather = true             # default; a rule already over budget may change if it gets no worse
+
+[[overrides]]                  # applied top to bottom; each sets only the keys it names
+name = "precise-high"
+conditions = { severity = ["High", "Critical"] }
+daily_mean = 2
+daily_peak = 10
+
+[[exceptions]]                 # a reviewed budget for one rule, with an end
+name = "DET-1432"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]    # optional; every tenant when absent
+daily_mean = 60
+daily_peak = 150
+reason = "Noisy by design during the Entra ID migration; automated triage closes 95%."
+owner = "soc-detection"
+expires = 2027-01-15           # the last day it applies
+```
+
+| Table | Keys |
+|-------|------|
+| `[backtest]` | `window`, `max_queries_per_rule`, `timeout`, `max_exception_days` |
+| `[budget]` | `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach`, `grandfather` |
+| `[[overrides]]` | `name`, `conditions` (`platforms`, `tenants`, `severity`, `status`, `flags`), and at least one budget key |
+| `[[exceptions]]` | `name`, `rule`, `tenants`, `reason`, `owner`, `expires`, and at least one budget key |
+
+A level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case). A condition matches when every key it sets matches, and a key matches when any of its values does; an empty `conditions` is an error, not a match-all, because `[budget]` is the match-all. `severity` takes `Informational`, `Low`, `Medium`, `High` or `Critical`, exactly.
+
+**Layers.** `backtest.toml` follows the [layering above](#how-configuration-is-layered), with one difference from the other files: `[backtest]` and `[budget]` merge key by key, and `[[overrides]]` and `[[exceptions]]` merge by `name`, *whole*. An entry whose name an earlier layer (the bundled file, or a parent instance's) already has replaces that entry in its place, so a layer never inherits half of a budget or a stale `reason`; a new name goes after the earlier layers' entries. An inherited entry cannot be removed, only replaced. Unlike [`sharing.toml`](../cli/share.md), the keys of a replaced entry are not merged. `opentide deploy` never reads the file: the budget is a review gate, not a deploy gate.
+
+**Which budget applies.** Each rule on each tenant gets one budget, and the report records where each key came from (`budget.from`):
+
+1. It starts from `[budget]`.
+2. Every `[[overrides]]` entry whose `conditions` match applies, **in file order**. Each sets only the keys it names, and when two matching entries set the same key the later wins. Put broad overrides first and specific ones last. With `precise-high` (severity `High`, mean 2) before `emea-splunk` (platform `splunk`, tenant `splunk-soc-emea`, mean 10), a High-severity Splunk rule on `splunk-soc-emea` gets a mean of 10, because `emea-splunk` comes after; swap the two and severity wins.
+3. The rule's exception for that tenant applies, if it has not expired, the same way. An exception that lists the tenant beats one for every tenant; if it has expired, the one for every tenant applies.
+4. `unmeasured` and `estimated_breach` that no step set follow the resolved `breach`, and `estimated_breach` is lowered to `breach` if it is higher (its source is then `as breach`). A value a step set stays, so `unmeasured = "error"` in `[budget]` does not follow a later override's `breach = "off"`.
+
+The source of each key is `[budget]`, `override <name>`, `exception <name>` or `as breach`. `severity`, `status` and `flags` are read from the rule as the head of the change has it, and `severity` is what deploy sends (`response.alert_severity`). The result depends only on the file, the rule and the tenant, never on the order rules or tenants are read.
+
+An exception with `expires` before today does not apply, and the result carries the note `exception_expired`; on its `expires` day it still applies.
+
+**What `validate` checks.** The first table needs only the file; the second needs the workspace's rules and tenants. The first appears in `opentide validate`'s `configuration` check and in the editor; the second in `opentide validate` only:
+
+| Code | When |
+|------|------|
+| `backtest_unknown_key` | A table or key the file does not have |
+| `backtest_invalid_value` | Not valid TOML, or a value of the wrong type or out of range |
+| `backtest_missing_key` | An override without `name` or `conditions`; an exception without `name` or `rule` |
+| `backtest_empty_conditions` | An override with empty `conditions`, or an empty list in them, or no budget key |
+| `backtest_duplicate_name` | Two overrides, or two exceptions, with one `name` in one file |
+| `backtest_exception_incomplete` | An exception without `reason`, `owner` or `expires`, or without a budget key |
+| `backtest_exception_too_long` | `expires` more than `max_exception_days` after today (UTC) |
+| `backtest_exception_expired` (warning) | `expires` is before today (UTC): the exception no longer applies |
+
+| Code | When |
+|------|------|
+| `backtest_unknown_selector` | A condition names a platform, tenant, status or severity that does not exist |
+| `backtest_peak_below_mean` | The budget resolved for some rule and tenant has `daily_peak` below `daily_mean`; the message names the override or exception that set the larger mean |
+| `backtest_exception_overlap` | Two exceptions for one rule both list a tenant, or both list none, whatever their expiry dates |
+| `backtest_exception_stale` (warning) | An exception names a rule absent from the catalogue, or a tenant the rule does not deploy to: it applies to nothing |
+
+These run once the file itself reads without an error. The budget is resolved once for each distinct set of overrides and exception that reaches a rule and tenant, so a file with no overrides and no exceptions costs one resolution however many rules there are.
+
+`expires` is the last day an exception applies: one that expires today is not expired, and one that expires exactly `max_exception_days` from today is allowed. The dates are checked against the current date, never a commit date, so a file does not turn red on a day nobody changed it; an expired exception only warns. `opentide explain <code>` describes each one.
 
 ## Organisation
 

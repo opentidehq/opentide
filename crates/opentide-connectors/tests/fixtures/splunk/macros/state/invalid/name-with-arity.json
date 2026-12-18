@@ -1,0 +1,22 @@
+{
+  "entries": [
+    {
+      "app": "search",
+      "arity": 2,
+      "name": "corp_process_by_user(2)",
+      "owner": "nobody",
+      "sharing": "app",
+      "updated": "2026-12-16T14:02:11+00:00"
+    },
+    {
+      "app": "search",
+      "arity": 0,
+      "name": "corp_windows_process",
+      "owner": "nobody",
+      "sharing": "global",
+      "updated": "2026-12-16T14:02:09+00:00"
+    }
+  ],
+  "schema": "splunk.macros.state::1.0",
+  "tenant": "name-with-arity"
+}

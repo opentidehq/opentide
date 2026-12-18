@@ -127,10 +127,7 @@ fn audit_all(
             // A request whose rule id is "NEW-RUN" only starts a run.
             if request.rule_id == NEW_RUN {
                 platform.begin_run();
-                return Ok(Audit {
-                    state: AuditState::InSync,
-                    differences: Vec::new(),
-                });
+                return Ok(Audit::without_held(AuditState::InSync, Vec::new()));
             }
             block_on(async { Auditor::audit(&platform, cx, request).await }).unwrap()
         })

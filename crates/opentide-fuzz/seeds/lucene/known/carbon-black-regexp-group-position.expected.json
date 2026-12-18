@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "carbon_black_cloud",
+      "profile": "file"
+    },
+    "text": "process_cmdline:/aB(?:c/",
+    "diagnostics": [
+      {
+        "code": "lucene_regexp",
+        "severity": "warning",
+        "range": "0:16-0:24",
+        "message": "invalid Lucene regular expression: the group opened at position 2 is never closed"
+      }
+    ],
+    "tokens": [
+      "0:0-0:15 property",
+      "0:15-0:16 operator",
+      "0:16-0:24 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

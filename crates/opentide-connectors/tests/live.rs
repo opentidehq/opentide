@@ -300,7 +300,6 @@ fn live_carbon_black_deploy_validate_query_retire() {
         tags: vec!["STAGING".into()],
         severity: 3,
         watchlist,
-        report: "opentide live parity (UC-4.3)".into(),
         now: jiff::Timestamp::now().as_second(),
     };
     block_on(async {

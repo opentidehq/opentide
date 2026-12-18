@@ -1,0 +1,50 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "text": "name: ECS near miss\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  schema: rule::1.0\nconfigurations:\n  elastic:\n    type: query\n    language: lucene\n    index:\n      - logs-*\n    query: |-\n      process.nmae:cmd.exe\n",
+    "diagnostics": [
+      {
+        "code": "ecs_unknown_field",
+        "severity": "warning",
+        "range": "11:6-11:18",
+        "message": "`process.nmae` is not an ECS v9.5.0 field; did you mean `process.name`? (ECS allows custom fields, so this is a warning)",
+        "suggestion": "process.name"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 tide.property",
+      "0:4-0:5 punctuation.delimiter",
+      "0:6-0:19 string",
+      "1:0-1:8 tide.property",
+      "1:8-1:9 punctuation.delimiter",
+      "2:2-2:6 tide.property",
+      "2:6-2:7 punctuation.delimiter",
+      "2:8-2:44 tide.uuid",
+      "3:2-3:8 tide.property",
+      "3:8-3:9 punctuation.delimiter",
+      "3:10-3:19 tide.schema",
+      "4:0-4:14 tide.property",
+      "4:14-4:15 punctuation.delimiter",
+      "5:2-5:9 tide.property",
+      "5:9-5:10 punctuation.delimiter",
+      "6:4-6:8 tide.property",
+      "6:8-6:9 punctuation.delimiter",
+      "6:10-6:15 constant",
+      "7:4-7:12 tide.property",
+      "7:12-7:13 punctuation.delimiter",
+      "7:14-7:20 constant",
+      "8:4-8:9 tide.property",
+      "8:9-8:10 punctuation.delimiter",
+      "9:6-9:7 punctuation",
+      "9:8-9:14 string",
+      "10:4-10:9 tide.property",
+      "10:9-10:10 punctuation.delimiter",
+      "11:6-11:18 property",
+      "11:18-11:19 operator",
+      "11:19-11:26 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

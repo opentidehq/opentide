@@ -1,0 +1,86 @@
+{
+  "id": "b0000000-0000-0000-0000-000000000004",
+  "rule_id": "00000000-0000-4000-9000-000000000004",
+  "name": "Drift Lucene",
+  "immutable": false,
+  "rule_source": {
+    "type": "internal"
+  },
+  "version": 1,
+  "revision": 6,
+  "updated_at": "2026-01-01T00:00:00.000Z",
+  "updated_by": "elastic",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "created_by": "elastic",
+  "enabled": true,
+  "interval": "10m",
+  "from": "now-12m",
+  "to": "now",
+  "execution_summary": {
+    "last_execution": {
+      "date": "2026-01-01T00:00:00.000Z",
+      "status": "partial failure",
+      "status_order": 20,
+      "message": "This rule is attempting to query data from Elasticsearch indices listed in the \"Index patterns\" section of the rule definition, however no index matching: [\"logs-endpoint.*\"] was found. This warning will continue to appear until a matching index is created or this rule is disabled.",
+      "metrics": {}
+    }
+  },
+  "description": "Drift Lucene rule for the live drift pass.",
+  "tags": [
+    "opentide",
+    "lucene-tag"
+  ],
+  "author": [],
+  "threat": [
+    {
+      "framework": "MITRE ATT&CK",
+      "tactic": {
+        "id": "TA0002",
+        "name": "Execution",
+        "reference": "https://attack.mitre.org/tactics/TA0002/"
+      },
+      "technique": [
+        {
+          "id": "T1059",
+          "name": "Command and Scripting Interpreter",
+          "reference": "https://attack.mitre.org/techniques/T1059",
+          "subtechnique": [
+            {
+              "id": "T1059.001",
+              "name": "PowerShell",
+              "reference": "https://attack.mitre.org/techniques/T1059/001"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "related_integrations": [],
+  "required_fields": [],
+  "setup": "",
+  "false_positives": [
+    "Admin tooling"
+  ],
+  "references": [],
+  "risk_score": 33,
+  "risk_score_mapping": [],
+  "severity": "medium",
+  "severity_mapping": [
+    {
+      "field": "user.name",
+      "operator": "equals",
+      "severity": "high",
+      "value": "admin"
+    }
+  ],
+  "output_index": "",
+  "max_signals": 50,
+  "exceptions_list": [],
+  "actions": [],
+  "type": "query",
+  "language": "lucene",
+  "index": [
+    "logs-endpoint.*"
+  ],
+  "query": "process.name:cmd.exe"
+}

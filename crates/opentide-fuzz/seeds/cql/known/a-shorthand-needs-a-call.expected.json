@@ -1,0 +1,34 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a =~ !x | b =~ y count()",
+    "diagnostics": [
+      {
+        "code": "cql_parse_error",
+        "severity": "error",
+        "range": "0:5-0:6",
+        "message": "CQL syntax error near `!`: expected a function call"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:2-0:4 operator",
+      "0:5-0:6 operator",
+      "0:6-0:7 string",
+      "0:8-0:9 operator.pipe",
+      "0:10-0:11 property",
+      "0:12-0:14 operator",
+      "0:15-0:16 string",
+      "0:17-0:22 function.builtin",
+      "0:22-0:23 punctuation.bracket",
+      "0:23-0:24 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

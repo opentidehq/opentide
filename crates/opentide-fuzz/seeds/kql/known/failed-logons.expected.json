@@ -1,0 +1,44 @@
+{
+  "at": [
+    3,
+    59
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "SecurityEvent\n| where EventID == 4625\n| summarize count() by Account\n| take 10",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:13 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:7 keyword",
+      "1:8-1:15 property",
+      "1:16-1:18 operator",
+      "1:19-1:23 number",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:11 keyword",
+      "2:12-2:17 function.builtin",
+      "2:17-2:18 punctuation.bracket",
+      "2:18-2:19 punctuation.bracket",
+      "2:20-2:22 keyword",
+      "2:23-2:30 property",
+      "3:0-3:1 operator.pipe",
+      "3:2-3:6 keyword",
+      "3:7-3:9 number"
+    ],
+    "at": [
+      {
+        "offset": 3,
+        "hover": "**SecurityEvent** table\n\nWindows Security Auditing via AMA/legacy\n\n**Columns**\n\n- `TimeGenerated` _datetime_ — Ingestion/event time (Sentinel analytics time column).\n- `TenantId` _string_ — Log Analytics workspace tenant.\n- `EventID` _int_ — Windows Security event identifier (4688 process create, 4624 logon, 4625 failure, 4104 script).\n- `Activity` _string_ — Friendly activity name derived from EventID.\n- `Computer` _string_ — Host that reported the event.\n- `Account` _string_ — Normalized account (DOMAIN\\user).\n- `AccountType` _string_ — User / Machine classification.\n- `Channel` _string_ — Event log channel (Security).\n- `EventSourceName` _string_ — Event provider (Microsoft-Windows-Security-Auditing).\n- `Task` _int_ — Task category.\n- `Level` _string_ — Event level.\n- `EventData` _string_ — Raw event payload XML/JSON.\n- `SubjectUserName` _string_ — Actor user name.\n- `SubjectDomainName` _string_ — Actor domain.\n- `SubjectUserSid` _string_ — Actor SID.\n- `SubjectLogonId` _string_ — Actor logon ID.\n- `TargetUserName` _string_ — Target user name (created process owner, logon target).\n- `TargetDomainName` _string_ — Target domain.\n- `TargetUserSid` _string_ — Target SID.\n- `TargetLogonId` _string_ — Target logon ID.\n- `LogonType` _int_ — Windows logon type (2 interactive, 3 network, 10 RDP).\n- `LogonProcessName` _string_ — Logon process (Advapi, User32, Kerberos).\n- `IpAddress` _string_ — Source IP for network logons.\n- `IpPort` _string_ — Source port.\n- … 206 more\n\n[Microsoft Learn](https://learn.microsoft.com/azure/azure-monitor/reference/tables/securityevent)"
+      },
+      {
+        "offset": 59,
+        "signature": "summarize([SummarizeParameters] [[Column =] Aggregation [, ...]] [by [Column =] GroupExpression [, ...]]) [0]"
+      }
+    ],
+    "complete": []
+  }
+}

@@ -194,6 +194,26 @@ pub fn engine_findings(report: &Json) -> (Vec<Json>, Json) {
     (found, report["stats"]["queries_checked"].clone())
 }
 
+/// The workspace at `dir`, as `--repo <dir>` opens it: `dir` is the
+/// repository root, never a workspace above it. Its working directory is
+/// left unset, so it is the process's, as the oracle's is (`run_oracle` runs
+/// `--repo <dir>` from this process's directory, `corpus/cli.rs`): a relative
+/// `--file` resolves against the root and the process's working directory
+/// (not against `dir` twice), and a relative `dir` against the process's.
+/// Engine and lint findings name files from the root either way.
+fn open_at(dir: &Path) -> Result<Workspace> {
+    Workspace::open(
+        Arc::new(OsFs),
+        opentide_workspace::Options {
+            roots: RootOptions {
+                repo: Some(dir.to_path_buf()),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .map_err(|error| anyhow!("{}: open: {error}", dir.display()))
+}
+
 /// What the Rust `validate` reports for `command` in the workspace at `dir`:
 /// its report, as `validate --json` writes it, and how many CrowdStrike
 /// queries and HarfangLab YARA rules it checked.
@@ -206,19 +226,7 @@ pub fn rust_report(dir: &Path, command: &[String]) -> Result<(Json, usize, usize
     let args = super::approved::parse_args(command)
         .filter(|args| args.fix.is_none())
         .ok_or_else(|| anyhow!("`{}` is not a checking validate", command.join(" ")))?;
-    let workspace = Workspace::open(
-        Arc::new(OsFs),
-        opentide_workspace::Options {
-            roots: RootOptions {
-                repo: Some(dir.to_path_buf()),
-                repo_root_env: None,
-                tide_workspace_env: None,
-                cwd: dir.to_path_buf(),
-                ..RootOptions::default()
-            },
-        },
-    )
-    .map_err(|error| anyhow!("{}: open: {error}", dir.display()))?;
+    let workspace = open_at(dir)?;
     let counting = CountingQueries::default();
     let validation = workspace.validate(&Options {
         check: args.check,
@@ -229,8 +237,10 @@ pub fn rust_report(dir: &Path, command: &[String]) -> Result<(Json, usize, usize
         cve_check: None,
         platform_configurations: None,
         compile_check: None,
+        drift_policy: None,
         memo: None,
         stop: None,
+        today: None,
     });
     Ok((
         serde_json::to_value(&validation.report)?,
@@ -260,19 +270,7 @@ pub fn rust_lint(dir: &Path, command: &[String]) -> Result<Vec<Json>> {
     if command.len() != 1 || command[0] != "lint" {
         return Err(anyhow!("`{}` is not a plain lint", command.join(" ")));
     }
-    let workspace = Workspace::open(
-        Arc::new(OsFs),
-        opentide_workspace::Options {
-            roots: RootOptions {
-                repo: Some(dir.to_path_buf()),
-                repo_root_env: None,
-                tide_workspace_env: None,
-                cwd: dir.to_path_buf(),
-                ..RootOptions::default()
-            },
-        },
-    )
-    .map_err(|error| anyhow!("{}: open: {error}", dir.display()))?;
+    let workspace = open_at(dir)?;
     let queries = opentide_cli::queries::EngineLintQueries::install(&OsFs, workspace.root());
     let report = workspace.lint(
         None,
@@ -404,6 +402,105 @@ mod tests {
             counting.check(&ws, &objects, false);
             assert_eq!(counting.crowdstrike(), 1);
             assert_eq!(counting.others_in(&files), 1);
+        }
+    }
+
+    /// `rust_report` is the Rust `validate`'s report on a workspace on disk,
+    /// as `validate --json` writes it (its engine findings, its count of
+    /// queries checked), with the CrowdStrike queries and YARA rules it
+    /// checked; a command that is no checking `validate` is refused.
+    #[test]
+    fn rust_report_is_validates_report_with_the_queries_it_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+        std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+        std::fs::write(
+            dir.path().join("objects/rules/a.yaml"),
+            "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: \
+             rule::1.1\nconfigurations:\n  crowdstrike:\n    query: |\n      \
+             #event_simpleName=ProcessRollup2\n  sentinel:\n    query: |\n      \
+             SecurityEvent | wher x\n",
+        )
+        .unwrap();
+        let (report, crowdstrike, yara) =
+            rust_report(dir.path(), &["validate".to_owned()]).unwrap();
+        assert_eq!((crowdstrike, yara), (1, 0));
+        let (found, checked) = engine_findings(&report);
+        let codes: Vec<&str> = found
+            .iter()
+            .filter_map(|item| item["code"].as_str())
+            .collect();
+        assert_eq!(codes, ["kql_unknown_operator"]);
+        assert_eq!(checked, json!(2));
+        assert_eq!(report["stats"]["objects_checked"], json!(1));
+        let refused =
+            rust_report(dir.path(), &["validate".to_owned(), "--fix".to_owned()]).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "`validate --fix` is not a checking validate"
+        );
+    }
+
+    /// `rust_report` checks the workspace at `dir`, not one above it: a
+    /// `dir` with no marker below a workspace has nothing to check.
+    #[test]
+    fn rust_report_reads_the_workspace_at_dir_never_one_above_it() {
+        let top = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(top.path().join(".git")).unwrap();
+        std::fs::create_dir_all(top.path().join("objects/rules")).unwrap();
+        std::fs::write(
+            top.path().join("objects/rules/a.yaml"),
+            "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: \
+             rule::1.1\nconfigurations:\n  crowdstrike:\n    query: |\n      \
+             #event_simpleName=ProcessRollup2\n",
+        )
+        .unwrap();
+        let bare = top.path().join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        let (report, crowdstrike, yara) = rust_report(&bare, &["validate".to_owned()]).unwrap();
+        assert_eq!(report["stats"]["objects_checked"], json!(0), "{report}");
+        assert_eq!((crowdstrike, yara), (0, 0));
+        // The workspace above, checked itself, has its rule.
+        let (report, crowdstrike, _) = rust_report(top.path(), &["validate".to_owned()]).unwrap();
+        assert_eq!(report["stats"]["objects_checked"], json!(1), "{report}");
+        assert_eq!(crowdstrike, 1);
+    }
+
+    /// A relative `--file` resolves against the root and the process's
+    /// working directory, as the oracle's does (`run_oracle` gives no
+    /// working directory either): a path missing under the root but present
+    /// under the process's directory (the test runs in `xtask/`) is no
+    /// missing file, so its run reports `scope_no_match`. With `dir` as the
+    /// working directory it was `file_not_found`. A path missing under both
+    /// is `file_not_found`.
+    #[test]
+    fn a_relative_file_resolves_against_the_root_and_the_process_s_directory() {
+        assert!(
+            Path::new("src/corpus/queries.rs").is_file(),
+            "the test runs in xtask/"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+        std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+        std::fs::write(
+            dir.path().join("objects/rules/a.yaml"),
+            "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: \
+             rule::1.1\nconfigurations:\n  crowdstrike:\n    query: |\n      \
+             #event_simpleName=ProcessRollup2\n",
+        )
+        .unwrap();
+        for (file, codes) in [
+            ("src/corpus/queries.rs", ["scope_no_match"]),
+            ("src/nope/x.rs", ["file_not_found"]),
+        ] {
+            let command = ["validate", "--file", file].map(str::to_owned);
+            let (report, _, _) = rust_report(dir.path(), &command).unwrap();
+            let found: Vec<&str> = ["issues", "warnings"]
+                .iter()
+                .flat_map(|list| report[list].as_array().into_iter().flatten())
+                .filter_map(|item| item["code"].as_str())
+                .collect();
+            assert_eq!(found, codes, "{file}: {report}");
         }
     }
 

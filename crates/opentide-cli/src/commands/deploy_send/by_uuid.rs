@@ -27,7 +27,15 @@ impl Sender<'_, '_> {
         by_uuid_platform(platform)?;
         self.tenants(TENANTS_AT_ONCE, batches, log, |sender, batch, log| {
             sender.by_uuid_tenant(platform, batch, log)
-        })
+        })?;
+        // The Splunk tenants only search macros reach (splunk-macros-1.0).
+        if PlatformId::parse(platform) == Some(PlatformId::Splunk) {
+            let macros_only = self.macro_only_batches(batches);
+            self.tenants(TENANTS_AT_ONCE, &macros_only, log, |sender, batch, log| {
+                sender.by_uuid_tenant(platform, batch, log)
+            })?;
+        }
+        Ok(())
     }
 
     /// One tenant's rules of [`by_uuid`](Self::by_uuid).
@@ -51,6 +59,17 @@ impl Sender<'_, '_> {
         let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
+        // A Splunk tenant's search macros, callees first, before its saved
+        // searches (splunk-macros-1.0, "Ordering").
+        if PlatformId::parse(platform) == Some(PlatformId::Splunk)
+            && self.macros.of(&tenant).next().is_some()
+            && self.splunk_macros_apply(batch, &connection, log)?
+        {
+            return Ok(());
+        }
+        if batch.rules.is_empty() {
+            return Ok(());
+        }
         // Two HarfangLab rules of one YARA name on this tenant refuse
         // together (#3267): one pass over the tenant's rules.
         let clashes = if platform == opentide_compile::harfanglab::PLATFORM {
@@ -116,6 +135,17 @@ impl Sender<'_, '_> {
             }
         }
         let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
+        // A saved search that calls a macro that failed on this tenant is
+        // not sent (splunk-macros-1.0, "Ordering").
+        if PlatformId::parse(platform) == Some(PlatformId::Splunk) {
+            let deletion = self
+                .strategy_of(rule, platform)
+                .is_ok_and(|strategy| strategy == StatusStrategy::Deletion);
+            if let Some(held) = self.held_by_macro(&tenant, rule, deletion) {
+                self.close(log, result, Err(held))?;
+                return Ok(Prep::Next);
+            }
+        }
         let built = match clashes.get(&rule.uuid) {
             Some(error) => Err(build_failed(rule, BuildError::Compile(error.clone()))),
             None => self.by_uuid_request(platform, connection, batch, rule),

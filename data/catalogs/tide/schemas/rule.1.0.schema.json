@@ -426,14 +426,6 @@
           "description": "Lucene query. Multiline in YAML. Deploy joins lines with spaces.",
           "type": "string"
         },
-        "report": {
-          "description": "Report title. Deploy uses the Tide rule name when omitted.",
-          "markdownDescription": "Report title. Deploy uses the Tide rule `name` when omitted.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "schema": {
           "description": "Platform schema identifier, for example platform::sentinel::1.0.",
           "markdownDescription": "Platform schema identifier, for example `platform::sentinel::1.0`.",
@@ -5641,6 +5633,7 @@
         },
         "description": {
           "description": "Alert description format.",
+          "maxLength": 5000,
           "type": [
             "string",
             "null"
@@ -8395,6 +8388,7 @@
         "title": {
           "description": "Alert display-name format. Empty leaves the Sentinel default. The rule name is still the analytics-rule display name.",
           "markdownDescription": "Alert display-name format. Empty leaves the Sentinel default. The rule `name` is still the\nanalytics-rule display name.",
+          "maxLength": 256,
           "type": [
             "string",
             "null"

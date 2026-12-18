@@ -23,6 +23,7 @@ pub const SKIPPED_FAMILIES: [&str; 2] = ["ram", "mdrv2"];
 
 /// The configuration file the layering never reads (`_SKIPPED_CONFIG_FILES`).
 const SHARING_FILE: &str = "sharing.toml";
+const BACKTEST_FILE: &str = "backtest.toml";
 
 /// The families a `[paths.objects]` folder can name.
 const FOLDER_FAMILIES: [&str; 3] = ["threat", "objective", "rule"];
@@ -182,8 +183,14 @@ fn read_folder(
                 // but only TOML files are read, and never `sharing.toml`:
                 // sharing has a loader of its own (`_SKIPPED_CONFIG_FILES`),
                 // so a sharing.toml that is not UTF-8 is `sharing-config`'s
-                // finding, not a configuration every command stops on.
-                let text = if is_toml(&entry.name) && entry.name != SHARING_FILE {
+                // finding, not a configuration every command stops on; the
+                // same holds for `backtest.toml`, whose arrays merge by name
+                // (`configuration::backtest`) and which `validate` reads
+                // itself.
+                let text = if is_toml(&entry.name)
+                    && entry.name != SHARING_FILE
+                    && entry.name != BACKTEST_FILE
+                {
                     read(&path)?
                 } else {
                     String::new()

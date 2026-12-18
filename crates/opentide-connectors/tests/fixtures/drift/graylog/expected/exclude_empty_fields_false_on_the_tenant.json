@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "field_spec.src.providers[0].exclude_empty_fields",
+      "kind": "added",
+      "expected": null,
+      "observed": false
+    }
+  ]
+}

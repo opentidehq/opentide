@@ -299,7 +299,8 @@ fn rule_scope(
                         code,
                     ),
                     opentide_compile::git::GitError::Failed(message)
-                    | opentide_compile::git::GitError::PushBase(message) => refused(&message, code),
+                    | opentide_compile::git::GitError::PushBase(message)
+                    | opentide_compile::git::GitError::Refused(message) => refused(&message, code),
                 }
             })?;
         let (top, _) = opentide_compile::git::split_rule_paths(&changed, &folder);
@@ -3245,7 +3246,7 @@ mod tests {
             "splunk",
             "lab",
             "host",
-            &ConnectorError::authentication("splunk", "lab", "401"),
+            &ConnectorError::authentication("splunk", "lab", None, "401"),
         );
         let runs = Vec::new();
         let reach = Reach {

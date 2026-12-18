@@ -430,9 +430,11 @@ pub struct SentinelAlert {
     /// Alert display-name format. Empty leaves the Sentinel default. The rule `name` is still the
     /// analytics-rule display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 256))]
     pub title: Option<String>,
     /// Alert description format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 5000))]
     pub description: Option<String>,
     /// Sentinel severity. When omitted, deploy uses `response.alert_severity`. `Critical` is sent as
     /// `High`.

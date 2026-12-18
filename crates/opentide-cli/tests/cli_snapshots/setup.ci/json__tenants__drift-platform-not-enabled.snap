@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: setup.ci/json/tenants/drift-platform-not-enabled
+---
+args: opentide --json setup ci github --drift --drift-platform datadog --yes
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "setup ci",
+  "duration_ms": 0,
+  "error": "--drift-platform: \"datadog\" is not an enabled platform of this repository (enabled: carbon_black_cloud, crowdstrike, elastic, harfanglab, microsoft_defender, sentinel, sentinel_one, splunk); enable it with `opentide setup platforms --datadog`",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--drift-platform",
+    "code": "usage_invalid_value",
+    "crash_log": null,
+    "message": "--drift-platform: \"datadog\" is not an enabled platform of this repository (enabled: carbon_black_cloud, crowdstrike, elastic, harfanglab, microsoft_defender, sentinel, sentinel_one, splunk); enable it with `opentide setup platforms --datadog`",
+    "suggestion": null
+  },
+  "message": "--drift-platform: \"datadog\" is not an enabled platform of this repository (enabled: carbon_black_cloud, crowdstrike, elastic, harfanglab, microsoft_defender, sentinel, sentinel_one, splunk); enable it with `opentide setup platforms --datadog`",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

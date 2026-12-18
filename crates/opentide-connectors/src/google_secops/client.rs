@@ -48,6 +48,23 @@ const _: () = assert!(BACKOFF.len() == RESENDS as usize);
 /// `error.details` entry that names how long to wait.
 pub const RETRY_INFO: &str = "type.googleapis.com/google.rpc.RetryInfo";
 
+/// The rules a page of [`Client::rule_listed`] asks for: the largest page
+/// `rules.list` serves in its `BASIC` view.
+const LIST_PAGE_SIZE: &str = "1000";
+
+/// The pages [`Client::rule_listed`] reads at most (a million rules) before
+/// it gives up confirming.
+pub const LIST_PAGES: usize = 1000;
+
+/// Whether a rule resource `name` is the rule *rule_id*'s: it ends in
+/// `/rules/<rule_id>`.
+pub fn names_rule(name: &str, rule_id: &str) -> bool {
+    !rule_id.is_empty()
+        && name
+            .strip_suffix(rule_id)
+            .is_some_and(|head| head.ends_with("/rules/"))
+}
+
 /// One request that failed: Google's HTTP status, `error.status` and
 /// `error.message`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -425,6 +442,8 @@ impl<'a> Client<'a> {
             tenant: self.tenant().to_owned(),
             message: error.to_string(),
             detail: None,
+            // Never sent: the tenant answered nothing.
+            status: None,
         }
         .into()
     }
@@ -442,6 +461,19 @@ impl<'a> Client<'a> {
         request: &Request,
         resend_unavailable: bool,
     ) -> Result<Json, Failure> {
+        Ok(match self.answer(request, resend_unavailable).await? {
+            Some(body @ Json::Object(_)) => body,
+            None | Some(_) => Json::Object(opentide_compile::json::Object::new()),
+        })
+    }
+
+    /// [`Client::request`], with the 2xx answer's body as Google wrote it:
+    /// `None` when it is empty, any JSON value as it is.
+    async fn answer(
+        &self,
+        request: &Request,
+        resend_unavailable: bool,
+    ) -> Result<Option<Json>, Failure> {
         let body = request
             .body
             .as_ref()
@@ -482,6 +514,7 @@ impl<'a> Client<'a> {
                         answer.status
                     ),
                     detail: None,
+                    status: Some(answer.status),
                 },
             )));
         }
@@ -497,11 +530,10 @@ impl<'a> Client<'a> {
             return Err(Failure::Api(failed(status, message)));
         }
         if answer.body.is_empty() {
-            return Ok(Json::Object(opentide_compile::json::Object::new()));
+            return Ok(None);
         }
         match answer.json() {
-            Some(body @ Json::Object(_)) => Ok(body),
-            Some(_) => Ok(Json::Object(opentide_compile::json::Object::new())),
+            Some(body) => Ok(Some(body)),
             None => Err(Failure::Api(failed(
                 String::new(),
                 answer
@@ -646,6 +678,77 @@ impl<'a> Client<'a> {
         .await
     }
 
+    /// Whether the instance's rule list (`GET rules?pageSize=1000`, every
+    /// page, the probe's listing) names the rule *rule_id*: a rule whose
+    /// `name` ends in `/rules/<rule_id>`. A list that answers proves the
+    /// project, the location and the instance (#3849).
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::request`]; a page that is not a JSON object (an empty
+    /// body, a `204`, a list), a page that is not a list of named rules, a
+    /// page token seen before on this listing, or more than [`LIST_PAGES`]
+    /// pages, as an [`ApiError`] of that page's `200`.
+    pub async fn rule_listed(&self, rule_id: &str) -> Result<bool, Failure> {
+        let mut token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
+        let unreadable = |why: &str| {
+            Failure::Api(ApiError {
+                method: "GET".to_owned(),
+                path: "rules".to_owned(),
+                http_status: 200,
+                status: String::new(),
+                message: format!("the rule list cannot be read: {why}"),
+            })
+        };
+        for _ in 0..LIST_PAGES {
+            let mut query = vec![("pageSize", LIST_PAGE_SIZE.to_owned())];
+            if let Some(token) = &token {
+                query.push(("pageToken", token.clone()));
+            }
+            let request = Request {
+                method: "GET",
+                path: format!("/v1/{}/rules", self.instance),
+                query,
+                body: None,
+            };
+            // Only a JSON object is a page: Google leaves `rules` out of
+            // an empty one (`{}`), but an empty body, a `204` or another
+            // JSON value is not the Chronicle API's list.
+            let Some(page @ Json::Object(_)) = self.answer(&request, true).await? else {
+                return Err(unreadable("a page is not a JSON object"));
+            };
+            let rules = match page.get("rules") {
+                None => &[][..],
+                Some(Json::Array(rules)) => rules.as_slice(),
+                Some(_) => return Err(unreadable("`rules` is not a list")),
+            };
+            for rule in rules {
+                let Some(name) = rule.get("name").and_then(Json::as_str) else {
+                    return Err(unreadable("a rule has no `name`"));
+                };
+                if names_rule(name, rule_id) {
+                    return Ok(true);
+                }
+            }
+            let next = page
+                .get("nextPageToken")
+                .and_then(Json::as_str)
+                .filter(|next| !next.is_empty())
+                .map(str::to_owned);
+            match next {
+                None => return Ok(false),
+                Some(next) if !seen.insert(next.clone()) => {
+                    return Err(unreadable("the next page token repeats"));
+                }
+                next => token = next,
+            }
+        }
+        Err(unreadable(&format!(
+            "it holds more than {LIST_PAGES} pages"
+        )))
+    }
+
     /// `GET :udmSearch`.
     ///
     /// # Errors
@@ -663,6 +766,30 @@ impl<'a> Client<'a> {
 
 #[cfg(test)]
 mod tests {
+    /// A rule resource name is a rule's when it ends in `/rules/<id>`: not
+    /// a longer id, not the id elsewhere, never an empty id.
+    #[test]
+    fn a_name_is_a_rules_when_it_ends_in_its_rules_segment() {
+        use super::names_rule;
+        let id = "ru_1";
+        assert!(names_rule(
+            "projects/p/locations/l/instances/i/rules/ru_1",
+            id
+        ));
+        assert!(names_rule("/rules/ru_1", id));
+        for name in [
+            "projects/p/locations/l/instances/i/rules/xru_1",
+            "projects/p/locations/l/instances/i/rules/ru_10",
+            "projects/p/locations/l/instances/i/ru_1",
+            "rules/ru_1",
+            "ru_1",
+            "",
+        ] {
+            assert!(!names_rule(name, id), "{name}");
+        }
+        assert!(!names_rule("projects/p/rules/", ""));
+    }
+
     #[test]
     fn an_error_message_does_not_quote_the_bearer() {
         use crate::answer::{TEST_BEARER, answer_to_bearer};

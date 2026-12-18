@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::server::{Answer, Server};
 use crate::env::Env;
 
-const SENTINEL_RULE: &str = "00000000-0000-4000-8003-000000000001";
+pub(super) const SENTINEL_RULE: &str = "00000000-0000-4000-8003-000000000001";
 const THREAT: &str = "00000000-0000-4000-8001-000000000001";
 const OBJECTIVE: &str = "00000000-0000-4000-8002-000000000001";
 const SIGNAL: &str = "00000000-0000-4000-8099-000000000001";
@@ -27,7 +27,7 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// The corpus, its objects in the default folders.
-fn corpus(root: &Path) -> PathBuf {
+pub(super) fn corpus(root: &Path) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
     let ws = root.join("ws");
@@ -226,6 +226,25 @@ fn every_resource_answers_on_the_corpus() {
     assert_eq!(
         platforms.as_array().unwrap().len(),
         opentide_schema::platforms::COUNT
+    );
+    // The `backtest` capability of a pending and of an unsupported platform,
+    // as `info --json` prints it.
+    let backtest = |name: &str| {
+        platforms
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is listed"))["backtest"]
+            .clone()
+    };
+    assert_eq!(
+        backtest("sentinel"),
+        serde_json::json!({"state": "available", "fidelity": "replayed"})
+    );
+    assert_eq!(
+        backtest("harfanglab"),
+        serde_json::json!({"state": "unsupported", "fidelity": null})
     );
     let Answer::Error(error) = server.read("opentide://nothing") else {
         panic!("an unknown resource is an error");
@@ -805,10 +824,11 @@ fn network_tool_calls_run_on_the_one_runtime() {
     let _network = NETWORK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    // Port 1: nothing listens there, and no server of a test running at the
+    // same time can take it (below every ephemeral range). A port bound and
+    // released can be: the connector retries a refused connection, and its
+    // `POST /_query` reached another test's replay server (#3749).
+    let closed = "http://127.0.0.1:1";
     let scratch = tempfile::tempdir().unwrap();
     let ws = corpus(scratch.path());
     let platforms = ws.join(".opentide/configurations/platforms");
@@ -2156,5 +2176,293 @@ fn frames_a_closed_client_did_not_read_are_logged_below_warn() {
             .iter()
             .all(|(level, _)| *level != tracing::Level::WARN),
         "{events:?}"
+    );
+}
+
+/// `backtest_rule` is advertised: a call without `live` refuses as data
+/// (`usage_missing_option`, naming `live`) and reaches no tenant, and a call
+/// that names no rule is a usage error.
+#[test]
+fn backtest_rule_is_answered_and_refuses_without_live() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = corpus(root.path());
+    let server = server(&ws);
+    for arguments in [
+        json!({"uuid": SENTINEL_RULE}),
+        json!({"uuid": SENTINEL_RULE, "live": false}),
+    ] {
+        let payload = failed_call(&server, "backtest_rule", arguments.clone());
+        assert_eq!(payload["code"], "usage_missing_option", "{arguments}");
+        assert_eq!(payload["status"], "failed", "{arguments}");
+        assert_eq!(payload["argument"], "live", "{arguments}");
+    }
+    let payload = failed_call(&server, "backtest_rule", json!({}));
+    assert_ne!(payload["code"], "operation_unsupported", "{payload}");
+    assert_eq!(payload["status"], "failed", "{payload}");
+}
+
+/// An argument of the wrong type is the call's own error, in opentide's
+/// words, and the tool is still not reached.
+#[test]
+fn backtest_rule_refuses_a_mistyped_argument_in_opentides_words() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = corpus(root.path());
+    let server = server(&ws);
+    let Answer::Result(result) = server.call(
+        "backtest_rule",
+        &arguments(json!({"uuid": SENTINEL_RULE, "live": "maybe"})),
+    ) else {
+        panic!("not a result");
+    };
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["content"][0]["text"],
+        "Error executing tool backtest_rule: argument live must be a boolean (true or false), not \"maybe\""
+    );
+}
+
+/// The fuzzer's credential (#3707): part of an objective's UUID.
+const ECHOED_TOKEN: &str = "ffffffff";
+/// A secret of the workspace's configuration, not of a variable.
+const CONFIGURED_SECRET: &str = "config-T0ken-42";
+/// An objective that is not in the corpus, which holds [`ECHOED_TOKEN`].
+const ECHOED_UUID: &str = "00000000-0000-4000-8003-ffffffffffff";
+/// [`ECHOED_UUID`] masked: its twelve `f`s overlap one another as
+/// eight-byte windows, and are masked as one.
+const ECHOED_MASKED: &str = "00000000-0000-4000-8003-***";
+
+/// The corpus with [`CONFIGURED_SECRET`] as Elastic's `api_key`, and a server
+/// on it given `token` as `OPENTIDE_API_TOKEN`.
+fn holding(root: &Path, token: Option<&str>) -> Server {
+    let ws = corpus(root);
+    let elastic = ws.join(".opentide/configurations/platforms/elastic.toml");
+    let configuration = std::fs::read_to_string(&elastic).unwrap();
+    assert!(configuration.contains("api_key = \"$ELASTIC_API_KEY\""));
+    let configured =
+        configuration.replace("\"$ELASTIC_API_KEY\"", &format!("\"{CONFIGURED_SECRET}\""));
+    std::fs::write(&elastic, configured).unwrap();
+    let shown = ws.to_string_lossy().into_owned();
+    let mut pairs = vec![
+        ("OPENTIDE_REPO_ROOT".to_owned(), shown.clone()),
+        ("OPENTIDE_TIDE_WORKSPACE".to_owned(), shown),
+    ];
+    pairs.extend(token.map(|token| ("OPENTIDE_API_TOKEN".to_owned(), token.to_owned())));
+    Server::new(Env::from_pairs(pairs), Some(ws), None, "1.0.0", None)
+}
+
+/// #3707: an answer repeats what the client sent (an unknown UUID, the URI it
+/// read, its percent escapes decoded). Where that holds the value of a
+/// credential the server holds, from its variables or its workspace's
+/// configuration, the answer masks it and keeps the rest; a server that holds
+/// no such value answers the same read unmasked.
+#[test]
+fn an_answer_does_not_echo_a_credential_the_server_holds() {
+    let scratch = tempfile::tempdir().unwrap();
+    let server = holding(&scratch.path().join("a"), Some(ECHOED_TOKEN));
+    // The read of the issue: the URI and the error both held it.
+    let uri = format!("opentide://objectives/{ECHOED_UUID}");
+    let Answer::Result(read) = server.read(&uri) else {
+        panic!("{uri}: not a result");
+    };
+    assert!(!read.to_string().contains(ECHOED_TOKEN), "{read}");
+    let item = &read["contents"][0];
+    assert_eq!(
+        item["uri"],
+        format!("opentide://objectives/{ECHOED_MASKED}")
+    );
+    let document: Value = serde_json::from_str(item["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        document,
+        json!({"error": format!("Objective {ECHOED_MASKED} not found")})
+    );
+    // Percent escapes: the request does not hold the credential, the answer
+    // that decodes them does.
+    let Answer::Result(escaped) = server.read("opentide://objectives/%66%66%66%66%66%66%66%66")
+    else {
+        panic!("not a result");
+    };
+    let document: Value =
+        serde_json::from_str(escaped["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(document, json!({"error": "Objective *** not found"}));
+    // An error answer, and a tool's: masked too.
+    let Answer::Error(unknown) = server.read(&format!("opentide://nowhere/{ECHOED_TOKEN}")) else {
+        panic!("an unknown resource is an error");
+    };
+    assert_eq!(
+        unknown,
+        json!({"code": -32602, "message": "Unknown resource: opentide://nowhere/***", "data": {"uri": "opentide://nowhere/***"}})
+    );
+    let Answer::Result(called) =
+        server.call("get_chaining", &arguments(json!({"uuid": ECHOED_UUID})))
+    else {
+        panic!("a call answers a result");
+    };
+    let text = called.to_string();
+    assert!(
+        !text.contains(ECHOED_TOKEN) && text.contains(ECHOED_MASKED),
+        "{text}"
+    );
+    // A secret of the workspace's configuration, not of a variable.
+    let Answer::Result(read) = server.read(&format!("opentide://objectives/{CONFIGURED_SECRET}"))
+    else {
+        panic!("not a result");
+    };
+    assert!(!read.to_string().contains(CONFIGURED_SECRET), "{read}");
+    assert_eq!(read["contents"][0]["uri"], "opentide://objectives/***");
+
+    // Without the credential, the same read names the UUID it was asked for.
+    let Answer::Result(read) = holding(&scratch.path().join("b"), None).read(&uri) else {
+        panic!("not a result");
+    };
+    assert_eq!(read["contents"][0]["uri"], uri);
+    assert!(
+        read.to_string()
+            .contains(&format!("Objective {ECHOED_UUID} not found")),
+        "{read}"
+    );
+}
+
+/// #3707 on the wire: the answers rmcp's handlers write are masked as the
+/// in-process ones are, a resource's error included.
+#[test]
+fn an_answer_on_the_wire_does_not_echo_a_credential_the_server_holds() {
+    let scratch = tempfile::tempdir().unwrap();
+    let server = holding(scratch.path(), Some(ECHOED_TOKEN));
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+    });
+    let input = format!(
+        "{initialize}\n{}\n{}\n{}\n{}\n",
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": format!("opentide://objectives/{ECHOED_UUID}")}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": format!("opentide://nowhere/{ECHOED_TOKEN}")}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "get_chaining", "arguments": {"uuid": ECHOED_UUID}}}),
+    );
+    let out = session_output(server, &input);
+    // Answered as each is done, not in order: each by its id.
+    assert_eq!(out.len(), 4, "{out:?}");
+    let answer = |id: u64| {
+        out.iter()
+            .find(|message| message["id"] == id)
+            .unwrap_or_else(|| panic!("{id} unanswered: {out:?}"))
+    };
+    for id in 2..=4 {
+        let text = answer(id).to_string();
+        assert!(
+            !text.contains(ECHOED_TOKEN) && text.contains("***"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        answer(2)["result"]["contents"][0]["uri"],
+        format!("opentide://objectives/{ECHOED_MASKED}")
+    );
+    assert_eq!(
+        answer(3)["error"]["message"],
+        "Unknown resource: opentide://nowhere/***"
+    );
+    let called = answer(4)["result"].to_string();
+    assert!(called.contains(ECHOED_MASKED), "{called}");
+}
+
+/// The `uri` of the item a read of `opentide://objectives/<id>` answers.
+fn objective_uri(server: &Server, id: &str) -> Value {
+    let uri = format!("opentide://objectives/{id}");
+    let Answer::Result(read) = server.read(&uri) else {
+        panic!("{uri}: not a result");
+    };
+    read["contents"][0]["uri"].clone()
+}
+
+/// #3901: the server reads the secrets again for each answer, so a secret a
+/// platform file gains after the server started is masked from the next
+/// answer on, and so is a secret of `sharing.toml`.
+#[test]
+fn a_secret_the_workspace_gains_while_the_server_runs_is_masked() {
+    const ADDED: &str = "added-Gr4phlog-key";
+    const SHARED: &str = "Sh4ring-misp-key";
+    let scratch = tempfile::tempdir().unwrap();
+    let server = holding(scratch.path(), None);
+    let ws = scratch.path().join("ws");
+    // Before the file holds it, the read names it as it was asked.
+    assert_eq!(
+        objective_uri(&server, ADDED),
+        format!("opentide://objectives/{ADDED}")
+    );
+    std::fs::write(
+        ws.join(".opentide/configurations/platforms/graylog.toml"),
+        format!(
+            "[platform]\nenabled = false\n\n[[tenants]]\nname = \"lab\"\n[tenants.setup]\n\
+             api_token = \"{ADDED}\"\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(objective_uri(&server, ADDED), "opentide://objectives/***");
+    // A destination's secret in `sharing.toml`.
+    assert_eq!(
+        objective_uri(&server, SHARED),
+        format!("opentide://objectives/{SHARED}")
+    );
+    std::fs::write(
+        ws.join(".opentide/configurations/sharing.toml"),
+        format!("[misp]\nname = \"misp-main\"\napi_key = \"{SHARED}\"\n"),
+    )
+    .unwrap();
+    assert_eq!(objective_uri(&server, SHARED), "opentide://objectives/***");
+    let Answer::Result(called) = server.call("get_chaining", &arguments(json!({"uuid": SHARED})))
+    else {
+        panic!("a call answers a result");
+    };
+    let text = called.to_string();
+    assert!(!text.contains(SHARED) && text.contains("***"), "{text}");
+}
+
+/// #3901: a tool's error that repeats a refused argument masks a secret the
+/// argument held, and keeps the rest of the error.
+#[test]
+fn a_refused_argument_that_holds_a_secret_is_masked_in_the_error() {
+    let scratch = tempfile::tempdir().unwrap();
+    let server = holding(scratch.path(), None);
+    let Answer::Result(result) = server.call(
+        "backtest_rule",
+        &arguments(json!({"uuid": SENTINEL_RULE, "live": CONFIGURED_SECRET})),
+    ) else {
+        panic!("not a result");
+    };
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["content"][0]["text"],
+        "Error executing tool backtest_rule: argument live must be a boolean (true or false), not \"***\""
+    );
+}
+
+/// #3901: `auth = "client_secret"` chooses how an Entra tenant signs in; it
+/// is no credential, so the setup error that names the client secret's key
+/// reads it in clear.
+#[test]
+fn a_setup_error_keeps_the_word_its_auth_choice_is() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let config = ws.join(".opentide/configurations/platforms/sentinel.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(
+        "\n[[tenants]]\nname = \"lab\"\n[tenants.setup]\nauth = \"client_secret\"\n\
+         resource_group = \"rg\"\nworkspace_name = \"soc\"\n\
+         workspace_id = \"11111111-2222-4333-8444-555555555555\"\n\
+         azure_tenant_id = \"t\"\nazure_subscription_id = \"s\"\nazure_client_id = \"c\"\n\
+         azure_client_secret = \"$OPENTIDE_TEST_UNSET_SECRET\"\n",
+    );
+    std::fs::write(&config, text).unwrap();
+    let failed = failed_call(
+        &server(&ws),
+        "deploy_rule",
+        json!({"uuid": SENTINEL_RULE, "platform": "sentinel", "dry_run": false}),
+    );
+    assert_eq!(
+        failed["message"],
+        "sentinel tenant 'lab' setup: azure_client_secret names the environment variable \
+         OPENTIDE_TEST_UNSET_SECRET, which is unset",
+        "{failed}"
     );
 }

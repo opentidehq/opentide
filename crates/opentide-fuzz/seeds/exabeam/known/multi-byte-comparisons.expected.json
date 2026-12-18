@@ -1,0 +1,90 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "a:RGXi(\"é😀\", \"😀\") AND b:é😀(\"x\") AND c>=é AND d:<=😀 AND e:>é AND f==😀",
+    "diagnostics": [
+      {
+        "code": "exabeam_function_arity",
+        "severity": "error",
+        "range": "0:2-0:19",
+        "message": "RGXi() takes exactly one pattern"
+      },
+      {
+        "code": "exabeam_unquoted_value",
+        "severity": "warning",
+        "range": "0:26-0:29",
+        "message": "`é😀` is not quoted: Exabeam documents string values in double quotes"
+      },
+      {
+        "code": "exabeam_single_group",
+        "severity": "warning",
+        "range": "0:29-0:34",
+        "message": "parentheses around a single expression: Exabeam's guide calls it an error; drop them"
+      },
+      {
+        "code": "exabeam_implicit_and",
+        "severity": "warning",
+        "range": "0:29-0:34",
+        "message": "two terms with no operator are read as AND: write AND"
+      },
+      {
+        "code": "exabeam_parse_error",
+        "severity": "error",
+        "range": "0:42-0:43",
+        "message": "a comparison takes a number"
+      },
+      {
+        "code": "exabeam_unknown_field",
+        "severity": "warning",
+        "range": "0:0-0:1",
+        "message": "`a` is not a field of Exabeam's Common Information Model; a tenant's parsers or custom fields (`c_`) may still define it"
+      },
+      {
+        "code": "exabeam_unknown_field",
+        "severity": "warning",
+        "range": "0:24-0:25",
+        "message": "`b` is not a field of Exabeam's Common Information Model; a tenant's parsers or custom fields (`c_`) may still define it"
+      },
+      {
+        "code": "exabeam_unknown_field",
+        "severity": "warning",
+        "range": "0:39-0:40",
+        "message": "`c` is not a field of Exabeam's Common Information Model; a tenant's parsers or custom fields (`c_`) may still define it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:6 function.builtin",
+      "0:6-0:7 punctuation.bracket",
+      "0:7-0:12 string",
+      "0:12-0:13 punctuation.delimiter",
+      "0:14-0:18 string",
+      "0:18-0:19 punctuation.bracket",
+      "0:20-0:23 keyword",
+      "0:24-0:25 property",
+      "0:25-0:26 operator",
+      "0:26-0:29 string",
+      "0:29-0:30 punctuation.bracket",
+      "0:30-0:33 string",
+      "0:33-0:34 punctuation.bracket",
+      "0:35-0:38 keyword",
+      "0:39-0:40 property",
+      "0:40-0:42 operator",
+      "0:49-0:50 operator",
+      "0:50-0:51 operator",
+      "0:51-0:52 operator",
+      "0:60-0:61 operator",
+      "0:61-0:62 operator",
+      "0:69-0:70 operator",
+      "0:70-0:71 operator"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

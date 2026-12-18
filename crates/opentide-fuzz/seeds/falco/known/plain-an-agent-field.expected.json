@@ -1,0 +1,44 @@
+{
+  "at": [
+    24
+  ],
+  "complete": [
+    32
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "evt.type = execve and proc.hash.sha256 = x",
+    "diagnostics": [
+      {
+        "code": "falco_unknown_field",
+        "severity": "error",
+        "range": "0:22-0:38",
+        "message": "`proc.hash.sha256` is a Sysdig agent field, not a Falco one"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:9-0:10 operator",
+      "0:11-0:17 string",
+      "0:18-0:21 keyword",
+      "0:22-0:38 property",
+      "0:39-0:40 operator",
+      "0:41-0:42 string"
+    ],
+    "at": [
+      {
+        "offset": 24,
+        "hover": "**`proc.hash.sha256`** `CHARBUF`\n\n\n\nSource: a Sysdig agent only (not Falco) (sysdig)"
+      }
+    ],
+    "complete": [
+      {
+        "offset": 32,
+        "items": []
+      }
+    ]
+  }
+}

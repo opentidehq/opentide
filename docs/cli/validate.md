@@ -408,7 +408,7 @@ The engine is [opentidehq/language-server](https://github.com/opentidehq/languag
 |----------|----------------------|
 | `sentinel` | KQL, Sentinel tables |
 | `microsoft_defender` | KQL, Defender tables; the block's entities, actions, custom details and alert `{{Column}}` placeholders against the columns the query returns (`microsoft_defender_column_not_in_output`, `microsoft_defender_required_columns`; `microsoft_defender_column_type` is a lint warning and `microsoft_defender_unprojected_output` a lint note), when the engine can infer them |
-| `splunk` | SPL |
+| `splunk` | SPL; with the workspace's search macros (the `[[macros]]` of `platforms/splunk.toml`, or a tenant snapshot), each backtick call resolved for the tenants the rule deploys to and expanded before the check (`splunk_macro_unknown`, `splunk_macro_arity`, `splunk_macro_expansion`, ...: [Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros)), and each macro's definition parsed on its own (`splunk_macro_definition`) |
 | `elastic` | ES\|QL, EQL, Kibana KQL or Lucene, by the block's `type` and `language`; ES\|QL against the lowest `setup.version` of the block's tenants |
 | `carbon_black_cloud` | Lucene, Carbon Black dialect |
 | `sysdig` | Falco: the block's `condition`, its `exceptions`, and the macros and lists of the block (and of the Falco default rules) it names; with a tenant snapshot ([`opentide sync sysdig`](./sync.md)), the names check against the block and the snapshots of the tenants it deploys to instead of the Falco defaults, and one a tenant lacks is an error ([Sysdig policies](./lsp.md#sysdig-policies)) |
@@ -681,22 +681,22 @@ there is nothing to check.
 
 Live query validation works on **ten platforms**; the offline engine on thirteen, nine of them the same:
 
-| Platform | `--live` | Offline |
-|----------|:--------:|:-------:|
-| `sentinel` (KQL) | ✅ | ✅ |
-| `microsoft_defender` (KQL) | ✅ | ✅ |
-| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ |
-| `splunk` (SPL) | ✅ | ✅ |
-| `sentinel_one` (S1QL) | ✅ | ❌ |
-| `carbon_black_cloud` (Lucene) | ✅ | ✅ |
-| `sysdig` (Falco) | ❌ `supported: false` | ✅ |
-| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ |
-| `harfanglab` (YARA) | ❌ `supported: false` | ✅ |
-| `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA |
-| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ |
-| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ |
-| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L |
-| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ |
+| Platform | `--live` | Offline | Backtest |
+|----------|:--------:|:-------:|:--------:|
+| `sentinel` (KQL) | ✅ | ✅ | available (replayed) |
+| `microsoft_defender` (KQL) | ✅ | ✅ | available (replayed) |
+| `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ | available (native) |
+| `splunk` (SPL) | ✅ | ✅ | available (replayed) |
+| `sentinel_one` (S1QL) | ✅ | ❌ | available (estimated) |
+| `carbon_black_cloud` (Lucene) | ✅ | ✅ | available (estimated) |
+| `sysdig` (Falco) | ❌ `supported: false` | ✅ | no |
+| `crowdstrike` (CQL) | ❌ `supported: false` | ✅ | available (replayed) |
+| `harfanglab` (YARA) | ❌ `supported: false` | ✅ | no |
+| `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA | no |
+| `graylog` (Lucene, Graylog dialect) | ✅ | ✅ | available (replayed) |
+| `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ | available (replayed) |
+| `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L | available (native) |
+| `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ | available (estimated) |
 
 ### Exabeam live validation
 

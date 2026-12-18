@@ -244,9 +244,10 @@ impl Redactor {
 
     /// `text` redacted.
     ///
-    /// A secret is replaced as written and as Rust's `{:?}` writes it
-    /// (`"` and `\` escaped, controls as `\n` or `\u{..}`), so a value a
-    /// Debug field quoted before it got here is caught too.
+    /// A secret is replaced as written, as Rust's `{:?}` writes it
+    /// (`"` and `\` escaped, controls as `\n` or `\u{..}`) and as JSON
+    /// writes it in a string (controls as `\u00..`), so a value a Debug field
+    /// or a JSON document quoted before it got here is caught too.
     pub fn redact(&self, text: &str) -> String {
         let literals = self.literals();
         let mut text = mask_literals(text, &literals);
@@ -288,7 +289,18 @@ impl Redactor {
         }
     }
 
-    /// Each secret as written and as `{:?}` writes it, when that differs.
+    /// `text` with each secret masked, as written, as `{:?}` writes it and
+    /// as JSON writes it, and nothing else changed: for text that is not opentide's own words
+    /// (a rule, a query, an identifier a client sent), which the patterns of
+    /// [`redact`](Self::redact) would cut into.
+    pub fn mask_secrets(&self, text: &str) -> String {
+        mask_literals(text, &self.literals())
+    }
+
+    /// Each secret as written, as `{:?}` writes it and as JSON writes it
+    /// in a string (`serde_json`: `\u0001` where `{:?}` writes `\u{1}`), when
+    /// those differ: a JSON document an answer carries as text holds the
+    /// last (#3901).
     fn literals(&self) -> Vec<String> {
         let mut literals = Vec::with_capacity(self.secrets.len());
         for secret in &self.secrets {
@@ -296,6 +308,11 @@ impl Redactor {
             let escaped = secret.escape_debug().to_string();
             if escaped != *secret {
                 literals.push(escaped);
+            }
+            let quoted = serde_json::Value::from(secret.as_str()).to_string();
+            let json = quoted.get(1..quoted.len() - 1).unwrap_or(secret).to_owned();
+            if !literals.contains(&json) {
+                literals.push(json);
             }
         }
         literals
@@ -470,6 +487,20 @@ struct Found {
     names: Vec<String>,
 }
 
+/// Whether `key = value` chooses which credential an Entra tenant signs in
+/// with (`auth = "oidc"`): a word of the connector's, which setup errors
+/// name (`azure_client_secret names the environment variable …`), not a
+/// credential. Any other `auth` value is still one (#3901).
+fn chooses_a_credential(key: &str, value: &str) -> bool {
+    use opentide_connectors::{entra, microsoft_defender, sentinel};
+    [
+        sentinel::CREDENTIALS.auth,
+        microsoft_defender::CREDENTIALS.auth,
+    ]
+    .contains(&key)
+        && entra::AUTH_CHOICES.contains(&value)
+}
+
 fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
     match node {
         toml::Value::Array(items) => {
@@ -492,7 +523,7 @@ fn walk(node: &toml::Value, env: &Env, found: &mut Found, tenant: bool) {
                         let text = expand(text, env);
                         let (passwords, hosts) = url_secrets(&text);
                         found.secrets.extend(passwords);
-                        if is_secret_name(key) {
+                        if is_secret_name(key) && !chooses_a_credential(key, &text) {
                             found.secrets.push(text);
                         } else if tenant && key == "name" {
                             found.names.push(text);
@@ -956,5 +987,73 @@ mod tests {
         let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
         assert_eq!(redactor.redact("1234567890"), "***");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `auth`'s words choose how an Entra tenant signs in (#3901): neither is
+    /// a secret, so a setup error that names `azure_client_secret` reads in
+    /// clear. Any other `auth` value still is one, and so is either word
+    /// under another key named like a secret.
+    #[test]
+    fn an_auth_choice_is_no_secret() {
+        let dir =
+            std::env::temp_dir().join(format!("opentide-cli-redact-auth-{}", std::process::id()));
+        let platforms = dir.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("sentinel.toml"),
+            "[[tenants]]\nname = \"lab\"\n[tenants.setup]\nauth = \"client_secret\"\n\n\
+             [[tenants]]\nname = \"ci\"\n[tenants.setup]\nauth = \"oidc\"\n\n\
+             [[tenants]]\nname = \"odd\"\n[tenants.setup]\nauth = \"Not-a-ch0ice\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            platforms.join("microsoft_defender.toml"),
+            "[[tenants]]\nname = \"lab\"\n[tenants.setup]\nauth = \"Client_Secret\"\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(redactor.secrets, ["Client_Secret", "Not-a-ch0ice"]);
+        let message = "sentinel tenant 'lab' setup: azure_client_secret names the environment \
+                       variable AZURE_CLIENT_SECRET, which is unset";
+        assert_eq!(redactor.mask_secrets(message), message);
+        assert_eq!(
+            redactor.showing_names().redact(message),
+            message,
+            "the command line's log line"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The word under a key that does not choose the credential.
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("splunk.toml"),
+            "[[tenants]]\nname = \"lab\"\n[tenants.setup]\nauth_token = \"client_secret\"\n",
+        )
+        .unwrap();
+        let redactor = workspace_redactor(std::slice::from_ref(&dir), &Env::default());
+        assert_eq!(redactor.secrets, ["client_secret"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #3901: a secret is masked as written, as `{:?}` writes it and as
+    /// JSON writes it in a string, which differ for a control character.
+    #[test]
+    fn a_secret_is_masked_as_json_escapes_it() {
+        let secret = "ctl\u{1}secret\u{7f}";
+        let redactor = Redactor::new([secret.to_owned()], Vec::<String>::new());
+        let json = serde_json::Value::from(secret).to_string();
+        assert_eq!(json, "\"ctl\\u0001secret\u{7f}\"");
+        let debug = format!("{secret:?}");
+        assert_eq!(debug, "\"ctl\\u{1}secret\\u{7f}\"");
+        for text in [json.as_str(), debug.as_str(), &format!("\"{secret}\"")] {
+            assert_eq!(redactor.mask_secrets(text), "\"***\"", "{text:?}");
+            assert_eq!(redactor.redact(text), "\"***\"", "{text:?}");
+        }
+        assert_eq!(
+            redactor.literals(),
+            [secret, "ctl\\u{1}secret\\u{7f}", "ctl\\u0001secret\u{7f}"]
+        );
+        // A secret JSON and `{:?}` write alike is one literal more, not two.
+        let quoted = Redactor::new(["qu\"ote-token".to_owned()], Vec::<String>::new());
+        assert_eq!(quoted.literals(), ["qu\"ote-token", "qu\\\"ote-token"]);
     }
 }

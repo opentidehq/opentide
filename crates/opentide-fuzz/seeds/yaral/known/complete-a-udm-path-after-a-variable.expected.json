@@ -1,0 +1,89 @@
+{
+  "at": [],
+  "complete": [
+    26,
+    44
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  events:\n    $e.principal.process.c",
+    "diagnostics": [
+      {
+        "code": "yaral_parse_error",
+        "severity": "error",
+        "range": "2:26-2:26",
+        "message": "YARA-L expects `}` here"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:8 keyword",
+      "1:8-1:9 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:6-2:7 punctuation.delimiter",
+      "2:7-2:16 property",
+      "2:16-2:17 punctuation.delimiter",
+      "2:17-2:24 property",
+      "2:24-2:25 punctuation.delimiter",
+      "2:25-2:26 property"
+    ],
+    "at": [],
+    "complete": [
+      {
+        "offset": 26,
+        "items": [
+          "udm (module)",
+          "graph (module)",
+          "detection (module)",
+          "metadata (field)",
+          "additional (field)",
+          "principal (field)",
+          "src (field)",
+          "target (field)",
+          "intermediary (field)",
+          "observer (field)",
+          "about (field)",
+          "security_result (field)",
+          "network (field)",
+          "extensions (field)",
+          "extracted (field)",
+          "grouped (field)"
+        ]
+      },
+      {
+        "offset": 44,
+        "items": [
+          "pid (field)",
+          "parent_pid (field)",
+          "parent_process (field)",
+          "file (field)",
+          "command_line (field)",
+          "command_line_history (field)",
+          "product_specific_process_id (field)",
+          "access_mask (field)",
+          "integrity_level_rid (field)",
+          "euid (field)",
+          "ruid (field)",
+          "egid (field)",
+          "rgid (field)",
+          "pgid (field)",
+          "session_leader_pid (field)",
+          "tty (field)",
+          "token_elevation_type (field)",
+          "product_specific_parent_process_id (field)",
+          "ipv6 (field)",
+          "kernel_duration (field)",
+          "user_duration (field)",
+          "real_duration (field)",
+          "state (field)",
+          "working_directory (field)"
+        ]
+      }
+    ]
+  }
+}

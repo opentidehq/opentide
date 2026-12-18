@@ -430,7 +430,28 @@ impl DeployOutcome {
     pub fn unchanged(&self) -> bool {
         self.events.iter().any(|event| event.name == RULE_UNCHANGED)
     }
+
+    /// Whether a deletion found the rule gone from the tenant already (its
+    /// [`RULE_GONE`] event): nothing was deleted.
+    pub fn gone(&self) -> bool {
+        self.events.iter().any(|event| event.name == RULE_GONE)
+    }
 }
+
+/// The event of a deletion the tenant answered with its own "no such rule":
+/// the rule is gone from the tenant already, so nothing was deleted
+/// ([`DeployOutcome::gone`]). The sender reports the row `skipped`, as it does
+/// a retirement the tenant answers `404`, and forgets the rule's binding.
+pub const RULE_GONE: &str = "rule_gone";
+
+/// How many `DELETE`s a deploy sends a SentinelOne rule the console still
+/// lists after a `200` that matched it
+/// ([`crate::sentinel_one::SentinelOne::delete_unless_gone`]), and how many
+/// times a CrowdStrike deploy reads a rule the tenant lists as being deleted
+/// ([`crate::crowdstrike::Session::delete_detection_rule`]) (#3849). A rule
+/// still listed after them fails and keeps its id: the next run sends its
+/// `DELETE` again.
+pub const DELETE_PASSES: usize = 3;
 
 /// The event of a deploy that wrote nothing: the tenant already held the
 /// rule as the request has it, in every field the request sends
@@ -658,6 +679,7 @@ impl DeployError {
             tenant: field("tenant"),
             detail: self.failure.field("detail").map(str::to_owned),
             message: self.failure.message,
+            status: self.failure.status,
         }
     }
 }
@@ -779,6 +801,8 @@ fn deploy_code(error: &ConnectorError) -> (&'static str, DeployScope) {
         ConnectorError::Crashed { .. } => ("connector_crashed", Tenant),
         ConnectorError::Refused { .. } => ("tenant_refused", Rule),
         ConnectorError::Authentication { .. } => ("authentication_failed", Tenant),
+        ConnectorError::Forbidden { .. } => ("authentication_failed", Rule),
+        ConnectorError::Unsupported { .. } => ("operation_unsupported", Rule),
         ConnectorError::QueryTimedOut { .. } => ("query_timed_out", Rule),
         ConnectorError::Gateway { .. } => ("tenant_gateway", Tenant),
         ConnectorError::Inconclusive { .. } => ("query_inconclusive", Rule),
@@ -827,6 +851,12 @@ fn located(error: &ConnectorError) -> Vec<(String, String)> {
             detail,
             ..
         }
+        | ConnectorError::Forbidden {
+            platform,
+            tenant,
+            detail,
+            ..
+        }
         | ConnectorError::QueryTimedOut {
             platform,
             tenant,
@@ -850,6 +880,9 @@ fn located(error: &ConnectorError) -> Vec<(String, String)> {
             platform, tenant, ..
         }
         | ConnectorError::Gateway {
+            platform, tenant, ..
+        }
+        | ConnectorError::Unsupported {
             platform, tenant, ..
         }
         | ConnectorError::NetworkUnavailable { platform, tenant } => (platform, tenant, None),
@@ -1346,11 +1379,13 @@ pub fn probe_verdict(
         401 | 403 => Err(ConnectorError::authentication(
             platform,
             tenant,
+            Some(status),
             format!("{platform} tenant '{tenant}' refused the credentials ({what}): HTTP {status}"),
         )),
         _ => Err(ConnectorError::refused(
             platform,
             tenant,
+            Some(status),
             format!("{platform} tenant '{tenant}' answered HTTP {status} ({what})"),
             None,
         )),
@@ -1457,6 +1492,45 @@ impl AuditState {
     }
 }
 
+/// What the tenant held, unmasked, in the form the comparison used: the
+/// input of a write-back toward the repository, which needs the value
+/// itself where a [`crate::drift::Difference`] carries it shortened and
+/// redacted.
+///
+/// The form, per object, is the one each difference's `path` resolves in,
+/// with two exceptions the write-back knows: a Sysdig membership's
+/// `ruleNames` (the body is `{"holds": bool}`, which says whether the policy
+/// holds the rule) and a Sysdig rule's `policies` (the policies that hold the
+/// rule by hand, which the rule's body does not carry). A Carbon Black report
+/// is its IOCs keyed by id; a Falco entry is `{"condition"}` or `{"items"}`; a
+/// policy's name is the policy as the tenant answered it.
+///
+/// It can hold a secret, so it is never printed or serialised: [`Debug`]
+/// prints a placeholder, and there is no `Display` and no `Serialize`. The
+/// body is reached only through [`Held::json`].
+#[derive(Clone, PartialEq)]
+pub struct Held(opentide_compile::Json);
+
+impl Held {
+    /// The body `json`.
+    #[must_use]
+    pub const fn new(json: opentide_compile::Json) -> Self {
+        Self(json)
+    }
+
+    /// The body.
+    #[must_use]
+    pub const fn json(&self) -> &opentide_compile::Json {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held(<redacted>)")
+    }
+}
+
 /// [`Auditor::audit`]'s answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Audit {
@@ -1464,6 +1538,9 @@ pub struct Audit {
     pub state: AuditState,
     /// Each field that differs, for [`AuditState::Drifted`].
     pub differences: Vec<crate::drift::Difference>,
+    /// What the tenant held, for [`AuditState::Drifted`]: the body each
+    /// difference's path resolves in. Never part of a report.
+    pub held: Option<Held>,
 }
 
 impl Audit {
@@ -1486,6 +1563,24 @@ impl Audit {
         would_write: impl FnOnce(&opentide_compile::Json) -> bool,
         explain: impl FnOnce(&opentide_compile::Json) -> Vec<crate::drift::Difference>,
     ) -> Self {
+        let audit = Self::of_without_held(expect, held, would_write, explain);
+        let body = held
+            .filter(|_| audit.state == AuditState::Drifted)
+            .map(|held| Held::new(held.clone()));
+        Self {
+            held: body,
+            ..audit
+        }
+    }
+
+    /// [`Audit::of`] with no body held, for an audit whose differences name
+    /// another form ([`Audit::with_held`] gives it).
+    pub fn of_without_held(
+        expect: Expect,
+        held: Option<&opentide_compile::Json>,
+        would_write: impl FnOnce(&opentide_compile::Json) -> bool,
+        explain: impl FnOnce(&opentide_compile::Json) -> Vec<crate::drift::Difference>,
+    ) -> Self {
         let (state, differences) = match (expect, held) {
             (Expect::Absent, None) => (AuditState::InSync, Vec::new()),
             (Expect::Absent, Some(_)) => (AuditState::Lingering, Vec::new()),
@@ -1495,7 +1590,33 @@ impl Audit {
             }
             (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
         };
-        Self { state, differences }
+        Self {
+            state,
+            differences,
+            held: None,
+        }
+    }
+
+    /// An audit with no body held.
+    #[must_use]
+    pub const fn without_held(
+        state: AuditState,
+        differences: Vec<crate::drift::Difference>,
+    ) -> Self {
+        Self {
+            state,
+            differences,
+            held: None,
+        }
+    }
+
+    /// The audit, holding `json` as the body its differences' paths resolve
+    /// in where that is not the body the tenant answered (a Carbon Black
+    /// report's IOCs keyed by id). Only a drifted audit holds one.
+    #[must_use]
+    pub fn with_held(mut self, json: opentide_compile::Json) -> Self {
+        self.held = (self.state == AuditState::Drifted).then(|| Held::new(json));
+        self
     }
 }
 
@@ -1588,15 +1709,43 @@ impl AuditError {
             ConnectorError::Timeout { .. } | ConnectorError::QueryTimedOut { .. } => {
                 Self::new(AuditFailure::Timeout)
             }
-            ConnectorError::Answer { .. } => Self::new(AuditFailure::Unreadable),
+            ConnectorError::Answer { status, .. } => match *status {
+                // An answer that could not be read is classed by its status
+                // when it is an error status (a sign-in answered `503` is an
+                // unavailable tenant).
+                Some(status) if !(200..300).contains(&status) => Self::answered(status),
+                Some(status) => Self::with_status(AuditFailure::Unreadable, status),
+                None => Self::new(AuditFailure::Unreadable),
+            },
             ConnectorError::MissingCredential { .. } => Self::new(AuditFailure::Credentials),
             ConnectorError::Setup { .. } => Self::new(AuditFailure::Setup),
-            ConnectorError::Authentication { .. } => Self::new(AuditFailure::Authentication),
+            ConnectorError::Authentication { status, .. } => match *status {
+                // A rate-limited or failing sign-in is never bad credentials.
+                Some(status) if crate::error::is_inconclusive(status) => Self::answered(status),
+                // A success carries no refusal's status.
+                Some(status) if !(200..300).contains(&status) => {
+                    Self::with_status(AuditFailure::Authentication, status)
+                }
+                _ => Self::new(AuditFailure::Authentication),
+            },
+            // A privilege the credential lacks is always an HTTP `403`.
+            ConnectorError::Forbidden { .. } => {
+                Self::with_status(AuditFailure::Authentication, 403)
+            }
+            ConnectorError::Unsupported { .. } => Self::new(AuditFailure::Refused),
             ConnectorError::Gateway { status, .. }
             | ConnectorError::Inconclusive { status, .. } => {
                 Self::with_status(AuditFailure::Unavailable, *status)
             }
-            ConnectorError::Refused { .. } => Self::new(AuditFailure::Refused),
+            ConnectorError::Refused { status, .. } => match *status {
+                // A refusal after a `404` the platform did not take for the
+                // rule's own "not found": the read's route (a space, an app,
+                // a path that does not exist).
+                Some(404) => Self::with_status(AuditFailure::Route, 404),
+                // A success carries no refusal's status.
+                Some(status) if !(200..300).contains(&status) => Self::answered(status),
+                _ => Self::new(AuditFailure::Refused),
+            },
             ConnectorError::Crashed { .. } => Self::new(AuditFailure::Crashed),
         }
     }
@@ -1617,13 +1766,14 @@ impl AuditError {
     }
 
     /// A tenant's answer of `status` to the read: a `2xx` that could not be
-    /// read, `401` and `403` are refused credentials, a 5xx an unavailable tenant, anything else a
-    /// refusal.
+    /// read, `401` and `403` are refused credentials, a 5xx, a `408` or a `429`
+    /// (the answers [`crate::error::is_inconclusive`] names) an unavailable
+    /// tenant, anything else a refusal.
     pub const fn answered(status: u16) -> Self {
         match status {
             200..=299 => Self::with_status(AuditFailure::Unreadable, status),
             401 | 403 => Self::with_status(AuditFailure::Authentication, status),
-            500..=599 => Self::with_status(AuditFailure::Unavailable, status),
+            500..=599 | 408 | 429 => Self::with_status(AuditFailure::Unavailable, status),
             _ => Self::with_status(AuditFailure::Refused, status),
         }
     }
@@ -1751,6 +1901,21 @@ pub trait Platform: Send + Sync {
     fn auditor(&self) -> Option<&dyn Auditor> {
         None
     }
+    /// Its read-only backtester (`opentide backtest`); `None` where no
+    /// backtester is implemented (`unsupported`, never a count). An extension
+    /// point the facade does not yet promise: its types live in modules that
+    /// are hidden from the documentation.
+    #[doc(hidden)]
+    fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
+        None
+    }
+    /// Its alert store, which `opentide backtest --calibrate` counts the real
+    /// alerts of a deployed rule in; `None` where none is read. An extension
+    /// point the facade does not yet promise, as [`Platform::backtester`] is.
+    #[doc(hidden)]
+    fn alert_store(&self) -> Option<&dyn crate::backtest::AlertStore> {
+        None
+    }
     /// Its read-back of the objects that are not rules; `None` where only
     /// rules are read back.
     fn kind_auditor(&self) -> Option<&dyn KindAuditor> {
@@ -1832,7 +1997,39 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
-    use super::{Audit, AuditError, AuditFailure, AuditState, Expect};
+    use super::{Audit, AuditError, AuditFailure, AuditState, Expect, Held};
+
+    #[test]
+    fn a_held_body_is_never_printed() {
+        let secret = opentide_compile::Json::parse(r#"{"token": "s3cr3t-held-value"}"#).unwrap();
+        let held = Held::new(secret.clone());
+        for printed in [format!("{held:?}"), format!("{held:#?}")] {
+            assert!(!printed.contains("s3cr3t"), "{printed}");
+        }
+        // Nor through the audit that carries it.
+        let audit = Audit::of(Expect::Present, Some(&secret), |_| true, |_| Vec::new());
+        assert_eq!(audit.held.as_ref().map(Held::json), Some(&secret));
+        for printed in [format!("{audit:?}"), format!("{audit:#?}")] {
+            assert!(!printed.contains("s3cr3t"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn only_a_drifted_audit_holds_the_body() {
+        let body = opentide_compile::Json::parse(r#"{"a": 1}"#).unwrap();
+        let of = |expect, held: Option<&opentide_compile::Json>, writes: bool| {
+            Audit::of(expect, held, move |_| writes, |_| Vec::new())
+        };
+        assert!(of(Expect::Present, Some(&body), true).held.is_some());
+        assert!(of(Expect::Present, Some(&body), false).held.is_none());
+        assert!(of(Expect::Present, None, true).held.is_none());
+        assert!(of(Expect::Absent, Some(&body), true).held.is_none());
+        // `with_held` too: a verdict that is not drift carries no body.
+        let synced = Audit::without_held(AuditState::InSync, Vec::new()).with_held(body.clone());
+        assert!(synced.held.is_none());
+        let drifted = Audit::without_held(AuditState::Drifted, Vec::new()).with_held(body.clone());
+        assert_eq!(drifted.held.as_ref().map(Held::json), Some(&body));
+    }
 
     /// A plan's integer policy ids travel as their canonical decimal text.
     #[test]
@@ -1939,15 +2136,17 @@ mod tests {
         let message = "graylog_version_unsupported: tenant soc runs Graylog \"é😀\"";
         let coded = CodedError::new(
             "graylog_version_unsupported",
-            ConnectorError::refused("graylog", "soc", message, None),
+            ConnectorError::refused("graylog", "soc", None, message, None),
         )
         .into_tenant_failure();
         assert_eq!(coded.scope, DeployScope::Tenant);
         assert_eq!(coded.failure.code, "graylog_version_unsupported");
         assert_eq!(coded.failure.message, message);
 
-        let quoted = CodedError::from(ConnectorError::refused("graylog", "soc", message, None))
-            .into_tenant_failure();
+        let quoted = CodedError::from(ConnectorError::refused(
+            "graylog", "soc", None, message, None,
+        ))
+        .into_tenant_failure();
         assert_eq!(quoted.scope, DeployScope::Tenant);
         assert_eq!(quoted.failure.code, "tenant_refused");
         assert_eq!(quoted.failure.message, message);
@@ -1955,6 +2154,7 @@ mod tests {
         let unauthorized = CodedError::from(ConnectorError::authentication(
             "graylog",
             "soc",
+            None,
             "graylog_tenant_unauthorized: HTTP 401",
         ));
         assert_eq!(unauthorized.to_string(), unauthorized.error.to_string());
@@ -1966,9 +2166,14 @@ mod tests {
 
     #[test]
     fn a_connector_error_fails_the_rule_or_the_tenant() {
-        let refused: DeployError =
-            ConnectorError::refused("splunk", "soc", "HTTP 400 for the rule", Some("bad".into()))
-                .into();
+        let refused: DeployError = ConnectorError::refused(
+            "splunk",
+            "soc",
+            None,
+            "HTTP 400 for the rule",
+            Some("bad".into()),
+        )
+        .into();
         assert_eq!(refused.scope, DeployScope::Rule);
         assert_eq!(refused.failure.code, "tenant_refused");
         assert_eq!(refused.failure.message, "HTTP 400 for the rule");
@@ -2042,8 +2247,10 @@ mod tests {
         let created = DeployOutcome::new(Some("43".into()), Operation::Create).with_events(vec![
             DeployEvent::new("sysdig_rule_created").with_field("rule_id", "43"),
         ]);
-        let failed = DeployError::from(ConnectorError::refused("sysdig", "soc", "HTTP 409", None))
-            .with_partial(created.clone());
+        let failed = DeployError::from(ConnectorError::refused(
+            "sysdig", "soc", None, "HTTP 409", None,
+        ))
+        .with_partial(created.clone());
         assert_eq!(failed.partial.as_deref(), Some(&created));
         // Nothing to keep is no partial.
         let nothing = DeployError::rule(DeployFailure::new("x", "y"))
@@ -2058,8 +2265,10 @@ mod tests {
         let request = DeployRequest::new("7", Operation::Update, b"{}".to_vec())
             .refusing_recreate(DeployFailure::new("deployment_state_ignored", "kept out"));
         let refused = request.refused_recreate(
-            DeployError::from(ConnectorError::refused("sysdig", "soc", "kept out", None))
-                .with_partial(recreated.clone()),
+            DeployError::from(ConnectorError::refused(
+                "sysdig", "soc", None, "kept out", None,
+            ))
+            .with_partial(recreated.clone()),
         );
         assert_eq!(refused.failure.code, "deployment_state_ignored");
         assert_eq!(refused.partial.as_deref(), Some(&recreated));
@@ -2069,8 +2278,10 @@ mod tests {
             "HTTP 500",
         )];
         let twice = request.refused_recreate(
-            DeployError::from(ConnectorError::refused("sysdig", "soc", "kept out", None))
-                .with_more(more.clone()),
+            DeployError::from(ConnectorError::refused(
+                "sysdig", "soc", None, "kept out", None,
+            ))
+            .with_more(more.clone()),
         );
         assert_eq!(twice.more, more);
     }
@@ -2081,13 +2292,14 @@ mod tests {
             DeployFailure::new("deployment_state_unpersisted", "the new id would be lost");
         let request = DeployRequest::delete("r").refusing_recreate(refusal.clone());
         let refused = request.refused_recreate(
-            ConnectorError::refused("sysdig", "soc", "the new id would be lost", None).into(),
+            ConnectorError::refused("sysdig", "soc", None, "the new id would be lost", None).into(),
         );
         assert_eq!(refused.scope, DeployScope::Rule);
         assert_eq!(refused.failure.code, "deployment_state_unpersisted");
         assert_eq!(refused.failure.field("tenant"), Some("soc"));
-        let other = request
-            .refused_recreate(ConnectorError::refused("sysdig", "soc", "HTTP 400", None).into());
+        let other = request.refused_recreate(
+            ConnectorError::refused("sysdig", "soc", None, "HTTP 400", None).into(),
+        );
         assert_eq!(other.failure.code, "tenant_refused");
         // A code in front of the message is not the refusal: the platform refuses with the
         // message alone, and the code is read from the refusal, never from the text.
@@ -2095,6 +2307,7 @@ mod tests {
             ConnectorError::refused(
                 "exabeam",
                 "soc",
+                None,
                 "exabeam_x: the new id would be lost",
                 None,
             )
@@ -2113,7 +2326,7 @@ mod tests {
         assert_eq!(unreachable.scope, DeployScope::Tenant);
         let empty = DeployRequest::delete("r")
             .refusing_recreate(DeployFailure::new("deployment_state_unpersisted", ""));
-        let kept = empty.refused_recreate(ConnectorError::refused("s", "t", "", None).into());
+        let kept = empty.refused_recreate(ConnectorError::refused("s", "t", None, "", None).into());
         assert_eq!(kept.failure.code, "tenant_refused");
     }
 
@@ -2133,10 +2346,12 @@ mod tests {
             tenant,
             message,
             detail,
+            status,
         } = error.into_connector()
         else {
             panic!("not a refusal");
         };
+        assert_eq!(status, Some(404));
         assert_eq!(
             (
                 platform.as_str(),
@@ -2411,7 +2626,8 @@ mod tests {
             (403, AuditFailure::Authentication),
             (400, AuditFailure::Refused),
             (404, AuditFailure::Refused),
-            (429, AuditFailure::Refused),
+            (408, AuditFailure::Unavailable),
+            (429, AuditFailure::Unavailable),
             (499, AuditFailure::Refused),
             (500, AuditFailure::Unavailable),
             (503, AuditFailure::Unavailable),
@@ -2454,6 +2670,7 @@ mod tests {
         );
         assert_eq!(
             of(ConnectorError::Answer {
+                status: None,
                 platform: p.clone(),
                 tenant: t.clone(),
                 address: text.clone(),
@@ -2479,13 +2696,14 @@ mod tests {
             AuditError::new(AuditFailure::Credentials)
         );
         assert_eq!(
-            of(ConnectorError::authentication(&p, &t, text.clone())),
+            of(ConnectorError::authentication(&p, &t, None, text.clone())),
             AuditError::new(AuditFailure::Authentication)
         );
         assert_eq!(
             of(ConnectorError::refused(
                 &p,
                 &t,
+                None,
                 text.clone(),
                 Some(text.clone())
             )),
@@ -2511,6 +2729,81 @@ mod tests {
         assert_eq!(
             AuditError::from(ConnectorError::Cancelled),
             AuditError::new(AuditFailure::Cancelled)
+        );
+    }
+
+    /// The status of a refused credential, a refusal or an unreadable answer is
+    /// the error's own: the read-back reports it (`credentials refused (HTTP
+    /// 403)`) with no help from the client.
+    #[test]
+    fn an_errors_own_status_is_the_audit_failures() {
+        let (p, t) = ("splunk", "soc");
+        let of = |error: ConnectorError| AuditError::of(&error);
+        let authentication = |status| ConnectorError::authentication(p, t, status, "no");
+        let refused = |status| ConnectorError::refused(p, t, status, "no", None);
+        let answer = |status| ConnectorError::Answer {
+            platform: p.into(),
+            tenant: t.into(),
+            address: "https://x".into(),
+            reason: "no".into(),
+            status,
+        };
+        // A refused credential keeps its class and the status.
+        for status in [400, 401, 403, 404, 409] {
+            assert_eq!(
+                of(authentication(Some(status))),
+                AuditError::with_status(AuditFailure::Authentication, status),
+                "{status}"
+            );
+        }
+        // A sign-in that is rate limited or failing is an unavailable tenant.
+        for status in [408, 429, 500, 503] {
+            assert_eq!(
+                of(authentication(Some(status))),
+                AuditError::answered(status),
+                "{status}"
+            );
+        }
+        assert_eq!(
+            AuditError::answered(503),
+            AuditError::with_status(AuditFailure::Unavailable, 503)
+        );
+        // No answer, or a success: no status to print.
+        assert_eq!(
+            of(authentication(None)),
+            AuditError::new(AuditFailure::Authentication)
+        );
+        assert_eq!(
+            of(authentication(Some(200))),
+            AuditError::new(AuditFailure::Authentication)
+        );
+        // A refusal is classed by its status.
+        assert_eq!(
+            of(refused(Some(404))),
+            AuditError::with_status(AuditFailure::Route, 404)
+        );
+        assert_eq!(of(refused(Some(403))), AuditError::answered(403));
+        assert_eq!(of(refused(Some(400))), AuditError::answered(400));
+        assert_eq!(of(refused(Some(503))), AuditError::answered(503));
+        assert_eq!(of(refused(None)), AuditError::new(AuditFailure::Refused));
+        assert_eq!(
+            of(refused(Some(200))),
+            AuditError::new(AuditFailure::Refused)
+        );
+        // An answer that could not be read keeps its status too.
+        assert_eq!(of(answer(Some(503))), AuditError::answered(503));
+        assert_eq!(of(answer(Some(403))), AuditError::answered(403));
+        assert_eq!(
+            of(answer(Some(200))),
+            AuditError::with_status(AuditFailure::Unreadable, 200)
+        );
+        assert_eq!(of(answer(None)), AuditError::new(AuditFailure::Unreadable));
+        // A privilege the credential lacks is a refused credential, answered `403`.
+        let forbidden = ConnectorError::forbidden(p, t, "no");
+        assert_eq!(forbidden.status(), Some(403));
+        assert_eq!(
+            of(forbidden),
+            AuditError::with_status(AuditFailure::Authentication, 403)
         );
     }
 

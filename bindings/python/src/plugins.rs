@@ -163,12 +163,15 @@ fn answer(text: &str, platform: &str, tenant: &str) -> Result<Json, ConnectorErr
         Some("refused") => ConnectorError::Refused {
             platform: platform.to_owned(),
             tenant: tenant.to_owned(),
+            // A plugin's answer carries no HTTP status of its own.
+            status: None,
             message,
             detail,
         },
         Some("authentication") => ConnectorError::Authentication {
             platform: platform.to_owned(),
             tenant: tenant.to_owned(),
+            status: None,
             message,
             detail,
         },

@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: sync.splunk/json/tide-corpus-splunk-macros-deploy/unknown-tenant
+---
+args: opentide --json sync splunk --tenant lap
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "sync splunk",
+  "duration_ms": 0,
+  "error": "splunk has no tenant named \"lap\"; configured: prod",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--tenant",
+    "code": "usage_invalid_value",
+    "crash_log": null,
+    "message": "splunk has no tenant named \"lap\"; configured: prod",
+    "suggestion": null
+  },
+  "message": "splunk has no tenant named \"lap\"; configured: prod",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

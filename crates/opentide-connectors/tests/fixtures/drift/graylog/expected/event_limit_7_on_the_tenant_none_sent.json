@@ -1,0 +1,11 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "config.event_limit",
+      "kind": "added",
+      "expected": null,
+      "observed": 7
+    }
+  ]
+}

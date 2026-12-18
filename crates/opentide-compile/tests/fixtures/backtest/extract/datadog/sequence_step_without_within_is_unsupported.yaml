@@ -1,0 +1,22 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: deploy refuses a step after the first with no within, so there is no value to take
+block:
+  queries:
+    - name: failed
+      query: "@evt.outcome:error"
+      group_by: ["@usr.name"]
+    - name: success
+      query: "@evt.outcome:success"
+      group_by: ["@usr.name"]
+  detection:
+    method: sequence
+    steps:
+      - name: spray
+        condition: "failed > 5"
+        window: 30m
+      - name: login
+        condition: "success > 0"
+        window: 1h
+  cases:
+    - condition: "login > 0"

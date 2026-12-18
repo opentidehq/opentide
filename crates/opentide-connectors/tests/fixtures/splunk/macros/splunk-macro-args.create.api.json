@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/servicesNS/nobody/search/configs/conf-macros",
+  "query": {
+    "output_mode": "json"
+  },
+  "content_type": "application/x-www-form-urlencoded",
+  "body": {
+    "name": "corp_process_by_user(2)",
+    "definition": "`corp_windows_process` user=\"$user$\" process_name=\"$process$\"",
+    "args": "user,process",
+    "iseval": "0",
+    "validation": "len(\"$process$\") > 0",
+    "errormsg": "process must not be empty",
+    "description": "Process creations by one user on the corporate Windows hosts."
+  }
+}

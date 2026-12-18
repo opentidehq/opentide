@@ -1,0 +1,79 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "user IN \"Admins\".\"Name\" AND src_ip:[10.0.0.0/8] AND a:RGXi(\"x\") AND parsed:true AND dest_port:null AND user != \"x\" | SELECT COUNT(*) AS n",
+    "diagnostics": [
+      {
+        "code": "exabeam_not_equal",
+        "severity": "error",
+        "range": "0:108-0:110",
+        "message": "there is no `!=` in a filter: write NOT user:value"
+      },
+      {
+        "code": "exabeam_pipe_misuse",
+        "severity": "warning",
+        "range": "0:115-0:116",
+        "message": "the query before a pipe has no SELECT: write one query with AND or WHERE"
+      },
+      {
+        "code": "exabeam_unknown_field",
+        "severity": "warning",
+        "range": "0:52-0:53",
+        "message": "`a` is not a field of Exabeam's Common Information Model; a tenant's parsers or custom fields (`c_`) may still define it"
+      },
+      {
+        "code": "exabeam_unknown_field",
+        "severity": "warning",
+        "range": "0:68-0:74",
+        "message": "`parsed` is not a field of Exabeam's Common Information Model; a tenant's parsers or custom fields (`c_`) may still define it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 property",
+      "0:5-0:7 keyword",
+      "0:8-0:16 type",
+      "0:16-0:17 punctuation.delimiter",
+      "0:17-0:23 type",
+      "0:24-0:27 keyword",
+      "0:28-0:34 property",
+      "0:34-0:35 operator",
+      "0:35-0:36 punctuation.bracket",
+      "0:36-0:46 constant",
+      "0:46-0:47 punctuation.bracket",
+      "0:48-0:51 keyword",
+      "0:52-0:53 property",
+      "0:53-0:54 operator",
+      "0:54-0:58 function.builtin",
+      "0:58-0:59 punctuation.bracket",
+      "0:59-0:62 string",
+      "0:62-0:63 punctuation.bracket",
+      "0:64-0:67 keyword",
+      "0:68-0:74 property",
+      "0:74-0:75 operator",
+      "0:75-0:79 boolean",
+      "0:80-0:83 keyword",
+      "0:84-0:93 property",
+      "0:93-0:94 operator",
+      "0:94-0:98 constant",
+      "0:99-0:102 keyword",
+      "0:103-0:107 property",
+      "0:108-0:110 error",
+      "0:111-0:114 string",
+      "0:115-0:116 operator.pipe",
+      "0:117-0:123 keyword",
+      "0:124-0:129 function.builtin",
+      "0:129-0:130 punctuation.bracket",
+      "0:130-0:131 operator",
+      "0:131-0:132 punctuation.bracket",
+      "0:133-0:135 keyword",
+      "0:136-0:137 variable"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -218,24 +218,24 @@ Releases up to 0.28.0 installed the vendors' Python SDKs (`azure-identity`, `azu
 
 These `--platform` values are built into the package:
 
-| `--platform` | Product |
-|--------------|---------|
-| `sentinel` | Microsoft Sentinel |
-| `microsoft_defender` | Microsoft Defender |
-| `elastic` | Elastic Security |
-| `splunk` | Splunk Enterprise Security |
-| `sentinel_one` | SentinelOne |
-| `carbon_black_cloud` | Carbon Black Cloud |
-| `crowdstrike` | CrowdStrike Falcon |
-| `harfanglab` | HarfangLab |
-| `sysdig` | Sysdig Secure (Falco) |
-| `bitdefender` | Bitdefender GravityZone |
-| `graylog` | Graylog |
-| `exabeam` | Exabeam New-Scale SIEM |
-| `google_secops` | Google Security Operations (YARA-L 2.0) |
-| `datadog` | Datadog Cloud SIEM (Datadog search syntax) |
+| `--platform` | Product | Backtest |
+|--------------|---------|----------|
+| `sentinel` | Microsoft Sentinel | available (replayed) |
+| `microsoft_defender` | Microsoft Defender | available (replayed) |
+| `elastic` | Elastic Security | available (native) |
+| `splunk` | Splunk Enterprise Security | available (replayed) |
+| `sentinel_one` | SentinelOne | available (estimated) |
+| `carbon_black_cloud` | Carbon Black Cloud | available (estimated) |
+| `crowdstrike` | CrowdStrike Falcon | available (replayed) |
+| `harfanglab` | HarfangLab | no |
+| `sysdig` | Sysdig Secure (Falco) | no |
+| `bitdefender` | Bitdefender GravityZone | no |
+| `graylog` | Graylog | available (replayed) |
+| `exabeam` | Exabeam New-Scale SIEM | available (replayed) |
+| `google_secops` | Google Security Operations (YARA-L 2.0) | available (native) |
+| `datadog` | Datadog Cloud SIEM (Datadog search syntax) | available (estimated) |
 
-See [Platforms](./concepts/platforms.md) for deploy vs query-validation capabilities.
+See [Platforms](./concepts/platforms.md) for deploy vs query-validation capabilities. `available (<fidelity>)` in the Backtest column is the fidelity of the platform's [backtest](../cli/backtest.md); `no` is a platform with none.
 
 ## Contributing to opentide
 

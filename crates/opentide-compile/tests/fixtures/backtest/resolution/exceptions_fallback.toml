@@ -1,0 +1,49 @@
+# An exception with `tenants` that has expired gives way to a live exception for every tenant
+# (Which budget applies); the result still carries exception_expired.
+
+today = 2026-12-13
+
+[config.budget]
+breach = "error"
+
+[[config.exceptions]]
+name = "DET-A"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+daily_mean = 30
+daily_peak = 90
+reason = "Every tenant."
+owner = "soc-detection"
+expires = 2027-01-15
+
+[[config.exceptions]]
+name = "DET-B"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+tenants = ["sentinel-prod"]
+daily_mean = 60
+daily_peak = 150
+reason = "This tenant."
+owner = "soc-detection"
+expires = 2026-12-01
+
+[[case]]
+name = "expired tenant-listing exception falls back to the live one for every tenant"
+rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
+platform = "sentinel"
+tenant = "sentinel-prod"
+[case.expect]
+daily_mean = 30
+daily_peak = 90
+breach = "error"
+unmeasured = "error"
+estimated_breach = "error"
+grandfather = true
+level_if_over = "error"
+notes = ["exception_expired"]
+[case.expect.from]
+daily_mean = "exception DET-A"
+daily_peak = "exception DET-A"
+max_increase = "[budget]"
+breach = "[budget]"
+unmeasured = "as breach"
+estimated_breach = "as breach"
+grandfather = "[budget]"

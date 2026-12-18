@@ -1243,7 +1243,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         Dialect::Elastic,
         &[
             "lucene_bare_term Hint 0:5-0:7 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(< 10)`",
-            "lucene_range_operator Warning 0:2-0:3 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<`",
+            "lucene_range_operator Warning 0:2-0:7 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<` and the next word in every field => <10",
         ],
     ),
     (
@@ -1251,7 +1251,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         Dialect::Graylog,
         &[
             "lucene_bare_term Hint 0:5-0:7 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(< 10)`",
-            "lucene_range_operator Warning 0:2-0:3 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<`",
+            "lucene_range_operator Warning 0:2-0:7 `a:<` needs its value without a space (`a:<10`); as written, Elasticsearch searches `a` for the text `<` and the next word in every field => <10",
         ],
     ),
     (
@@ -1275,7 +1275,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         Dialect::Elastic,
         &[
             "lucene_bare_term Hint 1:0-1:2 `10` has no field, so Elasticsearch searches it in every field; to search `a` for both, write `a:(<= 10)`",
-            "lucene_range_operator Warning 0:2-0:4 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=`",
+            "lucene_range_operator Warning 0:2-1:2 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=` and the next word in every field => <=10",
         ],
     ),
     (
@@ -1283,7 +1283,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         Dialect::Graylog,
         &[
             "lucene_bare_term Hint 1:0-1:2 `10` has no field, so Graylog searches it in every field; to search `a` for both, write `a:(<= 10)`",
-            "lucene_range_operator Warning 0:2-0:4 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=`",
+            "lucene_range_operator Warning 0:2-1:2 `a:<=` needs its value without a space (`a:<=10`); as written, Elasticsearch searches `a` for the text `<=` and the next word in every field => <=10",
         ],
     ),
     (

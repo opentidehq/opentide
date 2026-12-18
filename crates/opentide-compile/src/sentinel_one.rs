@@ -125,7 +125,23 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
     data.insert("queryLang".into(), "2.0".into());
     data.insert("s1ql".into(), s1ql);
     data.insert("expiration".into(), basics.expiration);
-    data.insert("coolOffSetting".into(), cool_off);
+    // The member is `coolOffSettings` (plural), settled in opentide#3599 from
+    // SentinelOne's own material, not from memory:
+    // - the Management Console API reference as SentinelOne publishes it in
+    //   github.com/Sentinel-One/ai-siem
+    //   (`plugins/s1-secops-skills/skills/mgmt-console-api/references/tags/Custom_Detection_Rule.md`):
+    //   `POST /web/api/v2.1/cloud-detection/rules` and `PUT .../rules/{rule_id}`
+    //   take `data` with `coolOffSettings` among the members of `PostRuleSchema`;
+    // - the same repository's `powerquery/references/detection-rules.md`:
+    //   `data.coolOffSettings.renotifyMinutes`, "live-verified ... by create and
+    //   read-back"; a top-level `data` member, `Unknown field` inside
+    //   `scheduledParams`;
+    // - github.com/Sentinel-One/detection-as-code, `detections/*/full-example-*`:
+    //   `coolOffSettings: {renotifyMinutes: 60}`.
+    // Elastic's SentinelOne connector spec and the `sva.sentinelone` Ansible
+    // collection write the same name. The singular is no member: a console may
+    // drop it, and the rule alerts with no cool-off.
+    data.insert("coolOffSettings".into(), cool_off);
     data.insert("correlationParams".into(), correlation_params);
     let filter = target_filter(tenant)?;
     let mut body = Object::new();

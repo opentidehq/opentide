@@ -75,6 +75,19 @@ impl Credential {
     }
 }
 
+/// Which credentials a connection holds: the tenant's `setup` ones, or the
+/// ones `[tenants.backtest]` replaced them with. A deploy, a query and a drift
+/// run are always [`CredentialSource::Setup`]; only a backtest is ever
+/// [`CredentialSource::ReadOnly`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialSource {
+    /// The tenant's `setup` credentials, which a deploy holds: they may write.
+    Setup,
+    /// A credential `[tenants.backtest]` sets: the file's author declares it
+    /// read-only, so a backtest holds no write scope.
+    ReadOnly,
+}
+
 /// What resolving one value gave, with what a person should be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
@@ -111,9 +124,10 @@ pub fn resolve(
     origin: Origin<'_>,
 ) -> Result<Resolved, ConnectorError> {
     if let Some(variable) = opentide_workspace::info::env_reference(value) {
-        // A variable that is set, even to nothing, is the value: only an unset
-        // one is missing.
-        let credential = match (env.raw(variable), mode) {
+        // A variable set to nothing (or to blanks) is as good as unset: sent
+        // as the credential it would only be refused (a `401`), where the
+        // person needs to be told to set it.
+        let credential = match (env.get(variable), mode) {
             (Some(found), _) => Credential::Value(Secret::new(found)),
             (None, Mode::Counting) => Credential::Placeholder {
                 variable: variable.to_owned(),
@@ -134,7 +148,7 @@ pub fn resolve(
     }
     if let Some(name) = value.strip_prefix('$')
         && !name.is_empty()
-        && let Some(found) = env.raw(name)
+        && let Some(found) = env.get(name)
     {
         return Ok(Resolved {
             credential: Credential::Value(Secret::new(found)),

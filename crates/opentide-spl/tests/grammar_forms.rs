@@ -577,3 +577,45 @@ fn a_pipe_ends_the_stage_inside_open_parentheses() {
     // Splunk: "Unknown search command 'y'".
     assert_rejected(&["index=a TERM(x|y)", "index=a CASE(x|y) | stats count"]);
 }
+
+/// #4030: forms of ESCU's detection searches that Splunk 10.6.1.1's own
+/// parser accepts (`search/parser`, `parse_only=t`), and the faults next to
+/// them.
+#[test]
+fn escu_forms_splunk_parses() {
+    assert_parses(&[
+        // mstats has tstats's shape: metric globs, `as` globs, `where`, `by`.
+        "| mstats avg(tcp.*) as tcp.* avg(udp.*) as udp.* where `kubernetes_metrics` AND earliest=-1h by k8s.cluster.name span=10s",
+        "index=a | join type=left key [ mstats avg(tcp.*) as avg_tcp.* where `m` by key span=10s ]",
+        "| mstats prestats=t avg(_value) WHERE metric_name=\"cpu.*\" AND index=m span=1m",
+        "| mstats rate(_value) prestats=t WHERE index=m by host",
+        // A `-` glued to an eval's field name is part of it, and a stats
+        // argument reads that field.
+        "| eval -time = _time",
+        "| eval a=1, -time = _time, b=2",
+        "| stats min(-time) as firstTime max(-time) as lastTime",
+        // A parenthesis glued to an alias is part of its name.
+        "| stats values(aceFlags) as aceFlags(inheritance) values(x) as y by user",
+        "| stats values(eval(if(OperationType==\"%%14675\",AttributeValue,null))) as old_value",
+        // A search's `IN` list may end in a comma.
+        "index=a x IN (\"a*\", \"b*\", )",
+        "index=a x IN (\"a*\",\n  \"b*\",\n)",
+        // transaction's start and end filters.
+        "| transaction host startswith=event=\"post_request\" endswith=event=\"create_user\"",
+        "| transaction ObjectDN startswith=(EventCode=5137) endswith=(EventCode=5141) maxspan=1h",
+        "| transaction host startswith=\"login\" endswith=eval(x>1)",
+    ]);
+    assert_rejected(&[
+        "| mstats",
+        "| mstats avg(tcp.*) as",
+        "| eval - time = _time",
+        "| eval -time == _time",
+        "| stats values(a) as a (b)",
+        "| stats values(a) as a(b",
+        "index=a x IN (\"a\",,)",
+        "index=a x IN (,)",
+        "| where x IN (\"a\",)",
+        "| transaction host startswith=",
+        "| transaction host startswith=(EventCode=5137",
+    ]);
+}
