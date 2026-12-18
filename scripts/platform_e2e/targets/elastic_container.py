@@ -292,9 +292,6 @@ def known_failures_of(minor: str, trial: bool) -> dict[str, str]:
             "(process.name:( ): Kibana's rule preview raises no error for it"
         ),
     }
-    found["concurrent_same"] = (
-        _issue(4023) + "two concurrent deploys of the same new rules both create them"
-    )
     if trial:
         found["elastic_machine_learning"] = (
             _issue(4012) + "Kibana answers "

@@ -2,10 +2,13 @@
 //! changes planned, the blocks a status kept out counted, and the files a
 //! status promotion rewrote put back unless a tenant received their rule.
 
+use std::path::Path;
+
 use indexmap::IndexMap;
 use opentide_compile::Json as CJson;
 use opentide_compile::plan::{self, Change};
 use opentide_compile::strategy::{self, StatusStrategy};
+use opentide_workspace::state::lock::{self, DeployLock, LockError};
 use opentide_workspace::{OsFs, Workspace, root};
 
 use super::super::placement;
@@ -18,6 +21,12 @@ use crate::render::glyphs;
 /// The run: the plan and the sends, then the warnings and the blocks
 /// a status kept out.
 pub(super) fn run_deploy(args: &Args, cx: &Context<'_>) -> CommandResult {
+    // Held until the run ends: a second deploy of this workspace waits here
+    // (#4023), so it reads the state this one wrote.
+    let _state_lock = match lock_state(cx) {
+        Ok(held) => held,
+        Err(stopped) => return *stopped,
+    };
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = match super::super::open_for(COMMAND, options) {
         Ok(workspace) => workspace,
@@ -76,6 +85,50 @@ pub(super) fn run_deploy(args: &Args, cx: &Context<'_>) -> CommandResult {
     }
     crate::app::release(workspace);
     result
+}
+
+/// Takes the exclusive lock on the workspace's deployment state, waiting
+/// while another deploy holds it (#4023).
+///
+/// Taken before the workspace is opened, so the run reads the shards the
+/// run before it wrote. A directory that is no workspace is not locked (the
+/// run refuses it), and a lock the system cannot give (a read-only folder, a
+/// file system with no locks) is a warning: the run goes on without it, as
+/// every run did before. An interrupt while waiting ends the run, `failed`
+/// with the code `interrupted`, before anything is sent.
+fn lock_state(cx: &Context<'_>) -> Result<Option<DeployLock>, Box<CommandResult>> {
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let roots = root::resolve(&OsFs, &options);
+    if !roots.workspace.is_dir()
+        || !(roots.tide_workspace || root::is_workspace_root(&OsFs, &roots.workspace))
+    {
+        return Ok(None);
+    }
+    let mut on_wait = |path: &Path| {
+        tracing::warn!(
+            detail = format!(
+                "another deploy holds this workspace's deployment state ({}); waiting for it to \
+                 end",
+                path.display()
+            ),
+            "deployment_state_wait"
+        );
+    };
+    match lock::acquire(&roots.workspace, cx.interrupted, &mut on_wait) {
+        Ok(held) => Ok(Some(held)),
+        Err(LockError::Interrupted) => Err(Box::new(
+            CommandResult::failed(LockError::Interrupted.to_string(), ExitCode::Interrupted)
+                .with_code("interrupted"),
+        )),
+        Err(unavailable @ LockError::Unavailable { .. }) => {
+            tracing::warn!(
+                detail =
+                    format!("{unavailable}; two deploys at once would not wait for each other"),
+                "deployment_state_unlocked"
+            );
+            Ok(None)
+        }
+    }
 }
 
 /// How many rules a status kept out of the plan, and what it says of them
