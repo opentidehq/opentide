@@ -151,13 +151,13 @@ deploy-plan = 293934236
 deploy-plan_allocations = 1667239
 
 [spl]
-analyze_corpus = 5642561
-analyze_corpus_allocations = 13754
-analyze_external = 6724822
+analyze_corpus = 6130245
+analyze_corpus_allocations = 14780
+analyze_external = 6732563
 analyze_external_allocations = 8451
-parse_corpus = 2410294
-parse_corpus_allocations = 4619
-parse_external = 2443066
+parse_corpus = 2636929
+parse_corpus_allocations = 4956
+parse_external = 2446639
 parse_external_allocations = 1965
 
 [yara]
