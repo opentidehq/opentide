@@ -3,11 +3,7 @@
 //! `tests/fixtures/specifications/signal-reuse`, RFC 0011): the signals an
 //! objective owns are its effective signals that its own file defines.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "a test: a panic is a failed test"
-)]
+#![expect(clippy::unwrap_used, reason = "a test: a panic is a failed test")]
 
 use opentide_analysis::tide::{IndexedObject, SignalLibrary, index_object};
 use opentide_core::tree::Node;

@@ -100,7 +100,7 @@ impl SignalRefKind {
 
 /// A signal definition entry: it has a `uuid` and is no binding. An entry
 /// that holds a `reuse` is a binding, whatever else it carries.
-fn definition_uuid<'a>(item: Node<'a>) -> Option<&'a str> {
+fn definition_uuid(item: Node<'_>) -> Option<&str> {
     if item.get("reuse").is_some() {
         return None;
     }
@@ -815,11 +815,7 @@ mod tests {
         let o = objective("/w/a.yaml", 1, "objective::1.0", "", &def("self", own));
         let workspace = [o];
         let library = SignalLibrary::new(&workspace);
-        assert!(
-            library
-                .signal(&own.replace("8002", "8002").to_uppercase())
-                .is_none()
-        );
+        assert!(library.signal(&own.to_uppercase()).is_none());
         assert!(matches!(library.resolve(own), Some(Claim::Object(_))));
         assert!(library.signals().is_empty());
     }
