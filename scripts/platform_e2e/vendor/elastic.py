@@ -234,7 +234,7 @@ def wait_kibana(env: Mapping[str, str], seconds: float = 300.0) -> bool:
                 and body.get("status", {}).get("overall", {}).get("level") == "available"
             ):
                 return True
-        except _http.VendorError:
+        except (_http.VendorError, OSError):
             pass
         time.sleep(2)
     return False
