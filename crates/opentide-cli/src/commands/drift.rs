@@ -651,10 +651,11 @@ pub fn compare(
         return Err(Box::new(plan_failure(&outcome)));
     }
     let wanted = |rule: &Expected| in_scope(args, &platforms, rule);
+    let versions = GraylogVersions::new(&owned, cx);
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
         .filter(wanted)
-        .map(|rule| with_compiled(rule, &workspace, &owned, registry))
+        .map(|rule| with_compiled(rule, &workspace, &owned, registry, &versions))
         .collect();
     // The shards of open pull requests, on the tenants that accept only
     // PREVIEW: each rule with one is expected a second time.
@@ -667,7 +668,7 @@ pub fn compare(
         now: jiff::Timestamp::now(),
         max_age: max_age(args, &policy),
     };
-    let shards = read_shards(args, &plan, &expected, registry);
+    let shards = read_shards(args, &plan, &expected, registry, &versions);
     // `--kind` narrows what is read; a rule's memberships are planned from
     // the same dry run whether or not its body is compared.
     let mut rules: Vec<Expected> = if compares(&args.kinds, RULE) {
@@ -682,7 +683,7 @@ pub fn compare(
             .into_iter()
             .filter(|rule| on_platforms(&platforms, rule)),
     );
-    let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards);
+    let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards, &versions);
     settle_added(&mut findings, &shards);
     // A stale shard is said beside the finding of its rule, whatever the
     // state (a rule never deployed has one too).
@@ -776,6 +777,7 @@ fn read_shards(
     plan: &inflight::Plan<'_>,
     expected: &[Expected],
     registry: &Registry,
+    versions: &GraylogVersions<'_>,
 ) -> inflight::Inflight {
     if !compares(&args.kinds, RULE) {
         return inflight::Inflight::default();
@@ -784,7 +786,7 @@ fn read_shards(
         planned
             .into_iter()
             .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
-            .map(|rule| with_compiled(rule, overlaid, plan.owned, registry))
+            .map(|rule| with_compiled(rule, overlaid, plan.owned, registry, versions))
             .collect()
     })
 }
@@ -828,18 +830,44 @@ fn registered(platform: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// *rule* with what its platform's read-back needs beyond the dry run's body,
-/// when its auditor asks ([`Auditor::wants_compiled`]): the body a deploy hands
+/// *rule* with what its platform's read-back needs beyond the dry run's body.
+///
+/// When its auditor asks ([`Auditor::wants_compiled`]): the body a deploy hands
 /// the deployer, compiled as the dry run compiles the rule for its tenant.
 /// Carbon Black Cloud is the one auditor that asks, so the compile called is
 /// its own ([`preview::carbon_black_body`]); another platform that asks adds
 /// its compile here.
+///
+/// A Graylog rule's body depends on the version the tenant runs, which a dry
+/// run does not ask (it compiles for the newest): the body is compiled again
+/// for the version a deploy would read from the tenant ([`GraylogVersions`],
+/// [`preview::graylog_body`]).
 fn with_compiled(
     mut rule: Expected,
     workspace: &Workspace,
     owned: &Owned,
     registry: &Registry,
+    versions: &GraylogVersions<'_>,
 ) -> Expected {
+    if rule.platform == GRAYLOG && !rule.body.is_null() {
+        // A tenant whose version cannot be read keeps the dry run's body: the
+        // tenant is then not read either ([`audit_tenant`]).
+        if let Ok(version) = versions.of(&rule.tenant) {
+            let index = workspace.index();
+            let cx = owned.context(index);
+            let compiled = index.get("rule", &rule.uuid).and_then(|object| {
+                let file = Rule::new(
+                    object.root()?,
+                    Some(object.path.to_string_lossy().into_owned()),
+                );
+                preview::graylog_body(&cx, &file, &rule.tenant, version)
+            });
+            if let Some(body) = compiled {
+                rule.body = body;
+            }
+        }
+        return rule;
+    }
     let asks = registry
         .get(&rule.platform)
         .and_then(|platform| platform.auditor())
@@ -857,6 +885,84 @@ fn with_compiled(
         preview::carbon_black_body(&cx, &file, &rule.tenant)
     });
     rule
+}
+
+/// The platform whose body depends on the version the tenant runs.
+const GRAYLOG: &str = "graylog";
+
+/// The version each Graylog tenant runs, read once per run the way
+/// `opentide deploy` reads it before any write
+/// ([`opentide_connectors::graylog::Graylog::read_version`]), when a rule
+/// of the tenant first needs it.
+struct GraylogVersions<'a> {
+    owned: &'a Owned,
+    cx: &'a Context<'a>,
+    environment: Environment,
+    read: std::cell::RefCell<
+        IndexMap<String, Result<opentide_compile::graylog::Version, AuditError>>,
+    >,
+}
+
+impl<'a> GraylogVersions<'a> {
+    fn new(owned: &'a Owned, cx: &'a Context<'a>) -> Self {
+        Self {
+            owned,
+            cx,
+            environment: Environment::from_pairs(cx.env.iter()),
+            read: std::cell::RefCell::default(),
+        }
+    }
+
+    /// The version `tenant` runs, or why it is not known: the tenant cannot
+    /// be opened, or answers its version with a refusal (a version below the
+    /// one opentide deploys to included).
+    fn of(&self, tenant: &str) -> Result<opentide_compile::graylog::Version, AuditError> {
+        if let Some(read) = self.read.borrow().get(tenant) {
+            return *read;
+        }
+        let read = self.read_from(tenant);
+        self.read.borrow_mut().insert(tenant.to_owned(), read);
+        read
+    }
+
+    fn read_from(&self, tenant: &str) -> Result<opentide_compile::graylog::Version, AuditError> {
+        let setup = opentide_compile::plan::tenants(&self.owned.config, &PlatformKey::new(GRAYLOG))
+            .iter()
+            .find(|table| table.name == tenant)
+            .and_then(|table| table.setup.as_object().cloned())
+            .unwrap_or_default();
+        let (connected, http) = opentide_connectors::deploy_connection(
+            GRAYLOG,
+            tenant,
+            &setup,
+            &self.environment,
+            Resolve::Required,
+            self.cx.proxy,
+        )
+        .map_err(|error| AuditError::of(&error))?;
+        let cancel = CancellationToken::new();
+        let context = TenantContext {
+            tenant: &connected,
+            http: &http,
+            cancel: &cancel,
+        };
+        let ran = opentide_connectors::runtime::sync_call(|| {
+            opentide_connectors::runtime::block_on(watched(
+                async { Ok(opentide_connectors::graylog::Graylog::read_version(context).await) },
+                &cancel,
+                self.cx.interrupted,
+            ))
+        });
+        match ran {
+            Ok(Ok(Ok(Ok(version)))) => Ok(version),
+            Ok(Ok(Ok(Err(error)))) => Err(error
+                .connector
+                .as_deref()
+                .map_or_else(|| AuditError::new(AuditFailure::Refused), AuditError::of)),
+            Ok(Ok(Err(error))) => Err(AuditError::of(&error)),
+            Ok(Err(_)) | Err(_) => Err(AuditError::new(AuditFailure::Crashed)),
+        }
+    }
 }
 
 /// The dry run's failure, with its own `failure.code`, exit 2: a usage error
@@ -911,6 +1017,7 @@ fn audit_all(
     cx: &Context<'_>,
     registry: &Registry,
     shards: &inflight::Inflight,
+    versions: &GraylogVersions<'_>,
 ) -> Vec<Finding> {
     let environment = Environment::from_pairs(cx.env.iter());
     let mut by_tenant: IndexMap<(String, String), Vec<&Expected>> = IndexMap::new();
@@ -973,6 +1080,7 @@ fn audit_all(
             root,
             cx,
             shards,
+            versions,
         ));
     }
     findings
@@ -993,6 +1101,7 @@ fn audit_tenant(
     root: &Path,
     cx: &Context<'_>,
     shards: &inflight::Inflight,
+    versions: &GraylogVersions<'_>,
 ) -> Vec<Finding> {
     let unchecked = |state: &'static str, reason: String| -> Vec<Finding> {
         rules
@@ -1035,6 +1144,17 @@ fn audit_tenant(
     // Why the rest of the tenant is not read: a failure of the tenant, or a
     // stop, ends the reads, and no further request is made to it.
     let mut halted: Option<String> = None;
+    // A Graylog tenant whose version a deploy could not read is not compared
+    // with a body compiled for another: its rules are not read.
+    if platform == GRAYLOG
+        && rules.iter().any(|rule| !rule.body.is_null())
+        && let Err(error) = versions.of(tenant)
+    {
+        halted = Some(opentide_connectors::drift::mask(
+            &error.reason(),
+            &identifiers,
+        ));
+    }
     for rule in rules {
         let Some(id) = remote_id(root, rule) else {
             findings.push(Finding {

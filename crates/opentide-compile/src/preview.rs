@@ -611,6 +611,34 @@ pub fn carbon_black_body(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Option<
     }
 }
 
+/// The body a deploy sends the Graylog tenant named `tenant` for `rule` when its
+/// server runs `version` ([`graylog::create_body`]): compiled as the deploy
+/// compiles it for the version it read from the tenant, with the tenant's
+/// `[[modifiers]]` applied and its table's stream and notification ids
+/// resolved. A dry run asks no server and compiles for
+/// [`graylog::PREVIEW_VERSION`], which differs from a 6.3 tenant's body in the
+/// fields that come with later releases (`tags`, `tactics_techniques`,
+/// `event_summary_template`), the priority Informational and the field the
+/// ATT&CK ids go to. `opentide drift` compares the held definition with this
+/// body. `None` when the platform has no such tenant, the rule does not
+/// compile there, or it compiles to no body (a rule to delete).
+pub fn graylog_body(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+    version: graylog::Version,
+) -> Option<Json> {
+    let table = deploy::tenant(cx, &PlatformId::Graylog.into(), tenant)?;
+    let sent = sent_to(cx, PlatformId::Graylog, rule, tenant).ok()?;
+    let target = GraylogTarget {
+        version,
+        tenant: Some(table),
+    };
+    Graylog::compile(cx, &sent, target)
+        .ok()
+        .map(|compiled| Graylog::body(&compiled))
+}
+
 /// `rule` as a deploy sends it to the `platform` tenant named `tenant`: the
 /// platform's `[[modifiers]]` for that tenant applied
 /// ([`crate::modifiers::rule_for_tenant`]), as the deploy's batches hold it.
