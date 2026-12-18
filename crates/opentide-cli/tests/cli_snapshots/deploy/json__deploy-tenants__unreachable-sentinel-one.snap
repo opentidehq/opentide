@@ -49,7 +49,7 @@ exit: 1
   "exit_code": 1,
   "failure": {
     "argument": null,
-    "code": "command_failed",
+    "code": "tenant_unreachable",
     "crash_log": null,
     "message": "Deployment to sentinel_one failed on tenant lab: Cannot reach sentinel_one tenant 'lab' at https://s1.invalid: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
     "suggestion": null
@@ -138,6 +138,7 @@ exit: 1
     "update": 0,
     "upsert": 0
   },
+  "tenant": "lab",
   "warnings": [
     "Some rules reported deployment warnings"
   ]

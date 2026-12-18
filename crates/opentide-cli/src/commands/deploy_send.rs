@@ -78,8 +78,8 @@ use ending::{Ran, ending, stopped_by};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
-    Raised, Stops, Unusable, coded_failure, coded_rule_text, coded_text, failures, more_failures,
-    raised, scoped, unset_variable,
+    Raised, Stops, TenantCause, Unusable, coded_failure, coded_rule_text, coded_text, failures,
+    more_failures, raised, scoped, unset_variable,
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
@@ -1207,7 +1207,7 @@ impl<'c> Sender<'_, 'c> {
         if on_a_rule {
             self.stop_tenant(platform, tenant, log);
         } else {
-            self.unused(platform, tenant, log, &error, raised.refused);
+            self.unused(platform, tenant, log, &error, raised.cause);
         }
         Ok(())
     }
@@ -1221,9 +1221,9 @@ impl<'c> Sender<'_, 'c> {
         tenant: &str,
         log: &mut DeployLog<'_>,
         error: &str,
-        refused: bool,
+        cause: Option<TenantCause>,
     ) {
-        self.unusable(platform, Some(tenant), error, refused);
+        self.unusable(platform, Some(tenant), error, cause);
         log.unreached_on(
             platform,
             tenant,
@@ -1284,7 +1284,7 @@ impl<'c> Sender<'_, 'c> {
             critical = true,
             "tenant_deployment_failed"
         );
-        self.unused(platform, tenant, log, &error, raised.refused);
+        self.unused(platform, tenant, log, &error, raised.cause);
         true
     }
 
@@ -1305,8 +1305,14 @@ impl<'c> Sender<'_, 'c> {
     }
 
     /// Records a tenant (or a platform) that could not deploy: the run fails.
-    /// *refused*: the tenant refused the credential ([`Unusable::refused`]).
-    fn unusable(&mut self, platform: &str, tenant: Option<&str>, error: &str, refused: bool) {
+    /// *cause*: why the tenant failed ([`Unusable::cause`]).
+    fn unusable(
+        &mut self,
+        platform: &str,
+        tenant: Option<&str>,
+        error: &str,
+        cause: Option<TenantCause>,
+    ) {
         self.failed = true;
         if let Some(tenant) = tenant {
             self.stopped_tenants
@@ -1316,7 +1322,7 @@ impl<'c> Sender<'_, 'c> {
             platform: platform.to_owned(),
             tenant: tenant.map(str::to_owned),
             error: bounded(error),
-            refused,
+            cause,
         });
     }
 

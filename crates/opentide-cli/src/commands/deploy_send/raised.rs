@@ -14,10 +14,68 @@ pub(super) struct Unusable {
     pub(super) platform: String,
     pub(super) tenant: Option<String>,
     pub(super) error: String,
-    /// The tenant refused the credential (HTTP 401, or a role it refuses):
-    /// the run's `failure.code` is `authentication_failed` when every
-    /// failure of the run is such a refusal ([`refusal`]).
-    pub(super) refused: bool,
+    /// Why the tenant could not be used, when a cause the run reports by a
+    /// code of its own explains it ([`TenantCause`]): the run's
+    /// `failure.code` is that cause's when every failure of the run has it
+    /// ([`tenant_failure`](super::ending::tenant_failure)).
+    pub(super) cause: Option<TenantCause>,
+}
+
+/// Why a tenant could not be used, in the words of `validate query --live`:
+/// what the run's `failure.code` says when no rule failed and every failure
+/// of the run is a tenant with the same cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TenantCause {
+    /// The tenant refused the credential (an HTTP 401, or a role it
+    /// refuses): `authentication_failed`.
+    Refused,
+    /// The tenant could not be reached (a refused or dropped connection,
+    /// DNS, a certificate it is not trusted for, a proxy):
+    /// `tenant_unreachable`. A tenant that answered too slowly is not.
+    Unreachable,
+}
+
+impl TenantCause {
+    /// The cause of *error*, by the connector error or the platform's own
+    /// code ([`DeployError::refused_credential`], [`DeployError::is_unreachable`]).
+    pub(super) fn of(error: &DeployError) -> Option<Self> {
+        if error.refused_credential() {
+            Some(Self::Refused)
+        } else if error.is_unreachable() {
+            Some(Self::Unreachable)
+        } else {
+            None
+        }
+    }
+
+    /// The cause of a connector error ([`ConnectorError::refused_credential`],
+    /// [`ConnectorError::is_unreachable`]).
+    pub(super) fn of_connector(error: &ConnectorError) -> Option<Self> {
+        if error.refused_credential() {
+            Some(Self::Refused)
+        } else if error.is_unreachable() {
+            Some(Self::Unreachable)
+        } else {
+            None
+        }
+    }
+
+    /// The run's `failure.code` when every failure has this cause.
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::Refused => super::super::validate_live::AUTHENTICATION_FAILED,
+            Self::Unreachable => super::super::validate_live::TENANT_UNREACHABLE,
+        }
+    }
+
+    /// The key that lists every tenant when several have this cause, as
+    /// `refused_tenants` does in `validate query --live`.
+    pub(super) fn tenants_key(self) -> &'static str {
+        match self {
+            Self::Refused => "refused_tenants",
+            Self::Unreachable => "unreachable_tenants",
+        }
+    }
 }
 
 impl Unusable {
@@ -49,8 +107,8 @@ pub(super) enum Stops {
 pub(super) struct Raised {
     problem: String,
     pub(super) stops: Stops,
-    /// The tenant refused the credential ([`Unusable::refused`]).
-    pub(super) refused: bool,
+    /// Why the tenant failed ([`Unusable::cause`]).
+    pub(super) cause: Option<TenantCause>,
 }
 
 impl Raised {
@@ -59,15 +117,15 @@ impl Raised {
         Self {
             problem: problem.into(),
             stops: Stops::Rule,
-            refused: false,
+            cause: None,
         }
     }
 
-    /// The same failure, the tenant's refusal of the credential when
-    /// *refused*.
-    pub(super) fn refusing(self, refused: bool) -> Self {
+    /// The same failure, with the tenant's *cause* when it has one (and the
+    /// one it already had otherwise).
+    pub(super) fn caused_by(self, cause: Option<TenantCause>) -> Self {
         Self {
-            refused: self.refused || refused,
+            cause: self.cause.or(cause),
             ..self
         }
     }
@@ -175,7 +233,7 @@ pub(super) fn raised(error: &ConnectorError) -> Raised {
     };
     described(error)
         .stopping(stops)
-        .refusing(error.refused_credential())
+        .caused_by(TenantCause::of_connector(error))
 }
 
 /// A rule's failure for an unset variable of the setup: the rule only.
@@ -188,8 +246,8 @@ pub(super) fn unset_variable(error: &ConnectorError) -> Raised {
 /// report it (`DeployError::scope`), whatever the error's kind.
 pub(super) fn scoped(failed: DeployError, raise: impl FnOnce(ConnectorError) -> Raised) -> Raised {
     let tenant = failed.scope == DeployScope::Tenant;
-    let refused = failed.refused_credential();
-    let raised = raise(failed.into_connector()).refusing(refused);
+    let cause = TenantCause::of(&failed);
+    let raised = raise(failed.into_connector()).caused_by(cause);
     if tenant && raised.stops == Stops::Rule {
         raised.stopping(Stops::Tenant)
     } else {

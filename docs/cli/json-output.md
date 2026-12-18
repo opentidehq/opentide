@@ -68,7 +68,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `drift_fix_invalid` | 1 | `drift fix`: a write-back would fail `opentide validate`. Nothing was written and no deploy started |
 | `query_rejected` | 1 | `validate query --live`: a tenant refused at least one query as invalid. `rejected` lists them, each with the rule's `file` and `line` |
 | `credential_unset` | 1 | `validate query --live`: a tenant's setup names an environment variable that is not set |
-| `tenant_unreachable` | 1 | `validate query --live`: a tenant did not answer, so nothing was checked on it |
+| `tenant_unreachable` | 1 | `validate query --live`: a tenant did not answer, so nothing was checked on it. `deploy`: no rule failed and every tenant that failed could not be reached; `tenant` names the first, `unreachable_tenants` every one when several |
 | `authentication_failed` | 1 | `validate query --live`: a tenant refused the check itself (its credential or the account's rights), not a query. `deploy`: no rule failed and every tenant that failed refused its credential; `tenant` names the first, `refused_tenants` every one when several |
 | `query_check_timeout` | 1 | `validate query --live`: every failed check got no answer within `--check-timeout`. `timed_out` lists them |
 | `needs_human_decision` | 2 | `migrate vocab-scope` left values only a person can place |

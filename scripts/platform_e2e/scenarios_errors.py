@@ -317,6 +317,13 @@ class ErrorScenarios:
             self.expect(down.exit_code == 1, "deploy exits 1", exit_code=down.exit_code)
             self._nothing_deployed(down, "deploy to an unreachable tenant")
             self.expect(
+                down.get("failure", "code") == "tenant_unreachable" and bool(down.get("tenant")),
+                "deploy to an unreachable tenant: the failure is tenant_unreachable, naming the "
+                "tenant",
+                failure=down.get("failure"),
+                tenant=down.get("tenant"),
+            )
+            self.expect(
                 f"127.0.0.1:{port}" in down.stdout or f":{port}" in down.stdout,
                 "the failure names the address it could not reach",
                 message=short(down.get("message")),
