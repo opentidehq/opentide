@@ -536,7 +536,11 @@ def tamper_fields(run: Any) -> None:
         except KeyError:
             new = None
         try:
-            elastic.patch_rule(env, item.uuid, {field: new})
+            changes = {field: new}
+            if field == "timeline_title":
+                # Kibana takes a timeline's title only together with its id.
+                changes["timeline_id"] = "e2e-tampered-timeline"
+            elastic.patch_rule(env, item.uuid, changes)
         except _http.VendorError as error:
             run.expect(
                 False, f"{label}: Kibana refused the tamper of {field}", error=str(error)[:300]
@@ -648,7 +652,16 @@ def alert_counts(run: Any) -> None:
             f"{item.case.key}: {sum(want)} alerts in all",
             alerts=result.get("alerts"),
         )
-    run.note(daily=seen)
+    run.note(
+        daily=seen,
+        windows={
+            item.case.key: [
+                (results.get(item.uuid, {}).get("window") or {}).get("from"),
+                results.get(item.uuid, {}).get("notes"),
+            ]
+            for item in counted
+        },
+    )
 
 
 # --------------------------------------------------------------------------------------------
