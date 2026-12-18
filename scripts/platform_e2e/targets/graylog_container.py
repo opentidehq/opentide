@@ -296,8 +296,6 @@ _COMMON = {
     "`graylog_definition_immutable`",
     "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
     "them; the state keeps one set and the other is orphaned",
-    "migrate_state": _issue(4024) + "`deploy migrate-state` drops a Graylog id as "
-    "`external_id_unused`, and the next deploy creates a second rule",
 }
 
 TARGETS = [
