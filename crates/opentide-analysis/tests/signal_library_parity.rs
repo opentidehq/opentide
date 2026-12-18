@@ -54,6 +54,38 @@ struct Pair {
     editor: Vec<(String, String)>,
     /// Each UUID asked of both, with what each answers: the owner, or none.
     lookups: Vec<(String, Option<String>, Option<String>)>,
+    /// Each UUID asked of both as the object a reference names, with what each answers: the
+    /// object's identifier and file, or none.
+    objects: Vec<Lookup>,
+}
+
+/// What `Index::object`, `find` and `SignalLibrary::object` answer to a reference, asked of
+/// both: `(family, identifier, file name)` of the object, or none.
+type Found = Option<(String, String, String)>;
+
+/// One reference asked of both, and how: `what` names the question.
+struct Lookup {
+    what: String,
+    uuid: String,
+    theirs: Found,
+    ours: Found,
+}
+
+/// `uuid` with every other ASCII letter in capitals: a case neither the file nor its
+/// upper-case form writes.
+fn mixed(uuid: &str) -> String {
+    uuid.chars()
+        .enumerate()
+        .map(|(at, c)| if at % 2 == 1 { c.to_ascii_uppercase() } else { c })
+        .collect()
+}
+
+/// The file name of a path, as `/`-separated text.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .expect("a file name")
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn compare(files: &[File]) -> Pair {
@@ -114,25 +146,86 @@ fn compare(files: &[File]) -> Pair {
     // Whatever the case and the padding it is asked in, and what neither has.
     let mut asked: Vec<String> = validate.iter().map(|(uuid, _)| uuid.clone()).collect();
     asked.extend(objects.iter().map(|object| object.uuid.clone()));
+    // Every UUID `validate` keys an object by, and the editor's identifiers and claims.
+    asked.extend(
+        index
+            .objects
+            .values()
+            .flat_map(|family| family.values().map(|object| object.uuid.clone())),
+    );
+    asked.extend(objects.iter().filter_map(|object| object.identifier.clone()));
     let upper: Vec<String> = asked.iter().map(|uuid| uuid.to_uppercase()).collect();
     let padded: Vec<String> = asked.iter().map(|uuid| format!(" {uuid} ")).collect();
+    let mixed: Vec<String> = asked.iter().map(|uuid| mixed(uuid)).collect();
+    asked.extend(mixed);
     asked.extend(upper);
     asked.extend(padded);
+    // A letter beyond ASCII folds with nothing, in either case.
+    let accents: Vec<String> = asked
+        .iter()
+        .filter(|uuid| !uuid.is_ascii())
+        .flat_map(|uuid| [uuid.to_uppercase(), uuid.to_lowercase()])
+        .collect();
+    asked.extend(accents);
     asked.extend(["5".to_owned(), "nothing".to_owned(), String::new()]);
     asked.sort();
     asked.dedup();
     let lookups = asked
-        .into_iter()
+        .iter()
         .map(|uuid| {
-            let theirs = index.signal(&uuid).map(|signal| signal.owner.clone());
-            let ours = library.signal(&uuid).map(|def| def.owner.uuid.clone());
-            (uuid, theirs, ours)
+            let theirs = index.signal(uuid).map(|signal| signal.owner.clone());
+            let ours = library.signal(uuid).map(|def| def.owner.uuid.clone());
+            (uuid.clone(), theirs, ours)
         })
         .collect();
+
+    // A reference to an object: the library's signal first (`detection_model`), else the object
+    // of a family (`objective.threats`), or of the first family that has one.
+    let theirs = |object: Option<&opentide_workspace::Object>| -> Found {
+        object.map(|object| {
+            (
+                object.family.clone(),
+                object.uuid.clone(),
+                file_name(&object.path),
+            )
+        })
+    };
+    let ours = |object: Option<&IndexedObject>, family: &str| -> Found {
+        object.map(|object| {
+            (
+                family.to_owned(),
+                object.identifier.clone().expect("an object found has one"),
+                file_name(Path::new(&object.path)),
+            )
+        })
+    };
+    let mut found = Vec::new();
+    for uuid in &asked {
+        let signal_first = index.signal(uuid).is_some();
+        let their = if signal_first { None } else { index.find(uuid) };
+        let our = library.object(uuid);
+        // The family the object is filed under is the folder's, which `find` names.
+        let family = their.map_or("", |object| object.family.as_str());
+        found.push(Lookup {
+            what: "any family".to_owned(),
+            uuid: uuid.clone(),
+            theirs: theirs(their),
+            ours: ours(our, family),
+        });
+        for family in ["threat", "objective", "rule"] {
+            found.push(Lookup {
+                what: format!("the {family}s"),
+                uuid: uuid.clone(),
+                theirs: theirs(index.object(family, uuid)),
+                ours: ours(library.object_in(family, uuid), family),
+            });
+        }
+    }
     Pair {
         validate,
         editor,
         lookups,
+        objects: found,
     }
 }
 
@@ -149,6 +242,14 @@ fn assert_parity(pair: &Pair, what: &str) {
     assert_eq!(pair.editor, pair.validate, "{what}: the library");
     for (uuid, theirs, ours) in &pair.lookups {
         assert_eq!(ours, theirs, "{what}: the owner of {uuid:?}");
+    }
+    assert!(!pair.objects.is_empty(), "{what}: no object was asked");
+    for lookup in &pair.objects {
+        assert_eq!(
+            lookup.ours, lookup.theirs,
+            "{what}: the object {:?} names in {}",
+            lookup.uuid, lookup.what
+        );
     }
 }
 
@@ -170,6 +271,9 @@ const A: &str = "00000000-0000-4000-8004-00000000000a";
 const B: &str = "00000000-0000-4000-8004-00000000000b";
 const C: &str = "00000000-0000-4000-8004-00000000000c";
 const D: &str = "00000000-0000-4000-8004-00000000000d";
+const TWIN: &str = "00000000-0000-4000-8001-0000000000ab";
+const TOP_T: &str = "00000000-0000-4000-8001-0000000000c1";
+const META_T: &str = "00000000-0000-4000-8001-0000000000c2";
 
 fn file(folder: &'static str, name: &str, text: String) -> File {
     File {
@@ -259,6 +363,51 @@ fn malformed() -> Vec<File> {
                 &[("seven", "7"), ("float", "1.5")],
             ),
         ),
+        // Two threats whose UUIDs differ in case alone: a reference finds the one written as
+        // it is, else the first in index order.
+        file(
+            "threats",
+            "t-a-upper.yaml",
+            format!(
+                "name: Upper\nmetadata:\n  uuid: {}\n  schema: threat::1.0\n",
+                TWIN.to_uppercase()
+            ),
+        ),
+        file(
+            "threats",
+            "t-b-lower.yaml",
+            format!("name: Lower\nmetadata:\n  uuid: {TWIN}\n  schema: threat::1.0\n"),
+        ),
+        // A UUID with a letter beyond ASCII: `\u{c9}` and `\u{e9}` are two letters, and `ABC-1` is
+        // `abc-1`.
+        file(
+            "objectives",
+            "g-accents.yaml",
+            objective(
+                "Accents",
+                &metadata(Some("00000000-0000-4000-8002-0000000000a6")),
+                &[
+                    ("big", "x-\u{c9}"),
+                    ("small", "x-\u{e9}"),
+                    ("caps", "ABC-1"),
+                    ("lower", "abc-1"),
+                ],
+            ),
+        ),
+        file(
+            "threats",
+            "t-c-accent.yaml",
+            "name: Accent\nmetadata:\n  uuid: y-\u{c9}\n  schema: threat::1.0\n".to_owned(),
+        ),
+        // A threat that writes both: a reference finds its top-level `uuid`, never its
+        // `metadata.uuid`.
+        file(
+            "threats",
+            "t-d-both.yaml",
+            format!(
+                "name: Both\nuuid: {TOP_T}\nmetadata:\n  uuid: {META_T}\n  schema: threat::1.0\n"
+            ),
+        ),
         // A rule with only a top-level UUID claims nothing, and a definition may have it.
         file(
             "rules",
@@ -295,5 +444,42 @@ fn malformed_objects_that_validate_indexes_give_each_signal_to_the_same_owner() 
     assert_eq!(owner_of("1.5"), Some("7"));
     assert_eq!(owner_of("7"), None, "the object's number claims it first");
     assert_eq!(owner_of(THREAT), None, "the threat claims it first");
+    assert_parity(&pair, "malformed");
+}
+
+#[test]
+fn a_reference_names_the_object_validate_indexes_in_every_case() {
+    let pair = compare(&malformed());
+    let found = |what: &str, uuid: &str| {
+        pair.objects
+            .iter()
+            .find(|lookup| lookup.what == what && lookup.uuid == uuid)
+            .unwrap_or_else(|| panic!("{uuid:?} was not asked in {what}"))
+            .theirs
+            .as_ref()
+            .map(|(_, _, file)| file.as_str())
+    };
+    // The one written exactly as it is, else the first in index order.
+    assert_eq!(found("the threats", TWIN), Some("t-b-lower.yaml"));
+    assert_eq!(
+        found("the threats", &TWIN.to_uppercase()),
+        Some("t-a-upper.yaml")
+    );
+    // Any other case names the first in index order.
+    assert_eq!(found("the threats", &mixed(TWIN)), Some("t-a-upper.yaml"));
+    // A letter beyond ASCII is its own, and a signal is no object.
+    assert_eq!(found("the threats", "y-\u{c9}"), Some("t-c-accent.yaml"));
+    assert_eq!(found("the threats", "Y-\u{c9}"), Some("t-c-accent.yaml"));
+    assert_eq!(found("the threats", "y-\u{e9}"), None);
+    assert_eq!(found("any family", A), None);
+    // A threat that writes both is found by its top-level `uuid` alone.
+    assert_eq!(found("the threats", TOP_T), Some("t-d-both.yaml"));
+    assert_eq!(found("the threats", &TOP_T.to_uppercase()), Some("t-d-both.yaml"));
+    assert_eq!(found("the threats", META_T), None);
+    assert_eq!(found("any family", META_T), None);
+    // The signals: `X-\u{c9}` is `x-\u{c9}`'s, never `x-\u{e9}`'s, and the later `abc-1` is no signal.
+    let signals: Vec<&str> = pair.validate.iter().map(|(uuid, _)| uuid.as_str()).collect();
+    assert!(signals.contains(&"x-\u{c9}") && signals.contains(&"x-\u{e9}"), "{signals:?}");
+    assert!(signals.contains(&"ABC-1") && !signals.contains(&"abc-1"), "{signals:?}");
     assert_parity(&pair, "malformed");
 }

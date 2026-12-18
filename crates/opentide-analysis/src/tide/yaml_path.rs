@@ -316,10 +316,13 @@ fn finish(mut cursor: YamlCursor, siblings_by_parent: &[(String, u32, String)]) 
 
 /// Byte span of the first occurrence of `uuid` in `source`.
 pub fn uuid_span(source: &str, uuid: &str) -> Option<ByteSpan> {
-    // The UUID in any case (RFC 0011): ASCII case folding keeps every byte offset.
+    // The UUID in any case (RFC 0011): the ASCII fold keeps every byte offset.
     let idx = source
         .find(uuid)
-        .or_else(|| source.to_ascii_lowercase().find(&uuid.to_ascii_lowercase()))?;
+        .or_else(|| {
+            opentide_core::ids::fold_case(source)
+                .find(opentide_core::ids::fold_case(uuid).as_ref())
+        })?;
     Some(ByteSpan::new(idx, idx + uuid.len()))
 }
 

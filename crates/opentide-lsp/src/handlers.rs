@@ -1425,7 +1425,15 @@ fn duplicates(
     let own = crate::session::path_key(path);
     workspace_index(&host)
         .iter()
-        .filter(|o| o.uuid.eq_ignore_ascii_case(&uuid) && crate::session::path_key(&o.path) != own)
+        .filter(|o| {
+            // The UUID the object claims, or the identifier it is indexed under: either is
+            // what a duplicate shares.
+            (opentide_core::ids::same_case(&o.uuid, &uuid)
+                || o.identifier
+                    .as_deref()
+                    .is_some_and(|id| opentide_core::ids::same_case(id, &uuid)))
+                && crate::session::path_key(&o.path) != own
+        })
         .filter_map(|o| {
             let range = host
                 .with_text(&o.path, |text| {
@@ -2263,21 +2271,22 @@ fn handle_definition(
     // The UUID goes to its first claim: an object, else a signal definition.
     let scope = host.signal_scope();
     let library = opentide_analysis::tide::SignalLibrary::scoped(&workspace, scope.as_ref());
-    match library.resolve(&uuid)? {
-        opentide_analysis::tide::SignalClaim::Object(_) => {
-            // An object is found in any case, as `validate` does.
-            let object = library.object(&uuid)?;
-            object_location(&host, &object.path, &object.uuid)
-                .map(lsp::GotoDefinitionResponse::Scalar)
-        }
-        opentide_analysis::tide::SignalClaim::Signal(signal) => {
-            // The `uuid` line of its definition in the owner's file.
-            Some(lsp::GotoDefinitionResponse::Scalar(lsp::Location {
-                uri: file_uri(&signal.owner.path)?,
-                range: lsp_range(signal.uuid_range()?),
-            }))
-        }
+    // A reference names a library signal first, else an object by the identifier `validate`
+    // indexes it under, in any case.
+    if let Some(signal) = library.signal(&uuid) {
+        // The `uuid` line of its definition in the owner's file.
+        return Some(lsp::GotoDefinitionResponse::Scalar(lsp::Location {
+            uri: file_uri(&signal.owner.path)?,
+            range: lsp_range(signal.uuid_range()?),
+        }));
     }
+    let object = library.object(&uuid)?;
+    object_location(
+        &host,
+        &object.path,
+        object.identifier.as_deref().unwrap_or(&object.uuid),
+    )
+    .map(lsp::GotoDefinitionResponse::Scalar)
 }
 
 /// Where the Splunk macro a rule's call at `position` resolves to is defined:
@@ -2394,11 +2403,11 @@ fn handle_document_highlight(
         );
     };
     let lines = LineIndex::new(&doc.text);
-    // Every spelling of the UUID, in any case (RFC 0011); ASCII folding keeps the offsets.
-    let folded = doc.text.to_ascii_lowercase();
+    // Every spelling of the UUID, in any case (RFC 0011); the ASCII fold keeps the offsets.
+    let folded = opentide_core::ids::fold_case(&doc.text);
     Some(
         folded
-            .match_indices(&uuid.to_ascii_lowercase())
+            .match_indices(opentide_core::ids::fold_case(&uuid).as_ref())
             .map(|(start, _)| lsp::DocumentHighlight {
                 range: lsp_range(lines.range(ByteSpan::new(start, start + uuid.len()))),
                 kind: Some(lsp::DocumentHighlightKind::TEXT),

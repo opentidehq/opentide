@@ -130,25 +130,24 @@ pub fn hover_tide_scoped(
     {
         if let Some(uuid) = extract_uuid(value) {
             let library = crate::tide::signals::SignalLibrary::scoped(workspace, scope);
-            let object = match library.resolve(&uuid) {
-                Some(crate::tide::signals::Claim::Object(_)) => library.object(&uuid),
-                Some(crate::tide::signals::Claim::Signal(_)) => {
-                    if let Some(md) = crate::tide::signals::signal_hover(
-                        &cursor,
-                        &uuid,
-                        &library,
-                        (source, offset),
-                    ) {
-                        return Some(md);
-                    }
-                    None
+            // A reference names a library signal first, else an object, as `validate` resolves
+            // it.
+            if library.signal(&uuid).is_some() {
+                if let Some(md) = crate::tide::signals::signal_hover(
+                    &cursor,
+                    &uuid,
+                    &library,
+                    (source, offset),
+                ) {
+                    return Some(md);
                 }
-                None => None,
-            };
-            if let Some(o) = object {
+            } else if let Some(o) = library.object(&uuid) {
                 return Some(format!(
                     "**{}** (`{}::1.0`)\n\n`{}`\n\n{}",
-                    o.name, o.object_type, o.uuid, o.path
+                    o.name,
+                    o.object_type,
+                    o.identifier.as_deref().unwrap_or(&o.uuid),
+                    o.path
                 ));
             }
         }
@@ -395,21 +394,17 @@ fn complete_values(
         items.push(item);
     }
     if let Some(kind) = &field.ref_kind {
-        for object in workspace
+        // The UUID offered is the one a reference finds the object by (its identifier).
+        for (object, uuid) in workspace
             .iter()
             .filter(|object| object.object_type == *kind)
+            .filter_map(|object| Some((object, object.identifier.as_ref()?)))
         {
-            if prefix.is_empty()
-                || object.uuid.starts_with(&prefix)
-                || object.name.contains(&prefix)
-            {
+            if prefix.is_empty() || uuid.starts_with(&prefix) || object.name.contains(&prefix) {
                 items.push(
-                    CompletionItem::new(object.uuid.clone(), "reference")
+                    CompletionItem::new(uuid.clone(), "reference")
                         .with_detail(format!("{} ({kind})", object.name))
-                        .with_docs(format!(
-                            "**{}** `{kind}::1.0`\n\n`{}`",
-                            object.name, object.uuid
-                        )),
+                        .with_docs(format!("**{}** `{kind}::1.0`\n\n`{uuid}`", object.name)),
                 );
             }
         }
@@ -507,14 +502,12 @@ fn inlay_hints_lines(source: &str, workspace: &[IndexedObject]) -> Vec<TideInlay
         if self_uuid.as_deref() == Some(m.as_str()) {
             continue;
         }
-        if let Some(obj) = workspace
-            .iter()
-            .find(|o| crate::tide::same_uuid(&o.uuid, m.as_str()))
-        {
+        if let Some(obj) = crate::tide::named_object(workspace, None, m.as_str()) {
             out.push(TideInlay {
                 position: offset_to_position(source, m.end()),
                 label: format!("{} {}", obj.object_type, obj.name),
-                uuid: obj.uuid.clone(),
+                // The UUID the object is found by, which is where the editor goes.
+                uuid: obj.identifier.clone().unwrap_or_else(|| obj.uuid.clone()),
                 path: obj.path.clone(),
             });
         }

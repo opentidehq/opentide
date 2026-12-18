@@ -361,9 +361,7 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
             })
             .unwrap_or_default()
     };
-    let Some(objective) = workspace
-        .iter()
-        .find(|o| o.object_type == "objective" && crate::tide::same_uuid(&o.uuid, detection_model))
+    let Some(objective) = crate::tide::named_object(workspace, Some("objective"), detection_model)
     else {
         return Vec::new();
     };
@@ -375,9 +373,7 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
     strings(body.and_then(|b| b.get("threats")))
         .iter()
         .filter_map(|id| {
-            workspace
-                .iter()
-                .find(|o| o.object_type == "threat" && crate::tide::same_uuid(&o.uuid, id))
+            crate::tide::named_object(workspace, Some("threat"), id)
         })
         .flat_map(|t| {
             strings(

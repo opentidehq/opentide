@@ -453,6 +453,7 @@ fn object_digest(object: &IndexedObject) -> u64 {
     path_key(&object.path).hash(&mut hasher);
     (
         &object.uuid,
+        &object.identifier,
         &object.name,
         &object.schema,
         &object.object_type,

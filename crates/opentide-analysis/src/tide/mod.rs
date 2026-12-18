@@ -860,10 +860,17 @@ pub struct IndexEntry {
     pub path: String,
     /// The schema family (`rule`, `objective`, `threat`).
     pub object_type: String,
-    /// The object's identifier: its `metadata.uuid`, else a top-level `uuid`
-    /// (what `validate` names the owner of an objective's signals by),
-    /// as `validate` prints it (a number as YAML writes it).
+    /// The UUID the object owns its signals under: its `metadata.uuid`, else
+    /// a top-level `uuid` (what `validate` names the owner of an objective's
+    /// signals by), as `validate` prints it (a number as YAML writes it).
+    /// A reference finds the object by its [`identifier`](Self::identifier),
+    /// which is this UUID unless the file writes both.
     pub uuid: String,
+    /// The identifier `validate` indexes the object under, and a reference
+    /// (a `detection_model`, an `objective.threats` entry) resolves by: a
+    /// top-level `uuid` when the file writes one, else its `metadata.uuid`.
+    /// `None` when that names nothing, which `validate` refuses.
+    pub identifier: Option<String>,
     /// Whether the object claims [`uuid`](Self::uuid) (RFC 0011): `true` for
     /// its `metadata.uuid`, `false` for a top-level `uuid` that stands in for
     /// it, which indexes the object but claims nothing.
@@ -904,6 +911,12 @@ impl IndexedObject {
                 .and_then(|s| s.as_str())
                 .unwrap_or_default()
                 .to_string(),
+            // The UUID the host names the object by is its identifier too.
+            identifier: if uuid.is_empty() {
+                signals::identifier_of(body.node()).map(std::borrow::Cow::into_owned)
+            } else {
+                Some(uuid.clone())
+            },
             uuid,
             uuid_claimed: true,
             body,
@@ -914,7 +927,7 @@ impl IndexedObject {
 
     /// Whether the body names `uuid`, in any case (UUIDs compare without regard to case, RFC 0011).
     pub fn names(&self, uuid: &str) -> bool {
-        self.refs.iter().any(|r| same_uuid(&r.uuid, uuid))
+        self.refs.iter().any(|r| opentide_core::ids::same_case(&r.uuid, uuid))
     }
 }
 
@@ -2080,6 +2093,7 @@ fn index_value_lines(path: &str, source: &str, value: NodeRef) -> Option<Indexed
     // top-level `uuid`. A number is a name, as it is there.
     let (uuid, uuid_claimed) = signals::owner_uuid(root)?;
     let uuid = uuid.into_owned();
+    let identifier = signals::identifier_of(root).map(std::borrow::Cow::into_owned);
     let schema = meta.get("schema")?.as_str().unwrap_or("").to_string();
     let object_type = schema.split("::").next()?.to_string();
     let name = root.get("name")?.as_str().unwrap_or("").to_string();
@@ -2089,6 +2103,7 @@ fn index_value_lines(path: &str, source: &str, value: NodeRef) -> Option<Indexed
         object_type,
         name_range: name_range(source, &name),
         uuid,
+        identifier,
         uuid_claimed,
         name,
         body: value,
@@ -2120,9 +2135,33 @@ fn name_range(source: &str, name: &str) -> Range {
     span_to_range(source, span)
 }
 
-/// Whether two UUIDs are one: UUIDs compare without regard to case (RFC 0011).
-pub(crate) fn same_uuid(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
+/// The object a reference to `uuid` names among `workspace`, as `validate`'s `Index::object`
+/// finds it (RFC 0011): by its identifier ([`IndexEntry::identifier`]), the object that writes
+/// exactly `uuid` (the later of two that do, as `validate` keeps the later file's object under
+/// a key), else the first, in the order of `workspace`, that writes it in another case (ASCII
+/// letters compare without regard to case). `family` limits the search to the objects of that
+/// schema family.
+pub(crate) fn named_object<'a>(
+    workspace: &'a [IndexedObject],
+    family: Option<&str>,
+    uuid: &str,
+) -> Option<&'a IndexedObject> {
+    let mut exact = None;
+    let mut first_folded = None;
+    for object in workspace
+        .iter()
+        .filter(|o| family.is_none_or(|family| o.object_type == family))
+    {
+        let Some(identifier) = object.identifier.as_deref() else {
+            continue;
+        };
+        if identifier == uuid {
+            exact = Some(object);
+        } else if first_folded.is_none() && opentide_core::ids::same_case(identifier, uuid) {
+            first_folded = Some(object);
+        }
+    }
+    exact.or(first_folded)
 }
 
 /// The objects of `workspace` other than `uuid`'s own whose body names it in any case, from the
@@ -2130,13 +2169,18 @@ pub(crate) fn same_uuid(a: &str, b: &str) -> bool {
 pub fn find_refs<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Vec<&'a IndexedObject> {
     workspace
         .iter()
-        .filter(|o| !same_uuid(&o.uuid, uuid) && o.names(uuid))
+        .filter(|o| {
+            !o.identifier
+                .as_deref()
+                .is_some_and(|id| opentide_core::ids::same_case(id, uuid))
+                && o.names(uuid)
+        })
         .collect()
 }
 
-/// The object `uuid` names, in any case.
+/// The object `uuid` names, as a reference finds it ([`named_object`]).
 pub fn definition<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Option<&'a IndexedObject> {
-    workspace.iter().find(|o| same_uuid(&o.uuid, uuid))
+    named_object(workspace, None, uuid)
 }
 
 pub fn workspace_symbols<'a>(
@@ -2156,7 +2200,8 @@ pub fn workspace_symbols<'a>(
 
 #[cfg(test)]
 mod same_uuid_tests {
-    use super::{definition, find_refs, index_object, same_uuid};
+    use super::{definition, find_refs, index_object};
+    use opentide_core::ids::same_case as same_uuid;
 
     const A: &str = "0000abcd-0000-4000-8001-00000000000a";
 
@@ -2209,6 +2254,50 @@ mod same_uuid_tests {
             .map(|o| o.path.as_str())
             .collect();
         assert_eq!(named, ["/w/r.yaml"]);
+    }
+
+    /// One ASCII fold, with `validate`: `x-\u{c9}` and `x-\u{e9}` are two UUIDs, and a capital
+    /// ASCII letter is the small one.
+    #[test]
+    fn only_ascii_letters_compare_without_regard_to_case() {
+        assert!(same_uuid("ABC", "abc"));
+        assert!(same_uuid("x-\u{c9}", "X-\u{c9}"));
+        assert!(!same_uuid("x-\u{c9}", "x-\u{e9}"));
+        let one = index_object("/w/a.yaml", "name: A\nmetadata:\n  uuid: x-\u{c9}\n  schema: threat::1.0\n").unwrap();
+        let workspace = [one];
+        assert!(definition(&workspace, "X-\u{c9}").is_some());
+        assert!(definition(&workspace, "x-\u{e9}").is_none());
+        assert!(crate::tide::uuid_span("uuid: x-\u{c9}", "X-\u{c9}").is_some());
+        assert!(crate::tide::uuid_span("uuid: x-\u{c9}", "x-\u{e9}").is_none());
+    }
+
+    /// A file that writes a top-level `uuid` and a `metadata.uuid` is the object of the top-level
+    /// one to a reference (`validate` indexes it under that): the editor's definition, links and
+    /// inlay hints agree, and `metadata.uuid` names no object.
+    #[test]
+    fn a_reference_finds_the_identifier_not_the_metadata_uuid() {
+        const TOP: &str = "0000abcd-0000-4000-8001-0000000000a1";
+        let both = index_object(
+            "/w/t.yaml",
+            &format!("name: T\nuuid: {TOP}\nmetadata:\n  uuid: {A}\n  schema: threat::1.0\n"),
+        )
+        .unwrap();
+        let rule = |model: &str| {
+            format!("name: R\nmetadata:\n  uuid: 0000abcd-0000-4000-8003-00000000000c\n  schema: rule::1.0\ndetection_model: {model}\n")
+        };
+        let workspace = [both];
+        assert_eq!(workspace[0].uuid, A);
+        assert_eq!(workspace[0].identifier.as_deref(), Some(TOP));
+        assert_eq!(definition(&workspace, &TOP.to_uppercase()).unwrap().path, "/w/t.yaml");
+        assert!(definition(&workspace, A).is_none());
+        let links = |model: &str| super::document_links(&rule(model), &workspace);
+        assert_eq!(links(&TOP.to_uppercase()).len(), 1);
+        assert!(links(A).is_empty());
+        let hints = |model: &str| super::inlay_hints(&rule(model), &workspace);
+        assert_eq!(hints(TOP)[0].uuid, TOP);
+        assert!(hints(A).is_empty());
+        // Whoever names the identifier uses the object; the claimed UUID is named by none.
+        assert!(find_refs(&workspace, TOP).is_empty());
     }
 }
 
