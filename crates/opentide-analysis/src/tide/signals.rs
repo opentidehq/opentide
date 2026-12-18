@@ -539,15 +539,13 @@ fn names_signal_at(source: &str, at: usize) -> bool {
     let Some(body) = crate::tide::yaml::parse(source) else {
         return false;
     };
-    let position = opentide_core::offset_to_position(source, at);
-    crate::tide::refs::object_refs(source, body.node(), "")
+    // Byte offsets, not positions: a hover converts nothing, so it scans no
+    // text from its start and builds no line table.
+    crate::tide::refs::located_refs(source, body.node(), "")
         .iter()
-        .any(|found| {
-            SignalRefKind::of(&found.field_path).is_some()
-                && (found.range.start.line, found.range.start.character)
-                    <= (position.line, position.character)
-                && (position.line, position.character)
-                    <= (found.range.end.line, found.range.end.character)
+        .any(|(field_path, _, span)| {
+            SignalRefKind::of(field_path).is_some()
+                && span.is_some_and(|span| span.start <= at && at <= span.end)
         })
 }
 
@@ -1248,6 +1246,25 @@ mod tests {
         let source = format!("{head}    - reuse: {A}\n");
         let at = source.find("reuse").unwrap() + 2;
         assert!(!hover(&source, at).unwrap_or_default().contains("(signal)"));
+    }
+
+    /// A hover the buffer's references place (a flow mapping) compares byte
+    /// offsets: it scans no text from its start (the fuzz targets' linear
+    /// work budget), and covers the value from its first byte to its end.
+    #[test]
+    fn a_flow_mapping_hover_scans_no_text_from_its_start() {
+        let owner = objective("/w/a.yaml", 1, "objective::1.0", "", &def("alpha", A));
+        let workspace = [owner];
+        let source = format!("name: n\nobjective:\n  signals:\n    - {{reuse: {A}}}\n");
+        let start = source.find(A).unwrap();
+        for at in [start, start + A.len()] {
+            let before = opentide_core::scans_from_the_start();
+            let md = crate::tide::hover_tide(&source, at, &workspace).unwrap_or_default();
+            assert_eq!(opentide_core::scans_from_the_start(), before, "at {at}");
+            assert!(md.starts_with("**alpha** (signal)"), "at {at}: {md}");
+        }
+        let past = crate::tide::hover_tide(&source, start + A.len() + 1, &workspace);
+        assert!(!past.unwrap_or_default().contains("(signal)"));
     }
 
     // The rules below are `opentide-workspace`'s (`Index::claims`,
