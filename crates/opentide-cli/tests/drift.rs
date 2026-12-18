@@ -632,8 +632,8 @@ fn a_tenants_identifiers_are_masked_in_every_value_a_report_prints() {
         *at(drifted, "differences/0/observed"),
         Json::str("tenant <redacted> key <redacted> region:eu $DATADOG_EU_API_KEY")
     );
-    // The difference carries no direction and is not expressible: no
-    // write-back exists yet.
+    // The difference carries no direction (no policy, no `--to`) and is not
+    // expressible: Datadog's `message` has no reverse mapping.
     assert_eq!(*at(drifted, "differences/0/direction"), Json::Null);
     assert_eq!(*at(drifted, "differences/0/expressible"), Json::Bool(false));
     assert_eq!(*at(drifted, "kind"), Json::str("rule"));
