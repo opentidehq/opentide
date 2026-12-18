@@ -571,6 +571,7 @@ mod tests {
             schemas,
             [
                 "objective.1.0.schema.json",
+                "objective.1.1.schema.json",
                 "rule.1.0.schema.json",
                 "rule.1.1.schema.json",
                 "threat.1.0.schema.json"
