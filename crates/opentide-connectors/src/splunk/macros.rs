@@ -1569,8 +1569,8 @@ impl Splunk {
                 MANAGED,
                 None,
                 format!(
-                    "the macro {identity} is shipped by its app (acl.removable is false): a \
-                     delete would only revert it to the app's default, so it is not deleted"
+                    "the macro {identity} is shipped by its app (acl.removable is false): \
+                     Splunk refuses to delete it, so it is not deleted"
                 ),
             )
             .into());
