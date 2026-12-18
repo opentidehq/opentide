@@ -511,17 +511,30 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`splunk_macro_args`](#splunk_macro_args) | An argument name of a `[[macros]]` entry is not valid, or is given twice. |
 | [`splunk_macro_arity`](#splunk_macro_arity) | A Splunk rule calls a macro with an argument count that no macro of that name has. |
 | [`splunk_macro_call`](#splunk_macro_call) | A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`. |
+| [`splunk_macro_changed`](#splunk_macro_changed) | A Splunk search macro was written on the tenant since the last deploy, and deploy overwrites it. |
 | [`splunk_macro_config`](#splunk_macro_config) | `macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape. |
 | [`splunk_macro_cycle`](#splunk_macro_cycle) | Search macros call each other in a cycle. |
 | [`splunk_macro_definition`](#splunk_macro_definition) | A macro's `definition`, or its `validation`, does not parse on its own. |
 | [`splunk_macro_depth`](#splunk_macro_depth) | Expanding a Splunk rule's macro call nests deeper than 16 macros, or grows past the search's budget of 10000 expanded calls or 1048576 added bytes. |
 | [`splunk_macro_duplicate`](#splunk_macro_duplicate) | Two enabled `[[macros]]` entries define one macro on a tenant. |
 | [`splunk_macro_expansion`](#splunk_macro_expansion) | With its macro calls expanded, a Splunk rule's search does not parse. |
+| [`splunk_macro_failed`](#splunk_macro_failed) | Splunk refused a search macro's write, so the saved searches that call it are held back. |
+| [`splunk_macro_in_use`](#splunk_macro_in_use) | A Splunk search macro to retire is still called. |
+| [`splunk_macro_managed`](#splunk_macro_managed) | A Splunk search macro to retire is shipped by an app, so it is not deleted. |
 | [`splunk_macro_name`](#splunk_macro_name) | A `[[macros]]` entry's `name` is not a Splunk macro name. |
+| [`splunk_macro_name_taken`](#splunk_macro_name_taken) | A Splunk search macro deploy would create is already on the tenant, and the state file does not record it. |
 | [`splunk_macro_not_deployed`](#splunk_macro_not_deployed) | A Splunk rule calls a macro that `platforms/splunk.toml` defines for other tenants, not for one the rule reaches. |
 | [`splunk_macro_not_visible`](#splunk_macro_not_visible) | A Splunk rule calls a macro that exists only in another app, shared with that app alone. |
+| [`splunk_macro_overwritten`](#splunk_macro_overwritten) | A Splunk search macro read back after deploy's write is not what deploy sent. |
+| [`splunk_macro_recreated`](#splunk_macro_recreated) | A Splunk search macro the state file records was gone from the tenant, and deploy created it again. |
+| [`splunk_macro_retirable`](#splunk_macro_retirable) | A Splunk search macro the state file records is no longer in the file for the tenant, and is kept until a run retires definitions. |
+| [`splunk_macro_retire_skipped`](#splunk_macro_retire_skipped) | A Splunk search macro was not retired because a saved search of the run failed on the tenant. |
 | [`splunk_macro_tenant`](#splunk_macro_tenant) | A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`. |
+| [`splunk_macro_unconfirmed`](#splunk_macro_unconfirmed) | A Splunk macro create got no answer, or a server error, and a read did not show it landed. |
 | [`splunk_macro_unknown`](#splunk_macro_unknown) | A Splunk rule calls a macro that no step of the resolution holds. |
+| [`splunk_macro_unverified`](#splunk_macro_unverified) | A Splunk search macro to retire is on a tenant with no committed snapshot. |
+| [`splunk_snapshot_drift`](#splunk_snapshot_drift) | A Splunk tenant's snapshot in the workspace differs from the tenant. |
+| [`splunk_sync_failed`](#splunk_sync_failed) | A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
 | [`sysdig_definition_duplicate`](#sysdig_definition_duplicate) | A name is defined more than once across the block's macros and lists. |
 | [`sysdig_definition_name`](#sysdig_definition_name) | A block macro or list name is not `[A-Za-z_][A-Za-z0-9_]*`, or is a Falco operator or keyword. |
@@ -3402,8 +3415,8 @@ Severity: error. Reported by `opentide validate` (its `configuration` check), by
 - an unknown key, at the top level or in a `[[policy]]` table: the keys are `default`, `inflight_max_age` and `policy`, and `kind`, `platform`, `tenant`, `fields` and `direction`;
 - a `default` or `direction` that is not `report`, `tenant` or `repository`;
 - an `inflight_max_age` that is not a whole number of days, at least 1;
-- a `[[policy]]` table without `kind` or `direction`, or with a `kind` that is not an object kind (`rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`);
-- a `platform` that is not a platform identifier (lower case, as `--platform` takes it, a plugin platform included), or a Sysdig kind on a platform other than `sysdig`;
+- a `[[policy]]` table without `kind` or `direction`, or with a `kind` that is not an object kind (`rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`, `splunk_search_macro`);
+- a `platform` that is not a platform identifier (lower case, as `--platform` takes it, a plugin platform included), or a Sysdig kind on a platform other than `sysdig` (`splunk_search_macro` on one other than `splunk`);
 - an empty `platform`, `tenant` or `kind`, an empty `fields`, or a `fields` entry that is empty (it would cover every path) or is not a path pattern (`queries[].query`, `action.*`);
 - a kind that supports one direction given the other: `sysdig_policy_name` is `repository` only, since opentide never renames a policy;
 - two rules that overlap: the same kind and the same specificity (`fields`, then `tenant`, then `platform`, then `kind` alone), and each of `platform` and `tenant` unset in either rule or equal in both, and, for rules with `fields`, a pattern of one and a pattern of the other that both cover some path (`items[]` and `items[0]`, `a.*` and `a.b`, `queries` and `queries[0].query`). The direction would depend on the order of the file, so the file is refused before anything is compared.
@@ -9665,6 +9678,22 @@ splunk_macro_call: the call's parentheses are not balanced
 
 Close the call with a backtick, balance its parentheses and quotes, and give every argument a value.
 
+## splunk_macro_changed
+
+A Splunk search macro was written on the tenant since the last deploy, and deploy overwrites it.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Splunk's configuration endpoints have no optimistic concurrency. Deploy reads the stanza just before its update: an `updated` other than the one the state file recorded, with content other than the file's, means someone changed it in Splunk Web or another tool. Deploy writes the file's content all the same: the file is the source of truth.
+
+### Example
+
+```text illustrative
+splunk_macro_changed: the macro 'corp_hosts' in app search was changed on tenant prod since the last deploy; it is overwritten with the file's
+```
+
+### How to fix
+
+If the change on the tenant was wanted, copy it into the entry of `platforms/splunk.toml` (`opentide drift` shows it) and deploy again.
+
 ## splunk_macro_config
 
 `macros` of `platforms/splunk.toml`, or one of its `[[macros]]` entries, breaks its shape.
@@ -9762,6 +9791,54 @@ splunk_macro_expansion: with `corp_piped` expanded on tenant 'prod', the search 
 
 Fix the definition so that it fits where it is called, or call the macro where its definition is valid.
 
+## splunk_macro_failed
+
+Splunk refused a search macro's write, so the saved searches that call it are held back.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A create, update or sharing call was refused (`400`, with Splunk's message), or the state file could not be written. For the rest of the run, every saved search that calls the macro on that tenant, directly or through another macro, is not sent, and fails with this code too.
+
+### Example
+
+```text illustrative
+splunk_macro_failed: create macro 'corp_hosts' in app search: Splunk answered HTTP 400 Bad Request: Bad definition
+```
+
+### How to fix
+
+Read Splunk's message, fix the entry, and deploy again. `opentide validate` checks each definition with the SPL engine first (`splunk_macro_definition`).
+
+## splunk_macro_in_use
+
+A Splunk search macro to retire is still called.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Before it deletes a macro, deploy checks that nothing calls its name and arity where it is visible: no workspace rule that deploys to the tenant, no entry of the file for the tenant, no macro of the snapshot, and, read live just before the delete, no saved search and no macro of the tenant. The message names each caller. Nothing is deleted.
+
+### Example
+
+```text illustrative
+splunk_macro_in_use: the macro 'corp_old' in app search is still called by: saved search 'Corp - Old' (app search)
+```
+
+### How to fix
+
+Change or remove each caller, deploy, then retire the macro.
+
+## splunk_macro_managed
+
+A Splunk search macro to retire is shipped by an app, so it is not deleted.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). The stanza answers `acl.removable` false: an app ships it in its `default/macros.conf`, and a delete would only revert it to the app's default. Such a macro, adopted into the state file, is updated but never deleted.
+
+### Example
+
+```text illustrative
+splunk_macro_managed: the macro 'security_content_ctime' in app DA-ESS-ContentUpdate is shipped by its app and cannot be retired
+```
+
+### How to fix
+
+Remove its entry from `.opentide/states/splunk-macros/<tenant>.json` to stop managing it, or keep an entry for it in `platforms/splunk.toml`.
+
 ## splunk_macro_name
 
 A `[[macros]]` entry's `name` is not a Splunk macro name.
@@ -9777,6 +9854,22 @@ splunk_macro_name: 'corp_hosts(1)' is not a macro name (`[A-Za-z0-9_-]+`): write
 ### How to fix
 
 Write the bare name, and list the arguments in `args`: `name = "corp_hosts"`, `args = ["site"]`.
+
+## splunk_macro_name_taken
+
+A Splunk search macro deploy would create is already on the tenant, and the state file does not record it.
+
+Severity: error; offline, only on a tenant with a committed snapshot. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Before its first write of an entry on a tenant, deploy reads the stanza of its identity (app, name, arity) in its app. A stanza of that app that `.opentide/states/splunk-macros/<tenant>.json` does not record is someone else's: an app's own (ES, ESCU, the CIM add-on) or one made in Splunk Web. Nothing is written for the entry. A `409` to the create says the same. The dry run, and a run before it sends anything, report it from the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), and then nothing is sent for Splunk.
+
+### Example
+
+```text illustrative
+splunk_macro_name_taken: the macro 'corp_hosts' in app search is on tenant prod (its snapshot holds it) and the state file does not record it
+```
+
+### How to fix
+
+Rename the entry, or adopt the macro: record it by hand in `.opentide/states/splunk-macros/<tenant>.json` as `{app, name, arity, owner, sharing}`. The next deploy then updates it like any macro it wrote.
 
 ## splunk_macro_not_deployed
 
@@ -9810,6 +9903,70 @@ splunk_macro_not_visible: `corp_hosts(1)` is shared only in another app on tenan
 
 Share the macro globally (`sharing = "global"`), or define it in the rule's app.
 
+## splunk_macro_overwritten
+
+A Splunk search macro read back after deploy's write is not what deploy sent.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). After each write deploy reads the stanza back and compares it with what it sent, as its unchanged check does (the definition with trailing white space ignored, `args`, `iseval`, `validation`, `errormsg`, `description`, the sharing, the owner `nobody`, enabled). Another writer won the race, or Splunk changed the value.
+
+### Example
+
+```text illustrative
+splunk_macro_overwritten: the macro 'corp_hosts' in app search read back with another definition than deploy sent
+```
+
+### How to fix
+
+Find who else writes the macro, stop them, and deploy again.
+
+## splunk_macro_recreated
+
+A Splunk search macro the state file records was gone from the tenant, and deploy created it again.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). The stanza of a recorded identity answered Splunk's not-found (`404`, `Could not find object id=<stanza>`): someone deleted it. Deploy creates it again from the file and records the new one.
+
+### Example
+
+```text illustrative
+splunk_macro_recreated: the macro 'corp_hosts' in app search is gone from the tenant, so it is created again
+```
+
+### How to fix
+
+Nothing, if the macro should exist. If it should not, remove its entry from `platforms/splunk.toml` (or set `enabled = false`).
+
+## splunk_macro_retirable
+
+A Splunk search macro the state file records is no longer in the file for the tenant, and is kept until a run retires definitions.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A full run (with `RELEASE`, not narrowed by `--uuid` or `--file`) reconciles each tenant with the file. A recorded macro whose entry is gone, disabled, renamed, moved to another app or given another argument count is not deleted: Splunk does not refuse to delete a macro a saved search calls, and opentide cannot see every caller. The `--json` row (`action` `retirable`) lists the callers the workspace and the snapshot show.
+
+### Example
+
+```text illustrative
+splunk_macro_retirable: the macro 'corp_old' in app search left platforms/splunk.toml; it is kept on tenant prod until a run retires definitions
+```
+
+### How to fix
+
+When nothing calls it any more, run `opentide sync splunk`, commit the snapshot, and deploy with `--strategy RELEASE --retire-definitions`.
+
+## splunk_macro_retire_skipped
+
+A Splunk search macro was not retired because a saved search of the run failed on the tenant.
+
+Severity: warning. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A run with `--retire-definitions` retires macros only on a tenant where every saved search of the run deployed: a saved search that failed or was held back may still call the macro.
+
+### Example
+
+```text illustrative
+splunk_macro_retire_skipped: a saved search of the run failed on tenant prod, so the macro 'corp_old' in app search is not retired
+```
+
+### How to fix
+
+Fix the failed saved search and deploy again.
+
 ## splunk_macro_tenant
 
 A `[[macros]]` entry of `platforms/splunk.toml` names a tenant that is not one of its `[[tenants]]`.
@@ -9826,6 +9983,22 @@ splunk_macro_tenant: the macro 'corp_hosts' names tenant 'dr', which is no Splun
 
 Name a tenant by the `name` of a `[[tenants]]` table of `platforms/splunk.toml`, or add the tenant there.
 
+## splunk_macro_unconfirmed
+
+A Splunk macro create got no answer, or a server error, and a read did not show it landed.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). A create (`POST .../configs/conf-macros`) that timed out, lost its connection once sent, or was answered `5xx` is followed by one read of the stanza: a stanza of the app with the content sent is the create landing, whatever its owner (a create through `servicesNS/nobody` leaves the token's user as the owner, which the sharing call that follows every create gives to `nobody`), and is recorded. Anything else is this code, and the create is never sent again, which could make two writes race. Nothing is recorded in the state file.
+
+### Example
+
+```text illustrative
+splunk_macro_unconfirmed: create macro 'corp_hosts' in app search: no answer, and the tenant does not show it
+```
+
+### How to fix
+
+Look at the macro in Splunk Web (Settings, Advanced search, Search macros). If it is there as the entry says, record it in `.opentide/states/splunk-macros/<tenant>.json`; if not, deploy again.
+
 ## splunk_macro_unknown
 
 A Splunk rule calls a macro that no step of the resolution holds.
@@ -9841,6 +10014,54 @@ splunk_macro_unknown: `corp_nope` is not a known macro on tenant 'prod': the fil
 ### How to fix
 
 Define the macro in a `[[macros]]` entry of `platforms/splunk.toml`, fix the name, or refresh the tenant's snapshot.
+
+## splunk_macro_unverified
+
+A Splunk search macro to retire is on a tenant with no committed snapshot.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml` (splunk-macros-1.0, Deploy to Splunk). Retiring a macro reads the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/`) to find the macros that call it. Without one, nothing is retired on the tenant.
+
+### Example
+
+```text illustrative
+splunk_macro_unverified: tenant prod has no committed snapshot, so deploy cannot check what calls the macro 'corp_old' in app search; run opentide sync splunk and commit it
+```
+
+### How to fix
+
+Run `opentide sync splunk --tenant <tenant>`, commit the snapshot, and deploy again.
+
+## splunk_snapshot_drift
+
+A Splunk tenant's snapshot in the workspace differs from the tenant.
+
+Severity: error. Reported by `opentide sync splunk --check` (exit `1`) when a tenant's snapshot under `.opentide/catalogs/splunk/<tenant>/` is missing, or would change if synced: a macro changed on the tenant, or `meta.json` names another tenant or URL. `--check` writes nothing. Each drifted row of the `--json` document's `tenants` lists the files that would change in `changed`. Line endings alone (a checkout with `core.autocrlf`) are no difference. A deploy that changes macros leaves the snapshot behind until the next sync.
+
+### Example
+
+```text illustrative
+The Splunk snapshot of prod differs from the tenant: run opentide sync splunk
+```
+
+### How to fix
+
+Run `opentide sync splunk --tenant <tenant>`, review what changed on the tenant with `git diff .opentide/catalogs/splunk/`, and commit the snapshot. After a deploy that changes macros, sync and commit the snapshot with the state.
+
+## splunk_sync_failed
+
+A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace.
+
+Severity: error. Reported by `opentide sync splunk` (exit `1`) when a tenant refuses the token, cannot be reached, answers the listing of its macros (`GET /servicesNS/-/-/configs/conf-macros`) with an error or with something that is not Splunk's entry envelope, or when its snapshot's folder cannot be written. The tenant's name must also name a folder on every system. The tenant's snapshot under `.opentide/catalogs/splunk/<tenant>/` is left as it was. The other tenants of the run are still synced. Each failed row of the `--json` document's `tenants` has the reason in `error`.
+
+### Example
+
+```text illustrative
+Splunk sync failed on prod: list macros: Splunk answered HTTP 403 Forbidden
+```
+
+### How to fix
+
+Read the row's `error`. For a refused token, check `token` in `.opentide/configurations/platforms/splunk.toml` and the variable it names; it needs read access to `macros.conf` in every app. Then run `opentide sync splunk --tenant <tenant>` again.
 
 ## sysdig_create_unconfirmed
 

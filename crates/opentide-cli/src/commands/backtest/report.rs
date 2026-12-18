@@ -264,6 +264,31 @@ mod tests {
         );
     }
 
+    /// The body a report written to `--output` leaves on the terminal is the
+    /// table of its results, one line each, never nothing.
+    #[test]
+    fn the_table_body_lists_the_results_as_lines() {
+        let report = render::Report {
+            window: Window::ending_before("2026-12-04T05:00:00Z".parse().unwrap(), 14),
+            results: vec![result(Status::Over, Level::Error)],
+            today: "2026-12-04".parse().unwrap(),
+            max_exception_days: 30,
+            secrets: Vec::new(),
+            version: "9.9.9".into(),
+        };
+        let body = table_body(&report);
+        assert_eq!(body.len(), 1, "{body:?}");
+        let Block::Lines(shown) = &body[0] else {
+            panic!("{body:?}");
+        };
+        let text: Vec<String> = shown.iter().map(Text::as_plain).collect();
+        assert_eq!(
+            text.join("\n") + "\n",
+            render::emit(render::Format::Table, &report)
+        );
+        assert!(text.iter().any(|line| line.contains("prod")), "{text:?}");
+    }
+
     #[test]
     fn the_message_counts_the_results_at_error() {
         let results = vec![

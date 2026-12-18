@@ -33,6 +33,9 @@ use url::form_urlencoded::byte_serialize;
 /// The platform's identifier.
 pub const PLATFORM: &str = "splunk";
 
+pub mod kinds;
+pub mod macros;
+
 /// The management port when the tenant names none.
 pub const DEFAULT_PORT: &str = "8089";
 
@@ -943,6 +946,22 @@ impl Splunk {
         path: &str,
         body: Option<String>,
     ) -> Result<Reply, ConnectorError> {
+        let (builder, url) = Self::request(cx, method, path, body)?;
+        let answer = crate::answer::exchange(cx, builder).await?;
+        if looks_like_html(&answer) {
+            return Err(html_answer(cx, &url, &answer));
+        }
+        Ok(Reply { answer })
+    }
+
+    /// The request *method* on *path*, signed with the tenant's token, *body*
+    /// as a form; and its URL.
+    fn request(
+        cx: TenantContext<'_>,
+        method: crate::transport::Method,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<(crate::transport::RequestBuilder, String), ConnectorError> {
         let token = cx.tenant.secret("token")?.expose();
         let authorization = if token.starts_with("Splunk ") {
             token.to_owned()
@@ -964,11 +983,7 @@ impl Splunk {
             // 502, 503 or 504 is sent again (`crate::retry`, #3425).
             builder = builder.idempotent();
         }
-        let answer = crate::answer::exchange(cx, builder).await?;
-        if looks_like_html(&answer) {
-            return Err(html_answer(cx, &url, &answer));
-        }
-        Ok(Reply { answer })
+        Ok((builder, url))
     }
 
     /// Whether the tenant's search endpoints are v2 (`not disable_v2_api`):
@@ -1962,6 +1977,10 @@ impl Platform for Splunk {
     }
 
     fn auditor(&self) -> Option<&dyn crate::connector::Auditor> {
+        Some(self)
+    }
+
+    fn kind_auditor(&self) -> Option<&dyn crate::connector::KindAuditor> {
         Some(self)
     }
 

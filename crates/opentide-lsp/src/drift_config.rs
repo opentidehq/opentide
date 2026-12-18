@@ -88,6 +88,20 @@ mod tests {
     }
 
     #[test]
+    fn a_drift_toml_is_read_by_the_host_only_with_a_check_registered() {
+        const DRIFT: &str = "/ws/.opentide/configurations/drift.toml";
+        const OTHER: &str = "/ws/.opentide/configurations/paths.toml";
+        crate::server::with_drift_check(&Fake, || {
+            assert!(reads_it(DRIFT));
+            assert!(!reads_it(OTHER));
+        });
+        crate::server::without_drift_check(|| {
+            assert!(!reads_it(DRIFT));
+            assert!(!reads_it(OTHER));
+        });
+    }
+
+    #[test]
     fn a_buffer_has_the_registered_checks_faults_at_their_places() {
         let found = crate::server::with_drift_check(&Fake, || diagnostics("# c\nmode = 1\n"));
         assert_eq!(found.len(), 2, "{found:?}");

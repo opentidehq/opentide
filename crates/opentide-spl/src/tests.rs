@@ -813,3 +813,48 @@ fn code_start_skips_white_space_and_comments() {
     assert_eq!(code_start("```a``` ```never closed | x"), 8);
     assert_eq!(code_start("  ```never closed"), 2);
 }
+
+/// A call left open before a `|` is not the call the next stage is in: signature
+/// help at `lookup` in `in(ex=main | lookup` is `lookup`'s, not the `in` function's
+/// (nightly fuzz findings #4001 and #4002).
+#[test]
+fn signature_help_after_an_unclosed_call_and_a_pipe_is_the_commands() {
+    for src in [
+        "in(ex=main | lookup",
+        "in(ex,main | lookup",
+        "eval x=in(a, b | lookup d ",
+    ] {
+        let help = signature_help(src, src.len()).expect(src);
+        assert_eq!(
+            help.signatures[0]
+                .documentation
+                .as_deref()
+                .map(|d| d.contains("Enrich events")),
+            Some(true),
+            "{src}"
+        );
+        assert!(help.signatures[0].label.starts_with("lookup "), "{src}");
+    }
+}
+
+#[test]
+fn innermost_call_stops_at_a_stage_and_reads_strings_and_subsearches() {
+    assert_eq!(innermost_call("in(a | "), None);
+    assert_eq!(innermost_call("eval x=if(a | b, c"), None);
+    // The pipe is text in a string, and so is a comma or a parenthesis.
+    assert_eq!(
+        innermost_call(r#"eval x=replace(y, "a|b,(", "#),
+        Some(("replace".to_owned(), 2))
+    );
+    // A subsearch is a stage of its own; the call before it is back in force after it.
+    assert_eq!(innermost_call("eval x=if(a, [search b | head 1"), None);
+    assert_eq!(
+        innermost_call("eval x=if(a, [search b | head 1], "),
+        Some(("if".to_owned(), 2))
+    );
+    assert_eq!(
+        innermost_call("eval x=if(a, [search b | eval y=len("),
+        Some(("len".to_owned(), 0))
+    );
+    assert_eq!(innermost_call("eval x=if(a), "), None);
+}

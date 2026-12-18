@@ -77,6 +77,7 @@ impl Run<'_> {
             allow_bulk: parsed.allow_bulk,
             tenants: Vec::new(),
             definitions: Vec::new(),
+            splunk_macros: Vec::new(),
         };
         let interrupt = &self.host.interrupt;
         let interrupted = || interrupt.requested();

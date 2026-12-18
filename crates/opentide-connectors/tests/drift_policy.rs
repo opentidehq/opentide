@@ -340,7 +340,8 @@ fn a_rule_names_a_registered_kind() {
     assert_eq!(
         fault("[[policy]]\nkind = \"sentinel_rule\"\ndirection = \"tenant\""),
         "policy 1: unknown kind `sentinel_rule`: expected `rule`, \
-         `sysdig_falco_definition`, `sysdig_policy_membership` or `sysdig_policy_name`"
+         `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name` or \
+         `splunk_search_macro`"
     );
     assert_eq!(
         fault("[[policy]]\nkind = 4\ndirection = \"tenant\""),
@@ -360,7 +361,8 @@ fn the_kinds_are_those_the_command_compares() {
             "rule",
             "sysdig_falco_definition",
             "sysdig_policy_membership",
-            "sysdig_policy_name"
+            "sysdig_policy_name",
+            "splunk_search_macro"
         ]
     );
 }
@@ -1256,6 +1258,49 @@ fn a_sysdig_kind_is_not_on_another_platform() {
     }
     // `rule` is on every platform.
     policy("[[policy]]\nkind = \"rule\"\nplatform = \"splunk\"\ndirection = \"repository\"");
+}
+
+#[test]
+fn a_splunk_search_macro_is_only_on_splunk_and_takes_both_directions() {
+    let kind = opentide_connectors::splunk::kinds::SEARCH_MACRO;
+    for direction in ["tenant", "repository"] {
+        let parsed = policy(&format!(
+            "[[policy]]\nkind = \"{kind}\"\nplatform = \"splunk\"\nfields = [\"definition\"]\ndirection = \"{direction}\""
+        ));
+        let segments = [opentide_connectors::drift::path::Segment::Key(
+            "definition".to_owned(),
+        )];
+        assert_eq!(
+            parsed
+                .direction(kind, "splunk", "prod", Some(&segments))
+                .map(Direction::as_str),
+            Some(direction)
+        );
+        // Another field of the kind is not the rule's.
+        let other = [opentide_connectors::drift::path::Segment::Key(
+            "sharing".to_owned(),
+        )];
+        assert_eq!(parsed.direction(kind, "splunk", "prod", Some(&other)), None);
+    }
+    for platform in ["sysdig", "sentinel"] {
+        assert_eq!(
+            fault(&format!(
+                "[[policy]]\nkind = \"{kind}\"\nplatform = \"{platform}\"\ndirection = \"tenant\""
+            )),
+            format!(
+                "policy 1: kind `{kind}` is a Splunk kind: it has no objects on platform `{platform}`"
+            )
+        );
+    }
+    assert_eq!(
+        opentide_connectors::drift::policy::platform_of(kind),
+        Some("splunk")
+    );
+    assert_eq!(
+        opentide_connectors::drift::policy::platform_of(POLICY_NAME),
+        Some("sysdig")
+    );
+    assert_eq!(opentide_connectors::drift::policy::platform_of(RULE), None);
 }
 
 // ---- an empty pattern ----

@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **`signature_help` no longer reads a call left open before a `|` as the call the next stage is in.** After `in(ex=main | lookup `, it showed the `in` function's help instead of `lookup`'s. A pipe now ends the calls open in its stage, a `|`, `,` or parenthesis inside a quoted string is text, and a `[` subsearch starts afresh ([#4001](https://github.com/opentidehq/opentide/issues/4001), [#4002](https://github.com/opentidehq/opentide/issues/4002)).

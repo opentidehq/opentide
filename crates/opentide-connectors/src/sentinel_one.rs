@@ -1280,18 +1280,20 @@ pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<
 }
 
 /// The `{data, filter}` envelope an update sends for *request*, in the form
-/// [`unchanged`] takes: the compiled body itself. `None` for a body that is
+/// [`unchanged`] takes: the compiled body itself (the one write's body, when
+/// the dry run shows the writes: [`crate::drift::sent_body`]). `None` for a body that is
 /// not that envelope with a filter naming exactly one scope id, and for a
 /// rule expected disabled whose `data.status` is not `Disabled`: the
 /// comparison is then changed, never a pass.
 pub fn sent_by_update(request: &AuditRequest) -> Option<&Json> {
-    let data = request.body.get("data")?.as_object()?;
-    let filter = request.body.get("filter")?.as_object()?;
+    let body = crate::drift::sent_body(&request.body);
+    let data = body.get("data")?.as_object()?;
+    let filter = body.get("filter")?.as_object()?;
     wanted_scope(filter)?;
     if request.disabled && data.get("status").and_then(Json::as_str) != Some("Disabled") {
         return None;
     }
-    Some(&request.body)
+    Some(body)
 }
 
 /// The fields of *held* that [`unchanged`] rejects against *sent*, each where

@@ -1,0 +1,12 @@
+{
+  "app": "search",
+  "name": "corp_windows_process",
+  "arity": 0,
+  "args": [],
+  "definition": "index=wineventlog sourcetype=\"XmlWinEventLog:Security\" EventCode=4688",
+  "iseval": false,
+  "validation": "",
+  "errormsg": "",
+  "description": "Windows process creation events. Owner: detection engineering.",
+  "sharing": "global"
+}
