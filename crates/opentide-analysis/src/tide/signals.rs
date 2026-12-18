@@ -98,13 +98,15 @@ impl SignalRefKind {
     }
 }
 
-/// A signal definition entry: it has a `uuid` and is no binding. An entry
-/// that holds a `reuse` is a binding, whatever else it carries.
+/// A signal definition entry: it has a `uuid` that holds a name (a string that
+/// is not empty, as `validate` reads it: a padded one is a name) and is no
+/// binding. An entry that holds a `reuse` is a binding, whatever else it
+/// carries.
 fn definition_uuid(item: Node<'_>) -> Option<&str> {
     if item.get("reuse").is_some() {
         return None;
     }
-    item.get("uuid")?.as_str().filter(|u| !u.trim().is_empty())
+    item.get("uuid")?.as_str().filter(|u| !u.is_empty())
 }
 
 fn definitions_of(object: &IndexedObject) -> Vec<SignalDef<'_>> {
@@ -152,12 +154,16 @@ pub enum Claim<'a> {
 #[derive(Debug)]
 pub struct SignalLibrary<'a> {
     workspace: &'a [IndexedObject],
+    /// The objects in index order.
+    objects: Vec<&'a IndexedObject>,
     claims: HashMap<String, Claim<'a>>,
     signals: Vec<SignalDef<'a>>,
 }
 
+/// The key a UUID is compared by: `validate`'s `to_lowercase`, with no
+/// trimming (a padded UUID is not the UUID).
 fn fold(uuid: &str) -> String {
-    uuid.trim().to_ascii_lowercase()
+    uuid.to_lowercase()
 }
 
 fn family_rank(object: &IndexedObject) -> u8 {
@@ -181,8 +187,10 @@ impl<'a> SignalLibrary<'a> {
         });
         let mut claims = HashMap::new();
         let mut signals = Vec::new();
-        for object in objects {
-            if !object.uuid.trim().is_empty() {
+        for &object in &objects {
+            // An object claims its `metadata.uuid` (`IndexedObject::uuid`),
+            // never a top-level `uuid`.
+            if !object.uuid.is_empty() {
                 claims
                     .entry(fold(&object.uuid))
                     .or_insert(Claim::Object(object));
@@ -199,15 +207,31 @@ impl<'a> SignalLibrary<'a> {
         }
         Self {
             workspace,
+            objects,
             claims,
             signals,
         }
     }
 
-    /// What `uuid` names, whatever its case.
+    /// What `uuid` names first, whatever its case: the claim that decides
+    /// whether a definition is in the library. An object's own case is
+    /// [`Self::object`]'s.
     #[must_use]
     pub fn resolve(&self, uuid: &str) -> Option<&Claim<'a>> {
         self.claims.get(&fold(uuid))
+    }
+
+    /// The object `uuid` names, for a reference to an object (an objective's
+    /// `threats`, a rule's `detection_model`): the first object in index order
+    /// with exactly this UUID, as `validate` compares them (a signal's UUID
+    /// is found in any case, an object's is not), and none when a signal
+    /// definition has the UUID first.
+    #[must_use]
+    pub fn object(&self, uuid: &str) -> Option<&'a IndexedObject> {
+        match self.resolve(uuid)? {
+            Claim::Object(_) => self.objects.iter().copied().find(|o| o.uuid == uuid),
+            Claim::Signal(_) => None,
+        }
     }
 
     /// The library definition of `uuid`: none when an object has the UUID
@@ -352,7 +376,7 @@ pub fn reuse_completions(
         .as_deref()
         .map(|value| value.trim().trim_matches(['"', '\'']).trim())
         .unwrap_or("");
-    let lowered = typed.to_ascii_lowercase();
+    let lowered = fold(typed);
     let buffer = Buffer::parse(source);
     let mut bound = buffer.bound;
     bound.remove(&lowered);
@@ -366,13 +390,13 @@ pub fn reuse_completions(
                 buffer
                     .own
                     .as_ref()
-                    .is_none_or(|own| !def.owner.uuid.trim().eq_ignore_ascii_case(own))
+                    .is_none_or(|own| fold(&def.owner.uuid) != fold(own))
             })
             .filter(|def| !bound.contains(&fold(def.uuid)))
             .filter(|def| {
-                let label = format!("{}::{}", def.owner.name, def.name).to_ascii_lowercase();
+                let label = format!("{}::{}", def.owner.name, def.name).to_lowercase();
                 lowered.is_empty()
-                    || def.uuid.to_ascii_lowercase().starts_with(&lowered)
+                    || fold(def.uuid).starts_with(&lowered)
                     || label.contains(&lowered)
             })
             .map(|def| {
@@ -398,7 +422,8 @@ struct Buffer {
     bound: BTreeSet<String>,
     /// The lower-cased UUIDs of the definition entries.
     defined: BTreeSet<String>,
-    /// The buffer's own UUID: the top-level `uuid`, else `metadata.uuid`.
+    /// The buffer's own UUID, the owner of its definitions: its `metadata.uuid`
+    /// (what the object claims), else a top-level `uuid`.
     own: Option<String>,
 }
 
@@ -409,11 +434,13 @@ impl Buffer {
         };
         let root = body.node();
         let own = root
-            .get("uuid")
-            .or_else(|| root.get("metadata").and_then(|m| m.get("uuid")))
+            .get("metadata")
+            .and_then(|m| m.get("uuid"))
             .and_then(Node::as_str)
-            .map(|uuid| uuid.trim().to_owned())
-            .filter(|uuid| !uuid.is_empty());
+            .filter(|uuid| !uuid.is_empty())
+            .or_else(|| root.get("uuid").and_then(Node::as_str))
+            .filter(|uuid| !uuid.is_empty())
+            .map(str::to_owned);
         let mut buffer = Self {
             own,
             ..Self::default()
@@ -522,9 +549,9 @@ mod tests {
     }
 
     #[test]
-    fn bindings_blank_and_non_text_uuids_are_not_definitions() {
+    fn bindings_empty_and_non_text_uuids_are_not_definitions() {
         let signals = format!(
-            "    - reuse: {A}\n    - name: blank\n      uuid: '  '\n    - name: number\n      uuid: 5\n{}",
+            "    - reuse: {A}\n    - name: blank\n      uuid: ''\n    - name: number\n      uuid: 5\n{}",
             def("real", B)
         );
         let o = objective("/w/o.yaml", 3, "objective::1.1", "", &signals);
@@ -970,5 +997,111 @@ mod tests {
         let source = format!("{head}    - reuse: {A}\n");
         let at = source.find("reuse").unwrap() + 2;
         assert!(!hover(&source, at).unwrap_or_default().contains("(signal)"));
+    }
+
+    // The rules below are `opentide-workspace`'s (`Index::claims`,
+    // `rebuild_signals`): the editor and `validate` must name the same owner.
+
+    #[test]
+    fn an_object_is_found_by_its_exact_uuid_and_a_signal_in_any_case() {
+        let threat = plain("/w/t.yaml", "threat", A);
+        let owner = objective("/w/a.yaml", 1, "objective::1.0", "", &def("alpha", B));
+        let workspace = [threat, owner];
+        let library = SignalLibrary::new(&workspace);
+        // Claimed in any case, so a signal cannot take it...
+        assert!(matches!(
+            library.resolve(&A.to_uppercase()),
+            Some(Claim::Object(_))
+        ));
+        assert!(library.signal(&A.to_uppercase()).is_none());
+        // ...but an object reference names it only as the object writes it.
+        assert_eq!(library.object(A).unwrap().path, "/w/t.yaml");
+        assert!(library.object(&A.to_uppercase()).is_none());
+        // A signal is found in any case, and is no object.
+        assert_eq!(library.signal(&B.to_uppercase()).unwrap().name, "alpha");
+        assert!(library.object(B).is_none());
+        assert!(library.object("nothing").is_none());
+    }
+
+    #[test]
+    fn two_objects_in_two_cases_each_keep_their_own_exact_uuid() {
+        let upper = plain("/w/a.yaml", "rule", &A.to_uppercase());
+        let lower = plain("/w/b.yaml", "rule", A);
+        let workspace = [lower, upper];
+        let library = SignalLibrary::new(&workspace);
+        assert_eq!(library.object(A).unwrap().path, "/w/b.yaml");
+        assert_eq!(library.object(&A.to_uppercase()).unwrap().path, "/w/a.yaml");
+    }
+
+    #[test]
+    fn a_padded_uuid_is_not_trimmed_and_a_blank_one_is_a_name() {
+        let signals = format!(
+            "    - name: blank\n      uuid: '  '\n    - name: padded\n      uuid: ' {A} '\n"
+        );
+        let o = objective("/w/o.yaml", 1, "objective::1.1", "", &signals);
+        let workspace = [o];
+        let library = SignalLibrary::new(&workspace);
+        // `holds_name`: any non-empty string is a UUID, and none is trimmed.
+        assert_eq!(library.signals().len(), 2);
+        assert!(library.signal("  ").is_some());
+        assert_eq!(library.signal(&format!(" {A} ")).unwrap().name, "padded");
+        assert!(library.signal(A).is_none());
+    }
+
+    #[test]
+    fn the_case_fold_is_validates_to_lowercase() {
+        let o = objective(
+            "/w/o.yaml",
+            1,
+            "objective::1.0",
+            "",
+            &def("accent", "\u{c9}CLAIR"),
+        );
+        let workspace = [o];
+        let library = SignalLibrary::new(&workspace);
+        assert!(library.signal("\u{e9}clair").is_some());
+    }
+
+    #[test]
+    fn a_family_after_the_rules_claims_last_and_paths_sort_by_bytes() {
+        let other = plain("/w/0.yaml", "visibility", A);
+        let rule = plain("/w/z.yaml", "rule", A);
+        let upper = plain("/w/B.yaml", "threat", B);
+        let lower = plain("/w/a.yaml", "threat", &B.to_uppercase());
+        let workspace = [other, rule, lower, upper];
+        let library = SignalLibrary::new(&workspace);
+        assert!(matches!(library.resolve(A), Some(Claim::Object(o)) if o.object_type == "rule"));
+        // `B` sorts before `a` in byte order.
+        assert!(matches!(library.resolve(B), Some(Claim::Object(o)) if o.path == "/w/B.yaml"));
+    }
+
+    #[test]
+    fn completion_leaves_out_the_buffers_own_definitions_by_its_metadata_uuid() {
+        // A top-level `uuid` and a `metadata.uuid` that differ: the object
+        // claims its `metadata.uuid`, and the signals belong to it.
+        let owner = objective(
+            "/w/a.yaml",
+            1,
+            "objective::1.1",
+            "",
+            &(def("alpha", A) + &def("bee", B)),
+        );
+        let other = objective(
+            "/w/b.yaml",
+            2,
+            "objective::1.1",
+            "",
+            &def("gamma", "00000000-0000-4000-8004-0000000000c1"),
+        );
+        let workspace = [owner, other];
+        let source = "name: c\nuuid: 00000000-0000-4000-8002-000000000002\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+        let cursor = yaml_cursor(source, source.len());
+        let labels: Vec<String> = reuse_completions(source, "objective::1.1", &cursor, &workspace)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        // Owned by O1 (its `metadata.uuid`): left out; O2's stays.
+        assert_eq!(labels, ["O2::gamma"]);
     }
 }

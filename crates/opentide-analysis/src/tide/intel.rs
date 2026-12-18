@@ -119,7 +119,7 @@ pub fn hover_tide(source: &str, offset: usize, workspace: &[IndexedObject]) -> O
         if let Some(uuid) = extract_uuid(value) {
             let library = crate::tide::signals::SignalLibrary::new(workspace);
             let object = match library.resolve(&uuid) {
-                Some(crate::tide::signals::Claim::Object(o)) => Some(*o),
+                Some(crate::tide::signals::Claim::Object(_)) => library.object(&uuid),
                 Some(crate::tide::signals::Claim::Signal(_)) => {
                     if let Some(md) = crate::tide::signals::signal_hover(
                         &cursor,
@@ -129,7 +129,7 @@ pub fn hover_tide(source: &str, offset: usize, workspace: &[IndexedObject]) -> O
                     ) {
                         return Some(md);
                     }
-                    workspace.iter().find(|o| o.uuid == uuid)
+                    None
                 }
                 None => None,
             };

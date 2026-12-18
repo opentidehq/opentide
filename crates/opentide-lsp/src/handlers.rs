@@ -2240,7 +2240,9 @@ fn handle_definition(
     // The UUID goes to its first claim: an object, else a signal definition.
     let library = opentide_analysis::tide::SignalLibrary::new(&workspace);
     match library.resolve(&uuid)? {
-        opentide_analysis::tide::SignalClaim::Object(object) => {
+        opentide_analysis::tide::SignalClaim::Object(_) => {
+            // An object is found by its exact UUID, as `validate` does.
+            let object = library.object(&uuid)?;
             object_location(&host, &object.path, &object.uuid)
                 .map(lsp::GotoDefinitionResponse::Scalar)
         }
