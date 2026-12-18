@@ -37,6 +37,16 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 filter = 'binary_id(/::long_runs$/) and not test(/::/)'
 threads-required = 2
 
+# The fuzz replays' fixed random runs on whole generated workspaces (opentide-fuzz's
+# tests/replay.rs): 400 inputs that each load, edit, validate and lint a workspace, about a
+# minute of one core in a debug build. With eight tests on four cores, `index_random` had a
+# quarter to half a core and crept from two to four minutes, then passed the five-minute kill
+# (push run on 00f8c6e49, where it takes 56 s alone, as on the commit before). Two slots each,
+# as for the long runs above.
+[[profile.default.overrides]]
+filter = 'binary_id(opentide-fuzz::replay) and test(/^(index|fix|sysdig_falco)_random$/)'
+threads-required = 2
+
 [profile.fast]
 # Leaves out what spawns a server, runs Python or walks a long corpus: the
 # language server over stdio, its randomised differential test (about half a
