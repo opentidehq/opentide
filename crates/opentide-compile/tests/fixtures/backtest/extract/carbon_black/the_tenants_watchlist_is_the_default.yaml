@@ -1,0 +1,8 @@
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/cb-threathunter/latest/watchlist-api/
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-api-processes/
+# Source: RFC 0023 Appendix A.11
+# Behaviour: a block that names no watchlist uses the tenant's setup.watchlist, as deploy does
+setup:
+  watchlist: Liste par défaut 東京
+block:
+  query: "process_name:rundll32.exe"

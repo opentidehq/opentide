@@ -1,0 +1,10 @@
+# drift 1.7: a Sysdig kind narrowed to sysdig, and a rule kind narrowed to sysdig, are valid.
+[[policy]]
+kind = "sysdig_policy_name"
+platform = "sysdig"
+direction = "repository"
+
+[[policy]]
+kind = "rule"
+platform = "sysdig"
+direction = "tenant"

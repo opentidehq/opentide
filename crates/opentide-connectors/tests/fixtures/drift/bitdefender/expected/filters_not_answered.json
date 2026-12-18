@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": [],
@@ -6,6 +7,5 @@
       "observed": null,
       "path": "settings.filters"
     }
-  ],
-  "in_sync": false
+  ]
 }

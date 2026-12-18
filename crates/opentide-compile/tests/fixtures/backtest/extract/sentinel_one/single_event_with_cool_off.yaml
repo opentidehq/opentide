@@ -1,0 +1,9 @@
+# Source: https://www.sentinelone.com/platform/singularity-complete/
+# Source: RFC 0023 Appendix A.7
+# Behaviour: condition.cool_off silences the rule for its duration after an alert
+block:
+  condition:
+    type: Single Event
+    single_event:
+      query: "event.type = 'Process Creation' AND tgt.process.name = 'mimikatz.exe'"
+    cool_off: 30m

@@ -99,8 +99,29 @@ fn details_response_and_cool_off_are_sent() {
     );
     assert_eq!(
         compact(&rule("", &block), SITE),
-        r#"{"data":{"expirationMode":"Temporary","name":"Own name","description":"Own text","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Login\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSetting":{"renotifyMinutes":120}},"filter":{"siteIds":["123"]}}"#
+        r#"{"data":{"expirationMode":"Temporary","name":"Own name","description":"Own text","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Login\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSettings":{"renotifyMinutes":120}},"filter":{"siteIds":["123"]}}"#
     );
+}
+
+/// opentide#3599: SentinelOne's `PostRuleSchema` (Management Console API
+/// reference, github.com/Sentinel-One/ai-siem
+/// `mgmt-console-api/references/tags/Custom_Detection_Rule.md`) names the
+/// member `coolOffSettings`, and SentinelOne's detection-as-code examples set
+/// `coolOffSettings.renotifyMinutes`; `coolOffSetting` is not a member.
+#[test]
+fn the_cool_off_is_the_plural_member_and_never_the_singular() {
+    let block = format!("{SINGLE}      cool_off: 45m\n");
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    let data = body.get("data").unwrap().as_object().unwrap();
+    assert_eq!(
+        data.get("coolOffSettings").unwrap().to_compact(),
+        r#"{"renotifyMinutes":45}"#
+    );
+    assert!(data.get("coolOffSetting").is_none(), "{data:?}");
+    // No cool-off sends neither name.
+    let bare = compiled(&rule("", SINGLE), SITE).unwrap();
+    let data = bare.get("data").unwrap().as_object().unwrap();
+    assert!(data.get("coolOffSettings").is_none() && data.get("coolOffSetting").is_none());
 }
 
 #[test]

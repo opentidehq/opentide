@@ -30,6 +30,8 @@
 use opentide_schema::platforms::PlatformId;
 
 pub mod answer;
+#[doc(hidden)]
+pub mod backtest;
 pub mod bitdefender;
 pub mod carbon_black;
 pub mod connector;
@@ -198,6 +200,59 @@ pub fn deploy_connection(
         &deploy_http_settings(platform),
         explicit_proxy,
     )
+}
+
+/// [`connect`] as a backtest opens a tenant: *setup* with the credentials
+/// of the tenant's `[tenants.backtest]` *table* in their place
+/// ([`tenant::backtest_setup`]), on *settings* (the timeout and retries no tenant key sets) with a client that reads for the platform's [`backtest::Limits::request_timeout`] ([`HttpClient::with_read_timeout`]), always in [`credentials::Mode::Required`]: a backtest reaches the tenant. Returns what
+/// the table makes of the run: the credential the connection holds
+/// ([`credentials::CredentialSource`]) and `native_jobs`. A deploy, a query and
+/// a drift run never call this, so they never read the table.
+///
+/// # Errors
+///
+/// As [`connect`], and [`tenant::backtest_setup`]'s. An unset variable is
+/// [`ConnectorError::MissingCredential`] naming the variable;
+/// [`tenant::unset_variables`] lists every unset one.
+pub fn backtest_connection(
+    platform: &str,
+    name: &str,
+    setup: &opentide_core::json::Object,
+    table: Option<&opentide_core::json::Object>,
+    env: &Environment,
+    settings: &HttpSettings,
+    explicit_proxy: Option<&str>,
+) -> Result<(Tenant, HttpClient, tenant::Backtest), ConnectorError> {
+    let (merged, backtest) = match table {
+        Some(table) => tenant::backtest_setup(platform, name, setup, table)?,
+        None => (setup.clone(), tenant::Backtest::SETUP),
+    };
+    let tenant = Tenant::from_setup(
+        platform,
+        name,
+        &merged,
+        env,
+        credentials::Mode::Required,
+        settings,
+    )?;
+    // The transport gives every call the client's read timeout, which a
+    // request's own timeout cannot lengthen: the client waits as long as the
+    // platform's backtester lets one request wait. Only the read side: the
+    // tenant's `timeout` stays its connect timeout.
+    let http = match builtin_with(env)
+        .get(platform)
+        .and_then(|found| found.backtester())
+    {
+        Some(backtester) => HttpClient::with_read_timeout(
+            &tenant.label,
+            &tenant.http,
+            backtest::exec::read_timeout(&backtester.limits(), &tenant.http),
+            env,
+            explicit_proxy,
+        )?,
+        None => HttpClient::new(&tenant.label, &tenant.http, env, explicit_proxy)?,
+    };
+    Ok((tenant, http, backtest))
 }
 
 /// The built-in platforms with a connector, in the platform table's order

@@ -5,4 +5,5 @@
 //! (`data/catalogs/`), nor the object catalogue ([`crate::catalogue`]).
 
 pub mod falco;
+pub mod splunk;
 pub mod sysdig;

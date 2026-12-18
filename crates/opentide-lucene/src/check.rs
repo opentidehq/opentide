@@ -830,9 +830,12 @@ fn range_operator(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagn
         return;
     }
     let field = node.field().map_or("", |f| f.text(source));
-    let next = node
-        .next_sibling()
-        .filter(|n| n.kind() == K::TermQuery && source.get(node.end()..n.start()) == Some(" "));
+    // The value is the next term, whatever whitespace is between: the query
+    // parser splits terms on any run of it, so `f:>  10` and `f:>` then `10`
+    // on the next line are `f:>` and `10`, as `f:> 10` is. Only whitespace can
+    // stand between two terms of one clause (an operator such as `AND` or `!`
+    // makes the next node something other than a term).
+    let next = node.next_sibling().filter(|n| n.kind() == K::TermQuery);
     let mut d = Diagnostic::warning(
         codes::LUCENE_RANGE_OPERATOR,
         format!(

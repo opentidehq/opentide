@@ -16,7 +16,7 @@ xtask --`): the repository's Rust tooling, as a workspace member that is never p
 | `codegen [--check]` | The artifacts generated from the Rust model (`opentide_schema::generate`, UC-1.8 #814; `src/codegen.rs`): writes the committed platform templates (`src/opentide/schemas/data/platform_templates`), each revision's editor schema in `data/catalogs/tide/schemas/` (bundled configuration, no workspace objects, enum essays shortened), the language server's catalogs and the diagnostics reference; `--check` fails when one is stale. It also generates the typed AST of every `crates/opentide-<lang>/src/<lang>.ungram` (and the toolkit's test grammar) into `src/generated/ast.rs` beside it (`src/astgen.rs`, `ungrammar` 1.16.1, formatted by the pinned rustfmt; epic #1219): see `crates/opentide-parse/AGENTS.md`. CI's `Engine lint` job runs it. The comparisons with the oracle's recordings (`--oracle`) were retired with them (#1142); `src/verdict.rs` stays for the schema probes' test |
 | `cassettes check`, `cassettes list` | The recorded-HTTP cassettes (UC-4.1, #831, `src/cassettes.rs`) of `tests/cassettes/scenarios.toml`, recorded from the oracle (`cassettes record` was retired with it, #1142): `check` fails on a digest that does not match (a hand edit), on anything redaction would still change and on a scenario without its cassette. A snapshot case with `cassette = "<scenario>"` is served from it by a replaying proxy, and fails unless its requests are the cassette's |
 | `bench [--engine python\|rust] [--scale 1\|10] [--json]`, `bench --check BUDGETS BENCH.json [--previous FILE]` | Runs the plan section 11 benchmarks on the heavy workspace and holds the result to [`tests/bench/budgets.toml`](../tests/bench/budgets.toml) and the base branch's last result (below) |
-| `throughput [--check\|--record] [--language L ...] [--runs N] [--budgets FILE]` | Each language's parse and full analysis, over its short corpus and its external public rules, counted with callgrind (valgrind required) in the bench binary's own instructions (within 3%) and its calls into the allocator (within 2 calls), and held to [`tests/bench/instructions.toml`](../tests/bench/instructions.toml) (`src/throughput.rs`, #1571, [ADR 0014](../docs/internal/adr/0014-analysis-performance.md)). `--check` leaves `target/throughput/counts.json` (every count beside its budget), which CI keeps from each push to `development` for the nightly's drift check (`scripts/ci/throughput_drift.py`, #2507). The languages and inputs are the bench binary's (`crates/opentide-analysis/benches/throughput.rs`, one row a language); `--record` writes the budgets. The same command counts the **first use of each embedded dataset** (`datasets` in the budgets: the decode of its blob and, for the ATT&CK vocabulary, the Tide vocabularies and the KQL reference, what the first reader parses, #1743), from `crates/opentide-analysis/benches/datasets.rs` (`--language datasets` for that table alone), and a **deploy plan's modifiers** (`modifiers`: 1 000 rules × 10 tenants × 5 modifiers through `rule_for_tenant`, #3401) from `crates/opentide-compile/benches/modifiers.rs` (`--language modifiers`). Wall time and MB/s: `cargo bench -p opentide-analysis --bench throughput` ([`docs/engine/THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)) |
+| `throughput [--check\|--record\|--record-from COUNTS] [--language L ...] [--runs N] [--budgets FILE]` | Each language's parse and full analysis, over its short corpus and its external public rules, counted with callgrind (valgrind required) in the bench binary's own instructions (within 1% where the budgets were recorded, 3% elsewhere) and its calls into the allocator (within 2 calls), and held to [`tests/bench/instructions.toml`](../tests/bench/instructions.toml) (`src/throughput.rs`, #1571, [ADR 0014](../docs/internal/adr/0014-analysis-performance.md)). `--check` leaves `target/throughput/counts.json` (every count beside its budget, and each of its runs), which CI keeps from each push to `development` for the nightly's drift check (`scripts/ci/throughput_drift.py`, #2507), and on GitHub Actions prints it in the job's log. The languages and inputs are the bench binary's (`crates/opentide-analysis/benches/throughput.rs`, one row a language); `--record` writes the budgets, and `--record-from` writes them from a check's counts (its `counts.json`, its `throughput-profiles` artifact's folder or its job's log), by the same rules, refusing counts of another environment than the file names: how the budgets are recorded from CI's pinned runner ([`docs/engine/THROUGHPUT.md`](../docs/engine/THROUGHPUT.md), "Record the budgets"). The same command counts the **first use of each embedded dataset** (`datasets` in the budgets: the decode of its blob and, for the ATT&CK vocabulary, the Tide vocabularies and the KQL reference, what the first reader parses, #1743), from `crates/opentide-analysis/benches/datasets.rs` (`--language datasets` for that table alone), and a **deploy plan's modifiers** (`modifiers`: 1 000 rules × 10 tenants × 5 modifiers through `rule_for_tenant`, #3401) from `crates/opentide-compile/benches/modifiers.rs` (`--language modifiers`). Wall time and MB/s: `cargo bench -p opentide-analysis --bench throughput` ([`docs/engine/THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)) |
 | `vocab sync [--check]`, `vocab sentinel-attack [--check] [--stix-dir DIR]` | The vocabularies (UC-1.6, #812, `src/vocab/`): the bundled vocabularies and schema pins against `opentidehq/specifications` and the lockfile (CI's drift gate runs `--check`); Sentinel's ATT&CK v18 list from MITRE's STIX bundles |
 | `vocab ingest [--check\|--apply] [--no-fetch] [--stix-dir DIR] [--misp-url URL] [--specifications DIR] [--now TIMESTAMP]` | The weekly ATT&CK and MISP ingest (UC-6.3, `src/vocab/ingest/`; `.github/workflows/vocab-upstream.yml`): the latest STIX release and the MISP galaxy merged into the specifications' `att&ck`, `att&ck.groups`, `mitigations`, `datasources` and `actors` with RFC 0003 per-key versions; `--apply` writes them and runs `vocab sync`. The same data as the removed Python ingest's files, written by the `toml` crate (`ingest/value.rs`; the comparison is in [`scripts/vocabulary/README.md`](../scripts/vocabulary/README.md)) |
 | `spec-fields [--specifications DIR] [--list]` | Every Rust model field's description (`revision_model_schema` of each object revision, every `$defs` model it reaches) against its row in the specifications' field tables (`src/spec_fields.rs`, UC-6.3): the Python check of the Pydantic docstrings, ported; deliberate rewrites in `REWRITTEN`; every platform of the registry needs `specs/platforms/<id>-1.0.md` with a matching row; exits 2 without a checkout and 1 when under 100 rows match or a platform has no spec. CI's `lint` job, when the models change |
@@ -80,7 +80,9 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   (a run at scale 10 reuses its own; `--workspace DIR` has no large one and reports the scenario as not implemented).
   It is the scale where a keystroke's bookkeeping showed (#2122); its budget is an absolute `target_s`.
 - `--check` (`src/bench/check.rs`) fails a median or peak RSS more than `policy.regression` (10%)
-  over the base branch's last result (`--previous`) or over the oracle baseline in the budgets
+  over the base branch's last results (`--previous`: one report or a JSON array of them; the
+  median of the last three comparable ones, each command's time and RSS on their own, or the
+  last one alone with fewer: below) or over the oracle baseline in the budgets
   (`python`), and a rust result over the absolute plan section 11 target (a time target + 10%:
   two runners of one CPU model differ by that much; or, where a
   `target_waiver` names the work item that will meet it, more than 10% over the Rust baseline;
@@ -94,8 +96,8 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   with `accepted_engine`, `accepted_unix` (its merge time: not before 2020, and a run older
   than it fails) and `accepted_s` / `accepted_rss_mib` (what it was measured at). A last
   result measured before then is not compared with for that command; the run is held to
-  the accepted numbers + 10% and to its absolute budget instead, and the next run on the
-  base branch becomes its reference. Record it with the profile that explains the change,
+  the accepted numbers + 10% and to its absolute budget instead, and the results on the
+  base branch since then become its reference (the last one alone until there are three). Record it with the profile that explains the change,
   as `[commands.lint]` does. With `--require-reference`
   (CI), a measured command that no baseline, target or comparable previous result applies to
   fails, and so does a report without a CPU model. It prints, and with `--summary` appends, a
@@ -106,9 +108,17 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   no entry, times get the slowest recorded + `cross_cpu_regression` (20%). RSS keeps 10%. The
   workspace digest in the report must equal `[baseline] digest`. A previous result counts only with the same engine,
   oracle, workspace, run count and CPU model; GitHub's `ubuntu-24.04` runners come on several
-  CPUs, so CI looks for the newest successful development run on the same CPU. One measured
+  CPUs, so CI gathers the newest three successful development runs on the same CPU
+  (`scripts/ci/bench_reference.py`). One measured
   before the recorded reference (`[policy] reference_unix`) does not count: a CPU model last
   seen many merges back would hold a run to that whole interval, and stay red.
+- The reference of a command is the median of the last `REFERENCE_RESULTS` (3) comparable
+  results that measured it (since its accepted change, if one is recorded), its time and its
+  RSS each on their own; with fewer, the last one alone, and the summary and a note say so. A
+  red run never becomes a reference, so one fast runner's result held every later night of its
+  CPU model to it and kept them red with no regression in the code (#3733: the EPYC 7763's
+  `validate_clean` at 0.234 s against 0.273 to 0.279 s on its other nights). The tolerance
+  stays 10%, and a slow outlier among the three does not loosen it either.
 - Peak RSS has a floor: on Linux `exec` records the high-water mark of the memory a child shared
   with xtask until then, so a child's `ru_maxrss` is at least xtask's mark at the spawn. xtask
   resets its own mark to its current RSS before each spawn (`/proc/self/clear_refs`), generates
@@ -135,9 +145,10 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   process of the test binary, alone (`bench::measured_alone`), under `cargo test` and nextest alike.
 - `XTASK_BENCH_INJECT_SLEEP_MS` is test-only: a sleep inside every measured run's timed window.
   `tests/bench.rs` proves that it makes the check fail.
-- CI: [`bench.yml`](../.github/workflows/bench.yml). "The last result" (`--previous`, named after the branch in the messages)
-  is the last result of the workflow's comparison base, `BASE_BRANCH`: `development`
-  (its nightly and manual runs). Only the rust engine is given a last result:
+- CI: [`bench.yml`](../.github/workflows/bench.yml). "The last results" (`--previous`, named after the branch in the messages)
+  are the last results of the workflow's comparison base, `BASE_BRANCH`: `development`
+  (its nightly and manual runs), on the run's CPU model, which `bench_reference.py` writes to
+  `previous/bench.json` as an array, newest first. Only the rust engine is given last results:
   the python engine is a fixed PyPI wheel no change here touches, so a 10% rule against its last
   result measured the runner (one CPU model's runs differed by up to 27%, every command together)
   and it is held to the oracle baseline of its CPU alone. Re-record the baseline only from a CI run

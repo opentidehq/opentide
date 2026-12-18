@@ -88,6 +88,7 @@ fn validate(ws: &Workspace, check: Option<Check>) -> Validation {
     ws.validate(&ValidateOptions {
         check,
         compile_check: Some(&Compilers),
+        drift_policy: None,
         ..ValidateOptions::default()
     })
 }
@@ -220,6 +221,7 @@ fn every_compile_code_fails_the_schema_check() {
         }
         let validation = corpus(&[]).validate(&ValidateOptions {
             compile_check: Some(&One(code)),
+            drift_policy: None,
             ..ValidateOptions::default()
         });
         assert!(
@@ -482,4 +484,135 @@ fn two_harfanglab_rules_of_one_yara_name_fail_validate() {
         }
     }
     assert_eq!(validation.exit_code(), 1);
+}
+
+// --- backtest.toml against the catalogue (#3635) ---------------------------------------------
+
+const BACKTEST_FILE: &str = "/ws/.opentide/configurations/backtest.toml";
+const SENTINEL_FILE: &str = "/ws/.opentide/configurations/platforms/sentinel.toml";
+
+/// The corpus with one Sentinel tenant, `sentinel-prod`, and `backtest.toml`
+/// holding `text`.
+fn with_backtest(text: &str) -> Workspace {
+    let platform = "[platform]\nenabled = true\nname = \"Microsoft Sentinel\"\n\n[[tenants]]\nname = \"sentinel-prod\"\n";
+    corpus_with(
+        &[],
+        &[
+            (SENTINEL_FILE, platform.to_owned()),
+            (BACKTEST_FILE, text.to_owned()),
+        ],
+    )
+}
+
+fn backtest_validate(ws: &Workspace) -> Validation {
+    ws.validate(&ValidateOptions {
+        check: Some(Check::Configuration),
+        compile_check: Some(&Compilers),
+        today: Some(jiff::civil::date(2026, 12, 13)),
+        ..ValidateOptions::default()
+    })
+}
+
+fn backtest_findings(validation: &Validation) -> Vec<(String, Vec<String>, bool)> {
+    validation
+        .report
+        .issues
+        .iter()
+        .chain(&validation.report.warnings)
+        .filter(|issue| issue.code.starts_with("backtest_"))
+        .map(|issue| {
+            (
+                issue.code.clone(),
+                issue.field_path.clone(),
+                issue.file_path.as_deref() == Some(Path::new(BACKTEST_FILE)),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_sound_budget_file_has_no_catalogue_finding() {
+    let ws = with_backtest(&format!(
+        "[[overrides]]\nname = \"high\"\nconditions = {{ severity = [\"High\"], tenants = [\"sentinel-prod\"], platforms = [\"sentinel\"], status = [\"STAGING\"] }}\ndaily_mean = 2\ndaily_peak = 10\n\n\
+         [[exceptions]]\nname = \"DET-1\"\nrule = \"{SENTINEL_UUID}\"\ntenants = [\"sentinel-prod\"]\ndaily_mean = 6\ndaily_peak = 30\nreason = \"r\"\nowner = \"o\"\nexpires = 2027-01-15\n"
+    ));
+    assert_eq!(backtest_findings(&backtest_validate(&ws)), vec![]);
+}
+
+#[test]
+fn the_catalogue_codes_are_found_in_the_workspace_file_at_the_entry() {
+    let ws = with_backtest(&format!(
+        "[[overrides]]\nname = \"fine\"\nconditions = {{ severity = [\"Low\"] }}\ndaily_mean = 1\ndaily_peak = 5\n\n\
+         [[overrides]]\nname = \"lowercase\"\nconditions = {{ severity = [\"High\", \"high\"] }}\ndaily_mean = 2\ndaily_peak = 10\n\n\
+         [[exceptions]]\nname = \"loud\"\nrule = \"{SENTINEL_UUID}\"\ntenants = [\"sentinel-prod\", \"gone\"]\ndaily_mean = 60\nreason = \"r\"\nowner = \"o\"\nexpires = 2027-01-15\n\n\
+         [[exceptions]]\nname = \"twice\"\nrule = \"{SENTINEL_UUID}\"\ntenants = [\"sentinel-prod\"]\ndaily_mean = 3\ndaily_peak = 9\nreason = \"r\"\nowner = \"o\"\nexpires = 2027-01-15\n"
+    ));
+    let path = |parts: &[&str]| parts.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        backtest_findings(&backtest_validate(&ws)),
+        [
+            // `validate` lists its findings by file, then key path.
+            (
+                "backtest_peak_below_mean".to_owned(),
+                path(&["exceptions", "0", "daily_mean"]),
+                true
+            ),
+            (
+                "backtest_exception_overlap".to_owned(),
+                path(&["exceptions", "1"]),
+                true
+            ),
+            (
+                "backtest_unknown_selector".to_owned(),
+                path(&["overrides", "1", "conditions", "severity", "1"]),
+                true
+            ),
+            // The warning is listed after the errors.
+            (
+                "backtest_exception_stale".to_owned(),
+                path(&["exceptions", "0", "tenants", "1"]),
+                true
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_file_with_an_error_of_its_own_runs_no_catalogue_check() {
+    let ws = with_backtest(
+        "[[overrides]]\nname = \"lowercase\"\nconditions = { severity = [\"high\"] }\ndaily_mean = 2\ndaily_peak = 10\n\n[budget]\nbreach = \"fail\"\n",
+    );
+    let found = backtest_findings(&backtest_validate(&ws));
+    assert_eq!(
+        found
+            .iter()
+            .map(|(code, _, _)| code.as_str())
+            .collect::<Vec<_>>(),
+        ["backtest_invalid_value"]
+    );
+}
+
+#[test]
+fn a_host_without_the_hook_reports_no_catalogue_code() {
+    struct Silent;
+    impl CompileCheck for Silent {
+        fn check(
+            &self,
+            _: &Workspace,
+            rules: &[CompileRule<'_>],
+            _: &std::collections::BTreeSet<String>,
+        ) -> Vec<Vec<CompileFailure>> {
+            rules.iter().map(|_| Vec::new()).collect()
+        }
+    }
+    let ws = with_backtest(
+        "[[overrides]]\nname = \"lowercase\"\nconditions = { severity = [\"high\"] }\ndaily_mean = 2\ndaily_peak = 10\n",
+    );
+    let validation = ws.validate(&ValidateOptions {
+        check: Some(Check::Configuration),
+        compile_check: Some(&Silent),
+        today: Some(jiff::civil::date(2026, 12, 13)),
+        ..ValidateOptions::default()
+    });
+    assert_eq!(backtest_findings(&validation), vec![]);
 }

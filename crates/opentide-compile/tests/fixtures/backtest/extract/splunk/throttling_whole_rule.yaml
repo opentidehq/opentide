@@ -1,0 +1,14 @@
+# Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
+# Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: trigger.throttling with no fields suppresses the whole search for its duration
+block:
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      lookback: 1h
+  trigger:
+    type: once
+    throttling:
+      duration: 90s

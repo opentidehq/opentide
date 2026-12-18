@@ -1,0 +1,53 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@x:[1 TO 5] @t:[2024-01-01T00:00:00 TO now] @x:[-5 TO 5] @y:{a TO *}",
+    "diagnostics": [
+      {
+        "code": "datadog_range",
+        "severity": "error",
+        "range": "0:60-0:68",
+        "message": "Logs Search refuses an open range bound (`incomplete range query`; a detection rule takes it): write `>a` instead"
+      }
+    ],
+    "tokens": [
+      "0:0-0:2 property",
+      "0:2-0:3 operator",
+      "0:3-0:4 punctuation.bracket",
+      "0:4-0:5 number",
+      "0:6-0:8 keyword",
+      "0:9-0:10 number",
+      "0:10-0:11 punctuation.bracket",
+      "0:12-0:14 property",
+      "0:14-0:15 operator",
+      "0:15-0:16 punctuation.bracket",
+      "0:16-0:29 string",
+      "0:30-0:32 string",
+      "0:33-0:35 string",
+      "0:36-0:38 keyword",
+      "0:39-0:42 string",
+      "0:42-0:43 punctuation.bracket",
+      "0:44-0:46 property",
+      "0:46-0:47 operator",
+      "0:47-0:48 punctuation.bracket",
+      "0:49-0:50 string",
+      "0:51-0:53 keyword",
+      "0:54-0:55 number",
+      "0:55-0:56 punctuation.bracket",
+      "0:57-0:59 property",
+      "0:59-0:60 operator",
+      "0:60-0:61 punctuation.bracket",
+      "0:61-0:62 string",
+      "0:63-0:65 keyword",
+      "0:66-0:67 operator",
+      "0:67-0:68 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

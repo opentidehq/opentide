@@ -1,0 +1,46 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "((((((((((proc.name = a))))))))))",
+    "diagnostics": [
+      {
+        "code": "falco_no_evttype",
+        "severity": "warning",
+        "range": "0:0-0:33",
+        "message": "the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 punctuation.bracket",
+      "0:1-0:2 punctuation.bracket",
+      "0:2-0:3 punctuation.bracket",
+      "0:3-0:4 punctuation.bracket",
+      "0:4-0:5 punctuation.bracket",
+      "0:5-0:6 punctuation.bracket",
+      "0:6-0:7 punctuation.bracket",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:9 punctuation.bracket",
+      "0:9-0:10 punctuation.bracket",
+      "0:10-0:19 property",
+      "0:20-0:21 operator",
+      "0:22-0:23 string",
+      "0:23-0:24 punctuation.bracket",
+      "0:24-0:25 punctuation.bracket",
+      "0:25-0:26 punctuation.bracket",
+      "0:26-0:27 punctuation.bracket",
+      "0:27-0:28 punctuation.bracket",
+      "0:28-0:29 punctuation.bracket",
+      "0:29-0:30 punctuation.bracket",
+      "0:30-0:31 punctuation.bracket",
+      "0:31-0:32 punctuation.bracket",
+      "0:32-0:33 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

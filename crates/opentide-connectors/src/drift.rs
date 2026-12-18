@@ -31,8 +31,10 @@
     )
 )]
 pub mod path;
+pub mod policy;
 
 use opentide_compile::Json;
+use opentide_schema::platforms::PlatformId;
 use path::Segment;
 
 /// What kind of difference a field has.
@@ -77,8 +79,10 @@ pub struct Difference {
 
 impl Difference {
     /// `{"path", "kind", "expected", "observed", "direction",
-    /// "expressible"}`: no write-back exists yet (RFC 0024 section 14), so
-    /// `direction` is `null` and `expressible` is `false`.
+    /// "expressible"}`, `direction` `null` and `expressible` `false`: a
+    /// difference alone knows neither its object's kind nor the drift
+    /// policy, so the report sets both (the command line's drift finding,
+    /// from the policy and the write-back engine's reverse mappings).
     pub fn to_json(&self) -> Json {
         let mut object = opentide_compile::json::Object::new();
         object.insert("path".into(), Json::Str(self.path.clone()));
@@ -254,6 +258,50 @@ fn is_secret(profile: &Profile, at: &[Segment]) -> bool {
         .any(|secret| path::covers_text(secret, at))
 }
 
+/// The `secrets` patterns of *platform*'s drift profile: the paths under
+/// which nothing is printed. None for a platform without a profile of its
+/// own (CrowdStrike, Bitdefender) or a plugin's.
+#[must_use]
+pub fn secrets_of(platform: &str) -> &'static [&'static str] {
+    PlatformId::parse(platform)
+        .and_then(profile_of)
+        .map_or(&[], |profile| profile.secrets)
+}
+
+/// The drift profile of a built-in platform, `None` for one whose read-back
+/// compares with [`Profile::default`] (CrowdStrike, Bitdefender): a platform
+/// added to the registry fails to compile here until it says which.
+fn profile_of(platform: PlatformId) -> Option<&'static Profile> {
+    match platform {
+        PlatformId::Sentinel => Some(&crate::sentinel::DRIFT),
+        PlatformId::MicrosoftDefender => Some(&crate::microsoft_defender::DRIFT),
+        PlatformId::Splunk => Some(&crate::splunk::DRIFT),
+        PlatformId::SentinelOne => Some(&crate::sentinel_one::DRIFT),
+        PlatformId::Harfanglab => Some(&crate::harfanglab::DRIFT),
+        PlatformId::CarbonBlackCloud => Some(&crate::carbon_black::DRIFT),
+        PlatformId::Elastic => Some(&crate::elastic::DRIFT),
+        PlatformId::Sysdig => Some(&crate::sysdig::DRIFT),
+        PlatformId::Graylog => Some(&crate::graylog::DRIFT),
+        PlatformId::Exabeam => Some(&crate::exabeam::DRIFT),
+        PlatformId::GoogleSecops => Some(&crate::google_secops::audit::DRIFT),
+        PlatformId::Datadog => Some(&crate::datadog::DRIFT),
+        PlatformId::Crowdstrike | PlatformId::Bitdefender => None,
+    }
+}
+
+/// Whether *path* (a difference's path) of *platform* is one its profile
+/// marks `secrets`, or lies under one: a path that does not read is taken as
+/// one, since nothing is known of what it names.
+#[must_use]
+pub fn is_secret_path(platform: &str, path: &str) -> bool {
+    let Some(segments) = path::split(path) else {
+        return true;
+    };
+    secrets_of(platform).iter().any(|pattern| {
+        path::parse_pattern(pattern).is_none_or(|pattern| path::covers(&pattern, &segments))
+    })
+}
+
 /// What replaces a secret value, and an identifier a report must not print.
 pub const REDACTED: &str = "<redacted>";
 
@@ -317,6 +365,35 @@ pub fn is_placeholder(value: &Json) -> bool {
                 .iter()
                 .any(|prefix| text.starts_with(prefix))
     })
+}
+
+/// The body a deploy sends, given an [`AuditRequest`] body.
+///
+/// `opentide deploy --dry-run` shows a deployer platform's request as the
+/// list of its writes, `[{"method", "url", "body"}]`, and drift hands an
+/// auditor that list as it is ([`crate::connector::AuditRequest::body`]).
+/// CrowdStrike, SentinelOne and Defender each write one rule with one
+/// request, and compare the *sent* body with what the tenant holds: this is
+/// that body, the `body` of the one write. Any other value is returned as it
+/// is, so a body already unwrapped (the specifications' fixtures, a create's
+/// rule alone) and a one-item list that is not a write (CrowdStrike's
+/// update body, `[rule]`) are unchanged. A list of no writes, or of several,
+/// is no single body and is returned as it is too.
+///
+/// A platform that reads the writes themselves (Splunk's `expected_settings`,
+/// HarfangLab's `expectation`, which needs each write's `url`) does not call
+/// this.
+///
+/// [`AuditRequest`]: crate::connector::AuditRequest
+pub fn sent_body(body: &Json) -> &Json {
+    if let Json::Array(writes) = body
+        && let [write] = writes.as_slice()
+        && ["method", "url"].iter().all(|key| write.get(key).is_some())
+        && let Some(sent) = write.get("body")
+    {
+        return sent;
+    }
+    body
 }
 
 /// `expected` with each placeholder replaced by what the tenant holds at the
@@ -622,6 +699,52 @@ mod tests {
     }
 
     #[test]
+    fn the_body_of_the_dry_runs_one_write_is_the_sent_body() {
+        const SENT: &str = r#"{"name": "rule", "status": "active"}"#;
+        let sent = json(SENT);
+        let write = |method: &str| {
+            json(&format!(
+                r#"{{"method": "{method}", "url": "https://x.invalid/rules", "body": {SENT}}}"#
+            ))
+        };
+        for method in ["POST", "PATCH", "PUT"] {
+            let list = Json::Array(vec![write(method)]);
+            assert_eq!(sent_body(&list), &sent, "{method}");
+        }
+        // The body of a write may itself be a list (CrowdStrike's update).
+        const UPDATE: &str = r#"[{"id": "x", "name": "rule"}]"#;
+        let list = json(&format!(
+            r#"[{{"method": "PATCH", "url": "https://x.invalid/rules", "body": {UPDATE}}}]"#
+        ));
+        assert_eq!(sent_body(&list), &json(UPDATE));
+    }
+
+    #[test]
+    fn a_body_that_is_not_one_write_is_returned_as_it_is() {
+        let write = r#"{"method": "POST", "url": "https://x.invalid/rules", "body": {"a": 1}}"#;
+        let cases = [
+            // No write, and two: no single body.
+            "[]".to_owned(),
+            format!("[{write}, {write}]"),
+            // An object, even one that looks like a write, is already a body.
+            write.to_owned(),
+            r#"{"data": {"name": "rule"}, "filter": {"accountIds": ["1"]}}"#.to_owned(),
+            // CrowdStrike's update body: a one-rule list is not a write.
+            r#"[{"id": "x", "name": "rule", "search": {"filter": "a"}}]"#.to_owned(),
+            // A one-item list of an object missing a member of a write.
+            r#"[{"method": "POST", "body": {"a": 1}}]"#.to_owned(),
+            r#"[{"method": "POST", "url": "https://x.invalid/rules"}]"#.to_owned(),
+            r#"["write"]"#.to_owned(),
+            "null".to_owned(),
+            r#""text""#.to_owned(),
+        ];
+        for case in cases {
+            let body = json(&case);
+            assert_eq!(sent_body(&body), &body, "{case}");
+        }
+    }
+
+    #[test]
     fn the_same_rule_has_no_difference_whatever_the_server_adds() {
         let profile = Profile {
             server: &["id", "properties.lastModifiedUtc"],
@@ -659,6 +782,20 @@ mod tests {
         };
         assert!(diff(&sent, &held, &patching).is_empty());
         assert_eq!(diff(&sent, &held, &Profile::default()).len(), 1);
+    }
+
+    #[test]
+    fn a_profile_without_durations_of_its_own_reads_no_seconds() {
+        assert_eq!(no_seconds("PT1H"), None);
+        assert_eq!(no_seconds("3600"), None);
+        let profile = Profile {
+            durations: &["every"],
+            ..Profile::default()
+        };
+        let sent = json(r#"{"every": "PT1H"}"#);
+        let held = json(r#"{"every": "PT01H00M00S"}"#);
+        assert_eq!(diff(&sent, &held, &profile).len(), 1);
+        assert!(diff(&sent, &sent, &profile).is_empty());
     }
 
     #[test]
@@ -818,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn a_difference_says_no_direction_and_not_expressible_until_a_write_back_exists() {
+    fn a_difference_alone_says_no_direction_and_not_expressible() {
         let difference = Difference {
             path: "a".into(),
             kind: Kind::Missing,
@@ -1013,5 +1150,49 @@ mod tests {
                 ("a.b".to_owned(), Some(Json::Str("other".into()))),
             ]
         );
+    }
+
+    /// Each platform's `secrets` are its own profile's; a platform whose
+    /// profile has none, one with no profile of its own and a plugin's have
+    /// none.
+    #[test]
+    fn the_secrets_of_a_platform_are_its_own_profiles() {
+        assert_eq!(
+            secrets_of("elastic"),
+            ["actions[].params", "response_actions[].params"]
+        );
+        assert_eq!(secrets_of("datadog"), ["message"]);
+        assert_eq!(secrets_of("exabeam"), ["sequencesConfig.outcomes.email"]);
+        let none: &[&str] = &[];
+        for platform in [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "harfanglab",
+            "carbon_black_cloud",
+            "sysdig",
+            "graylog",
+            "google_secops",
+            "crowdstrike",
+            "bitdefender",
+            "a_plugin",
+            "Elastic",
+        ] {
+            assert_eq!(secrets_of(platform), none, "{platform}");
+        }
+    }
+
+    /// A path under one of the platform's `secrets` is a secret, one beside
+    /// it is not, and a path that does not read is taken for one.
+    #[test]
+    fn a_secret_path_is_one_under_the_platforms_secrets_or_one_that_does_not_read() {
+        assert!(is_secret_path("elastic", "actions[0].params"));
+        assert!(is_secret_path("elastic", "actions[2].params.body"));
+        assert!(!is_secret_path("elastic", "actions[0].group"));
+        assert!(!is_secret_path("sentinel", "actions[0].params"));
+        assert!(is_secret_path("datadog", "message"));
+        assert!(!is_secret_path("datadog", "name"));
+        assert!(is_secret_path("sentinel", "a["));
     }
 }

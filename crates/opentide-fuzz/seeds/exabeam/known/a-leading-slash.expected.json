@@ -1,0 +1,25 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "/admin AND vendor:\"Microsoft\"",
+    "diagnostics": [
+      {
+        "code": "exabeam_leading_slash",
+        "severity": "error",
+        "range": "0:0-0:1",
+        "message": "a query cannot start with `/`"
+      }
+    ],
+    "tokens": [
+      "0:17-0:18 operator",
+      "0:18-0:29 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

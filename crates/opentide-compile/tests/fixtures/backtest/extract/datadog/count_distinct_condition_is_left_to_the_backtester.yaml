@@ -1,0 +1,10 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a case that compares the count_distinct of a query is not a row count: no trigger, the backtester evaluates it
+block:
+  queries:
+    - query: "@evt.name:download"
+      group_by: ["@usr.name"]
+      count_distinct: "@network.bytes"
+  cases:
+    - condition: "a > 1000"

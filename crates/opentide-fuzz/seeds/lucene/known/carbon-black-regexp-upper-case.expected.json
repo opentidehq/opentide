@@ -1,0 +1,60 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "carbon_black_cloud",
+      "profile": "file"
+    },
+    "text": "process_cmdline:/[aAb]x/ OR process_cmdline:/[^aAb]x/ OR process_cmdline:/\"Ab\"/ OR process_cmdline:/xAb/ OR process_cmdline:/[Ab]/",
+    "diagnostics": [
+      {
+        "code": "lucene_regexp",
+        "severity": "hint",
+        "range": "0:19-0:20",
+        "message": "Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
+      },
+      {
+        "code": "lucene_regexp",
+        "severity": "hint",
+        "range": "0:48-0:49",
+        "message": "Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
+      },
+      {
+        "code": "lucene_regexp",
+        "severity": "hint",
+        "range": "0:75-0:76",
+        "message": "Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
+      },
+      {
+        "code": "lucene_regexp",
+        "severity": "hint",
+        "range": "0:101-0:102",
+        "message": "Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there"
+      }
+    ],
+    "tokens": [
+      "0:0-0:15 property",
+      "0:15-0:16 operator",
+      "0:16-0:24 string",
+      "0:25-0:27 keyword",
+      "0:28-0:43 property",
+      "0:43-0:44 operator",
+      "0:44-0:53 string",
+      "0:54-0:56 keyword",
+      "0:57-0:72 property",
+      "0:72-0:73 operator",
+      "0:73-0:79 string",
+      "0:80-0:82 keyword",
+      "0:83-0:98 property",
+      "0:98-0:99 operator",
+      "0:99-0:104 string",
+      "0:105-0:107 keyword",
+      "0:108-0:123 property",
+      "0:123-0:124 operator",
+      "0:124-0:130 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

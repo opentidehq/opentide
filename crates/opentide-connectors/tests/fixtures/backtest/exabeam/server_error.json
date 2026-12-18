@@ -1,0 +1,7 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 500,
+  "body": {
+    "message": "vendor-words-must-not-reach-a-result"
+  }
+}

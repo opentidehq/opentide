@@ -17,7 +17,7 @@ use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Platform,
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, Expect, Held, Platform,
     TenantContext,
 };
 use opentide_connectors::drift::{Difference, Kind};
@@ -48,6 +48,7 @@ impl Auditor for Scripted {
         let audit = match request.rule_id.as_str() {
             "abc-123-eu" => Ok(Audit {
                 state: AuditState::Drifted,
+                held: None,
                 differences: vec![Difference {
                     path: "isEnabled".into(),
                     kind: Kind::Changed,
@@ -57,10 +58,12 @@ impl Auditor for Scripted {
             }),
             "abc-456-eu" => Ok(Audit {
                 state: AuditState::InSync,
+                held: None,
                 differences: Vec::new(),
             }),
             "abc-456-us" => Ok(Audit {
                 state: AuditState::Lingering,
+                held: None,
                 differences: Vec::new(),
             }),
             _ => Err(AuditError::answered(403)),
@@ -94,6 +97,12 @@ impl Auditor for Failing {
         let audit = if self.leaking && request.rule_id == "abc-123-eu" {
             Ok(Audit {
                 state: AuditState::Drifted,
+                // The unmasked body a write-back reads: it holds a secret
+                // and must reach no report.
+                held: Some(Held::new(Json::object([(
+                    "message",
+                    Json::str("held-body-secret-77 key-eu-secret-1"),
+                )]))),
                 differences: vec![Difference {
                     path: "message".into(),
                     kind: Kind::Changed,
@@ -317,6 +326,92 @@ fn the_markdown_report_is_written_for_an_issue_and_drift_can_be_allowed() {
     assert!(text.contains("## Never recorded as deployed (6)"), "{text}");
 }
 
+/// `--format json` prints the document alone, indented, as the whole of
+/// stdout; with `--output` it is the file's text, and the run prints the
+/// text body (one line per rule not in sync) and names the file. `text`, the
+/// default, prints the body only.
+#[test]
+fn the_json_format_is_the_document_on_stdout_or_in_the_output_file() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::new(Mutex::new(Vec::new())),
+        }))
+        .unwrap();
+    let json = Args {
+        format: Some("json".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &json, &registry);
+    let document = Json::Object(report.outcome.data.clone());
+    assert_eq!(
+        report.whole_stdout.as_deref(),
+        Some(opentide_cli::json::document_text(&document, true).as_str())
+    );
+    assert!(report.body.is_empty(), "{:?}", report.body);
+    assert_eq!(*at(&document, "summary/drifted"), Json::from(1usize));
+
+    let written = Args {
+        output: Some("drift.json".into()),
+        ..json
+    };
+    let report = run(ws.path(), &written, &registry);
+    assert_eq!(report.whole_stdout, None);
+    assert!(!report.body.is_empty());
+    let path = ws.path().join("drift.json");
+    assert_eq!(
+        *at(&Json::Object(report.outcome.data.clone()), "output"),
+        Json::str(path.to_string_lossy().as_ref())
+    );
+    let mut document = report.outcome.data.clone();
+    document.shift_remove("output");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        opentide_cli::json::document_text(&Json::Object(document), true)
+    );
+
+    let text = Args {
+        format: Some("text".into()),
+        ..Args::default()
+    };
+    let report = run(ws.path(), &text, &registry);
+    assert_eq!(report.whole_stdout, None);
+    assert!(!report.body.is_empty());
+}
+
+/// A rule file that does not load stops the run before anything is read: the
+/// plan fails, so drift exits 2 with the file and the cause, never a pass over
+/// the rules it could not compare, and no tenant is asked.
+#[test]
+fn a_rule_file_that_does_not_load_stops_the_run() {
+    let ws = workspace();
+    std::fs::write(
+        ws.path().join("objects/rules/broken.yaml"),
+        "name: [never closed\n",
+    )
+    .unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::clone(&asked),
+        }))
+        .unwrap();
+    let report = run(ws.path(), &Args::default(), &registry);
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "yaml_parse");
+    assert!(
+        failure
+            .message
+            .starts_with("drift needs the deploy plan: objects/rules/broken.yaml:2:1: "),
+        "{}",
+        failure.message
+    );
+    assert!(asked.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_platform_without_read_back_is_unsupported_never_a_pass() {
     let ws = workspace();
@@ -484,6 +579,16 @@ fn a_failure_of_the_tenant_ends_its_reads_and_one_of_the_rule_does_not() {
             reasons.iter().all(|reason| *reason == reasons[0]),
             "{reasons:?}"
         );
+        // Each is addressed by the id deployment state records, the one that
+        // failed and the ones left unread alike.
+        let ids: Vec<&str> = report.outcome.data["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| *at(row, "state") == Json::str("not_reached"))
+            .map(|row| at(row, "remote_id").as_str().unwrap_or("<null>"))
+            .collect();
+        assert_eq!(ids, ["abc-123-eu", "abc-456-eu", "abc-456-us"], "{class:?}");
     }
     // A refusal of the read does not stop the tenant: every rule is read.
     for error in [
@@ -527,11 +632,62 @@ fn a_tenants_identifiers_are_masked_in_every_value_a_report_prints() {
         *at(drifted, "differences/0/observed"),
         Json::str("tenant <redacted> key <redacted> region:eu $DATADOG_EU_API_KEY")
     );
-    // The difference carries no direction and is not expressible: no
-    // write-back exists yet.
+    // The difference carries no direction (no policy, no `--to`) and is not
+    // expressible: Datadog's `message` has no reverse mapping.
     assert_eq!(*at(drifted, "differences/0/direction"), Json::Null);
     assert_eq!(*at(drifted, "differences/0/expressible"), Json::Bool(false));
     assert_eq!(*at(drifted, "kind"), Json::str("rule"));
+    // The body the tenant held reaches no part of the report, however it is
+    // printed: the document, its Markdown and text forms, the warnings, and
+    // the finding itself under `Debug`.
+    let ws = workspace();
+    let markdown = Args {
+        format: Some("markdown".into()),
+        ..Args::default()
+    };
+    let md = run(
+        ws.path(),
+        &markdown,
+        &failing(AuditError::answered(403), true),
+    );
+    let mut printed = vec![
+        Json::Object(report.outcome.data.clone()).to_compact(),
+        format!("{:?}", report.outcome.data),
+        format!("{:?}", report.body),
+        format!("{:?}", report.warnings),
+        format!("{:?}", md.whole_stdout),
+        format!("{:?}", md.body),
+        format!("{:?}", md.warnings),
+    ];
+    let env = env();
+    let never = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let comparison = opentide_cli::commands::drift::compare(
+        &Args::default(),
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+        },
+        &failing(AuditError::answered(403), true),
+    )
+    .unwrap();
+    assert!(
+        comparison
+            .findings
+            .iter()
+            .any(|finding| finding.held.is_some())
+    );
+    for finding in &comparison.findings {
+        printed.push(format!("{finding:?}"));
+        printed.push(format!("{finding:#?}"));
+    }
+    for printed in printed {
+        assert!(!printed.contains("held-body-secret-77"), "{printed}");
+    }
 }
 
 #[test]
@@ -565,7 +721,7 @@ fn a_kind_that_is_not_registered_is_a_usage_error_naming_the_registered_ones() {
         assert!(
             failure.message.starts_with(
                 "--kind must be one of the registered kinds (rule, sysdig_falco_definition, \
-                     sysdig_policy_membership, sysdig_policy_name), not "
+                     sysdig_policy_membership, sysdig_policy_name, splunk_search_macro), not "
             ),
             "{}",
             failure.message
@@ -630,6 +786,7 @@ impl Auditor for Unexplained {
         Box::pin(async move {
             Ok(Audit {
                 state,
+                held: None,
                 differences: Vec::new(),
             })
         })
@@ -779,4 +936,145 @@ fn the_summary_counts_inflight_and_a_plan_failure_keeps_its_own_code() {
     let report = run(broken.path(), &Args::default(), &Registry::new());
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(report.outcome.failure.as_ref().unwrap().code, "yaml_parse");
+}
+
+#[test]
+fn several_platforms_are_the_union_and_a_repeat_counts_once() {
+    let ws = workspace();
+    let compare = |platforms: &[&str]| {
+        let args = Args {
+            platforms: platforms.iter().map(|name| (*name).to_owned()).collect(),
+            ..Args::default()
+        };
+        run(ws.path(), &args, &Registry::new())
+    };
+    let objects = |report: &opentide_cli::commands::Report| {
+        at(&report.outcome.data["summary"], "objects").clone()
+    };
+    let all = compare(&[]);
+    assert_eq!(objects(&all), Json::from(9usize));
+    // The platform given twice is compared once.
+    assert_eq!(objects(&compare(&["datadog", "datadog"])), objects(&all));
+    // A second platform adds its objects and takes none of the first's away;
+    // the workspace has no Sentinel rule to add.
+    let union = compare(&["datadog", "sentinel"]);
+    assert_eq!(objects(&union), objects(&all));
+    assert_eq!(
+        union.outcome.data["platforms"],
+        all.outcome.data["platforms"]
+    );
+    // The platform not named is not compared.
+    let other = compare(&["sentinel", "splunk"]);
+    assert_eq!(objects(&other), Json::from(0usize));
+}
+
+/// The `deploy-bodies` workspace with Sentinel and Elastic rules beside its
+/// Datadog ones, and a Defender rule that does not compile (its schedule is
+/// missing), on a tenant whose credential is not set.
+fn three_platform_workspace() -> tempfile::TempDir {
+    let ws = workspace();
+    let tenants =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/fixtures/deploy-tenants");
+    let rules = ws.path().join("objects/rules");
+    let configs = ws.path().join(".opentide/configurations/platforms");
+    for (config, rule) in [
+        ("sentinel", "sentinel-a-create"),
+        ("elastic", "elastic-a-create"),
+        ("microsoft_defender", "microsoft-defender-a-create"),
+    ] {
+        std::fs::copy(
+            tenants.join(format!(".opentide/configurations/platforms/{config}.toml")),
+            configs.join(format!("{config}.toml")),
+        )
+        .unwrap();
+        std::fs::copy(
+            tenants.join(format!("objects/rules/{rule}.yaml")),
+            rules.join(format!("{rule}.yaml")),
+        )
+        .unwrap();
+    }
+    let broken = rules.join("microsoft-defender-a-create.yaml");
+    let text = std::fs::read_to_string(&broken).unwrap();
+    let mut broken_text = String::new();
+    for line in text.lines() {
+        if !matches!(line.trim_start(), "schedule:" | "frequency: 1H") {
+            broken_text.push_str(line);
+            broken_text.push('\n');
+        }
+    }
+    std::fs::write(&broken, broken_text).unwrap();
+    ws
+}
+
+#[test]
+fn the_dry_run_plans_only_the_platforms_asked_for() {
+    let ws = three_platform_workspace();
+    let compare = |platforms: &[&str]| {
+        let args = Args {
+            platforms: platforms.iter().map(|name| (*name).to_owned()).collect(),
+            ..Args::default()
+        };
+        run(ws.path(), &args, &Registry::new())
+    };
+    let named = |report: &opentide_cli::commands::Report| -> Vec<String> {
+        let mut found: Vec<String> = report.outcome.data["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| at(row, "platform").as_str().unwrap_or_default().to_owned())
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    let report = compare(&["sentinel", "datadog"]);
+    assert_eq!(
+        report.outcome.failure.as_ref().map(|f| &f.code),
+        None,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(named(&report), ["datadog", "sentinel"]);
+    // The platform not asked for is not planned: no warning names it.
+    let text = format!("{:?}", report.outcome);
+    assert!(!text.contains("DEFENDER_CLIENT_SECRET"), "{text}");
+    // Every platform is planned when none is named, and the broken one
+    // fails the plan: the filter is the dry run's, not the report's.
+    assert_eq!(compare(&[]).outcome.exit_code, ExitCode::Usage);
+    assert_eq!(named(&compare(&["elastic"])), ["elastic"]);
+}
+
+/// A `--tenant` that no platform in scope configures is a usage error, as it
+/// is for `opentide query` and `backtest`, not a run that compares nothing
+/// and passes.
+#[test]
+fn a_tenant_no_platform_in_scope_configures_is_a_usage_error() {
+    let ws = workspace();
+    let cases: [(&[&str], &str, Option<&str>); 2] = [
+        (&[], "usa", Some("us")),
+        // Configured, but not for the platform in scope.
+        (&["sentinel"], "eu", None),
+    ];
+    for (platforms, tenant, suggestion) in cases {
+        let args = Args {
+            platforms: platforms.iter().map(|name| (*name).to_owned()).collect(),
+            tenants: vec![tenant.to_owned()],
+            ..Args::default()
+        };
+        let report = run(ws.path(), &args, &Registry::new());
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{tenant}");
+        let failure = report.outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, "usage_invalid_value", "{tenant}");
+        assert_eq!(failure.argument.as_deref(), Some("--tenant"), "{tenant}");
+        assert_eq!(failure.suggestion.as_deref(), suggestion, "{tenant}");
+        assert!(failure.message.contains(tenant), "{}", failure.message);
+    }
+    // A configured tenant is compared, whatever its platform's name.
+    let args = Args {
+        tenants: vec!["eu".to_owned()],
+        ..Args::default()
+    };
+    let report = run(ws.path(), &args, &Registry::new());
+    assert_ne!(report.outcome.exit_code, ExitCode::Usage);
 }

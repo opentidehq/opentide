@@ -26,6 +26,7 @@ mod refs;
 mod repair;
 mod signals;
 mod span_map;
+pub mod splunk_macros;
 mod sysdig;
 pub mod sysdig_policies;
 #[expect(
@@ -70,6 +71,7 @@ pub use repair::repairs;
 pub use signals::{
     SignalDef, SignalRefKind, find_signal, signal_library, signal_markdown, signal_refs,
 };
+pub use splunk_macros::with_splunk_macros;
 pub use vocabs::{Vocab, VocabKey, bundled_vocabs, vocab_for_field};
 pub use yaml_path::{
     YamlCursor, document_schema_id, key_span, key_span_in, uuid_span, yaml_cursor,
@@ -1429,9 +1431,38 @@ fn engine_findings(
         // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1).
         _ => {
             let mut r = checked();
-            keep_undefined_calculated_fields(configurations, inj, &mut r.diagnostics);
+            block_findings(configurations, inj, rule, &mut r.diagnostics);
             (r.diagnostics, r.tokens)
         }
+    }
+}
+
+/// What a query's block adds to or takes from the engine's findings: the
+/// calculated fields a Datadog block defines, a Splunk rule's macro calls.
+fn block_findings(
+    configurations: Option<Node<'_>>,
+    inj: &InjectedQuery,
+    rule: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    keep_undefined_calculated_fields(configurations, inj, diagnostics);
+    add_splunk_macro_findings(configurations, inj, rule, diagnostics);
+}
+
+/// A Splunk rule's macro calls, resolved per tenant and expanded against
+/// the workspace's macros in scope (splunk-macros-1.0); a hunt's search
+/// and other languages get none.
+fn add_splunk_macro_findings(
+    configurations: Option<Node<'_>>,
+    inj: &InjectedQuery,
+    rule: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if rule && inj.language == LanguageId::Spl && inj.platform == "splunk" {
+        diagnostics.extend(splunk_macros::query_diagnostics(
+            &inj.inner,
+            configurations.and_then(|c| c.get("splunk")),
+        ));
     }
 }
 

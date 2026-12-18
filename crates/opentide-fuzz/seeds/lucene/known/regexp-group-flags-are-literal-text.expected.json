@@ -1,0 +1,36 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "a:/(b)(?:c)/ OR title:/ab(?i)cd/",
+    "diagnostics": [
+      {
+        "code": "lucene_regexp",
+        "severity": "warning",
+        "range": "0:6-0:8",
+        "message": "Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
+      },
+      {
+        "code": "lucene_regexp",
+        "severity": "warning",
+        "range": "0:25-0:27",
+        "message": "Lucene regular expressions have no `(?…)` groups or flags: `(?:` matches the text `?:` and `(?i)` the text `?i`; drop the `?…` part"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:12 string",
+      "0:13-0:15 keyword",
+      "0:16-0:21 property",
+      "0:21-0:22 operator",
+      "0:22-0:32 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

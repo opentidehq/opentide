@@ -11,6 +11,10 @@ use crate::Target;
 use crate::input;
 use crate::oracles::{self, Cover, budgets};
 
+pub mod answer;
+mod clean;
+mod findings;
+mod gate;
 mod kuery;
 mod metamorphic;
 mod query_at;
@@ -207,7 +211,7 @@ pub fn exercise(language: LanguageId, text: &str) {
 
 /// Where `language`'s document sits in the in-memory workspace: a Tide object
 /// under `objects/rules/`, any query as a file of its own.
-fn workspace_path(language: LanguageId) -> &'static str {
+pub(crate) fn workspace_path(language: LanguageId) -> &'static str {
     match language {
         LanguageId::TideYaml => TIDE_PATH,
         _ => QUERY_PATH,
@@ -325,6 +329,9 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     // The work of the analysis in the default dialect, which the document API
     // reads.
     work.check(language, text.len());
+    // The backtest's reading of the same text (#3642): no text panics it, in any language.
+    let _ = opentide_analysis::backtest::classify(language, text);
+    let _ = opentide_analysis::backtest::time_relative(language, text);
     // The same text read as the drawn setting says: the findings and tokens
     // are as right as the default's.
     let work = Work::read(language);
@@ -348,6 +355,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
         kuery::exercise(text, &response.diagnostics, &response.tokens);
         asked.kuery = true;
     }
+    findings::exercise(language, text, &response, setting);
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
@@ -381,6 +389,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     if small {
         metamorphic::exercise(language, text, setting, metamorphic::rewrites);
         asked.rewrites = true;
+        gate::exercise(language, text);
     }
     assert_eq!(
         opentide_parse::repairs(),
@@ -759,6 +768,32 @@ pub struct Rendered {
     pub text: String,
 }
 
+/// A language target's input, read as the target reads it, with all it is read
+/// under: what [`answer`](answer::of) asks the engine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    /// The target's language.
+    pub language: LanguageId,
+    /// The setting its first bytes draw.
+    pub setting: Setting,
+    /// The query: the text, or what the generator drew.
+    pub text: String,
+}
+
+/// The query a saved input of the language target `target` is, read as the
+/// target reads it ([`Rendered`]); `None` for a target that is no language (and
+/// for `query_at`, whose input is a text and positions). A differential against
+/// another parser (the weekly feed of `engine-fuzz-weekly.yml`) needs the text,
+/// not the bytes.
+#[must_use]
+pub fn rendered(target: &str, bytes: &[u8]) -> Option<Rendered> {
+    reading(target, bytes).map(|reading| Rendered {
+        platform: reading.setting.platform,
+        profile: reading.setting.profile,
+        text: reading.text,
+    })
+}
+
 /// The targets of the languages. The ones of `raw` read the setting, then the
 /// input's text up to its first invalid byte (format 2: format 1 was the text
 /// alone). The ones of `generated` read a mode byte first and then the setting
@@ -781,8 +816,11 @@ macro_rules! language {
                 let drawn = generated(u);
                 let setting = draw(u, LanguageId::$glanguage);
                 if drawn {
+                    // What the generator reads, for `clean::exercise` to draw again.
+                    let bytes = u.peek_bytes(u.len()).unwrap_or_default();
                     let query = ($generator)(u, &setting);
                     exercise_at(LanguageId::$glanguage, &query, &setting, Effort::Light);
+                    clean::exercise(LanguageId::$glanguage, &setting, bytes, &query);
                 } else {
                     exercise_with(LanguageId::$glanguage, text(u), &setting);
                 }
@@ -790,21 +828,19 @@ macro_rules! language {
             }
         )*
 
-        /// The query a saved input of the language target `target` is, read as
-        /// the target reads it ([`Rendered`]); `None` for a target that is no
-        /// language (and for `query_at`, whose input is a text and positions).
-        /// A differential against another parser (the weekly feed of
-        /// `engine-fuzz-weekly.yml`) needs the text, not the bytes.
+        /// A saved input of the language target `target`, read as the target
+        /// reads it ([`Reading`]); `None` for a target that is no language (and
+        /// for `query_at`, whose input is a text and positions).
         #[must_use]
-        pub fn rendered(target: &str, bytes: &[u8]) -> Option<Rendered> {
+        pub fn reading(target: &str, bytes: &[u8]) -> Option<Reading> {
             let mut u = Unstructured::new(bytes);
             let u = &mut u;
             match target {
                 $($name => {
                     let setting = draw(u, LanguageId::$language);
-                    Some(Rendered {
-                        platform: setting.platform,
-                        profile: setting.profile,
+                    Some(Reading {
+                        language: LanguageId::$language,
+                        setting,
                         text: text(u).to_owned(),
                     })
                 })*
@@ -816,9 +852,9 @@ macro_rules! language {
                     } else {
                         text(u).to_owned()
                     };
-                    Some(Rendered {
-                        platform: setting.platform,
-                        profile: setting.profile,
+                    Some(Reading {
+                        language: LanguageId::$glanguage,
+                        setting,
                         text: query,
                     })
                 })*

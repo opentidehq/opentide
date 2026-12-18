@@ -1,0 +1,4 @@
+# splunk_macro_config: an entry with no tenants.
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode IN (4624, 4625)"

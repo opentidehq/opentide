@@ -1,0 +1,7 @@
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/cb-threathunter/latest/watchlist-api/
+# Source: https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-api-processes/
+# Source: RFC 0023 Appendix A.11
+# Behaviour: a watchlist report is streaming and its alerts are grouped by threat_id (unverified), over 30 days of events
+block:
+  query: "process_name:powershell.exe AND cmdline:*-enc*"
+  watchlist: Tide detections

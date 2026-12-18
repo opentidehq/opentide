@@ -139,7 +139,8 @@ fn filter_function(upper: &str) -> Option<bool> {
     }
 }
 
-const AGGREGATES: [&str; 5] = ["COUNT", "MIN", "MAX", "SUM", "AVG"];
+/// The aggregations the language has: a `SELECT` column that calls one reads a group of events, not one.
+pub const AGGREGATES: [&str; 5] = ["COUNT", "MIN", "MAX", "SUM", "AVG"];
 /// Time fields take a range only (exabeam-1.0, "Filter semantics").
 pub const TIME_FIELDS: [&str; 4] = ["approxlogtime", "ingest_time", "time", "raw_log_time"];
 pub const MAX_PIPES: usize = 5;
@@ -2832,7 +2833,7 @@ impl<'a> Walk<'a> {
             Some(Data::Or { mixed, .. }) if kind == K::AndExpression => *mixed = true,
             _ => {}
         }
-        if parent == Some(K::SourceFile) && matches!(kind, K::Statement | K::ForeachStatement) {
+        if matches!(kind, K::Statement | K::ForeachStatement) {
             if kind == K::ForeachStatement && self.queries == 0 {
                 frame.data = Data::Position;
             }
@@ -3261,12 +3262,14 @@ impl<'a> Walk<'a> {
                 }) = self.frames.last_mut()
                 {
                     let aggregate = *aggregate;
+                    // On the `*`, or the `,` that starts the fields passed over: `diag`
+                    // widens the empty range at `s` to that character.
                     if kind == K::Star && !aggregate.eq_ignore_ascii_case("COUNT") {
                         self.findings.diag(
                             codes::EXABEAM_FUNCTION_ARITY,
                             format!("{aggregate}(*): only COUNT takes *"),
                             s,
-                            s + 1,
+                            s,
                         );
                     } else if kind == K::Skipped && !*skipped {
                         *skipped = true;
@@ -3274,7 +3277,7 @@ impl<'a> Walk<'a> {
                             codes::EXABEAM_FUNCTION_ARITY,
                             format!("{aggregate}() takes one field"),
                             s,
-                            s + 1,
+                            s,
                         );
                     }
                 }

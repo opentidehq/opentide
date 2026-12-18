@@ -1,0 +1,32 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "proc.name in(a) and proc.pid > 1e+5",
+    "diagnostics": [
+      {
+        "code": "falco_value_type",
+        "severity": "error",
+        "range": "0:31-0:35",
+        "message": "1e+5 is not a valid number: `proc.pid` is a number (INT64)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:9 property",
+      "0:10-0:12 keyword",
+      "0:12-0:13 punctuation.bracket",
+      "0:13-0:14 string",
+      "0:14-0:15 punctuation.bracket",
+      "0:16-0:19 keyword",
+      "0:20-0:28 property",
+      "0:29-0:30 operator",
+      "0:31-0:35 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

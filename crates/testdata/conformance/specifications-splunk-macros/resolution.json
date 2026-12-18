@@ -1,0 +1,174 @@
+{
+  "catalogue": {
+    "security_content_summariesonly": [
+      0
+    ],
+    "drop_dm_object_name": [
+      1
+    ],
+    "security_content_ctime": [
+      1
+    ]
+  },
+  "cases": [
+    {
+      "case": "expands_file_macros_nested",
+      "tenant": "splunk-prod",
+      "search": "`corp_process_by_user(alice, powershell.exe)` | stats count by host",
+      "codes": [],
+      "expanded": "index=wineventlog sourcetype=\"XmlWinEventLog:Security\" EventCode=4688 user=\"alice\" process_name=\"powershell.exe\" | stats count by host"
+    },
+    {
+      "case": "arguments_split_at_top_level_commas",
+      "tenant": "splunk-prod",
+      "search": "`corp_process_by_user(svc(a, b), cmd.exe)`",
+      "codes": [],
+      "expanded": "index=wineventlog sourcetype=\"XmlWinEventLog:Security\" EventCode=4688 user=\"svc(a, b)\" process_name=\"cmd.exe\""
+    },
+    {
+      "case": "file_shadows_the_snapshot",
+      "tenant": "splunk-prod",
+      "search": "`corp_windows_process` | head 1",
+      "codes": [],
+      "expanded": "index=wineventlog sourcetype=\"XmlWinEventLog:Security\" EventCode=4688 | head 1"
+    },
+    {
+      "case": "iseval_stands_for_a_string",
+      "tenant": "splunk-prod",
+      "search": "index=main `corp_lookback(7)`",
+      "codes": [],
+      "expanded": "index=main \"opentide_iseval_corp_lookback\""
+    },
+    {
+      "case": "snapshot_global_from_another_app",
+      "tenant": "splunk-prod",
+      "search": "`cim_Endpoint_indexes` | head 1",
+      "codes": [],
+      "expanded": "() | head 1"
+    },
+    {
+      "case": "snapshot_with_arguments",
+      "tenant": "splunk-prod",
+      "search": "| tstats count from datamodel=Endpoint.Processes by Processes.user | `drop_dm_object_name(Processes)`",
+      "codes": [],
+      "expanded": "| tstats count from datamodel=Endpoint.Processes by Processes.user | rename Processes.* AS *"
+    },
+    {
+      "case": "wrong_argument_count",
+      "tenant": "splunk-prod",
+      "search": "`corp_process_by_user(alice)`",
+      "codes": [
+        [
+          "splunk_macro_arity",
+          "error"
+        ]
+      ],
+      "expanded": null
+    },
+    {
+      "case": "unknown_with_a_snapshot",
+      "tenant": "splunk-prod",
+      "search": "`corp_no_such_macro` | head 1",
+      "codes": [
+        [
+          "splunk_macro_unknown",
+          "error"
+        ]
+      ],
+      "expanded": null
+    },
+    {
+      "case": "catalogue_skipped_with_a_snapshot",
+      "tenant": "splunk-prod",
+      "search": "| tstats `security_content_summariesonly` count from datamodel=Endpoint",
+      "codes": [
+        [
+          "splunk_macro_unknown",
+          "error"
+        ]
+      ],
+      "expanded": null
+    },
+    {
+      "case": "unknown_without_a_snapshot",
+      "tenant": "splunk-es",
+      "search": "`corp_no_such_macro` | head 1",
+      "codes": [
+        [
+          "splunk_macro_unknown",
+          "warning"
+        ]
+      ],
+      "expanded": null
+    },
+    {
+      "case": "catalogue_without_a_snapshot",
+      "tenant": "splunk-es",
+      "search": "| tstats `security_content_summariesonly` count from datamodel=Endpoint",
+      "codes": [],
+      "expanded": null
+    },
+    {
+      "case": "defined_for_another_tenant_only",
+      "tenant": "splunk-es",
+      "search": "`corp_process_by_user(alice, cmd.exe)`",
+      "codes": [
+        [
+          "splunk_macro_not_deployed",
+          "error"
+        ]
+      ],
+      "expanded": null
+    },
+    {
+      "case": "global_file_macro_on_a_second_tenant",
+      "tenant": "splunk-es",
+      "search": "`corp_windows_process` | head 1",
+      "codes": [],
+      "expanded": "index=wineventlog sourcetype=\"XmlWinEventLog:Security\" EventCode=4688 | head 1"
+    },
+    {
+      "case": "app_shared_in_another_app",
+      "tenant": "splunk-prod",
+      "search": "`soc_private_helper` | head 1",
+      "codes": [
+        [
+          "splunk_macro_not_visible",
+          "error"
+        ]
+      ],
+      "expanded": null
+    },
+    {
+      "case": "quoted_backticks_are_text",
+      "tenant": "splunk-prod",
+      "search": "index=main message=\"`corp_no_such_macro`\"",
+      "codes": [],
+      "expanded": "index=main message=\"`corp_no_such_macro`\""
+    },
+    {
+      "case": "unterminated_call",
+      "tenant": "splunk-prod",
+      "search": "index=main `corp_windows_process | head 1",
+      "codes": [
+        [
+          "splunk_macro_call",
+          "error"
+        ]
+      ],
+      "expanded": null
+    },
+    {
+      "case": "unbalanced_arguments",
+      "tenant": "splunk-prod",
+      "search": "`corp_process_by_user(alice, cmd.exe`",
+      "codes": [
+        [
+          "splunk_macro_call",
+          "error"
+        ]
+      ],
+      "expanded": null
+    }
+  ]
+}

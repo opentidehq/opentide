@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "answer": {
+    "schema": [
+      {"name": "ActionType", "type": "Long"},
+      {"name": "count_", "type": "Long"}
+    ],
+    "results": [
+      {"ActionType": 4625, "count_": 7},
+      {"ActionType": 4624, "count_": 3}
+    ]
+  }
+}

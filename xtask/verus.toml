@@ -153,6 +153,13 @@ verified = [
   # fill only over absent or null, prefix and suffix add the exact text, unset is local)
   # and changes nothing off its path.
   "opentide-schema",
+  # `backtest::window`: the default window's end is the settled UTC midnight and
+  # its start `days` before it, saturating (`reach`, `back_nanos`: `at` and
+  # `back` never panic); `effective` is a clamp; `days` and `whole_days` round
+  # as stated (#3681);
+  # `backtest::simulate`: a window's calendar days and the alerts per day, an open
+  # signal's end (saturating), and a correlation entity's expiry and per-slot
+  # counts, none underflowing (#3704);
   # the deploy gates and routing; status promotion's splices; the link and
   # folder walks end and visit each once; Splunk's schedules and lookbacks;
   # `graylog`: server versions read as `M.m[.p]` and gate the body's fields;

@@ -1,0 +1,90 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: backtest/json/backtest-plan-push/changed-unchanged
+---
+args: opentide --json backtest --changed
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "backtest",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "0 measured, none at error",
+  "next_actions": [],
+  "ok": true,
+  "results": [
+    {
+      "alerts": 0,
+      "base": null,
+      "breaches": [],
+      "budget": {
+        "breach": "warning",
+        "daily_mean": 5,
+        "daily_peak": 25,
+        "estimated_breach": "warning",
+        "from": {
+          "breach": "[budget]",
+          "daily_mean": "[budget]",
+          "daily_peak": "[budget]",
+          "estimated_breach": "as breach",
+          "grandfather": "[budget]",
+          "max_increase": "[budget]",
+          "unmeasured": "as breach"
+        },
+        "grandfather": true,
+        "max_increase": null,
+        "unmeasured": "warning"
+      },
+      "daily": [],
+      "daily_mean": 0,
+      "daily_peak": null,
+      "exception": null,
+      "fidelity": null,
+      "interval": null,
+      "level": "off",
+      "lower_bound": [],
+      "notes": [],
+      "plan": null,
+      "platform": "sentinel",
+      "queries_sent": 0,
+      "reason": "unchanged",
+      "rule": {
+        "name": "Sentinel rule in development",
+        "path": "objects/rules/sentinel-development.yaml",
+        "uuid": "00000000-0000-4000-8047-000000000001"
+      },
+      "schedule": null,
+      "source_events": null,
+      "status": "skipped",
+      "tenant": "prod",
+      "window": {
+        "days": 14,
+        "from": "0000-00-00T00:00:00Z",
+        "to": "0000-00-00T00:00:00Z"
+      }
+    }
+  ],
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {
+    "excepted": 0,
+    "grandfathered": 0,
+    "incomplete": 0,
+    "no_data": 0,
+    "over": 0,
+    "skipped": 1,
+    "unreachable": 0,
+    "unsupported": 0,
+    "within": 0,
+    "would_deactivate": 0
+  },
+  "window": {
+    "days": 14,
+    "from": "0000-00-00T00:00:00Z",
+    "to": "0000-00-00T00:00:00Z"
+  }
+}
+
+━━━ stderr · empty

@@ -1,0 +1,70 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule escapes_in_and_out_of_a_class {\n  strings:\n    $a = /(ab)\\1cd/\n    $b = /[\\1]xyz/\n    $c = /\\bword\\b/\n    $d = /[\\b]xyz/\n    $e = /\\Aabc/\n    $f = /[\\A]xyz/\n  condition:\n    any of them\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_regexp",
+        "severity": "error",
+        "range": "2:14-2:16",
+        "message": "invalid regular expression: backreferences are not allowed"
+      },
+      {
+        "code": "yara_regexp",
+        "severity": "error",
+        "range": "3:11-3:13",
+        "message": "invalid regular expression: unknown escape sequence `\\1`: YARA-X refuses it"
+      },
+      {
+        "code": "yara_regexp",
+        "severity": "error",
+        "range": "5:11-5:13",
+        "message": "invalid regular expression: unknown escape sequence `\\b`: YARA-X refuses it"
+      },
+      {
+        "code": "yara_regexp",
+        "severity": "error",
+        "range": "7:11-7:13",
+        "message": "invalid regular expression: unknown escape sequence `\\A`: YARA-X refuses it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:34 type",
+      "0:35-0:36 punctuation.bracket",
+      "1:2-1:9 keyword",
+      "1:9-1:10 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:7-2:8 operator",
+      "2:9-2:19 string",
+      "3:4-3:6 variable",
+      "3:7-3:8 operator",
+      "3:9-3:18 string",
+      "4:4-4:6 variable",
+      "4:7-4:8 operator",
+      "4:9-4:19 string",
+      "5:4-5:6 variable",
+      "5:7-5:8 operator",
+      "5:9-5:18 string",
+      "6:4-6:6 variable",
+      "6:7-6:8 operator",
+      "6:9-6:16 string",
+      "7:4-7:6 variable",
+      "7:7-7:8 operator",
+      "7:9-7:18 string",
+      "8:2-8:11 keyword",
+      "8:11-8:12 punctuation.delimiter",
+      "9:4-9:7 keyword",
+      "9:8-9:10 keyword",
+      "9:11-9:15 keyword",
+      "10:0-10:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

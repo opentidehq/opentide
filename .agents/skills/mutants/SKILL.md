@@ -211,7 +211,34 @@ OPENTIDE_FUZZ_CORPUS=<a folder of <target>/<input>> cargo mutants --in-place -p 
 `--baseline skip` because cargo-mutants' baseline runs the mutated crate's tests, which have no `replay`:
 run the replay once on the unmutated tree first, or every mutant counts as caught. A `fuzz-mutants`
 issue is answered like a `mutants` one (section 5), by growing what the replay holds: a seed in
-`crates/opentide-fuzz/seeds/<target>/`, an oracle in the target, or a generator that reaches the code.
+`crates/opentide-fuzz/seeds/<target>/`, an oracle in the target, a generator that reaches the code,
+or a known answer.
+
+**A fuzz-mutants row answered by a known answer: add the unit test's input as a known seed.** A
+row that is one check's verdict on one construct (a CIDR call's arm, a field name in a message, a
+token's role, a label completion offers) keeps every property of every input, so no oracle tells
+it; the crate's unit test that catches it does, by its exact answer. Give the replay that answer
+(`crates/opentide-fuzz/README.md`, "Known answers"): the test's input as the language target
+reads it (the mode byte `0`, the setting's three bytes, the text) in
+`seeds/<target>/known/<name>` (a check a query gets only inside a Tide object, under its
+`configurations`, as `tide`'s: the mode byte `0`, then the object file), a `<name>.expected.json`
+beside it naming the offsets to ask hover and signature help at (`at`) and completion at
+(`complete`), then
+`OPENTIDE_FUZZ_UPDATE_ANSWERS=1 cargo nextest run -p opentide-fuzz --test replay <target>_saved`
+writes the answer: the findings (code, severity, range, message, suggestion), the tokens and their
+roles, and the requests' answers. Read it as a review would (it is what the code says now: a wrong
+answer is a bug to fix, not to write down), then prove the kill with the by-hand run above, which
+reads the known seeds through `<target>_saved`. The update is refused under `CI`.
+
+**The sample leaves out what no target can call** (#3604): code under a `cfg` the replay's build
+drops (the crate is built as a plain dependency, so a `#[cfg(test)]` statement inside a function
+is out and `#[cfg(not(test))]` code is in), and `UNREACHED` in `weekly_fuzz.py`, a file and its
+functions with the reason each: `opentide-parse`'s `conformance.rs` and the `debug_*` helpers only
+the crates' tests and the corpus gate call. A row of such code is answered "Gone (not sampled any
+more: <reason>)". An entry is for code no target reaches, never for a survivor the replay misses:
+before adding one, look for every caller outside a test, in the crate too (the tests check other
+crates' callers only). A helper a target calls stays (the `gate` check's `debug_kinds`, each
+`debug_lex`, `debug_tree` under Kibana KQL's `debug_parse`).
 
 ## 5. Answering a `mutants` issue
 

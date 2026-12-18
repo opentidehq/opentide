@@ -1,0 +1,5 @@
+{
+  "field": "query",
+  "held": "SecurityEvent\n| where EventID == 4624\n| take 5\n",
+  "text": "SecurityEvent\n| where EventID == 4624\n| take 5\n"
+}

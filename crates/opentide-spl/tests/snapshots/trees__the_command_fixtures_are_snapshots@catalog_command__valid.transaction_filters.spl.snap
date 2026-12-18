@@ -1,0 +1,76 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/catalog_command__valid.transaction_filters.spl
+---
+SOURCE_FILE@0..116
+  PIPELINE@0..116
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    CATALOG_COMMAND@13..116
+      CATALOG_COMMAND_NAME@13..24
+        CATALOG_COMMAND_WORD@13..24 "transaction"
+      WHITESPACE@24..25 " "
+      ARGUMENT_LIST@25..116
+        IDENTIFIER@25..29
+          IDENT@25..29 "host"
+        WHITESPACE@29..30 " "
+        COMMAND_OPTION@30..61
+          IDENTIFIER@30..40
+            IDENT@30..40 "startswith"
+          EQ@40..41 "="
+          FIELD_VALUE@41..61
+            FIELD_REF@41..46
+              IDENTIFIER@41..46
+                IDENT@41..46 "event"
+            EQ@46..47 "="
+            FIELD_VALUE_RHS@47..61
+              STR@47..61
+                STRING_TOKEN@47..61 "\"post_request\""
+        WHITESPACE@61..62 " "
+        COMMAND_OPTION@62..105
+          IDENTIFIER@62..70
+            IDENT@62..70 "endswith"
+          EQ@70..71 "="
+          SEARCH_GROUP@71..105
+            L_PAREN@71..72 "("
+            SEARCH_EXPRESSION@72..104
+              FIELD_VALUE@72..86
+                FIELD_REF@72..81
+                  IDENTIFIER@72..81
+                    IDENT@72..81 "EventCode"
+                EQ@81..82 "="
+                FIELD_VALUE_RHS@82..86
+                  NUMBER@82..86
+                    NUMBER_TOKEN@82..86 "5141"
+              WHITESPACE@86..87 " "
+              SEARCH_BOOLEAN@87..89
+                OR_KW@87..89 "OR"
+              WHITESPACE@89..90 " "
+              FIELD_VALUE@90..104
+                FIELD_REF@90..99
+                  IDENTIFIER@90..99
+                    IDENT@90..99 "EventCode"
+                EQ@99..100 "="
+                FIELD_VALUE_RHS@100..104
+                  NUMBER@100..104
+                    NUMBER_TOKEN@100..104 "4699"
+            R_PAREN@104..105 ")"
+        WHITESPACE@105..106 " "
+        COMMAND_OPTION@106..116
+          IDENTIFIER@106..113
+            IDENT@106..113 "maxspan"
+          EQ@113..114 "="
+          IDENTIFIER@114..116
+            FIELD_WORD@114..116 "1h"
+--

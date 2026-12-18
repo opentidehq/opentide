@@ -189,8 +189,10 @@ pub fn overlay(index: &Index, shards: &IndexMap<String, Shard>) -> (Index, Vec<S
     )
 }
 
-/// The objects of `shards` that would replace or add one in `index`.
-fn previews(index: &Index, shards: &IndexMap<String, Shard>) -> Vec<Preview> {
+/// The objects of `shards` that would replace or add one in `index`:
+/// the version gate of [`overlay`], before [`vet`]. A caller that lays a
+/// preview over a workspace of its own (`opentide drift`) reads them here.
+pub fn previews(index: &Index, shards: &IndexMap<String, Shard>) -> Vec<Preview> {
     let mut previews = Vec::new();
     for (uuid, shard) in shards {
         let Some(object) = shard.object() else {

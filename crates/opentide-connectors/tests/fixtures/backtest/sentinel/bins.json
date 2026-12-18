@@ -1,0 +1,21 @@
+{
+  "synthetic": true,
+  "answer": {
+    "tables": [
+      {
+        "name": "PrimaryResult",
+        "columns": [
+          {"name": "opentide_bin", "type": "datetime"},
+          {"name": "Account", "type": "string"},
+          {"name": "opentide_count", "type": "long"}
+        ],
+        "rows": [
+          ["2026-12-01T10:00:00Z", "alice", 7],
+          ["2026-12-01T10:00:00Z", "bob", 2],
+          ["2026-12-01T10:05:00Z", "alice", 11],
+          ["2026-12-01T10:10:00Z", "bob", 1]
+        ]
+      }
+    ]
+  }
+}

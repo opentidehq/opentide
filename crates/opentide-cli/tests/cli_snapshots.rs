@@ -43,7 +43,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         30,
     ),
     ("explain", &["explain"], 7),
-    ("validate", &["validate"], 80),
+    ("validate", &["validate"], 81),
     // The read-only reports, and the protocol commands' help and refusals.
     (
         "reports_and_protocols",
@@ -110,15 +110,29 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "setup.skills.show",
             "setup.vscode",
         ],
-        84,
+        94,
     ),
-    // Dry runs, and sends to tenants served from cassettes; `drift`, whose
-    // cases all stop before a tenant answers (#3477).
-    ("deploy", &["deploy", "deploy.migrate-state", "drift"], 88),
+    // Dry runs, and sends to tenants served from cassettes; `drift` and
+    // `backtest`, whose cases all stop before a tenant answers (#3477, #3647).
+    (
+        "deploy",
+        &[
+            "deploy",
+            "deploy.migrate-state",
+            "drift",
+            "drift.fix",
+            "backtest",
+        ],
+        125,
+    ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
-    // `sync sysdig` (#3452).
-    ("query", &["query", "validate.query", "sync.sysdig"], 82),
+    // `sync sysdig` (#3452) and `sync splunk` (#3554).
+    (
+        "query",
+        &["query", "validate.query", "sync.sysdig", "sync.splunk"],
+        86,
+    ),
     // The MISP destinations served from cassettes.
     (
         "share",

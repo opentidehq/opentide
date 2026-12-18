@@ -42,7 +42,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 | `tests/yaml_table.rs` | `tests/oracle/yaml_cases.toml` against the retired Python models (`yaml_table.json`, from `yaml_table.py`); writes `YAML.md` |
 | `tests/from_node_table.rs` | `tests/oracle/from_node_cases.toml` against the retired Python models (`from_node_table.json`, from `from_node_table.py`); the Rust results are the insta snapshot |
 | `src/objects/table.rs` (a unit test: rules read under `cfg(test)`; no disk reads) | `tests/oracle/objects_cases.toml` and every object file of `tests/fixtures/tide_corpus` and the VS Code fixture against the retired Python models (`objects_table.json`, from `objects_table.py`); the Rust results are the insta snapshot |
-| `tests/objects_table_files.rs` | The table holds every corpus object file as it is on disk; each `[[difference]]` has its CHANGELOG.md entry |
+| `tests/objects_table_files.rs` | The table holds every corpus object file as it is on disk; each `[[difference]]` has its entry in CHANGELOG.md or a `changelog.d/` or `crates/changelog.d/` fragment |
 | `tests/round_trip_property.rs`, `tests/from_node_api.rs` | proptest round trip and the API. The `from_node` fuzz target's seeds and saved crashes are replayed by `crates/opentide-fuzz` (`from_node_saved`) |
 | `tests/roundtrip.rs` | YAML → struct → YAML byte for byte; optional, defaulted, alias, closure, pins |
 | `tests/json_schema.rs` | The derived schema (insta snapshot) and its `tide.*` keys |
@@ -52,7 +52,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 
 - The models of the retired Python SDK (`src/opentide/models` at the frozen tag) are what a model here is held to: a model here is
   the same shape: field names, serialised names, order, optional and defaulted fields, closure,
-  constraints, metadata keys. A difference is deliberate, with its `CHANGELOG.md` entry, or a bug
+  constraints, metadata keys. A difference is deliberate, with its `CHANGELOG.md` entry (or the fragment that becomes it), or a bug
   (the approved-diffs ledger was retired with the Pydantic models' recordings, #1142).
 - One concrete struct per revision (a revision is a struct, not a generic model: the classes of a
   host are generated from the structs, [ADR 0018](../../docs/internal/adr/0018-python-binding-outside-the-model-crate.md)).

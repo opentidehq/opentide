@@ -627,6 +627,12 @@ fn patterns() -> &'static (Regex, Regex) {
     })
 }
 
+/// Whether `text` is a recurrence time the model takes: UTC, `H:MMZ` or
+/// `HH:MMZ` (`8:00Z`, `08:00Z`, `23:59Z`).
+pub fn recurrence_time_ok(text: &str) -> bool {
+    patterns().0.is_match(text)
+}
+
 verus! {
 
 /// Whether `b` is a unit letter of an Exabeam duration: `m`, `h`, `d` or
@@ -1151,7 +1157,7 @@ fn recurrence_problem(recurrence: Node<'_>) -> Option<String> {
         return Some("every is day, week, month or days".to_owned());
     };
     for name in ["from", "to"] {
-        if !text(field(recurrence, name)).is_some_and(|time| patterns().0.is_match(time)) {
+        if !text(field(recurrence, name)).is_some_and(recurrence_time_ok) {
             return Some(format!(
                 "{name} is a UTC time written H:MMZ or HH:MMZ, such as 08:00Z"
             ));

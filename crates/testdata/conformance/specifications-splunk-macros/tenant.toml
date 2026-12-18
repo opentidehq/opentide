@@ -1,0 +1,22 @@
+# The Splunk tenants the splunk-macros fixtures assume (illustrative).
+# .opentide/configurations/platforms/splunk.toml, its [[tenants]] (splunk-1.0, configuration).
+[[tenants]]
+name = "splunk-prod"
+description = "Splunk Enterprise, production search head"
+strategies = ["RELEASE"]
+[tenants.setup]
+url = "https://splunk.example.com"
+port = 8089
+app = "search"
+token = "$SPLUNK_TOKEN"
+
+[[tenants]]
+name = "splunk-es"
+description = "Splunk Enterprise Security"
+strategies = ["PREVIEW", "RELEASE"]
+[tenants.setup]
+url = "https://es.example.com"
+port = 8089
+app = "SplunkEnterpriseSecuritySuite"
+token = "$SPLUNK_ES_TOKEN"
+enterprise_security = true

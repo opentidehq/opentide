@@ -52,3 +52,10 @@ authenticates, negotiates content or selects an API version is a review failure,
 - **Normalisation hides only what the client does not choose** (its library's headers) **and
   secrets.** Widening `redact.rs` to make a difference go away is a review failure, as for the
   snapshots' normaliser.
+- **Behind the proxy, the replay server takes only what its proxy forwarded** (`replay.rs`,
+  `forwarded`: the request names its origin in `ORIGIN_HEADER`). A request that came straight to
+  its loopback port is another program's, typically a test of another process retrying a port it
+  had released, which the system gave the replay server since (#3749): it is answered `599` and
+  is neither served from the cassette nor checked. A client pointed straight at a `Replay` (an
+  origin named) is not affected. This is not a looser check: every request of the client under
+  test goes through the proxy.

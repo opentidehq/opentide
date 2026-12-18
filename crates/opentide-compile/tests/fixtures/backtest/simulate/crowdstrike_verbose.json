@@ -1,0 +1,94 @@
+{
+  "behaviour": "CrowdStrike details.trigger = verbose: one outcome per row, at most 50 a run",
+  "source": "RFC 0023 Appendix A.8; CrowdStrike Falcon Next-Gen SIEM, scheduled search correlation rules (verbose trigger). The cap of 50 is as the RFC records it.",
+  "verified": false,
+  "window": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-03T00:00:00Z"
+  },
+  "model": {
+    "unit": "per_result",
+    "cap": {
+      "n": 50,
+      "past": "drop"
+    }
+  },
+  "read": {
+    "lookback": "1h",
+    "delay": "0s"
+  },
+  "cases": [
+    {
+      "name": "49_rows",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 49
+        }
+      ],
+      "expected": {
+        "daily": [
+          49,
+          0
+        ]
+      }
+    },
+    {
+      "name": "50_rows",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 50
+        }
+      ],
+      "expected": {
+        "daily": [
+          50,
+          0
+        ]
+      }
+    },
+    {
+      "name": "51_rows",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 51
+        }
+      ],
+      "expected": {
+        "daily": [
+          50,
+          0
+        ]
+      }
+    },
+    {
+      "name": "60_rows",
+      "runs": [
+        "2026-12-01T10:00:00Z"
+      ],
+      "observations": [
+        {
+          "at": "2026-12-01T09:30:00Z",
+          "count": 60
+        }
+      ],
+      "expected": {
+        "daily": [
+          50,
+          0
+        ]
+      }
+    }
+  ]
+}

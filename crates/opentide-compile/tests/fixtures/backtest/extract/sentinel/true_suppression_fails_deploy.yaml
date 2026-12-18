@@ -1,0 +1,12 @@
+# Source: https://learn.microsoft.com/en-us/azure/sentinel/create-analytics-rules
+# Source: crates/opentide-schema/src/objects/platform/sentinel.rs (alert.suppression: boolean true fails deploy)
+# Behaviour: alert.suppression: true is not a duration and deploy refuses it: unsupported
+block:
+  query: SecurityEvent | where EventID == 4625
+  scheduling:
+    frequency: PT1H
+    lookback: PT1H
+  grouping:
+    event: SingleAlert
+  alert:
+    suppression: true

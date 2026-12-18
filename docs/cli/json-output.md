@@ -23,7 +23,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | Key | Type | Meaning |
 |-----|------|---------|
 | `ok` | bool | `false` when the command failed |
-| `status` | str | `completed`, `passed`, `issues`, `skipped` or `failed` |
+| `status` | str | `completed`, `passed`, `issues`, `skipped` or `failed`; `drift fix` also reports `planned` for a dry run |
 | `message` | str | The outcome in one sentence |
 | `error` | str | On every non-zero exit: the error message, as a string (the `message` unless the command names a more specific error) |
 | `warnings` | list[str] | Present when the command has warnings |
@@ -62,7 +62,10 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `query_unverified` | 2 | `validate query --live`: no query was rejected and none timed out, but a tenant answered at least one with a server error or a rate limit, which says nothing about the query. `unverified` lists them |
 | `deploy_bulk_refused` | 2 | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to ([Bulk changes](./deploy.md#bulk-changes)); `bulk` names each tenant, its count and the limit |
 | `drift_found` | 1 | `drift`: at least one object on a tenant differs from what the next deploy would send ([drift](./drift.md#exit-codes)); `--allow-drift` exits `0` |
-| `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back |
+| `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back; `drift fix`: some objects could not be read, so they were neither compared nor fixed |
+| `drift_unresolved` | 1 | `drift fix`: some findings had no direction, conflicted, held a value the repository cannot express, or are in a state 1.0 only reports ([drift fix](./drift.md#exit-codes)) |
+| `drift_fix_failed` | 1 | `drift fix`: a deploy failed; what landed is reported in `fixes`, and the rest is left as it was |
+| `drift_fix_invalid` | 1 | `drift fix`: a write-back would fail `opentide validate`. Nothing was written and no deploy started |
 | `query_rejected` | 1 | `validate query --live`: a tenant refused at least one query as invalid. `rejected` lists them, each with the rule's `file` and `line` |
 | `credential_unset` | 1 | `validate query --live`: a tenant's setup names an environment variable that is not set |
 | `tenant_unreachable` | 1 | `validate query --live`: a tenant did not answer, so nothing was checked on it |
@@ -75,13 +78,15 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `share_failed` | 1 | `share`: objects failed and none succeeded |
 | `scope_no_match`, `api_key_unset`, … | 1 | `share` preflight failures; the code is the `preflight` value |
 | `reference_not_found` | 2 | `new`: `--objective` or `--threat` names no object in the catalogue |
-| `workspace_not_found` | 1 | `new`, `generate`, `migrate vocab-scope`, `sync sysdig`: neither `.opentide/` nor `objects/` is in the folder or above it, so nothing is written |
+| `workspace_not_found` | 1 | `new`, `generate`, `migrate vocab-scope`, `sync sysdig`, `sync splunk`: neither `.opentide/` nor `objects/` is in the folder or above it, so nothing is written |
 | `path_exists` | 1 | `new`: the file it would write already exists; it never overwrites |
 | `path_not_writable` | 1 | `new`: the folder or the file it would write cannot be written (read-only checkout, permissions) |
 | `template_missing` | 1 | `new`: generation ran but wrote no template or schema for the family |
 | `doctor_checks_failed` | 1 | `doctor`: at least one check failed. Read `checks` for which |
 | `sysdig_sync_failed` | 1 | `sync sysdig`: a tenant could not be read (refused token, unreachable, rate limited for too long, an error answer) or its snapshot written; its snapshot is left as it was. Read each row of `tenants` for its `error` |
 | `sysdig_snapshot_drift` | 1 | `sync sysdig --check`: a tenant's snapshot is missing or differs from the tenant; each drifted row of `tenants` lists the files in `changed`, and nothing is written |
+| `splunk_sync_failed` | 1 | `sync splunk`: a tenant could not be read or its snapshot written; its snapshot is left as it was. Read each row of `tenants` for its `error` |
+| `splunk_snapshot_drift` | 1 | `sync splunk --check`: a tenant's snapshot is missing or differs from the tenant; each drifted row of `tenants` lists the files in `changed`, and nothing is written |
 | `issues_found` | 1 | The command failed on what it found: `validate` errors (or warnings under `--strict`), `validate query` errors (or warnings under `--strict`), `lint --strict` findings, `info --strict` load errors. The findings are in the document |
 | `engine_unavailable` | 1 | The analysis engine compiled into opentide does not load: `validate query` offline, `lint` (its `queries` check). In `validate`, an `engine_unavailable` issue instead. `advice` names the reinstall command |
 | `config_parse` | 1 | A configuration TOML file does not parse. `diagnostics` holds the file, line and column; the text modes draw it as a code frame above the `✗` line |
@@ -223,6 +228,53 @@ In JSON, every `validate`, `validate query` and `lint` finding carries `path`, `
 | `→ …` | A next step: the command to run, and why |
 
 opentide writes UTF-8 on every stream (the Windows console through its wide API): the glyphs print as shown whatever the console's code page.
+
+## The backtest document
+
+`opentide backtest` prints one report: `window` (`from`, `to` as RFC 3339 instants of whole UTC days, and `days`), `results` and `summary`, the number of results with each status, every status listed. The MCP tool `backtest_rule` returns the same document. A result is one rule on one tenant, its keys in this order:
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `rule` | object | `uuid`, `name` and `path` of the rule's file |
+| `platform`, `tenant` | str | Where it was measured |
+| `status` | str | `skipped`, `unreachable`, `unsupported`, `would_deactivate`, `excepted`, `grandfathered`, `over`, `incomplete`, `no_data` or `within`: the first that applies |
+| `level` | str | `off`, `info`, `warning` or `error`: what the result does to the check. Only `error` exits `1` |
+| `reason` | str or null | Why a `skipped` result was skipped: `unchanged`, `retired` or `not_counted` |
+| `fidelity` | str or null | `native`, `replayed` or `estimated`; `null` for a result nothing was measured for |
+| `plan` | str or null | `native`, `folded`, `per_run` or `estimate` |
+| `window` | object | The effective window, as above |
+| `schedule` | object or null | `every` (`null` for cron and streaming), `lookback`, `delay` as `backtest.toml` writes durations, and `runs` |
+| `alerts` | int | The alerts over the window |
+| `daily_mean` | number | Alerts a day over the days measured, to one decimal |
+| `daily_peak` | object or null | `date` and `alerts` of the busiest whole UTC day |
+| `daily` | list[int] | Alerts per day, first day first |
+| `interval` | object or null | A sampled result: `daily_mean` and `daily_peak`, each `{low, high}`, the 90% interval |
+| `source_events` | int or null | Events in the rule's source over the window |
+| `lower_bound` | list[str] | Why the count may be too low: `truncated`, `aborted`, `partial`, `timed_out`, `quota_exhausted`. Empty when it is exact. Under a `<`, `<=`, `==` or `!=` trigger a cut read can also be too high: the result is then `incomplete` and the count is no bound |
+| `notes` | list[str] | What else a reader should know: `clipped`, `retention_unknown`, `sampled`, `streaming`, `retention_limit`, `self_check_mismatch`, `time_relative_query`, `state_reset`, `exception_pending`, `exception_expired`, `config_changed`, `job_may_remain` |
+| `queries_sent` | int | Queries sent to the tenant for it |
+| `base` | object or null | The base version's `daily_mean` and `daily_peak`, when it was measured |
+| `budget` | object | The limits it was held to: `daily_mean`, `daily_peak`, `max_increase` (`null` when not checked), `breach`, `unmeasured`, `estimated_breach`, `grandfather`, and `from`, the source of each key: `[budget]`, `override <name>`, `exception <name>` or `as breach` |
+| `breaches` | list[str] | The limits it breached: `daily_mean`, `daily_peak`, `max_increase` |
+| `exception` | object or null | `name`, `owner` and `expires` of the exception that applies or is noted |
+| `samples` | list | With `--samples N` only: up to N `{key, alerts}`, the noisiest grouping keys. Never in Markdown or SARIF |
+| `cause` | str | An `unreachable` result only: why, and the variables to set. Never a secret and never what the platform answered |
+
+A report holds counts, never rows. See [Output](./backtest.md#output) for the table, Markdown and SARIF.
+
+### The backtest plan
+
+`opentide backtest --plan --format json` prints `mode: "plan"`, `selection`, `window` and `entries`, one per rule on each tenant it reaches (with `unrouted` for the rules that reach none). An entry's `disposition` is `measure`, `unsupported`, `retired` or `invalid`, and a `measure` entry has a `schedule`, the `alert_model` it extracts to, `retention`, `source`, the `unverified` behaviours and `not_counted`. The `schedule` object has these keys, in this order:
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `every` | str or null | The period of an interval schedule, as `backtest.toml` writes durations; `null` for a cron, a recurrence and a streaming schedule |
+| `cron` | str or null | A cron schedule's expression, as the block states it (Splunk, Graylog); `null` otherwise |
+| `rrule` | str or null | A recurrence rule, as the block states it (Datadog `schedule.rrule`); `null` otherwise |
+| `zone` | str or null | The time zone a `cron` or an `rrule` is read in (`UTC` for a Splunk cron); `null` otherwise |
+| `lookback`, `delay` | str | How far back a run reads, and how long before the run the read ends |
+| `clock` | str | `event` or `ingest` |
+| `streaming` | bool | Whether the rule has no runs |
 
 ## The command tree
 

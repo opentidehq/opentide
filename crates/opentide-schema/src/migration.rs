@@ -25,8 +25,8 @@
 
 use crate::node::Mark;
 use crate::objects::{
-    ObjectMetadata, ObjectiveBody, ObjectiveBodyV1_1, ObjectiveV1_0,
-    ObjectiveV1_1, RuleMetadata, RuleV1_0, RuleV1_1, SignalEntry,
+    ObjectMetadata, ObjectiveBody, ObjectiveBodyV1_1, ObjectiveV1_0, ObjectiveV1_1, RuleMetadata,
+    RuleV1_0, RuleV1_1, SignalEntry,
 };
 use crate::revisions::{REVISIONS, Revision, SchemaId, TideObject, lookup};
 use crate::tree::{Builder, Node, NodeRef, Scalar, Value};

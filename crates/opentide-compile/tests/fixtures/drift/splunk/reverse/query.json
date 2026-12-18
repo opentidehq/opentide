@@ -1,0 +1,5 @@
+{
+  "field": "query",
+  "held": "index=main | head 5",
+  "text": "index=main | head 5"
+}

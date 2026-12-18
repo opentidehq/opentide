@@ -1,0 +1,110 @@
+{
+  "entity": {
+    "_scope": "DEFAULT",
+    "title": "GL Aggregation",
+    "description": "GL Aggregation test rule.",
+    "priority": 4,
+    "alert": true,
+    "tags": [
+      "opentide",
+      "opentide.cc34bb9e-7c27-4162-baeb-c5a1e7779151",
+      "auth",
+      "bruteforce"
+    ],
+    "tactics_techniques": [
+      "T1110",
+      "TA0006"
+    ],
+    "config": {
+      "type": "aggregation-v1",
+      "query": "event_id:4625",
+      "query_parameters": [],
+      "filters": [],
+      "streams": [
+        "6b2110b2212f31852a2e8f4b",
+        "6b2110b2212f31852a2e8f54"
+      ],
+      "stream_categories": [],
+      "group_by": [
+        "user",
+        "src_ip"
+      ],
+      "series": [
+        {
+          "id": "count-",
+          "type": "count"
+        },
+        {
+          "field": "user",
+          "id": "card-user",
+          "type": "card"
+        }
+      ],
+      "conditions": {
+        "expression": {
+          "expr": "&&",
+          "left": {
+            "expr": ">",
+            "left": {
+              "expr": "number-ref",
+              "ref": "count-"
+            },
+            "right": {
+              "expr": "number",
+              "value": 5
+            }
+          },
+          "right": {
+            "expr": ">=",
+            "left": {
+              "expr": "number-ref",
+              "ref": "card-user"
+            },
+            "right": {
+              "expr": "number",
+              "value": 3
+            }
+          }
+        }
+      },
+      "search_within_ms": 1800000,
+      "execute_every_ms": 600000,
+      "use_cron_scheduling": false
+    },
+    "field_spec": {
+      "src": {
+        "data_type": "string",
+        "providers": [
+          {
+            "type": "template-v1",
+            "template": "${source.src_ip}",
+            "require_values": false
+          }
+        ]
+      },
+      "who": {
+        "data_type": "string",
+        "providers": [
+          {
+            "type": "template-v1",
+            "template": "${source.user}",
+            "require_values": false
+          }
+        ]
+      }
+    },
+    "key_spec": [
+      "src"
+    ],
+    "notification_settings": {
+      "grace_period_ms": 900000,
+      "backlog_size": 5
+    },
+    "notifications": [
+      {
+        "notification_id": "6b2110af212f31852a2e8f41"
+      }
+    ]
+  },
+  "share_request": null
+}

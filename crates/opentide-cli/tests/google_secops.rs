@@ -160,7 +160,6 @@ fn deploy(ws: &Path, env: &Env) -> (Sent, String) {
                 terminal: false,
                 live: None,
             },
-            json: false,
             debug: false,
         },
     );
@@ -316,6 +315,59 @@ fn a_created_rule_whose_run_state_fails_is_recorded_and_fails() {
     runtime.block_on(server.verify());
 }
 
+/// #3484: a rule created, then its run state refused by credentials the
+/// instance no longer takes: the tenant fails, and the created id is
+/// recorded all the same, so the next deploy updates the rule instead of
+/// creating it again.
+#[test]
+fn a_tenant_failure_after_the_create_records_the_created_id() {
+    let runtime = runtime();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        mount_token(&server).await;
+        mount_verify(
+            &server,
+            serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]}),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/{}/rules", resource())))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"name": format!("{}/rules/{RULE_ID}", resource())}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(format!("/v1/{}/rules/{RULE_ID}/deployment", resource())))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {"code": 403, "status": "PERMISSION_DENIED", "message": "caller lacks chronicle.rules"}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    });
+    let (ws, env) = workspace(&server.uri(), "STAGING");
+    let (sent, stderr) = deploy(ws.path(), &env);
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed", "{stderr}");
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap_or_default()
+            .contains("google_secops_tenant_unauthorized"),
+        "{rows:?} {stderr}"
+    );
+    let shard = std::fs::read_to_string(
+        opentide_cli::commands::deploy_state::state_dir(ws.path()).join(format!("{UUID}.json")),
+    )
+    .unwrap();
+    assert!(shard.contains(RULE_ID), "{shard}");
+    runtime.block_on(server.verify());
+}
+
 /// A rule to disable whose new text Google refuses, then that turns out to
 /// be gone (its scope update answers 404): the rule fails with the verify
 /// error, and its id is forgotten all the same, as the tenant lost it.
@@ -392,6 +444,107 @@ fn a_rule_to_disable_that_is_gone_is_forgotten_after_its_failure() {
         "{}",
         std::fs::read_to_string(&shard).unwrap_or_default()
     );
+}
+
+/// #3849: a `REMOVED` rule whose binding names a rule Google no longer has
+/// (its deployment's read answers `NOT_FOUND`, and the instance's rule list
+/// answers without it) is `skipped`, `already gone from the tenant`, counted
+/// under no `delete`, and its binding forgotten. A rule list that fails (an
+/// instance that does not exist answers `NOT_FOUND` too), or a `404` that is
+/// not Google's (a proxy's page), fails the rule and keeps it.
+#[test]
+fn a_removed_rule_google_no_longer_has_is_skipped_and_forgotten() {
+    let deployment = format!("/v1/{}/rules/{RULE_ID}/deployment", resource());
+    let not_found = |message: String| {
+        ResponseTemplate::new(404).set_body_json(serde_json::json!({
+            "error": {"code": 404, "status": "NOT_FOUND", "message": message}
+        }))
+    };
+    let listed = ResponseTemplate::new(200).set_body_json(serde_json::json!({"rules": []}));
+    for (reply, list, status, reason, deleted) in [
+        // Google's `NOT_FOUND`, and the instance's rule list without the
+        // rule: gone.
+        (
+            not_found(format!("rule {RULE_ID} not found")),
+            Some(listed),
+            "skipped",
+            Some("already gone from the tenant"),
+            true,
+        ),
+        // `NOT_FOUND`, and a rule list that answers `NOT_FOUND` too (an
+        // instance that does not exist): not confirmed, the rule fails.
+        (
+            not_found(format!("rule {RULE_ID} not found")),
+            Some(not_found("instance not found".to_owned())),
+            "failed",
+            None,
+            false,
+        ),
+        // Not Google's: no list is read.
+        (
+            ResponseTemplate::new(404).set_body_string("<html>Not Found</html>"),
+            None,
+            "failed",
+            None,
+            false,
+        ),
+    ] {
+        let runtime = runtime();
+        let server = runtime.block_on(async {
+            let server = MockServer::start().await;
+            mount_token(&server).await;
+            Mock::given(method("GET"))
+                .and(path(deployment.clone()))
+                .respond_with(reply)
+                .expect(1)
+                .mount(&server)
+                .await;
+            let reads = u64::from(list.is_some());
+            Mock::given(method("GET"))
+                .and(path(format!("/v1/{}/rules", resource())))
+                .respond_with(list.unwrap_or_else(|| ResponseTemplate::new(500)))
+                .expect(reads)
+                .mount(&server)
+                .await;
+            Mock::given(method("PATCH"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+                .expect(0)
+                .mount(&server)
+                .await;
+            server
+        });
+        let (ws, env) = workspace(&server.uri(), "REMOVED");
+        let states = opentide_cli::commands::deploy_state::state_dir(ws.path());
+        std::fs::create_dir_all(&states).unwrap();
+        let shard = states.join(format!("{UUID}.json"));
+        std::fs::write(
+            &shard,
+            format!(
+                "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"google_secops\": \
+                 {{\"secops-eu\": \"{RULE_ID}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        let (sent, stderr) = deploy(ws.path(), &env);
+        runtime.block_on(server.verify());
+        let Json::Array(results) = value(&sent.result.data, "results") else {
+            panic!("no results")
+        };
+        assert_eq!(
+            results[0].get("status").and_then(Json::as_str),
+            Some(status),
+            "{stderr}"
+        );
+        assert_eq!(results[0].get("reason").and_then(Json::as_str), reason);
+        let summary = &sent.result.summary;
+        assert_eq!(summary.get("delete"), Some(&Json::Int(0)), "{summary:?}");
+        assert_eq!(
+            summary.get("skipped"),
+            Some(&Json::Int(i64::from(deleted))),
+            "{summary:?}"
+        );
+        assert_eq!(shard.exists(), !deleted, "{status}");
+    }
 }
 
 #[test]

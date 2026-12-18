@@ -1,0 +1,30 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": {
+      "n": 100,
+      "past": "drop"
+    },
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_result"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "expression": "0 0 9 ? * MON-FRI",
+    "kind": "cron",
+    "lookback_seconds": 86400,
+    "zone": "Europe/Paris"
+  },
+  "source_note": null,
+  "unverified": [
+    "the cron expression is read on the clock of Europe/Paris, daylight saving time included: an hour of `*`, all 24 hours or a step over several runs at every real instant of a matching local time (a repeated one twice, a skipped one never), and a fixed hour runs once: later by the length of the gap when the clock skips it, at its first occurrence when it repeats it; Graylog states neither (unverified)"
+  ]
+}

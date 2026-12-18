@@ -251,6 +251,7 @@ const NAMED: &[(LanguageId, &str, &[&str])] = &[
     (LanguageId::Cql, "correlate", &["correlate(", " <=> "]),
     (LanguageId::Cql, "tag-filter", &["#event_simpleName="]),
     (LanguageId::Cql, "subquery", &["{ ", " }"]),
+    (LanguageId::Cql, "unknown-function", &["no_such_"]),
     (LanguageId::Exabeam, "select-where", &["SELECT ", " WHERE "]),
     (
         LanguageId::Exabeam,

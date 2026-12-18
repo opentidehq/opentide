@@ -1,0 +1,33 @@
+{
+  "at": [
+    2
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "ka.verb = get",
+    "diagnostics": [
+      {
+        "code": "falco_unknown_field",
+        "severity": "error",
+        "range": "0:0-0:7",
+        "message": "`ka.verb` is a field of the `k8s_audit` source, not of `syscall`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:8-0:9 operator",
+      "0:10-0:13 string"
+    ],
+    "at": [
+      {
+        "offset": 2,
+        "hover": "**`ka.verb`** `CHARBUF`\n\nThe action being performed\n\nSource: k8s_audit (k8saudit)"
+      }
+    ],
+    "complete": []
+  }
+}

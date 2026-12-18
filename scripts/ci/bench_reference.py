@@ -1,20 +1,25 @@
-"""Find the benchmarks' reference: the base branch's last result (bench.yml).
+"""Find the benchmarks' reference: the base branch's last results (bench.yml).
 
 The benchmarks run in two workflows: nightly.yml calls bench.yml (its
 `benchmarks` job), so the job is named ``Benchmarks / Benchmarks (<engine>)``
 and the run and its artifacts belong to nightly.yml; and Run workflow on bench.yml
-runs it alone (``Benchmarks (<engine>)``). The reference is the newest run of
-either on the base branch whose job for this engine succeeded on this run's
-CPU model: GitHub's runners of one class come on several CPU generations, and
-a 10% rule across two of them measures the hardware. A job that failed its
-check is never the reference, so a regression stays red until it is fixed or
-the budgets are re-recorded on purpose.
+runs it alone (``Benchmarks (<engine>)``). The references are the newest
+``RESULTS`` runs of either on the base branch whose job for this engine
+succeeded on this run's CPU model: GitHub's runners of one class come on
+several CPU generations, and a 10% rule across two of them measures the
+hardware. ``cargo xtask bench --check`` holds each command to the median of
+them, or to the newest alone when it has fewer (xtask/src/bench/check.rs,
+``REFERENCE_RESULTS``): one fast runner's result is never the reference on
+its own (#3733). A job that failed its check is never a reference, so a
+regression stays red until it is fixed or the budgets are re-recorded on
+purpose.
 
 Usage (bench.yml sets the environment)::
 
     python scripts/ci/bench_reference.py bench.json previous
 
-Writes ``previous/bench.json`` when a reference is found; exits 0 either way.
+Writes ``previous/bench.json``, a JSON array of the reports found (newest
+first), when it finds one; exits 0 either way.
 
 Environment: ``GITHUB_REPOSITORY``, ``GITHUB_RUN_ID``, ``BASE_BRANCH``,
 ``ENGINE``, and ``GH_TOKEN`` for the gh command line.
@@ -43,6 +48,9 @@ WORKFLOWS = ("nightly.yml", "bench.yml", "ci.yml")
 EVENTS = ("schedule", "workflow_dispatch")
 #: How many runs of each workflow and event to look through.
 LIMIT = 50
+#: How many results on this run's CPU model to gather: xtask's
+#: ``REFERENCE_RESULTS``, the count a command is held to the median of.
+RESULTS = 3
 
 Gh = Callable[..., str]
 
@@ -108,19 +116,21 @@ def cpu_model(path: Path) -> str:
     return str(host.get("cpu_model") or "")
 
 
-def find_reference(
+def find_references(
     env: Mapping[str, str], current: Path, previous: Path, run_gh: Gh = gh
-) -> str | None:
-    """Download the reference into ``previous``; return its run id, or None."""
+) -> list[str]:
+    """Gather up to ``RESULTS`` references into ``previous``; return their run ids."""
     repo, engine = env["GITHUB_REPOSITORY"], env["ENGINE"]
     cpu = cpu_model(current)
     candidate = previous.with_name(previous.name + ".candidate")
+    found: list[str] = []
+    reports: list[Any] = []
     for run_id in candidate_runs(run_gh, repo, env["BASE_BRANCH"], env.get("GITHUB_RUN_ID", "")):
         try:
             jobs = run_jobs(run_gh, repo, run_id)
         except subprocess.CalledProcessError as error:
             # One run's jobs the API would not list (a transient error, a
-            # rate limit) is not the reference; the next run may be.
+            # rate limit) is not a reference; the next run may be.
             detail = (error.stderr or "").strip().splitlines()[-1:] or [""]
             print(f"::warning::the jobs of run {run_id} could not be listed: {detail[0]}")
             continue
@@ -143,24 +153,32 @@ def find_reference(
             print(f"::warning::run {run_id} kept no bench-{engine} artifact (expired?)")
             continue
         if cpu_model(candidate / "bench.json") == cpu:
-            shutil.rmtree(previous, ignore_errors=True)
-            candidate.rename(previous)
-            return run_id
+            found.append(run_id)
+            reports.append(json.loads((candidate / "bench.json").read_text(encoding="utf-8")))
+            if len(found) == RESULTS:
+                break
     shutil.rmtree(candidate, ignore_errors=True)
-    return None
+    if found:
+        shutil.rmtree(previous, ignore_errors=True)
+        previous.mkdir(parents=True)
+        (previous / "bench.json").write_text(json.dumps(reports), encoding="utf-8")
+    return found
 
 
 def main(argv: list[str]) -> int:
     current, previous = Path(argv[1]), Path(argv[2])
     branch = os.environ["BASE_BRANCH"]
-    run_id = find_reference(os.environ, current, previous)
-    if run_id is None:
+    found = find_references(os.environ, current, previous)
+    if not found:
         print(
             f"No successful {branch} run on {cpu_model(current)} among the last {LIMIT} "
             f"of {' and '.join(WORKFLOWS)}: checking against the budgets alone."
         )
     else:
-        print(f"Last {branch} result on {cpu_model(current)}: run {run_id}")
+        print(
+            f"The last {len(found)} {branch} result(s) on {cpu_model(current)}: "
+            f"runs {', '.join(found)}"
+        )
     return 0
 
 

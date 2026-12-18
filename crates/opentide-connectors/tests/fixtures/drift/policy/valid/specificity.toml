@@ -1,0 +1,17 @@
+# Different specificities may overlap: the most specific rule wins.
+inflight_max_age = 7
+
+[[policy]]
+kind = "rule"
+direction = "tenant"
+
+[[policy]]
+kind = "rule"
+platform = "sentinel"
+direction = "repository"
+
+[[policy]]
+kind = "rule"
+platform = "sentinel"
+tenant = "prod"
+direction = "report"

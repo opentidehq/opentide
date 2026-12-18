@@ -1,0 +1,13 @@
+# Source: https://docs.exabeam.com/en/threat-detection-management/all/threat-detection-management-guide/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay.html
+# Source: https://developers.exabeam.com/exabeam/reference/search-2
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: A days recurrence is a range of weekdays, first to last.
+block:
+  schedule:
+    - every: days
+      from: "22:00Z"
+      to: "23:00Z"
+      first: monday
+      last: friday
+  sequences:
+    - query: 'event_type = "login-failure"'

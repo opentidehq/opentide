@@ -1,0 +1,6 @@
+# expect: drift_policy_invalid
+# drift 1.7: an empty pattern would cover every path.
+[[policy]]
+kind = "rule"
+fields = [""]
+direction = "repository"

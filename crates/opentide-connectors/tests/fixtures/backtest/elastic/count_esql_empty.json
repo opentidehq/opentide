@@ -1,0 +1,13 @@
+{
+  "synthetic": "synthetic: shaped from Kibana's documented rule preview and Elasticsearch search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "columns": [
+      {
+        "name": "events",
+        "type": "long"
+      }
+    ],
+    "values": []
+  }
+}

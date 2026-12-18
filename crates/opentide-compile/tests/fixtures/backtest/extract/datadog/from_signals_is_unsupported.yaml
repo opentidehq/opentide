@@ -1,0 +1,11 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/real_time_rule/
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a rule built on other rules' signals is unsupported
+block:
+  queries:
+    - query: "@workflow.rule.type:workload_security"
+      from: signals
+      rules: ["8a7f2f5e-0d2c-4a8f-9e64-6c3f1d1a2b3c"]
+  cases:
+    - condition: "a > 3"

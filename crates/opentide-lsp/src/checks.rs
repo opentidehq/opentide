@@ -2816,12 +2816,28 @@ mod tests {
 
     /// A run over every object that stops between batches and goes on
     /// reports what one that never stops does, however often it stops, and
-    /// an edit between two attempts is in what it reports.
+    /// an edit between two attempts is in what it reports. It holds on one
+    /// thread and on 20, past the 18 where a fixed workspace stopped too few
+    /// times (#3914): the workspace is sized in batches, so it stops as often
+    /// whatever the host's cores. More threads would each reserve a malloc
+    /// arena of 64 MiB against CI's 2 GiB address-space cap.
     #[test]
     fn a_run_over_every_object_that_stops_and_goes_on_equals_one_that_does_not() {
+        for threads in [1, 20] {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| stops_and_goes_on(threads));
+        }
+    }
+
+    fn stops_and_goes_on(threads: usize) {
         use std::cell::Cell;
+        let batch = opentide_workspace::validate::batch_len();
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
-        let root = std::env::temp_dir().join(format!("opentide-resume-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("opentide-resume-{threads}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("objects/rules")).unwrap();
         let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
@@ -2830,7 +2846,8 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             path
         };
-        for i in 1..=100 {
+        // Three whole batches and part of a fourth: 100 rules on one thread.
+        for i in 1..=3 * batch + 4 {
             let mut one = text.replace("8003-000000000001", &format!("8003-{i:012}"));
             if i % 7 == 0 {
                 one = one.replace("severity: High", "severity: Nope");
@@ -2843,7 +2860,7 @@ mod tests {
         let mut kept = RootChecks::default();
         let stops = Cell::new(0_usize);
         // Stops at every ask: each attempt checks one batch (a call is not
-        // asked before its first), so the run needs several.
+        // asked before its first), so the run needs one per batch.
         let stop = || {
             stops.set(stops.get() + 1);
             true
@@ -2851,16 +2868,20 @@ mod tests {
         let mut attempts = 0;
         let found = loop {
             attempts += 1;
-            assert!(attempts < 50, "it never finishes");
+            assert!(attempts < 50, "{threads} threads: it never finishes");
             if let Some(found) =
                 kept.all_findings_until(&root, Buffers::default(), 0, 0, Some(&stop))
             {
                 break found;
             }
         };
-        assert!(stops.get() >= 2, "it stopped {} times", stops.get());
+        assert_eq!(attempts, 4, "{threads} threads");
+        assert_eq!(stops.get(), 3, "{threads} threads");
         assert_eq!(kept.validate_stops, attempts - 1);
-        assert_eq!(found, fresh, "resumed equals uninterrupted");
+        assert_eq!(
+            found, fresh,
+            "{threads} threads: resumed equals uninterrupted"
+        );
         assert_eq!(kept.validations, (1, 0), "every object is checked once");
 
         // An edit between two attempts: the objects checked before it are
@@ -2871,7 +2892,7 @@ mod tests {
             kept.all_findings_until(&root, Buffers::default(), 0, 0, Some(&stop))
                 .is_none()
         );
-        assert!(kept.memo.1.len() >= 32, "{} kept", kept.memo.1.len());
+        assert_eq!(kept.memo.1.len(), batch, "{threads} threads: kept");
         let edited = write(1, &text.replace("severity: High", "severity: Nope"));
         kept.changed([edited]);
         let found = loop {

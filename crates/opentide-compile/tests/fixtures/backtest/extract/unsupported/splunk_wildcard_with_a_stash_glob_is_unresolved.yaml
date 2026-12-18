@@ -1,0 +1,11 @@
+# Source: https://help.splunk.com/en/splunk-enterprise-security-8/administer/8.3/detections/create-event-based-detections-in-splunk-enterprise-security
+# Source: https://github.com/opentidehq/specifications/blob/main/specs/backtest.md
+# Behaviour: a bare index=* beside a sourcetype glob that matches stash may read the risk index: unsupported
+platform: splunk
+block:
+  query: "index=* sourcetype=stash* | stats count"
+  scheduling:
+    schedule:
+      frequency: 15m
+    timerange:
+      lookback: 1h

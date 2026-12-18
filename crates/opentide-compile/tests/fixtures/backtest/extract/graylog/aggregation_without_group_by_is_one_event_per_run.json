@@ -1,0 +1,29 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": {
+      "comparator": "gt",
+      "threshold": 10
+    },
+    "unit": "per_run"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "active": null,
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 300,
+    "kind": "interval",
+    "lookback_seconds": 300,
+    "mask": null
+  },
+  "source_note": null,
+  "unverified": []
+}

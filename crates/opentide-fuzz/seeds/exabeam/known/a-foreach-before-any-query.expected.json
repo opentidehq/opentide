@@ -1,0 +1,33 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "FOREACH dest_host [ SELECT src_host WHERE src_host: @dest_host ]\n",
+    "diagnostics": [
+      {
+        "code": "exabeam_foreach_position",
+        "severity": "error",
+        "range": "0:0-0:7",
+        "message": "FOREACH runs on the result of a preceding query: put a query and | before it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 keyword",
+      "0:8-0:17 property",
+      "0:18-0:19 punctuation.bracket",
+      "0:20-0:26 keyword",
+      "0:27-0:35 property",
+      "0:36-0:41 keyword",
+      "0:42-0:50 property",
+      "0:50-0:51 operator",
+      "0:52-0:62 variable",
+      "0:63-0:64 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

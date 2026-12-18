@@ -37,3 +37,13 @@ fn corpus_trees() {
         insta::assert_snapshot!(debug_parse(&source.join("\n")));
     });
 }
+
+/// `syntax_tree` is the tree of a query that parses and `None` for one that
+/// does not: a broken tree's parts are not certain (#3985).
+#[test]
+fn the_syntax_tree_is_given_for_a_query_that_parses_only() {
+    let query = "event.category:process AND NOT process.name:cmd.exe";
+    let tree = opentide_lucene::syntax_tree(query).expect("a query that parses has a tree");
+    assert_eq!(tree.text().to_string(), query);
+    assert!(opentide_lucene::syntax_tree("a:(b OR c").is_none());
+}

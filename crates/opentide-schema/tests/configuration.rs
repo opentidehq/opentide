@@ -103,6 +103,7 @@ fn text_case(case: &toml::Value) -> Json {
             .get("partial")
             .and_then(toml::Value::as_bool)
             .unwrap_or(false),
+        today: None,
     };
     let path = case["path"].as_str().unwrap();
     let text = case["text"].as_str().unwrap();
@@ -434,7 +435,15 @@ fn configuration_bundled_files_are_the_folder_and_the_models() {
         .iter()
         .map(|path| path.as_str().unwrap())
         .collect();
-    assert_eq!(every, oracle);
+    // The recorded table lists what 0.23.0 shipped; the files added since are listed here.
+    let added_since_oracle = ["backtest.toml"];
+    let without_added: Vec<&str> = every
+        .iter()
+        .copied()
+        .filter(|path| !added_since_oracle.contains(path))
+        .collect();
+    assert_eq!(without_added, oracle);
+    assert_eq!(every.len(), oracle.len() + added_since_oracle.len());
     let folder =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/opentide/data/configurations");
     let mut on_disk = Vec::new();
@@ -1424,6 +1433,20 @@ fn read_model<T: opentide_schema::FromNode>(text: &str) -> T {
     let (value, errors) = model_of::<T>(text);
     assert_eq!(errors, [], "{text}");
     value.unwrap()
+}
+
+/// Elastic's tenant `index` is a list (`specs/platforms/elastic-1.0.md`, Tenant
+/// setup): one string is not a list of one, so the connectors read it as a
+/// list and the file that writes a string is refused at load.
+#[test]
+fn elastic_tenant_index_is_a_list_and_a_string_is_refused() {
+    use opentide_schema::configuration::models::ElasticSetup;
+    let base = "url = \"u\"\nelasticsearch_url = \"e\"\napi_key = \"$ELASTIC_KEY\"\n";
+    let listed: ElasticSetup = read_model(&format!("{base}index = [\"logs-*\"]\n"));
+    assert_eq!(listed.index, Some(vec!["logs-*".to_owned()]));
+    let (value, errors) = model_of::<ElasticSetup>(&format!("{base}index = \"logs-*\"\n"));
+    assert!(value.is_none(), "{value:?}");
+    assert!(!errors.is_empty());
 }
 
 #[test]

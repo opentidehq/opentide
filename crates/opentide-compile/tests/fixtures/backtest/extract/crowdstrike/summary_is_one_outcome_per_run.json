@@ -1,0 +1,36 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": {
+      "outcomes": 50,
+      "per": {
+        "nanos": 0,
+        "secs": 86400
+      },
+      "verified": false
+    },
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_run"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "active": null,
+    "clock": "event",
+    "delay_seconds": 0,
+    "every_seconds": 3600,
+    "kind": "interval",
+    "lookback_seconds": 7200,
+    "mask": null
+  },
+  "source_note": null,
+  "unverified": [
+    "the vendor's bounds on schedule.frequency (5m) and schedule.lookback (168h) are not checked (unverified, RFC 0023 A.8 and question 16)",
+    "the rule is modelled as deactivated past 50 outcomes a day, which is never reported as would_deactivate (unverified, RFC 0023 question 16)"
+  ]
+}

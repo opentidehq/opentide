@@ -308,7 +308,11 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) {
         let m = field.precede(p);
         p.bump_as(K::IN_KW.raw());
         if at(p, K::L_PAREN) {
-            value_list(p);
+            search_value_list(p);
+        } else if at(p, K::MACRO_TOKEN) {
+            // A macro that expands to the list: ESCU's
+            // `dest_ip IN `non_public_ip_blocks``.
+            macro_call(p);
         } else {
             p.error("expected `(` after `IN`");
         }
@@ -338,6 +342,16 @@ fn optional_value(p: &mut Parser<'_>, stop_by: bool) {
 
 /// `( a, "b" c )`: one or more values, one comma at most between two.
 pub(super) fn value_list(p: &mut Parser<'_>) {
+    value_list_with(p, false);
+}
+
+/// A search's `IN` list, which may end in a comma before its `)`: Splunk's
+/// search reads `x IN ("a*", "b*", )` (ESCU's osquery searches, #4030).
+fn search_value_list(p: &mut Parser<'_>) {
+    value_list_with(p, true);
+}
+
+fn value_list_with(p: &mut Parser<'_>, trailing_comma: bool) {
     let m = p.start();
     p.bump();
     let mut any = false;
@@ -347,7 +361,7 @@ pub(super) fn value_list(p: &mut Parser<'_>) {
             value_atom(p);
             any = true;
         } else {
-            if comma {
+            if comma && !(trailing_comma && at(p, K::R_PAREN)) {
                 p.error("expected a value after the comma");
             }
             break;
@@ -358,6 +372,25 @@ pub(super) fn value_list(p: &mut Parser<'_>) {
     }
     close(p, K::R_PAREN, "missing `)`");
     m.complete(p, K::VALUE_LIST.raw());
+}
+
+/// The value of `transaction`'s `startswith=` or `endswith=`, a search
+/// filter: `(EventCode=4781)`, `event="post_request"`. `false` when it is
+/// neither, and the value is an option's (`"text"`, `eval(...)`).
+pub(super) fn filter_value(p: &mut Parser<'_>) -> bool {
+    if at(p, K::L_PAREN) {
+        group(p);
+        true
+    } else if FIELD_WORDS.contains(p.current())
+        && p.current() != K::STRING_TOKEN.raw()
+        && COMPARISONS.contains(p.nth(1))
+    {
+        let field = atom(p);
+        after_field(p, field.node, false);
+        true
+    } else {
+        false
+    }
 }
 
 /// `( terms )`.
@@ -446,6 +479,16 @@ mod tests {
             assert!(out.contains(node), "{node} in {out}");
         }
         assert_eq!(out.matches("FIELD_VALUE@").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn in_takes_a_macro_that_expands_to_the_list() {
+        // ESCU: `NOT (All_Traffic.dest_ip IN `non_public_ip_blocks`)`.
+        let out = render("x=1 NOT (dest_ip IN `non_public_ip_blocks` OR dest IN `m`)");
+        assert!(out.ends_with("--\n"), "{out}");
+        assert_eq!(out.matches("IN_CLAUSE@").count(), 2, "{out}");
+        assert_eq!(out.matches("MACRO_CALL@").count(), 2, "{out}");
+        assert!(render("x IN y").contains("expected `(` after `IN`"));
     }
 
     #[test]

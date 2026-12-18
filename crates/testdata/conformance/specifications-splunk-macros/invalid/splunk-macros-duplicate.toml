@@ -1,0 +1,11 @@
+# splunk_macro_duplicate: one (name, arity, app) twice on splunk-prod. Both default to the tenant's app.
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode IN (4624, 4625)"
+tenants = ["splunk-prod"]
+
+[[macros]]
+name = "corp_windows_auth"
+definition = "index=wineventlog EventCode=4624"
+app = "search"
+tenants = ["splunk-prod", "splunk-es"]

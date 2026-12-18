@@ -505,7 +505,9 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                 schema = revision_schema(revision.identifier);
                 if revision.identifier == "objective::1.0" {
                     bindings = bindings_on_1_0(root);
-                    found.issues.extend(binding_requires_1_1(subject, &bindings));
+                    found
+                        .issues
+                        .extend(binding_requires_1_1(subject, &bindings));
                 }
             }
             if let Err(errors) = read.result {
@@ -647,6 +649,21 @@ fn rule_checks(
             .suggest(Some(states::MIGRATE_SUGGESTION.to_owned())),
         );
     }
+    if carbon_black_sets_report(root) {
+        use opentide_schema::objects::platform::carbon_black;
+        found.issues.push(
+            new(
+                opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
+                carbon_black::REPORT_REMOVED_MESSAGE.to_owned(),
+            )
+            .at([
+                "configurations".to_owned(),
+                "carbon_black_cloud".to_owned(),
+                carbon_black::REMOVED_REPORT_KEY.to_owned(),
+            ])
+            .suggest(Some(carbon_black::REPORT_REMOVED_SUGGESTION.to_owned())),
+        );
+    }
     if checks.check_shard {
         found.issues.extend(shard_issue(subject, fs, workspace));
     }
@@ -769,14 +786,26 @@ fn is_under_binding(error: &SchemaError, bindings: &[usize]) -> bool {
             .is_ok_and(|index| bindings.contains(&index))
 }
 
+/// Whether the rule's Carbon Black Cloud block, when it is a mapping, sets
+/// the removed `report` key (whatever its value, `null` included).
+fn carbon_black_sets_report(root: Node<'_>) -> bool {
+    root.get("configurations")
+        .and_then(|platforms| platforms.get("carbon_black_cloud"))
+        .is_some_and(|block| {
+            matches!(block.value(), Value::Map(_))
+                && block
+                    .get(opentide_schema::objects::platform::carbon_black::REMOVED_REPORT_KEY)
+                    .is_some()
+        })
+}
+
 /// A schema error for a legacy vendor-id key, which `external_id_in_rule`
-/// reports instead.
+/// reports instead, or for the Carbon Black Cloud block's removed `report`,
+/// which `carbon_black_report_removed` reports
+/// ([`opentide_schema::objects::platform::is_superseded`]).
 fn is_superseded_extra_key(error: &SchemaError) -> bool {
-    let path = error.field_path();
     error.code(Surface::Object) == "schema_validation"
-        && path.len() == 3
-        && path[0] == "configurations"
-        && states::is_legacy_external_id_key(&path[2])
+        && opentide_schema::objects::platform::is_superseded(&error.field_path())
 }
 
 /// One schema error as a finding: a dangling UUID

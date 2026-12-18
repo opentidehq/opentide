@@ -138,6 +138,17 @@ pub(crate) struct Root {
         reason = "None: not read yet; Some(None): read, no definitions; Some(Some(definitions)): read"
     )]
     falco: RefCell<Option<Option<Arc<opentide_core::sysdig::FalcoWorkspace>>>>,
+    /// The root's Splunk search macros (the `[[macros]]` of
+    /// `platforms/splunk.toml`, the Splunk tenants and their snapshots under
+    /// `.opentide/catalogs/splunk/`), read from disk on the first request
+    /// that needs them (splunk-macros-1.0, #3554): `Some(None)` when there
+    /// is neither an entry nor a snapshot. Dropped as [`Root::falco`] is, and
+    /// when a Splunk snapshot changes.
+    #[expect(
+        clippy::option_option,
+        reason = "None: not read yet; Some(None): read, nothing; Some(Some(macros)): read"
+    )]
+    splunk: RefCell<Option<Option<Arc<opentide_core::splunk_macros::MacroWorkspace>>>>,
     /// The last `visibility.toml` text that parsed: a buffer that is not
     /// TOML yet (mid-edit) keeps these declarations.
     #[expect(
@@ -187,6 +198,38 @@ impl Root {
     /// they name): the Falco definitions are read again on the next request.
     pub(crate) fn drop_falco(&self) {
         self.falco.borrow_mut().take();
+    }
+
+    /// A configuration file or a Splunk snapshot changed on disk: the
+    /// Splunk macros are read again on the next request.
+    pub(crate) fn drop_splunk(&self) {
+        self.splunk.borrow_mut().take();
+    }
+
+    /// The root's Splunk macros, read once ([`Root::splunk`]).
+    pub(crate) fn splunk_macros(
+        &self,
+        warn: impl Fn(&str),
+    ) -> Option<Arc<opentide_core::splunk_macros::MacroWorkspace>> {
+        if let Some(read) = self.splunk.borrow().as_ref() {
+            return read.clone();
+        }
+        let workspace = opentide_workspace::splunk_macros::workspace(
+            &opentide_workspace::OsFs,
+            &self.path,
+            |tenant, error| warn(&format!("Splunk snapshot of {tenant} not read: {error}")),
+        )
+        .inspect_err(|error| {
+            warn(&format!(
+                "Splunk macros not read, the configuration is not usable: {error}"
+            ));
+        })
+        .ok();
+        let read = workspace
+            .filter(|workspace| !workspace.is_empty())
+            .map(Arc::new);
+        *self.splunk.borrow_mut() = Some(read.clone());
+        read
     }
 
     /// The root's Falco definitions, read once ([`Root::falco`]).
@@ -239,6 +282,7 @@ impl Root {
             catalog: CatalogState::default(),
             sysdig: RefCell::default(),
             falco: RefCell::default(),
+            splunk: RefCell::default(),
             good_visibility: RefCell::default(),
             disk_visibility: RefCell::default(),
             checks: RefCell::default(),
@@ -1368,6 +1412,12 @@ impl WorkspaceHost for SessionHost<'_> {
             .and_then(|i| self.session.roots.get(i))
             .and_then(|root| root.falco_definitions(|message| self.session.log_warning(message)))
     }
+
+    fn splunk_macros(&self) -> Option<Arc<opentide_core::splunk_macros::MacroWorkspace>> {
+        self.root
+            .and_then(|i| self.session.roots.get(i))
+            .and_then(|root| root.splunk_macros(|message| self.session.log_warning(message)))
+    }
 }
 
 impl SessionHost<'_> {
@@ -1551,6 +1601,7 @@ impl Session {
                 // snapshots and the definitions are read again.
                 r.drop_sysdig();
                 r.drop_falco();
+                r.drop_splunk();
             }
             let mut disk = r.disk.borrow_mut();
             if !disk.loaded || !self.caps.watch_files {
@@ -2797,7 +2848,14 @@ impl Session {
                     .any(|key| key.starts_with(&prefix))
             }
         };
-        let mut issues = configuration_issues(&path, &doc.text, &open, &read, &is_dir);
+        // `drift.toml` is read by the host's drift policy check, which reports
+        // a syntax error as `drift_policy_invalid`: the generic configuration
+        // check would add a `config_parse` for the same fault.
+        let mut issues = if crate::drift_config::reads_it(&path) {
+            Vec::new()
+        } else {
+            configuration_issues(&path, &doc.text, &open, &read, &is_dir)
+        };
         // The tenants' policies against their snapshots (#3453).
         if opentide_analysis::sysdig_setup::is_sysdig_configuration(&path) {
             issues.extend(opentide_analysis::sysdig_setup::issues(
@@ -2811,6 +2869,15 @@ impl Session {
         // against the tenants the same file configures (#3493, #3560).
         if crate::falco_config::is_falco_configuration(&path) {
             placed.extend(self.falco_findings(doc.root, &doc.text));
+        }
+        // An organisation's Splunk search macros, the `[[macros]]` of
+        // `splunk.toml`, against the tenants the same file configures (#3554).
+        if crate::splunk_config::is_splunk_configuration(&path) {
+            placed.extend(crate::splunk_config::diagnostics(&doc.text));
+        }
+        // The drift policy, read by the host's check (`drift_policy_invalid`).
+        if crate::drift_config::is_drift_configuration(&path) {
+            placed.extend(crate::drift_config::diagnostics(&doc.text));
         }
         placed
     }
@@ -3170,6 +3237,13 @@ impl Session {
         {
             let text = opentide_core::strip_bom(&text);
             entries.extend(build(&path, self.falco_findings(Some(root), text)));
+        }
+        let splunk = path_of(opentide_workspace::splunk_macros::FILE);
+        if wanted(&splunk)
+            && let Ok(text) = read_text(&splunk)
+        {
+            let text = opentide_core::strip_bom(&text);
+            entries.extend(build(&splunk, crate::splunk_config::diagnostics(text)));
         }
         let moved = path_of(opentide_workspace::sysdig_falco::MOVED_FILE);
         if wanted(&moved) && Path::new(&moved).is_file() {
@@ -4079,5 +4153,45 @@ mod tests {
         session.touch();
         assert_eq!(names(&session.sysdig_policies(Some(0))), ["Renamed"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The editor reports a `drift.toml` that does not parse once, as
+    /// `drift_policy_invalid`, never beside a `config_parse`.
+    #[test]
+    fn a_drift_toml_that_does_not_parse_is_only_drift_policy_invalid() {
+        use opentide_workspace::FileSystem;
+        use opentide_workspace::validate::{DriftPolicyCheck, DriftPolicyFault};
+        struct Reads;
+        impl DriftPolicyCheck for Reads {
+            fn check(
+                &self,
+                _: &dyn FileSystem,
+                _: &[std::path::PathBuf],
+                _: &[String],
+            ) -> Vec<DriftPolicyFault> {
+                Vec::new()
+            }
+            fn check_text(&self, _: &str, _: &[String]) -> Vec<DriftPolicyFault> {
+                vec![DriftPolicyFault::new("is not valid TOML").at(10..11)]
+            }
+        }
+        let session = Session::default();
+        let text = "default = \n";
+        let doc = super::Document {
+            language: opentide_core::LanguageId::Config,
+            text: text.to_owned(),
+            version: Some(1),
+            root: None,
+            serial: 0,
+        };
+        let uri = "file:///w/.opentide/configurations/drift.toml";
+        let found =
+            crate::server::with_drift_check(&Reads, || session.configuration_findings(uri, &doc));
+        let codes: Vec<&str> = found.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["drift_policy_invalid"], "{found:?}");
+        // Another configuration file keeps its generic check.
+        let other =
+            session.configuration_findings("file:///w/.opentide/configurations/paths.toml", &doc);
+        assert!(other.iter().any(|d| d.code == "config_parse"), "{other:?}");
     }
 }

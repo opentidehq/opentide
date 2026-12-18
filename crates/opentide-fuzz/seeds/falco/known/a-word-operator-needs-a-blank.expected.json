@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "proc.name contains(x)",
+    "diagnostics": [
+      {
+        "code": "falco_parse_error",
+        "severity": "error",
+        "range": "0:10-0:11",
+        "message": "expected a valid check operator: one of 'exists', '<=', '<', '>=', '>', '==', '=', '!=', 'glob', 'iglob', 'contains', 'icontains', 'bcontains', 'startswith', 'bstartswith', 'endswith', 'regex', 'intersects', 'in', 'pmatch' (libsinsp)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:9 property",
+      "0:18-0:19 punctuation.bracket",
+      "0:19-0:20 macro",
+      "0:20-0:21 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

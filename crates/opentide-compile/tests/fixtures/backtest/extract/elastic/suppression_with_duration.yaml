@@ -1,0 +1,10 @@
+# Source: https://www.elastic.co/docs/solutions/security/detect-and-alert/suppress-detection-alerts
+# Source: RFC 0023 Appendix A.4 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
+# Behaviour: suppression.group_by with a duration: one alert per group within a run and none for the duration across runs
+block:
+  type: query
+  query: "event.code: 4625"
+  suppression:
+    group_by: [host.name]
+    duration: 1h
+    missing_fields_strategy: suppress

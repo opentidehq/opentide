@@ -1,0 +1,24 @@
+{
+  "append_search": null,
+  "model": {
+    "cap": null,
+    "correlation": null,
+    "dedup": "None",
+    "group_by": [],
+    "guardrail": null,
+    "suppression": null,
+    "trigger": null,
+    "unit": "per_event"
+  },
+  "not_counted": null,
+  "retention_seconds": null,
+  "schedule": {
+    "clock": "event",
+    "delay_seconds": 0,
+    "kind": "streaming"
+  },
+  "source_note": null,
+  "unverified": [
+    "a real-time search has no runs: each matching event is modelled as raised at its own time, which estimates it"
+  ]
+}

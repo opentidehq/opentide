@@ -145,3 +145,17 @@ pub fn items(value: &Json) -> &[Json] {
         _ => panic!("not an array: {value:?}"),
     }
 }
+
+pub mod backtest;
+
+/// The platforms whose read-back `drift_reason_status_scripted.rs` exercises
+/// on a scripted transport (their hosts are fixed); every other platform of
+/// the registry has a row in `drift_reason_status.rs`, and a platform of
+/// neither fails its `every_platform_has_a_row`.
+pub const SCRIPTED_STATUS_ROWS: [&str; 5] = [
+    "sentinel",
+    "microsoft_defender",
+    "crowdstrike",
+    "sentinel_one",
+    "splunk",
+];

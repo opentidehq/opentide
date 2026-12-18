@@ -1,0 +1,43 @@
+{
+  "synthetic": "one alert at 2026-12-01T23:59:59.999Z and one at 2026-12-02T00:00:00.000Z, in the two UTC days either side of midnight; synthetic: shaped from Elasticsearch's documented search answers, not recorded from a tenant; Elastic's `backtest` capability stays `no` until issue 18 replaces it with a recording.",
+  "status": 200,
+  "body": {
+    "took": 3,
+    "timed_out": false,
+    "hits": {
+      "hits": []
+    },
+    "aggregations": {
+      "days": {
+        "buckets": [
+          {
+            "key_as_string": "2026-12-01T00:00:00.000Z",
+            "key": 1796083200000,
+            "doc_count": 1,
+            "counted": {
+              "doc_count": 1
+            }
+          },
+          {
+            "key_as_string": "2026-12-02T00:00:00.000Z",
+            "key": 1796169600000,
+            "doc_count": 1,
+            "counted": {
+              "doc_count": 1
+            }
+          }
+        ]
+      },
+      "busiest_run": {
+        "doc_count_error_upper_bound": 0,
+        "sum_other_doc_count": 0,
+        "buckets": [
+          {
+            "key": "run-1",
+            "doc_count": 2
+          }
+        ]
+      }
+    }
+  }
+}

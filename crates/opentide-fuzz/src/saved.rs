@@ -135,7 +135,7 @@ pub fn with_lf_line_ends(bytes: &[u8]) -> Vec<u8> {
 
 /// Every file below `dir`, in path order; none when `dir` does not exist.
 /// A hidden file is not an input: `.gitattributes`, and the lock files LibAFL keeps beside a
-/// corpus.
+/// corpus. Nor is a known seed's expected answer (`*.expected.json`, [`crate::expected`]).
 pub fn files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
@@ -150,6 +150,7 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
             } else if path
                 .file_name()
                 .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+                && !crate::expected::is_expected(&path)
             {
                 found.push(path);
             }
@@ -375,13 +376,14 @@ mod tests {
     }
 
     #[test]
-    fn a_runs_folder_is_read_through_its_corpus_and_a_hidden_file_is_no_input() {
+    fn a_runs_folder_is_read_through_its_corpus_and_a_hidden_file_or_an_answer_is_no_input() {
         let dir = tempfile::tempdir().unwrap();
         let run = dir.path().join("kql");
         std::fs::create_dir_all(run.join("corpus")).unwrap();
         std::fs::create_dir_all(run.join("crashes")).unwrap();
         std::fs::write(run.join("corpus/entry"), "T | take 1").unwrap();
         std::fs::write(run.join("corpus/.entry"), "1").unwrap();
+        std::fs::write(run.join("corpus/entry.expected.json"), "{}").unwrap();
         std::fs::write(run.join("crashes/boom"), "T | boom").unwrap();
         let grown = directories("kql", Some(dir.path()));
         assert_eq!(grown[4].path, run.join("corpus"));

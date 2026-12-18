@@ -2,7 +2,8 @@
 //! each tenant request.
 //!
 //! WASI gives the module no sockets, so a tool that reaches a tenant
-//! (`validate_query` and `run_query` with `live`, `deploy_rule` without
+//! (`validate_query`, `run_query` and `backtest_rule` with `live`,
+//! `deploy_rule` without
 //! `dry_run`) fails with `network_unavailable`. With `OPENTIDE_FETCH=stdio`
 //! the server instead writes each request to its client as a JSON-RPC 2.0
 //! request line of its own on stdout, method `opentide/fetch`, with the params

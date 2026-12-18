@@ -76,12 +76,19 @@ jobs:
     name: Validate
     runs-on: ubuntu-latest
     steps:
-      [[ setup(full_history=(queries or lint_changed)) | indent(6) ]]
+      [[ setup(full_history=(queries or backtests or lint_changed)) | indent(6) ]]
 {% for command in validate_sarif %}
       - run: [[ command ]]
 {% endfor %}
 {% for query in queries %}
       [[ reviewed("Validate " ~ query.platform ~ " queries on reviewed tenants", [query.command], not_skipped, query.secrets) | indent(6) ]]
+{% endfor %}
+{#- The backtest step runs after a failed earlier step too (`!cancelled()`), so one platform's failure never skips another's report. The `--backtest` flag is recorded in the header once a step is written, so a regenerate keeps it. -#}
+{% for backtest in backtests %}
+      [[ reviewed("Backtest " ~ backtest.platform ~ " rules", [backtest.command], "!cancelled() && github.event_name == 'pull_request' && " ~ not_skipped, backtest.secrets) | indent(6) ]]
+      - name: Summarise the [[ backtest.platform ]] backtest
+        if: ${{ !cancelled() && hashFiles('[[ backtest.report ]]') != '' }}
+        run: cat [[ backtest.report ]] >> "$GITHUB_STEP_SUMMARY"
 {% endfor %}
       - name: Upload opentide reports
         if: ${{ !cancelled() }}

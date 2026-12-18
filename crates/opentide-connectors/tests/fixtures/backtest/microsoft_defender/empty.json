@@ -1,0 +1,7 @@
+{
+  "synthetic": true,
+  "answer": {
+    "schema": [{"name": "opentide_at", "type": "DateTime"}],
+    "results": []
+  }
+}

@@ -471,6 +471,13 @@ mod tests {
         );
         // Struct keys are the log's.
         assert!(udm.resolve(&path("additional.fields.anything")).free);
+        // A label's key (`ingestion_labels["k"]`, a message of `key` and `value`) reads
+        // its value, a string: not a free struct key.
+        let mut label = path("metadata.ingestion_labels");
+        label.push(Segment::Key((0, 0)));
+        let r = udm.resolve(&label);
+        assert!(r.map_key && !r.free && r.unknown.is_none(), "{r:?}");
+        assert!(matches!(r.kind, Some(TypeKind::Scalar(_))), "{r:?}");
     }
 
     #[test]

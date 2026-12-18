@@ -1,0 +1,95 @@
+{
+  "payload": {
+    "rule_id": "00000000-0000-4000-9000-000000000004",
+    "type": "query",
+    "name": "Drift Lucene",
+    "description": "Drift Lucene rule for the live drift pass.",
+    "enabled": true,
+    "severity": "medium",
+    "risk_score": 33,
+    "interval": "10m",
+    "from": "now-12m",
+    "to": "now",
+    "language": "lucene",
+    "query": "process.name:cmd.exe",
+    "index": [
+      "logs-endpoint.*"
+    ],
+    "severity_mapping": [
+      {
+        "field": "user.name",
+        "value": "admin",
+        "operator": "equals",
+        "severity": "high"
+      }
+    ],
+    "max_signals": 50,
+    "false_positives": [
+      "Admin tooling"
+    ],
+    "tags": [
+      "opentide",
+      "lucene-tag"
+    ],
+    "threat": [
+      {
+        "framework": "MITRE ATT&CK",
+        "tactic": {
+          "id": "TA0002",
+          "name": "Execution",
+          "reference": "https://attack.mitre.org/tactics/TA0002/"
+        },
+        "technique": [
+          {
+            "id": "T1059",
+            "name": "Command and Scripting Interpreter",
+            "reference": "https://attack.mitre.org/techniques/T1059",
+            "subtechnique": [
+              {
+                "id": "T1059.001",
+                "name": "PowerShell",
+                "reference": "https://attack.mitre.org/techniques/T1059/001"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "block": {
+    "enabled": false,
+    "name": "",
+    "schema": "platform::elastic::1.0",
+    "status": "PRODUCTION",
+    "type": "query",
+    "query": "process.name:cmd.exe\n",
+    "language": "lucene",
+    "index": [
+      "logs-endpoint.*"
+    ],
+    "scheduling": {
+      "interval": "10m",
+      "lookback": "2m",
+      "max_alerts": 50
+    },
+    "severity": {
+      "default": "Medium",
+      "mapping": [
+        {
+          "field": "user.name",
+          "value": "admin",
+          "operator": "equals",
+          "severity": "high"
+        }
+      ]
+    },
+    "risk": 33,
+    "false_positives": [
+      "Admin tooling"
+    ],
+    "tags": [
+      "lucene-tag"
+    ],
+    "building_block": false
+  }
+}

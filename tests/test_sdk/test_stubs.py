@@ -19,7 +19,7 @@ import pytest
 import opentide._native.sdk as native
 
 STUB = Path(__file__).resolve().parents[2] / "src" / "opentide" / "_native" / "sdk.pyi"
-CLASSES = ("Canceller", "Connection", "TenantConfig", "Workspace")
+CLASSES = ("BacktestCancel", "Canceller", "Connection", "TenantConfig", "Workspace")
 
 
 def _stub() -> ast.Module:
@@ -76,7 +76,13 @@ def test_each_method_takes_the_stubs_parameters(name: str) -> None:
 
 def test_the_functions_take_the_stubs_parameters() -> None:
     functions = [node for node in _stub().body if isinstance(node, ast.FunctionDef)]
-    assert {function.name for function in functions} == {"capabilities", "platforms", "run_json"}
+    assert {function.name for function in functions} == {
+        "backtest_pending_jobs",
+        "backtest_plan",
+        "capabilities",
+        "platforms",
+        "run_json",
+    }
     for function in functions:
         expected = _runtime_parameters(getattr(native, function.name))
         assert _parameters(function) == expected, function.name

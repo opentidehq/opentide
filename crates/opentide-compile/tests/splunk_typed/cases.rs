@@ -222,9 +222,31 @@ POST https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/search
     query: index=main
 "####,
         r####"es
-
+DELETE https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed+rule+-+Rule null
 plain
+DELETE https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed+rule null"####,
+    ),
+    (
+        "a removed rule names its own correlation setting, not the tenant's",
+        r####"    status: REMOVED
+    query: index=main
+    correlation_search: false
 "####,
+        r####"es
+DELETE https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed+rule null
+plain
+DELETE https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed+rule null"####,
+    ),
+    (
+        "a removed correlation search on a plain tenant",
+        r####"    status: REMOVED
+    query: index=main
+    correlation_search: true
+"####,
+        r####"es
+DELETE https://splunk.example.org:8089/servicesNS/nobody/search/saved/searches/Typed+rule+-+Rule null
+plain
+DELETE https://splunk-plain.example.org:8089/servicesNS/nobody/search/saved/searches/Typed+rule+-+Rule null"####,
     ),
     (
         "correlation off",

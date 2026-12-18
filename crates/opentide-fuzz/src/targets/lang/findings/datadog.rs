@@ -1,0 +1,160 @@
+//! Datadog: what a finding covers is tied to the text (#3604).
+//!
+//! The target's other checks hold for a finding whose range takes the
+//! whitespace around a clause, and for a lower-case operator warning on a word
+//! that is no operator: the range still lies in the text. These hold each
+//! finding to the text it covers, in the direction a working check never
+//! breaks, on any input:
+//!
+//! - `trimmed`: a finding's range neither starts nor ends with whitespace. The
+//!   checks place every finding on a node's range, which starts and ends at a
+//!   significant token (the toolkit puts the whitespace before a node in its
+//!   parent), or on a token, or on an empty range. A syntax error is the
+//!   parser's, placed on what it read, and is left out.
+//! - `lowercase`: a `datadog_lowercase_operator` finding covers `and`, `or` or
+//!   `not` in a spelling that is not upper case, the word its message names.
+
+use opentide_core::{Diagnostic, LineIndex, codes};
+
+use super::super::Setting;
+use crate::known;
+
+/// The blanks Datadog's lexer reads as whitespace between tokens.
+fn is_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
+/// The checks of the module's header on the findings of `text` in the default
+/// setting (`diagnostics`) and in the drawn one.
+pub fn exercise(text: &str, diagnostics: &[Diagnostic], setting: &Setting) {
+    let lines = LineIndex::new(text);
+    let drawn = opentide_analysis::engines::engine(opentide_analysis::LanguageId::Datadog)
+        .map(|engine| engine.analyze_for(text, &setting.engine()).diagnostics)
+        .unwrap_or_default();
+    for d in diagnostics.iter().chain(&drawn) {
+        let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
+        let Some(covered) = text.get(start..end) else {
+            continue;
+        };
+        if let Some(fault) = fault(d, covered) {
+            known::fail(
+                fault.0,
+                &format!(
+                    "{}: {} at {start}..{end} (`{}`) of `{}`: {}",
+                    fault.0,
+                    d.code,
+                    covered.escape_debug(),
+                    text.escape_debug(),
+                    fault.1
+                ),
+            );
+            return;
+        }
+    }
+}
+
+/// What a finding `d` that covers `covered` says wrong of it, if it does: the
+/// check's name and why.
+fn fault(d: &Diagnostic, covered: &str) -> Option<(&'static str, &'static str)> {
+    // A syntax error is the parser's, placed on what it read: an unclosed
+    // phrase runs to the end of the text, its line break included.
+    if d.code != codes::DATADOG_PARSE_ERROR
+        && (covered.starts_with(is_blank) || covered.ends_with(is_blank))
+    {
+        return Some(("datadog_trimmed", "the range takes whitespace at an end"));
+    }
+    if d.code == codes::DATADOG_LOWERCASE_OPERATOR {
+        let operator = ["and", "or", "not"]
+            .iter()
+            .any(|op| covered.eq_ignore_ascii_case(op));
+        if !operator || covered == covered.to_ascii_uppercase() {
+            return Some((
+                "datadog_lowercase",
+                "the range is no operator in a case other than upper",
+            ));
+        }
+        if !d
+            .message
+            .starts_with(&format!("`{covered}` is searched as a word"))
+        {
+            return Some((
+                "datadog_lowercase",
+                "the message does not name the word the range covers",
+            ));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentide_core::Range;
+
+    fn finding(code: &str, message: &str) -> Diagnostic {
+        Diagnostic::warning(code, message, Range::point(0, 0))
+    }
+
+    /// Each check fails on the finding that breaks it and passes the one that
+    /// keeps it.
+    #[test]
+    fn each_check_fails_on_a_finding_that_breaks_it() {
+        let other = finding("datadog_mixed_boolean", "x");
+        assert_eq!(fault(&other, "a OR b"), None);
+        assert_eq!(fault(&other, ""), None);
+        let syntax = finding(codes::DATADOG_PARSE_ERROR, "x");
+        assert_eq!(fault(&syntax, "\"a b\n"), None);
+        for covered in ["a ", " a", "a\n", "\ta"] {
+            assert_eq!(
+                fault(&other, covered).map(|f| f.0),
+                Some("datadog_trimmed"),
+                "{covered:?}"
+            );
+        }
+        let lower = |word: &str| {
+            finding(
+                codes::DATADOG_LOWERCASE_OPERATOR,
+                &format!("`{word}` is searched as a word, not as an operator"),
+            )
+        };
+        for word in ["and", "Or", "nOT"] {
+            assert_eq!(fault(&lower(word), word), None, "{word}");
+        }
+        for (d, covered) in [
+            (lower("AND"), "AND"),
+            (lower("foo"), "foo"),
+            (lower(""), "and"),
+            (lower("or"), "and"),
+        ] {
+            assert_eq!(
+                fault(&d, covered).map(|f| f.0),
+                Some("datadog_lowercase"),
+                "{covered:?}: {}",
+                d.message
+            );
+        }
+    }
+
+    /// The real analysis passes them: a lower-case operator between fields and
+    /// a finding on a clause with whitespace around it.
+    #[test]
+    fn the_real_findings_pass() {
+        let text = "  @a:1 and @b:2  OR @c:3  ";
+        let found = opentide_datadog::analyze(text).diagnostics;
+        assert!(
+            found
+                .iter()
+                .any(|d| d.code == codes::DATADOG_LOWERCASE_OPERATOR),
+            "{found:?}"
+        );
+        exercise(
+            text,
+            &found,
+            &Setting {
+                platform: "datadog",
+                profile: opentide_highlight::Profile::Rule,
+                stack: None,
+            },
+        );
+    }
+}

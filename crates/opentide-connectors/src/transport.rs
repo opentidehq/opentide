@@ -358,6 +358,17 @@ impl RequestBuilder {
         })
     }
 
+    /// Marks the request not idempotent whatever its method: not even a `GET` is
+    /// sent again by the transport after a transient answer, because the caller's
+    /// own loop, on its pacer, owns the resends (a backtest).
+    #[must_use]
+    pub fn not_idempotent(self) -> Self {
+        self.with(|request| {
+            request.idempotent = Some(false);
+            Ok(())
+        })
+    }
+
     /// Sets this request's own timeout, in place of the tenant's read timeout.
     #[must_use]
     pub fn timeout(self, timeout: Duration) -> Self {
@@ -591,6 +602,11 @@ pub struct TransportSpec<'a> {
     pub label: &'a TenantLabel,
     /// Its TLS, timeout and retries.
     pub settings: &'a HttpSettings,
+    /// The read timeout when it is not `settings.timeout`: how long the tenant
+    /// has to send the head of its answer once connected, and each read of its
+    /// body. `None` is `settings.timeout`; the connect timeout is always
+    /// `settings.timeout`.
+    pub read_timeout: Option<Duration>,
     /// Its proxies.
     pub proxies: &'a ProxySettings,
     /// The run's environment (the CA bundle variables).
@@ -840,6 +856,7 @@ impl ReqwestTransport {
         // HTTP/2 when the tenant (or its gateway) speaks it, else HTTP/1.1.
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let connect_timeout = settings.timeout;
+        let read_timeout = spec.read_timeout.unwrap_or(settings.timeout);
         let mut builder = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .connect_timeout(connect_timeout)
@@ -848,7 +865,7 @@ impl ReqwestTransport {
             // timeout has run, so a tenant that cannot be reached is reported
             // as one (a connect failure), never as a slow answer. The body's
             // reads are held to `timeout` each below.
-            .read_timeout(crate::deadline::sum(connect_timeout, settings.timeout))
+            .read_timeout(crate::deadline::sum(connect_timeout, read_timeout))
             .redirect(redirect_policy())
             .no_proxy();
         for proxy in spec.proxies.proxies()? {
@@ -860,7 +877,7 @@ impl ReqwestTransport {
         Ok(Self {
             client,
             connect_timeout,
-            read_timeout: settings.timeout,
+            read_timeout,
             max_body: MAX_BODY_BYTES,
         })
     }
@@ -1089,6 +1106,7 @@ mod tests {
         let spec = TransportSpec {
             label: &TenantLabel::new("splunk", "lab"),
             settings: &settings,
+            read_timeout: None,
             proxies: &ProxySettings::default(),
             env: &Environment::default(),
         };
@@ -1222,6 +1240,7 @@ mod tests {
         let spec = TransportSpec {
             label: &TenantLabel::new("splunk", "lab"),
             settings: &crate::HttpSettings::default(),
+            read_timeout: None,
             proxies: &ProxySettings::default(),
             env: &Environment::default(),
         };
@@ -1233,6 +1252,38 @@ mod tests {
         assert_eq!(transport.deadline(&request), Duration::from_mins(2 + 20));
         request.set_timeout(Some(Duration::from_secs(1)));
         assert_eq!(transport.deadline(&request), Duration::from_secs(600));
+    }
+
+    /// A read timeout of its own (a backtest's `Limits.request_timeout`) is the
+    /// read side only: the connect timeout stays the tenant's `timeout`, so an
+    /// unreachable tenant fails as fast as it does for a deploy, and a tenant
+    /// with none set (every other caller) is read for as long as before.
+    #[cfg(not(target_os = "wasi"))]
+    #[test]
+    fn a_read_timeout_of_its_own_leaves_the_connect_timeout_alone() {
+        let label = TenantLabel::new("sentinel", "lab");
+        let transport = |read_timeout: Option<Duration>| {
+            ReqwestTransport::new(&TransportSpec {
+                label: &label,
+                settings: &crate::HttpSettings::default(),
+                read_timeout,
+                proxies: &ProxySettings::default(),
+                env: &Environment::default(),
+            })
+            .unwrap()
+        };
+        let same = transport(None);
+        assert_eq!(same.connect_timeout, Duration::from_secs(120));
+        assert_eq!(same.read_timeout, Duration::from_secs(120));
+
+        let long = transport(Some(Duration::from_secs(630)));
+        assert_eq!(long.connect_timeout, Duration::from_secs(120));
+        assert_eq!(long.read_timeout, Duration::from_secs(630));
+        // the deadline is the connect timeout and four reads, of the raised one
+        let url = url::Url::parse("https://sentinel.invalid/").unwrap();
+        let request = Request::new(Method::GET, url);
+        // 120 s of connect and four reads of 630 s: 2,640 s
+        assert_eq!(long.deadline(&request), Duration::from_mins(44));
     }
 
     /// #1142: a request's credentials are sensitive, and its `Debug` shows

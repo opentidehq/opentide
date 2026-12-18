@@ -1,0 +1,19 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "evt.num <= 0",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:8-0:10 operator",
+      "0:11-0:12 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

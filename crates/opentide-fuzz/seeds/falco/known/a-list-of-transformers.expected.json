@@ -1,0 +1,41 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "evt.type = execve and (proc.name in val(proc.pname) or proc.name intersects tolower(proc.pname) or proc.name in (a, b))",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:8 property",
+      "0:9-0:10 operator",
+      "0:11-0:17 string",
+      "0:18-0:21 keyword",
+      "0:22-0:23 punctuation.bracket",
+      "0:23-0:32 property",
+      "0:33-0:35 keyword",
+      "0:36-0:40 function.builtin",
+      "0:40-0:50 property",
+      "0:50-0:51 punctuation.bracket",
+      "0:52-0:54 keyword",
+      "0:55-0:64 property",
+      "0:65-0:75 keyword",
+      "0:76-0:84 function.builtin",
+      "0:84-0:94 property",
+      "0:94-0:95 punctuation.bracket",
+      "0:96-0:98 keyword",
+      "0:99-0:108 property",
+      "0:109-0:111 keyword",
+      "0:112-0:113 punctuation.bracket",
+      "0:113-0:114 string",
+      "0:114-0:115 punctuation.delimiter",
+      "0:116-0:117 string",
+      "0:117-0:118 punctuation.bracket",
+      "0:118-0:119 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

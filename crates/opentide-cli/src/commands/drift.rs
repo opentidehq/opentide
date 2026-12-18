@@ -23,12 +23,13 @@ use std::path::Path;
 
 use indexmap::IndexMap;
 use opentide_compile::dry_run::{self, Request};
-use opentide_compile::{Owned, Rule, preview};
+use opentide_compile::{Owned, Rule, preview, write_back};
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, TenantContext,
+    Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, Held, TenantContext,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::drift::Difference;
+use opentide_connectors::drift::policy::{Direction, Policy};
 use opentide_connectors::{Environment, Registry};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
@@ -43,6 +44,7 @@ use crate::envelope::{Failure, NextAction};
 use crate::json::{Json, Object};
 use crate::render::text::Text;
 
+pub mod inflight;
 mod kinds;
 pub mod markdown;
 
@@ -63,23 +65,21 @@ pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
 /// The object kinds drift compares (RFC 0024 section 12): a platform
 /// registers each kind it deploys. `rule` is every platform's; Sysdig's three
 /// others (`sysdig_falco_definition`, `sysdig_policy_membership`,
-/// `sysdig_policy_name`) join it with their reads, unchanged checks and parity
-/// fixtures.
-pub const KINDS: [&str; 4] = [
-    RULE,
-    opentide_connectors::sysdig::kinds::FALCO_DEFINITION,
-    opentide_connectors::sysdig::kinds::POLICY_MEMBERSHIP,
-    opentide_connectors::sysdig::kinds::POLICY_NAME,
-];
+/// `sysdig_policy_name`) and Splunk's search macros (`splunk_search_macro`)
+/// join it with their reads, unchanged checks and parity fixtures.
+///
+/// The one list, the drift policy's too: `drift.toml` names a kind of it.
+pub const KINDS: [&str; 5] = opentide_connectors::drift::policy::KINDS;
 
 /// The kind of a deployed rule.
-pub const RULE: &str = "rule";
+pub const RULE: &str = opentide_connectors::drift::policy::RULE;
 
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]
 pub struct Args {
-    /// `--platform`: only this platform.
-    pub platform: Option<String>,
+    /// `--platform`: only these platforms (the union); every platform when
+    /// empty. A platform given twice counts once.
+    pub platforms: Vec<String>,
     /// `--tenant`: only these tenants (by name).
     pub tenants: Vec<String>,
     /// `--strategy`: only the tenants that accept these strategies
@@ -96,6 +96,11 @@ pub struct Args {
     /// `--allow-drift`: drift is reported and exits 0 (a run that could not
     /// read a tenant still exits 1).
     pub allow_drift: bool,
+    /// `inflight_max_age`: days after which an inflight shard is stale
+    /// ([`inflight::STALE_INFLIGHT`]); `None` takes the drift policy's
+    /// (`drift.toml`'s `inflight_max_age`, [`inflight::DEFAULT_MAX_AGE`] unless
+    /// it sets one).
+    pub inflight_max_age: Option<u32>,
 }
 
 /// What the command reads besides its arguments.
@@ -165,6 +170,14 @@ pub struct Finding {
     /// The codes that qualify the finding and are information, not drift
     /// (`sysdig_policy_unrecorded`).
     pub info: Vec<&'static str>,
+    /// The pull request whose inflight shard the tenant holds
+    /// (`inflight`), or whose version it matched neither of (`drifted`).
+    pub inflight: Option<inflight::Change>,
+    /// What the tenant held, unmasked, for `drifted`: the body each
+    /// difference's path resolves in, which a write-back toward the repository
+    /// reads. It can hold a secret, so it is never part of a report
+    /// ([`Held`] prints a placeholder and does not serialise).
+    pub held: Option<Held>,
 }
 
 impl Finding {
@@ -201,8 +214,24 @@ impl Finding {
         matches!(self.state, "unreadable" | "not_reached")
     }
 
+    /// Whether the field at *path* has a reverse mapping toward the
+    /// repository for this finding's kind and platform (a difference's
+    /// `expressible`).
+    pub fn expressible(&self, path: &str) -> bool {
+        write_back::Kind::parse(self.expected.kind)
+            .is_some_and(|kind| write_back::expressible(kind, &self.expected.platform, path))
+    }
+
     /// The finding as the document holds it.
     pub fn to_json(&self) -> Json {
+        self.to_json_with(&|_| None)
+    }
+
+    /// The finding as the document holds it, each difference's `direction`
+    /// being what *direction* says of it (`tenant`, `repository`), `null` for
+    /// none: the direction that would apply under the run's `--to` and the
+    /// drift policy.
+    pub fn to_json_with(&self, direction: &dyn Fn(&Difference) -> Option<&'static str>) -> Json {
         let mut row = Object::new();
         row.insert("kind".into(), Json::str(self.expected.kind));
         row.insert("platform".into(), Json::str(&self.expected.platform));
@@ -226,9 +255,31 @@ impl Finding {
         row.insert("state".into(), Json::str(self.state));
         row.insert(
             "differences".into(),
-            Json::Array(self.differences.iter().map(Difference::to_json).collect()),
+            Json::Array(
+                self.differences
+                    .iter()
+                    .map(|difference| {
+                        let mut json = difference.to_json();
+                        if let Json::Object(members) = &mut json {
+                            if let Some(direction) = direction(difference) {
+                                members.insert("direction".into(), Json::str(direction));
+                            }
+                            members.insert(
+                                "expressible".into(),
+                                Json::Bool(self.expressible(&difference.path)),
+                            );
+                        }
+                        json
+                    })
+                    .collect(),
+            ),
         );
-        row.insert("inflight".into(), Json::Null);
+        row.insert(
+            "inflight".into(),
+            self.inflight
+                .as_ref()
+                .map_or(Json::Null, inflight::Change::to_json),
+        );
         row.insert(
             "notes".into(),
             Json::Array(self.notes().into_iter().map(Json::str).collect()),
@@ -386,40 +437,219 @@ fn usage_error(args: &Args) -> Option<Report> {
     None
 }
 
+/// `--tenant` names that no platform in scope configures: a typo would
+/// otherwise compare nothing and pass, as `opentide query` and `backtest`
+/// refuse it.
+///
+/// # Errors
+///
+/// The usage error (exit 2, `--tenant`) naming the first unknown tenant, the
+/// closest configured one when there is one, and the configured ones.
+fn check_tenants(args: &Args, owned: &Owned, registry: &Registry) -> Result<(), Box<Report>> {
+    let mut ids: Vec<&str> = opentide_schema::platforms::PlatformId::ALL
+        .into_iter()
+        .map(opentide_schema::platforms::PlatformId::as_str)
+        .collect();
+    ids.extend(registry.ids());
+    ids.sort_unstable();
+    ids.dedup();
+    let mut configured: Vec<&str> = ids
+        .into_iter()
+        .filter(|id| args.platforms.is_empty() || args.platforms.iter().any(|name| name == id))
+        .flat_map(|id| owned.config.tenants(id))
+        .map(|tenant| tenant.name.as_str())
+        .collect();
+    configured.sort_unstable();
+    configured.dedup();
+    let Some(unknown) = args
+        .tenants
+        .iter()
+        .find(|name| !configured.contains(&name.as_str()))
+    else {
+        return Ok(());
+    };
+    Err(Box::new(Report::usage(
+        COMMAND,
+        format!(
+            "no tenant named {unknown:?} on the platforms in scope; configured: {}",
+            if configured.is_empty() {
+                "none".to_owned()
+            } else {
+                configured.join(", ")
+            }
+        ),
+        "usage_invalid_value",
+        "--tenant",
+        Some(unknown),
+        &configured,
+    )))
+}
+
+/// What *workspace* owns (its vocabularies and configuration), or the report of
+/// why it cannot be read.
+fn owned_of(workspace: &Workspace) -> Result<Owned, Box<Report>> {
+    Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| {
+        Box::new(Report::failed(
+            COMMAND,
+            ExitCode::Usage,
+            Failure::new(error.code(), error.to_string()),
+        ))
+    })
+}
+
+/// The drift policy of *workspace*: its `drift.toml`, layered with the parent
+/// instance's. One that does not read, or is ambiguous, stops the run before
+/// anything is compared (`drift_policy_invalid`, exit 2).
+fn load_policy(workspace: &Workspace) -> Result<Policy, Box<Report>> {
+    Policy::load(
+        workspace.fs().as_ref(),
+        &workspace.configuration().folders,
+        &crate::plugins::plugin_ids(),
+    )
+    .map_err(|invalid| Box::new(policy_invalid(workspace.root(), &invalid)))
+}
+
+/// The days after which an inflight shard is stale: the run's own, else the
+/// policy's `inflight_max_age`, narrowed to the `u32` the shard check counts
+/// in. A number of days beyond it is as good as it, so the narrowing
+/// saturates and nothing overflows.
+fn max_age(args: &Args, policy: &Policy) -> u32 {
+    args.inflight_max_age
+        .unwrap_or_else(|| u32::try_from(policy.inflight_max_age()).unwrap_or(u32::MAX))
+}
+
+/// The report of a drift policy that is invalid, exit 2: the failure names each
+/// fault at its file, line and column, and `diagnostics` holds them as
+/// `opentide validate` reports them. *root* is the workspace's.
+pub fn policy_invalid(
+    root: &Path,
+    invalid: &opentide_connectors::drift::policy::Invalid,
+) -> Report {
+    use opentide_connectors::drift::policy::{CODE, FILE};
+    use opentide_workspace::validate::line_and_column;
+    let mut messages = Vec::new();
+    let mut diagnostics = Vec::new();
+    for issue in &invalid.issues {
+        let file = issue.file.clone().unwrap_or_else(|| root.join(FILE));
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let span = issue.span.clone().unwrap_or(0..0);
+        let (line, column) = line_and_column(&text, span.start);
+        let (end_line, end_column) = line_and_column(&text, span.end);
+        let shown = file
+            .strip_prefix(root)
+            .map_or_else(|_| file.clone(), Path::to_path_buf)
+            .to_string_lossy()
+            .replace('\\', "/");
+        messages.push(format!("{shown}:{line}:{column}: {}", issue.message));
+        diagnostics.push(Json::object([
+            ("code", Json::str(CODE)),
+            ("severity", Json::str("error")),
+            (
+                "message",
+                Json::str(format!("drift.toml: {}", issue.message)),
+            ),
+            ("path", Json::str(&shown)),
+            ("file_path", Json::str(file.to_string_lossy().as_ref())),
+            ("line", Json::from(line)),
+            ("column", Json::from(column)),
+            ("end_line", Json::from(end_line)),
+            ("end_column", Json::from(end_column)),
+            (
+                "explain",
+                Json::str("opentide explain drift_policy_invalid"),
+            ),
+        ]));
+    }
+    let mut report = Report::failed(
+        COMMAND,
+        ExitCode::Usage,
+        Failure::new(CODE, messages.join("; ")),
+    );
+    report
+        .outcome
+        .data
+        .insert("diagnostics".to_owned(), Json::Array(diagnostics));
+    report
+}
+
 /// Runs `opentide drift`, each rule read back through its platform in
 /// `registry` (the built-in platforms, or a test's scripted ones).
 pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
+    match compare(args, cx, registry) {
+        Ok(comparison) => {
+            let mut report = report(args, cx, &comparison.findings, &comparison.policy);
+            report.warnings.extend(comparison.warnings);
+            report
+        }
+        Err(report) => *report,
+    }
+}
+
+/// The strategies the comparison runs the dry run under: `--strategy`'s, or
+/// both when it names none (or `all`).
+pub fn run_strategies(args: &Args) -> Vec<String> {
+    if args.strategies.is_empty() || args.strategies.iter().any(|s| s == "all") {
+        vec!["PREVIEW".into(), "RELEASE".into()]
+    } else {
+        args.strategies.clone()
+    }
+}
+
+/// What [`compare`] found: one [`Finding`] per object read, and the warnings
+/// the run raised on the way (an inflight shard that could not be planned),
+/// which the report of `drift` and of `drift fix` both carry.
+#[derive(Debug)]
+pub struct Comparison {
+    /// One per expected object, and per held object nothing expects.
+    pub findings: Vec<Finding>,
+    /// Warnings for the report.
+    pub warnings: Vec<String>,
+    /// The drift policy (`drift.toml`) the run was held to: the direction of
+    /// each finding's differences.
+    pub policy: Policy,
+}
+
+/// The comparison `opentide drift` makes, without its report: every expected
+/// object read back from its tenant, one [`Finding`] each. An `Err` is the
+/// report of a run that kept the comparison from running (a usage error, a
+/// workspace that does not load, a plan that fails). Reads only: `opentide
+/// drift fix` (`super::drift_fix`) starts from the same comparison.
+///
+/// # Errors
+///
+/// The report of the run that could not compare.
+pub fn compare(
+    args: &Args,
+    cx: &Context<'_>,
+    registry: &Registry,
+) -> Result<Comparison, Box<Report>> {
     if let Some(usage) = usage_error(args) {
-        return usage;
+        return Err(Box::new(usage));
     }
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = match super::open_for(COMMAND, options) {
         Ok(workspace) => workspace,
-        Err(refused) => return not_a_comparison(*refused),
+        Err(refused) => return Err(Box::new(not_a_comparison(*refused))),
     };
-    let owned = match Owned::new(
-        &Vocabularies::bundled(),
-        &workspace.configuration().resolved,
-    ) {
-        Ok(owned) => owned,
-        Err(error) => {
-            return Report::failed(
-                COMMAND,
-                ExitCode::Usage,
-                Failure::new(error.code(), error.to_string()),
-            );
-        }
-    };
+    let policy = load_policy(&workspace)?;
+    let owned = owned_of(&workspace)?;
+    let platforms = distinct(&args.platforms);
+    check_tenants(args, &owned, registry)?;
+    // No `cwd`: the plan reads it to resolve a selection's relative `--file`
+    // values, and drift selects by no uuid or file; and to shorten the paths
+    // in its `warnings`, and drift reads none of them (`plan_failure` reads
+    // the usage, `message`, `code` and `diagnostics`; `expectations` reads
+    // `changes` and `payloads`). Should drift ever show the plan's warnings,
+    // set it: an empty `cwd` would show their paths whole.
     let request = Request {
-        strategies: if args.strategies.is_empty() || args.strategies.iter().any(|s| s == "all") {
-            vec!["PREVIEW".into(), "RELEASE".into()]
-        } else {
-            args.strategies.clone()
-        },
+        strategies: run_strategies(args),
         all: true,
-        platform: args.platform.clone(),
+        platforms: platforms.clone(),
         keep_deprecated: Some(true),
-        cwd: cx.cwd.to_path_buf(),
         plugins: crate::plugins::plugin_ids(),
         ..Request::default()
     };
@@ -430,35 +660,59 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
     let is_set = |name: &str| cx.env.get(name).is_some();
     let outcome = dry_run::run(&workspace, &owned, &request, &changed, &is_set);
     if outcome.usage.is_some() || outcome.exit_code != 0 {
-        return plan_failure(&outcome);
+        return Err(Box::new(plan_failure(&outcome)));
     }
+    let wanted = |rule: &Expected| in_scope(args, &platforms, rule);
+    let versions = GraylogVersions::new(&owned, cx);
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
-        .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
-        .map(|rule| with_compiled(rule, &workspace, &owned, registry))
+        .filter(wanted)
+        .map(|rule| with_compiled(rule, &workspace, &owned, registry, &versions))
         .collect();
+    // The shards of open pull requests, on the tenants that accept only
+    // PREVIEW: each rule with one is expected a second time.
+    let plan = inflight::Plan {
+        workspace: &workspace,
+        owned: &owned,
+        request: &request,
+        scope: &changed,
+        is_set: &is_set,
+        now: jiff::Timestamp::now(),
+        max_age: max_age(args, &policy),
+    };
+    let shards = read_shards(args, &plan, &expected, registry, &versions);
     // `--kind` narrows what is read; a rule's memberships are planned from
     // the same dry run whether or not its body is compared.
-    let rules: Vec<Expected> = if compares(&args.kinds, RULE) {
+    let mut rules: Vec<Expected> = if compares(&args.kinds, RULE) {
         expected.clone()
     } else {
         Vec::new()
     };
-    let mut findings = audit_all(&rules, &owned, &root, cx, registry);
-    let strategies: Vec<opentide_compile::strategy::StatusStrategy> = request
-        .strategies
-        .iter()
-        .filter_map(|name| match name.as_str() {
-            "PREVIEW" => Some(opentide_compile::strategy::StatusStrategy::Preview),
-            "RELEASE" => Some(opentide_compile::strategy::StatusStrategy::Release),
-            _ => None,
-        })
-        .collect();
+    // A rule only a shard holds is expected where the shard applies.
+    rules.extend(
+        shards
+            .added()
+            .into_iter()
+            .filter(|rule| on_platforms(&platforms, rule)),
+    );
+    let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards, &versions);
+    settle_added(&mut findings, &shards);
+    // A stale shard is said beside the finding of its rule, whatever the
+    // state (a rule never deployed has one too).
+    for finding in &mut findings {
+        if shards.is_stale(&finding.expected) {
+            finding.info.push(inflight::STALE_INFLIGHT);
+        }
+    }
+    let strategies = status_strategies(&request.strategies);
     let others = kinds::items(
-        &args.kinds,
-        args.platform.as_deref(),
-        &args.tenants,
-        &strategies,
+        &kinds::Scope {
+            selected: &args.kinds,
+            only_platforms: &platforms,
+            tenants: &args.tenants,
+            strategies: &strategies,
+            env: cx.env,
+        },
         &workspace,
         &owned,
         &root,
@@ -477,7 +731,76 @@ pub fn run_with(args: &Args, cx: &Context<'_>, registry: &Registry) -> Report {
         findings.extend(kinds::audit(&others, &owned, cx, registry));
     }
     crate::app::release(workspace);
-    report(args, cx, &findings)
+    Ok(Comparison {
+        findings,
+        warnings: shards.warnings,
+        policy,
+    })
+}
+
+/// A rule only a shard holds (a new rule of an open pull request) has the
+/// shard's expectation alone: held as the shard has it, it is `inflight`;
+/// held otherwise, `drifted` against the shard; not held, not drift: the pull
+/// request's rule was not deployed, which is no finding. A read that failed
+/// stays as it is.
+fn settle_added(findings: &mut Vec<Finding>, shards: &inflight::Inflight) {
+    findings.retain_mut(|finding| {
+        let Some(shard) = shards
+            .of(&finding.expected)
+            .filter(|alternative| alternative.added)
+        else {
+            return true;
+        };
+        match finding.state {
+            "in_sync" => {
+                finding.state = "inflight";
+                finding.inflight = Some(shard.change.clone());
+                // Held is for `drifted` alone: nothing is written back from an
+                // inflight finding.
+                finding.held = None;
+                true
+            }
+            "drifted" => {
+                finding.inflight = Some(shard.change.clone());
+                true
+            }
+            "missing" | "not_deployed" => false,
+            _ => true,
+        }
+    });
+}
+
+/// The strategies a run asks for, as the plan names them.
+fn status_strategies(names: &[String]) -> Vec<opentide_compile::strategy::StatusStrategy> {
+    names
+        .iter()
+        .filter_map(|name| match name.as_str() {
+            "PREVIEW" => Some(opentide_compile::strategy::StatusStrategy::Preview),
+            "RELEASE" => Some(opentide_compile::strategy::StatusStrategy::Release),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The inflight shards of the workspace, planned and ready to be read against:
+/// none when the run does not compare rules.
+fn read_shards(
+    args: &Args,
+    plan: &inflight::Plan<'_>,
+    expected: &[Expected],
+    registry: &Registry,
+    versions: &GraylogVersions<'_>,
+) -> inflight::Inflight {
+    if !compares(&args.kinds, RULE) {
+        return inflight::Inflight::default();
+    }
+    inflight::read(plan, expected, |overlaid, planned| {
+        planned
+            .into_iter()
+            .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+            .map(|rule| with_compiled(rule, overlaid, plan.owned, registry, versions))
+            .collect()
+    })
 }
 
 /// Whether the run compares *kind*: `--kind` names it, or names none.
@@ -485,28 +808,78 @@ fn compares(selected: &[String], kind: &str) -> bool {
     selected.is_empty() || selected.iter().any(|name| name == kind)
 }
 
-/// The kinds a platform registers: every platform's `rule`, and Sysdig's
-/// three others.
-fn registered(platform: &str) -> Vec<&'static str> {
-    if platform == "sysdig" {
-        KINDS.to_vec()
-    } else {
-        vec![RULE]
-    }
+/// Whether *rule* is on a platform the run was asked for (all, when none).
+fn on_platforms(platforms: &[String], rule: &Expected) -> bool {
+    platforms.is_empty() || platforms.contains(&rule.platform)
 }
 
-/// *rule* with what its platform's read-back needs beyond the dry run's body,
-/// when its auditor asks ([`Auditor::wants_compiled`]): the body a deploy hands
+/// Whether *rule* is on a tenant and a platform the run was asked for.
+fn in_scope(args: &Args, platforms: &[String], rule: &Expected) -> bool {
+    (args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
+        && on_platforms(platforms, rule)
+}
+
+/// `platforms` without a repeat, in the order first given.
+fn distinct(platforms: &[String]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for platform in platforms {
+        if !seen.contains(platform) {
+            seen.push(platform.clone());
+        }
+    }
+    seen
+}
+
+/// The kinds a platform registers: every platform's `rule`, Sysdig's three
+/// others and Splunk's search macros.
+fn registered(platform: &str) -> Vec<&'static str> {
+    KINDS
+        .into_iter()
+        .filter(|kind| {
+            opentide_connectors::drift::policy::platform_of(kind)
+                .is_none_or(|home| home == platform)
+        })
+        .collect()
+}
+
+/// *rule* with what its platform's read-back needs beyond the dry run's body.
+///
+/// When its auditor asks ([`Auditor::wants_compiled`]): the body a deploy hands
 /// the deployer, compiled as the dry run compiles the rule for its tenant.
 /// Carbon Black Cloud is the one auditor that asks, so the compile called is
 /// its own ([`preview::carbon_black_body`]); another platform that asks adds
 /// its compile here.
+///
+/// A Graylog rule's body depends on the version the tenant runs, which a dry
+/// run does not ask (it compiles for the newest): the body is compiled again
+/// for the version a deploy would read from the tenant ([`GraylogVersions`],
+/// [`preview::graylog_body`]).
 fn with_compiled(
     mut rule: Expected,
     workspace: &Workspace,
     owned: &Owned,
     registry: &Registry,
+    versions: &GraylogVersions<'_>,
 ) -> Expected {
+    if rule.platform == GRAYLOG && !rule.body.is_null() {
+        // A tenant whose version cannot be read keeps the dry run's body: the
+        // tenant is then not read either ([`audit_tenant`]).
+        if let Ok(version) = versions.of(&rule.tenant) {
+            let index = workspace.index();
+            let cx = owned.context(index);
+            let compiled = index.get("rule", &rule.uuid).and_then(|object| {
+                let file = Rule::new(
+                    object.root()?,
+                    Some(object.path.to_string_lossy().into_owned()),
+                );
+                preview::graylog_body(&cx, &file, &rule.tenant, version)
+            });
+            if let Some(body) = compiled {
+                rule.body = body;
+            }
+        }
+        return rule;
+    }
     let asks = registry
         .get(&rule.platform)
         .and_then(|platform| platform.auditor())
@@ -524,6 +897,84 @@ fn with_compiled(
         preview::carbon_black_body(&cx, &file, &rule.tenant)
     });
     rule
+}
+
+/// The platform whose body depends on the version the tenant runs.
+const GRAYLOG: &str = "graylog";
+
+/// The version each Graylog tenant runs, read once per run the way
+/// `opentide deploy` reads it before any write
+/// ([`opentide_connectors::graylog::Graylog::read_version`]), when a rule
+/// of the tenant first needs it.
+struct GraylogVersions<'a> {
+    owned: &'a Owned,
+    cx: &'a Context<'a>,
+    environment: Environment,
+    read: std::cell::RefCell<
+        IndexMap<String, Result<opentide_compile::graylog::Version, AuditError>>,
+    >,
+}
+
+impl<'a> GraylogVersions<'a> {
+    fn new(owned: &'a Owned, cx: &'a Context<'a>) -> Self {
+        Self {
+            owned,
+            cx,
+            environment: Environment::from_pairs(cx.env.iter()),
+            read: std::cell::RefCell::default(),
+        }
+    }
+
+    /// The version `tenant` runs, or why it is not known: the tenant cannot
+    /// be opened, or answers its version with a refusal (a version below the
+    /// one opentide deploys to included).
+    fn of(&self, tenant: &str) -> Result<opentide_compile::graylog::Version, AuditError> {
+        if let Some(read) = self.read.borrow().get(tenant) {
+            return *read;
+        }
+        let read = self.read_from(tenant);
+        self.read.borrow_mut().insert(tenant.to_owned(), read);
+        read
+    }
+
+    fn read_from(&self, tenant: &str) -> Result<opentide_compile::graylog::Version, AuditError> {
+        let setup = opentide_compile::plan::tenants(&self.owned.config, &PlatformKey::new(GRAYLOG))
+            .iter()
+            .find(|table| table.name == tenant)
+            .and_then(|table| table.setup.as_object().cloned())
+            .unwrap_or_default();
+        let (connected, http) = opentide_connectors::deploy_connection(
+            GRAYLOG,
+            tenant,
+            &setup,
+            &self.environment,
+            Resolve::Required,
+            self.cx.proxy,
+        )
+        .map_err(|error| AuditError::of(&error))?;
+        let cancel = CancellationToken::new();
+        let context = TenantContext {
+            tenant: &connected,
+            http: &http,
+            cancel: &cancel,
+        };
+        let ran = opentide_connectors::runtime::sync_call(|| {
+            opentide_connectors::runtime::block_on(watched(
+                async { Ok(opentide_connectors::graylog::Graylog::read_version(context).await) },
+                &cancel,
+                self.cx.interrupted,
+            ))
+        });
+        match ran {
+            Ok(Ok(Ok(Ok(version)))) => Ok(version),
+            Ok(Ok(Ok(Err(error)))) => Err(error
+                .connector
+                .as_deref()
+                .map_or_else(|| AuditError::new(AuditFailure::Refused), AuditError::of)),
+            Ok(Ok(Err(error))) => Err(AuditError::of(&error)),
+            Ok(Err(_)) | Err(_) => Err(AuditError::new(AuditFailure::Crashed)),
+        }
+    }
 }
 
 /// The dry run's failure, with its own `failure.code`, exit 2: a usage error
@@ -577,6 +1028,8 @@ fn audit_all(
     root: &Path,
     cx: &Context<'_>,
     registry: &Registry,
+    shards: &inflight::Inflight,
+    versions: &GraylogVersions<'_>,
 ) -> Vec<Finding> {
     let environment = Environment::from_pairs(cx.env.iter());
     let mut by_tenant: IndexMap<(String, String), Vec<&Expected>> = IndexMap::new();
@@ -618,6 +1071,8 @@ fn audit_all(
                 differences: Vec::new(),
                 // The state says it; the report's text explains it.
                 info: Vec::new(),
+                inflight: None,
+                held: None,
                 reason: None,
             }));
             continue;
@@ -636,6 +1091,8 @@ fn audit_all(
             &environment,
             root,
             cx,
+            shards,
+            versions,
         ));
     }
     findings
@@ -655,6 +1112,8 @@ fn audit_tenant(
     environment: &Environment,
     root: &Path,
     cx: &Context<'_>,
+    shards: &inflight::Inflight,
+    versions: &GraylogVersions<'_>,
 ) -> Vec<Finding> {
     let unchecked = |state: &'static str, reason: String| -> Vec<Finding> {
         rules
@@ -665,6 +1124,8 @@ fn audit_tenant(
                 state,
                 differences: Vec::new(),
                 info: Vec::new(),
+                inflight: None,
+                held: None,
                 reason: Some(reason.clone()),
             })
             .collect()
@@ -695,6 +1156,17 @@ fn audit_tenant(
     // Why the rest of the tenant is not read: a failure of the tenant, or a
     // stop, ends the reads, and no further request is made to it.
     let mut halted: Option<String> = None;
+    // A Graylog tenant whose version a deploy could not read is not compared
+    // with a body compiled for another: its rules are not read.
+    if platform == GRAYLOG
+        && rules.iter().any(|rule| !rule.body.is_null())
+        && let Err(error) = versions.of(tenant)
+    {
+        halted = Some(opentide_connectors::drift::mask(
+            &error.reason(),
+            &identifiers,
+        ));
+    }
     for rule in rules {
         let Some(id) = remote_id(root, rule) else {
             findings.push(Finding {
@@ -704,6 +1176,8 @@ fn audit_tenant(
                 differences: Vec::new(),
                 // The state says it; the report's text explains it.
                 info: Vec::new(),
+                inflight: None,
+                held: None,
                 reason: None,
             });
             continue;
@@ -711,39 +1185,30 @@ fn audit_tenant(
         if let Some(reason) = &halted {
             findings.push(Finding {
                 expected: (*rule).clone(),
-                remote_id: None,
+                // What deployment state records, as for a rule that was read.
+                remote_id: Some(id),
                 state: "not_reached",
                 differences: Vec::new(),
                 info: Vec::new(),
+                inflight: None,
+                held: None,
                 reason: Some(reason.clone()),
             });
             continue;
         }
-        let request = AuditRequest {
-            rule_id: id.clone(),
-            expect: if rule.action == "delete" {
-                Expect::Absent
-            } else {
-                Expect::Present
-            },
-            disabled: rule.action == "disable",
-            body: rule.body.clone(),
-            compiled: rule.compiled.clone(),
+        let reading = Reading {
+            auditor,
+            context,
+            root,
+            cancel: &cancel,
+            cx,
+            identifiers: &identifiers,
+            shards,
+            platform,
+            tenant,
         };
-        let recorded = recorded_of(root, platform, tenant, rule);
-        let audited = read_one(auditor, context, &request, recorded.as_ref(), &cancel, cx);
-        findings.push(match audited {
-            Ok(Audit { state, differences }) => Finding {
-                expected: (*rule).clone(),
-                remote_id: Some(id),
-                state: state.name(),
-                differences: differences
-                    .iter()
-                    .map(|difference| difference.masked(&identifiers))
-                    .collect(),
-                info: Vec::new(),
-                reason: None,
-            },
+        findings.push(match read_rule(&reading, rule, &id) {
+            Ok(finding) => finding,
             Err(error) => {
                 let (finding, stop) = unread(rule, id, error, &identifiers);
                 if stop.is_some() {
@@ -754,6 +1219,131 @@ fn audit_tenant(
         });
     }
     findings
+}
+
+/// What one tenant's reads share.
+struct Reading<'a> {
+    auditor: &'a dyn Auditor,
+    context: TenantContext<'a>,
+    root: &'a Path,
+    cancel: &'a CancellationToken,
+    cx: &'a Context<'a>,
+    identifiers: &'a [&'a str],
+    shards: &'a inflight::Inflight,
+    platform: &'a str,
+    tenant: &'a str,
+}
+
+/// *rule* read from the tenant under *id* and compared with the committed
+/// object; one that is `drifted` on a tenant that takes shards is compared
+/// with the shard's version too ([`reconcile`]).
+fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding, AuditError> {
+    let Reading {
+        auditor,
+        context,
+        root,
+        cancel,
+        cx,
+        identifiers,
+        shards,
+        platform,
+        tenant,
+    } = *reading;
+    let recorded = recorded_of(root, platform, tenant, rule);
+    let request = request_for(rule, id);
+    let Audit {
+        state,
+        differences,
+        held,
+    } = read_one(auditor, context, &request, recorded.as_ref(), cancel, cx)?;
+    let mut finding = Finding {
+        expected: rule.clone(),
+        remote_id: Some(id.to_owned()),
+        state: state.name(),
+        differences: differences
+            .iter()
+            .map(|difference| difference.masked(identifiers))
+            .collect(),
+        info: Vec::new(),
+        inflight: None,
+        held,
+        reason: None,
+    };
+    // A tenant that compared something and rejected the committed object
+    // (`drifted`, `missing` or `lingering`) may hold the pull request's
+    // version instead (a restored rule, a deleted one); held as neither, it
+    // is drift.
+    if matches!(finding.state, "drifted" | "missing" | "lingering")
+        && let Some(shard) = shards.of(rule).filter(|shard| !shard.added)
+    {
+        let recorded = recorded_of(root, platform, tenant, &shard.expected);
+        let held = read_one(
+            auditor,
+            context,
+            &request_for(&shard.expected, id),
+            recorded.as_ref(),
+            cancel,
+            cx,
+        );
+        reconcile(&mut finding, &shard.change, held, identifiers);
+    }
+    Ok(finding)
+}
+
+/// What the platform's check is asked of *rule* on the tenant under *id*.
+fn request_for(rule: &Expected, id: &str) -> AuditRequest {
+    AuditRequest {
+        rule_id: id.to_owned(),
+        expect: if rule.action == "delete" {
+            Expect::Absent
+        } else {
+            Expect::Present
+        },
+        disabled: rule.action == "disable",
+        body: rule.body.clone(),
+        compiled: rule.compiled.clone(),
+    }
+}
+
+/// Settles a `drifted` *finding* (against the committed object) by what the
+/// tenant holds against the shard's expectation (*held*): the shard's
+/// version is `inflight` (the committed differences stay, as the spec says),
+/// and a body that is neither stays `drifted` with the shard's differences
+/// beside the committed ones. A read of the shard's side that did not answer
+/// with a verdict leaves the committed finding as it is.
+fn reconcile(
+    finding: &mut Finding,
+    change: &inflight::Change,
+    held: Result<Audit, AuditError>,
+    identifiers: &[&str],
+) {
+    let Ok(Audit {
+        state, differences, ..
+    }) = held
+    else {
+        return;
+    };
+    match state.name() {
+        "in_sync" => {
+            finding.state = "inflight";
+            finding.inflight = Some(change.clone());
+            // Held is for `drifted` alone: what the tenant holds is the pull
+            // request's version, not drift to write back.
+            finding.held = None;
+        }
+        "drifted" => {
+            finding.inflight = Some(inflight::Change {
+                differences: Some(
+                    differences
+                        .iter()
+                        .map(|difference| difference.masked(identifiers))
+                        .collect(),
+                ),
+                ..change.clone()
+            });
+        }
+        _ => {}
+    }
 }
 
 /// The finding for a rule whose read failed: `not_reached` when the failure is
@@ -773,6 +1363,8 @@ fn unread(
         state: if stop { "not_reached" } else { "unreadable" },
         differences: Vec::new(),
         info: Vec::new(),
+        inflight: None,
+        held: None,
         reason: Some(reason.clone()),
     };
     (finding, stop.then_some(reason))
@@ -904,6 +1496,16 @@ pub fn counts(findings: &[Finding]) -> IndexMap<&'static str, usize> {
 /// `platforms` (each with the kinds compared) and `findings` (every object
 /// that is not in sync).
 pub fn document(findings: &[Finding], selected: &[String]) -> Object {
+    document_with(findings, selected, &|_, _| None)
+}
+
+/// [`document`], each difference of each finding carrying the `direction`
+/// that *direction* gives it.
+pub fn document_with(
+    findings: &[Finding],
+    selected: &[String],
+    direction: &dyn Fn(&Finding, &Difference) -> Option<&'static str>,
+) -> Object {
     let mut data = Object::new();
     let counts = counts(findings);
     let mut summary = Object::new();
@@ -955,7 +1557,7 @@ pub fn document(findings: &[Finding], selected: &[String]) -> Object {
             findings
                 .iter()
                 .filter(|finding| finding.is_listed())
-                .map(Finding::to_json)
+                .map(|finding| finding.to_json_with(&|difference| direction(finding, difference)))
                 .collect(),
         ),
     );
@@ -1027,8 +1629,20 @@ fn outcome(
 }
 
 /// The run's report, from its findings.
-fn report(args: &Args, cx: &Context<'_>, findings: &[Finding]) -> Report {
-    let data = document(findings, &args.kinds);
+fn report(args: &Args, cx: &Context<'_>, findings: &[Finding], policy: &Policy) -> Report {
+    // Each difference carries the direction the drift policy gives it
+    // (`null`: report).
+    let data = document_with(findings, &args.kinds, &|finding, difference| {
+        let expected = &finding.expected;
+        policy
+            .direction_of(
+                expected.kind,
+                &expected.platform,
+                &expected.tenant,
+                Some(&difference.path),
+            )
+            .map(Direction::as_str)
+    });
     let drift = findings.iter().filter(|finding| finding.is_drift()).count();
     let unchecked = findings
         .iter()
@@ -1116,5 +1730,185 @@ fn text_body(findings: &[Finding]) -> Vec<Block> {
         Vec::new()
     } else {
         vec![Block::Lines(lines)]
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    fn policy(text: &str) -> Policy {
+        Policy::parse(text, &[]).unwrap()
+    }
+
+    /// The days of a stale shard come from `drift.toml`, 14 without it, and
+    /// the run's own wins; a key beyond `u32` saturates instead of wrapping.
+    #[test]
+    fn the_days_of_a_stale_shard_come_from_the_policy() {
+        let args = Args::default();
+        assert_eq!(
+            max_age(&args, &Policy::default()),
+            inflight::DEFAULT_MAX_AGE
+        );
+        assert_eq!(max_age(&args, &policy("inflight_max_age = 7")), 7);
+        assert_eq!(max_age(&args, &policy("inflight_max_age = 1")), 1);
+        let own = Args {
+            inflight_max_age: Some(3),
+            ..Args::default()
+        };
+        assert_eq!(max_age(&own, &policy("inflight_max_age = 7")), 3);
+        let big = |days: &str| max_age(&args, &policy(&format!("inflight_max_age = {days}")));
+        assert_eq!(big("4294967295"), u32::MAX);
+        // One more than `u32` is not 0, and `i64::MAX` is no overflow.
+        assert_eq!(big("4294967296"), u32::MAX);
+        assert_eq!(big("9223372036854775807"), u32::MAX);
+    }
+
+    #[test]
+    fn the_default_days_are_the_policys_default() {
+        assert_eq!(
+            u64::from(inflight::DEFAULT_MAX_AGE),
+            opentide_connectors::drift::policy::DEFAULT_INFLIGHT_MAX_AGE
+        );
+    }
+}
+
+#[cfg(test)]
+mod strategy_tests {
+    use super::status_strategies;
+    use opentide_compile::strategy::StatusStrategy;
+
+    /// The plan names the run's strategies; each is read back in its order,
+    /// and a name that is no run strategy is none.
+    #[test]
+    fn the_runs_strategies_are_read_from_the_plans_names() {
+        let names = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        assert_eq!(
+            status_strategies(&names(&["RELEASE", "PREVIEW"])),
+            [StatusStrategy::Release, StatusStrategy::Preview]
+        );
+        assert_eq!(
+            status_strategies(&names(&["RELEASE"])),
+            [StatusStrategy::Release]
+        );
+        assert_eq!(
+            status_strategies(&names(&["UNIVERSAL", "PREVIEW", "release"])),
+            [StatusStrategy::Preview]
+        );
+        assert_eq!(status_strategies(&[]), []);
+    }
+}
+
+#[cfg(test)]
+mod finding_tests {
+    use super::*;
+
+    fn finding(remote_id: Option<&str>) -> Finding {
+        Finding {
+            expected: Expected {
+                platform: "sentinel".into(),
+                tenant: "prod".into(),
+                uuid: "00000000-0000-4000-8000-000000000001".into(),
+                name: "Rule one".into(),
+                status: "PRODUCTION".into(),
+                action: "update".into(),
+                body: Json::Null,
+                compiled: None,
+                kind: RULE,
+                key: None,
+                policies: None,
+            },
+            remote_id: remote_id.map(str::to_owned),
+            state: "missing",
+            differences: Vec::new(),
+            reason: None,
+            info: Vec::new(),
+            inflight: None,
+            held: None,
+        }
+    }
+
+    /// The document row of a finding holds what the report is read by: its
+    /// object, the id asked for and the verdict, each direction `null`.
+    #[test]
+    fn a_finding_is_its_document_row() {
+        let row = finding(Some("abc")).to_json();
+        let members = row.as_object().expect("a finding is an object");
+        assert_eq!(members.get("kind"), Some(&Json::str(RULE)));
+        assert_eq!(members.get("platform"), Some(&Json::str("sentinel")));
+        assert_eq!(members.get("tenant"), Some(&Json::str("prod")));
+        assert_eq!(members.get("remote_id"), Some(&Json::str("abc")));
+        assert_eq!(members.get("state"), Some(&Json::str("missing")));
+        assert_eq!(members.get("expect"), Some(&Json::str("enabled")));
+        let row = finding(None).to_json();
+        assert_eq!(
+            row.as_object().and_then(|members| members.get("remote_id")),
+            Some(&Json::Null)
+        );
+    }
+
+    /// Each difference's `expressible` says whether its field has a reverse
+    /// mapping toward the repository for the finding's kind and platform:
+    /// true for a mapped field, false for the enabled state, a field with no
+    /// mapping, and a kind the write-back does not know.
+    #[test]
+    fn a_differences_expressible_is_whether_its_field_has_a_reverse_mapping() {
+        let differs = |path: &str| Difference {
+            path: path.into(),
+            kind: opentide_connectors::drift::Kind::Changed,
+            expected: Some(Json::str("a")),
+            observed: Some(Json::str("b")),
+        };
+        let expressible = |finding: &Finding| -> Vec<Json> {
+            let row = finding.to_json();
+            row.as_object()
+                .and_then(|members| members.get("differences"))
+                .and_then(Json::as_array)
+                .expect("a finding lists its differences")
+                .iter()
+                .map(|difference| {
+                    difference
+                        .as_object()
+                        .and_then(|members| members.get("expressible"))
+                        .cloned()
+                        .expect("each difference says whether it is expressible")
+                })
+                .collect()
+        };
+        let mut rule = finding(Some("abc"));
+        rule.state = "drifted";
+        rule.differences = vec![
+            differs("properties.severity"),
+            differs("properties.enabled"),
+            differs("properties.lastModifiedUtc"),
+        ];
+        assert_eq!(
+            expressible(&rule),
+            [Json::Bool(true), Json::Bool(false), Json::Bool(false)]
+        );
+        let mut search_macro = rule.clone();
+        search_macro.expected.platform = "splunk".into();
+        search_macro.expected.kind = "splunk_search_macro";
+        search_macro.differences = [
+            "definition",
+            "args",
+            "iseval",
+            "sharing",
+            "owner",
+            "disabled",
+        ]
+        .into_iter()
+        .map(differs)
+        .collect();
+        assert_eq!(
+            expressible(&search_macro),
+            [true, true, true, true, false, false].map(Json::Bool)
+        );
+        let mut unknown = rule;
+        unknown.expected.kind = "no_such_kind";
+        unknown.differences = vec![differs("properties.severity")];
+        assert_eq!(expressible(&unknown), [Json::Bool(false)]);
     }
 }

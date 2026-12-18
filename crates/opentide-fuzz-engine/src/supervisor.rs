@@ -55,6 +55,8 @@ pub struct Options {
     pub max_restarts: u32,
     /// The workers' resident-set cap in megabytes (0: none).
     pub rss_limit_mb: u64,
+    /// The CPU time one run of a worker may use (see [`crate::guard::wall_limit`]).
+    pub timeout: Duration,
     /// Whether workers prune the counters no input touches.
     pub prune: bool,
     /// The size of the pieces they prune in.
@@ -180,6 +182,7 @@ fn worker_command(
         .arg("--out")
         .arg(dir)
         .args(["--rss-limit-mb", &options.rss_limit_mb.to_string()])
+        .args(["--timeout-ms", &options.timeout.as_millis().to_string()])
         .args(["--prune-chunk", &options.chunk.to_string()])
         .args(["--recheck-execs", &options.recheck_execs.to_string()])
         .args(["--cmp-per-site", &options.cmp_per_site.to_string()]);
@@ -630,6 +633,7 @@ mod tests {
             plateau: None,
             max_restarts: 10,
             rss_limit_mb: 0,
+            timeout: crate::guard::EXEC_TIMEOUT,
             prune: true,
             chunk: 256,
             recheck_execs: 1000,
@@ -684,6 +688,7 @@ mod tests {
             plateau: None,
             max_restarts: 10,
             rss_limit_mb: 0,
+            timeout: crate::guard::EXEC_TIMEOUT,
             prune: true,
             chunk: 256,
             recheck_execs: 1000,
@@ -737,6 +742,7 @@ mod tests {
         let mut options = stand_in(dir.path(), "", 1);
         options.cores = 3;
         options.rss_limit_mb = 512;
+        options.timeout = Duration::from_millis(1234);
         options.chunk = 64;
         options.recheck_execs = 99;
         options.cmp_per_site = 4;
@@ -752,6 +758,7 @@ mod tests {
         assert_eq!(after(&line, "--seconds"), Some("9"));
         assert_eq!(after(&line, "--out"), Some(core.to_str().expect("UTF-8")));
         assert_eq!(after(&line, "--rss-limit-mb"), Some("512"));
+        assert_eq!(after(&line, "--timeout-ms"), Some("1234"));
         assert_eq!(after(&line, "--prune-chunk"), Some("64"));
         assert_eq!(after(&line, "--recheck-execs"), Some("99"));
         assert_eq!(after(&line, "--cmp-per-site"), Some("4"));

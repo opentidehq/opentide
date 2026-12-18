@@ -33,6 +33,8 @@ pub(crate) fn capture(token: &SyntaxToken) -> Option<&'static str> {
         K::IDENTIFIER => {
             let role = grand.as_ref().and_then(|g| named_by(g, &parent));
             return Some(match role {
+                // `as aceFlags(inheritance)`: an alias, named like a call.
+                Some(K::FUNCTION_CALL) if grand.as_ref().is_some_and(is_alias) => "variable",
                 Some(K::FUNCTION_CALL) => "function",
                 Some(K::UNKNOWN_COMMAND) => "error",
                 // rex's `field=` is a keyword of its own rule, which no pattern names.
@@ -123,6 +125,16 @@ fn named_by(grand: &SyntaxNode, ident: &SyntaxNode) -> Option<K> {
         _ => None,
     };
     named.unwrap_or(false).then(|| grand.kind())
+}
+
+/// Whether `call` stands after an aggregate's `as`: an alias whose name has a
+/// parenthesis glued to it, not a call.
+fn is_alias(call: &SyntaxNode) -> bool {
+    std::iter::successors(call.prev_sibling_or_token(), |element| {
+        element.prev_sibling_or_token()
+    })
+    .find(|element| !matches!(element.kind(), K::WHITESPACE | K::COMMENT))
+    .is_some_and(|element| element.kind() == K::AS_KW)
 }
 
 fn in_field_value(field_ref: Option<&SyntaxNode>) -> bool {

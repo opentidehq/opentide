@@ -1,4 +1,5 @@
 {
+  "state": "drifted",
   "differences": [
     {
       "expected": null,
@@ -6,6 +7,5 @@
       "observed": "5",
       "path": "search.sample"
     }
-  ],
-  "in_sync": false
+  ]
 }

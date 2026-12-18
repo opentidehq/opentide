@@ -203,6 +203,36 @@ fn matches_whole(pattern: &'static str, text: &str) -> (r: bool)
     compiled_match(pattern, text)
 }
 
+/// How a backtest obtained its count (`specs/backtest.md`, Fidelity), and the
+/// fidelity a platform targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fidelity {
+    /// The platform's own engine replayed the rule over the window.
+    Native,
+    /// opentide replayed every run and applied the platform's alert model.
+    Replayed,
+    /// Anything less: a sample of runs, a streaming rule approximated by a
+    /// search, a span past retention, or time functions that could not be
+    /// rebased.
+    Estimated,
+}
+
+/// A platform's `backtest` capability: the column of the capability matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BacktestSupport {
+    /// No backtest exists for the platform: its rules are `unsupported`
+    /// (HarfangLab, Sysdig, Bitdefender).
+    Unsupported,
+    /// The fidelity the platform targets; no backtester has shipped, so the
+    /// capability still reads `no`. A platform whose backtester, recorded
+    /// answers and semantics fixtures have not all landed is here; none is
+    /// now.
+    Pending(Fidelity),
+    /// A backtester has shipped at this fidelity (the epic's last issue,
+    /// #3667, flipped the eleven that have one).
+    Available(Fidelity),
+}
+
 /// One built-in platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
@@ -238,6 +268,11 @@ pub struct Platform {
     pub offline_languages: &'static [&'static str],
     /// The extensions of a query file in its languages.
     pub query_file_suffixes: &'static [&'static str],
+    /// Whether `opentide backtest` replays its rules, and how faithfully
+    /// (`specs/backtest.md`, Platforms). `Pending` until the platform's
+    /// backtester, recorded answers and semantics fixtures land; `Available`
+    /// once they have.
+    pub backtest: BacktestSupport,
 }
 
 /// How many platforms are built in.
@@ -275,6 +310,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["kql"],
         offline_languages: &["kql"],
         query_file_suffixes: &["kql"],
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "microsoft_defender",
@@ -289,6 +325,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["kql"],
         offline_languages: &["kql"],
         query_file_suffixes: &["kql"],
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "splunk",
@@ -303,6 +340,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["spl"],
         offline_languages: &["spl"],
         query_file_suffixes: &["spl"],
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "sentinel_one",
@@ -317,6 +355,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["powerquery"],
         offline_languages: &[],
         query_file_suffixes: &[],
+        backtest: BacktestSupport::Available(Fidelity::Estimated),
     },
     Platform {
         id: "crowdstrike",
@@ -331,6 +370,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["cql"],
         offline_languages: &["cql"],
         query_file_suffixes: &["cql"],
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "harfanglab",
@@ -348,6 +388,7 @@ pub exec const PLATFORMS: &[Platform]
         // (#1225), YARA-X-only syntax refused under the profile.
         offline_languages: &["yara"],
         query_file_suffixes: &["yar", "yara"],
+        backtest: BacktestSupport::Unsupported,
     },
     Platform {
         id: "carbon_black_cloud",
@@ -362,6 +403,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["lucene"],
         offline_languages: &["lucene"],
         query_file_suffixes: &["lucene"],
+        backtest: BacktestSupport::Available(Fidelity::Estimated),
     },
     Platform {
         id: "elastic",
@@ -376,6 +418,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["esql", "eql", "lucene", "kuery"],
         offline_languages: &["esql", "eql", "kuery", "lucene"],
         query_file_suffixes: &["esql", "eql", "kuery", "lucene"],
+        backtest: BacktestSupport::Available(Fidelity::Native),
     },
     Platform {
         id: "sysdig",
@@ -390,6 +433,7 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &[],
         offline_languages: &["falco"],
         query_file_suffixes: &["falco"],
+        backtest: BacktestSupport::Unsupported,
     },
     Platform {
         id: "bitdefender",
@@ -411,6 +455,7 @@ pub exec const PLATFORMS: &[Platform]
         // A YARA signature, under the Bitdefender profile.
         offline_languages: &["yara"],
         query_file_suffixes: &["yar", "yara"],
+        backtest: BacktestSupport::Unsupported,
     },
     Platform {
         id: "graylog",
@@ -432,6 +477,7 @@ pub exec const PLATFORMS: &[Platform]
         // dialect"): Elastic's checks and Graylog's own.
         offline_languages: &["lucene"],
         query_file_suffixes: &["lucene"],
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "exabeam",
@@ -454,6 +500,7 @@ pub exec const PLATFORMS: &[Platform]
         // `system: exabeam` hunt, profile `search` (exabeam-1.0).
         offline_languages: &["exabeam"],
         query_file_suffixes: &["exabeam"],
+        backtest: BacktestSupport::Available(Fidelity::Replayed),
     },
     Platform {
         id: "google_secops",
@@ -476,6 +523,7 @@ pub exec const PLATFORMS: &[Platform]
         // The offline YARA-L check arrives with the engine import (E1).
         offline_languages: &["yaral"],
         query_file_suffixes: &["yaral", "yl2"],
+        backtest: BacktestSupport::Available(Fidelity::Native),
     },
     Platform {
         id: "datadog",
@@ -495,6 +543,7 @@ pub exec const PLATFORMS: &[Platform]
         // `system: datadog` hunt, profile `search` (RFC §6.1).
         offline_languages: &["datadog"],
         query_file_suffixes: &["datadog"],
+        backtest: BacktestSupport::Available(Fidelity::Estimated),
     },
 ]
 }
@@ -740,6 +789,76 @@ impl Platform {
     /// none of its queries.
     pub fn offline(&self) -> Option<&'static [&'static str]> {
         (!self.offline_languages.is_empty()).then_some(self.offline_languages)
+    }
+}
+
+impl Fidelity {
+    /// Every fidelity, from the most faithful.
+    pub const ALL: [Self; 3] = [Self::Native, Self::Replayed, Self::Estimated];
+
+    /// Its name, as `--json` prints it (`specs/backtest.md`, Fidelity).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Replayed => "replayed",
+            Self::Estimated => "estimated",
+        }
+    }
+
+    /// The fidelity named `name`; `None` for any other text.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|fidelity| fidelity.name() == name)
+    }
+}
+
+impl std::fmt::Display for Fidelity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Fidelity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| {
+            serde::de::Error::unknown_variant(&text, &["native", "replayed", "estimated"])
+        })
+    }
+}
+
+impl serde::Serialize for Fidelity {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl BacktestSupport {
+    /// The fidelity the platform targets or ships; `None` where it has no
+    /// backtest.
+    pub const fn fidelity(self) -> Option<Fidelity> {
+        match self {
+            Self::Unsupported => None,
+            Self::Pending(fidelity) | Self::Available(fidelity) => Some(fidelity),
+        }
+    }
+
+    /// Whether a backtester has shipped: only [`BacktestSupport::Available`].
+    /// A `Pending` platform reads `no (target: <fidelity>)` in the capability
+    /// matrix, a platform with nothing to replay plain `no`.
+    pub const fn is_available(self) -> bool {
+        matches!(self, Self::Available(_))
+    }
+
+    /// The state as `--json` and the docs' tables spell it: `unsupported`,
+    /// `pending` (a target fidelity, no backtester shipped) or `available`.
+    pub const fn state(self) -> &'static str {
+        match self {
+            Self::Unsupported => "unsupported",
+            Self::Pending(_) => "pending",
+            Self::Available(_) => "available",
+        }
     }
 }
 
@@ -1289,6 +1408,95 @@ mod tests {
                 "{}",
                 platform.id
             );
+        }
+    }
+
+    #[test]
+    fn a_support_names_its_state_and_its_fidelity() {
+        use super::{BacktestSupport as B, Fidelity as F};
+        assert_eq!(B::Unsupported.state(), "unsupported");
+        assert_eq!(B::Pending(F::Native).state(), "pending");
+        assert_eq!(B::Available(F::Estimated).state(), "available");
+        assert_eq!(B::Unsupported.fidelity(), None);
+        assert_eq!(B::Pending(F::Replayed).fidelity(), Some(F::Replayed));
+        assert_eq!(B::Available(F::Native).fidelity(), Some(F::Native));
+    }
+
+    /// The capability column: the three platforms with nothing to replay are
+    /// `Unsupported`, the other eleven have shipped at the fidelity of
+    /// `specs/backtest.md` (Platforms).
+    #[test]
+    fn the_backtest_column_is_the_specs_target_fidelity() {
+        use super::{BacktestSupport as B, Fidelity as F};
+        let targets = [
+            ("sentinel", B::Available(F::Replayed)),
+            ("microsoft_defender", B::Available(F::Replayed)),
+            ("splunk", B::Available(F::Replayed)),
+            ("sentinel_one", B::Available(F::Estimated)),
+            ("crowdstrike", B::Available(F::Replayed)),
+            ("harfanglab", B::Unsupported),
+            ("carbon_black_cloud", B::Available(F::Estimated)),
+            ("elastic", B::Available(F::Native)),
+            ("sysdig", B::Unsupported),
+            ("bitdefender", B::Unsupported),
+            ("graylog", B::Available(F::Replayed)),
+            ("exabeam", B::Available(F::Replayed)),
+            ("google_secops", B::Available(F::Native)),
+            ("datadog", B::Available(F::Estimated)),
+        ];
+        assert_eq!(targets.len(), super::COUNT);
+        for (id, expected) in targets {
+            assert_eq!(super::get(id).unwrap().backtest, expected, "{id}");
+        }
+        let unsupported = super::PLATFORMS
+            .iter()
+            .filter(|platform| platform.backtest == B::Unsupported)
+            .count();
+        assert_eq!(unsupported, 3);
+        let available = super::PLATFORMS
+            .iter()
+            .filter(|platform| platform.backtest.is_available())
+            .count();
+        assert_eq!(available, 11);
+    }
+
+    #[test]
+    fn a_support_names_its_fidelity_and_whether_it_shipped() {
+        use super::{BacktestSupport as B, Fidelity as F};
+        assert_eq!(B::Unsupported.fidelity(), None);
+        assert_eq!(B::Pending(F::Native).fidelity(), Some(F::Native));
+        assert_eq!(B::Available(F::Estimated).fidelity(), Some(F::Estimated));
+        assert!(!B::Unsupported.is_available());
+        assert!(!B::Pending(F::Replayed).is_available());
+        assert!(B::Available(F::Replayed).is_available());
+    }
+
+    #[test]
+    fn a_fidelity_names_itself_and_parses_back() {
+        use super::Fidelity as F;
+        for (fidelity, name) in F::ALL.into_iter().zip(["native", "replayed", "estimated"]) {
+            assert_eq!(fidelity.name(), name);
+            assert_eq!(fidelity.to_string(), name);
+            assert_eq!(F::parse(name), Some(fidelity));
+            assert_eq!(
+                serde_json::to_string(&fidelity).unwrap(),
+                format!("\"{name}\"")
+            );
+        }
+        for bad in ["", "Native", "estimate", " native", "replayed "] {
+            assert_eq!(F::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_fidelity_deserializes_from_its_name_and_from_nothing_else() {
+        use super::Fidelity as F;
+        for fidelity in F::ALL {
+            let text = format!("\"{}\"", fidelity.name());
+            assert_eq!(serde_json::from_str::<F>(&text).unwrap(), fidelity);
+        }
+        for bad in ["\"Native\"", "\"exact\"", "1", "null"] {
+            assert!(serde_json::from_str::<F>(bad).is_err(), "{bad}");
         }
     }
 }

@@ -425,6 +425,7 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
             ]
             .map(str::to_owned)
             .to_vec(),
+            gone: false,
         }
     );
     assert_eq!(sent, whole_sequence());
@@ -740,6 +741,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
             ]
             .map(str::to_owned)
             .to_vec(),
+            gone: false,
         }
     );
     let mut expected = vec![
@@ -951,6 +953,38 @@ fn sysdig_a_delete_retires_a_pending_replacement_first() {
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(outcome.replaces, Some(old()));
     assert_eq!(stand.rules(), [42, 43]);
+}
+
+/// #3849: a delete that retires its pending replacement's old rule, then
+/// finds its own rule gone (confirmed by the name lookup), sends that rule
+/// no `DELETE` and forgets it; having written (the old rule left its
+/// policies and was deleted), it is a delete, not a rule gone already.
+#[test]
+fn sysdig_a_delete_that_retired_a_replacement_and_found_its_rule_gone_is_a_delete() {
+    let stand = Stand::new(&[OLD, NEW], &[OLD]);
+    stand.hold(42, OLD, false);
+    let mut rule = replacing(update("43", NEW, &["7"]), &[7]);
+    rule.action = Action::Delete("43".to_owned());
+    let (outcome, sent) = deploy(&stand, &rule);
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert!(!outcome.gone);
+    assert_eq!(outcome.replaces, None);
+    assert!(
+        outcome
+            .landed
+            .iter()
+            .any(|write| write == "rule 42 deleted"),
+        "{:?}",
+        outcome.landed
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|line| line == "DELETE /api/secure/rules/43"),
+        "{sent:?}"
+    );
+    assert_eq!(stand.rules(), Vec::<i64>::new());
 }
 
 #[test]

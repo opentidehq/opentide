@@ -25,9 +25,16 @@ opentide-spec.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
 opentide-core = { workspace = true, features = ["digest"] }
 opentide-schema.workspace = true
+# `backtest`: a query's shape, its time functions and its sources, read off the
+# parse tree (decision D1 of the backtest epic, #3632). Without its `queries`
+# feature, which pulls the workspace's filesystem-using module.
+opentide-analysis.workspace = true
 # `cql_with_limit` reads the query's parse tree, not its text (#2813).
 opentide-cql.workspace = true
 opentide-esql.workspace = true
+# The backtester reads a query's syntax tree (clauses it must not send beside
+# its own `fields` and `groupBy`), never its text (#3655).
+opentide-exabeam.workspace = true
 opentide-spl.workspace = true
 # `kql_with_limit` reads a control command off the query's parse tree (#2798).
 opentide-kql.workspace = true
@@ -39,6 +46,8 @@ hyper-util = { workspace = true, features = ["client-proxy"] }
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 tokio-util = { workspace = true, features = ["rt"] }
 serde.workspace = true
+# The drift policy (`drift.toml`, `drift::policy`) is read as TOML.
+toml.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 base64.workspace = true
 thiserror.workspace = true
@@ -84,9 +93,8 @@ rustls-native-certs.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
-# The tests and examples write a tenant's setup as TOML text; the crate reads a
-# setup as the configuration's JSON object (#1967).
-toml.workspace = true
+# The drift policy's paths held against a reference model (generated rules).
+proptest.workspace = true
 # The Sysdig test compiles the tide corpus's rule as deploy does.
 opentide-schema.workspace = true
 # The recorded-HTTP harness: the sample connector's cassette is replayed with

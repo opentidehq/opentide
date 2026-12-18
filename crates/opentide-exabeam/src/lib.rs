@@ -42,7 +42,7 @@ pub use check::{Profile, check};
 #[doc(hidden)]
 pub use highlight::{debug_read_captures, highlight_captures};
 #[doc(hidden)]
-pub use parser::{debug_parse, tree_has_error};
+pub use parser::{debug_parse, syntax_tree, tree_has_error};
 
 pub(crate) use opentide_core::codes;
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};

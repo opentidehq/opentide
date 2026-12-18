@@ -1,0 +1,54 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "@network.client.ip:192.168.0.0/16 @ip:(10.0.0.0/8 OR 1.2.3.4) @ip:fc00\\:\\:/7 @ip:10.0.0.1",
+    "diagnostics": [
+      {
+        "code": "datadog_cidr_as_value",
+        "severity": "warning",
+        "range": "0:19-0:33",
+        "message": "`192.168.0.0/16` as a value is compared as text: in a detection rule it never matches an address; write `CIDR(@network.client.ip, 192.168.0.0/16)`"
+      },
+      {
+        "code": "datadog_cidr_as_value",
+        "severity": "warning",
+        "range": "0:39-0:49",
+        "message": "`10.0.0.0/8` as a value is compared as text: in a detection rule it never matches an address; write `CIDR(@attribute, 10.0.0.0/8)`"
+      },
+      {
+        "code": "datadog_cidr_as_value",
+        "severity": "warning",
+        "range": "0:66-0:76",
+        "message": "`fc00::/7` as a value is compared as text: in a detection rule it never matches an address; write `CIDR(@ip, fc00::/7)`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:18 property",
+      "0:18-0:19 operator",
+      "0:19-0:33 string",
+      "0:34-0:37 property",
+      "0:37-0:38 operator",
+      "0:38-0:39 punctuation.bracket",
+      "0:39-0:49 string",
+      "0:50-0:52 keyword",
+      "0:53-0:60 string",
+      "0:60-0:61 punctuation.bracket",
+      "0:62-0:65 property",
+      "0:65-0:66 operator",
+      "0:66-0:70 string",
+      "0:70-0:72 constant",
+      "0:72-0:74 constant",
+      "0:74-0:76 string",
+      "0:77-0:80 property",
+      "0:80-0:81 operator",
+      "0:81-0:89 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

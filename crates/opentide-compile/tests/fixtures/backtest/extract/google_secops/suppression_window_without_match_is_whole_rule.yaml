@@ -1,0 +1,13 @@
+# Source: https://docs.cloud.google.com/chronicle/docs/reference/rest/v1alpha/projects.locations.instances.legacy/legacyRunTestRule
+# Source: https://docs.cloud.google.com/chronicle/docs/detection/rule-execution-frequency
+# Spec: specs/backtest.md, Schedules and runs; RFC 0023 Appendix A
+# Behaviour: options.suppression_window on a rule with no match section suppresses the whole rule.
+block:
+  events: |
+    $e.metadata.event_type = "USER_LOGIN"
+    $user = $e.principal.user.userid
+    $host = $e.principal.hostname
+  condition: $e
+  run_frequency: LIVE
+  options:
+    suppression_window: 10m

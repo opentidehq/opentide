@@ -684,7 +684,13 @@ enabled = true
             .collect();
         assert_eq!(
             ids,
-            ["objective::1.0", "objective::1.1", "rule::1.0", "rule::1.1", "threat::1.0"]
+            [
+                "objective::1.0",
+                "objective::1.1",
+                "rule::1.0",
+                "rule::1.1",
+                "threat::1.0"
+            ]
         );
     }
 

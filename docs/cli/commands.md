@@ -5,7 +5,7 @@ description: Every command and option, read from the CLI itself, for agents and 
 
 # opentide commands
 
-`opentide --json commands` prints every visible command, read from the CLI itself, so it never drifts from what the CLI accepts:
+`opentide --json commands` prints every visible command, read from the CLI itself, so it never drifts from what the CLI accepts. A hidden command is not listed:
 
 ```bash
 opentide --json commands
@@ -89,9 +89,9 @@ opentide commands
 ```
 
 ```text output-of="opentide commands"
-validate         Validate objects and queries
-  query          Check rule queries offline, or on the tenants (--live)
-query            Run a read-only query on platform tenants and show rows
+validate               Validate objects and queries
+  query                Check rule queries offline, or on the tenants (--live)
+query                  Run a read-only query on platform tenants and show rows
 ```
 
 ## Exit codes

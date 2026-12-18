@@ -7,6 +7,11 @@
 //!   than [`MAX_LIFETIME`]. A token whose answer names no lifetime, or one
 //!   too short to outlive the margin, serves the request it was asked for
 //!   and is not kept.
+//! - A cache that [`TokenCache::without_refresh`] keeps its token for as long
+//!   as its holder keeps the cache, however long its `expires_in` says and
+//!   whatever its clock does: for a short pass that reads a tenant once (a
+//!   dry run's reads) and so has no use for the margin. A `401` still makes it
+//!   sign in again, once. A deploy's cache is the default one, which refreshes.
 //! - One sign-in at a time per tenant and scope: calls that find no usable
 //!   token wait for the first one's sign-in and share its token.
 //! - A `401` from the API means the call was not processed: the token is
@@ -123,10 +128,11 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// A token kept, when it is asked for again, and which sign-in issued it.
+/// A token kept, when it is asked for again (`None`: never, a cache without
+/// refresh), and which sign-in issued it.
 struct Kept {
     token: Secret,
-    renew_at: Instant,
+    renew_at: Option<Instant>,
     issue: u64,
 }
 
@@ -146,6 +152,9 @@ pub struct TokenCache {
     /// Numbers each sign-in, so a `401` forgets only the token it got.
     issued: AtomicU64,
     now: Clock,
+    /// Whether a token is asked for again shortly before it expires
+    /// ([`REFRESH_MARGIN`]); `false` keeps it for the cache's life.
+    refresh: bool,
 }
 
 impl std::fmt::Debug for TokenCache {
@@ -180,7 +189,27 @@ impl TokenCache {
             signing: Mutex::new(BTreeMap::new()),
             issued: AtomicU64::new(0),
             now,
+            refresh: true,
         }
+    }
+
+    /// The same cache, keeping a token for as long as it lives: no refresh
+    /// before expiry, whatever the token's `expires_in` and the clock say (a
+    /// token with no lifetime, or one shorter than [`REFRESH_MARGIN`], is kept
+    /// too). For a pass of a few seconds that reads one tenant, where an expiry
+    /// is not worth a second sign-in; a `401` still forgets the token and signs
+    /// in again once ([`TokenCache::send`]).
+    #[must_use]
+    pub fn without_refresh(mut self) -> Self {
+        self.refresh = false;
+        self
+    }
+
+    /// Whether a token is asked for again before it expires: `true` unless
+    /// [`TokenCache::without_refresh`].
+    #[cfg(test)]
+    pub(crate) fn refreshes(&self) -> bool {
+        self.refresh
     }
 
     /// The token of *label* for *scope*: the one kept while it is not due
@@ -210,7 +239,7 @@ impl TokenCache {
         let tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
         tokens
             .get(key)
-            .filter(|kept| (self.now)() < kept.renew_at)
+            .filter(|kept| kept.renew_at.is_none_or(|at| (self.now)() < at))
             .map(|kept| Handed {
                 token: kept.token.clone(),
                 issue: kept.issue,
@@ -243,12 +272,19 @@ impl TokenCache {
         let issued = sign_in().await?;
         let issue = self.issued.fetch_add(1, Ordering::Relaxed);
         let now = (self.now)();
-        let renew_at = issued
-            .lifetime
-            .map(|lifetime| lifetime.min(MAX_LIFETIME))
-            .and_then(|lifetime| lifetime.checked_sub(REFRESH_MARGIN))
-            .filter(|usable| !usable.is_zero())
-            .and_then(|usable| now.checked_add(usable));
+        // `Some(when)` keeps the token (`when`: due then, `None`: never); `None`
+        // keeps nothing.
+        let renew_at = if self.refresh {
+            issued
+                .lifetime
+                .map(|lifetime| lifetime.min(MAX_LIFETIME))
+                .and_then(|lifetime| lifetime.checked_sub(REFRESH_MARGIN))
+                .filter(|usable| !usable.is_zero())
+                .and_then(|usable| now.checked_add(usable))
+                .map(Some)
+        } else {
+            Some(None)
+        };
         let mut tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
         match renew_at {
             Some(renew_at) => {
@@ -356,6 +392,7 @@ impl TokenCache {
                 tenant: label.tenant.clone(),
                 message,
                 detail: (!said.is_empty()).then(|| said.to_owned()),
+                status: Some(answer.status),
             });
         }
         Ok(answer)
@@ -430,6 +467,90 @@ mod tests {
             Some("t1".into())
         );
         assert_eq!(signed.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// How many sign-ins `cache` makes for four asks, the clock moved by
+    /// `moves` before each of the last three.
+    async fn sign_ins(
+        cache: &TokenCache,
+        at: &Mutex<Instant>,
+        lifetime: Option<u64>,
+        moves: u64,
+    ) -> usize {
+        let signed = std::sync::atomic::AtomicUsize::new(0);
+        for n in 0..4 {
+            if n > 0 {
+                *at.lock().unwrap_or_else(PoisonError::into_inner) += Duration::from_secs(moves);
+            }
+            let token = cache
+                .token(&label("a"), "s", || {
+                    signed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    async move { Ok(issue("t", lifetime)) }
+                })
+                .await;
+            assert!(token.is_ok());
+        }
+        signed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn a_cache_without_refresh_keeps_its_token_however_the_clock_moves() {
+        for moves in [0, 60, 3298, 3299, 3300, 4000, 86_400 * 30] {
+            let (now, at) = clock();
+            let cache = TokenCache::with_clock(now).without_refresh();
+            assert_eq!(
+                sign_ins(&cache, &at, Some(3599), moves).await,
+                1,
+                "{moves} s"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cache_without_refresh_keeps_a_token_with_no_lifetime_or_a_short_one() {
+        for lifetime in [None, Some(0), Some(1), Some(300)] {
+            let (now, at) = clock();
+            let cache = TokenCache::with_clock(now).without_refresh();
+            assert_eq!(
+                sign_ins(&cache, &at, lifetime, 4000).await,
+                1,
+                "{lifetime:?}"
+            );
+            assert_eq!(format!("{cache:?}"), "TokenCache { kept: 1, .. }");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_default_cache_is_the_one_that_refreshes_and_a_deploys_token_is_due_at_the_margin()
+    {
+        // What a deploy's connector keeps (`TokenCache::default`): refreshed
+        // 300 s before its 3599 s end.
+        assert!(TokenCache::default().refreshes());
+        assert!(TokenCache::new().refreshes());
+        assert!(!TokenCache::new().without_refresh().refreshes());
+        for (moves, expected) in [(3298, 1), (3299, 2), (3300, 2)] {
+            let (now, at) = clock();
+            let cache = TokenCache::with_clock(now);
+            let signed = std::sync::atomic::AtomicUsize::new(0);
+            for n in 0..2 {
+                if n == 1 {
+                    *at.lock().unwrap_or_else(PoisonError::into_inner) +=
+                        Duration::from_secs(moves);
+                }
+                let token = cache
+                    .token(&label("a"), "s", || {
+                        signed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        async move { Ok(issue("t", Some(3599))) }
+                    })
+                    .await;
+                assert!(token.is_ok());
+            }
+            assert_eq!(
+                signed.load(std::sync::atomic::Ordering::SeqCst),
+                expected,
+                "{moves} s"
+            );
+        }
     }
 
     #[tokio::test]

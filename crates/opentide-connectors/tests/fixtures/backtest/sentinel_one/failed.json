@@ -1,0 +1,10 @@
+{
+  "synthetic": true,
+  "answer": {
+    "data": {
+      "status": "FAILED_CLIENT",
+      "queryId": "q-1",
+      "responseError": "token s3cr3t-api-token cannot run endpoint.name = 'ceo'"
+    }
+  }
+}

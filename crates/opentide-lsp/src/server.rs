@@ -260,6 +260,51 @@ fn workspace_root_below(
 
 static HOST: RwLock<Option<(String, String)>> = RwLock::new(None);
 
+/// The host's check of `drift.toml`, process-wide.
+static DRIFT_POLICY: RwLock<Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck>> =
+    RwLock::new(None);
+
+/// Register the host's check of the drift policy (`drift.toml`), which an open
+/// buffer of that file is then held to as `opentide validate` holds the
+/// file. The policy is read with path patterns that live above this crate,
+/// so the host supplies them: `opentide lsp start` registers the connectors'.
+pub fn set_drift_policy_check(check: &'static dyn opentide_workspace::validate::DriftPolicyCheck) {
+    *DRIFT_POLICY.write().unwrap_or_else(|p| p.into_inner()) = Some(check);
+}
+
+/// Runs `body` with `check` registered, alone: tests of the process-wide check
+/// take turns behind one lock, and the check is cleared afterwards, so that
+/// no test sees another's.
+#[cfg(test)]
+pub(crate) fn with_drift_check<T>(
+    check: &'static dyn opentide_workspace::validate::DriftPolicyCheck,
+    body: impl FnOnce() -> T,
+) -> T {
+    let _turn = DRIFT_TURN.lock().unwrap_or_else(|p| p.into_inner());
+    set_drift_policy_check(check);
+    let result = body();
+    *DRIFT_POLICY.write().unwrap_or_else(|p| p.into_inner()) = None;
+    result
+}
+
+/// Runs `body` with no check registered, in its turn like [`with_drift_check`].
+#[cfg(test)]
+pub(crate) fn without_drift_check<T>(body: impl FnOnce() -> T) -> T {
+    let _turn = DRIFT_TURN.lock().unwrap_or_else(|p| p.into_inner());
+    *DRIFT_POLICY.write().unwrap_or_else(|p| p.into_inner()) = None;
+    body()
+}
+
+/// The turns the tests of the process-wide check take.
+#[cfg(test)]
+static DRIFT_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The registered check of the drift policy.
+pub(crate) fn drift_policy_check()
+-> Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck> {
+    *DRIFT_POLICY.read().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Name the host that runs the server, process-wide: `opentide lsp start`
 /// sets `("opentide", <its version>)`. Clients read it from
 /// `capabilities.experimental.opentide.host` at `initialize`.

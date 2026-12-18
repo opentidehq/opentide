@@ -1,0 +1,11 @@
+{
+  "synthetic": true,
+  "answer": {
+    "errors": [
+      {
+        "title": "Too Many Requests",
+        "detail": "rate limit exceeded for token s3cr3t-api-token"
+      }
+    ]
+  }
+}

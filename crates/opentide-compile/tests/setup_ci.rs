@@ -77,6 +77,13 @@ fn options(inputs: &toml::Table) -> Options {
         drift: inputs
             .get("drift")
             .is_some_and(|value| value.as_bool().unwrap()),
+        drift_options: opentide_compile::ci::DriftOptions::default(),
+        // On, as for a new pipeline, with no platform that can backtest: the
+        // recorded pipelines are today's, byte for byte (#3662).
+        backtest: true,
+        backtest_platforms: Vec::new(),
+        backtest_credentials: IndexMap::new(),
+        shared_tenants: inputs.get("shared_tenants").map(list).unwrap_or_default(),
         user_region: None,
     }
 }
@@ -330,4 +337,50 @@ fn no_prune_writes_no_prune_and_records_it() {
             "{name}"
         );
     }
+}
+
+/// Every folder of deployment state the production write-back must publish
+/// (deployment-state 1.16 and 1.19): the shards, the Sysdig Falco
+/// definitions' state and the Splunk search macros' state.
+const STATE_FOLDERS: [&str; 3] = [
+    ".opentide/states/deployment",
+    ".opentide/states/sysdig-falco",
+    ".opentide/states/splunk-macros",
+];
+
+/// Each pipeline with a production write-back overlays, stages and, on a
+/// terminal failure, prints every state folder: a folder left out would lose
+/// what the deploy recorded in it (#3554).
+#[test]
+fn the_production_write_back_covers_every_state_folder() {
+    let listed = STATE_FOLDERS.join(" ");
+    let mut checked = 0;
+    for case in cases() {
+        let name = case.file_stem().unwrap().to_string_lossy().into_owned();
+        let inputs: toml::Table = std::fs::read_to_string(&case).unwrap().parse().unwrap();
+        let rendered = render(&options(&inputs)).unwrap();
+        if !rendered.contains("ci: record production deployment") {
+            continue;
+        }
+        checked += 1;
+        for line in [
+            format!("for state_dir in {listed}; do"),
+            format!("if git diff --cached --quiet -- {listed}; then"),
+            format!("git --no-pager diff \"$state_commit^\" \"$state_commit\" -- {listed} >&2"),
+        ] {
+            assert!(rendered.contains(&line), "{name}: no `{line}`");
+        }
+        // No line names some of the folders and not the others.
+        for text_line in rendered.lines() {
+            let named = STATE_FOLDERS
+                .iter()
+                .filter(|folder| text_line.contains(**folder))
+                .count();
+            assert!(
+                named <= 1 || text_line.contains(&listed),
+                "{name}: {text_line}"
+            );
+        }
+    }
+    assert!(checked >= 12, "only {checked} pipelines write back");
 }

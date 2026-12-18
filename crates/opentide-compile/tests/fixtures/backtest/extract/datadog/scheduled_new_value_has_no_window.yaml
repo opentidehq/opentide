@@ -1,0 +1,15 @@
+# Source: https://docs.datadoghq.com/security/cloud_siem/historical_jobs/
+# Source: RFC 0023 Appendix A.6
+# Behaviour: a scheduled rule needs a window to read: new_value has none
+block:
+  queries:
+    - query: "source:cloudtrail"
+      new_value: ["@usr.name"]
+  detection:
+    method: new_value
+    forget_after: 7d
+  cases:
+    - severity: low
+  schedule:
+    rrule: "FREQ=DAILY"
+    timezone: UTC
