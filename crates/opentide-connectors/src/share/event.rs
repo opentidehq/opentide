@@ -33,7 +33,7 @@ const INFO_LIMIT: usize = 255;
 
 /// Whether `text` is a UUID in its canonical form, lower case
 /// ([`opentide_core::ids::is_canonical`]): what an event carries as it is written (an
-/// organisation's). A relation is not held to it: [`relations`] lowers it.
+/// organisation's). A relation is not held to it: `relations` lowers it.
 pub fn is_canonical_uuid(text: &str) -> bool {
     opentide_core::ids::is_canonical(text)
 }
