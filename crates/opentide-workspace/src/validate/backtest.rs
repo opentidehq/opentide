@@ -151,6 +151,7 @@ mod tests {
             at(&["budget", "daily_mean"]),
             at(&["exceptions", "0", "tenants", "1"]),
             at(&["elsewhere"]),
+            at(&["elsewhere", "0", "x"]),
         ];
         paths.sort_by_key(|path| position(path));
         assert_eq!(
@@ -162,8 +163,22 @@ mod tests {
                 at(&["exceptions", "0", "daily_mean"]),
                 at(&["exceptions", "0", "tenants", "1"]),
                 at(&["elsewhere"]),
+                at(&["elsewhere", "0", "x"]),
             ]
         );
+    }
+
+    /// A path of another table, however long, is placed last, whole; the two
+    /// tables that hold entries are told apart by their names.
+    #[test]
+    fn a_path_in_no_known_table_is_placed_last_whole() {
+        assert_eq!(
+            position(&at(&["elsewhere", "0", "x"])),
+            (3, 0, at(&["elsewhere", "0", "x"]))
+        );
+        assert_eq!(position(&at(&["overrides", "2", "x"])), (1, 2, at(&["x"])));
+        assert_eq!(position(&at(&["exceptions", "2", "x"])), (2, 2, at(&["x"])));
+        assert_eq!(position(&at(&["exceptions", "n"])), (2, u64::MAX, vec![]));
     }
 
     fn finding(entry: Option<(Array, &str)>, path: &[&str]) -> BacktestFinding {

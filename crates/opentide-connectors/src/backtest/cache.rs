@@ -191,6 +191,7 @@ mod tests {
         let mut measurement = Measurement::empty(window());
         measurement.alerts = 7;
         cache.put(hit.clone(), &measurement);
+        assert!(!cache.is_empty());
         assert_eq!(cache.get(&hit), Some(measurement.clone()));
         assert_eq!(cache.get(&miss), None);
         assert_eq!(cache.len(), 1);

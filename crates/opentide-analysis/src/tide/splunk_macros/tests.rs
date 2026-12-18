@@ -150,3 +150,23 @@ fn a_blocks_tenants_and_the_call_under_the_cursor() {
     assert!(call_at("x `m(1)` y", 8).is_none());
     assert!(call_at("x `m(1` y", 4).is_none());
 }
+
+#[test]
+fn the_engine_check_keeps_errors_and_leaves_warnings() {
+    assert!(engine_errors("index=a | stats count").is_empty());
+    // A command one edit from a known one is an error, at its bytes (the command and its arguments).
+    let errors = engine_errors("index=a | stast count");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        (errors[0].0.as_str(), errors[0].1, errors[0].2),
+        ("spl_unknown_command", 10, 21)
+    );
+    assert!(errors[0].3.contains("'stast'"), "{errors:?}");
+    // One the engine only warns of (an app may provide it) is no error.
+    let warned = opentide_spl::analyze("index=a | mispsearch field=user").diagnostics;
+    assert!(
+        warned.iter().all(|d| d.severity == Severity::Warning) && !warned.is_empty(),
+        "{warned:?}"
+    );
+    assert!(engine_errors("index=a | mispsearch field=user").is_empty());
+}

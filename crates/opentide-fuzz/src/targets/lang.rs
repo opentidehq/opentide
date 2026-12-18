@@ -31,6 +31,26 @@ pub use requests::offsets;
 /// text gets them on a sample of its lines (`SAMPLED_LINES`).
 pub const EXTRA_MAX_INPUT: usize = 64 * 1024;
 
+/// [`EXTRA_MAX_INPUT`] for a YARA rule. The extras ask about 130 requests of a
+/// text and each one parses the whole of it, with `yara-x-parser`, at about
+/// 0.3 us a byte on a release build (a hex string costs the most): a 12 KB rule
+/// took 0.5 s there and ran past the engine's 2 s of CPU time once on a slow,
+/// instrumented runner (#4058), though the parse is linear in the text. So a
+/// YARA text gets the extras up to 6 KiB (about 0.25 s on a release build) and
+/// the sampled lines above it.
+pub const EXTRA_MAX_INPUT_YARA: usize = 6 * 1024;
+
+/// The text length up to which `language`'s text gets the extras (twelve
+/// offsets, the whole-document requests, the session, the rewrites and the
+/// language's own checks) rather than sampled lines.
+#[must_use]
+pub fn extra_max_input(language: LanguageId) -> usize {
+    match language {
+        LanguageId::Yara => EXTRA_MAX_INPUT_YARA,
+        _ => EXTRA_MAX_INPUT,
+    }
+}
+
 /// The most text a language target reads. Its work is linear in the text, with
 /// about ten analyses of the whole of it (the analysis, the drawn setting, and
 /// the offsets' requests): Datadog's published rules, `published.jsonl`, 789
@@ -64,7 +84,7 @@ fn text<'a>(u: &mut Unstructured<'a>) -> &'a str {
     capped(input::text(u))
 }
 
-/// How many lines of a text over [`EXTRA_MAX_INPUT`] get the extras
+/// How many lines of a text over [`extra_max_input`] get the extras
 /// themselves: a corpus file that big is a list of queries (Datadog's published
 /// rules, `published.jsonl`, 789 KB: the one file of the saved inputs that is),
 /// and each line is one.
@@ -253,9 +273,9 @@ fn is_thorough(effort: Effort, text: &str) -> bool {
 }
 
 /// How many offsets the positional requests are asked at: twelve for a thorough
-/// run on a text of at most [`EXTRA_MAX_INPUT`] bytes, four otherwise.
-fn offsets_asked(len: usize, thorough: bool) -> usize {
-    if len <= EXTRA_MAX_INPUT && thorough {
+/// run on a text of at most [`extra_max_input`] bytes, four otherwise.
+fn offsets_asked(language: LanguageId, len: usize, thorough: bool) -> usize {
+    if len <= extra_max_input(language) && thorough {
         12
     } else {
         4
@@ -274,7 +294,7 @@ pub struct Asked {
     pub offsets: usize,
     /// Kibana KQL's own checks ran.
     pub kuery: bool,
-    /// The lines of a text over [`EXTRA_MAX_INPUT`] the extras were asked of.
+    /// The lines of a text over [`extra_max_input`] the extras were asked of.
     pub lines: usize,
     /// The whole-document requests ran.
     pub whole: bool,
@@ -337,7 +357,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     let work = Work::read(language);
     read_as(language, text, setting);
     work.check(language, text.len());
-    let count = offsets_asked(text.len(), thorough);
+    let count = offsets_asked(language, text.len(), thorough);
     asked.offsets = count;
     positional_windows(&host, language, text, setting, &response.tokens, count);
     // A token's range is its span's place in the text. (After the work is
@@ -359,7 +379,7 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     // The same text, the same findings: asked a second time on one input in
     // sixteen, from a host with no state of the first answer's.
     oracles::deterministic(text.as_bytes(), || answer(&host, path, language, text));
-    let small = text.len() <= EXTRA_MAX_INPUT;
+    let small = text.len() <= extra_max_input(language);
     if !small {
         asked.lines = sampled_lines(language, text, setting);
     }
@@ -404,14 +424,17 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     asked
 }
 
-/// The extras on lines drawn from a text over [`EXTRA_MAX_INPUT`], by a hash of
+/// The extras on lines drawn from a text over [`extra_max_input`], by a hash of
 /// its bytes: the same text, the same lines. Returns how many it asked: a line
-/// of more than [`EXTRA_MAX_INPUT`] bytes is left out, as the text is.
+/// of more than [`extra_max_input`] bytes is left out, as the text is.
 fn sampled_lines(language: LanguageId, text: &str, setting: &Setting) -> usize {
     let lines: Vec<&str> = text.lines().collect();
     let mut asked = 0;
     for at in drawn_lines(text, lines.len()) {
-        if let Some(line) = lines.get(at).filter(|l| l.len() <= EXTRA_MAX_INPUT) {
+        if let Some(line) = lines
+            .get(at)
+            .filter(|l| l.len() <= extra_max_input(language))
+        {
             exercise_with(language, line, setting);
             asked += 1;
         }
@@ -530,7 +553,7 @@ pub fn measured_work(language: LanguageId, text: &str) -> Option<u64> {
             requests::positional_document(&host, language, text, offset);
         }
     });
-    if text.len() <= EXTRA_MAX_INPUT {
+    if text.len() <= extra_max_input(language) {
         phase(&mut || requests::whole(language, text));
     }
     Some(worst)
@@ -1341,11 +1364,12 @@ mod tests {
     /// the rest.
     #[test]
     fn a_thorough_run_of_a_small_text_asks_twelve_offsets() {
-        assert_eq!(offsets_asked(10, true), 12);
-        assert_eq!(offsets_asked(10, false), 4);
-        assert_eq!(offsets_asked(EXTRA_MAX_INPUT, true), 12);
-        assert_eq!(offsets_asked(EXTRA_MAX_INPUT + 1, true), 4);
-        assert_eq!(offsets_asked(EXTRA_MAX_INPUT + 1, false), 4);
+        let kql = LanguageId::Kql;
+        assert_eq!(offsets_asked(kql, 10, true), 12);
+        assert_eq!(offsets_asked(kql, 10, false), 4);
+        assert_eq!(offsets_asked(kql, EXTRA_MAX_INPUT, true), 12);
+        assert_eq!(offsets_asked(kql, EXTRA_MAX_INPUT + 1, true), 4);
+        assert_eq!(offsets_asked(kql, EXTRA_MAX_INPUT + 1, false), 4);
     }
 
     /// A text over [`EXTRA_MAX_INPUT`] gets the extras on sampled lines only:
@@ -1477,5 +1501,75 @@ mod tests {
         assert_eq!(sampled_lines(LanguageId::Kuery, &long, &setting), 0);
         let at_limit = "a".repeat(EXTRA_MAX_INPUT);
         assert_eq!(sampled_lines(LanguageId::Kuery, &at_limit, &setting), 1);
+    }
+
+    /// #4058: a YARA rule of 12 KB, mostly hex strings, took 130 parses of
+    /// itself (twelve offsets, the whole-document requests, the session, the
+    /// rewrites, the name checks) and 0.5 s of a release build, past the engine's
+    /// 2 s once on an instrumented runner. A YARA text over its own, lower limit
+    /// is asked four offsets and sampled lines only, as the rule that ran past
+    /// the timeout is.
+    #[test]
+    fn a_yara_rule_over_its_limit_is_asked_sampled_lines_only() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("regressions/yara/yara-rule-over-6-kib-takes-the-extras");
+        let bytes = std::fs::read(path).expect("the saved input");
+        let reading = reading("yara", &bytes).expect("yara");
+        assert_eq!(reading.language, LanguageId::Yara);
+        assert!(
+            reading.text.len() > extra_max_input(LanguageId::Yara)
+                && reading.text.len() <= EXTRA_MAX_INPUT,
+            "the rule is between the two limits: {}",
+            reading.text.len()
+        );
+        let asked = exercise_at(
+            LanguageId::Yara,
+            &reading.text,
+            &reading.setting,
+            Effort::Full,
+        );
+        assert_eq!(
+            asked,
+            Asked {
+                offsets: 4,
+                lines: SAMPLED_LINES,
+                ..Asked::default()
+            }
+        );
+    }
+
+    /// A YARA text up to its limit still gets every extra, and the limit is the
+    /// text's length in bytes.
+    #[test]
+    fn a_yara_rule_up_to_its_limit_gets_the_extras() {
+        let rule = "rule r { strings: $a = { 17 8D ?? ?? 13 } condition: $a }\n";
+        let limit = extra_max_input(LanguageId::Yara);
+        let fits = rule.repeat(limit / rule.len());
+        assert!(fits.len() <= limit && fits.len() + rule.len() > limit);
+        let asked = exercise_at(LanguageId::Yara, &fits, &default_setting(), Effort::Full);
+        assert_eq!(
+            (
+                asked.offsets,
+                asked.whole,
+                asked.session,
+                asked.rewrites,
+                asked.lines
+            ),
+            (12, true, true, true, 0)
+        );
+        let over = format!("{fits}{rule}");
+        assert!(over.len() > limit);
+        let asked = exercise_at(LanguageId::Yara, &over, &default_setting(), Effort::Full);
+        assert_eq!(
+            asked,
+            Asked {
+                offsets: 4,
+                lines: SAMPLED_LINES,
+                ..Asked::default()
+            }
+        );
+        // The other languages keep the limit they had.
+        assert_eq!(extra_max_input(LanguageId::Kql), EXTRA_MAX_INPUT);
+        assert_eq!(extra_max_input(LanguageId::Yaral), EXTRA_MAX_INPUT);
     }
 }

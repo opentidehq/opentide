@@ -149,6 +149,36 @@ fn resolution_prefers_the_apps_own_then_global_then_the_snapshot() {
     );
 }
 
+/// A wrong-arity call lists the arities of the macros of its name that its
+/// app sees (its own, or global), never those private to another app.
+#[test]
+fn an_arity_error_lists_only_the_arities_the_app_sees() {
+    let prod = tenant("prod", "search");
+    let mut hidden = mac("m", &["a"], "d");
+    hidden.app = Some("soc".to_owned());
+    let mut shared = mac("m", &["a", "b"], "d");
+    shared.app = Some("soc".to_owned());
+    shared.sharing = Sharing::Global;
+    let own = mac("m", &["a", "b", "c"], "d");
+    let message = |macros: Vec<Macro>| {
+        let ws = workspace(macros);
+        resolve(&ws, &prod, "m", 0, &none).unwrap_err()
+    };
+    // Only a macro of another app, not shared: no arity to offer.
+    let lone = message(vec![hidden.clone()]);
+    assert_eq!(lone.code, "splunk_macro_unknown");
+    // A global one of another app is seen, a private one is not.
+    let seen = message(vec![hidden.clone(), shared.clone()]);
+    assert_eq!(seen.code, "splunk_macro_arity");
+    assert!(seen.message.contains("`m` takes 2 argument(s)"), "{seen:?}");
+    // The app's own too, in order.
+    let all = message(vec![hidden, shared, own]);
+    assert!(
+        all.message.contains("`m` takes 2 or 3 argument(s)"),
+        "{all:?}"
+    );
+}
+
 #[test]
 fn unresolved_calls_take_the_first_code_that_applies() {
     let code = |ws: &MacroWorkspace, t: &Tenant, name: &str, arity: usize, cat: Catalogue<'_>| {
@@ -423,4 +453,18 @@ fn a_macro_says_its_stanza_signature_and_app() {
     assert_eq!(ws.rule_tenants(None).len(), 2);
     assert_eq!(ws.rule_tenants(Some(&[])).len(), 2);
     assert_eq!(ws.tenant("es").map(|t| t.app.as_str()), Some("ES"));
+}
+
+#[test]
+fn a_workspace_is_empty_only_without_entries_and_without_snapshots() {
+    let mut ws = workspace(vec![]);
+    assert!(ws.is_empty());
+    // An entry of the file alone is something to resolve against.
+    let with_entry = workspace(vec![mac("m", &[], "d")]);
+    assert!(!with_entry.is_empty());
+    // A tenant's snapshot alone too, even one with no macro in it.
+    ws.snapshots.insert("prod".to_owned(), Vec::new().into());
+    assert!(!ws.is_empty());
+    ws.snapshots.clear();
+    assert!(ws.is_empty());
 }

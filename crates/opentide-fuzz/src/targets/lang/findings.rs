@@ -13,7 +13,7 @@
 
 use opentide_analysis::{AnalyzeResponse, HighlightToken, LanguageId};
 
-use super::{EXTRA_MAX_INPUT, Setting};
+use super::{Setting, extra_max_input};
 
 mod cql;
 mod datadog;
@@ -41,7 +41,7 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Yaral => yaral::exercise(text, &response.diagnostics),
         // Each name of a larger text costs a parse a request: such a text is a
         // corpus file the sampled lines hold.
-        LanguageId::Yara if text.len() <= EXTRA_MAX_INPUT => {
+        LanguageId::Yara if text.len() <= extra_max_input(LanguageId::Yara) => {
             yara::exercise(text, &response.diagnostics, &response.tokens);
         }
         _ => {}
