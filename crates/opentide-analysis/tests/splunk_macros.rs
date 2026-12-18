@@ -152,6 +152,25 @@ fn an_expansion_that_breaks_the_search_is_reported_at_the_call() {
     assert!(one("index=a | head 1").is_empty());
 }
 
+/// ESCU's searches as Splunk runs them (checked on Splunk 10.6 with ESCU
+/// built from splunk/security_content): a quoted argument glued to `.*` in
+/// `drop_dm_object_name`'s `rename`, and a macro that expands to `IN`'s list.
+#[test]
+fn escu_shaped_macros_expand_without_findings() {
+    let extra = "[[macros]]\nname = \"drop_dm_object_name\"\nargs = [\"object\"]\ndefinition = \"rename $object$.* AS *\"\nsharing = \"global\"\ntenants = [\"splunk-prod\"]\n\n[[macros]]\nname = \"non_public_ip_blocks\"\ndefinition = '( \"10.0.0.0/8\", \"192.168.0.0/16\" )'\nsharing = \"global\"\ntenants = [\"splunk-prod\"]\n";
+    let workspace = spec_workspace(extra);
+    let prod = vec!["splunk-prod".to_owned()];
+    for search in [
+        "| tstats count from datamodel=Web.Web by Web.dest | `drop_dm_object_name(\"Web\")`",
+        "| tstats count from datamodel=Endpoint.Processes by Processes.dest | `drop_dm_object_name(Processes)`",
+        "| tstats count from datamodel=Network_Traffic.All_Traffic where NOT (All_Traffic.dest_ip IN `non_public_ip_blocks`) by All_Traffic.dest",
+        "index=a | where dest IN `non_public_ip_blocks`",
+    ] {
+        let found = search_findings(search, &workspace, Some(&prod));
+        assert!(found.is_empty(), "{search}: {found:?}");
+    }
+}
+
 struct Host {
     files: MemoryWorkspace,
     macros: Arc<MacroWorkspace>,

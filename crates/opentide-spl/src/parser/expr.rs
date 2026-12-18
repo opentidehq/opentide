@@ -110,6 +110,9 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
             if kind == K::IN_KW {
                 if at(p, K::L_PAREN) {
                     search::value_list(p);
+                } else if at(p, K::MACRO_TOKEN) {
+                    // A macro that expands to the list.
+                    leaf_marker(p, K::MACRO_CALL, K::MACRO_TOKEN);
                 } else {
                     p.error("expected a list of values after `IN`");
                 }
@@ -332,6 +335,9 @@ mod tests {
         }
         let out = render(r#"| where x IN ("a", b) and not y"#);
         assert!(out.contains("VALUE_LIST") && out.ends_with("--\n"), "{out}");
+        let out = render("| where x IN `private_ranges` and not y");
+        assert!(out.contains("MACRO_CALL") && out.ends_with("--\n"), "{out}");
+        assert!(render("| where x IN y").contains("expected a list of values after `IN`"));
     }
 
     #[test]

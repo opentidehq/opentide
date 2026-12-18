@@ -12,6 +12,7 @@ use super::stats::{
 };
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
+use rowan::{TextRange, TextSize};
 
 /// Whether `word` names a command of this module.
 pub(super) fn is_table_command(word: &str) -> bool {
@@ -131,6 +132,7 @@ fn rename(p: &mut Parser<'_>) {
         }
         let item = p.start();
         let kind = p.current();
+        let quoted_end = p.current_range().map(TextRange::end);
         if p.current() == K::PREFIX_FIELD.raw() {
             name_leaf(p);
         } else if at_bare_boolean(p) {
@@ -146,11 +148,18 @@ fn rename(p: &mut Parser<'_>) {
             item.abandon(p);
             break;
         }
+        if kind == K::STRING_TOKEN.raw() {
+            glued_rest(p, quoted_end);
+        }
         p.eat(K::COMMA.raw());
         if kw(p, "as") {
             p.bump_as(K::AS_KW.raw());
+            let kind = p.current();
+            let quoted_end = p.current_range().map(TextRange::end);
             if !field_name(p) || p.current() == K::MACRO_TOKEN.raw() {
                 p.error("expected a new name after `as`");
+            } else if kind == K::STRING_TOKEN.raw() {
+                glued_rest(p, quoted_end);
             }
         } else {
             p.error("expected `as`");
@@ -160,6 +169,22 @@ fn rename(p: &mut Parser<'_>) {
     }
     if !any {
         p.error("expected a field to rename");
+    }
+}
+
+/// The rest of a quoted name that runs on with no space, as Splunk reads one
+/// word: `"Processes".*` is the wildcard `Processes.*` (ESCU's searches write
+/// it through `drop_dm_object_name("Processes")`, which renames
+/// `$object$.* AS *`). `quoted_end` is where the quoted part ended.
+fn glued_rest(p: &mut Parser<'_>, quoted_end: Option<TextSize>) {
+    let glued = quoted_end.is_some_and(|end| p.current_range().is_some_and(|r| r.start() == end));
+    if !glued {
+        return;
+    }
+    if p.current() == K::GLOB_TOKEN.raw() {
+        leaf(p, K::GLOB, K::GLOB_TOKEN);
+    } else if p.current() == K::IDENT.raw() && !kw(p, "as") {
+        name_leaf(p);
     }
 }
 
@@ -424,6 +449,17 @@ mod tests {
     fn rename_dedup_sort_and_the_small_ones() {
         assert!(render("| rename a as b, DNS.* as *").ends_with("--\n"));
         assert!(render("| rename a").contains("expected `as`"));
+        // A quoted name with the rest of the word glued to it, as ESCU's
+        // `drop_dm_object_name("Processes")` expands: one name to Splunk.
+        for glued in [
+            r#"| rename "Processes".* AS *"#,
+            r#"| rename "Web".* as *, a.* as "b".*"#,
+        ] {
+            let out = render(glued);
+            assert!(out.ends_with("--\n"), "{glued}: {out}");
+        }
+        // With a space it is two names, the second without its `as`.
+        assert!(render(r#"| rename "Processes" .* AS *"#).contains("expected `as`"));
         assert!(render("| dedup 2 keepempty=true a b sortby -c").ends_with("--\n"));
         // An option's value is a name or a boolean, as in grammar.js.
         assert!(render("| dedup keepevents=x a").ends_with("--\n"));

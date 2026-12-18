@@ -177,7 +177,7 @@ accessors! {
         SearchExpression => [search_items],
         SearchBoolean => [and_token, or_token, not_token],
         SearchGroup => [l_paren_token, search_expression, r_paren_token],
-        InClause => [field, in_token, value_list],
+        InClause => [field, in_token, value_list, macro_call],
         TermClause => [term_token, l_paren_token, term_text, r_paren_token],
         CaseClause => [case_token, l_paren_token, term_text, r_paren_token],
         Subsearch => [l_brack_token, pipeline, r_brack_token],

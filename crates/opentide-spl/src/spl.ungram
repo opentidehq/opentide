@@ -81,7 +81,7 @@ SearchBoolean = 'AND' | 'OR' | 'NOT'
 SearchGroup = '(' SearchExpression ')'
 
 // `app IN ("a", "b")`
-InClause = field:FieldRef 'IN' ValueList
+InClause = field:FieldRef 'IN' (ValueList | MacroCall)
 
 ValueList = '(' (Value | ',')* ')'
 
