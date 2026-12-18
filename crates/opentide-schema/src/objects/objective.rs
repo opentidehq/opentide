@@ -165,8 +165,8 @@ pub struct ObjectiveComposition {
 /// (`SignalBinding`, `objective::1.1`).
 ///
 /// It has no name, description, severity or data of its own: those are the
-/// definition's. The value is any string here; the model's checks
-/// ([`SignalEntry`]) hold it to a UUIDv4.
+/// definition's. The value is any string here; the model's checks hold it to a
+/// UUIDv4.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
@@ -181,8 +181,10 @@ pub struct SignalBinding {
 /// An entry of `objective.signals` on `objective::1.1`: a definition or a
 /// binding, never both.
 ///
-/// Read by key: a mapping with a `reuse` key is a binding, any other value is
-/// read as a definition.
+/// Read by key: a mapping with a `reuse` key is a binding, a mapping with any
+/// definition field is a definition, and a mapping with neither (`{}`) or with
+/// both is `signal_entry_mixed`. A value that is not a mapping is read as a
+/// definition, which it fails to be.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(untagged)]
 #[garde(context(Pins))]
@@ -219,9 +221,6 @@ pub const SIGNAL_ENTRY_MIXED: &str = "signal_entry_mixed";
 /// The codes an objective reports as its own, which fail `validate`'s `schema` check
 /// ([`super::platform::constraint_codes`]). `invalid_uuid` is the `uuid-format` check's.
 pub const CONSTRAINT_CODES: [&str; 1] = [SIGNAL_ENTRY_MIXED];
-
-/// The error code of a `reuse` value that is not a UUIDv4.
-pub const INVALID_UUID: &str = "invalid_uuid";
 
 impl SignalEntry {
     /// The definition, when the entry is one.
@@ -307,7 +306,12 @@ impl FromNode for SignalEntry {
             );
             return None;
         }
+        // An unknown key on the entry is the model's error, and no later code is reported for it.
+        let before = cx.error_count();
         let binding = SignalBinding::from_node(node, cx)?;
+        if cx.error_count() != before {
+            return None;
+        }
         if !opentide_core::ids::is_v4(&binding.reuse) {
             let reuse = node.get("reuse")?;
             report_invalid_uuid(cx, "reuse", reuse, &binding.reuse);
@@ -338,7 +342,7 @@ impl SignalEntry {
 fn report_invalid_uuid(cx: &mut Context, key: &str, node: Node<'_>, value: &str) {
     cx.at(PathSegment::Key(key.to_owned()), |cx| {
         cx.error_with(
-            ErrorKind::Constraint(INVALID_UUID),
+            ErrorKind::Constraint(opentide_core::codes::INVALID_UUID),
             format!("UUID {} is not a valid UUIDv4", crate::vocab::quote(value)),
             node,
             &[("value", value.to_owned())],
@@ -444,7 +448,7 @@ revisions! {
         @1,
     }
 
-    /// Detection objective schema ``objective::1.1``: `objective.signals` entries are definitions
+    /// Detection objective schema `objective::1.1`: `objective.signals` entries are definitions
     /// or bindings.
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
     #[serde(deny_unknown_fields)]
@@ -483,10 +487,10 @@ impl ObjectiveV1_1 {
     }
 
     /// The entries' UUIDs as written, in composition order: a definition's `uuid`, a binding's
-    /// `reuse`. A raw helper: nothing is resolved and a repeated UUID is kept, so the index-aware
-    /// effective signals are the index's.
-    pub fn effective_signal_uuids(&self) -> Vec<&str> {
-        self.objective.effective_signal_uuids()
+    /// `reuse`. Nothing is resolved and a repeated UUID is kept: the workspace's effective signals
+    /// (resolved and de-duplicated) are the index's.
+    pub fn signal_uuids(&self) -> Vec<&str> {
+        self.objective.signal_uuids()
     }
 }
 
@@ -502,7 +506,7 @@ impl ObjectiveBodyV1_1 {
     }
 
     /// The UUID of each entry as written, in order.
-    pub fn effective_signal_uuids(&self) -> Vec<&str> {
+    pub fn signal_uuids(&self) -> Vec<&str> {
         self.signals.iter().map(SignalEntry::signal_uuid).collect()
     }
 }
@@ -514,7 +518,7 @@ impl ObjectiveV1_0 {
     }
 
     /// The UUID of each signal, in order: `objective::1.0` has no bindings.
-    pub fn effective_signal_uuids(&self) -> Vec<&str> {
+    pub fn signal_uuids(&self) -> Vec<&str> {
         self.objective
             .signals
             .iter()

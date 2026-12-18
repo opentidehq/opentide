@@ -3811,7 +3811,7 @@ class DetectionObjective:
 @final
 class DetectionObjective_v1_1:
     """
-    Detection objective schema ``objective::1.1``: `objective.signals` entries are definitions
+    Detection objective schema `objective::1.1`: `objective.signals` entries are definitions
     or bindings.
     """
     __schema_identifier__: Final[str]
@@ -10232,8 +10232,8 @@ class SignalBinding:
     (`SignalBinding`, `objective::1.1`).
 
     It has no name, description, severity or data of its own: those are the
-    definition's. The value is any string here; the model's checks
-    ([`SignalEntry`]) hold it to a UUIDv4.
+    definition's. The value is any string here; the model's checks hold it to a
+    UUIDv4.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """

@@ -457,7 +457,7 @@ fn objective_1_0_migrates_to_objective_1_1_with_every_signal_a_definition() {
     }
     assert_eq!(migrated.bindings().count(), 0);
     assert_eq!(
-        migrated.effective_signal_uuids(),
+        migrated.signal_uuids(),
         [
             "00000000-0000-4000-8000-000000000011",
             "00000000-0000-4000-8000-000000000012"
@@ -488,7 +488,32 @@ fn an_objective_without_signals_migrates_to_an_objective_without_entries() {
     source.objective.signals.clear();
     let migrated = ObjectiveV1_1::from(*source);
     assert!(migrated.objective.signals.is_empty());
-    assert!(migrated.effective_signal_uuids().is_empty());
+    assert!(migrated.signal_uuids().is_empty());
+}
+
+#[test]
+fn a_signal_uuid_that_objective_1_0_let_through_is_invalid_uuid_once_migrated() {
+    // `objective::1.0` does not check a definition's `uuid`; migration only rewrites
+    // `metadata.schema`, so the migrated object carries the finding `objective::1.1` makes.
+    let v1 = "00000000-0000-1000-8000-000000000011";
+    let text = OBJECTIVE_1_0.replace("00000000-0000-4000-8000-000000000011", v1);
+    let TideObject::ObjectiveV1_0(source) = read_object(&text, "objective") else {
+        panic!("objective::1.0")
+    };
+    let migrated = ObjectiveV1_1::from(*source);
+    assert_eq!(migrated.signal_uuids()[0], v1);
+    let yaml = node::to_yaml(&migrated).unwrap();
+    let document = node::load(&yaml).unwrap();
+    let errors = revisions::read(&document, "objective")
+        .unwrap()
+        .result
+        .unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].field_path(),
+        ["objective", "signals", "0", "uuid"]
+    );
+    assert_eq!(errors[0].code(crate::Surface::Object), "invalid_uuid");
 }
 
 #[test]
