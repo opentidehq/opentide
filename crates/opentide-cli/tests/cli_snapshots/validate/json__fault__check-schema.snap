@@ -7,7 +7,7 @@ exit: 1
 view: diagnostics (code, severity, file, line, column and counts; a warning's text; log events by name; no other message text)
 
 ━━━ stdout · json
-findings: 43
+findings: 48
   issues_found | - | - | - | -
   deployment_state_uuid_mismatch | error | <WS>/.opentide/states/deployment/a82203e7-7105-4c10-9fc0-323ed6aaa69e.json | - | -
   deployment_state_shape | error | <WS>/.opentide/states/deployment/b47c0ec3-8988-40a2-b6c7-2f76b2476121.json | - | -
@@ -51,6 +51,11 @@ findings: 43
   schema_validation | error | <WS>/objects/threats/remote-dropper-threat-0001.yaml | 21 | 11
   vocab_unknown | error | <WS>/objects/threats/rogue-downgrade-threat-0002.yaml | 22 | 13
   nested_object_file | warning | <WS>/objects/rules/nested/rapid-tunnel-rule-0018.yaml | - | -
+  chaining_relation_deprecated | warning | <WS>/objects/threats/persistent-tunnel-threat-0106.yaml | 38 | 17
+  chaining_relation_deprecated | warning | <WS>/objects/threats/rogue-spray-threat-0096.yaml | 40 | 17
+  chaining_relation_deprecated | warning | <WS>/objects/threats/scheduled-implant-threat-0095.yaml | 40 | 17
+  chaining_relation_deprecated | warning | <WS>/objects/threats/scheduled-injection-threat-0057.yaml | 41 | 17
+  chaining_relation_deprecated | warning | <WS>/objects/threats/staged-implant-threat-0015.yaml | 40 | 17
 exit_code: 1
 report.stats.objects_checked: 872
 schema_version: 1
@@ -58,11 +63,11 @@ summary.errors: 41
 summary.files: 40
 summary.fixable: 0
 summary.objects: 872
-summary.warning_files: 1
-summary.warnings: 1
+summary.warning_files: 6
+summary.warnings: 6
 next_actions[]: 2 items
 report.issues[]: 41 items
-report.warnings[]: 1 items
+report.warnings[]: 6 items
 warnings[]: 1 items
 warnings[]: Validation reported warnings
 checks.schema.status: failed x1

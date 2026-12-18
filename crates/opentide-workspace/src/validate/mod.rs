@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
 //! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
@@ -211,6 +211,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "binding_requires_1_1",
     "carbon_black_report_collision",
     "carbon_black_report_removed",
+    "chaining_relation_deprecated",
     "chaining_relation_unknown",
     "compile_empty_block",
     "compile_failed",

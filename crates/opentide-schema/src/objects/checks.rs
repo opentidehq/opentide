@@ -32,6 +32,7 @@ pub const REGISTERED: &[&str] = &[
     "rule::1.0",
     "rule::1.1",
     "threat::1.0",
+    "threat::1.1",
     "visibility::1.0",
 ];
 

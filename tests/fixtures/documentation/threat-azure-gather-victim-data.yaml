@@ -3,7 +3,7 @@ criticality: High
 
 metadata:
   uuid: 00000000-0000-4000-8101-000000000001
-  schema: threat::1.0
+  schema: threat::1.1
   version: 1
   created: 2026-01-01
   modified: 2026-01-02
@@ -28,4 +28,4 @@ threat:
     - T1589
   chaining:
     - vector: 00000000-0000-4000-8101-000000000099
-      relation: preceeds
+      relation: sequence::precedes

@@ -1334,7 +1334,9 @@ mod tests {
     fn threat_yaml(uuid: &str, links: &[&str]) -> String {
         let mut chaining = String::new();
         for to in links {
-            chaining.push_str(&format!("    - {{vector: {to}, relation: preceeds}}\n"));
+            chaining.push_str(&format!(
+                "    - {{vector: {to}, relation: sequence::precedes}}\n"
+            ));
         }
         let chaining = if chaining.is_empty() {
             String::new()
@@ -1342,7 +1344,7 @@ mod tests {
             format!("  chaining:\n{chaining}")
         };
         format!(
-            "name: T\nmetadata: {{uuid: {uuid}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n{chaining}"
+            "name: T\nmetadata: {{uuid: {uuid}, schema: threat::1.1}}\nthreat:\n  mitre_attack: [T1003]\n{chaining}"
         )
     }
 
@@ -1436,7 +1438,7 @@ mod tests {
         assert_eq!(
             one.get("graph"),
             Some(&Json::object([(
-                "preceeds",
+                "sequence::precedes",
                 Json::Array(vec![Json::str(TB)])
             )]))
         );
@@ -1461,10 +1463,10 @@ mod tests {
     fn depth_follows_threat_chaining_links() {
         let threat = |n: u8, link: Option<u8>| {
             let chaining = link.map_or(String::new(), |to| {
-                format!("  chaining:\n    - {{vector: {to}{to}{to}{to}{to}{to}{to}{to}-{to}{to}{to}{to}-4{to}{to}{to}-8{to}{to}{to}-{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}, relation: preceeds}}\n")
+                format!("  chaining:\n    - {{vector: {to}{to}{to}{to}{to}{to}{to}{to}-{to}{to}{to}{to}-4{to}{to}{to}-8{to}{to}{to}-{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}, relation: sequence::precedes}}\n")
             });
             format!(
-                "name: T{n}\nmetadata: {{uuid: {n}{n}{n}{n}{n}{n}{n}{n}-{n}{n}{n}{n}-4{n}{n}{n}-8{n}{n}{n}-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n{chaining}"
+                "name: T{n}\nmetadata: {{uuid: {n}{n}{n}{n}{n}{n}{n}{n}-{n}{n}{n}{n}-4{n}{n}{n}-8{n}{n}{n}-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}, schema: threat::1.1}}\nthreat:\n  mitre_attack: [T1003]\n{chaining}"
             )
         };
         let (a, b, c) = (threat(1, Some(2)), threat(2, Some(3)), threat(3, None));
@@ -1480,7 +1482,7 @@ mod tests {
         assert_eq!(
             near.get("graph"),
             Some(&Json::object([(
-                "preceeds",
+                "sequence::precedes",
                 Json::Array(vec![Json::str(second)])
             )]))
         );
@@ -1506,10 +1508,10 @@ mod tests {
     fn chaining_index_follows_a_chain_and_the_lineage_it_returns() {
         let threat = |n: u8, link: Option<u8>| {
             let chaining = link.map_or(String::new(), |to| {
-                format!("  chaining:\n    - {{vector: {to}{to}{to}{to}{to}{to}{to}{to}-{to}{to}{to}{to}-4{to}{to}{to}-8{to}{to}{to}-{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}, relation: preceeds}}\n")
+                format!("  chaining:\n    - {{vector: {to}{to}{to}{to}{to}{to}{to}{to}-{to}{to}{to}{to}-4{to}{to}{to}-8{to}{to}{to}-{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}{to}, relation: sequence::precedes}}\n")
             });
             format!(
-                "name: T{n}\nmetadata: {{uuid: {n}{n}{n}{n}{n}{n}{n}{n}-{n}{n}{n}{n}-4{n}{n}{n}-8{n}{n}{n}-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n{chaining}"
+                "name: T{n}\nmetadata: {{uuid: {n}{n}{n}{n}{n}{n}{n}{n}-{n}{n}{n}{n}-4{n}{n}{n}-8{n}{n}{n}-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}, schema: threat::1.1}}\nthreat:\n  mitre_attack: [T1003]\n{chaining}"
             )
         };
         let objective = "name: Goal\nmetadata: {uuid: 22222222-2222-4222-8222-222222222222, schema: objective::1.0}\nobjective:\n  threats: [33333333-3333-4333-8333-333333333333]\n";

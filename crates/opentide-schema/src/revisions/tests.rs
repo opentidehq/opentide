@@ -143,7 +143,7 @@ fn the_newest_revision_of_each_family() {
     let newest_of = |family: &str| newest(family).map(|revision| revision.identifier);
     assert_eq!(newest_of("rule"), Some("rule::1.1"));
     assert_eq!(newest_of(" RULE "), Some("rule::1.1"));
-    assert_eq!(newest_of("threat"), Some("threat::1.0"));
+    assert_eq!(newest_of("threat"), Some("threat::1.1"));
     assert_eq!(newest_of("objective"), Some("objective::1.1"));
     assert_eq!(newest_of("visibility"), Some("visibility::1.0"));
     assert_eq!(
@@ -164,9 +164,14 @@ fn the_newest_revision_of_each_family() {
         .map(|revision| revision.identifier)
         .collect();
     assert_eq!(objective, ["objective::1.0", "objective::1.1"]);
-    // One family per revision, but `rule`, `objective` and `platform::sysdig`,
-    // which have two each.
-    assert_eq!(families().len(), REVISIONS.len() - 3);
+    let threat: Vec<&str> = revisions_of("threat")
+        .iter()
+        .map(|revision| revision.identifier)
+        .collect();
+    assert_eq!(threat, ["threat::1.0", "threat::1.1"]);
+    // One family per revision, but `rule`, `objective`, `threat` and
+    // `platform::sysdig`, which have two each.
+    assert_eq!(families().len(), REVISIONS.len() - 4);
 }
 
 #[test]
@@ -220,6 +225,14 @@ const VALID: &[(&str, &str)] = &[
          tlp: clear\nthreat:\n  description: d\n  severity: High\n  impact: [Data Breach]\n  \
          leverage: [Code Execution]\n  viability: Proven\n  terrain: t\n  surface: [Endpoint]\n  \
          mitre_attack: [T1059]\n",
+    ),
+    (
+        "threat::1.1",
+        "name: Threat\ncriticality: High\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000002\n  \
+         schema: threat::1.1\n  version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  \
+         tlp: clear\nthreat:\n  description: d\n  severity: High\n  impact: [Data Breach]\n  \
+         leverage: [Code Execution]\n  viability: Proven\n  terrain: t\n  surface: [Endpoint]\n  \
+         mitre_attack: [T1059]\n  chaining:\n    - {vector: 00000000-0000-4000-8000-000000000001, relation: sequence::precedes}\n",
     ),
 ];
 
@@ -448,9 +461,14 @@ fn every_revision_in_the_corpora_dispatches_to_its_struct() {
         seen.insert(revision.identifier);
     }
     assert!(files > 10, "{files} corpus files");
-    // No corpus file is written as `objective::1.1` yet: the table's own cases are the revision's
-    // fixtures, read by the same dispatch.
-    for id in ["objective-1-1-minimal", "objective-1-1-everything"] {
+    // No corpus file is written as `objective::1.1` or `threat::1.1` yet: the table's own cases are
+    // the revisions' fixtures, read by the same dispatch.
+    for (id, family, expected) in [
+        ("objective-1-1-minimal", "objective", "objective::1.1"),
+        ("objective-1-1-everything", "objective", "objective::1.1"),
+        ("threat-1-1-minimal", "threat", "threat::1.1"),
+        ("threat-1-1-everything", "threat", "threat::1.1"),
+    ] {
         let case = table["cases"]
             .as_array()
             .unwrap()
@@ -458,11 +476,11 @@ fn every_revision_in_the_corpora_dispatches_to_its_struct() {
             .find(|case| case["id"] == id)
             .unwrap();
         let document = node::load(case["yaml"].as_str().unwrap()).unwrap();
-        let read = read(&document, "objective").unwrap();
+        let read = read(&document, family).unwrap();
         let Selection::Registered(revision) = read.selection else {
             panic!("{id}: {:?}", read.selection)
         };
-        assert_eq!(revision.identifier, "objective::1.1", "{id}");
+        assert_eq!(revision.identifier, expected, "{id}");
         assert!(read.result.is_ok(), "{id}: {:?}", read.result);
         seen.insert(revision.identifier);
     }

@@ -68,9 +68,9 @@ exit: 0
 }
 
 ━━━ ws/.opentide/lsp/catalogs/generated/fields.json · created 0644
-(1011137 bytes; long strings and the largest parts elided)
+(1157653 bytes; long strings and the largest parts elided)
 {
-  "fields": "<elided 554880 bytes, sha256 3a20e78d4e75b348d8858b7e599a69ceeb2d0138223f5d4ccec041c55800d5e8>",
+  "fields": "<elided 575085 bytes, sha256 ae22d2b8eb3e1438a9772d7d7843f23eebab5358d6a671de9cef989e4e2210d4>",
   "generator": "opentide.generation.lsp_catalog",
   "opentide": "0.28.1",
   "ref_leaves": {
@@ -96,6 +96,10 @@ exit: 0
       "family": "rule"
     },
     "threat::1.0": {
+      "closed": true,
+      "family": "threat"
+    },
+    "threat::1.1": {
       "closed": true,
       "family": "threat"
     }
@@ -1266,21 +1270,24 @@ exit: 0
                         "objective::1.1",
                         "rule::1.0",
                         "rule::1.1",
-                        "threat::1.0"
+                        "threat::1.0",
+                        "threat::1.1"
                     ],
                     "enumDescriptions": [
                         "Detection Objective, schema revision 1.0",
                         "Detection Objective, schema revision 1.1",
                         "Detection Rule, schema revision 1.0",
                         "Detection Rule, schema revision 1.1",
-                        "Threat Vector, schema revision 1.0"
+                        "Threat Vector, schema revision 1.0",
+                        "Threat Vector, schema revision 1.1"
                     ],
                     "x-enumDescriptions": [
                         "Detection Objective, schema revision 1.0",
                         "Detection Objective, schema revision 1.1",
                         "Detection Rule, schema revision 1.0",
                         "Detection Rule, schema revision 1.1",
-                        "Threat Vector, schema revision 1.0"
+                        "Threat Vector, schema revision 1.0",
+                        "Threat Vector, schema revision 1.1"
                     ]
                 }
             },
@@ -1406,6 +1413,30 @@ exit: 0
             },
             "then": {
                 "$ref": "threat.1.0.schema.json"
+            }
+        },
+        {
+            "if": {
+                "type": "object",
+                "required": [
+                    "metadata"
+                ],
+                "properties": {
+                    "metadata": {
+                        "type": "object",
+                        "required": [
+                            "schema"
+                        ],
+                        "properties": {
+                            "schema": {
+                                "const": "threat::1.1"
+                            }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "$ref": "threat.1.1.schema.json"
             }
         }
     ],
@@ -2490,6 +2521,324 @@ exit: 0
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Code-first threat vector model (replaces raw TVM dict entries).",
+  "properties": {
+    "criticality": {
+      "description": "Criticality vocabulary value.",
+      "enum": [
+        "Baseline - Negligible",
+        "Baseline - Minor",
+        "Low",
+        "Medium",
+        "High",
+        "Severe",
+        "Emergency"
+      ],
+      "enumDescriptions": [
+        "<209 chars, 211 bytes, sha256 cbafc253cab017dbc23d40e86cedfdd0f66d2cb486df0a5f961698b898096746>",
+        "<204 chars, 206 bytes, sha256 59e7528c048d40ff64b97e6d3aa439dc62d03a8c93d4242973f5a436a8abcbfc>",
+        "A Low priority incident is unlikely to affect public health or safety, national security, economic security, foreign relations, civil liberties, or public confidence.",
+        "A Medium priority incident may affect public health or safety, national security, economic security, foreign relations, civil liberties, or public confidence.",
+        "A High priority incident is likely to result in a demonstrable impact to public health or safety, national security, economic security, foreign relations, civil liberties, or public confidence.",
+        "A Severe priority incident is likely to result in a significant impact to public health or safety, national security, economic security, foreign relations, or civil liberties.",
+        "An Emergency priority incident poses an imminent threat to the provision of wide-scale critical infrastructure services, national government stability, or human lives."
+      ],
+      "markdownEnumDescriptions": [
+        "<389 chars, 391 bytes, sha256 fa492da47e1e81f4fbb2d3e300c25f03725afdd79ed8bbc989c7e06ad37fb177>",
+        "<374 chars, 376 bytes, sha256 eb62f79fa1c09dd7dab2da3f5e3fc7fc233bbd96c87b105c171bff9fdc78562e>",
+        "<234 chars, 234 bytes, sha256 30400efd2a770620f2237ae6ecb854287b197cf61888d1eadf059088d4aae189>",
+        "<232 chars, 232 bytes, sha256 e34f095679c868b008fc6a15b7340d167da935fff3bacb2cf6546fee4478a856>",
+        "<263 chars, 263 bytes, sha256 2bd6733208563ac0b7c04c16e2b43f7362fc7703635a280e0a68fc17b7f65f7e>",
+        "<249 chars, 249 bytes, sha256 4f771c3136017e3c5a7f4ee2bb7eb6218d489bcad1259274617eb973e2d9fd5d>",
+        "<247 chars, 247 bytes, sha256 fe07e05c5a2bd589dc0dfc7ebd3f07d538b2db4e2fecb745d5703ed86cfb7526>"
+      ],
+      "type": "string",
+      "x-enumDescriptions": [
+        "<209 chars, 211 bytes, sha256 cbafc253cab017dbc23d40e86cedfdd0f66d2cb486df0a5f961698b898096746>",
+        "<204 chars, 206 bytes, sha256 59e7528c048d40ff64b97e6d3aa439dc62d03a8c93d4242973f5a436a8abcbfc>",
+        "A Low priority incident is unlikely to affect public health or safety, national security, economic security, foreign relations, civil liberties, or public confidence.",
+        "A Medium priority incident may affect public health or safety, national security, economic security, foreign relations, civil liberties, or public confidence.",
+        "A High priority incident is likely to result in a demonstrable impact to public health or safety, national security, economic security, foreign relations, civil liberties, or public confidence.",
+        "A Severe priority incident is likely to result in a significant impact to public health or safety, national security, economic security, foreign relations, or civil liberties.",
+        "An Emergency priority incident poses an imminent threat to the provision of wide-scale critical infrastructure services, national government stability, or human lives."
+      ]
+    },
+    "metadata": {
+      "$ref": "#/$defs/ObjectMetadata",
+      "description": "Object metadata: identifier, schema, version, dates and TLP."
+    },
+    "name": {
+      "description": "Threat vector display name.",
+      "type": "string"
+    },
+    "references": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ObjectReferences"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "External and internal references."
+    },
+    "threat": {
+      "$ref": "#/$defs/ThreatBody",
+      "description": "Threat assessment body."
+    }
+  },
+  "required": [
+    "name",
+    "criticality",
+    "metadata",
+    "threat"
+  ],
+  "title": "Threat Vector Schema",
+  "type": "object"
+}
+
+━━━ ws/.opentide/schemas/threat.1.1.schema.json · created 0644
+(7415722 bytes; long strings and the largest parts elided)
+{
+  "$comment": "Generated by opentide, spec-driven development for agentic detection engineering. Regenerate with `opentide generate schemas`; do not edit by hand.",
+  "$defs": {
+    "Killchain": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "killchain: str | list[str]: one kill chain stage or several.",
+      "markdownDescription": "`killchain: str | list[str]`: one kill chain stage or several."
+    },
+    "ObjectMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "description": "Primary author.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "contributors": {
+          "description": "Additional contributors.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "created": {
+          "description": "Creation date.",
+          "format": "date",
+          "type": "string"
+        },
+        "modified": {
+          "description": "Last modification date.",
+          "format": "date",
+          "type": "string"
+        },
+        "organisation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Organisation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Owning organisation."
+        },
+        "schema": {
+          "const": "threat::1.1",
+          "description": "Schema identifier. This schema validates threat::1.1 objects only.",
+          "markdownDescription": "Schema identifier. This schema validates `threat::1.1` objects only.",
+          "title": "Schema",
+          "type": "string"
+        },
+        "tlp": {
+          "description": "Traffic Light Protocol classification.",
+          "enum": [
+            "clear",
+            "green",
+            "amber",
+            "amber+strict",
+            "red"
+          ],
+          "enumDescriptions": [
+            "Recipients can spread this to the world, there is no limit on disclosure.",
+            "Limited disclosure, recipients can spread this within their community.",
+            "Limited disclosure, recipients can only spread this on a need-to-know basis within their organization and its clients.",
+            "Similar to TLP:AMBER, but restricts sharing to the organization only.",
+            "For the eyes and ears of individual recipients only, no further disclosure."
+          ],
+          "markdownEnumDescriptions": [
+            "### Clear\n\n**Identifier**: `TLP:CLEAR`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nRecipients can spread this to the world, there is no limit on disclosure.\n",
+            "<262 chars, 262 bytes, sha256 89d37b5d04ba00845d96caaaadfa51fc9a2f3ace4b3d98bdebfb87a27d04593f>",
+            "<205 chars, 205 bytes, sha256 063bb4ba105b601827470e82a27cd993dbdf513885152647f92eeb516194de90>",
+            "### Amber+Strict\n\n**Identifier**: `TLP:AMBER+STRICT`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nSimilar to TLP:AMBER, but restricts sharing to the organization only.\n",
+            "### Red\n\n**Identifier**: `TLP:RED`\n\n_Vocabulary_ : `Traffic Light Protocol`\n\n---\n\nFor the eyes and ears of individual recipients only, no further disclosure.\n"
+          ],
+          "type": "string",
+          "x-enumDescriptions": [
+            "Recipients can spread this to the world, there is no limit on disclosure.",
+            "Limited disclosure, recipients can spread this within their community.",
+            "Limited disclosure, recipients can only spread this on a need-to-know basis within their organization and its clients.",
+            "Similar to TLP:AMBER, but restricts sharing to the organization only.",
+            "For the eyes and ears of individual recipients only, no further disclosure."
+          ]
+        },
+        "uuid": {
+          "description": "Globally unique object identifier.",
+          "type": "string"
+        },
+        "version": {
+          "$ref": "#/$defs/Version",
+          "description": "Business version of this instance."
+        }
+      },
+      "required": [
+        "uuid",
+        "schema",
+        "version",
+        "created",
+        "modified",
+        "tlp"
+      ],
+      "type": "object"
+    },
+    "ObjectReferences": {
+      "additionalProperties": false,
+      "properties": {
+        "internal": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Internal reference keys to URLs.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "public": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Public reference IDs to URLs (YAML int keys coerced on load).",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "reports": {
+          "description": "Report links.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Organisation": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Organisation display name.",
+          "type": "string"
+        },
+        "uuid": {
+          "description": "Organisation UUID. Sharing uses it as the default publishing organisation.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uuid",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ThreatActor": {
+      "additionalProperties": false,
+      "description": "One attributed actor on a threat vector (the actors vocabulary).",
+      "markdownDescription": "One attributed actor on a threat vector (the ``actors`` vocabulary).",
+      "properties": {
+        "name": {
+          "description": "Scoped actors::1.0 value: att&ck::<id> or misp::<id>.",
+          "enum": "<elided 139672 bytes, sha256 c636b15849f16d06dfda48aafa0f7e59b28f2d6cd4c619609a1eb641f5d1f689>",
+          "enumDescriptions": "<elided 311991 bytes, sha256 84757245d94668213825a905926c3f7affe8decf7ea2093cb160c342b684ba7a>",
+          "markdownDescription": "Scoped `actors::1.0` value: `att&ck::<id>` or `misp::<id>`.",
+          "markdownEnumDescriptions": "<elided 247227 bytes, sha256 9d07e2a2e8ad6f6e02ce93cd3f68cc816f0a0048bf5de602277b789548f9c554>",
+          "type": "string",
+          "x-enumDescriptions": "<elided 311991 bytes, sha256 84757245d94668213825a905926c3f7affe8decf7ea2093cb160c342b684ba7a>"
+        },
+        "references": {
+          "description": "Optional actor reference URLs.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sighting": {
+          "description": "Optional sighting note or date.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ThreatBody": {
+      "additionalProperties": false,
+      "properties": "<elided 7632 bytes, sha256 deb2f905d465208dba8c4891cb8da653640173836dd951a63c4fa9bdf7eeb6aa>",
+      "required": [
+        "description",
+        "severity",
+        "impact",
+        "leverage",
+        "viability",
+        "terrain",
+        "surface",
+        "mitre_attack"
+      ],
+      "type": "object"
+    },
+    "Version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        }
+      ],
+      "description": "version: str | int: the business version, as the file writes it.",
+      "markdownDescription": "`version: str | int`: the business version, as the file writes it."
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Threat vector schema threat::1.1: the same object as threat::1.0, whose threat.chaining relations are chaining_relations::2.0 (sequence::precedes; the misspelling preceeds is removed).",
+  "markdownDescription": "Threat vector schema `threat::1.1`: the same object as `threat::1.0`, whose\n`threat.chaining` relations are `chaining_relations::2.0` (`sequence::precedes`; the\nmisspelling `preceeds` is removed).",
   "properties": {
     "criticality": {
       "description": "Criticality vocabulary value.",
@@ -5263,6 +5612,57 @@ criticality:
 metadata:
   uuid: 
   schema: threat::1.0
+  version: 
+  created: YYYY-MM-DD
+  modified: YYYY-MM-DD
+  tlp: 
+  author: 
+  #contributors:
+    #- 
+  organisation:
+    uuid: 
+    name: 
+threat:
+  description: |
+    ...
+  severity: 
+  impact:
+    - 
+  leverage:
+    - 
+  viability: 
+  terrain: 
+  surface:
+    - 
+  mitre_attack:
+    - 
+  #actors:
+    #- name: 
+      #sighting: |
+        #...
+      #references:
+        #- 
+  #killchain:
+    #- 
+  #chaining:
+    #- key: 
+  #cve:
+    #- 
+#references:
+  #public:
+    #1: 
+  #internal:
+    #key: 
+  #reports:
+    #- 
+
+━━━ ws/.opentide/templates/threat.1.1.template.yaml · created 0644
+name: 
+criticality: 
+
+metadata:
+  uuid: 
+  schema: threat::1.1
   version: 
   created: YYYY-MM-DD
   modified: YYYY-MM-DD

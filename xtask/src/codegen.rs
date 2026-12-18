@@ -574,7 +574,8 @@ mod tests {
                 "objective.1.1.schema.json",
                 "rule.1.0.schema.json",
                 "rule.1.1.schema.json",
-                "threat.1.0.schema.json"
+                "threat.1.0.schema.json",
+                "threat.1.1.schema.json"
             ]
         );
         let names: Vec<String> = schemas

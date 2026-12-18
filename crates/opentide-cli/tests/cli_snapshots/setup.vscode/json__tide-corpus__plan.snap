@@ -11,7 +11,7 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "Plan: 25 files to write (25 new, 0 changed) · nothing written",
+  "message": "Plan: 27 files to write (27 new, 0 changed) · nothing written",
   "next_actions": [],
   "ok": true,
   "path": "<WS>",
@@ -52,6 +52,10 @@ exit: 0
         {
           "action": "create",
           "path": ".opentide/schemas/threat.1.0.schema.json"
+        },
+        {
+          "action": "create",
+          "path": ".opentide/schemas/threat.1.1.schema.json"
         },
         {
           "action": "create",
@@ -115,6 +119,10 @@ exit: 0
         },
         {
           "action": "create",
+          "path": ".opentide/templates/threat.1.1.template.yaml"
+        },
+        {
+          "action": "create",
           "path": ".vscode/extensions.json"
         },
         {
@@ -127,7 +135,7 @@ exit: 0
     }
   ],
   "summary": {
-    "create": 25,
+    "create": 27,
     "delete": 0,
     "merge": 0,
     "skip": 0,

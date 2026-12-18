@@ -823,7 +823,9 @@ impl<'i> Catalog<'i> {
         for (source, links) in &chain {
             add_threat(&mut graph, source);
             for (relation, targets) in links {
-                let key = relation.rsplit("::").next().unwrap_or_default();
+                // `sequence::precedes`, `precedes` and the deprecated `preceeds` are one relation.
+                let key = vocab.chaining_key(relation.rsplit("::").next().unwrap_or_default());
+                let key = key.as_str();
                 let both_ways = vocab
                     .extra("chaining_relations", key, "tide.vocab.relation.type")
                     .trim()

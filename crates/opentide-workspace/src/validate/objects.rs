@@ -318,7 +318,7 @@ fn vocabulary_fields(schema: &Json) -> BTreeSet<String> {
 /// (`index["metaschemas"]`, `build_schema_source_for_identifier`).
 pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
     use opentide_schema::objects::{
-        ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0,
+        ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0, ThreatVectorV1_1,
     };
     static SCHEMAS: OnceLock<Vec<(&str, Json)>> = OnceLock::new();
     let schemas = SCHEMAS.get_or_init(|| {
@@ -328,6 +328,10 @@ pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
             (
                 "threat::1.0",
                 schemars::schema_for!(ThreatVectorV1_0).to_value(),
+            ),
+            (
+                "threat::1.1",
+                schemars::schema_for!(ThreatVectorV1_1).to_value(),
             ),
             (
                 "objective::1.0",
@@ -448,7 +452,9 @@ pub fn check_object(
         }
         found.issues.extend(references(subject, root, graph));
         if subject.family == "threat" {
-            found.issues.extend(chaining(subject, root, graph));
+            let (issues, warnings) = chaining(subject, root, graph);
+            found.issues.extend(issues);
+            found.warnings.extend(warnings);
         }
     }
     let mut issues = merge_reference_findings(found.issues);
@@ -1535,52 +1541,227 @@ fn chain_shapes(subject: &Subject<'_>, root: Node<'_>) -> Vec<Diagnostic> {
     out
 }
 
-/// `check_chaining_for_object`.
-fn chaining(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
-    let mut shapes = chain_shapes(subject, root);
-    shapes.extend(relations(subject, root, graph));
-    shapes
+/// `check_chaining_for_object`: the link shapes and the relations, as the errors and the warnings
+/// of the object.
+fn chaining(
+    subject: &Subject<'_>,
+    root: Node<'_>,
+    graph: &Graph<'_>,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    let mut issues = chain_shapes(subject, root);
+    let (unknown, deprecated) = relations(subject, root, graph);
+    issues.extend(unknown);
+    (issues, deprecated)
 }
 
-/// The chaining relations no vocabulary holds (`chaining_relation_unknown`).
-fn relations(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
-    let Ok(vocab) = "chaining_relations".parse::<VocabRef>() else {
-        return Vec::new();
-    };
-    // Bare: the pin is `threat.chaining = "chaining_relations::1.0"`, no `scoped`, and the relations
-    // are unique across the vocabulary's stages (`relation: preceeds`, RFC 0009, #4073). Unscoped,
-    // a value still accepts its stage (`sequence::preceeds`), as every unscoped field does; a
-    // suggestion is the bare relation.
-    let resolved = graph
+/// The `chaining_relations` contract the document's schema revision pins for `threat.chaining`
+/// (`chaining_relations::1.0` for `threat::1.0`, `::2.0` for `threat::1.1`). A document that
+/// names no registered revision is read as the newest one, as the model reads it.
+fn chaining_contract(root: Node<'_>) -> VocabRef {
+    use opentide_schema::PinTable;
+    let written = root
+        .get("metadata")
+        .and_then(|metadata| metadata.get("schema"))
+        .and_then(|schema| schema.as_str().map(str::to_owned));
+    let revision = written
+        .as_deref()
+        .and_then(|identifier| opentide_schema::revisions::lookup(identifier))
+        .or_else(|| opentide_schema::revisions::newest("threat"));
+    revision
+        .and_then(|revision| PinTable::bundled().get(revision.identifier))
+        .and_then(|pins| pins.contract("threat.chaining"))
+        .map_or_else(
+            || VocabRef {
+                field: "chaining_relations".to_owned(),
+                pin: None,
+            },
+            |contract| VocabRef {
+                field: contract.field.clone(),
+                pin: Some(contract.version),
+            },
+        )
+}
+
+/// The newest `chaining_relations` contract: the replacement of a deprecated relation lives
+/// there, and a relation only it has belongs to a newer schema revision than the document's.
+struct NewestRelations {
+    scoped: Option<Resolved>,
+    bare: Option<Resolved>,
+}
+
+impl NewestRelations {
+    fn new(vocabularies: &Vocabularies) -> Self {
+        let newest = opentide_schema::PinTable::bundled()
+            .newest("chaining_relations")
+            .map(|pin| VocabRef {
+                field: "chaining_relations".to_owned(),
+                pin: Some(pin),
+            });
+        Self {
+            scoped: newest
+                .clone()
+                .map(|vocab| vocabularies.resolve(&Selector::new(vocab).scoped(true))),
+            bare: newest.map(|vocab| vocabularies.resolve(&Selector::new(vocab))),
+        }
+    }
+
+    /// Whether the newest contract has the relation, written scoped or (bare) as a shorthand.
+    fn has(&self, relation: &str) -> bool {
+        self.scoped
+            .as_ref()
+            .is_some_and(|newest| newest.is_valid(relation))
+            || (!relation.contains("::")
+                && self
+                    .bare
+                    .as_ref()
+                    .is_some_and(|newest| newest.is_valid(relation)))
+    }
+
+    /// The scoped value of the relation's name (`precedes`, `sequence::precedes`).
+    fn scoped_form(&self, relation: &str) -> Option<String> {
+        let key = relation.rsplit("::").next().unwrap_or(relation);
+        self.scoped.as_ref().and_then(|newest| {
+            newest
+                .values()
+                .find(|value| value.rsplit_once("::").is_some_and(|(_, name)| name == key))
+                .map(str::to_owned)
+        })
+    }
+}
+
+/// `chaining_relation_deprecated`: a relation the pinned contract still holds, spelled
+/// as the newer contract removed it.
+fn deprecated_relation(
+    subject: &Subject<'_>,
+    relation: &str,
+    at: [String; 4],
+    replacement: String,
+) -> Diagnostic {
+    Diagnostic::warning(
+        "chaining_relation_deprecated",
+        format!(
+            "Chaining relation {} is a misspelling and is deprecated; write {}",
+            quote(relation),
+            quote(&replacement)
+        ),
+    )
+    .object(subject.uuid, "threat")
+    .file(subject.path)
+    .at(at)
+    .suggest(Some(replacement))
+}
+
+/// The chaining relations the pinned contract does not hold (`chaining_relation_unknown`), and
+/// the deprecated spellings it still does (`chaining_relation_deprecated`, a warning).
+///
+/// A relation is written `<stage>::<relation>` (`sequence::precedes`), the canonical form, which
+/// a suggestion always is; the bare relation (`precedes`) is accepted as a shorthand, as RFC 0009
+/// allows (#4073), because the relations are unique across the vocabulary's stages. A relation
+/// of another stage (`support::precedes`) is no relation.
+///
+/// `preceeds` is a misspelling of `precedes`: `chaining_relations::1.0` has it, so `threat::1.0`
+/// accepts it, scoped or bare, with a warning naming `sequence::precedes`; `::2.0` removes it,
+/// so on `threat::1.1` it is unknown, with the replacement as the suggestion.
+fn relations(
+    subject: &Subject<'_>,
+    root: Node<'_>,
+    graph: &Graph<'_>,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    use opentide_schema::objects::threat::replacement_chaining_relation;
+    let contract = chaining_contract(root);
+    let pinned = contract.to_string();
+    let scoped = graph
         .vocabularies
-        .resolve(&Selector::new(vocab).scoped(false));
-    chain_links(root)
-        .into_iter()
-        .filter_map(|(index, link)| {
-            let relation = link
-                .get("relation")
-                .filter(|relation| holds_name(*relation))?;
-            let relation = relation.to_string();
-            if resolved.is_valid(&relation) {
-                return None;
+        .resolve(&Selector::new(contract.clone()).scoped(true));
+    let bare = graph
+        .vocabularies
+        .resolve(&Selector::new(contract).scoped(false));
+    // Where a relation of the vocabulary lives, for the replacement a finding names.
+    let canonical = |key: &str| -> Option<String> {
+        scoped
+            .values()
+            .find(|value| value.rsplit_once("::").is_some_and(|(_, name)| name == key))
+            .map(str::to_owned)
+    };
+    let newest = NewestRelations::new(&graph.vocabularies);
+    let in_newest = |relation: &str| newest.has(relation);
+    let replacement_of = |relation: &str| -> Option<String> {
+        let replacement = replacement_chaining_relation(relation)?;
+        Some(newest.scoped_form(&replacement).unwrap_or(replacement))
+    };
+    let mut unknown = Vec::new();
+    let mut deprecated = Vec::new();
+    for (index, link) in chain_links(root) {
+        let Some(relation) = link
+            .get("relation")
+            .filter(|relation| holds_name(*relation))
+        else {
+            continue;
+        };
+        let relation = relation.to_string();
+        let at = || {
+            [
+                "threat".to_owned(),
+                "chaining".to_owned(),
+                index.to_string(),
+                "relation".to_owned(),
+            ]
+        };
+        let accepted =
+            scoped.is_valid(&relation) || (!relation.contains("::") && bare.is_valid(&relation));
+        let replacement = replacement_of(&relation);
+        if accepted {
+            if let Some(replacement) = replacement {
+                deprecated.push(deprecated_relation(subject, &relation, at(), replacement));
             }
-            Some(
+            continue;
+        }
+        if replacement.is_none() && in_newest(&relation) {
+            // A relation of a newer contract (`sequence::precedes` on `threat::1.0`).
+            unknown.push(
                 Diagnostic::error(
                     "chaining_relation_unknown",
-                    format!("Unknown chaining relation {}", quote(&relation)),
+                    format!(
+                        "Unknown chaining relation {}: it is not in {pinned}, which this schema \
+                         revision pins; a newer revision (threat::1.1) has it",
+                        quote(&relation)
+                    ),
                 )
                 .object(subject.uuid, "threat")
                 .file(subject.path)
-                .at([
-                    "threat".to_owned(),
-                    "chaining".to_owned(),
-                    index.to_string(),
-                    "relation".to_owned(),
-                ])
-                .suggest(resolved.suggest(&relation)),
+                .at(at()),
+            );
+            continue;
+        }
+        let key = relation.rsplit("::").next().unwrap_or(&relation);
+        let suggestion = replacement
+            .or_else(|| {
+                // The relation's own name, in its stage (`support::precedes`, a relation of
+                // another stage), or the closest relation's.
+                bare.is_valid(key)
+                    .then(|| canonical(key))
+                    .flatten()
+                    .or_else(|| bare.suggest(key).and_then(|near| canonical(&near)))
+            })
+            .or_else(|| scoped.suggest(&relation));
+        let message = if replacement_chaining_relation(&relation).is_some() {
+            format!(
+                "Unknown chaining relation {}: the misspelling was removed from the relations this \
+                 schema revision pins",
+                quote(&relation)
             )
-        })
-        .collect()
+        } else {
+            format!("Unknown chaining relation {}", quote(&relation))
+        };
+        unknown.push(
+            Diagnostic::error("chaining_relation_unknown", message)
+                .object(subject.uuid, "threat")
+                .file(subject.path)
+                .at(at())
+                .suggest(suggestion),
+        );
+    }
+    (unknown, deprecated)
 }
 
 /// `(object, field without list indexes, value)` of a finding about one

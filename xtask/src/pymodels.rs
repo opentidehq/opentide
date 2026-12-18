@@ -127,6 +127,7 @@ fn models_objects_and_first_platforms() -> Vec<Described> {
     opentide_schema::objects::threat::ThreatActor,
     opentide_schema::objects::threat::ThreatBody,
     opentide_schema::objects::threat::ThreatVectorV1_0 [Inherent],
+    opentide_schema::objects::threat::ThreatVectorV1_1 [Inherent],
     opentide_schema::objects::platform::bitdefender::BitdefenderCriterion,
     opentide_schema::objects::platform::bitdefender::BitdefenderDetection,
     opentide_schema::objects::platform::bitdefender::BitdefenderYara,

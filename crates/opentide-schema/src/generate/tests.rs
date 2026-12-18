@@ -36,6 +36,10 @@ fn object_schemas() -> Vec<(String, Value)> {
             schemars::schema_for!(threat::ThreatVectorV1_0),
         ),
         (
+            "ThreatVector_v1_1",
+            schemars::schema_for!(threat::ThreatVectorV1_1),
+        ),
+        (
             "DetectionObjective",
             schemars::schema_for!(objective::ObjectiveV1_0),
         ),

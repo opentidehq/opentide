@@ -10,7 +10,7 @@
 
 from typing import Any, Final, SupportsIndex, final
 
-__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCalculatedField", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSchedule", "DatadogSignal", "DatadogStep", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderExclusion", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionObjective_v1_1", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveBody_v1_1", "ObjectiveComposition", "Organisation", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelExclusion", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalBinding", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector"]
+__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCalculatedField", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSchedule", "DatadogSignal", "DatadogStep", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderExclusion", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionObjective_v1_1", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveBody_v1_1", "ObjectiveComposition", "Organisation", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelExclusion", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalBinding", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector", "ThreatVector_v1_1"]
 
 ValidationError: Final[type[ValueError]]
 """
@@ -12004,6 +12004,87 @@ class ThreatVector:
         """
     @classmethod
     def model_validate_json(cls, /, json_data: str) -> ThreatVector:
+        """
+        `model_validate` of a JSON document.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        Threat vector display name.
+        """
+    @property
+    def references(self, /) -> ObjectReferences | None:
+        """
+        External and internal references.
+        """
+    @classmethod
+    def schema_identifier(cls, /) -> str:
+        """
+        The canonical schema identifier (`rule::1.0`).
+        """
+    @property
+    def threat(self, /) -> ThreatBody:
+        """
+        Threat assessment body.
+        """
+
+@final
+class ThreatVector_v1_1:
+    """
+    Threat vector schema `threat::1.1`: the same object as `threat::1.0`, whose
+    `threat.chaining` relations are `chaining_relations::2.0` (`sequence::precedes`; the
+    misspelling `preceeds` is removed).
+    """
+    __schema_identifier__: Final[str]
+    __tide_fields__: Final[list[tuple[str, str]]]
+    """
+    Each field's attribute and serialised name, in order.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def criticality(self, /) -> str:
+        """
+        Criticality vocabulary value.
+        """
+    @property
+    def metadata(self, /) -> ObjectMetadata:
+        """
+        Object metadata: identifier, schema, version, dates and TLP.
+        """
+    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ThreatVector_v1_1:
+        """
+        A copy, with `update`'s fields replaced; the result is
+        validated. Models are frozen, so `deep` changes nothing.
+        """
+    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
+        """
+        The fields as a dict: attribute names (`by_alias`: the
+        serialised ones), nested models as dicts. `mode` is
+        `"python"` or `"json"`, which give the same values.
+        """
+    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
+        """
+        `model_dump` as JSON text, non-ASCII characters as they are.
+        """
+    @classmethod
+    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
+        """
+        The model's JSON Schema, the fields under their serialised
+        names (`by_alias=True` only); `mode` is `"validation"` or
+        `"serialization"`, which describe the same document.
+        """
+    @classmethod
+    def model_validate(cls, /, obj: Any) -> ThreatVector_v1_1:
+        """
+        Builds the model from a dict (or a model), checked; raises
+        `ValidationError` with every error.
+        """
+    @classmethod
+    def model_validate_json(cls, /, json_data: str) -> ThreatVector_v1_1:
         """
         `model_validate` of a JSON document.
         """

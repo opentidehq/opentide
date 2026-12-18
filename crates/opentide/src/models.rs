@@ -20,7 +20,8 @@ pub use opentide_schema::objects::{
     ObjectReferences, Objective, ObjectiveBody, ObjectiveBodyV1_1, ObjectiveComposition,
     ObjectiveV1_0, ObjectiveV1_1, Organisation, ResponseProcedure, ResponseSearch, Rule,
     RuleConfigurations, RuleMetadata, RuleResponse, RuleV1_0, RuleV1_1, SignalBinding, SignalData,
-    SignalEntry, ThreatActor, ThreatBody, ThreatVector, ThreatVectorV1_0, Version,
+    SignalEntry, ThreatActor, ThreatBody, ThreatVector, ThreatVectorV1_0, ThreatVectorV1_1,
+    Version,
 };
 pub use opentide_schema::revisions::{Revision, SchemaId, SchemaIdError, TideObject};
 pub use opentide_schema::{SchemaError, Surface};

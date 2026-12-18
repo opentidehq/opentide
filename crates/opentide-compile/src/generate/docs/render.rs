@@ -1661,7 +1661,11 @@ impl Pages<'_, '_> {
                 .get("relation")
                 .map(|text| text.trim().to_owned())
                 .unwrap_or_default();
-            let relation = (!key.is_empty()).then(|| self.vocab.enrich("chaining_relations", &key));
+            // `sequence::precedes`, `precedes` and the deprecated `preceeds` read as one relation.
+            let relation = (!key.is_empty()).then(|| {
+                self.vocab
+                    .enrich("chaining_relations", &self.vocab.chaining_key(&key))
+            });
             let mut description = entry
                 .get("description")
                 .map(|text| text.trim().to_owned())

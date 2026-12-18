@@ -23,11 +23,20 @@ description = "TVMs which successful execution allows other TVMs to be more easi
 
 [[keys]]
 version = "1.0"
+removed = "2.0"
 name = "preceeds"
 
 "tide.vocab.stages" = "sequence"
 "tide.vocab.relation.type" = "from"
-description = "The following TVM is occuring **AFTER** this TVM object has been performed.\n"
+description = "Deprecated misspelling of `precedes`, replaced at `chaining_relations::2.0`. The following TVM is occurring **AFTER** this TVM object has been performed.\n"
+
+[[keys]]
+version = "2.0"
+name = "precedes"
+
+"tide.vocab.stages" = "sequence"
+"tide.vocab.relation.type" = "from"
+description = "The following TVM is occurring **AFTER** this TVM object has been performed.\n"
 
 [[keys]]
 version = "1.0"
@@ -35,7 +44,7 @@ name = "succeeds"
 
 "tide.vocab.stages" = "sequence"
 "tide.vocab.relation.type" = "to"
-description = "The following TVM is occuring **BEFORE** this TVM object has been performed.\n"
+description = "The following TVM is occurring **BEFORE** this TVM object has been performed.\n"
 
 [[keys]]
 version = "1.0"

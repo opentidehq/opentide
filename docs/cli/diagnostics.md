@@ -61,7 +61,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`carbon_black_report_collision`](#carbon_black_report_collision) | Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach. |
 | [`carbon_black_report_removed`](#carbon_black_report_removed) | A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name. |
 | [`cbc_unknown_field`](#cbc_unknown_field) | A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field. |
-| [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a known relation. |
+| [`chaining_relation_deprecated`](#chaining_relation_deprecated) | A threat's chaining relation is a spelling its schema revision still accepts and a later one removes: `preceeds`, a misspelling of `precedes`, on `threat::1.0`. |
+| [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a relation of the `chaining_relations` contract its schema revision pins. |
 | [`changed_diff`](#changed_diff) | `share push --changed` could not calculate which objects changed. |
 | [`changed_on_pull_request`](#changed_on_pull_request) | `share push --changed` does not run on a pull request. |
 | [`changed_outside_ci`](#changed_outside_ci) | `share push --changed` runs only in CI, where the diff it shares is known. |
@@ -1702,9 +1703,30 @@ Severity: warning. Reported by the query checks and the language server on `conf
 
 Use the suggested field (`process_name:cmd.exe`). If the field is right and Carbon Black accepts it, `opentide validate query --live` confirms it against the tenant; report the missing field to the language server's catalog (`catalogs/carbon_black/fields.toml`).
 
+## chaining_relation_deprecated
+
+A threat's chaining relation is a spelling its schema revision still accepts and a later one removes: `preceeds`, a misspelling of `precedes`, on `threat::1.0`.
+
+Severity: warning. Reported by `opentide validate` (schema check); fails `--strict`.
+
+### Example
+
+```yaml
+metadata:
+  schema: threat::1.0
+threat:
+  chaining:
+    - relation: sequence::preceeds   # deprecated: write sequence::precedes
+      vector: 00000000-0000-4000-8001-000000000002
+```
+
+### How to fix
+
+Write the relation `<stage>::<relation>` the warning's `suggestion` names (`sequence::precedes`). `threat::1.0` pins `chaining_relations::1.0`, which has only `preceeds`; `precedes` is a relation of `chaining_relations::2.0`, which `threat::1.1` pins. To move a threat to `threat::1.1`, set `metadata.schema: threat::1.1` and rewrite each `preceeds` to `precedes`: on `threat::1.1` the misspelling is [`chaining_relation_unknown`](#chaining_relation_unknown) with `sequence::precedes` as its suggestion.
+
 ## chaining_relation_unknown
 
-A threat's chaining relation is not a known relation.
+A threat's chaining relation is not a relation of the `chaining_relations` contract its schema revision pins.
 
 Severity: error. Reported by `opentide validate` (schema check).
 
@@ -1713,13 +1735,15 @@ Severity: error. Reported by `opentide validate` (schema check).
 ```yaml
 threat:
   chaining:
-    - relation: succeds
+    - relation: sequence::succeds
       vector: 00000000-0000-4000-8001-000000000002
 ```
 
 ### How to fix
 
-Use a relation from the `chaining_relations` vocabulary. `help` names the closest one.
+Write the relation as `<stage>::<relation>` (`sequence::succeeds`), a relation of the `chaining_relations` vocabulary; the bare relation (`succeeds`) is accepted as a shorthand. `help` names the closest relation, scoped. A relation of another stage (`support::precedes`) is not a relation.
+
+Two relations depend on the schema revision: `threat::1.0` pins `chaining_relations::1.0`, where `preceeds` is valid (with [`chaining_relation_deprecated`](#chaining_relation_deprecated)) and `precedes` is not; `threat::1.1` pins `chaining_relations::2.0`, where `precedes` replaces the misspelling and `sequence::preceeds` is this error, with `sequence::precedes` as its suggestion.
 
 ## changed_diff
 

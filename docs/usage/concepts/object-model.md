@@ -9,7 +9,7 @@ opentide organises detection content into three object families under `objects/`
 
 | Object | Answers | Directory | Schema | Acronym |
 |--------|---------|-----------|--------|---------|
-| **Threat** | What do we defend against? | `objects/threats/` | `threat::1.0` | TVM — Threat Vector Model |
+| **Threat** | What do we defend against? | `objects/threats/` | `threat::1.1` | TVM — Threat Vector Model |
 | **Objective** | What are we trying to detect? | `objects/objectives/` | `objective::1.0`, `objective::1.1` | DOM — Detection Objective Model |
 | **Rule** | How do we detect it, on which platform? | `objects/rules/` | `rule::1.0` | MDR — Managed Detection Rule |
 
@@ -40,7 +40,7 @@ name: Simulated Actor
 criticality: High
 metadata:
   uuid: 00000000-0000-4000-8001-000000000001
-  schema: threat::1.0
+  schema: threat::1.1
   version: 1
   created: 2026-01-01
   modified: 2026-01-02
@@ -67,6 +67,18 @@ threat:
 `threat.impact` and `threat.leverage` are non-empty lists of vocabulary names, one name per item. A scalar string or a `;`-joined string is invalid.
 
 Optional `threat.actors` entries are objects. `name` is a scoped key from the bundled actors vocabulary (`att&ck::G0006`, or a MISP cluster ID). Optional `sighting` and `references` sit on the same object — not a bare string list.
+
+Optional `threat.chaining` entries link this threat to another with a `vector` (its UUID), a `relation` and an optional `description`. A relation is written `<stage>::<relation>`, as every staged vocabulary is: `sequence::precedes` (the other threat follows this one) or `sequence::succeeds` (it comes before), `atomicity::implemented` / `atomicity::implements`, `support::enabled` / `support::enabling`, `support::synergize`. The bare relation (`precedes`) is accepted as a shorthand, and `validate` suggests the scoped one. A link written at either end is one link in the [Chains view](../../cli/tui.md#chains) and in the diagrams.
+
+```yaml
+threat:
+  chaining:
+    - vector: 00000000-0000-4000-8001-000000000002
+      relation: sequence::precedes
+      description: Credential access comes before lateral movement
+```
+
+`preceeds`, the spelling of `sequence::precedes` that `threat::1.0` writes, was a misspelling. `threat::1.0` still accepts it, with a [deprecation warning](../../cli/diagnostics.md#chaining_relation_deprecated); `threat::1.1` does not ([`chaining_relation_unknown`](../../cli/diagnostics.md#chaining_relation_unknown)). See [Schema revision](./schema-revision.md).
 
 ### 2. Objective — what we want to detect
 

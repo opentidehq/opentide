@@ -35,6 +35,14 @@ exit: 0
         "revision": "1.0",
         "schema": "threat::1.0",
         "scoped": true
+      },
+      {
+        "admitted": 895,
+        "defined": true,
+        "field": "threat.surface",
+        "revision": "1.0",
+        "schema": "threat::1.1",
+        "scoped": true
       }
     ],
     "removed": 0,

@@ -417,6 +417,20 @@ py_model! {
 }
 
 py_model! {
+    ThreatVectorV1_1 = schema::objects::threat::ThreatVectorV1_1, "ThreatVector_v1_1", "Threat vector schema `threat::1.1`: the same object as `threat::1.0`, whose\n`threat.chaining` relations are `chaining_relations::2.0` (`sequence::precedes`; the\nmisspelling `preceeds` is removed).";
+    identifier = schema::objects::threat::ThreatVectorV1_1::SCHEMA_IDENTIFIER;
+    schema_alias = ;
+    rule = ;
+    fields {
+        name: String = "Threat vector display name.",
+        criticality: String = "Criticality vocabulary value.",
+        metadata: schema::objects::metadata::ObjectMetadata = "Object metadata: identifier, schema, version, dates and TLP.",
+        threat: schema::objects::threat::ThreatBody = "Threat assessment body.",
+        references: Option<schema::objects::metadata::ObjectReferences> = "External and internal references.",
+    }
+}
+
+py_model! {
     BitdefenderCriterion = schema::objects::platform::bitdefender::BitdefenderCriterion, "BitdefenderCriterion", "One criterion (`BitdefenderCriterion`).";
     identifier = ;
     schema_alias = ;
@@ -2606,6 +2620,8 @@ pub mod models {
     use super::ThreatBody;
     #[pymodule_export]
     use super::ThreatVectorV1_0;
+    #[pymodule_export]
+    use super::ThreatVectorV1_1;
 
     /// The error `model_validate` raises: a `ValueError` whose instances
     /// have `errors()` (each error's `type`, `loc`, `msg`, and `input` and
