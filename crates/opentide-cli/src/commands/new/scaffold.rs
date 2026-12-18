@@ -203,6 +203,28 @@ impl<'s> Model<'s> {
             .is_some_and(|map| !map.is_empty())
     }
 
+    /// The model a list's items are: the item schema itself, or, of a union of models
+    /// (`objective::1.1`'s `SignalEntry`, a definition or a binding), its first member: the one
+    /// the template writes.
+    fn item_model(&self, items: &'s Value) -> Option<&'s Value> {
+        let items = self.deref(items);
+        if Self::has_properties(items) {
+            return Some(items);
+        }
+        let members: Vec<&Value> = items
+            .get("anyOf")
+            .and_then(Value::as_array)?
+            .iter()
+            .map(|member| self.deref(member))
+            .collect();
+        // A union with a scalar member stays a list of plain values.
+        members
+            .iter()
+            .all(|member| Self::has_properties(member))
+            .then(|| members.first().copied())
+            .flatten()
+    }
+
     /// What a field holds: `Option` unwrapped; a union of several
     /// types is a plain value.
     pub fn shape(&self, spec: &'s Value) -> Shape {
@@ -233,8 +255,7 @@ impl<'s> Model<'s> {
         if types.contains(&"array") {
             let item_model = target
                 .get("items")
-                .map(|items| self.deref(items))
-                .filter(|items| Self::has_properties(items))
+                .and_then(|items| self.item_model(items))
                 .cloned();
             return Shape {
                 list: true,

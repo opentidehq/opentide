@@ -1958,7 +1958,7 @@ exit: 0
     },
     {
       "code": "signal_entry_mixed",
-      "meaning": "An entry of `objective.signals` on an `objective::1.1` document is both a binding and a definition: it has `reuse` and a definition field."
+      "meaning": "An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither."
     },
     {
       "code": "signal_tlp",

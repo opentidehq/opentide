@@ -2,7 +2,7 @@
 
 An object's `metadata.uuid` is not a UUID v4.
 
-Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse` that is not a UUID v4 is reported as well, at `objective.signals[i].reuse` (schema check).
+Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported as well, at `objective.signals[i].reuse` or `objective.signals[i].uuid` (schema check).
 
 ## Example
 
@@ -19,4 +19,4 @@ objective:
 
 ## How to fix
 
-Replace it with a UUID v4; a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
+Replace it with a UUID v4 (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.

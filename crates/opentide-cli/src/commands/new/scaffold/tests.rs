@@ -253,6 +253,25 @@ fn a_union_field_is_a_plain_value_and_an_enum_reference_offers_no_choices() {
     );
 }
 
+#[test]
+fn a_list_of_a_union_of_models_is_a_list_of_its_first_model() {
+    // `objective::1.1`'s `signals`: a definition or a binding. The template writes the definition.
+    let root = json!({"$defs": {
+        "Definition": {"properties": {"name": {"type": "string"}}, "required": ["name"]},
+        "Binding": {"properties": {"reuse": {"type": "string"}}, "required": ["reuse"]},
+        "Entry": {"anyOf": [{"$ref": "#/$defs/Definition"}, {"$ref": "#/$defs/Binding"}]},
+        "Mixed": {"anyOf": [{"$ref": "#/$defs/Definition"}, {"type": "string"}]},
+    }});
+    let model = Model::new(&root);
+    let entries = model.shape(&json!({"type": "array", "items": {"$ref": "#/$defs/Entry"}}));
+    assert!(entries.list);
+    let item = entries.item_model.expect("the definition");
+    assert!(item["properties"].get("name").is_some(), "{item}");
+    // A union with a plain member stays a list of plain values.
+    let mixed = model.shape(&json!({"type": "array", "items": {"$ref": "#/$defs/Mixed"}}));
+    assert!(mixed.list && mixed.item_model.is_none());
+}
+
 /// `tlp` starts at `amber` and `version` at 1 where the schema allows them;
 /// where its enum leaves them out, the first value it allows is written as a
 /// placeholder, never the default the schema refuses.
