@@ -1250,3 +1250,154 @@ fn a_kibana_space_is_one_segment_of_the_path_it_is_asked_for_by() {
     );
     assert!(asked.contains(&view), "{asked:?}");
 }
+
+/// What a live check came to, and each request it sent as `(path, body)`.
+type LiveChecked = (
+    Result<Vec<String>, ElasticError>,
+    Vec<(String, serde_json::Value)>,
+);
+
+/// `block` live-checked (`validate query --live`) against an Elasticsearch
+/// stand-in that answers every `_validate/query` with `answer`: the outcome,
+/// and each request it was sent as `(path, body)`.
+fn live_checked(block: &serde_json::Value, answer: wiremock::ResponseTemplate) -> LiveChecked {
+    use wiremock::matchers::{method, path_regex};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    runtime.block_on(
+        wiremock::Mock::given(method("POST"))
+            .and(path_regex("/_validate/query$"))
+            .respond_with(answer)
+            .mount(&server),
+    );
+    let (tenant, http) = stand_tenant(&server.uri());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let block: Json = serde_json::from_value(block.clone()).unwrap();
+    let outcome = runtime.block_on(Elastic.live_checks(cx, &block, &setup_index()));
+    let sent = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|r| (r.url.path().to_owned(), r.body_json().unwrap()))
+        .collect();
+    (outcome, sent)
+}
+
+/// What Elasticsearch answers `_validate/query?explain=true` for a query it
+/// refuses (8.19 and 9.5): a 200 with `valid: false` and the reason.
+fn invalid_query() -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+        "valid": false,
+        "explanations": [{
+            "index": "logs-1",
+            "valid": false,
+            "error": "org.elasticsearch.index.query.QueryShardException: Failed to parse query [process.name:(]\n\tat org.elasticsearch.index.query.QueryStringQueryBuilder.doToQuery"
+        }]
+    }))
+}
+
+fn valid_query(shards: u32) -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "_shards": {"total": shards, "successful": shards, "skipped": 0, "failed": 0},
+        "valid": true,
+        "explanations": []
+    }))
+}
+
+/// #4011: Kibana's preview raises no error for `process.name:(`, so the live
+/// check asks Elasticsearch to parse a rule's Lucene query as the
+/// `query_string` Kibana sends it as, on the rule's sources, and fails the
+/// rule with Elasticsearch's reason (its first line, not the stack trace).
+#[test]
+fn a_lucene_query_elasticsearch_refuses_fails_the_live_check() {
+    let block = serde_json::json!({
+        "type": "query", "language": "lucene", "query": "process.name:(", "index": ["logs-*"]
+    });
+    let (outcome, sent) = live_checked(&block, invalid_query());
+    let Err(ElasticError::Rule(error)) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(
+        error,
+        "Lucene query is not valid for sources logs-*: \
+         org.elasticsearch.index.query.QueryShardException: Failed to parse query [process.name:(]"
+    );
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "/logs-*/_validate/query");
+    assert_eq!(
+        sent[0].1["query"]["query_string"]["query"],
+        serde_json::json!("process.name:(")
+    );
+}
+
+/// A Lucene query Elasticsearch parses passes; sources with no index yet
+/// leave the syntax unchecked, which is a warning; a refused key fails the
+/// tenant, not the rule.
+#[test]
+fn a_lucene_query_elasticsearch_parses_passes_the_live_check() {
+    let block = serde_json::json!({
+        "type": "threshold", "language": "lucene", "query": "process.name:cmd.exe",
+        "index": ["logs-*"], "threshold": {"field": [], "value": 5}
+    });
+    let (outcome, sent) = live_checked(&block, valid_query(2));
+    assert_eq!(outcome.unwrap(), Vec::<String>::new());
+    assert_eq!(sent.len(), 1);
+    let (outcome, _) = live_checked(&block, valid_query(0));
+    assert_eq!(
+        outcome.unwrap(),
+        ["Lucene query syntax not checked: sources not onboarded yet: logs-*"]
+    );
+    let (outcome, _) = live_checked(&block, wiremock::ResponseTemplate::new(403));
+    assert!(
+        matches!(outcome, Err(ElasticError::Tenant(ref error)) if error.contains("HTTP 403")),
+        "{outcome:?}"
+    );
+}
+
+/// An indicator match rule's indicator query is checked on the indicator
+/// index, whatever language the event query is in.
+#[test]
+fn a_lucene_indicator_query_is_checked_on_the_indicator_index() {
+    let block = serde_json::json!({
+        "type": "threat_match", "query": "process.name: cmd.exe", "index": ["logs-*"],
+        "threat": {"query": "threat.indicator.type:(", "language": "lucene", "index": ["ti-*"],
+                   "mapping": []}
+    });
+    let (outcome, sent) = live_checked(&block, invalid_query());
+    let Err(ElasticError::Rule(error)) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(
+        error.starts_with("Threat indicator Lucene query is not valid for sources ti-*: "),
+        "{error}"
+    );
+    assert_eq!(
+        sent.iter()
+            .map(|(path, _)| path.as_str())
+            .collect::<Vec<_>>(),
+        ["/ti-*/_validate/query"]
+    );
+}
+
+/// Only a Lucene query is sent to `_validate/query`: Kibana's preview parses
+/// KQL, EQL and ES|QL, and a deploy's checks never send it.
+#[test]
+fn no_other_query_is_sent_to_validate_query() {
+    for block in [
+        serde_json::json!({"type": "query", "query": "process.name: (", "index": ["logs-*"]}),
+        serde_json::json!({"type": "query", "language": "kuery", "query": "process.name: (",
+                           "index": ["logs-*"]}),
+        serde_json::json!({"type": "eql", "query": "process where (", "index": ["logs-*"]}),
+        serde_json::json!({"type": "query", "language": "lucene", "query": "", "index": ["logs-*"]}),
+    ] {
+        let (outcome, sent) = live_checked(&block, invalid_query());
+        assert_eq!(outcome.unwrap(), Vec::<String>::new(), "{block}");
+        assert_eq!(sent, Vec::new(), "{block}");
+    }
+}

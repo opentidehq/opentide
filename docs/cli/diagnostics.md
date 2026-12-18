@@ -6227,12 +6227,12 @@ Remove or change the dependent definitions named in the message, then deploy aga
 
 Graylog refused an event definition, naming the fields at fault.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 400 with `{"errors": {<field>: [<message>]}}`: a value it does not accept, such as a stream or notification id that does not exist.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 400 with `{"errors": {<field>: [<message>]}}`: a value it does not accept. Graylog saves a definition that names a notification it does not hold, so before a create or an update deploy reads each notification (`GET /api/events/notifications/<id>`, which needs `eventnotifications:read`); one Graylog answers "doesn't exist" for is this error on `notifications`, and nothing is written. A token that may not read notifications is not asked: Graylog decides.
 
 ### Example
 
 ```text illustrative
-graylog_definition_invalid: notifications: Notification 65f0c0ffee0123456789abcf doesn't exist
+graylog_definition_invalid: notifications: Notification 65f0c0ffee0123456789abcf doesn't exist; nothing is saved
 ```
 
 ### How to fix
@@ -6385,7 +6385,7 @@ Upgrade the tenant, or remove the field from the block.
 
 Graylog refused a request for want of a permission.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 403; the rule fails and the next one is sent. The token's user needs `eventdefinitions:create`, `eventdefinitions:read`, `eventdefinitions:edit` and `eventdefinitions:delete`, and `streams:read` on every stream a definition names.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 403; the rule fails and the next one is sent. The token's user needs `eventdefinitions:create`, `eventdefinitions:read`, `eventdefinitions:edit` and `eventdefinitions:delete`, and `streams:read` on every stream a definition names. Nothing else is needed: deploy reads the server's version from `GET /api/`, which asks for no permission.
 
 ### Example
 
@@ -6731,7 +6731,7 @@ Compare the field with a value of its type.
 
 A Graylog tenant runs a version opentide does not deploy to.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` tenant (graylog-1.0). Deploy reads `GET /api/system` once per tenant, before any write, and builds every request for that version. Graylog below 6.3, or a server that reports no version, stops the tenant.
+Severity: error. Reported by `opentide deploy` on a `graylog` tenant (graylog-1.0). Deploy reads `GET /api/` once per tenant, before any write, and builds every request for that version. Graylog below 6.3, or a server that reports no version, stops the tenant.
 
 ### Example
 
@@ -9650,7 +9650,7 @@ Rename the argument with letters, digits, `_` and `-` only, and give each argume
 
 A Splunk rule calls a macro with an argument count that no macro of that name has.
 
-Severity: an error; a warning when only the bundled catalogue knows the name. Splunk treats `name(1)` and `name(2)` as different macros, so this is an unknown macro that names its likely cause. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+Severity: an error; a warning when only the bundled catalogue knows the name. Splunk treats `name(1)` and `name(2)` as different macros, so this is an unknown macro that names its likely cause. Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check), by `opentide validate query` and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
 
 ### Example
 
@@ -10003,7 +10003,7 @@ Look at the macro in Splunk Web (Settings, Advanced search, Search macros). If i
 
 A Splunk rule calls a macro that no step of the resolution holds.
 
-Severity: an error when the tenant has a snapshot, a warning without one (the tenant may hold the macro). Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check) and in an editor running `opentide lsp start`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
+Severity: an error when the tenant has a snapshot, a warning without one (the tenant may hold the macro). Reported by the analysis engine on a Splunk rule's query (`configurations.splunk.query`), by `opentide validate` (its `queries` check), by `opentide validate query` and in an editor running `opentide lsp start`. The warning is shown in every `--queries` mode but `off`, with no note, and fails the run only under `--strict`. A call resolves for each tenant the rule deploys to (its `tenants`, else every Splunk tenant of `platforms/splunk.toml`), in the tenant's `app`: the file's enabled `[[macros]]` entries (app-local, then global), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`), then, only without a snapshot, the bundled catalogue of macros that Splunk apps ship. The checks run only when the workspace defines a macro or holds a snapshot; otherwise calls are left as they are written.
 
 ### Example
 

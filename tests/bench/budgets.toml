@@ -43,8 +43,9 @@
 #
 # Every run is also held to the last results of the base branch on its CPU model (--previous,
 # BASE_BRANCH): more than policy.regression above the median of the last three comparable
-# ones, each command's time and RSS on their own (the last one alone while there are fewer),
-# fails (#3733: one fast runner's result never sets the reference alone). A difference within
+# ones, each command's time and RSS on their own, fails (#3733: one fast runner's result never
+# sets the reference alone: with fewer than three, the last one alone is reported in the Δ
+# column and noted as advisory, and never fails the run). A difference within
 # the noise floor never does. A last result measured before the recorded reference
 # (policy.reference_unix) is not compared with.
 # To re-record the baseline: run the Benchmarks workflow on development, check the run's

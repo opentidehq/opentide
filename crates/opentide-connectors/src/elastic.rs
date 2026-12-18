@@ -884,6 +884,12 @@ fn distinct_non_empty(items: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The first line of an Elasticsearch error's text, shortened: the rest is a
+/// stack trace.
+fn first_line(text: &str) -> String {
+    crate::drift::shorten(text.lines().next().unwrap_or_default().trim())
+}
+
 fn tenant_error(action: &str, status: u16) -> ElasticError {
     ElasticError::Tenant(format!("Elasticsearch {action} failed: HTTP {status}"))
 }
@@ -1185,6 +1191,29 @@ impl Elastic {
         block: &Json,
         setup_index: &[String],
     ) -> Result<Vec<String>, ElasticError> {
+        self.checks_of(cx, block, setup_index, false).await
+    }
+
+    /// [`Elastic::checks`] and the syntax check of the rule's Lucene queries
+    /// (`validate query --live`): Kibana's preview raises no error for a
+    /// Lucene query Elasticsearch refuses (#4011), so Elasticsearch is asked.
+    /// A deploy does not send it.
+    pub async fn live_checks(
+        &self,
+        cx: TenantContext<'_>,
+        block: &Json,
+        setup_index: &[String],
+    ) -> Result<Vec<String>, ElasticError> {
+        self.checks_of(cx, block, setup_index, true).await
+    }
+
+    async fn checks_of(
+        &self,
+        cx: TenantContext<'_>,
+        block: &Json,
+        setup_index: &[String],
+        lucene: bool,
+    ) -> Result<Vec<String>, ElasticError> {
         let client = client(cx)?;
         let mut warnings = Vec::new();
         let query_type = Json::Str("query".into());
@@ -1195,6 +1224,9 @@ impl Elastic {
             esql_columns = Some(Self::esql_preflight(&client, cx, &query, &mut warnings).await?);
         }
         let resolved = Self::resolve_rule_sources(&client, cx, block, setup_index).await?;
+        if lucene {
+            Self::lucene_syntax(&client, cx, block, &mut warnings, &resolved).await?;
+        }
         Self::aggregation_fields(
             &client,
             cx,
@@ -1207,6 +1239,144 @@ impl Elastic {
         Self::timestamp_fields(&client, cx, block, &mut warnings, &resolved).await?;
         Self::threat_match_fields(&client, cx, block, &mut warnings, &resolved).await?;
         Ok(warnings)
+    }
+
+    /// The check that Elasticsearch parses each Lucene query of the rule: its
+    /// event query (`language: lucene`, on a `query`, `threshold`, `new_terms`
+    /// or `threat_match` rule) and an indicator match's `threat.query`
+    /// (`threat.language: lucene`). `POST <sources>/_validate/query` with a
+    /// `query_string` query, which is what Kibana sends a Lucene query as.
+    async fn lucene_syntax(
+        client: &Client,
+        cx: TenantContext<'_>,
+        block: &Json,
+        warnings: &mut Vec<String>,
+        resolved: &(Option<String>, bool),
+    ) -> Result<(), ElasticError> {
+        let query_type = Json::Str("query".into());
+        let rule_type = get_or(block, "type", &query_type)
+            .as_str()
+            .unwrap_or("query");
+        if !matches!(
+            rule_type,
+            "query" | "threshold" | "new_terms" | "threat_match"
+        ) {
+            return Ok(());
+        }
+        let lucene_of = |holder: &Json| -> Option<String> {
+            (holder.get("language").and_then(Json::as_str) == Some("lucene"))
+                .then(|| holder.get("query").filter(|query| query.is_filled()))
+                .flatten()
+                .map(Json::to_text)
+        };
+        let sources_of = |sources: Option<&str>| -> String {
+            sources
+                .filter(|sources| !sources.is_empty())
+                .unwrap_or("*")
+                .to_owned()
+        };
+        let mut queries: Vec<(&str, String, String)> = Vec::new();
+        if let Some(query) = lucene_of(block) {
+            queries.push(("Lucene query", query, sources_of(resolved.0.as_deref())));
+        }
+        if rule_type == "threat_match"
+            && let Some(threat) = block.get("threat").filter(|threat| threat.is_filled())
+            && let Some(query) = lucene_of(threat)
+        {
+            let index = texts(threat.get("index")).join(",");
+            queries.push((
+                "Threat indicator Lucene query",
+                query,
+                sources_of(Some(&index)),
+            ));
+        }
+        for (label, query, sources) in queries {
+            Self::validate_lucene(client, cx, label, query, &sources, warnings).await?;
+        }
+        Ok(())
+    }
+
+    /// One Lucene query of a rule, `label`led, parsed by Elasticsearch on
+    /// `sources` ([`Elastic::lucene_syntax`]).
+    async fn validate_lucene(
+        client: &Client,
+        cx: TenantContext<'_>,
+        label: &str,
+        query: String,
+        sources: &str,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), ElasticError> {
+        let payload = object(vec![(
+            "query",
+            object(vec![(
+                "query_string",
+                object(vec![
+                    ("query", Json::Str(query)),
+                    ("analyze_wildcard", Json::Bool(true)),
+                ]),
+            )]),
+        )]);
+        let url = client.es(&format!(
+            "/{}/_validate/query?explain=true&ignore_unavailable=true&allow_no_indices=true",
+            seg(&cx.tenant.label, sources)?
+        ));
+        let answer = client
+            .call(
+                cx,
+                crate::transport::Method::POST,
+                &url,
+                Some(&payload),
+                false,
+            )
+            .await?;
+        match answer.status {
+            401 | 403 => return Err(tenant_error("_validate/query", answer.status)),
+            // A query Elasticsearch cannot parse is answered `valid: false`
+            // (with `explain`, why); an answer of 400 is the same refusal.
+            400 => {
+                let (_, reason, _) = error_payload(&answer);
+                return Err(ElasticError::Rule(format!(
+                    "{label} is not valid: {}",
+                    first_line(&reason)
+                )));
+            }
+            200 => {}
+            status => {
+                return Err(ElasticError::Rule(format!(
+                    "{label} check failed (HTTP {status}): {}",
+                    answer.text()
+                )));
+            }
+        }
+        let data: Json = read_answer(&answer, cx, "_validate/query")?;
+        if data.get("valid").and_then(Json::as_bool) == Some(false) {
+            let reason = match data.get("explanations") {
+                Some(Json::Array(explanations)) => explanations
+                    .iter()
+                    .find_map(|explanation| explanation.get("error").and_then(Json::as_str))
+                    .map(first_line)
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            return Err(ElasticError::Rule(format!(
+                "{label} is not valid for sources {sources}: {}",
+                if reason.is_empty() {
+                    "Elasticsearch refused it".to_owned()
+                } else {
+                    reason
+                }
+            )));
+        }
+        let shards = data
+            .get("_shards")
+            .and_then(|shards| shards.get("total"))
+            .and_then(Json::as_i64);
+        if shards == Some(0) {
+            warnings.push(format!(
+                "{label} syntax not checked: sources not onboarded yet: {sources}"
+            ));
+        }
+        Ok(())
     }
 
     /// The check that the fields a rule aggregates on exist and can be aggregated.
@@ -1700,7 +1870,7 @@ impl Elastic {
         setup_index: &[String],
         now: jiff::Timestamp,
     ) -> Result<Vec<String>, ElasticError> {
-        let mut warnings = self.checks(cx, &rule.block, setup_index).await?;
+        let mut warnings = self.live_checks(cx, &rule.block, setup_index).await?;
         let preview = match self.preview_rule(cx, &rule.payload, now).await {
             Ok(preview) => preview,
             Err(ConnectorError::Authentication { message, .. }) => {

@@ -518,7 +518,7 @@ A status promotion (a `RELEASE` run on a push to the default branch in CI, witho
 
 ### deploy migrate-state
 
-Moves vendor rule ids off rule files into [deployment state](../usage/concepts/deployment-state.md). Run it once, in every workspace that has deployed to SentinelOne or CrowdStrike with an earlier release. It calls no vendor API and deploys nothing.
+Moves vendor rule ids off rule files into [deployment state](../usage/concepts/deployment-state.md). Run it once, in every workspace whose rule files still carry vendor ids (`rule_id`, `rule_id_bundle` or `rule_id::<tenant>`), as an earlier release wrote them for the platforms that keep ids (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog). It calls no vendor API and deploys nothing.
 
 ```bash
 opentide deploy migrate-state
@@ -529,8 +529,8 @@ What it does:
 
 1. **Refuses a gitignored destination.** If git ignores `.opentide/states/deployment/` (the `.opentide/states/` line older setups wrote does), it exits `1` with `deployment_state_ignored`, names the ignore line, and edits nothing. Replace that line with `.opentide/states/sharing.jsonl`; the command does not edit `.gitignore` itself.
 2. **Scans every `.yaml` and `.yml` file under `objects/rules/`, subfolders included**, for `rule_id`, `rule_id_bundle` and `rule_id::<tenant>` at the root of each platform block.
-3. **Writes the SentinelOne and CrowdStrike ids to `.opentide/states/deployment/<uuid>.json` first**, flushed to disk, and only then removes the keys from the YAML. Comments, key order and whitespace are kept: only the id lines go.
-4. **Drops the keys of every other platform.** Microsoft Defender (whose rule id is `opentide-` and the rule's UUID), Sentinel, Splunk, HarfangLab, Carbon Black Cloud and the rest address their rules without a vendor id, so their keys are removed and printed as `external_id_unused` (platform, tenant, value, file), not stored.
+3. **Writes the ids of the platforms that keep them (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog) to `.opentide/states/deployment/<uuid>.json` first**, flushed to disk, and only then removes the keys from the YAML. An id that is not of the platform's shape (a Graylog id is 24 lower-case hex digits) is `external_id_shape`. Comments, key order and whitespace are kept: only the id lines go.
+4. **Drops the keys of every other platform.** Microsoft Defender (whose rule id is `opentide-` and the rule's UUID), Sentinel, Splunk, HarfangLab, Carbon Black Cloud and Elastic address their rules without a vendor id, so their keys are removed and printed as `external_id_unused` (platform, tenant, value, file), not stored.
 5. **Leaves a rule untouched and exits `1`** when a tenant is mapped twice or to a different id than the shard already holds (`external_id_conflict`), or when a value is not a usable id (`external_id_shape`: not a string or integer, an empty tenant or id, or a SentinelOne id that is not a plain decimal like `12345`). Other rules still migrate.
 
 It exits `0` after a migration, after a second run with nothing left to move, and when the only findings are `external_id_unused` warnings. It exits `1` when any rule fails or git ignores the deployment state directory. If the command stopped after writing a shard and before editing the rule, the next run finds the two agree and finishes the edit.

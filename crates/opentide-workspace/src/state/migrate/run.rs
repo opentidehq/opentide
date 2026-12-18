@@ -488,4 +488,74 @@ mod tests {
         // A second run finds nothing left to move.
         assert_eq!(migrate(&OsFs, dir.path(), &rules).rules.len(), 1);
     }
+
+    /// #4024: a Graylog event definition's id (24 lower-case hex digits) moves
+    /// into the shard as SentinelOne's does, and one a platform that keeps no id
+    /// held is dropped, whatever its shape.
+    #[test]
+    fn a_graylog_id_is_moved_into_the_shard_and_a_splunk_one_is_dropped() {
+        let dir = workspace();
+        let rules = dir.path().join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        let text = format!(
+            "name: Rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.1\nconfigurations:\n  \
+             graylog:\n    rule_id:\n      lab: 65f0c0ffee0123456789abcd\n    query: q\n  \
+             splunk:\n    rule_id::prod: whatever\n    enabled: true\ndetection_model: x\n"
+        );
+        std::fs::write(rules.join("g.yaml"), &text).unwrap();
+        let migration = migrate(&OsFs, dir.path(), &rules);
+        assert_eq!(
+            (migration.shards_written, migration.ids),
+            (1, 1),
+            "{migration:?}"
+        );
+        let [report] = migration.rules.as_slice() else {
+            panic!("one rule: {migration:?}");
+        };
+        let RuleOutcome::Migrated {
+            unused, bindings, ..
+        } = &report.outcome
+        else {
+            panic!("migrated: {report:?}");
+        };
+        assert_eq!(
+            bindings
+                .iter()
+                .map(|b| (b.platform.as_str(), b.tenant.as_str(), b.stored.as_str()))
+                .collect::<Vec<_>>(),
+            [("graylog", "lab", "65f0c0ffee0123456789abcd")]
+        );
+        assert_eq!(
+            unused
+                .iter()
+                .map(|b| b.platform.as_str())
+                .collect::<Vec<_>>(),
+            ["splunk"]
+        );
+        let kept = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        assert_eq!(kept.get("graylog", "lab"), Some("65f0c0ffee0123456789abcd"));
+        assert_eq!(kept.get("splunk", "prod"), None);
+        let stripped = std::fs::read_to_string(rules.join("g.yaml")).unwrap();
+        assert!(!stripped.contains("rule_id"), "{stripped}");
+    }
+
+    /// Every built-in platform whose ids the deployment state keeps is migrated,
+    /// and no other (the registry's table, not a list of two).
+    #[test]
+    fn the_migrated_platforms_are_the_ones_the_registry_says_keep_ids() {
+        for platform in crate::state::state_platforms() {
+            assert!(super::super::migrated_platform(platform), "{platform}");
+        }
+        for platform in [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "elastic",
+            "acme",
+            "",
+        ] {
+            assert!(!super::super::migrated_platform(platform), "{platform}");
+        }
+        assert_eq!(crate::state::state_platforms().len(), 8);
+    }
 }
