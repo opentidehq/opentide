@@ -286,11 +286,6 @@ def known_failures_of(minor: str, trial: bool) -> dict[str, str]:
             "with threat_indicator_path 'threat.indicator': drift reports it added and every "
             "redeploy is an update"
         ),
-        "elastic_live_bad_lucene": (
-            _issue(4011) + "validate query --live "
-            "accepts a Lucene query Elasticsearch refuses "
-            "(process.name:( ): Kibana's rule preview raises no error for it"
-        ),
     }
     found["concurrent_same"] = (
         _issue(4023) + "two concurrent deploys of the same new rules both create them"
