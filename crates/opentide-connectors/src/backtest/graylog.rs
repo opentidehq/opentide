@@ -10,6 +10,14 @@
 //!   `POST /api/search/aggregate` with a `count` metric (and the rule's
 //!   `group_by` fields as groupings; Graylog refuses an empty `group_by`, so a
 //!   count of the whole is grouped by `timestamp` in day buckets and summed).
+//!   Graylog 6.3's groupings take `field` and `limit` only (no `timeunit`,
+//!   HTTP 400 "Unable to map property timeunit"), so a count with no
+//!   `group_by` field of the rule's is asked of the search API the aggregate
+//!   endpoint is built on, `POST /api/views/search/sync`, as a pivot with one
+//!   `count()` series and, for bins, one `time` row grouping: the same counts,
+//!   from a request that stores nothing. The tenant is found to be of that
+//!   kind by that 400, once, and is asked so from then on (no read of
+//!   `/api/system`, which needs a permission the backtest does not).
 //! - A source count (data presence) is the messages of the rule's streams with
 //!   no query filter: `SourceFilter::count_query` is not read, and with no
 //!   stream at all it is an error ("cannot say"), never 0.
@@ -76,7 +84,8 @@
 //!
 //! A token of a user who may search the streams: `Read` on them and the
 //! permission to run searches (`search:create`-free: nothing is saved; the
-//! `/api/search/messages` and `/api/search/aggregate` endpoints store no
+//! `/api/search/messages` and `/api/search/aggregate` endpoints, and
+//! `/api/views/search/sync` where the tenant is a Graylog 6.3, store no
 //! search). No write permission on event definitions, notifications or
 //! streams is needed, and none is used.
 //!
@@ -84,8 +93,8 @@
 //! recorded from a tenant), so Graylog's `backtest` capability stays `no`
 //! until issue 18 records them.
 
-use std::collections::VecDeque;
-use std::sync::OnceLock;
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -121,7 +130,10 @@ pub(crate) const FORBIDDEN: &[&str] = &[
     "events/notifications",
     // Streams: create, update, delete, pause, resume.
     "api/streams",
-    // Saved searches and views are written by `POST /api/views`.
+    // Saved searches and views are written by `POST /api/views`. The one path
+    // under it this file sends is `POST /api/views/search/sync`, which runs a
+    // search and stores none: an entry of `ALLOWED_WRITES` in
+    // `tests/backtest_read_only.rs`.
     "api/views",
     // A read is a `POST` or a `GET`; these verbs are never one.
     "Method::PUT",
@@ -200,6 +212,15 @@ const MATCH_ALL: &str = "*";
 /// retention's worth of days in a source count, far below any limit.
 const WHOLE_COUNT_GROUP: (&str, &str) = ("timestamp", "1d");
 
+/// The search API a count of the whole is asked of where the aggregate
+/// endpoint's groupings take no `timeunit` (Graylog 6.3): it runs one search,
+/// as the endpoint does, and stores none.
+const SEARCH_PATH: &str = "/api/views/search/sync";
+
+/// The `detail` of the refusal that says a tenant's groupings take no
+/// `timeunit`: Graylog 6.3 answers `400`, `Unable to map property timeunit`.
+const TIMEUNIT_UNMAPPED: &str = "timeunit_unmapped";
+
 /// The aggregation's count column, as Graylog names a metric.
 const COUNT_FUNCTIONS: [&str; 2] = ["count()", "count"];
 
@@ -236,6 +257,9 @@ impl Default for Caps {
 pub struct GraylogBacktest {
     pacer: Pacer,
     caps: Caps,
+    /// The tenants (by [`key_of`]) whose groupings take no `timeunit`
+    /// (Graylog 6.3): their counts of the whole are pivots ([`SEARCH_PATH`]).
+    without_timeunit: Mutex<HashSet<u64>>,
 }
 
 impl Default for GraylogBacktest {
@@ -250,7 +274,11 @@ impl Default for GraylogBacktest {
 impl GraylogBacktest {
     /// The backtester over `pacer`, within `caps`.
     pub fn on(pacer: Pacer, caps: Caps) -> Self {
-        Self { pacer, caps }
+        Self {
+            pacer,
+            caps,
+            without_timeunit: Mutex::new(HashSet::new()),
+        }
     }
 }
 
@@ -624,6 +652,15 @@ impl GraylogBacktest {
                     status: Some(answer.status),
                 });
             }
+            if answer.status == 400 && timeunit_unmapped(&answer.body) {
+                return Err(ConnectorError::refused(
+                    PLATFORM,
+                    &tenant,
+                    Some(answer.status),
+                    format!("Graylog refused the {what} on {tenant} (HTTP 400)"),
+                    Some(TIMEUNIT_UNMAPPED.to_owned()),
+                ));
+            }
             return Err(failure(&tenant, what, answer.status));
         }
         let body: Value =
@@ -695,6 +732,28 @@ impl GraylogBacktest {
             ))),
         })
     }
+}
+
+/// Whether a `400`'s body is Graylog 6.3 refusing a grouping's `timeunit`
+/// (`Unable to map property timeunit`): the one text of an answer that is read,
+/// as a fixed phrase and never kept.
+fn timeunit_unmapped(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|body| {
+            body.get("message")
+                .and_then(Value::as_str)
+                .map(|message| message.starts_with("Unable to map property timeunit"))
+        })
+        .unwrap_or(false)
+}
+
+/// Whether `error` is the refusal [`TIMEUNIT_UNMAPPED`] marks.
+fn is_timeunit_unmapped(error: &ConnectorError) -> bool {
+    matches!(
+        error,
+        ConnectorError::Refused { detail: Some(detail), .. } if detail == TIMEUNIT_UNMAPPED
+    )
 }
 
 // ---- reading answers ----
@@ -1248,6 +1307,100 @@ impl GraylogBacktest {
         })
     }
 
+    /// Whether `tenant`'s groupings are known to take no `timeunit`.
+    fn lacks_timeunit(&self, tenant: &str) -> bool {
+        self.without_timeunit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&key_of(tenant))
+    }
+
+    fn set_lacks_timeunit(&self, tenant: &str) {
+        self.without_timeunit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key_of(tenant));
+    }
+
+    /// The count of the whole of `window`, or of each bucket of `bucket` in
+    /// it, from one `POST /api/views/search/sync`: a pivot with one `count()`
+    /// series and, for buckets, one `time` row grouping on `timestamp`. The
+    /// rows are what [`Self::aggregate`] gives for the same request: a bucket
+    /// by its start, or the one count of the whole. `None` when the search was
+    /// cut short.
+    async fn pivot(
+        &self,
+        cx: TenantContext<'_>,
+        text: &str,
+        streams: &[String],
+        (window, last): (TimeWindow, Timestamp),
+        bucket: Option<&str>,
+    ) -> Result<Option<Counted>, ConnectorError> {
+        let tenant = cx.tenant.label.tenant.clone();
+        let row_groups: Vec<Value> = bucket
+            .map(|unit| {
+                json!({
+                    "type": "time",
+                    "fields": [WHOLE_COUNT_GROUP.0],
+                    "interval": {"type": "timeunit", "timeunit": unit},
+                })
+            })
+            .into_iter()
+            .collect();
+        let mut query = json!({
+            "id": PIVOT_QUERY,
+            "query": {"type": "elasticsearch", "query_string": text},
+            "timerange": timerange(window, last),
+            "search_types": [{
+                "id": PIVOT_SEARCH_TYPE,
+                "type": "pivot",
+                "series": [{"type": "count", "id": PIVOT_COUNT}],
+                "row_groups": row_groups,
+                "column_groups": [],
+                "rollup": true,
+                "sort": [],
+            }],
+        });
+        if !streams.is_empty() {
+            query["filter"] = json!({
+                "type": "or",
+                "filters": streams
+                    .iter()
+                    .map(|id| json!({"type": "stream", "id": id}))
+                    .collect::<Vec<_>>(),
+            });
+        }
+        let body = json!({"queries": [query]});
+        let body = match self.post(cx, SEARCH_PATH, &body, "aggregation").await? {
+            Reply::Cut => return Ok(None),
+            Reply::Body { body, .. } => body,
+        };
+        if body.pointer("/execution/done").and_then(Value::as_bool) == Some(false) {
+            return Ok(None);
+        }
+        let result = body.pointer(&format!("/results/{PIVOT_QUERY}"));
+        // A search that failed (a query Graylog cannot parse) answers `200`
+        // with `errors` and no result: the refusal a `400` of the aggregate
+        // endpoint is. With a result, `errors` make it partial.
+        let counted = result
+            .and_then(|result| result.pointer(&format!("/search_types/{PIVOT_SEARCH_TYPE}")))
+            .filter(|counted| !counted.is_null());
+        let Some(counted) = counted else {
+            return Err(failure(&tenant, "aggregation", 400));
+        };
+        let partial = result
+            .and_then(|result| result.get("errors"))
+            .and_then(Value::as_array)
+            .is_some_and(|errors| !errors.is_empty());
+        let rows = pivot_counts(counted, bucket.is_some())
+            .ok_or_else(|| unreadable(&tenant, "aggregation"))?;
+        Ok(Some(Counted {
+            rows,
+            partial,
+            truncated: false,
+        }))
+    }
+
     /// One `POST /api/search/aggregate`: the count per group over `window`.
     /// `None` when the search was cut short.
     async fn aggregate(
@@ -1260,6 +1413,9 @@ impl GraylogBacktest {
         bucket: Option<&str>,
     ) -> Result<Option<Counted>, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
+        if columns.is_empty() && self.lacks_timeunit(&tenant) {
+            return self.pivot(cx, text, streams, (window, last), bucket).await;
+        }
         let groups: Vec<Value> = if let (Some(timeunit), true) = (bucket, columns.is_empty()) {
             // One answer holds a bucket per `timeunit` of the window.
             vec![json!({"field": WHOLE_COUNT_GROUP.0, "timeunit": timeunit})]
@@ -1279,10 +1435,18 @@ impl GraylogBacktest {
             "group_by": groups,
             "metrics": [{"function": "count"}],
         });
-        let (body, partial) = match self
+        let reply = match self
             .post(cx, "/api/search/aggregate", &body, "aggregation")
-            .await?
+            .await
         {
+            // Graylog 6.3: remember it, and ask the search API instead.
+            Err(error) if columns.is_empty() && is_timeunit_unmapped(&error) => {
+                self.set_lacks_timeunit(&tenant);
+                return self.pivot(cx, text, streams, (window, last), bucket).await;
+            }
+            other => other?,
+        };
+        let (body, partial) = match reply {
             Reply::Cut => return Ok(None),
             Reply::Body { body, partial } => (body, partial),
         };
@@ -1343,6 +1507,52 @@ impl GraylogBacktest {
             truncated,
         }))
     }
+}
+
+/// The id of the query, and of its pivot, in a search request and its answer.
+const PIVOT_QUERY: &str = "q";
+const PIVOT_SEARCH_TYPE: &str = "count";
+/// The series' id: Graylog names the count's column by it.
+const PIVOT_COUNT: &str = "count()";
+
+/// The counts of a pivot answer: the buckets of a `time` row grouping by their
+/// start (the leaf rows, whose key is the bucket; the rollup row of the whole
+/// has an empty key), or the one count of the whole, `0` when no row holds it.
+/// `None` for an answer that is not the shape of a pivot.
+fn pivot_counts(pivot: &Value, bucketed: bool) -> Option<Vec<Row>> {
+    let mut rows = Vec::new();
+    for row in pivot.get("rows")?.as_array()? {
+        let key = row.get("key")?.as_array()?;
+        let count = row
+            .get("values")?
+            .as_array()?
+            .iter()
+            .find(|value| {
+                value
+                    .get("key")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    == Some(&[json!(PIVOT_COUNT)][..])
+            })?
+            .get("value")?
+            .as_u64()?;
+        match (bucketed, key.as_slice()) {
+            (true, [start]) => {
+                rows.push((
+                    Some(start.as_str()?.parse::<Timestamp>().ok()?),
+                    Vec::new(),
+                    count,
+                ));
+            }
+            (false, []) => return Some(vec![(None, Vec::new(), count)]),
+            _ => {}
+        }
+    }
+    Some(if bucketed {
+        rows
+    } else {
+        vec![(None, Vec::new(), 0)]
+    })
 }
 
 /// The count of each bucket of a `timestamp` grouping, by the bucket's start.
@@ -1554,5 +1764,54 @@ mod tests {
             "streams": ["abc", "zzzzzzzzzzzzzzzzzzzzzzzz"],
         });
         assert_eq!(denied_streams_of(none.to_string().as_bytes()), None);
+    }
+
+    #[test]
+    fn only_graylog_6_3s_refusal_of_a_timeunit_is_read_as_one() {
+        let unmapped = br#"{"type":"RequestError","message":"Unable to map property timeunit.\nKnown properties include: field, limit"}"#;
+        assert!(timeunit_unmapped(unmapped));
+        // Another 400, or a query that merely says the word.
+        assert!(!timeunit_unmapped(
+            br#"{"type":"ApiError","message":"query timeunit:1 is not valid"}"#
+        ));
+        assert!(!timeunit_unmapped(b"Unable to map property timeunit"));
+        assert!(!timeunit_unmapped(br#"{"message":7}"#));
+    }
+
+    #[test]
+    fn a_pivot_is_read_as_one_count_or_as_its_buckets() {
+        let value = |n: u64| json!([{"key": ["count()"], "value": n, "rollup": true}]);
+        let whole = json!({"rows": [{"key": [], "values": value(42)}]});
+        assert_eq!(
+            pivot_counts(&whole, false),
+            Some(vec![(None, Vec::new(), 42)])
+        );
+        // No row at all is no message.
+        assert_eq!(
+            pivot_counts(&json!({"rows": []}), false),
+            Some(vec![(None, Vec::new(), 0)])
+        );
+        let buckets = json!({"rows": [
+            {"key": ["2026-12-01T10:00:00.000Z"], "values": value(3)},
+            {"key": ["2026-12-01T10:05:00.000Z"], "values": value(0)},
+            {"key": [], "values": value(3)},
+        ]});
+        assert_eq!(
+            pivot_counts(&buckets, true),
+            Some(vec![
+                (Some(at("2026-12-01T10:00:00Z")), Vec::new(), 3),
+                (Some(at("2026-12-01T10:05:00Z")), Vec::new(), 0),
+            ])
+        );
+        // Not a pivot: no rows, a count that is no integer, a bucket that is no time.
+        assert_eq!(pivot_counts(&json!({}), false), None);
+        let fraction =
+            json!({"rows": [{"key": [], "values": [{"key": ["count()"], "value": 1.5}]}]});
+        assert_eq!(pivot_counts(&fraction, false), None);
+        let no_time = json!({"rows": [{"key": ["soon"], "values": value(1)}]});
+        assert_eq!(pivot_counts(&no_time, true), None);
+        let other_series =
+            json!({"rows": [{"key": [], "values": [{"key": ["avg()"], "value": 1}]}]});
+        assert_eq!(pivot_counts(&other_series, false), None);
     }
 }

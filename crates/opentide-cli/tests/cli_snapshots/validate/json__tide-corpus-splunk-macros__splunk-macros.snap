@@ -165,7 +165,42 @@ exit: 1
       "wall_ms": 0.0,
       "workers": "<CORES>"
     },
-    "warnings": []
+    "warnings": [
+      {
+        "code": "splunk_macro_unknown",
+        "column": 43,
+        "context": {
+          "language": "spl",
+          "platform": "splunk",
+          "position": {
+            "column": 43,
+            "end_column": 54,
+            "end_line": 27,
+            "line": 27
+          },
+          "source": "engine"
+        },
+        "end_column": 54,
+        "end_line": 27,
+        "explain": "opentide explain splunk_macro_unknown",
+        "field_path": [
+          "configurations",
+          "splunk",
+          "query"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0003-splunk-spl.yaml",
+        "fix": null,
+        "help": "opentide explain splunk_macro_unknown describes it",
+        "line": 27,
+        "message": "`corp_nope` is not a known macro on tenant 'prod': the file does not define it and the tenant has no snapshot (`opentide sync splunk`)",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000003",
+        "path": "objects/rules/rule-0003-splunk-spl.yaml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": 26
+      }
+    ]
   },
   "schema_version": 1,
   "status": "failed",
@@ -175,9 +210,12 @@ exit: 1
     "fixable": 0,
     "objects": 12,
     "queries": 8,
-    "warning_files": 0,
-    "warnings": 0
+    "warning_files": 1,
+    "warnings": 1
   },
+  "warnings": [
+    "Validation reported warnings"
+  ],
   "workspace": "<WS>"
 }
 

@@ -73,11 +73,6 @@ def _issue(number: int) -> str:
 class ElasticSession(Session):
     """One Kibana space on a container."""
 
-    proxy_skips = {  # noqa: RUF012 -- a class-level constant, read only
-        "query": _issue(4025) + "`query` through the proxy "
-        'fails with "unexpected transfer-encoding parsed"'
-    }
-
     platform = "elastic"
     tenant = "lab"
     capabilities: frozenset[str] = frozenset(
@@ -285,11 +280,6 @@ def known_failures_of(minor: str, trial: bool) -> dict[str, str]:
             "without threat.indicator_path is held by Kibana "
             "with threat_indicator_path 'threat.indicator': drift reports it added and every "
             "redeploy is an update"
-        ),
-        "elastic_live_bad_lucene": (
-            _issue(4011) + "validate query --live "
-            "accepts a Lucene query Elasticsearch refuses "
-            "(process.name:( ): Kibana's rule preview raises no error for it"
         ),
     }
     if trial:

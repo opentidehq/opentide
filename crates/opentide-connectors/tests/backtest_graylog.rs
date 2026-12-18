@@ -39,6 +39,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const MESSAGES: &str = "/api/search/messages";
 const AGGREGATE: &str = "/api/search/aggregate";
+const SEARCH: &str = "/api/views/search/sync";
 const STREAM_ID: &str = "65f0c0ffee0123456789abce";
 const OTHER_STREAM_ID: &str = "65f0c0ffee0123456789abcd";
 /// Text only the tenant's answers carry: it must never reach a result.
@@ -2579,4 +2580,272 @@ async fn an_empty_stream_is_left_out_and_a_failing_one_leaves_the_retention_unkn
             .await
             .is_err()
     );
+}
+
+// ---- Graylog 6.3: groupings without a `timeunit` (#4020) ----
+
+/// A tenant of Graylog 6.3, whose aggregate endpoint refuses `timeunit`.
+async fn graylog_6_3() -> Stand {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "timeunit_unmapped").await;
+    stand
+}
+
+fn bin_of(start: &str, count: u64) -> Bin {
+    Bin {
+        start: at(start),
+        count,
+        group: Vec::new(),
+    }
+}
+
+/// The search a pivot is: the rule's query on its streams, one `count()`
+/// series, `row_groups` as given.
+fn pivot_body(from: &str, to: &str, row_groups: Value) -> Value {
+    json!({
+        "queries": [{
+            "id": "q",
+            "query": {"type": "elasticsearch", "query_string": "action:deny"},
+            "timerange": {"type": "absolute", "from": from, "to": to},
+            "filter": {"type": "or", "filters": [{"type": "stream", "id": STREAM_ID}]},
+            "search_types": [{
+                "id": "count",
+                "type": "pivot",
+                "series": [{"type": "count", "id": "count()"}],
+                "row_groups": row_groups,
+                "column_groups": [],
+                "rollup": true,
+                "sort": [],
+            }],
+        }],
+    })
+}
+
+/// Graylog 6.3.5 answers the `timeunit` grouping with HTTP 400, "Unable to map
+/// property timeunit": the buckets are then asked of the search API, one
+/// request for the span, with a `time` row grouping of the same width. The
+/// tenant is not asked the grouping again.
+#[tokio::test]
+async fn a_tenant_that_refuses_timeunit_counts_the_buckets_with_a_pivot() {
+    let stand = graylog_6_3().await;
+    stand.serve(SEARCH, "pivot_buckets").await;
+    let request = bins_request(
+        &[],
+        window("2026-12-01T23:30:00Z", "2026-12-02T00:30:00Z"),
+        5,
+    );
+    let backtester = backtester(Caps::default());
+    for _ in 0..2 {
+        let bins = backtester.bins(stand.cx(), &request).await.unwrap();
+        assert_eq!(
+            bins.bins,
+            [
+                bin_of("2026-12-01T23:55:00Z", 3),
+                bin_of("2026-12-02T00:00:00Z", 5),
+                bin_of("2026-12-02T00:10:00Z", 2),
+            ]
+        );
+        assert!(!bins.truncated && !bins.partial);
+    }
+    // One refused try, then a search a read.
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("POST {AGGREGATE}"),
+            format!("POST {SEARCH}"),
+            format!("POST {SEARCH}"),
+        ]
+    );
+    let bodies = stand.bodies().await;
+    let row_groups = json!([{
+        "type": "time",
+        "fields": ["timestamp"],
+        "interval": {"type": "timeunit", "timeunit": "5m"},
+    }]);
+    assert_eq!(
+        bodies[1],
+        pivot_body(
+            "2026-12-01T23:30:00.000Z",
+            "2026-12-02T00:29:59.999Z",
+            row_groups
+        )
+    );
+    assert_eq!(bodies[1], bodies[2]);
+}
+
+/// A span off the bin's grid is a request a bin even on Graylog 6.3: each is
+/// the count of its window, a pivot with no row grouping, `0` for no message.
+#[tokio::test]
+async fn a_tenant_that_refuses_timeunit_counts_each_bin_with_a_pivot_without_grouping() {
+    let stand = graylog_6_3().await;
+    stand.serve(SEARCH, "pivot_count").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&[], off_grid_span(), 10))
+        .await
+        .unwrap();
+    assert_eq!(bins.bins, [bin_of("2026-12-01T10:03:00Z", 42)]);
+    // Off the grid: the one refused try is the day grouping, then a pivot.
+    assert_eq!(
+        stand.received().await,
+        [format!("POST {AGGREGATE}"), format!("POST {SEARCH}")]
+    );
+    assert_eq!(
+        stand.bodies().await[1],
+        pivot_body(
+            "2026-12-01T10:03:00.000Z",
+            "2026-12-01T10:12:59.999Z",
+            json!([])
+        )
+    );
+
+    let stand = graylog_6_3().await;
+    stand.serve(SEARCH, "pivot_count_zero").await;
+    let bins = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .await
+        .unwrap();
+    assert!(bins.bins.is_empty());
+}
+
+#[tokio::test]
+async fn a_tenant_that_refuses_timeunit_counts_its_source_with_a_pivot() {
+    let stand = graylog_6_3().await;
+    stand.serve(SEARCH, "pivot_count").await;
+    let events = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&["winlogs", "sysmon"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        events,
+        SourceEvents {
+            events: 42,
+            partial: false,
+        }
+    );
+    assert_eq!(
+        stand.bodies().await[1]["queries"][0]["filter"],
+        json!({"type": "or", "filters": [
+            {"type": "stream", "id": OTHER_STREAM_ID},
+            {"type": "stream", "id": STREAM_ID},
+        ]})
+    );
+    assert_eq!(
+        stand.bodies().await[1]["queries"][0]["query"]["query_string"],
+        "*"
+    );
+}
+
+/// A count of a rule with `group_by` fields never meets the refusal: its
+/// groupings are `field` and `limit`, which 6.3 takes, and stay the aggregate
+/// endpoint's, whether or not the tenant is known to refuse `timeunit`.
+#[tokio::test]
+async fn a_grouped_count_is_the_aggregate_endpoint_on_graylog_6_3_too() {
+    let stand = Stand::new().await;
+    stand
+        .serve_when(
+            AGGREGATE,
+            json!({"group_by": [{"field": "src_ip"}]}),
+            "agg_grouped",
+        )
+        .await;
+    stand.serve(AGGREGATE, "timeunit_unmapped").await;
+    stand.serve(SEARCH, "pivot_count").await;
+    let backtester = backtester(Caps::default());
+    backtester
+        .source_events(stand.cx(), &source_request(&["sysmon"], span()))
+        .await
+        .unwrap();
+    let bins = backtester
+        .bins(stand.cx(), &bins_request(&["src_ip"], span(), 10))
+        .await
+        .unwrap();
+    assert!(!bins.bins.is_empty());
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("POST {AGGREGATE}"),
+            format!("POST {SEARCH}"),
+            format!("POST {AGGREGATE}"),
+        ]
+    );
+}
+
+/// What the pivot says of a search: a `200` with `errors` and no result is the
+/// refusal a `400` of the aggregate endpoint is; with a result it is partial.
+#[tokio::test]
+async fn a_pivot_that_failed_is_refused_and_one_with_errors_and_a_count_is_partial() {
+    let stand = graylog_6_3().await;
+    stand.serve(SEARCH, "pivot_failed").await;
+    let error = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ConnectorError::Refused {
+                status: Some(400),
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(!error_text(&error).contains("OpenSearch"), "{error:?}");
+
+    let stand = graylog_6_3().await;
+    stand.serve(SEARCH, "pivot_partial").await;
+    let events = backtester(Caps::default())
+        .source_events(stand.cx(), &source_request(&["sysmon"], span()))
+        .await
+        .unwrap();
+    assert_eq!(
+        events,
+        SourceEvents {
+            events: 7,
+            partial: true,
+        }
+    );
+}
+
+/// Only the refusal of `timeunit` makes a tenant a 6.3: any other `400` stays
+/// the refusal, and the search API is not tried.
+#[tokio::test]
+async fn another_bad_request_is_not_a_reason_to_search_another_way() {
+    let stand = Stand::new().await;
+    stand.serve(AGGREGATE, "bad_request").await;
+    let error = backtester(Caps::default())
+        .bins(stand.cx(), &bins_request(&[], span(), 10))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ConnectorError::Refused {
+                status: Some(400),
+                detail: None,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(stand.received().await, [format!("POST {AGGREGATE}")]);
+}
+
+/// A pivot over a window with no message is no bucket at all.
+#[tokio::test]
+async fn a_pivot_of_buckets_over_no_message_is_no_bin() {
+    let stand = graylog_6_3().await;
+    stand.serve(SEARCH, "pivot_buckets_empty").await;
+    let bins = backtester(Caps::default())
+        .bins(
+            stand.cx(),
+            &bins_request(
+                &[],
+                window("2026-12-01T23:30:00Z", "2026-12-02T00:30:00Z"),
+                5,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(bins.bins.is_empty() && !bins.truncated);
 }
