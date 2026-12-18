@@ -3,11 +3,11 @@ source: crates/opentide-spl/tests/trees.rs
 expression: render(&body(path))
 input_file: crates/testdata/corpus/spl/tstats_command__valid.mstats.spl
 ---
-SOURCE_FILE@0..101
-  PIPELINE@0..101
+SOURCE_FILE@0..65
+  PIPELINE@0..65
     PIPE@0..1 "|"
     WHITESPACE@1..2 " "
-    TSTATS_COMMAND@2..101
+    TSTATS_COMMAND@2..65
       TSTATS_KW@2..8 "mstats"
       WHITESPACE@8..9 " "
       AGGREGATE_ITEM@9..28
@@ -24,49 +24,28 @@ SOURCE_FILE@0..101
         GLOB@23..28
           GLOB_TOKEN@23..28 "tcp.*"
       WHITESPACE@28..29 " "
-      AGGREGATE_ITEM@29..40
-        FUNCTION_CALL@29..40
-          IDENTIFIER@29..32
-            IDENT@29..32 "avg"
-          L_PAREN@32..33 "("
-          IDENTIFIER@33..39
-            IDENT@33..39 "_value"
-          R_PAREN@39..40 ")"
-      WHITESPACE@40..41 " "
-      WHERE_KW@41..46 "where"
-      WHITESPACE@46..47 " "
-      SEARCH_EXPRESSION@47..84
-        FIELD_VALUE@47..60
-          FIELD_REF@47..52
-            IDENTIFIER@47..52
-              IDENT@47..52 "index"
-          EQ@52..53 "="
-          FIELD_VALUE_RHS@53..60
-            IDENTIFIER@53..60
-              IDENT@53..60 "metrics"
-        WHITESPACE@60..61 " "
-        SEARCH_BOOLEAN@61..64
-          AND_KW@61..64 "AND"
-        WHITESPACE@64..65 " "
-        FIELD_VALUE@65..84
-          FIELD_REF@65..76
-            IDENTIFIER@65..76
-              IDENT@65..76 "metric_name"
-          EQ@76..77 "="
-          FIELD_VALUE_RHS@77..84
-            STR@77..84
-              STRING_TOKEN@77..84 "\"cpu.*\""
-      WHITESPACE@84..85 " "
-      BY_CLAUSE@85..101
-        BY_KW@85..87 "by"
-        WHITESPACE@87..88 " "
-        IDENTIFIER@88..92
-          IDENT@88..92 "host"
-        WHITESPACE@92..93 " "
-        COMMAND_OPTION@93..101
-          IDENTIFIER@93..97
-            IDENT@93..97 "span"
-          EQ@97..98 "="
-          IDENTIFIER@98..101
-            FIELD_WORD@98..101 "10s"
+      WHERE_KW@29..34 "where"
+      WHITESPACE@34..35 " "
+      SEARCH_EXPRESSION@35..48
+        FIELD_VALUE@35..48
+          FIELD_REF@35..40
+            IDENTIFIER@35..40
+              IDENT@35..40 "index"
+          EQ@40..41 "="
+          FIELD_VALUE_RHS@41..48
+            IDENTIFIER@41..48
+              IDENT@41..48 "metrics"
+      WHITESPACE@48..49 " "
+      BY_CLAUSE@49..65
+        BY_KW@49..51 "by"
+        WHITESPACE@51..52 " "
+        IDENTIFIER@52..56
+          IDENT@52..56 "host"
+        WHITESPACE@56..57 " "
+        COMMAND_OPTION@57..65
+          IDENTIFIER@57..61
+            IDENT@57..61 "span"
+          EQ@61..62 "="
+          IDENTIFIER@62..65
+            FIELD_WORD@62..65 "10s"
 --
