@@ -871,6 +871,36 @@ def pagination(run: Any) -> None:
         run.expect(sp.titled() == 0, "none is left", seen=sp.titled())
 
 
+def drift_fresh_rule(run: Any) -> None:
+    """A freshly deployed rule is in sync, whatever the server's version, with every member the
+    block can carry: tags, ATT&CK techniques, an event summary and the Informational priority.
+    Below 7.2 drift reports ``tags`` (https://github.com/opentidehq/opentide/issues/3994), the
+    ATT&CK ids in the description and in an ``attack_techniques`` event field, below 7.1 the event
+    summary template and the priority, because it compares the newest shape with what the older
+    server holds (TODO-ISSUE)."""
+    version = server_version(run)
+    with space(run, "fresh") as sp:
+        rule = sp.rule(
+            "all",
+            {"query": MSHTA, "summary": "mshta on ${source.source}", "priority": "Informational"},
+            techniques=["T1218.005"],
+        )
+        deploy_and_compare(run, sp, [rule], version, what="a rule of every member")
+        # the newest shape: nothing is left out for a version
+        command = sp.drift()
+        named = [
+            str(d.get("path"))
+            for f in finding_list(command, rule)
+            for d in f.get("differences", [])
+        ]
+        run.expect(not named, "drift of a fresh rule names nothing", named=named, version=version)
+
+
+def finding_list(command: Any, rule: Rule) -> list[dict[str, Any]]:
+    """The drift findings of *rule*."""
+    return [f for f in command.get("findings", default=[]) or [] if f.get("uuid") == rule.uuid]
+
+
 def extra_steps() -> list[Any]:
     """The extra steps of this module, in the order they run."""
     table: list[tuple[str, Callable[[Any], None]]] = [
@@ -883,5 +913,6 @@ def extra_steps() -> list[Any]:
         ("graylog_permissions_documented", permissions_documented),
         ("graylog_permissions", permissions),
         ("graylog_pagination", pagination),
+        ("graylog_drift_fresh_rule", drift_fresh_rule),
     ]
     return [ExtraStep(name, body) for name, body in table]

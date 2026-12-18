@@ -242,7 +242,20 @@ class GraylogContainer(Target):
         self.minor = minor
         self.name = f"graylog-{minor}"
         self.description = f"Graylog {minor}.x with OpenSearch and MongoDB in containers"
-        self.known_failures = known_failures or {}
+        self._known_failures = known_failures or {}
+
+    @property
+    def known_failures(self) -> dict[str, str]:  # type: ignore[override]
+        """The known failures; with ``E2E_GRAYLOG_STEPS`` set only those of the steps kept."""
+        only = os.environ.get("E2E_GRAYLOG_STEPS")
+        if not only:
+            return self._known_failures
+        keep = set(only.split(","))
+        return {
+            name: why
+            for name, why in self._known_failures.items()
+            if not name.startswith("graylog_") or name in keep
+        }
 
     def job_entry(self) -> dict[str, str]:
         return _containers.job_entry(self.name, PRODUCT, self.minor)
@@ -290,11 +303,23 @@ _COMMON = {
     "`graylog_definition_immutable`",
 }
 
+_BACKTEST_6_3 = (
+    _TODO + "`opentide backtest` of a Graylog 6.3 is `unreachable` (`query_rejected`) for "
+    'every rule: its count per day groups by `{"field": "timestamp", "timeunit": "1d"}` on '
+    '`POST /api/search/aggregate`, and 6.3 answers HTTP 400 "Unable to map property timeunit. '
+    'Known properties include: field, limit"'
+)
+
 TARGETS = [
     GraylogContainer(
         "6.3",
         known_failures={
             **_COMMON,
+            "graylog_backtest_counts": _BACKTEST_6_3,
+            "graylog_drift_fresh_rule": _TAGS_6_3
+            + "; the same for the ATT&CK ids (`description`, `field_spec.attack_techniques`), the "
+            "event summary template and the Informational priority, which an older server holds "
+            "in another shape",
             **dict.fromkeys(
                 (
                     "confirm_drift",
