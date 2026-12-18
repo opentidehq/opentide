@@ -1,0 +1,35 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/in_clause__valid.leading_comma.spl
+---
+SOURCE_FILE@0..52
+  PIPELINE@0..52
+    BARE_SEARCH@0..52
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+      WHITESPACE@10..11 " "
+      IN_CLAUSE@11..52
+        FIELD_REF@11..26
+          IDENTIFIER@11..26
+            IDENT@11..26 "ScriptBlockText"
+        WHITESPACE@26..27 " "
+        IN_KW@27..29 "IN"
+        WHITESPACE@29..30 " "
+        VALUE_LIST@30..52
+          L_PAREN@30..31 "("
+          COMMA@31..32 ","
+          STR@32..41
+            STRING_TOKEN@32..41 "\"*auth *\""
+          COMMA@41..42 ","
+          STR@42..50
+            STRING_TOKEN@42..50 "\"*req *\""
+          COMMA@50..51 ","
+          R_PAREN@51..52 ")"
+--

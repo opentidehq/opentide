@@ -1,0 +1,49 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/stats_command__valid.slash_field.spl
+---
+SOURCE_FILE@0..163
+  PIPELINE@0..163
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    STATS_COMMAND@13..163
+      STATS_KW@13..18 "stats"
+      WHITESPACE@18..19 " "
+      AGGREGATE_ITEM@19..24
+        IDENTIFIER@19..24
+          IDENT@19..24 "count"
+      WHITESPACE@24..25 " "
+      AGGREGATE_ITEM@25..61
+        FUNCTION_CALL@25..46
+          IDENTIFIER@25..31
+            IDENT@25..31 "values"
+          L_PAREN@31..32 "("
+          IDENTIFIER@32..45
+            FIELD_WORD@32..45 "user.groups{}"
+          R_PAREN@45..46 ")"
+        WHITESPACE@46..47 " "
+        AS_KW@47..49 "as"
+        WHITESPACE@49..50 " "
+        IDENTIFIER@50..61
+          IDENT@50..61 "user_groups"
+      WHITESPACE@61..62 " "
+      BY_CLAUSE@62..163
+        BY_KW@62..64 "by"
+        WHITESPACE@64..65 " "
+        IDENTIFIER@65..79
+          IDENT@65..79 "objectRef.name"
+        WHITESPACE@79..80 " "
+        IDENTIFIER@80..163
+          FIELD_WORD@80..163 "requestObject.metadata.annotations.kubectl.kubernetes.io/last-applied-configuration"
+--
