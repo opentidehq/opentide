@@ -1,0 +1,78 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/table_command__valid.slash_field.spl
+---
+SOURCE_FILE@0..76
+  PIPELINE@0..76
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    TABLE_COMMAND@13..27
+      TABLE_KW@13..18 "table"
+      WHITESPACE@18..19 " "
+      IDENTIFIER@19..23
+        IDENT@19..23 "host"
+      WHITESPACE@23..24 " "
+      IDENTIFIER@24..27
+        FIELD_WORD@24..27 "a/b"
+    WHITESPACE@27..28 " "
+    PIPE@28..29 "|"
+    WHITESPACE@29..30 " "
+    RENAME_COMMAND@30..45
+      RENAME_KW@30..36 "rename"
+      WHITESPACE@36..37 " "
+      RENAME_ITEM@37..45
+        IDENTIFIER@37..40
+          FIELD_WORD@37..40 "a/b"
+        WHITESPACE@40..41 " "
+        AS_KW@41..43 "as"
+        WHITESPACE@43..44 " "
+        IDENTIFIER@44..45
+          IDENT@44..45 "c"
+    WHITESPACE@45..46 " "
+    PIPE@46..47 "|"
+    WHITESPACE@47..48 " "
+    EVAL_COMMAND@48..58
+      EVAL_KW@48..52 "eval"
+      WHITESPACE@52..53 " "
+      ASSIGNMENT@53..58
+        IDENTIFIER@53..54
+          IDENT@53..54 "r"
+        EQ@54..55 "="
+        BIN_EXPR@55..58
+          IDENTIFIER@55..56
+            IDENT@55..56 "x"
+          SLASH@56..57 "/"
+          IDENTIFIER@57..58
+            IDENT@57..58 "y"
+    WHITESPACE@58..59 " "
+    PIPE@59..60 "|"
+    WHITESPACE@60..61 " "
+    WHERE_COMMAND@61..76
+      WHERE_KW@61..66 "where"
+      WHITESPACE@66..67 " "
+      BIN_EXPR@67..76
+        BIN_EXPR@67..72
+          IDENTIFIER@67..68
+            IDENT@67..68 "x"
+          WHITESPACE@68..69 " "
+          SLASH@69..70 "/"
+          WHITESPACE@70..71 " "
+          IDENTIFIER@71..72
+            IDENT@71..72 "y"
+        WHITESPACE@72..73 " "
+        GT@73..74 ">"
+        WHITESPACE@74..75 " "
+        NUMBER@75..76
+          NUMBER_TOKEN@75..76 "1"
+--

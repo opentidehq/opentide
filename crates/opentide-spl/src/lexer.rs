@@ -749,7 +749,10 @@ fn is_field_word(word: &str) -> bool {
         .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'{'))
         && bytes.all(|b| {
             b.is_ascii_alphanumeric()
-                || matches!(b, b'_' | b'.' | b':' | b'@' | b'{' | b'}' | b'$' | b'-')
+                || matches!(
+                    b,
+                    b'_' | b'.' | b':' | b'@' | b'{' | b'}' | b'$' | b'-' | b'/'
+                )
         })
 }
 
@@ -5859,6 +5862,51 @@ mod tests {
             kinds("| table a-b")[2],
             (K::FIELD_WORD, "a-b"),
             "a field name keeps its dash outside eval"
+        );
+    }
+
+    #[test]
+    fn a_slash_divides_in_an_expression_and_stays_in_a_field_name_elsewhere() {
+        // eval and where split `a/b` into a name, `/` and a name, glued or not.
+        for src in [
+            "| eval r=a/b",
+            "| eval r = a / b",
+            "| where a/b > 1",
+            "| where a / b=1",
+        ] {
+            let tokens = kinds(src);
+            assert!(tokens.contains(&(K::SLASH, "/")), "{src}: {tokens:?}");
+            assert!(
+                !tokens
+                    .iter()
+                    .any(|&(k, t)| k == K::FIELD_WORD && t.contains('/')),
+                "{src}: {tokens:?}"
+            );
+        }
+        // So does an aggregate's `eval(...)`, a stats call's argument below the top.
+        let tokens = kinds("| stats avg(eval(a/b)) as c");
+        assert!(tokens.contains(&(K::SLASH, "/")), "{tokens:?}");
+        // A field list keeps the slash in the name (#4030: ESCU's kubernetes
+        // searches group by `...kubernetes.io/last-applied-configuration`).
+        for (src, name) in [
+            (
+                "| stats count by a.kubernetes.io/last-applied-configuration",
+                "a.kubernetes.io/last-applied-configuration",
+            ),
+            ("| tstats count where index=a by a/b", "a/b"),
+            ("| timechart count by a/b", "a/b"),
+            ("| chart count over a/b by c", "a/b"),
+            ("| table a/b", "a/b"),
+            ("| fields a/b", "a/b"),
+            ("| rename a/b as c", "a/b"),
+        ] {
+            let tokens = kinds(src);
+            assert!(tokens.contains(&(K::FIELD_WORD, name)), "{src}: {tokens:?}");
+        }
+        // A word that starts with a slash is still no field name.
+        assert!(
+            !kinds("| stats count by /a").contains(&(K::FIELD_WORD, "/a")),
+            "a leading slash is a path, not a field"
         );
     }
 

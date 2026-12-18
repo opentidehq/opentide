@@ -1,0 +1,2 @@
+``` prod:table_command valid
+index=main | table host a/b | rename a/b as c | eval r=x/y | where x / y > 1

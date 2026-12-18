@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **A `/` in a field word** ([#4030](https://github.com/opentidehq/opentide/issues/4030)). A word such as `a.kubernetes.io/last-applied-configuration` is one `field_word` in a `by` list and in the other field lists (`table`, `fields`, `rename`, `sort`, `dedup`), where it was a search word that a `by` list does not take (`spl_parse_error`). A word that starts with `/` is still no field word, and `eval` and `where` still read `x/y` as a division (`BinExpr` with a `/`).

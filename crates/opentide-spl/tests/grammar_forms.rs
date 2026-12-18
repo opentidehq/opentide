@@ -619,3 +619,115 @@ fn escu_forms_splunk_parses() {
         "| transaction host startswith=(EventCode=5137",
     ]);
 }
+
+/// The kinds and texts of the tokens of `src`'s tree (which must parse).
+fn tokens(src: &str) -> Vec<(opentide_spl::SyntaxKind, String)> {
+    let root = opentide_spl::syntax_tree(src).unwrap_or_else(|| panic!("should parse: {src}"));
+    root.descendants_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .map(|t| (t.kind(), t.text().to_owned()))
+        .collect()
+}
+
+/// #4030: Splunk 10.6.1.1 takes a `/` in a field name of a `by` list (ESCU's
+/// kubernetes_create_or_update_privileged_pod groups by
+/// `requestObject.metadata.annotations.kubectl.kubernetes.io/last-applied-configuration`).
+/// The name is one field word wherever a field list is read, and an
+/// expression's `/` is still a division.
+#[test]
+fn a_slash_in_a_field_name() {
+    use opentide_spl::SyntaxKind as K;
+    let by = "requestObject.metadata.annotations.kubectl.kubernetes.io/last-applied-configuration";
+    assert_parses(&[
+        &format!("`kube` verb=create | stats count by userAgent verb {by}"),
+        &format!("| stats count by {by} | where count > 1"),
+        &format!("| stats values(x) as x, count by userAgent, {by}, verb"),
+        &format!("| stats dc({by}) as n by {by}"),
+        "| eventstats count by a/b",
+        "| streamstats count by a/b",
+        "| chart count over a/b by c/d",
+        "| timechart span=1h count by a/b",
+        "| tstats count where index=a by a/b span=1h",
+        "| tstats count where index=a by host a/b",
+        "| table a/b c",
+        "| fields a/b, c/d",
+        "| fields - a/b",
+        "| rename a/b as c/d",
+        "| sort a/b",
+        "| dedup a/b",
+        "| top a/b by c/d",
+        // A path is no field name: it starts with a `/` and was a search word.
+        "index=a path=/var/log",
+        "index=a | stats count by host | search host=a/b",
+    ]);
+    // Each name is one field word in the tree, never a name, `/` and a name.
+    for (src, name) in [
+        (format!("| stats count by {by}"), by),
+        ("| stats count by x a/b y".to_owned(), "a/b"),
+        ("| chart count over a/b by c".to_owned(), "a/b"),
+        ("| table a/b".to_owned(), "a/b"),
+    ] {
+        let tokens = tokens(&src);
+        assert!(
+            tokens.contains(&(K::FIELD_WORD, name.to_owned())),
+            "{src}: {tokens:?}"
+        );
+        assert!(
+            !tokens.iter().any(|(k, _)| *k == K::SLASH),
+            "{src}: {tokens:?}"
+        );
+    }
+    assert_rejected(&[
+        // The faults beside it: a name still needs its parts, and a lone path
+        // is no field.
+        "| stats count by",
+        "| stats count by /a",
+        "| stats count by /",
+        "| rename a/b",
+    ]);
+}
+
+/// #4030: a `/` in an `eval` or a `where` is a division, glued to its operands
+/// or not; only a field list reads one into a name.
+#[test]
+fn a_slash_in_an_expression_divides() {
+    use opentide_spl::SyntaxKind as K;
+    for src in [
+        "| eval r=x/y",
+        "| eval r = x / y",
+        "| eval r=x/ y",
+        "| eval r=x /y",
+        "| eval r=a.b/c.d",
+        "| eval r=a/b/c",
+        "| eval r=1/2",
+        "| eval r=x/2, s=y/z",
+        "| eval r=round(x/y, 2)",
+        "| eval r=if(y!=0, x/y, null())",
+        "| eval r=x/y | stats count by r",
+        "| stats count by x | eval r=count/total",
+        "| stats count by x | eval r=count / total",
+        "| stats avg(eval(a/b)) as c by x",
+        "| stats count, sum(x) as s | eval p=s/count",
+        "| where x/y > 1",
+        "| where x/y=1",
+        "| where x / y > 1",
+        "| where a/b/c < 2 AND d > 0",
+        "| where round(a/b, 1) > 1",
+        "| where x/y IN (1, 2)",
+        "index=a | where a/b > 1",
+        "index=a | eval r=a/b | where r > 1 | stats count by r",
+    ] {
+        let tokens = tokens(src);
+        assert!(
+            tokens.iter().any(|(k, text)| *k == K::SLASH && text == "/"),
+            "{src}: a division: {tokens:?}"
+        );
+        assert!(
+            !tokens
+                .iter()
+                .any(|(k, text)| *k == K::FIELD_WORD && text.contains('/')),
+            "{src}: no field name with a `/`: {tokens:?}"
+        );
+    }
+    assert_rejected(&["| eval r=x/", "| where x/ > 1", "| eval r=/y"]);
+}
