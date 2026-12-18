@@ -642,6 +642,17 @@ class VerificationTests(unittest.TestCase):
         ):
             self.assertEqual(self.problems(bad, argv), [], argv)
 
+    def test_the_count_is_the_rows_written_whatever_their_verdict(self) -> None:
+        rows = [
+            self.row(verified=True, verification="verified"),
+            self.row(action="update", verified=False, verification="unverified"),
+            self.row(status="failed"),
+            self.row(action="unchanged"),
+        ]
+        written, problems = _util.verification(self.ARGV, {"results": rows})
+        self.assertEqual((written, len(problems)), (2, 1))
+        self.assertEqual(_util.verification((*self.ARGV, "--dry-run"), {"results": rows}), (0, []))
+
     def test_a_document_that_is_not_a_deploy_result_is_left_alone(self) -> None:
         for document in (None, [], {"results": None}, {"results": ["x"]}, {}):
             self.assertEqual(_util.verification_problems(self.ARGV, document), [])

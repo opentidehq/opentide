@@ -32,28 +32,30 @@ WRITE_ACTIONS = frozenset({"create", "update", "upsert", "disable", "delete"})
 DEPLOY_SUBCOMMANDS = frozenset({"replay-state", "migrate-state"})
 
 
-def verification_problems(argv: Sequence[str], document: Any) -> list[str]:
-    """What is wrong with the read-back of a ``deploy --json`` run, one message per rule row.
+def verification(argv: Sequence[str], document: Any) -> tuple[int, list[str]]:
+    """The read-back of a ``deploy --json`` run: how many rules it wrote, and what is wrong.
 
     Every row the deploy wrote (status ``deployed``, a write action) must carry ``verified: true``;
     a row that is ``unverified`` or ``unreadable`` (or carries no verdict at all) is a problem, with
     its ``differences`` or ``verify_reason``. A run that is not a sending rule deploy (a dry run,
     ``--no-verify``, ``replay-state``, ``migrate-state``, another command, no JSON document) has
-    nothing to verify: ``[]``.
+    nothing to verify: ``(0, [])``. Returns ``(written rows, one message per row not verified)``.
     """
     args = list(argv)
     if "deploy" not in args or "--dry-run" in args or "--no-verify" in args:
-        return []
+        return 0, []
     after = args[args.index("deploy") + 1 :]
     if after and after[0] in DEPLOY_SUBCOMMANDS:
-        return []
+        return 0, []
     rows = document.get("results") if isinstance(document, dict) else None
+    written = 0
     problems: list[str] = []
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
             continue
         if row.get("status") != "deployed" or row.get("action") not in WRITE_ACTIONS:
             continue
+        written += 1
         if row.get("verified") is True:
             continue
         name = row.get("name") or row.get("id")
@@ -63,7 +65,12 @@ def verification_problems(argv: Sequence[str], document: Any) -> list[str]:
             f"{name}: written ({row.get('action')}) but {verdict}"
             + (f": {short(detail, 600)}" if detail else "")
         )
-    return problems
+    return written, problems
+
+
+def verification_problems(argv: Sequence[str], document: Any) -> list[str]:
+    """What :func:`verification` finds wrong, one message per rule row."""
+    return verification(argv, document)[1]
 
 
 class StepSkip(Exception):
