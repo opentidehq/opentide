@@ -448,6 +448,8 @@ class AttachContext:
 
 
 _URL = re.compile(r"(https?://)(\[[0-9a-fA-F:]+\]|[^/:\"'\s]+)(:\d+)?")
+#: A setup's ``url = "host"`` with no scheme (Splunk's: the port is a key of its own).
+_BARE_URL = re.compile(r"^(\s*url\s*=\s*[\"'])([^\"'/:\s]+)([\"'])", re.MULTILINE)
 _PORT_LINE = re.compile(r"^(\s*port\s*=\s*)([\"']?)\d+([\"']?)\s*$", re.MULTILINE)
 
 
@@ -460,13 +462,15 @@ def closed_port_toml(toml: str, port: int) -> str:
     """
     suffix = "" if _PORT_LINE.search(toml) else f":{port}"
     changed = _URL.sub(lambda m: f"{m.group(1)}127.0.0.1{suffix}", toml)
+    changed = _BARE_URL.sub(lambda m: f"{m.group(1)}127.0.0.1{m.group(3)}", changed)
     return _PORT_LINE.sub(lambda m: f"{m.group(1)}{m.group(2)}{port}{m.group(3)}", changed)
 
 
 def renamed_host_toml(toml: str, host: str) -> str:
     """*toml* with the host of every ``http(s)://host[:port]`` URL replaced by *host* (ports kept):
     the tenant under a name only a proxy resolves."""
-    return _URL.sub(lambda m: f"{m.group(1)}{host}{m.group(3) or ''}", toml)
+    changed = _URL.sub(lambda m: f"{m.group(1)}{host}{m.group(3) or ''}", toml)
+    return _BARE_URL.sub(lambda m: f"{m.group(1)}{host}{m.group(3)}", changed)
 
 
 def http_call(

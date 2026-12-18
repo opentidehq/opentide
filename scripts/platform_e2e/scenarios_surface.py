@@ -14,7 +14,7 @@ from typing import Any
 
 import proxy
 from _util import StepSkip, short
-from harness import KEEPS_IDS, LIVE_VALIDATE, QUERY
+from harness import KEEPS_IDS, LIVE_VALIDATE, QUERY, Command
 from mcp_client import McpClient, McpError
 from targets._containers import free_port
 
@@ -426,22 +426,25 @@ class SurfaceScenarios:
             def seen() -> int:
                 return len(server.requests())
 
+            flag = ["--proxy", server.url]
+            retries: list[str] = []
+
+            def via(*args: str) -> Command:
+                """A run through the proxy, run again once when tinyproxy closed a connection
+                opentide meant to reuse ("closed before message completed"): a race between
+                the two, recorded in the step's details."""
+                done = self.run(*flag, *args, cwd=scratch.root)
+                if done.exit_code != 0 and "closed before message completed" in done.stdout:
+                    retries.append(args[0])
+                    done = self.run(*flag, *args, cwd=scratch.root)
+                return done
+
             # Without --proxy the tenant's name resolves nowhere: nothing reaches it.
             direct = scratch.deploy("--all")
             self.expect(direct.exit_code == 1, "without --proxy the tenant cannot be found")
             self.expect(session.count(scratch.prefix) == 0, "and nothing was written")
             self.expect(seen() == 0, "and the proxy saw nothing")
-            flag = ["--proxy", server.url]
-            deploy = self.run(
-                *flag,
-                "deploy",
-                "--strategy",
-                "RELEASE",
-                "--platform",
-                platform,
-                "--all",
-                cwd=scratch.root,
-            )
+            deploy = via("deploy", "--strategy", "RELEASE", "--platform", platform, "--all")
             self.expect(
                 deploy.exit_code == 0,
                 "deploy through --proxy exits 0",
@@ -460,20 +463,18 @@ class SurfaceScenarios:
                 lines=short(server.requests()[:3]),
             )
             scratch.workspace.commit("e2e: deployment state")
-            drift = self.run(*flag, "drift", "--platform", platform, cwd=scratch.root)
+            drift = via("drift", "--platform", platform)
             self.expect_in_sync(drift, "through the proxy")
             after_drift = seen()
             self.expect(after_drift > after_deploy, "drift went through the proxy")
             if session.has(QUERY):
-                query = self.run(
-                    *flag,
+                query = via(
                     "query",
                     "--platform",
                     platform,
                     "--tenant",
                     session.tenant,
                     session.query_for_test,
-                    cwd=scratch.root,
                 )
                 self.expect(query.exit_code == 0, "query through --proxy exits 0")
                 self.expect(
@@ -483,17 +484,9 @@ class SurfaceScenarios:
                 )
                 self.expect(seen() > after_drift, "query went through the proxy")
             if session.has(LIVE_VALIDATE):
-                validate = self.run(
-                    *flag,
-                    "validate",
-                    "query",
-                    "--live",
-                    "--platform",
-                    platform,
-                    cwd=scratch.root,
-                )
+                validate = via("validate", "query", "--live", "--platform", platform)
                 self.expect(validate.exit_code == 0, "validate query --live through --proxy passes")
-            doctor = self.run(*flag, "doctor", "--live", cwd=scratch.root)
+            doctor = via("doctor", "--live")
             checks = {
                 c.get("code"): c.get("status") for c in doctor.get("checks", default=[]) or []
             }
@@ -523,3 +516,4 @@ class SurfaceScenarios:
                 summary=dead.get("summary"),
             )
             self.expect(session.count(scratch.prefix) == len(rules), "the tenant is as it was")
+            self.note(proxy_retries=retries, proxy_requests=seen())

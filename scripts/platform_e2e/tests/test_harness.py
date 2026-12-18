@@ -359,6 +359,14 @@ class TomlRewriteTests(unittest.TestCase):
         self.assertIn("port = 7", text)
         self.assertNotIn("28089", text)
 
+    def test_a_bare_host_url_is_renamed_and_pointed_at_the_loopback(self) -> None:
+        bare = '[tenants.setup]\nurl = "10.1.2.3"\nport = "8089"\n'
+        self.assertIn('url = "tenant.test"', harness.renamed_host_toml(bare, "tenant.test"))
+        self.assertIn('port = "8089"', harness.renamed_host_toml(bare, "tenant.test"))
+        closed = harness.closed_port_toml(bare, 7)
+        self.assertIn('url = "127.0.0.1"', closed)
+        self.assertIn('port = "7"', closed)
+
     def test_the_tenant_is_renamed_whatever_its_port(self) -> None:
         text = harness.renamed_host_toml(GRAYLOG_TOML, "tenant.e2e.test")
         self.assertIn('url = "http://tenant.e2e.test:29000"', text)
