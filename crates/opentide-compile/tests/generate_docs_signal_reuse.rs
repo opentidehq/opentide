@@ -29,6 +29,11 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn open() -> (tempfile::TempDir, Workspace) {
+    open_with(|_| {})
+}
+
+/// [`open`], after `edit` changed the workspace's files (given its root).
+fn open_with(edit: impl FnOnce(&Path)) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let ws = dunce::canonicalize(dir.path()).unwrap().join("ws");
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -55,6 +60,7 @@ fn open() -> (tempfile::TempDir, Workspace) {
         )
         .unwrap();
     }
+    edit(&ws);
     std::fs::create_dir_all(ws.join(".opentide/configurations")).unwrap();
     let options = RootOptions {
         repo: Some(ws.clone()),
@@ -376,4 +382,31 @@ fn a_rules_diagram_draws_its_signals_and_marks_the_other_objectives_threats_part
     // The page of a rule with no indirect coverage draws none.
     let exfiltration = written["docs/objectives/exfiltration.md"].as_str();
     assert!(!exfiltration.contains("partial"), "{exfiltration}");
+}
+
+/// A rule name that holds a line break and a block marker stays one line of text in a signal's
+/// "Implemented by" list, where every rule that implements the signal is named (RFC 0011).
+#[test]
+fn a_rule_name_with_a_line_break_is_one_line_in_the_implemented_by_list() {
+    let (_dir, workspace) = open_with(|ws| {
+        let file = ws.join("objects/rules/lateral-movement-rule.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replacen(
+                "name: Rule On Lateral Movement",
+                "name: \"Lateral\\n# Heading\\n- item\"",
+                1,
+            ),
+        )
+        .unwrap();
+    });
+    let written = render(&workspace);
+    let credential = &written["docs/objectives/credential-access.md"];
+    let line = credential
+        .lines()
+        .find(|line| line.starts_with("- **Implemented by:**"))
+        .unwrap();
+    assert!(line.contains("Lateral # Heading - item"), "{line}");
+    assert!(!credential.contains("\n# Heading"), "{credential}");
 }

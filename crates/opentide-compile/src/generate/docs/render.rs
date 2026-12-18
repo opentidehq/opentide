@@ -239,26 +239,28 @@ impl Pages<'_, '_> {
         };
         if let Some(signal) = self.catalog.signal(uuid) {
             let Some(parent) = self.catalog.record(&signal.owner) else {
-                return format!("{}{suffix}", markdown_text(&signal.name));
+                return format!("{}{suffix}", markdown_text(&collapse(&signal.name)));
             };
             let anchor = self.flavor().heading_anchor(&signal.name);
             let href = Self::href(from, "objectives", &self.filename(parent), Some(&anchor));
-            let link = self
-                .flavor()
-                .render_link(&markdown_text(&signal.name), &href, self.wiki());
+            let link = self.flavor().render_link(
+                &markdown_text(&collapse(&signal.name)),
+                &href,
+                self.wiki(),
+            );
             return format!("{link}{suffix}");
         }
         let Some(record) = self.catalog.record(uuid) else {
             let name = self.catalog.name(uuid);
             if name != uuid {
-                return format!("{}{suffix}", markdown_text(&name));
+                return format!("{}{suffix}", markdown_text(&collapse(&name)));
             }
             return format!("`{uuid}`");
         };
         let href = Self::href(from, record.scope.folder(), &self.filename(record), None);
-        let link = self
-            .flavor()
-            .render_link(&markdown_text(&record.name), &href, self.wiki());
+        let link =
+            self.flavor()
+                .render_link(&markdown_text(&collapse(&record.name)), &href, self.wiki());
         format!("{link}{suffix}")
     }
 
