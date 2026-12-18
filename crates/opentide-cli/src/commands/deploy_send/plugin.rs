@@ -143,7 +143,9 @@ pub(super) fn plugin_raised(error: &ConnectorError) -> Raised {
             Raised::new(format!("PlatformRefused: {message}"))
         }
         ConnectorError::Authentication { message, .. } => {
-            Raised::new(format!("PlatformAuthenticationError: {message}")).stopping(Stops::Tenant)
+            Raised::new(format!("PlatformAuthenticationError: {message}"))
+                .stopping(Stops::Tenant)
+                .refusing(error.refused_credential())
         }
         ConnectorError::Crashed { message, .. } => Raised::new(format!("PluginError: {message}")),
         other => raised(other),

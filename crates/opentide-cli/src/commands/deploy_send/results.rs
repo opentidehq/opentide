@@ -461,6 +461,7 @@ fn a_run_that_ended_completes_or_fails_with_its_first_failure() {
             message: message.to_owned(),
             failed,
             rule_failed,
+            refused_tenants: Vec::new(),
             failures,
             warned,
         });
@@ -521,4 +522,71 @@ fn a_run_that_ended_completes_or_fails_with_its_first_failure() {
             );
         }
     }
+}
+
+/// A run in which every failure is a tenant that refused its credential is
+/// `authentication_failed`, naming the first tenant (and every one when
+/// several refused), as `validate query --live` does; a rule that failed is
+/// still `issues_found`.
+#[test]
+fn a_run_only_tenants_refused_is_authentication_failed() {
+    let ended = |rule_failed: bool, refused_tenants: &[&str]| {
+        ran().ended(&Ending {
+            message: "refused".to_owned(),
+            failed: true,
+            rule_failed,
+            refused_tenants: refused_tenants
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            failures: failure_entries(),
+            warned: false,
+        })
+    };
+    let one = ended(false, &["lab"]);
+    assert_eq!(one.failure.code.as_deref(), Some("authentication_failed"));
+    assert_eq!(one.exit, ExitCode::Failure);
+    assert_eq!(one.get("tenant"), Some(&Json::str("lab")));
+    assert_eq!(one.get("refused_tenants"), None);
+    let several = ended(false, &["lab", "prod"]);
+    assert_eq!(
+        several.failure.code.as_deref(),
+        Some("authentication_failed")
+    );
+    assert_eq!(several.get("tenant"), Some(&Json::str("lab")));
+    assert_eq!(
+        several.get("refused_tenants"),
+        Some(&Json::Array(vec![Json::str("lab"), Json::str("prod")]))
+    );
+    // Not every failure is a refusal: no tenant is named, the code is the default.
+    let none = ended(false, &[]);
+    assert_eq!(none.failure.code, None);
+    assert_eq!(none.get("tenant"), None);
+    // A rule that failed keeps `issues_found`.
+    let rule = ended(true, &["lab"]);
+    assert_eq!(rule.failure.code.as_deref(), Some("issues_found"));
+    assert_eq!(rule.get("tenant"), None);
+}
+
+fn unusable(tenant: Option<&str>, refused: bool) -> Unusable {
+    Unusable {
+        platform: "splunk".to_owned(),
+        tenant: tenant.map(str::to_owned),
+        error: "refused".to_owned(),
+        refused,
+    }
+}
+
+#[test]
+fn only_a_run_whose_every_failure_is_a_refusal_names_refused_tenants() {
+    use super::ending::refused_tenants;
+    let refused = [unusable(Some("a"), true), unusable(Some("b"), true)];
+    assert_eq!(refused_tenants(false, &refused), ["a", "b"]);
+    // A rule failed or was refused: the run has no one cause.
+    assert!(refused_tenants(true, &refused).is_empty());
+    // One other failure (unreachable, setup): no one cause either.
+    let mixed = [unusable(Some("a"), true), unusable(Some("b"), false)];
+    assert!(refused_tenants(false, &mixed).is_empty());
+    // No failure at all: nothing to name.
+    assert!(refused_tenants(false, &[]).is_empty());
 }

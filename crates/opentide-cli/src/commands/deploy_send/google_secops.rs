@@ -59,9 +59,10 @@ impl Sender<'_, '_> {
                 let code = [CREDENTIALS_MISSING, TENANT_UNAUTHORIZED]
                     .into_iter()
                     .find(|code| *code == error.failure.code);
+                let refused = error.refused_credential();
                 let text = error.into_connector().text();
                 self.google_secops_tenant_failed(&tenant, code, &text);
-                self.unusable(platform, Some(&tenant), &text);
+                self.unusable(platform, Some(&tenant), &text, refused);
                 log.unreached_on(
                     platform,
                     &tenant,

@@ -2284,8 +2284,10 @@ impl Deployer for Elastic {
 }
 
 /// A deploy's failure that is not a rule's answer: the tenant's. A refused
-/// key or privilege ([`ElasticError::Tenant`]) keeps no connector error,
-/// every connection failure keeps its own; [`ElasticError::Rule`], which
+/// key or privilege ([`ElasticError::Tenant`], an HTTP `401` or `403`) keeps
+/// no connector error and is `authentication_failed`, as every other
+/// platform's refused credential is; every connection failure keeps its own;
+/// [`ElasticError::Rule`], which
 /// the checks' own failure never is (that is `elasticsearch_checks_failed`),
 /// is the rule's `tenant_refused`.
 fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
@@ -2296,7 +2298,7 @@ fn elastic_tenant_failure(error: ElasticError, tenant: &str) -> DeployError {
                 .with_field("tenant", tenant),
         ),
         ElasticError::Tenant(message) => DeployError::tenant(
-            DeployFailure::new("tenant_refused", message)
+            DeployFailure::new("authentication_failed", message)
                 .with_field("platform", PLATFORM)
                 .with_field("tenant", tenant),
         ),
