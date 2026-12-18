@@ -363,7 +363,7 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
     };
     let Some(objective) = workspace
         .iter()
-        .find(|o| o.object_type == "objective" && o.uuid == detection_model)
+        .find(|o| o.object_type == "objective" && crate::tide::same_uuid(&o.uuid, detection_model))
     else {
         return Vec::new();
     };
@@ -377,7 +377,7 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
         .filter_map(|id| {
             workspace
                 .iter()
-                .find(|o| o.object_type == "threat" && &o.uuid == id)
+                .find(|o| o.object_type == "threat" && crate::tide::same_uuid(&o.uuid, id))
         })
         .flat_map(|t| {
             strings(

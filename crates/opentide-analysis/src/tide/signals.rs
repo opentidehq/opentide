@@ -209,8 +209,6 @@ impl SignalScope {
 #[derive(Debug)]
 pub struct SignalLibrary<'a> {
     workspace: &'a [IndexedObject],
-    /// The objects that claim, in index order.
-    objects: Vec<&'a IndexedObject>,
     /// The first object to claim each UUID, by [`claim_key`].
     object_claims: HashMap<String, &'a IndexedObject>,
     signals: Vec<SignalDef<'a>>,
@@ -278,10 +276,8 @@ impl<'a> SignalLibrary<'a> {
         });
         let mut claimed: HashSet<String> = HashSet::new();
         let mut object_claims = HashMap::new();
-        let mut objects = Vec::new();
         let mut signals = Vec::new();
         for &(object, family) in &members {
-            objects.push(object);
             // An object claims its `metadata.uuid` (`IndexedObject::uuid`),
             // never a top-level `uuid`.
             if !object.uuid.is_empty() && claimed.insert(claim_key(&object.uuid)) {
@@ -308,7 +304,6 @@ impl<'a> SignalLibrary<'a> {
             .collect();
         Self {
             workspace,
-            objects,
             object_claims,
             signals,
             exact,
@@ -331,13 +326,14 @@ impl<'a> SignalLibrary<'a> {
 
     /// The object `uuid` names, for a reference to an object (an objective's
     /// `threats`, a rule's `detection_model`): the first object in index order
-    /// with exactly this UUID, as `validate` compares them (a signal's UUID
-    /// is found in any case, an object's is not), and none when a signal
-    /// definition has the UUID first.
+    /// whose UUID is this one in any case, as `validate` compares them (every
+    /// UUID comparison ignores case, RFC 0011), and none when a signal
+    /// definition has the UUID first. One lookup, by the same claim
+    /// [`Self::resolve`] answers.
     #[must_use]
     pub fn object(&self, uuid: &str) -> Option<&'a IndexedObject> {
         match self.resolve(uuid)? {
-            Claim::Object(_) => self.objects.iter().copied().find(|o| o.uuid == uuid),
+            Claim::Object(object) => Some(object),
             Claim::Signal(_) => None,
         }
     }
@@ -1204,7 +1200,7 @@ mod tests {
     // `rebuild_signals`): the editor and `validate` must name the same owner.
 
     #[test]
-    fn an_object_is_found_by_its_exact_uuid_and_a_signal_in_any_case() {
+    fn an_object_and_a_signal_are_each_found_in_any_case() {
         let threat = plain("/w/t.yaml", "threat", A);
         let owner = objective("/w/a.yaml", 1, "objective::1.0", "", &def("alpha", B));
         let workspace = [threat, owner];
@@ -1215,9 +1211,9 @@ mod tests {
             Some(Claim::Object(_))
         ));
         assert!(library.signal(&A.to_uppercase()).is_none());
-        // ...but an object reference names it only as the object writes it.
+        // ...and an object reference names it in any case too (RFC 0011).
         assert_eq!(library.object(A).unwrap().path, "/w/t.yaml");
-        assert!(library.object(&A.to_uppercase()).is_none());
+        assert_eq!(library.object(&A.to_uppercase()).unwrap().path, "/w/t.yaml");
         // A signal is found in any case, and is no object.
         assert_eq!(library.signal(&B.to_uppercase()).unwrap().name, "alpha");
         assert!(library.object(B).is_none());
@@ -1225,13 +1221,15 @@ mod tests {
     }
 
     #[test]
-    fn two_objects_in_two_cases_each_keep_their_own_exact_uuid() {
+    fn two_objects_in_two_cases_are_one_claim_and_the_first_in_index_order_wins() {
         let upper = plain("/w/a.yaml", "rule", &A.to_uppercase());
         let lower = plain("/w/b.yaml", "rule", A);
         let workspace = [lower, upper];
         let library = SignalLibrary::new(&workspace);
-        assert_eq!(library.object(A).unwrap().path, "/w/b.yaml");
-        assert_eq!(library.object(&A.to_uppercase()).unwrap().path, "/w/a.yaml");
+        // Both cases name the one claim, as `Index::object` does: the first in index order.
+        let first = library.object(A).unwrap().path.clone();
+        assert_eq!(library.object(&A.to_uppercase()).unwrap().path, first);
+        assert!(first == "/w/a.yaml" || first == "/w/b.yaml");
     }
 
     #[test]

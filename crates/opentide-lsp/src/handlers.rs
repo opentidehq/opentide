@@ -1425,7 +1425,7 @@ fn duplicates(
     let own = crate::session::path_key(path);
     workspace_index(&host)
         .iter()
-        .filter(|o| o.uuid == uuid && crate::session::path_key(&o.path) != own)
+        .filter(|o| o.uuid.eq_ignore_ascii_case(&uuid) && crate::session::path_key(&o.path) != own)
         .filter_map(|o| {
             let range = host
                 .with_text(&o.path, |text| {
@@ -2265,7 +2265,7 @@ fn handle_definition(
     let library = opentide_analysis::tide::SignalLibrary::scoped(&workspace, scope.as_ref());
     match library.resolve(&uuid)? {
         opentide_analysis::tide::SignalClaim::Object(_) => {
-            // An object is found by its exact UUID, as `validate` does.
+            // An object is found in any case, as `validate` does.
             let object = library.object(&uuid)?;
             object_location(&host, &object.path, &object.uuid)
                 .map(lsp::GotoDefinitionResponse::Scalar)
@@ -2394,9 +2394,11 @@ fn handle_document_highlight(
         );
     };
     let lines = LineIndex::new(&doc.text);
+    // Every spelling of the UUID, in any case (RFC 0011); ASCII folding keeps the offsets.
+    let folded = doc.text.to_ascii_lowercase();
     Some(
-        doc.text
-            .match_indices(&uuid)
+        folded
+            .match_indices(&uuid.to_ascii_lowercase())
             .map(|(start, _)| lsp::DocumentHighlight {
                 range: lsp_range(lines.range(ByteSpan::new(start, start + uuid.len()))),
                 kind: Some(lsp::DocumentHighlightKind::TEXT),

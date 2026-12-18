@@ -534,3 +534,44 @@ fn a_nested_open_buffer_does_not_own_a_signal() {
     let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
     assert_eq!(labels, ["Z Owner::LSASS read"]);
 }
+
+/// RFC 0011, #4071: an object reference names its object in any case, in the editor as in
+/// `validate`: a rule's `detection_model` in capitals goes to the objective's `metadata.uuid`, and
+/// the objective's references list that rule.
+#[test]
+fn an_object_reference_in_capitals_goes_to_its_object_and_is_listed_by_it() {
+    const OBJECTIVE: &str = "00000000-0000-4000-8002-00000000000a";
+    const CAPS_RULE: &str = "file:///w/objects/rules/caps.yaml";
+    let mut lsp = open_all();
+    let caps = format!(
+        "name: Caps\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000e\n  schema: rule::1.0\ndetection_model: {}\n",
+        OBJECTIVE.to_uppercase()
+    );
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": CAPS_RULE, "languageId": "opentide-yaml", "version": 1, "text": caps } }),
+    );
+    let owner = owner();
+    let at = span(&caps, &OBJECTIVE.to_uppercase(), 0);
+    let def = lsp.request("textDocument/definition", position(CAPS_RULE, at, 7));
+    assert_eq!(
+        def["result"],
+        json!({ "uri": OWNER, "range": range(span(&owner, OBJECTIVE, 0)) })
+    );
+    // From the objective's own UUID: the references name the rule that wrote it in capitals.
+    let refs = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": { "uri": OWNER },
+            "position": position(OWNER, span(&owner, OBJECTIVE, 0), 7)["position"],
+            "context": { "includeDeclaration": false }
+        }),
+    );
+    let uris: Vec<&str> = refs["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|location| location["uri"].as_str().unwrap())
+        .collect();
+    assert!(uris.contains(&CAPS_RULE), "{refs}");
+}

@@ -904,9 +904,9 @@ impl IndexedObject {
         })
     }
 
-    /// Whether the body names `uuid` (not as the object's own).
+    /// Whether the body names `uuid`, in any case (UUIDs compare without regard to case, RFC 0011).
     pub fn names(&self, uuid: &str) -> bool {
-        self.refs.iter().any(|r| r.uuid == uuid)
+        self.refs.iter().any(|r| same_uuid(&r.uuid, uuid))
     }
 }
 
@@ -2107,17 +2107,23 @@ fn name_range(source: &str, name: &str) -> Range {
     span_to_range(source, span)
 }
 
-/// The objects of `workspace` other than `uuid`'s own whose body names it,
-/// from the references kept in the index.
+/// Whether two UUIDs are one: UUIDs compare without regard to case (RFC 0011).
+pub(crate) fn same_uuid(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// The objects of `workspace` other than `uuid`'s own whose body names it in any case, from the
+/// references kept in the index.
 pub fn find_refs<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Vec<&'a IndexedObject> {
     workspace
         .iter()
-        .filter(|o| o.uuid != uuid && o.names(uuid))
+        .filter(|o| !same_uuid(&o.uuid, uuid) && o.names(uuid))
         .collect()
 }
 
+/// The object `uuid` names, in any case.
 pub fn definition<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Option<&'a IndexedObject> {
-    workspace.iter().find(|o| o.uuid == uuid)
+    workspace.iter().find(|o| same_uuid(&o.uuid, uuid))
 }
 
 pub fn workspace_symbols<'a>(
@@ -2133,6 +2139,64 @@ pub fn workspace_symbols<'a>(
                 || o.object_type.to_ascii_lowercase().contains(&q)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod same_uuid_tests {
+    use super::{definition, find_refs, index_object, same_uuid};
+
+    const A: &str = "0000abcd-0000-4000-8001-00000000000a";
+
+    /// An objective that lists the threat `threats` names and a rule that names `model`, each
+    /// reference as written, and the threat itself.
+    fn workspace(threats: &str, model: &str) -> Vec<super::IndexedObject> {
+        [
+            (
+                "/w/t.yaml",
+                format!("name: T\nmetadata:\n  uuid: {A}\n  schema: threat::1.0\n"),
+            ),
+            (
+                "/w/o.yaml",
+                format!(
+                    "name: O\nmetadata:\n  uuid: 0000abcd-0000-4000-8002-00000000000b\n  schema: objective::1.0\nobjective:\n  threats: [{threats}]\n"
+                ),
+            ),
+            (
+                "/w/r.yaml",
+                format!(
+                    "name: R\nmetadata:\n  uuid: 0000abcd-0000-4000-8003-00000000000c\n  schema: rule::1.0\ndetection_model: {model}\n"
+                ),
+            ),
+        ]
+        .iter()
+        .map(|(path, text)| index_object(path, text).unwrap())
+        .collect()
+    }
+
+    /// RFC 0011: every UUID comparison ignores case, so the editor's definition, references and
+    /// the object that names it agree with `validate` (#4071).
+    #[test]
+    fn a_reference_in_another_case_is_found_by_definition_and_references() {
+        assert!(same_uuid(A, &A.to_uppercase()));
+        assert!(!same_uuid(A, "0000abce-0000-4000-8001-00000000000a"));
+        let workspace = workspace(&A.to_uppercase(), "0000ABCD-0000-4000-8002-00000000000B");
+        // The upper-case reference finds its object, and the threat is named by the objective.
+        assert_eq!(
+            definition(&workspace, &A.to_uppercase()).unwrap().path,
+            "/w/t.yaml"
+        );
+        let named: Vec<&str> = find_refs(&workspace, A)
+            .iter()
+            .map(|o| o.path.as_str())
+            .collect();
+        assert_eq!(named, ["/w/o.yaml"]);
+        // And a lower-case lookup of the objective finds the rule that names it in capitals.
+        let named: Vec<&str> = find_refs(&workspace, "0000abcd-0000-4000-8002-00000000000b")
+            .iter()
+            .map(|o| o.path.as_str())
+            .collect();
+        assert_eq!(named, ["/w/r.yaml"]);
+    }
 }
 
 #[cfg(test)]

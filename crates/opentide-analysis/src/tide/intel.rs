@@ -507,7 +507,10 @@ fn inlay_hints_lines(source: &str, workspace: &[IndexedObject]) -> Vec<TideInlay
         if self_uuid.as_deref() == Some(m.as_str()) {
             continue;
         }
-        if let Some(obj) = workspace.iter().find(|o| o.uuid == m.as_str()) {
+        if let Some(obj) = workspace
+            .iter()
+            .find(|o| crate::tide::same_uuid(&o.uuid, m.as_str()))
+        {
             out.push(TideInlay {
                 position: offset_to_position(source, m.end()),
                 label: format!("{} {}", obj.object_type, obj.name),
