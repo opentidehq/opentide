@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **Object references resolve in any letter case in the editor.** `textDocument/definition` on a `detection_model`, an `objective.threats` entry or a `threat.chaining[].vector`, `textDocument/references`, document links, inlay hints, the reference lens and document highlights find the object when the UUID differs from the object's own only in case, as `opentide validate` does; `SignalLibrary::object` is one lookup by the first claim in index order ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
