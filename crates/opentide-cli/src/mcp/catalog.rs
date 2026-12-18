@@ -120,23 +120,14 @@ pub struct Found<'i> {
 /// case-insensitively (RFC 9562), an exact key first (`get_object`).
 pub fn get_object<'i>(index: &'i Index, uuid: &str) -> Option<Found<'i>> {
     let needle = uuid.trim();
-    let folded = needle.to_lowercase();
-    for family in FAMILIES {
-        let Some(bucket) = index.objects.get(family) else {
-            continue;
-        };
-        let hit = bucket
-            .get_key_value(needle)
-            .or_else(|| bucket.iter().find(|(key, _)| key.to_lowercase() == folded));
-        if let Some((key, object)) = hit {
-            return Some(Found {
-                family,
-                uuid: key,
-                body: object.root(),
-            });
-        }
-    }
-    None
+    FAMILIES.into_iter().find_map(|family| {
+        let object = index.object(family, needle)?;
+        Some(Found {
+            family,
+            uuid: object.uuid.as_str(),
+            body: object.root(),
+        })
+    })
 }
 
 /// The status of each platform block of a rule, sorted and once each
@@ -296,12 +287,7 @@ fn catalogue_family(index: &Index, uuid: &str) -> Option<&'static str> {
         ("rule", "rules"),
     ]
     .into_iter()
-    .find(|(family, _)| {
-        index
-            .objects
-            .get(*family)
-            .is_some_and(|bucket| bucket.contains_key(uuid))
-    })
+    .find(|(family, _)| index.object(family, uuid).is_some())
     .map(|(_, plural)| plural)
 }
 
@@ -334,6 +320,8 @@ type Edge = (String, &'static str, String, &'static str);
 /// objective) and `threat.chaining`.
 fn lineage_edges(index: &Index) -> Vec<Edge> {
     let mut edges: Vec<Edge> = Vec::new();
+    // A reference names its object in any case (RFC 0011): an edge ends at the object's own UUID.
+    let own = |uuid: &str| index.canonical(uuid).unwrap_or(uuid).to_owned();
     for (uuid, body) in opentide_workspace::coverage::bucket(index, "objective") {
         let threats = match body.get("objective") {
             Some(nested) if matches!(nested.value(), Value::Map(_)) => {
@@ -342,14 +330,14 @@ fn lineage_edges(index: &Index) -> Vec<Edge> {
             _ => Vec::new(),
         };
         for threat in threats {
-            edges.push((uuid.to_owned(), "objectives", threat, "threats"));
+            edges.push((uuid.to_owned(), "objectives", own(&threat), "threats"));
         }
     }
     for (uuid, body) in opentide_workspace::coverage::bucket(index, "rule") {
         for target in string_ids(body.get("detection_model")) {
             // A signal belongs to its objective: the rule joins that lineage.
             let objective = if catalogue_family(index, &target).is_some() {
-                target
+                own(&target)
             } else {
                 index
                     .signal(&target)
@@ -363,7 +351,7 @@ fn lineage_edges(index: &Index) -> Vec<Edge> {
             for vector in vectors {
                 let vector = vector.trim();
                 if !vector.is_empty() {
-                    edges.push((uuid.clone(), "threats", vector.to_owned(), "threats"));
+                    edges.push((uuid.clone(), "threats", own(vector), "threats"));
                 }
             }
         }
@@ -520,12 +508,20 @@ pub fn get_chaining(index: &Index, uuid: &str, depth: usize) -> Json {
     // Cut when the walk could still go on: an object `depth` hops away has
     // a neighbour that was not reached.
     let truncated = within_hops(&edges, node.uuid, depth.saturating_add(1)).len() > allowed.len();
+    let own = |uuid: &str| {
+        let uuid = uuid.trim();
+        index.canonical(uuid).unwrap_or(uuid).to_owned()
+    };
     let keeps = |uuid: &str| allowed.contains(uuid.trim());
     let narrow_relation = |relation: &IndexMap<String, Vec<String>>| {
         let kept: IndexMap<String, Vec<String>> = relation
             .iter()
             .map(|(name, vectors)| {
-                let vectors: Vec<String> = vectors.iter().filter(|v| keeps(v)).cloned().collect();
+                let vectors: Vec<String> = vectors
+                    .iter()
+                    .map(|v| own(v))
+                    .filter(|v| keeps(v))
+                    .collect();
                 (name.clone(), vectors)
             })
             .filter(|(_, vectors)| !vectors.is_empty())
@@ -552,7 +548,7 @@ pub fn get_chaining(index: &Index, uuid: &str, depth: usize) -> Json {
             relation
                 .values()
                 .flatten()
-                .map(|vector| vector.trim().to_owned())
+                .map(|vector| own(vector))
                 .filter(|vector| keeps(vector)),
         );
     }
@@ -1112,6 +1108,52 @@ mod tests {
         assert_eq!(graph.get("graph"), Some(lineage));
         let unknown = get_chaining(ws.index(), "nope", usize::MAX);
         assert_eq!(unknown.get("found"), Some(&Json::Bool(false)));
+    }
+
+    /// A threat, an objective and a rule whose UUIDs have letters, each reference to an object
+    /// written in capitals (RFC 0011: every UUID comparison ignores case, #4071).
+    fn lettered_ws() -> Workspace {
+        let threat = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let objective = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        index(&[
+            (
+                "objects/threats/t.yaml",
+                &format!(
+                    "name: T\nmetadata: {{uuid: {threat}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n"
+                ),
+            ),
+            (
+                "objects/objectives/o.yaml",
+                &format!(
+                    "name: O\nmetadata: {{uuid: {objective}, schema: objective::1.0}}\nobjective:\n  threats: [{}]\n",
+                    threat.to_uppercase()
+                ),
+            ),
+            (
+                "objects/rules/r.yaml",
+                &format!(
+                    "name: R\nmetadata: {{uuid: cccccccc-cccc-4ccc-8ccc-cccccccccccc, schema: rule::1.0}}\ndetection_model: {}\n",
+                    objective.to_uppercase()
+                ),
+            ),
+        ])
+    }
+
+    #[test]
+    fn an_object_is_found_and_chained_by_a_uuid_in_any_case() {
+        let ws = lettered_ws();
+        let objective = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let found = get_object(ws.index(), &objective.to_uppercase()).unwrap();
+        assert_eq!((found.family, found.uuid), ("objective", objective));
+        // The lineage of the rule, whose `detection_model` is in capitals, holds the objective and
+        // the threat the objective lists in capitals, each by its own UUID.
+        let rule = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        let chained = get_chaining(ws.index(), &rule.to_uppercase(), usize::MAX);
+        assert_eq!(chained.get("type"), Some(&Json::str("rule")), "{chained:?}");
+        assert_eq!(
+            lineage_ids(&chained),
+            ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", objective, rule]
+        );
     }
 
     const SIGNAL: &str = "44444444-4444-4444-8444-444444444444";

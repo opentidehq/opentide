@@ -170,6 +170,22 @@ pub fn tool(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
     summarise(&workspace)
 }
 
+/// The objectives that list each threat, by the threat's own UUID: `objective.threats`, as the
+/// index read the references. A threat is named in any case (RFC 0011).
+fn objectives_by_threat(index: &Index) -> HashMap<&str, Vec<&str>> {
+    let mut objectives_of: HashMap<&str, Vec<&str>> = HashMap::new();
+    for reference in &index.references {
+        if reference.kind == ReferenceKind::Threat {
+            let target = reference.target.trim();
+            objectives_of
+                .entry(index.canonical(target).unwrap_or(target))
+                .or_default()
+                .push(reference.from.as_str());
+        }
+    }
+    objectives_of
+}
+
 /// `graph` with `detail: "summary"`; the error is why `deployment.toml`
 /// does not read ([`release_statuses`]).
 pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
@@ -180,16 +196,7 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     let rules = bucket(index, "rule");
     let release = release_statuses(workspace)?;
 
-    // objective.threats, as the index read the references.
-    let mut objectives_of: HashMap<&str, Vec<&str>> = HashMap::new();
-    for reference in &index.references {
-        if reference.kind == ReferenceKind::Threat {
-            objectives_of
-                .entry(reference.target.trim())
-                .or_default()
-                .push(reference.from.as_str());
-        }
-    }
+    let objectives_of = objectives_by_threat(index);
     // Each objective's rules, a signal's rules counted for its objective;
     // and whether one of them is in production.
     let mut rules_of: HashMap<&str, usize> = HashMap::new();
@@ -232,6 +239,7 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     for (uuid, relation) in &index.chaining {
         for vector in relation.values().flatten() {
             let vector = vector.trim();
+            let vector = index.canonical(vector).unwrap_or(vector);
             if known.contains(uuid.as_str()) && known.contains(vector) {
                 chained.insert(uuid);
                 chained.insert(vector);
@@ -290,5 +298,56 @@ mod tests {
             detail("full"),
             Err("argument detail must be one of summary, not \"full\"".to_owned())
         );
+    }
+
+    /// A reference to an object names it in any case (RFC 0011, #4071): a threat an objective
+    /// lists in capitals is covered, and one a rule implements through that objective has a rule.
+    #[test]
+    fn a_reference_in_capitals_covers_its_threat_and_objective() {
+        let threat = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let objective = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write("/ws/.opentide/configurations/.keep", Vec::new());
+        fs.write(
+            "/ws/objects/threats/t.yaml",
+            format!("name: T\nmetadata: {{uuid: {threat}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n"),
+        );
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!(
+                "name: O\nmetadata: {{uuid: {objective}, schema: objective::1.0}}\nobjective:\n  threats: [{}]\n",
+                threat.to_uppercase()
+            ),
+        );
+        fs.write(
+            "/ws/objects/rules/r.yaml",
+            format!(
+                "name: R\nmetadata: {{uuid: cccccccc-cccc-4ccc-8ccc-cccccccccccc, schema: rule::1.0}}\ndetection_model: {}\n",
+                objective.to_uppercase()
+            ),
+        );
+        let workspace = Workspace::open(
+            std::sync::Arc::new(fs),
+            opentide_workspace::Options {
+                roots: opentide_workspace::RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..opentide_workspace::RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let graph = summarise(&workspace).unwrap();
+        for gap in [
+            "threats_without_objectives",
+            "threats_without_rules",
+            "objectives_without_rules",
+        ] {
+            assert_eq!(
+                graph.get(gap).and_then(|gap| gap.get("count")),
+                Some(&Json::from(0usize)),
+                "{gap}: {graph:?}"
+            );
+        }
     }
 }
