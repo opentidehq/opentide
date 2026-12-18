@@ -8,11 +8,11 @@ runs it alone (``Benchmarks (<engine>)``). The references are the newest
 succeeded on this run's CPU model: GitHub's runners of one class come on
 several CPU generations, and a 10% rule across two of them measures the
 hardware. ``cargo xtask bench --check`` holds each command to the median of
-them, or to the newest alone when it has fewer (xtask/src/bench/check.rs,
-``REFERENCE_RESULTS``): one fast runner's result is never the reference on
-its own (#3733). A job that failed its check is never a reference, so a
-regression stays red until it is fixed or the budgets are re-recorded on
-purpose.
+them; with fewer it compares with the newest alone as advice only, reported
+and never failed (xtask/src/bench/check.rs, ``REFERENCE_RESULTS``): one fast
+runner's result is never the reference on its own (#3733). A job that
+failed its check is never a reference, so a regression stays red until it
+is fixed or the budgets are re-recorded on purpose.
 
 Usage (bench.yml sets the environment)::
 

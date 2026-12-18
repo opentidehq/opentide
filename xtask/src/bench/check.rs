@@ -6,8 +6,13 @@
 //! - its median or peak RSS is more than `policy.regression` (10%) above the
 //!   median of the last [`REFERENCE_RESULTS`] (3) results of the base branch
 //!   (`BASE_BRANCH`) of the same engine, scale, seed and CPU model
-//!   (`--previous`: one report, or a JSON array of them), or above the last
-//!   one alone when fewer are comparable;
+//!   (`--previous`: one report, or a JSON array of them). With fewer than
+//!   three comparable results that measured the command, the last one alone
+//!   is compared with, but only as advice: the Δ column shows it and the row
+//!   says so when it is over the tolerance, and the run does not fail on it
+//!   (one sample cannot tell a slow runner from a regression, #3733). The
+//!   absolute budgets below, and the hold to an accepted change's numbers,
+//!   still gate;
 //! - for the `python` engine, more than `policy.regression` above the oracle
 //!   baseline recorded in the budgets (`baseline_s`, `baseline_rss_mib`), when
 //!   the report is of the baseline's scale and seed;
@@ -50,9 +55,12 @@ pub const BUDGETS_SCHEMA_VERSION: u32 = 1;
 /// workspace, run count and CPU model) a command is held to the median of
 /// (#3733): one runner that happened to be fast never sets the reference
 /// alone, and a red run never becomes one, so an outlier kept every night of
-/// its CPU model red. With fewer, the last one alone is the reference. Odd,
-/// so that the median is one of the results (`median` takes the middle of
-/// three). `scripts/ci/bench_reference.py` gathers as many.
+/// its CPU model red. With fewer, the last one alone is shown (the Δ column)
+/// but advisory: a relative miss against one sample is reported, never failed,
+/// since one sample cannot tell a runner from a regression and a red run never
+/// becomes the reference that would end it (#3733). Odd, so that the median is
+/// one of the results (`median` takes the middle of three).
+/// `scripts/ci/bench_reference.py` gathers as many.
 pub const REFERENCE_RESULTS: usize = 3;
 
 /// `tests/bench/budgets.toml`.
@@ -665,6 +673,10 @@ pub struct Row {
     /// The median against the base branch's last results (their median, or
     /// the last one alone), as a fraction.
     pub delta_previous: Option<f64>,
+    /// Whether `delta_previous` is against the last result alone: shown and
+    /// noted, never failed ([`REFERENCE_RESULTS`]), so it is no reference
+    /// that `--require-reference` can count.
+    pub previous_advisory: bool,
     /// The verdict.
     pub verdict: Verdict,
     /// Why it failed, or the note it carries.
@@ -789,8 +801,10 @@ pub fn check(budgets: &Budgets, report: &Report, previous: Option<&Report>) -> O
 /// [`check`] against the base branch's last results (`previous`, in any
 /// order), and with `require_reference` (CI) a failure for every measured
 /// command that no reference applies to (no baseline, no target, no
-/// comparable previous result), and for a report that names no CPU: a gate
-/// that compares with nothing must not pass.
+/// comparable previous result that gates), and for a report that names no CPU:
+/// a gate that compares with nothing must not pass. The last result alone is
+/// advisory ([`REFERENCE_RESULTS`]), so it is no reference here: a command
+/// held to nothing else fails rather than pass on a number that cannot fail it.
 pub fn check_with(
     budgets: &Budgets,
     report: &Report,
@@ -806,10 +820,16 @@ pub fn check_with(
         }
         for row in &mut outcome.rows {
             let measured = row.median_s.is_some();
-            if measured && row.budget_s.is_none() && row.delta_previous.is_none() {
-                let why = "no reference applies (no baseline, target or comparable previous \
-                           result): see the notes"
-                    .to_owned();
+            let gated_by_previous = row.delta_previous.is_some() && !row.previous_advisory;
+            if measured && row.budget_s.is_none() && !gated_by_previous {
+                let why = if row.previous_advisory {
+                    "no reference applies (no baseline or target, and fewer than 3 comparable \
+                     previous results: the last one alone is advisory)"
+                } else {
+                    "no reference applies (no baseline, target or comparable previous \
+                     result): see the notes"
+                }
+                .to_owned();
                 outcome.failures.push(format!("{}: {why}", row.id));
                 row.reasons.push(why);
                 row.verdict = Verdict::Fail;
@@ -967,7 +987,7 @@ impl Prior<'_> {
             None => self.comparable.first().map(|last| {
                 format!(
                     "commit {} (fewer than {REFERENCE_RESULTS} comparable results on this \
-                     CPU: the last one alone)",
+                     CPU: the last one alone, advisory)",
                     commits(&[last])
                 )
             }),
@@ -1066,10 +1086,10 @@ fn measured_in(report: &Report, id: &str) -> Option<Measured> {
 /// What a command's last-result column compares with.
 #[derive(Clone, Copy)]
 struct PriorNumbers {
-    /// The median and peak RSS it is held to.
+    /// The median and peak RSS it is compared with.
     numbers: Measured,
     /// Whether they are the median of the last [`REFERENCE_RESULTS`]
-    /// results, not the last one alone.
+    /// results, which gate, not the last one alone, which is advisory.
     of_median: bool,
 }
 
@@ -1100,7 +1120,8 @@ fn check_result(
         ));
     }
     // The median of the last results that measured the command (since its
-    // accepted change, if one is recorded); with fewer, the last one alone.
+    // accepted change, if one is recorded); with fewer, the last one alone,
+    // as advice only (`check_against_previous`).
     let since_acceptance: Vec<Measured> = prior
         .comparable
         .iter()
@@ -1142,7 +1163,8 @@ fn check_result(
             if held.is_some() && prior.comparable.len() >= REFERENCE_RESULTS {
                 notes.push(format!(
                     "{}: fewer than {REFERENCE_RESULTS} of the last comparable {} results \
-                     measured it (since its accepted change, if any): held to the last one alone",
+                     measured it (since its accepted change, if any): the last one alone is \
+                     advisory",
                     result.id,
                     base_branch()
                 ));
@@ -1190,6 +1212,7 @@ fn rows_of_missing_results(
                 budget_rss_bytes: None,
                 delta_reference: None,
                 delta_previous: None,
+                previous_advisory: false,
                 verdict: Verdict::Fail,
                 reasons: vec![why],
             });
@@ -1272,6 +1295,7 @@ fn check_one(
             budget_rss_bytes: None,
             delta_reference: None,
             delta_previous: None,
+            previous_advisory: false,
             verdict: Verdict::Pass,
             reasons: Vec::new(),
         },
@@ -1581,6 +1605,11 @@ fn check_oracle_baseline(
 }
 
 /// The measured median and RSS against the base branch's last results.
+///
+/// Against the median of [`REFERENCE_RESULTS`] results a miss fails the row.
+/// Against the last result alone it is advisory: the Δ column and a note on
+/// the row report it, and the verdict stays as the absolute budgets left it,
+/// since one sample cannot tell a runner from a regression (#3733).
 fn check_against_previous(
     check: &mut RowCheck<'_>,
     prior: PriorNumbers,
@@ -1599,13 +1628,15 @@ fn check_against_previous(
     };
     let floor_rss = policy.noise_floor_rss_mib * MIB;
     check.row.delta_previous = fraction(median, prior_median);
+    check.row.previous_advisory = !prior.of_median;
+    let mut misses = Vec::new();
     if regressed(
         median,
         prior_median,
         policy.regression,
         policy.noise_floor_s,
     ) {
-        check.fail(format!(
+        misses.push(format!(
             "median {median:.3} s is {:+.1}% against {against} {prior_median:.3} s \
              (more than {:.0}%)",
             (median / prior_median - 1.0) * 100.0,
@@ -1613,13 +1644,22 @@ fn check_against_previous(
         ));
     }
     if regressed(rss, prior_rss, policy.regression, floor_rss) {
-        check.fail(format!(
+        misses.push(format!(
             "peak RSS {:.1} MiB is {:+.1}% against {against} {:.1} MiB (more than {:.0}%)",
             rss / MIB,
             (rss / prior_rss - 1.0) * 100.0,
             prior_rss / MIB,
             policy.regression * 100.0
         ));
+    }
+    for miss in misses {
+        if prior.of_median {
+            check.fail(miss);
+        } else {
+            check.row.reasons.push(format!(
+                "advisory, not failed: {miss}; one sample cannot tell a runner from a regression"
+            ));
+        }
     }
 }
 
@@ -2000,8 +2040,10 @@ target_s = 0.03
         for since in [AFTER - 10, AFTER - 5] {
             let recorded = rust_at(0.4, 80.0, since);
             let outcome = check(&budgets, &rust_at(0.6, 90.0, AFTER), Some(&recorded));
-            assert!(!outcome.passed(), "{since}");
-            assert!(outcome.rows[0].delta_previous.is_some());
+            // Compared with (one result: shown, advisory), unlike the stale one.
+            assert!(outcome.passed(), "{since}: {:?}", outcome.failures);
+            assert!(outcome.rows[0].delta_previous.is_some(), "{since}");
+            assert!(outcome.rows[0].previous_advisory, "{since}");
         }
     }
 
@@ -2053,14 +2095,12 @@ target_s = 0.03
             "{:?}",
             outcome.notes
         );
+        // One result since the acceptance: compared with, as advice.
         let newer = rust_at(0.4, 80.0, AFTER - 1);
         let outcome = check(&budgets, &rust_at(0.6, 90.0, AFTER), Some(&newer));
-        assert!(!outcome.passed());
-        assert!(
-            outcome.failures[0].contains(&last_result()),
-            "{:?}",
-            outcome.failures
-        );
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert!(outcome.rows[0].reasons[0].contains(&last_result()));
+        assert!(outcome.rows[0].reasons[0].starts_with("advisory, not failed"));
     }
 
     /// While the stale result is skipped, the run is held to the accepted
@@ -2106,7 +2146,7 @@ target_s = 0.03
     }
 
     /// The acceptance is the rust engine's: a python run is still held to
-    /// its last result.
+    /// the median of its last results.
     #[test]
     fn an_accepted_change_applies_to_its_engine_only() {
         let budgets = accepted_budgets();
@@ -2118,6 +2158,11 @@ target_s = 0.03
             ],
         );
         previous.created_unix = BEFORE;
+        let previous_three = [BEFORE, BEFORE - 1, BEFORE - 2].map(|unix| {
+            let mut r = previous.clone();
+            r.created_unix = unix;
+            r
+        });
         let mut current = report(
             "python",
             vec![
@@ -2126,13 +2171,18 @@ target_s = 0.03
             ],
         );
         current.created_unix = AFTER;
-        let outcome = check(&budgets, &current, Some(&previous));
+        let outcome = check_with(&budgets, &current, &previous_three, false);
         assert!(!outcome.passed());
         assert!(
-            outcome.failures[0].contains(&last_result()),
+            outcome.failures[0].contains(&last_results()),
             "{:?}",
             outcome.failures
         );
+        // One result: compared with, as advice, not skipped as the rust one is.
+        let outcome = check(&budgets, &current, Some(&previous));
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert!(outcome.rows[0].delta_previous.is_some());
+        assert!(outcome.rows[0].reasons[0].contains(&last_result()));
     }
 
     /// An acceptance after the run checked is refused: a typo'd or future
@@ -2169,7 +2219,7 @@ target_s = 0.03
     }
 
     #[test]
-    fn a_regression_against_the_last_base_branch_result_fails() {
+    fn a_regression_against_the_last_base_branch_result_alone_is_advisory() {
         let previous = report(
             "python",
             vec![
@@ -2186,11 +2236,13 @@ target_s = 0.03
             ],
         );
         let outcome = check(&budgets(), &current, Some(&previous));
-        assert!(!outcome.passed());
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].verdict, Verdict::Pass);
+        assert!(outcome.rows[0].previous_advisory);
         assert!(
-            outcome.failures[0].contains(&last_result()),
+            outcome.rows[0].reasons[0].contains(&last_result()),
             "{:?}",
-            outcome.failures
+            outcome.rows[0].reasons
         );
         let delta = outcome.rows[0].delta_previous.unwrap();
         assert!((delta - 0.2).abs() < 1e-9, "{delta}");
@@ -2394,16 +2446,38 @@ target_s = 0.03
             edit(&mut r);
             assert!(!check_with(&budgets(), &r, &[], true).passed());
         }
-        // A comparable previous result is a reference.
-        let mut r = report("python", vec![measured("validate_clean", 3.0, 170.0)]);
-        r.oracle = Some("opentide 0.24.0".into());
-        let previous = r.clone();
-        let outcome = check_with(&budgets(), &r, std::slice::from_ref(&previous), true);
-        assert!(
-            !outcome.failures.iter().any(|f| f.contains("no reference")),
-            "{:?}",
-            outcome.failures
+        // Three comparable previous results gate (their median): a reference.
+        let mut r = report(
+            "python",
+            vec![
+                measured("validate_clean", 3.0, 170.0),
+                measured("explain", 0.2, 33.0),
+            ],
         );
+        r.oracle = Some("opentide 0.24.0".into());
+        let three = vec![r.clone(), r.clone(), r.clone()];
+        let outcome = check_with(&budgets(), &r, &three, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        // The last result alone is advisory (#3733): shown, but no reference a
+        // required gate can count, so a command held to nothing else still
+        // fails and the gate cannot be turned off by a thin history.
+        for previous in [&three[..1], &three[..2]] {
+            let outcome = check_with(&budgets(), &r, previous, true);
+            assert!(outcome.rows[0].delta_previous.is_some());
+            assert!(outcome.rows[0].previous_advisory);
+            assert_eq!(outcome.failures.len(), 2, "{:?}", outcome.failures);
+            assert!(
+                outcome
+                    .failures
+                    .iter()
+                    .all(|f| f.contains("no reference applies")
+                        && f.contains("the last one alone is advisory")),
+                "{:?}",
+                outcome.failures
+            );
+            // Without --require-reference (locally) it is only advice.
+            assert!(check_with(&budgets(), &r, previous, false).passed());
+        }
         // No CPU model fails on CI; the baseline report itself passes.
         let mut r = report(
             "python",
@@ -2721,12 +2795,16 @@ target_s = 0.03
         );
         // Past the waived RSS + 10%: fails.
         assert!(!check(&waived, &rust(0.9, 160.0), None).passed());
-        // A regression against the last result is never waived.
-        let last = rust(0.6, 140.0);
-        let outcome = check(&waived, &rust(0.9, 140.0), Some(&last));
+        // A regression against the median of the last results is never waived.
+        let last = [AFTER - 1, AFTER - 2, AFTER - 3].map(|unix| {
+            let mut r = rust(0.6, 140.0);
+            r.created_unix = unix;
+            r
+        });
+        let outcome = check_with(&waived, &rust(0.9, 140.0), &last, false);
         assert!(!outcome.passed());
         assert!(
-            outcome.failures.iter().any(|f| f.contains(&last_result())),
+            outcome.failures.iter().any(|f| f.contains(&last_results())),
             "{:?}",
             outcome.failures
         );
@@ -2914,18 +2992,20 @@ target_s = 0.03
         assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.49 - 1.0));
         assert_eq!(outcome.previous, Some(median_label(["a", "b", "c"])));
         assert!(outcome.notes.is_empty(), "{:?}", outcome.notes);
-        // Against the outlier alone, both fail.
+        // Against the outlier alone, both are over: advice, not a failure.
         let alone = check(&budgets(), &current, Some(&previous[2]));
+        assert!(alone.passed(), "{:?}", alone.failures);
         assert_eq!(
-            alone.failures,
+            alone.rows[0].reasons,
             [
                 format!(
-                    "validate_clean: median 0.530 s is +32.5% against {} 0.400 s (more than 10%)",
+                    "advisory, not failed: median 0.530 s is +32.5% against {} 0.400 s (more \
+                     than 10%); one sample cannot tell a runner from a regression",
                     last_result()
                 ),
                 format!(
-                    "validate_clean: peak RSS 87.0 MiB is +45.0% against {} 60.0 MiB (more \
-                     than 10%)",
+                    "advisory, not failed: peak RSS 87.0 MiB is +45.0% against {} 60.0 MiB \
+                     (more than 10%); one sample cannot tell a runner from a regression",
                     last_result()
                 ),
             ]
@@ -2964,15 +3044,19 @@ target_s = 0.03
     /// 1.5 MiB rise on 5 MiB passes under it, a 4 MiB rise fails over it.
     #[test]
     fn the_previous_rss_is_held_to_the_floor_in_mebibytes() {
-        let previous = rust_at(0.50, 5.0, AFTER - 1);
-        let within = check(&budgets(), &rust_at(0.50, 6.5, AFTER), Some(&previous));
+        let previous = vec![
+            rust_of("a", 0.50, 5.0, AFTER - 1),
+            rust_of("b", 0.50, 5.0, AFTER - 2),
+            rust_of("c", 0.50, 5.0, AFTER - 3),
+        ];
+        let within = check_with(&budgets(), &rust_at(0.50, 6.5, AFTER), &previous, false);
         assert!(within.passed(), "{:?}", within.failures);
-        let over = check(&budgets(), &rust_at(0.50, 9.0, AFTER), Some(&previous));
+        let over = check_with(&budgets(), &rust_at(0.50, 9.0, AFTER), &previous, false);
         assert_eq!(
             over.failures,
             [format!(
                 "validate_clean: peak RSS 9.0 MiB is +80.0% against {} 5.0 MiB (more than 10%)",
-                last_result()
+                last_results()
             )]
         );
     }
@@ -3008,19 +3092,15 @@ target_s = 0.03
             rust_of("b", 0.49, 80.0, AFTER - 5),
             rust_of("a", 0.40, 80.0, AFTER - 4),
         ];
-        let outcome = check_with(&budgets(), &current, &previous, true);
-        assert_eq!(
-            outcome.failures,
-            [format!(
-                "validate_clean: median 0.530 s is +32.5% against {} 0.400 s (more than 10%)",
-                last_result()
-            )]
-        );
+        let outcome = check_with(&budgets(), &current, &previous, false);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.40 - 1.0));
+        assert!(outcome.rows[0].reasons[0].contains("+32.5% against"));
         assert_eq!(
             outcome.previous.as_deref(),
             Some(
                 "commit aaaaaaaaaaaa (fewer than 3 comparable results on this CPU: the last \
-                 one alone)"
+                 one alone, advisory)"
             )
         );
 
@@ -3041,9 +3121,10 @@ target_s = 0.03
 
     /// With fewer than three comparable results (one of three measured
     /// before the recorded reference, or two given), the last one alone is
-    /// the reference, as it was before the median.
+    /// compared with, but only as advice (#3733): the Δ column and a note on
+    /// the row, never a failure.
     #[test]
-    fn fewer_than_three_comparable_results_fall_back_to_the_last_one() {
+    fn fewer_than_three_comparable_results_are_compared_with_the_last_one_as_advice() {
         let budgets = referenced_budgets(AFTER - 10);
         let current = rust_at(0.53, 80.0, AFTER);
         let stale = rust_of("c", 0.49, 80.0, BEFORE);
@@ -3058,20 +3139,25 @@ target_s = 0.03
                 rust_of("a", 0.40, 80.0, AFTER - 4),
             ],
         ] {
+            // The row has a budget, so --require-reference is met by that.
             let outcome = check_with(&budgets, &current, &previous, true);
+            assert!(outcome.passed(), "{:?}", outcome.failures);
+            assert_eq!(outcome.rows[0].verdict, Verdict::Pass);
+            assert!(outcome.rows[0].previous_advisory);
+            assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.40 - 1.0));
             assert_eq!(
-                outcome.failures,
+                outcome.rows[0].reasons,
                 [format!(
-                    "validate_clean: median 0.530 s is +32.5% against {} 0.400 s (more than 10%)",
+                    "advisory, not failed: median 0.530 s is +32.5% against {} 0.400 s (more \
+                     than 10%); one sample cannot tell a runner from a regression",
                     last_result()
                 )]
             );
-            assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.40 - 1.0));
             assert_eq!(
                 outcome.previous.as_deref(),
                 Some(
                     "commit aaaaaaaaaaaa (fewer than 3 comparable results on this CPU: the \
-                     last one alone)"
+                     last one alone, advisory)"
                 )
             );
             assert!(outcome.notes.is_empty(), "{:?}", outcome.notes);
@@ -3097,6 +3183,109 @@ target_s = 0.03
                 last_result()
             )]
         );
+    }
+
+    /// #3733, the deadlock: a CPU model with one fast earlier result stayed
+    /// red every night, because a red run never becomes the reference. One
+    /// comparable result 25% faster is reported (the Δ column, a note on the
+    /// row, the summary) and does not fail the run; the absolute budget still
+    /// does.
+    #[test]
+    fn one_faster_result_is_reported_as_advisory_and_does_not_fail_the_run() {
+        // 0.60 s against 0.48 s is +25%, over the 10% tolerance.
+        let previous = rust_of("a", 0.48, 90.0, AFTER - 1);
+        let current = rust_at(0.60, 90.0, AFTER);
+        let outcome = check_with(&budgets(), &current, std::slice::from_ref(&previous), true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        let row = &outcome.rows[0];
+        assert_eq!(row.verdict, Verdict::Pass);
+        assert!(row.previous_advisory);
+        let delta = row.delta_previous.unwrap();
+        assert!((delta - 0.25).abs() < 1e-9, "{delta}");
+        assert_eq!(
+            row.reasons,
+            [format!(
+                "advisory, not failed: median 0.600 s is +25.0% against {} 0.480 s (more than \
+                 10%); one sample cannot tell a runner from a regression",
+                last_result()
+            )]
+        );
+        let summary = summary_markdown(&outcome, &current);
+        assert!(summary.contains("passed"), "{summary}");
+        assert!(summary.contains("+25.0%"), "{summary}");
+        assert!(summary.contains("advisory"), "{summary}");
+
+        // The same result still gates the absolute budget: 0.8 s is over the
+        // 0.7 s target + 10%.
+        let slow = rust_at(0.80, 90.0, AFTER);
+        let outcome = check_with(&budgets(), &slow, std::slice::from_ref(&previous), true);
+        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        assert!(outcome.failures[0].contains("over the target"));
+    }
+
+    /// The median of three keeps gating as before: the same +25% against
+    /// three comparable results fails.
+    #[test]
+    fn a_median_of_three_results_25_percent_faster_still_fails() {
+        let previous = vec![
+            rust_of("a", 0.48, 90.0, AFTER - 1),
+            rust_of("b", 0.48, 90.0, AFTER - 2),
+            rust_of("c", 0.48, 90.0, AFTER - 3),
+        ];
+        let outcome = check_with(&budgets(), &rust_at(0.60, 90.0, AFTER), &previous, true);
+        assert_eq!(
+            outcome.failures,
+            [format!(
+                "validate_clean: median 0.600 s is +25.0% against {} 0.480 s (more than 10%)",
+                last_results()
+            )]
+        );
+        assert_eq!(outcome.rows[0].verdict, Verdict::Fail);
+        assert!(!outcome.rows[0].previous_advisory);
+        assert_eq!(outcome.previous, Some(median_label(["a", "b", "c"])));
+    }
+
+    /// `--require-reference` cannot be turned off by a thin history: where a
+    /// command has no budget that applies (a workspace of the report's own,
+    /// no plan target), the last result alone is no reference, so the command
+    /// fails; three results are one.
+    #[test]
+    fn the_last_result_alone_is_no_reference_for_require_reference() {
+        let mut current = rust_at(0.60, 90.0, AFTER);
+        current.seed = None;
+        let mut previous: Vec<Report> = ["a", "b", "c"]
+            .iter()
+            .enumerate()
+            .map(|(i, sha)| {
+                let mut r = rust_of(sha, 0.60, 90.0, AFTER - 1 - i as u64);
+                r.seed = None;
+                r
+            })
+            .collect();
+        // `incomparable` refuses a workspace of its own: nothing compares.
+        let outcome = check_with(&budgets(), &current, &previous, true);
+        assert!(!outcome.passed());
+        assert!(outcome.failures.iter().all(|f| f.contains("no reference")));
+        // The heavy workspace at another scale has no target either, but its
+        // previous results compare: three gate, one is advisory only.
+        current.seed = Some(SEED_OF_TARGETS);
+        current.scale = 10;
+        for r in &mut previous {
+            r.seed = Some(SEED_OF_TARGETS);
+            r.scale = 10;
+        }
+        let outcome = check_with(&budgets(), &current, &previous, true);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        for fewer in [&previous[..1], &previous[..2]] {
+            let outcome = check_with(&budgets(), &current, fewer, true);
+            assert_eq!(outcome.failures.len(), 2, "{:?}", outcome.failures);
+            assert!(
+                outcome.failures.iter().all(|f| f.contains("advisory")),
+                "{:?}",
+                outcome.failures
+            );
+            assert!(check_with(&budgets(), &current, fewer, false).passed());
+        }
     }
 
     /// Exactly +10% over the median passes; any more fails, for the time
@@ -3152,12 +3341,14 @@ target_s = 0.03
         ];
         let outcome = check_with(&budgets, &current, &two, true);
         assert_eq!(outcome.rows[0].delta_previous, Some(0.53 / 0.40 - 1.0));
-        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        assert!(outcome.passed(), "{:?}", outcome.failures);
+        assert!(outcome.rows[0].previous_advisory);
+        assert!(!outcome.rows[1].previous_advisory);
         assert_eq!(
             outcome.notes,
             [
                 "validate_clean: fewer than 3 of the last comparable base-branch results \
-              measured it (since its accepted change, if any): held to the last one alone"
+              measured it (since its accepted change, if any): the last one alone is advisory"
             ]
         );
         // The other command, measured by all three, takes their median.

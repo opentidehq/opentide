@@ -421,8 +421,9 @@ trigger stays harmless.
   --check --require-reference` against `tests/bench/budgets.toml` and the `bench-<engine>`
   artifacts of the last three successful runs on the comparison base, `BASE_BRANCH`
   (`development`), on the same CPU (`scripts/ci/bench_reference.py`; each command is held to
-  their median, or to the last one alone while there are fewer: #3733)
-  (a command compared with nothing fails). The rules
+  their median; while there are fewer, the last one alone is shown and advisory, never a
+  failure: #3733)
+  (a command held to nothing but that one result fails). The rules
   (10% over the base branch's last results or the oracle baseline of the runner's CPU, the absolute
   plan section 11 target for `rust`, the noise floor, the ceiling on an unrecorded CPU, the
   waiver) are in [`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench"; the table lands in the job
