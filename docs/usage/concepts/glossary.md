@@ -16,7 +16,7 @@ The terms and acronyms you will meet across the opentide docs, defined once. Whe
 : A description of *what you defend against*: an actor, technique, or attack surface, with impact and viability ratings. Schema identifier `threat::1.0`.
 
 **Objective (DOM — Detection Objective Model)**
-: A *detection goal* and the **signals** that satisfy it. An objective references the threats it covers. Schema identifier `objective::1.0`.
+: A *detection goal* and the **signals** that satisfy it. An objective references the threats it covers. Schema identifier `objective::1.0`, or `objective::1.1`, which also lets a signal entry reuse a signal another objective defines.
 
 **Rule (MDR — Managed Detection Rule)**
 : A *deployable detection*, carrying per-platform query configurations and a status. A rule references the objective it implements, or one signal under that objective, via `detection_model`. Schema identifier `rule::1.0`.

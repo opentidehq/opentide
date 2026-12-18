@@ -29,15 +29,18 @@ pub enum ObjectKind {
     ThreatV1_0,
     /// `objective::1.0`.
     ObjectiveV1_0,
+    /// `objective::1.1`.
+    ObjectiveV1_1,
 }
 
 impl ObjectKind {
     /// Every kind, newest rule last.
-    pub const ALL: [ObjectKind; 4] = [
+    pub const ALL: [ObjectKind; 5] = [
         ObjectKind::RuleV1_0,
         ObjectKind::RuleV1_1,
         ObjectKind::ThreatV1_0,
         ObjectKind::ObjectiveV1_0,
+        ObjectKind::ObjectiveV1_1,
     ];
 
     /// The family `metadata.schema` names (`rule`, `threat`, `objective`).
@@ -45,7 +48,7 @@ impl ObjectKind {
         match self {
             ObjectKind::RuleV1_0 | ObjectKind::RuleV1_1 => "rule",
             ObjectKind::ThreatV1_0 => "threat",
-            ObjectKind::ObjectiveV1_0 => "objective",
+            ObjectKind::ObjectiveV1_0 | ObjectKind::ObjectiveV1_1 => "objective",
         }
     }
 
@@ -56,6 +59,7 @@ impl ObjectKind {
             ObjectKind::RuleV1_1 => "rule::1.1",
             ObjectKind::ThreatV1_0 => "threat::1.0",
             ObjectKind::ObjectiveV1_0 => "objective::1.0",
+            ObjectKind::ObjectiveV1_1 => "objective::1.1",
         }
     }
 }
@@ -412,10 +416,44 @@ fn signal(draw: &mut Draw<'_, '_>) -> Json {
     signal
 }
 
-/// A detection objective with one to three signals.
+/// A binding: an entry of `objective::1.1`'s signals that reuses a signal another objective
+/// defines. The UUID names no signal here: only a workspace resolves it (#2775).
+fn binding(draw: &mut Draw<'_, '_>) -> Json {
+    Json::object([("reuse", Json::Str(draw.uuid()))])
+}
+
+/// One entry of an `objective::1.1`'s signals: a binding about one time in three, else a
+/// definition.
+fn signal_entry(draw: &mut Draw<'_, '_>) -> Json {
+    if draw.chance(1, BINDING_ONE_IN) {
+        binding(draw)
+    } else {
+        signal(draw)
+    }
+}
+
+/// How often an `objective::1.1` entry is a binding: one in this many.
+const BINDING_ONE_IN: u8 = 3;
+
+/// A detection objective, `objective::1.0`, with one to three signals.
 pub fn objective(draw: &mut Draw<'_, '_>) -> Json {
+    objective_of(draw, "objective::1.0", signal)
+}
+
+/// A detection objective, `objective::1.1`, with one to three entries, each a definition or a
+/// binding.
+pub fn objective_v1_1(draw: &mut Draw<'_, '_>) -> Json {
+    objective_of(draw, "objective::1.1", signal_entry)
+}
+
+/// An objective of revision `schema`, with one to three entries drawn by `entry`.
+fn objective_of(
+    draw: &mut Draw<'_, '_>,
+    schema: &str,
+    entry: fn(&mut Draw<'_, '_>) -> Json,
+) -> Json {
     let count = 1 + draw.below(3);
-    let signals = (0..count).map(|_| signal(draw)).collect();
+    let signals = (0..count).map(|_| entry(draw)).collect();
     let mut body = Json::object([
         ("priority", Json::str(draw.pick(&["Low", "Medium", "High"]))),
         ("type", Json::str("Threat")),
@@ -442,7 +480,7 @@ pub fn objective(draw: &mut Draw<'_, '_>) -> Json {
     }
     let mut objective = Json::object([
         ("name", Json::Str(draw.name())),
-        ("metadata", metadata(draw, "objective::1.0", false, false)),
+        ("metadata", metadata(draw, schema, false, false)),
         ("objective", body),
     ]);
     if let Json::Object(map) = &mut objective
@@ -460,6 +498,7 @@ pub fn valid(draw: &mut Draw<'_, '_>, kind: ObjectKind) -> Json {
         ObjectKind::RuleV1_1 => rule(draw, true),
         ObjectKind::ThreatV1_0 => threat(draw),
         ObjectKind::ObjectiveV1_0 => objective(draw),
+        ObjectKind::ObjectiveV1_1 => objective_v1_1(draw),
     }
 }
 

@@ -9,7 +9,10 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::node::{self, Document};
-use crate::objects::{ObjectReferences, Organisation, RuleConfigurations, RuleResponse, Version};
+use crate::objects::{
+    DetectionSignal, ObjectReferences, ObjectiveBody, ObjectiveComposition, Organisation,
+    RuleConfigurations, RuleResponse, SignalBinding, SignalData, SignalEntry, Version,
+};
 use crate::pins::Pins;
 use crate::revisions::{self, Kind, REVISIONS, Selection};
 
@@ -161,10 +164,127 @@ fn rule_v1_1() -> impl Strategy<Value = RuleV1_1> {
         })
 }
 
+/// A UUID v4, as `objective::1.1` requires of a definition.
+fn uuid_v4() -> impl Strategy<Value = String> {
+    "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+}
+
+fn signal() -> BoxedStrategy<DetectionSignal> {
+    (
+        (text(), uuid_v4(), text(), text(), text()),
+        prop::collection::vec(text(), 0..3),
+        prop::option::of(any::<i64>()),
+        prop::option::of(text()),
+        (
+            text(),
+            text(),
+            prop::option::of(prop::collection::vec(text(), 0..2)),
+        ),
+    )
+        .prop_map(
+            |(
+                (name, uuid, description, severity, methodology),
+                entities,
+                effort,
+                parent,
+                (availability, requirements, logsources),
+            )| DetectionSignal {
+                name,
+                uuid,
+                description,
+                severity,
+                data: SignalData {
+                    availability,
+                    requirements,
+                    logsources,
+                },
+                methodology,
+                entities,
+                effort,
+                detectors: None,
+                examples: None,
+                parent,
+            },
+        )
+        .boxed()
+}
+
+/// An `objective::1.0` object: signals are definitions.
+fn objective_v1_0() -> BoxedStrategy<ObjectiveV1_0> {
+    (
+        (text(), metadata_v1_0(), text(), text(), text(), text()),
+        prop::collection::vec(signal(), 1..4),
+        (text(), text()),
+        prop::option::of(text()),
+        prop::option::of(prop::collection::vec(text(), 0..3)),
+        prop::option::of(references()),
+    )
+        .prop_map(
+            |(
+                (name, mut metadata, priority, r#type, description, _),
+                signals,
+                (strategy, composition_description),
+                investment,
+                threats,
+                references,
+            )| {
+                metadata.schema_id = ObjectiveV1_0::SCHEMA_IDENTIFIER.to_owned();
+                ObjectiveV1_0 {
+                    name,
+                    metadata,
+                    objective: ObjectiveBody {
+                        priority,
+                        r#type,
+                        description,
+                        signals,
+                        composition: ObjectiveComposition {
+                            strategy,
+                            description: composition_description,
+                        },
+                        investment,
+                        threats,
+                        mitre_attack: None,
+                    },
+                    references,
+                }
+            },
+        )
+        .boxed()
+}
+
+/// An `objective::1.1` object: a migrated `objective::1.0` with bindings
+/// interleaved among the definitions.
+fn objective_v1_1() -> BoxedStrategy<ObjectiveV1_1> {
+    (
+        objective_v1_0(),
+        prop::collection::vec(
+            (
+                0usize..4,
+                "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+            ),
+            0..3,
+        ),
+    )
+        .prop_map(|(objective, bindings)| {
+            let mut objective = ObjectiveV1_1::from(objective);
+            for (at, reuse) in bindings {
+                let at = at.min(objective.objective.signals.len());
+                objective
+                    .objective
+                    .signals
+                    .insert(at, SignalEntry::Binding(SignalBinding { reuse }));
+            }
+            objective
+        })
+        .boxed()
+}
+
 fn object() -> impl Strategy<Value = TideObject> {
     prop_oneof![
         rule_v1_0().prop_map(|rule| TideObject::RuleV1_0(Box::new(rule))),
         rule_v1_1().prop_map(|rule| TideObject::RuleV1_1(Box::new(rule))),
+        objective_v1_0().prop_map(|objective| TideObject::ObjectiveV1_0(Box::new(objective))),
+        objective_v1_1().prop_map(|objective| TideObject::ObjectiveV1_1(Box::new(objective))),
     ]
 }
 
@@ -189,6 +309,7 @@ fn valid(object: &TideObject) -> Result<(), garde::Report> {
         TideObject::RuleV1_1(rule) => rule.validate_with(&pins),
         TideObject::ThreatV1_0(threat) => threat.validate_with(&pins),
         TideObject::ObjectiveV1_0(objective) => objective.validate_with(&pins),
+        TideObject::ObjectiveV1_1(objective) => objective.validate_with(&pins),
     }
 }
 
@@ -270,6 +391,23 @@ const RULE_1_0: &str = "name: Rule\nmetadata:\n  uuid: 00000000-0000-4000-8000-0
                         references: {public: {1: https://x}}\ndetection_model: m\n\
                         response: {alert_severity: Low}\nconfigurations: {splunk: {status: STAGING, query: q}}\n";
 
+/// Two definitions, with a threat and a technique, in an objective of `objective::1.0`.
+const OBJECTIVE_1_0: &str = "name: Objective\nmetadata:\n  \
+    uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.0\n  version: '2.1'\n  \
+    created: '2026-01-01'\n  modified: '2026-01-02'\n  tlp: amber\n  author: A\n  \
+    contributors: [B]\n  organisation: {uuid: o, name: Org}\n\
+    objective:\n  priority: High\n  type: Threat\n  description: obj\n  investment: Low\n  \
+    threats: [00000000-0000-4000-8000-0000000000aa]\n  mitre_attack: [T1059]\n  \
+    composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    \
+    - name: First\n      uuid: 00000000-0000-4000-8000-000000000011\n      description: one\n      \
+    severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      \
+    effort: 3\n      parent: 00000000-0000-4000-8000-000000000012\n      \
+    data:\n        availability: Complete\n        requirements: logs\n    \
+    - name: Second\n      uuid: 00000000-0000-4000-8000-000000000012\n      description: two\n      \
+    severity: High\n      methodology: analytics\n      entities: [Host::Process]\n      \
+    data:\n        availability: Partial\n        requirements: more logs\n\
+    references: {public: {1: https://x}}\n";
+
 fn read_object(text: &str, family: &str) -> TideObject {
     let document = node::load(text).unwrap();
     revisions::read(&document, family).unwrap().result.unwrap()
@@ -297,10 +435,97 @@ fn rule_1_0_migrates_to_rule_1_1_field_for_field() {
 }
 
 #[test]
+fn objective_1_0_migrates_to_objective_1_1_with_every_signal_a_definition() {
+    let TideObject::ObjectiveV1_0(source) = read_object(OBJECTIVE_1_0, "objective") else {
+        panic!("objective::1.0")
+    };
+    let migrated = ObjectiveV1_1::from((*source).clone());
+    // Only `metadata.schema` changes: `metadata.version` is the instance's content version.
+    assert_eq!(migrated.metadata.schema_id, "objective::1.1");
+    assert_eq!(migrated.metadata.version, source.metadata.version);
+    assert_eq!(migrated.metadata.uuid, source.metadata.uuid);
+    assert_eq!(migrated.metadata.created, source.metadata.created);
+    assert_eq!(migrated.metadata.tlp, source.metadata.tlp);
+    assert_eq!(migrated.objective.signals.len(), 2);
+    for (entry, signal) in migrated
+        .objective
+        .signals
+        .iter()
+        .zip(&source.objective.signals)
+    {
+        assert_eq!(entry, &SignalEntry::Definition(signal.clone()));
+    }
+    assert_eq!(migrated.bindings().count(), 0);
+    assert_eq!(
+        migrated.signal_uuids(),
+        [
+            "00000000-0000-4000-8000-000000000011",
+            "00000000-0000-4000-8000-000000000012"
+        ]
+    );
+    // The same document, as objective::1.1, reads as the migrated object.
+    let TideObject::ObjectiveV1_1(expected) = read_object(
+        &OBJECTIVE_1_0.replace("objective::1.0", "objective::1.1"),
+        "objective",
+    ) else {
+        panic!("objective::1.1")
+    };
+    assert_eq!(migrated, *expected);
+    // Through the registry: the document's text differs in `metadata.schema` only.
+    let step = read_object(OBJECTIVE_1_0, "objective").step().unwrap();
+    assert_eq!(step, TideObject::ObjectiveV1_1(Box::new(migrated)));
+    assert_eq!(
+        serde_json::to_value(&step).unwrap()["metadata"]["schema"],
+        "objective::1.1"
+    );
+}
+
+#[test]
+fn an_objective_without_signals_migrates_to_an_objective_without_entries() {
+    let TideObject::ObjectiveV1_0(mut source) = read_object(OBJECTIVE_1_0, "objective") else {
+        panic!("objective::1.0")
+    };
+    source.objective.signals.clear();
+    let migrated = ObjectiveV1_1::from(*source);
+    assert!(migrated.objective.signals.is_empty());
+    assert!(migrated.signal_uuids().is_empty());
+}
+
+#[test]
+fn a_signal_uuid_that_objective_1_0_let_through_is_invalid_uuid_once_migrated() {
+    // `objective::1.0` does not check a definition's `uuid`; migration only rewrites
+    // `metadata.schema`, so the migrated object carries the finding `objective::1.1` makes.
+    let v1 = "00000000-0000-1000-8000-000000000011";
+    let text = OBJECTIVE_1_0.replace("00000000-0000-4000-8000-000000000011", v1);
+    let TideObject::ObjectiveV1_0(source) = read_object(&text, "objective") else {
+        panic!("objective::1.0")
+    };
+    let migrated = ObjectiveV1_1::from(*source);
+    assert_eq!(migrated.signal_uuids()[0], v1);
+    let yaml = node::to_yaml(&migrated).unwrap();
+    let document = node::load(&yaml).unwrap();
+    let errors = revisions::read(&document, "objective")
+        .unwrap()
+        .result
+        .unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].field_path(),
+        ["objective", "signals", "0", "uuid"]
+    );
+    assert_eq!(errors[0].code(crate::Surface::Object), "invalid_uuid");
+}
+
+#[test]
 fn every_revision_but_the_newest_has_one_step_to_the_next() {
     let samples = [
         read_object(RULE_1_0, "rule"),
         read_object(&RULE_1_0.replace("rule::1.0", "rule::1.1"), "rule"),
+        read_object(OBJECTIVE_1_0, "objective"),
+        read_object(
+            &OBJECTIVE_1_0.replace("objective::1.0", "objective::1.1"),
+            "objective",
+        ),
     ];
     for revision in REVISIONS
         .iter()
@@ -312,7 +537,7 @@ fn every_revision_but_the_newest_has_one_step_to_the_next() {
             .iter()
             .find(|sample| sample.schema_identifier() == revision.identifier)
         else {
-            // Threat and objective have one revision each: nothing to step.
+            // Threat has one revision: nothing to step.
             assert_eq!(family.len(), 1, "{}", revision.identifier);
             continue;
         };

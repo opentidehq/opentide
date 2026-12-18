@@ -25,6 +25,7 @@ use opentide_schema::migration;
 use opentide_schema::node;
 use opentide_schema::revisions::{self, Selection, TideObject, dispatch};
 use opentide_schema::vocab::{Version, Vocabulary, parse_version};
+use opentide_schema::{SchemaError, Surface};
 
 use crate::Target;
 use crate::generate::config::{self, Config};
@@ -161,10 +162,11 @@ const SCHEMAS: &[&str] = &[
     "rule::1.1",
     "threat::1.0",
     "objective::1.0",
+    "objective::1.1",
     "rule::7.0",
     "rule::0.9",
     "threat::2.0",
-    "objective::1.1",
+    "objective::7.0",
     "Rule::1.1",
     "rule",
     "rule::",
@@ -260,6 +262,22 @@ fn entry_count(document: &node::Document) -> usize {
     })
 }
 
+/// Whether `error` is `invalid_uuid` at the `uuid` of an `objective.signals` entry: what
+/// `objective::1.1` says of a definition that `objective::1.0` let through
+/// (`From<ObjectiveV1_0> for ObjectiveV1_1` keeps the definition as it was).
+fn is_migrated_signal_uuid(error: &SchemaError) -> bool {
+    let path = error.field_path();
+    error.code(Surface::Object) == opentide_core::codes::INVALID_UUID
+        && matches!(
+            path.as_slice(),
+            [objective, signals, index, uuid]
+                if objective == "objective"
+                    && signals == "signals"
+                    && index.parse::<usize>().is_ok()
+                    && uuid == "uuid"
+        )
+}
+
 /// Returns how many revisions of the family the object was migrated towards.
 fn migrate(family: &str, selection: &Selection, object: &TideObject) -> usize {
     let newest = revisions::newest(family).map(|revision| revision.identifier);
@@ -272,17 +290,30 @@ fn migrate(family: &str, selection: &Selection, object: &TideObject) -> usize {
     // Migrating twice changes nothing.
     oracles::idempotent(|object: &TideObject| object.clone().into_newest(), object);
     // A migrated object validates: it is written, read back through the
-    // registry, and is the same object.
+    // registry, and is the same object. The one exception is a signal definition's `uuid` on
+    // an `objective::1.0` that is not a UUIDv4: the old revision does not check it, migration
+    // rewrites `metadata.schema` and nothing else, and `objective::1.1` reports it as
+    // `invalid_uuid` at that `uuid`. Such an object reads back with only those findings, and
+    // the rest of it is held by the read that reported nothing else.
+    let from = selection.revision().identifier;
     oracles::round_trip(
         |yaml: &String| {
             let document = node::load(yaml).map_err(|e| format!("loads: {e:?}"))?;
             let read = revisions::read(&document, family).map_err(|e| format!("selects: {e}"))?;
-            read.result.map_err(|e| format!("converts: {e:?}"))
+            match read.result {
+                Err(errors)
+                    if from == "objective::1.0"
+                        && !errors.is_empty()
+                        && errors.iter().all(is_migrated_signal_uuid) =>
+                {
+                    Ok(moved.clone())
+                }
+                result => result.map_err(|e| format!("converts: {e:?}")),
+            }
         },
         |object: &TideObject| node::to_yaml(object).map_err(|e| format!("does not write: {e:?}")),
         &moved,
     );
-    let from = selection.revision().identifier;
     let mut towards = 0;
     for target in revisions::revisions_of(family) {
         towards += 1;
@@ -788,6 +819,7 @@ mod tests {
             (ObjectKind::RuleV1_1, "rule"),
             (ObjectKind::ThreatV1_0, "threat"),
             (ObjectKind::ObjectiveV1_0, "objective"),
+            (ObjectKind::ObjectiveV1_1, "objective"),
         ] {
             let text = valid_rule(kind, 8);
             let document = node::load(&text).expect("a generated object is YAML");
@@ -798,6 +830,59 @@ mod tests {
             assert!(towards >= 1, "{family}");
         }
         assert_eq!(revisions::revisions_of("rule").len(), 2);
+    }
+
+    #[test]
+    fn a_migrated_objective_may_fail_only_on_a_definition_uuid_the_old_revision_let_through() {
+        let text = valid_rule(ObjectKind::ObjectiveV1_0, 8);
+        let document = node::load(&text).expect("a generated object is YAML");
+        let read = dispatch::read(&document, "objective").expect("it selects a revision");
+        let mut object = read.result.expect("it reads");
+        let TideObject::ObjectiveV1_0(old) = &mut object else {
+            panic!("an objective::1.0 document reads as objective::1.0");
+        };
+        // A UUID version 1: `objective::1.0` does not check it, `objective::1.1` does.
+        old.objective.signals[0].uuid = "00000000-0000-1000-8000-000000000001".to_owned();
+        let towards = migrate("objective", &read.selection, &object);
+        assert_eq!(towards, revisions::revisions_of("objective").len());
+    }
+
+    #[test]
+    fn only_invalid_uuid_at_a_signal_uuid_is_a_migrated_signal_uuid() {
+        let (text, uuid) = (0..32)
+            .find_map(|seed| {
+                let text = valid_rule(ObjectKind::ObjectiveV1_1, seed);
+                let document = node::load(&text).expect("a generated object is YAML");
+                let Some(TideObject::ObjectiveV1_1(valid)) =
+                    revisions::read(&document, "objective")
+                        .expect("it selects a revision")
+                        .result
+                        .ok()
+                else {
+                    panic!("a generated objective::1.1 is valid");
+                };
+                let uuid = valid.definitions().next()?.uuid.clone();
+                Some((text, uuid))
+            })
+            .expect("a generated objective::1.1 defines a signal");
+        let errors = |text: &str| {
+            let document = node::load(text).expect("YAML");
+            revisions::read(&document, "objective")
+                .expect("it selects a revision")
+                .result
+                .expect_err("it does not read")
+        };
+        let bad_uuid = errors(&text.replace(&uuid, "00000000-0000-1000-8000-000000000001"));
+        assert!(
+            !bad_uuid.is_empty() && bad_uuid.iter().all(is_migrated_signal_uuid),
+            "{bad_uuid:?}"
+        );
+        // Any other finding is not excused.
+        let bad_schema = errors(&text.replace("tlp:", "tlq:"));
+        assert!(
+            !bad_schema.iter().all(is_migrated_signal_uuid),
+            "{bad_schema:?}"
+        );
     }
 
     #[test]

@@ -251,11 +251,13 @@ fn configuration_file(pick: u8) -> &'static str {
 /// samples, and the object models of UC-1.3: both rule revisions with their
 /// platform blocks (UC-1.4), the threat vector and the detection objective), and check what comes out. An error's span lies in the document; a value that
 /// converts is written back ([`opentide_schema::node::to_yaml`]) and reads
-/// back equal. Returns how many of the six models the document converted into (`0` for bytes
+/// back equal. Returns how many of the seven models the document converted into (`0` for bytes
 /// that are no document).
 pub fn from_node(data: &[u8]) -> usize {
     use opentide_schema::node;
-    use opentide_schema::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+    use opentide_schema::objects::{
+        ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0,
+    };
     use opentide_schema::sample::{SampleV1_0, SampleV1_1};
     let Ok(document) = node::load_bytes(data) else {
         return 0;
@@ -267,6 +269,7 @@ pub fn from_node(data: &[u8]) -> usize {
         convert::<RuleV1_1>(&document),
         convert::<ThreatVectorV1_0>(&document),
         convert::<ObjectiveV1_0>(&document),
+        convert::<ObjectiveV1_1>(&document),
     ]
     .into_iter()
     .filter(|converted| *converted)

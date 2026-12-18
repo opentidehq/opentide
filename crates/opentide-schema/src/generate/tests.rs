@@ -40,6 +40,10 @@ fn object_schemas() -> Vec<(String, Value)> {
             schemars::schema_for!(objective::ObjectiveV1_0),
         ),
         (
+            "DetectionObjective_v1_1",
+            schemars::schema_for!(objective::ObjectiveV1_1),
+        ),
+        (
             "SentinelConfig",
             schemars::schema_for!(platform::SentinelConfig),
         ),

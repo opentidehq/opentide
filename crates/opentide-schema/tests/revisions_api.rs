@@ -87,3 +87,41 @@ fn a_splunk_lookback_too_long_for_deploy_fails_the_rule() {
     let document = node::load(&fits).unwrap();
     assert!(revisions::read(&document, "rule").unwrap().result.is_ok());
 }
+
+const OBJECTIVE_1_1: &str = "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  \
+                             schema: objective::1.1\n  version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  \
+                             tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  \
+                             composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    \
+                             - reuse: 00000000-0000-4000-8000-0000000000a1\n";
+
+#[test]
+fn an_objective_1_1_dispatches_to_its_struct_and_is_the_newest() {
+    let document = node::load(OBJECTIVE_1_1).unwrap();
+    let read = revisions::read(&document, "objective").unwrap();
+    assert_eq!(
+        read.selection,
+        Selection::Registered(revisions::lookup("objective::1.1").unwrap())
+    );
+    let Ok(TideObject::ObjectiveV1_1(objective)) = read.result else {
+        panic!("objective::1.1")
+    };
+    assert_eq!(
+        objective.signal_uuids(),
+        ["00000000-0000-4000-8000-0000000000a1"]
+    );
+    assert_eq!(
+        revisions::newest("objective").unwrap().identifier,
+        "objective::1.1"
+    );
+}
+
+#[test]
+fn an_unknown_objective_revision_is_checked_against_objective_1_1() {
+    let text = OBJECTIVE_1_1.replace("objective::1.1", "objective::2.0");
+    let document = node::load(&text).unwrap();
+    let read = revisions::read(&document, "objective").unwrap();
+    assert_eq!(read.selection.revision().identifier, "objective::1.1");
+    let errors = read.result.unwrap_err();
+    let paths: Vec<String> = errors.iter().map(|e| e.field_path().join(".")).collect();
+    assert_eq!(paths, ["metadata.schema"]);
+}

@@ -43,11 +43,22 @@ use regex::Regex;
 use serde_json::Value;
 
 /// The spec pages whose tables describe the models, under `specs/`.
-pub const SPEC_FILES: [&str; 3] = ["platforms/*.md", "objects/*-1.0.md", "metadata.md"];
+pub const SPEC_FILES: [&str; 4] = [
+    "platforms/*.md",
+    "objects/*-1.0.md",
+    "objects/objective-1.1.md",
+    "metadata.md",
+];
 
 /// The object revisions whose models (and every model they reach) are
 /// checked.
-pub const REVISIONS: [&str; 4] = ["rule::1.0", "rule::1.1", "threat::1.0", "objective::1.0"];
+pub const REVISIONS: [&str; 5] = [
+    "rule::1.0",
+    "rule::1.1",
+    "threat::1.0",
+    "objective::1.0",
+    "objective::1.1",
+];
 
 /// The fewest rows that must match a model field.
 pub const MIN_CHECKED: usize = 100;
@@ -56,7 +67,7 @@ pub const MIN_CHECKED: usize = 100;
 /// points at another spec page, or says what the spec says rather than what
 /// the model enforces, by the serialised names (`schema` for `schema_id` and
 /// `platform_schema`).
-pub const REWRITTEN: [(&str, &str); 22] = [
+pub const REWRITTEN: [(&str, &str); 23] = [
     // transitional: removed by #3502. specifications#141 (datadog 1.2: third
     // party, sequence and scheduled rules) merged before the models that
     // describe those methods.
@@ -71,6 +82,10 @@ pub const REWRITTEN: [(&str, &str); 22] = [
     // response.alert_severity.
     ("DetectionRule", "severity"),
     ("DetectionRule", "status"),
+    // One model serves objective::1.0 and 1.1, whose rows differ: 1.0 says
+    // "Signal UUID", 1.1 adds "Library key." (RFC 0011). The model keeps the
+    // words both share.
+    ("DetectionSignal", "uuid"),
     ("ElasticActions", "respond"),
     ("ElasticRisk", "score"),
     // The spec row only restates the name ("Runs every."); the model says what

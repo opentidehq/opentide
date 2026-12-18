@@ -124,6 +124,7 @@ impl Check {
                 "chaining_relation_unknown",
                 "external_id_in_rule",
                 "external_id_shape",
+                "binding_requires_1_1",
                 opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
                 "exabeam_name_duplicate",
@@ -204,6 +205,7 @@ impl Check {
 pub const VALIDATION_CODES: &[&str] = &[
     "api_key_literal",
     "asset_unknown",
+    "binding_requires_1_1",
     "carbon_black_report_collision",
     "carbon_black_report_removed",
     "chaining_relation_unknown",
@@ -255,6 +257,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "schema_validation",
     "scope_no_match",
     "sharing_directory",
+    "signal_entry_mixed",
     "splunk_macro_args",
     "splunk_macro_config",
     "splunk_macro_cycle",

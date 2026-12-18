@@ -1,0 +1,20 @@
+name: Too Open
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000202
+  schema: objective::1.1
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: clear
+
+objective:
+  priority: High
+  type: Threat
+  description: "TLP:CLEAR may not bind a TLP:GREEN signal; a repeated binding is duplicate_signal before signal_tlp"
+  composition:
+    strategy: synergetic
+    description: Compose the too open signals
+  signals:
+    - reuse: 00000000-0000-4000-8099-00000000020a   # signal_tlp
+    - reuse: 00000000-0000-4000-8099-00000000020a   # duplicate_signal

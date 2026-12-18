@@ -494,6 +494,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
         .chain(harfanglab::CONSTRAINT_CODES)
         .chain(sentinel::CONSTRAINT_CODES)
         .chain(sysdig::CONSTRAINT_CODES)
+        .chain(crate::objects::objective::CONSTRAINT_CODES)
         .chain(
             google_secops::CONSTRAINT_CODES
                 .into_iter()

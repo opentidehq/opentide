@@ -74,6 +74,7 @@ fn schema_ids_parse_as_schema_version_does() {
 fn schema_ids_order_by_family_then_major_then_minor() {
     let ordered = [
         "objective::1.0",
+        "objective::1.1",
         "rule::1.0",
         "rule::1.2",
         "rule::1.10",
@@ -143,7 +144,7 @@ fn the_newest_revision_of_each_family() {
     assert_eq!(newest_of("rule"), Some("rule::1.1"));
     assert_eq!(newest_of(" RULE "), Some("rule::1.1"));
     assert_eq!(newest_of("threat"), Some("threat::1.0"));
-    assert_eq!(newest_of("objective"), Some("objective::1.0"));
+    assert_eq!(newest_of("objective"), Some("objective::1.1"));
     assert_eq!(newest_of("visibility"), Some("visibility::1.0"));
     assert_eq!(
         newest_of("platform::sentinel"),
@@ -158,9 +159,14 @@ fn the_newest_revision_of_each_family() {
         .map(|revision| revision.identifier)
         .collect();
     assert_eq!(rule, ["rule::1.0", "rule::1.1"]);
-    // One family per revision, but `rule` and `platform::sysdig`, which
-    // have two each.
-    assert_eq!(families().len(), REVISIONS.len() - 2);
+    let objective: Vec<&str> = revisions_of("objective")
+        .iter()
+        .map(|revision| revision.identifier)
+        .collect();
+    assert_eq!(objective, ["objective::1.0", "objective::1.1"]);
+    // One family per revision, but `rule`, `objective` and `platform::sysdig`,
+    // which have two each.
+    assert_eq!(families().len(), REVISIONS.len() - 3);
 }
 
 #[test]
@@ -184,6 +190,17 @@ const VALID: &[(&str, &str)] = &[
          - name: Signal\n      uuid: 00000000-0000-4000-8000-000000000099\n      description: sig\n      \
          severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      \
          data:\n        availability: Complete\n        requirements: logs\n",
+    ),
+    (
+        "objective::1.1",
+        "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  \
+         schema: objective::1.1\n  version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  \
+         tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  \
+         composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    \
+         - name: Signal\n      uuid: 00000000-0000-4000-8000-000000000099\n      description: sig\n      \
+         severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      \
+         data:\n        availability: Complete\n        requirements: logs\n    \
+         - reuse: 00000000-0000-4000-8000-000000000098\n",
     ),
     (
         "rule::1.0",
@@ -431,6 +448,24 @@ fn every_revision_in_the_corpora_dispatches_to_its_struct() {
         seen.insert(revision.identifier);
     }
     assert!(files > 10, "{files} corpus files");
+    // No corpus file is written as `objective::1.1` yet: the table's own cases are the revision's
+    // fixtures, read by the same dispatch.
+    for id in ["objective-1-1-minimal", "objective-1-1-everything"] {
+        let case = table["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["id"] == id)
+            .unwrap();
+        let document = node::load(case["yaml"].as_str().unwrap()).unwrap();
+        let read = read(&document, "objective").unwrap();
+        let Selection::Registered(revision) = read.selection else {
+            panic!("{id}: {:?}", read.selection)
+        };
+        assert_eq!(revision.identifier, "objective::1.1", "{id}");
+        assert!(read.result.is_ok(), "{id}: {:?}", read.result);
+        seen.insert(revision.identifier);
+    }
     let objects: BTreeSet<&str> = REVISIONS
         .iter()
         .filter(|revision| revision.kind == Kind::Object)
@@ -502,11 +537,12 @@ proptest! {
     ) {
         // Valid as every registered revision of its family: the rule has no
         // `reviewed`, which `rule::1.0` refuses.
-        let template = match family {
-            "rule" => VALID[1],
-            "threat" => VALID[3],
-            _ => VALID[0],
+        let template_id = match family {
+            "rule" => "rule::1.0",
+            "threat" => "threat::1.0",
+            _ => "objective::1.0",
         };
+        let template = *VALID.iter().find(|(id, _)| *id == template_id).unwrap();
         // A JSON string is a YAML 1.2 double-quoted scalar.
         let quoted = serde_json::to_string(&written).unwrap();
         let text = template.1.replace(&format!("schema: {}\n", template.0), &format!("schema: {quoted}\n"));

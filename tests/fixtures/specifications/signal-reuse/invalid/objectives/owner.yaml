@@ -1,0 +1,38 @@
+name: Owner
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000201
+  schema: objective::1.1
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: green
+
+objective:
+  priority: High
+  type: Threat
+  description: "Defines the signals the others bind"
+  composition:
+    strategy: synergetic
+    description: Compose the owner signals
+  signals:
+    - name: Alpha
+      uuid: 00000000-0000-4000-8099-00000000020a
+      description: "First owned signal"
+      severity: Medium
+      methodology: analytics
+      entities:
+        - Host::Hostname
+      data:
+        availability: Complete
+        requirements: Security event logs
+    - name: Beta
+      uuid: 00000000-0000-4000-8099-000000000202
+      description: "Second owned signal"
+      severity: Medium
+      methodology: analytics
+      entities:
+        - Host::Hostname
+      data:
+        availability: Complete
+        requirements: Security event logs

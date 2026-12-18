@@ -316,7 +316,9 @@ fn vocabulary_fields(schema: &Json) -> BTreeSet<String> {
 /// vocabulary pins applied: what the vocabulary walk reads
 /// (`index["metaschemas"]`, `build_schema_source_for_identifier`).
 pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
-    use opentide_schema::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
+    use opentide_schema::objects::{
+        ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0,
+    };
     static SCHEMAS: OnceLock<Vec<(&str, Json)>> = OnceLock::new();
     let schemas = SCHEMAS.get_or_init(|| {
         [
@@ -329,6 +331,10 @@ pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
             (
                 "objective::1.0",
                 schemars::schema_for!(ObjectiveV1_0).to_value(),
+            ),
+            (
+                "objective::1.1",
+                schemars::schema_for!(ObjectiveV1_1).to_value(),
             ),
         ]
         .into_iter()
@@ -416,6 +422,9 @@ pub fn check_object(
     };
     if checks.uuid_format {
         found.issues.extend(uuid_format_issue(subject, root));
+        found
+            .issues
+            .extend(signal_uuid_issues(subject, root, graph));
     }
     if checks.schema {
         schema_checks(subject, graph, root, &mut found);
@@ -487,6 +496,62 @@ fn uuid_format_issue(subject: &Subject<'_>, root: Node<'_>) -> Option<Diagnostic
     )
 }
 
+/// `invalid_uuid` on the `objective.signals` of an `objective::1.1`: a binding's `reuse` and a
+/// definition's `uuid` that are not UUIDv4s, which the `uuid-format` check reports (the model
+/// finds them; the `schema` check leaves them to it, [`is_signal_uuid_error`]).
+///
+/// The model's own reading decides which entries are reported, so the precedence is the
+/// model's whatever checks run: an entry with an earlier code (a mixed entry, an unknown key,
+/// a binding on `objective::1.0`) has no `invalid_uuid`.
+fn signal_uuid_issues(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
+    if subject.family != "objective" || !has_signal_uuid_candidate(root) {
+        return Vec::new();
+    }
+    let Ok(read) = dispatch::read(subject.document, subject.family) else {
+        return Vec::new();
+    };
+    let Err(errors) = read.result else {
+        return Vec::new();
+    };
+    errors
+        .iter()
+        .filter(|error| is_signal_uuid_error(error))
+        .map(|error| schema_issue(error, subject, graph))
+        .collect()
+}
+
+/// Whether an `objective.signals` entry may have an `invalid_uuid`: it has a `reuse`, or a
+/// `uuid` that is not a UUIDv4. Entries that are plain valid definitions are the common case,
+/// and the objective is not read again for them.
+fn has_signal_uuid_candidate(root: Node<'_>) -> bool {
+    root.get("objective")
+        .and_then(|objective| objective.get("signals"))
+        .and_then(Node::items)
+        .into_iter()
+        .flat_map(|items| items.iter())
+        .any(|entry| {
+            entry.get("reuse").is_some()
+                || entry
+                    .get("uuid")
+                    .is_some_and(|uuid| uuid.as_str().is_some() && !is_uuid_v4(uuid))
+        })
+}
+
+/// Whether a model error is `invalid_uuid` on a signal entry's `reuse` or `uuid`: the
+/// `uuid-format` check's, not the `schema` check's.
+fn is_signal_uuid_error(error: &SchemaError) -> bool {
+    let path = error.field_path();
+    error.code(Surface::Object) == opentide_core::codes::INVALID_UUID
+        && matches!(
+            path.as_slice(),
+            [objective, signals, index, key]
+                if objective == "objective"
+                    && signals == "signals"
+                    && index.parse::<usize>().is_ok()
+                    && (key == "reuse" || key == "uuid")
+        )
+}
+
 /// The `schema` check: the model's errors, the vocabulary and platform
 /// findings, and the deprecation and platform warnings.
 fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found: &mut Found) {
@@ -494,8 +559,15 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
     let mut schema = None;
     match dispatch::read(subject.document, subject.family) {
         Ok(read) => {
+            let mut bindings = Vec::new();
             if let Selection::Registered(revision) = &read.selection {
                 schema = revision_schema(revision.identifier);
+                if revision.identifier == "objective::1.0" {
+                    bindings = bindings_on_1_0(root);
+                    found
+                        .issues
+                        .extend(binding_requires_1_1(subject, &bindings));
+                }
             }
             if let Err(errors) = read.result {
                 for error in errors {
@@ -505,7 +577,10 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                         shape_rejections
                             .insert((without_indexes(&error.field_path()), input.clone()));
                     }
-                    if is_superseded_extra_key(&error) {
+                    if is_superseded_extra_key(&error)
+                        || is_under_binding(&error, &bindings)
+                        || is_signal_uuid_error(&error)
+                    {
                         continue;
                     }
                     found.issues.push(schema_issue(&error, subject, graph));
@@ -532,7 +607,18 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                 .into_iter()
                 .filter(|(path, _)| !seen.contains(path)),
         );
+        // An entry with `reuse` is a binding or an offending entry: its one finding is its own.
+        let reusing = bindings_on_1_0(root);
         for (field_path, diagnostic) in vocab {
+            if field_path.len() > 2
+                && field_path[0] == "objective"
+                && field_path[1] == "signals"
+                && field_path[2]
+                    .parse::<usize>()
+                    .is_ok_and(|index| reusing.contains(&index))
+            {
+                continue;
+            }
             if let Some(value) = diagnostic.value()
                 && shape_rejections.contains(&(without_indexes(&field_path), value.to_owned()))
             {
@@ -714,6 +800,55 @@ fn leaf(path: &[String]) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// The positions of the `objective.signals` entries that carry a `reuse` key: a binding, which
+/// only `objective::1.1` takes.
+fn bindings_on_1_0(root: Node<'_>) -> Vec<usize> {
+    root.get("objective")
+        .and_then(|objective| objective.get("signals"))
+        .and_then(Node::items)
+        .into_iter()
+        .flat_map(|items| items.iter().enumerate())
+        .filter(|(_, entry)| entry.get("reuse").is_some())
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// `binding_requires_1_1`: one error on each binding of an `objective::1.0`, at its `reuse`.
+fn binding_requires_1_1(subject: &Subject<'_>, bindings: &[usize]) -> Vec<Diagnostic> {
+    bindings
+        .iter()
+        .map(|index| {
+            new_issue(
+                subject,
+                "binding_requires_1_1",
+                "`reuse` binds a signal another objective defines, which only `objective::1.1` \
+                 allows; this objective is `objective::1.0`"
+                    .to_owned(),
+            )
+            .with("schema", "objective::1.0")
+            .at([
+                "objective".to_owned(),
+                "signals".to_owned(),
+                index.to_string(),
+                "reuse".to_owned(),
+            ])
+        })
+        .collect()
+}
+
+/// Whether a schema error is about a binding's entry (or inside it) of an `objective::1.0`:
+/// `binding_requires_1_1` says it, and the entry's missing fields and unknown `reuse` are what
+/// the old model makes of it.
+fn is_under_binding(error: &SchemaError, bindings: &[usize]) -> bool {
+    let path = error.field_path();
+    path.len() >= 3
+        && path[0] == "objective"
+        && path[1] == "signals"
+        && path[2]
+            .parse::<usize>()
+            .is_ok_and(|index| bindings.contains(&index))
+}
+
 /// Whether the rule's Carbon Black Cloud block, when it is a mapping, sets
 /// the removed `report` key (whatever its value, `null` included).
 fn carbon_black_sets_report(root: Node<'_>) -> bool {
@@ -787,6 +922,21 @@ fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -
         && (diagnostic.code == "invalid_ref" || error.context.contains_key("suggestion"))
     {
         diagnostic = diagnostic.with("value", value);
+    }
+    // The model's own context (RFC 0011's code table): the value `invalid_uuid` refused and the
+    // definition fields a `signal_entry_mixed` entry carries beside `reuse`.
+    if diagnostic.code == opentide_core::codes::INVALID_UUID
+        && let Some(value) = error.context.get("value")
+    {
+        diagnostic = diagnostic.with("value", value.clone());
+    }
+    if diagnostic.code == opentide_core::codes::SIGNAL_ENTRY_MIXED
+        && let Some(fields) = error.context.get("fields")
+    {
+        diagnostic = diagnostic.with(
+            "fields",
+            fields.split(", ").map(str::to_owned).collect::<Vec<_>>(),
+        );
     }
     // What a field takes, when its check names it (an enum's or a literal's
     // values, a union's shapes, CrowdStrike's `details.trigger`): annotate's
@@ -935,11 +1085,16 @@ fn walk_vocab(
                 continue;
             };
             let item_schema = deref(items, root);
-            if item_schema.get("properties").is_some_and(Json::is_object) {
+            // An item is one model, or one of several (`objective::1.1`'s definition or
+            // binding): a field its alternative does not have is absent, and finds nothing.
+            for item_model in branches(items, root) {
+                if !item_model.get("properties").is_some_and(Json::is_object) {
+                    continue;
+                }
                 for (index, item) in list.iter().enumerate() {
                     if matches!(item.value(), Value::Map(_)) {
                         path.push(index.to_string());
-                        walk_vocab(item, item_schema, root, path, walk, out);
+                        walk_vocab(item, item_model, root, path, walk, out);
                         path.pop();
                     }
                 }

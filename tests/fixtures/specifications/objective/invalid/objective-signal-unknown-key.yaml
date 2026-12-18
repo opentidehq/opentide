@@ -1,0 +1,20 @@
+name: Binding With An Unknown Key
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000032
+  schema: objective::1.1
+  version: 1
+  created: "2026-01-01"
+  modified: "2026-01-02"
+  tlp: clear
+
+objective:
+  priority: High
+  type: Threat
+  description: reuse plus a key that is neither a binding nor a definition field
+  composition:
+    strategy: synergetic
+    description: Binding combined with a local name
+  signals:
+    - reuse: 00000000-0000-4000-8099-000000000001
+      note: an unknown key on a binding

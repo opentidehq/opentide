@@ -257,7 +257,7 @@ The name is the vocabulary's `field`, which is also its file name without `.voca
 | Admitted | How many keys validate in that field |
 | Scoped | `yes` when the field is authored `<stage>::<key>` (for example `OS::Windows`), `no` when the bare key is authored |
 
-A staged vocabulary whose field is not scoped takes the bare key name; only a scoped field needs the stage prefix. A schema revision that has no model of its own (`objective::1.1`) reads `Scoped` from the latest model of its family.
+A staged vocabulary whose field is not scoped takes the bare key name; only a scoped field needs the stage prefix. A pin table for a schema revision that has no model of its own reads `Scoped` from the latest model of its family. `objective::1.1` has its own model, so its rows read it.
 
 ```json output-of="opentide --json info vocab surface"
 {

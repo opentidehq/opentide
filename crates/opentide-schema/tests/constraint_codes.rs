@@ -58,6 +58,7 @@ fn constraint_codes_read_every_model_that_reports_one() {
         [
             "configuration/errors.rs",
             "configuration/models.rs",
+            "objects/objective.rs",
             "objects/platform/bitdefender/checks.rs",
             "objects/platform/datadog.rs",
             "objects/platform/exabeam.rs",

@@ -4,7 +4,7 @@
 //! workspace, `/`-separated; the host writes the files.
 
 use crate::configuration::lint::parse_lint_config;
-use crate::objects::objective::ObjectiveV1_0;
+use crate::objects::objective::{ObjectiveV1_0, ObjectiveV1_1};
 use crate::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
     ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, PLATFORM_CONFIG_MODELS,
@@ -58,6 +58,7 @@ pub fn object_template(
         "rule::1.1" => render::<RuleV1_1>(options)?,
         "threat::1.0" => render::<ThreatVectorV1_0>(options)?,
         "objective::1.0" => render::<ObjectiveV1_0>(options)?,
+        "objective::1.1" => render::<ObjectiveV1_1>(options)?,
         _ => return Ok(None),
     }))
 }
@@ -683,7 +684,13 @@ enabled = true
             .collect();
         assert_eq!(
             ids,
-            ["objective::1.0", "rule::1.0", "rule::1.1", "threat::1.0"]
+            [
+                "objective::1.0",
+                "objective::1.1",
+                "rule::1.0",
+                "rule::1.1",
+                "threat::1.0"
+            ]
         );
     }
 
@@ -766,7 +773,7 @@ enabled = true
                 .map(|(id, path)| (id.to_string(), path))
                 .collect()
         };
-        let pairs = |items: [(&str, &str); 4]| -> Vec<(String, String)> {
+        let pairs = |items: [(&str, &str); 5]| -> Vec<(String, String)> {
             items
                 .iter()
                 .map(|(id, path)| ((*id).to_owned(), (*path).to_owned()))
@@ -777,6 +784,7 @@ enabled = true
             named(schema_paths(tree.node())),
             pairs([
                 ("objective::1.0", "sch/objective.1.0.schema.json"),
+                ("objective::1.1", "sch/objective.1.1.schema.json"),
                 ("rule::1.0", "sch/r10.json"),
                 ("rule::1.1", "sch/rule.1.1.schema.json"),
                 ("threat::1.0", "sch/t10.json"),
@@ -792,6 +800,10 @@ enabled = true
                 (
                     "objective::1.0",
                     ".opentide/schemas/objective.1.0.schema.json"
+                ),
+                (
+                    "objective::1.1",
+                    ".opentide/schemas/objective.1.1.schema.json"
                 ),
                 ("rule::1.0", ".opentide/schemas/rule.1.0.schema.json"),
                 ("rule::1.1", ".opentide/schemas/rule.1.1.schema.json"),
@@ -822,6 +834,7 @@ enabled = true
             paths(&artifacts),
             [
                 "sch/objective.1.0.schema.json",
+                "sch/objective.1.1.schema.json",
                 "sch/r10.json",
                 "sch/rule.1.1.schema.json",
                 "sch/t10.json",
@@ -829,13 +842,19 @@ enabled = true
             ]
         );
         assert_eq!(
-            artifacts[4].text,
+            artifacts[5].text,
             super::super::schema::editor_text(&super::super::schema::visibility_schema())
+        );
+        assert_eq!(
+            artifacts[2].text,
+            super::super::schema::editor_text(
+                &super::super::schema::revision_schema("rule::1.0", &sources).unwrap()
+            )
         );
         assert_eq!(
             artifacts[1].text,
             super::super::schema::editor_text(
-                &super::super::schema::revision_schema("rule::1.0", &sources).unwrap()
+                &super::super::schema::revision_schema("objective::1.1", &sources).unwrap()
             )
         );
     }

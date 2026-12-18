@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::from_node::{self, Invalid};
 use crate::node;
+use crate::objects::objective::DEFINITION_KEYS;
 use crate::pins::Pins;
 
 const RULE: &str = "name: Reviewed rule\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000001\n  \
@@ -55,11 +56,15 @@ fn each_revision_names_its_schema_identifier() {
     assert_eq!(RuleV1_1::SCHEMA_IDENTIFIER, "rule::1.1");
     assert_eq!(ThreatVectorV1_0::SCHEMA_IDENTIFIER, "threat::1.0");
     assert_eq!(ObjectiveV1_0::SCHEMA_IDENTIFIER, "objective::1.0");
+    assert_eq!(ObjectiveV1_1::SCHEMA_IDENTIFIER, "objective::1.1");
+    assert_eq!(Objective::SCHEMA_IDENTIFIER, "objective::1.1");
+    assert_eq!(Rule::SCHEMA_IDENTIFIER, "rule::1.1");
     for identifier in [
         RuleV1_0::SCHEMA_IDENTIFIER,
         RuleV1_1::SCHEMA_IDENTIFIER,
         ThreatVectorV1_0::SCHEMA_IDENTIFIER,
         ObjectiveV1_0::SCHEMA_IDENTIFIER,
+        ObjectiveV1_1::SCHEMA_IDENTIFIER,
     ] {
         assert!(checks::REGISTERED.contains(&identifier), "{identifier}");
     }
@@ -326,7 +331,7 @@ const OBJECTIVE: &str = "name: Objective\nmetadata:\n  uuid: u\n  schema: object
 
 #[test]
 fn detection_objective_reads() {
-    let objective: Objective = read(OBJECTIVE).unwrap();
+    let objective: ObjectiveV1_0 = read(OBJECTIVE).unwrap();
     assert_eq!(objective.objective.signals.len(), 1);
     assert_eq!(objective.objective.r#type, "Threat");
     let written = serde_json::to_value(&objective).unwrap();
@@ -336,7 +341,7 @@ fn detection_objective_reads() {
 #[test]
 fn a_root_composition_is_an_unknown_key() {
     let text = format!("{OBJECTIVE}composition:\n  strategy: synergetic\n  description: compose\n");
-    let errors = read::<Objective>(&text).unwrap_err();
+    let errors = read::<ObjectiveV1_0>(&text).unwrap_err();
     assert_eq!(
         messages(&errors),
         [(
@@ -603,8 +608,8 @@ fn a_model_round_trips_through_yaml() {
     let threat: ThreatVector = read(&threat_with("killchain", "[Delivery]")).unwrap();
     let again: ThreatVector = read(&node::to_yaml(&threat).unwrap()).unwrap();
     assert_eq!(again, threat);
-    let objective: Objective = read(OBJECTIVE).unwrap();
-    let again: Objective = read(&node::to_yaml(&objective).unwrap()).unwrap();
+    let objective: ObjectiveV1_0 = read(OBJECTIVE).unwrap();
+    let again: ObjectiveV1_0 = read(&node::to_yaml(&objective).unwrap()).unwrap();
     assert_eq!(again, objective);
 }
 
@@ -668,4 +673,421 @@ fn a_rule_1_1_s_metadata_names_its_schema() {
     // #1614
     let rule: RuleV1_1 = read(RULE).unwrap();
     assert_eq!(rule.metadata.schema(), "rule::1.1");
+}
+
+// `objective::1.1`: a signal entry is a definition or a binding.
+
+const SIGNAL_A: &str = "00000000-0000-4000-8000-0000000000a1";
+const SIGNAL_B: &str = "00000000-0000-4000-8000-0000000000b2";
+const SIGNAL_C: &str = "00000000-0000-4000-8000-0000000000c3";
+
+/// An `objective::1.1` document whose `objective.signals` is `signals`, written as the lines of
+/// a block list at the signals' indentation.
+fn objective_1_1(signals: &str) -> String {
+    let head = OBJECTIVE
+        .replace("objective::1.0", "objective::1.1")
+        .split("  signals:\n")
+        .next()
+        .unwrap()
+        .to_owned();
+    format!("{head}  signals:{signals}")
+}
+
+/// A definition entry, as a list item.
+fn definition(uuid: &str) -> String {
+    format!(
+        "\n    - name: Signal {uuid}\n      uuid: {uuid}\n      description: sig\n      \
+         severity: Medium\n      methodology: analytics\n      entities: [host]\n      \
+         data:\n        availability: Complete\n        requirements: logs"
+    )
+}
+
+fn binding(uuid: &str) -> String {
+    format!("\n    - reuse: {uuid}")
+}
+
+#[test]
+fn an_objective_1_1_reads_definitions_and_bindings_in_the_order_written() {
+    let text = objective_1_1(&format!(
+        "{}{}{}{}",
+        binding(SIGNAL_B),
+        definition(SIGNAL_A),
+        binding(SIGNAL_C),
+        definition("00000000-0000-4000-8000-0000000000d4"),
+    ));
+    let objective: ObjectiveV1_1 = read(&text).unwrap();
+    let signals = &objective.objective.signals;
+    assert_eq!(signals.len(), 4);
+    assert!(matches!(&signals[0], SignalEntry::Binding(b) if b.reuse == SIGNAL_B));
+    assert!(matches!(&signals[1], SignalEntry::Definition(d) if d.uuid == SIGNAL_A));
+    assert!(matches!(&signals[2], SignalEntry::Binding(b) if b.reuse == SIGNAL_C));
+    assert!(
+        matches!(&signals[3], SignalEntry::Definition(d) if d.uuid == "00000000-0000-4000-8000-0000000000d4")
+    );
+    // Written order, as written (a binding's `reuse`, a definition's `uuid`).
+    assert_eq!(
+        objective.signal_uuids(),
+        [
+            SIGNAL_B,
+            SIGNAL_A,
+            SIGNAL_C,
+            "00000000-0000-4000-8000-0000000000d4"
+        ]
+    );
+    assert_eq!(objective.objective.signal_uuids().len(), 4);
+    let definitions: Vec<&str> = objective.definitions().map(|d| d.uuid.as_str()).collect();
+    assert_eq!(
+        definitions,
+        [SIGNAL_A, "00000000-0000-4000-8000-0000000000d4"]
+    );
+    let bindings: Vec<&str> = objective.bindings().map(|b| b.reuse.as_str()).collect();
+    assert_eq!(bindings, [SIGNAL_B, SIGNAL_C]);
+    assert_eq!(objective.objective.definitions().count(), 2);
+    assert_eq!(objective.objective.bindings().count(), 2);
+    assert!(garde::Validate::validate_with(&objective, &Pins::default()).is_ok());
+    // Written back and read again: the same object, the same order.
+    let again: ObjectiveV1_1 = read(&node::to_yaml(&objective).unwrap()).unwrap();
+    assert_eq!(again, objective);
+}
+
+#[test]
+fn an_objective_1_1_of_bindings_only_is_valid() {
+    let objective: ObjectiveV1_1 = read(&objective_1_1(&binding(SIGNAL_A))).unwrap();
+    assert_eq!(objective.objective.signals.len(), 1);
+    assert_eq!(objective.definitions().count(), 0);
+    assert_eq!(objective.signal_uuids(), [SIGNAL_A]);
+}
+
+#[test]
+fn an_objective_1_1_without_entries_is_read_as_an_empty_list() {
+    // The model, as `objective::1.0`'s, holds no minimum: `signals: []` reads.
+    let objective: ObjectiveV1_1 = read(&objective_1_1(" []")).unwrap();
+    assert!(objective.objective.signals.is_empty());
+    assert!(objective.signal_uuids().is_empty());
+    assert_eq!(objective.definitions().count(), 0);
+    assert_eq!(objective.bindings().count(), 0);
+}
+
+#[test]
+fn an_uppercase_reuse_is_a_uuid_and_is_kept_as_written() {
+    let upper = SIGNAL_A.to_uppercase();
+    let objective: ObjectiveV1_1 = read(&objective_1_1(&binding(&upper))).unwrap();
+    assert_eq!(objective.signal_uuids(), [upper.as_str()]);
+}
+
+#[test]
+fn a_binding_beside_any_definition_field_is_signal_entry_mixed() {
+    for key in DEFINITION_KEYS {
+        let text = objective_1_1(&format!("\n    - reuse: {SIGNAL_A}\n      {key}: x"));
+        let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+        assert_eq!(errors.len(), 1, "{key}: {errors:?}");
+        let error = &errors[0];
+        assert_eq!(
+            error.kind,
+            crate::ErrorKind::Constraint("signal_entry_mixed"),
+            "{key}"
+        );
+        assert_eq!(error.field_path(), ["objective", "signals", "0"], "{key}");
+        assert_eq!(
+            error.message,
+            format!(
+                "a signal entry is a definition or a binding, not both: `reuse` cannot be \
+                 combined with `{key}`"
+            ),
+            "{key}"
+        );
+        assert_eq!(error.context.get("fields").map(String::as_str), Some(*key));
+    }
+}
+
+#[test]
+fn a_binding_beside_several_definition_fields_names_each_in_the_order_written() {
+    let text = objective_1_1(&format!(
+        "\n    - name: n\n      reuse: {SIGNAL_A}\n      severity: High"
+    ));
+    let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].context.get("fields").map(String::as_str),
+        Some("name, severity")
+    );
+    assert!(
+        errors[0]
+            .message
+            .ends_with("combined with `name`, `severity`")
+    );
+}
+
+#[test]
+fn a_binding_with_an_unknown_key_is_an_unknown_key_and_no_mixed_entry() {
+    let text = objective_1_1(&format!("\n    - reuse: {SIGNAL_A}\n      extra: 1"));
+    let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, crate::ErrorKind::UnknownKey);
+    assert_eq!(
+        errors[0].field_path(),
+        ["objective", "signals", "0", "extra"]
+    );
+}
+
+#[test]
+fn an_unknown_key_beside_a_bad_reuse_is_the_unknown_key_only() {
+    // objective-1.1.md: an unknown key is the model's error and no later code is reported for
+    // the entry, so `invalid_uuid` does not follow it.
+    for bad in ["nope", "'00000000-0000-1000-8000-0000000000a1'", "''"] {
+        let text = objective_1_1(&format!("\n    - reuse: {bad}\n      note: x"));
+        let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+        assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        assert_eq!(errors[0].kind, crate::ErrorKind::UnknownKey, "{bad}");
+        assert_eq!(
+            errors[0].field_path(),
+            ["objective", "signals", "0", "note"],
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_reuse_that_is_not_a_uuid_v4_is_invalid_uuid_at_the_value() {
+    for bad in [
+        "not-a-uuid",
+        "'00000000-0000-1000-8000-0000000000a1'",
+        "'00000000-0000-4000-8000-0000000000a'",
+        "''",
+        "'{00000000-0000-4000-8000-0000000000a1}'",
+        "00000000000040008000000000a1",
+    ] {
+        let text = objective_1_1(&format!("{}\n    - reuse: {bad}", definition(SIGNAL_B)));
+        let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+        assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        let error = &errors[0];
+        assert_eq!(
+            error.kind,
+            crate::ErrorKind::Constraint("invalid_uuid"),
+            "{bad}"
+        );
+        assert_eq!(
+            error.field_path(),
+            ["objective", "signals", "1", "reuse"],
+            "{bad}"
+        );
+        assert!(
+            error.message.ends_with("is not a valid UUIDv4"),
+            "{bad}: {}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn a_reuse_that_is_not_a_string_is_a_type_error_and_no_uuid_error() {
+    for bad in ["1", "null", "[a]", "true"] {
+        let errors =
+            read::<ObjectiveV1_1>(&objective_1_1(&format!("\n    - reuse: {bad}"))).unwrap_err();
+        assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        assert_eq!(
+            errors[0].field_path(),
+            ["objective", "signals", "0", "reuse"],
+            "{bad}"
+        );
+        assert!(
+            matches!(errors[0].kind, crate::ErrorKind::InvalidType(_)),
+            "{bad}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_that_is_not_a_mapping_is_read_as_a_definition() {
+    let errors = read::<ObjectiveV1_1>(&objective_1_1("\n    - just text")).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].field_path(), ["objective", "signals", "0"]);
+    assert!(
+        matches!(errors[0].kind, crate::ErrorKind::InvalidType(_)),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_definition_missing_fields_keeps_its_ordinary_errors_on_1_1() {
+    let errors = read::<ObjectiveV1_1>(&objective_1_1("\n    - name: only a name")).unwrap_err();
+    assert!(
+        errors.iter().all(|e| e.kind == crate::ErrorKind::Missing),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .all(|e| e.field_path()[..3] == ["objective", "signals", "0"])
+    );
+    assert_eq!(errors.len(), 6, "{errors:?}");
+}
+
+#[test]
+fn a_binding_on_the_1_0_model_is_an_unknown_key_and_the_missing_fields() {
+    // The 1.0 model is unchanged: the workspace's check names the entry's real problem
+    // (`binding_requires_1_1`) and drops these.
+    let text = OBJECTIVE.replace(
+        "    - name: Signal\n",
+        &format!("    - reuse: {SIGNAL_A}\n    - name: Signal\n"),
+    );
+    let errors = read::<ObjectiveV1_0>(&text).unwrap_err();
+    assert!(errors.iter().any(|e| e.kind == crate::ErrorKind::UnknownKey
+        && e.field_path() == ["objective", "signals", "0", "reuse"]));
+    assert!(errors.iter().any(|e| e.kind == crate::ErrorKind::Missing));
+}
+
+#[test]
+fn a_signal_entry_serialises_as_its_definition_or_its_binding() {
+    let binding = SignalEntry::from(SignalBinding {
+        reuse: SIGNAL_A.to_owned(),
+    });
+    assert_eq!(
+        serde_json::to_value(&binding).unwrap(),
+        json!({"reuse": SIGNAL_A})
+    );
+    assert_eq!(binding.binding().map(|b| b.reuse.as_str()), Some(SIGNAL_A));
+    assert!(binding.definition().is_none());
+    assert_eq!(binding.signal_uuid(), SIGNAL_A);
+    let objective: ObjectiveV1_1 = read(&objective_1_1(&definition(SIGNAL_B))).unwrap();
+    let entry = objective.objective.signals[0].clone();
+    assert_eq!(entry.signal_uuid(), SIGNAL_B);
+    assert!(entry.binding().is_none());
+    let definition = entry.definition().unwrap().clone();
+    assert_eq!(serde_json::to_value(&entry).unwrap()["uuid"], SIGNAL_B);
+    assert_eq!(SignalEntry::from(definition), entry);
+    // serde reads an entry by its keys, as the structural conversion does.
+    let from_json: SignalEntry = serde_json::from_value(json!({"reuse": SIGNAL_C})).unwrap();
+    assert_eq!(from_json.signal_uuid(), SIGNAL_C);
+    assert!(
+        serde_json::from_value::<SignalEntry>(json!({"reuse": SIGNAL_C, "name": "n"})).is_err()
+    );
+    assert!(serde_json::from_value::<SignalEntry>(json!({"reuse": SIGNAL_C, "extra": 1})).is_err());
+    assert!(serde_json::from_value::<SignalEntry>(json!({})).is_err());
+}
+
+#[test]
+fn the_1_1_schema_offers_reuse_and_the_1_0_schema_does_not() {
+    let new = schemars::schema_for!(ObjectiveV1_1).to_value();
+    let old = schemars::schema_for!(ObjectiveV1_0).to_value();
+    let items = &new["$defs"]["ObjectiveBody_v1_1"]["properties"]["signals"]["items"];
+    assert_eq!(items["$ref"], "#/$defs/SignalEntry");
+    let entry = &new["$defs"]["SignalEntry"];
+    assert_eq!(
+        entry["anyOf"],
+        json!([
+            {
+                "$ref": "#/$defs/DetectionSignal",
+                "description": "A signal this objective defines (and owns)."
+            },
+            {
+                "$ref": "#/$defs/SignalBinding",
+                "description": "A signal another objective defines, named by its UUID."
+            }
+        ])
+    );
+    let binding = &new["$defs"]["SignalBinding"];
+    assert_eq!(binding["required"], json!(["reuse"]));
+    assert_eq!(binding["additionalProperties"], false);
+    assert_eq!(
+        binding["properties"]["reuse"]["description"],
+        "Signal UUID of a definition in the workspace library"
+    );
+    assert!(old.to_string().contains("DetectionSignal"));
+    assert!(!old.to_string().contains("reuse"));
+    assert!(!old.to_string().contains("SignalBinding"));
+    assert!(!old.to_string().contains("SignalEntry"));
+}
+
+#[test]
+fn an_objective_1_1_round_trips_through_serde_json() {
+    let objective: ObjectiveV1_1 = read(&objective_1_1(&format!(
+        "{}{}",
+        binding(SIGNAL_A),
+        definition(SIGNAL_B)
+    )))
+    .unwrap();
+    let value = serde_json::to_value(&objective).unwrap();
+    assert_eq!(value["objective"]["signals"][0], json!({"reuse": SIGNAL_A}));
+    assert_eq!(value["objective"]["signals"][1]["uuid"], SIGNAL_B);
+    let back: ObjectiveV1_1 = serde_json::from_value(value).unwrap();
+    assert_eq!(back, objective);
+}
+
+#[test]
+fn a_binding_beside_tlp_is_an_unknown_key_not_a_mixed_entry() {
+    let text = objective_1_1(&format!("\n    - reuse: {SIGNAL_A}\n      tlp: amber"));
+    let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, crate::ErrorKind::UnknownKey);
+    assert_eq!(errors[0].field_path(), ["objective", "signals", "0", "tlp"]);
+}
+
+#[test]
+fn an_entry_with_neither_reuse_nor_a_definition_field_is_signal_entry_mixed() {
+    for entry in ["{}", "{note: x}", "{tlp: amber}"] {
+        let errors =
+            read::<ObjectiveV1_1>(&objective_1_1(&format!("\n    - {entry}"))).unwrap_err();
+        assert_eq!(errors.len(), 1, "{entry}: {errors:?}");
+        assert_eq!(
+            errors[0].kind,
+            crate::ErrorKind::Constraint("signal_entry_mixed"),
+            "{entry}"
+        );
+        assert_eq!(
+            errors[0].field_path(),
+            ["objective", "signals", "0"],
+            "{entry}"
+        );
+        assert!(
+            errors[0]
+                .message
+                .contains("neither `reuse` nor a definition field")
+        );
+    }
+}
+
+#[test]
+fn a_definition_uuid_on_1_1_must_be_a_uuid_v4_and_its_other_errors_are_independent() {
+    let bad = definition(SIGNAL_A)
+        .replace(SIGNAL_A, "not-a-uuid")
+        .replace("severity: Medium\n      ", "");
+    let errors = read::<ObjectiveV1_1>(&objective_1_1(&bad)).unwrap_err();
+    let found: Vec<(String, crate::ErrorKind)> = errors
+        .iter()
+        .map(|e| (e.field_path().join("."), e.kind))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "objective.signals.0.uuid".to_owned(),
+                crate::ErrorKind::Constraint("invalid_uuid")
+            ),
+            (
+                "objective.signals.0.severity".to_owned(),
+                crate::ErrorKind::Missing
+            ),
+        ]
+    );
+    // On objective::1.0 a definition's uuid stays unchecked.
+    let old = OBJECTIVE.replace("00000000-0000-4000-8000-000000000099", "not-a-uuid");
+    assert!(read::<ObjectiveV1_0>(&old).is_ok());
+    // An uppercase v4 is kept as written.
+    let upper = definition(&SIGNAL_A.to_uppercase());
+    assert!(read::<ObjectiveV1_1>(&objective_1_1(&upper)).is_ok());
+}
+
+#[test]
+fn a_definition_field_and_an_unknown_key_beside_reuse_is_signal_entry_mixed_alone() {
+    let text = objective_1_1(&format!(
+        "\n    - reuse: {SIGNAL_A}\n      name: n\n      extra: 1"
+    ));
+    let errors = read::<ObjectiveV1_1>(&text).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].kind,
+        crate::ErrorKind::Constraint("signal_entry_mixed")
+    );
+    assert_eq!(errors[0].field_path(), ["objective", "signals", "0"]);
 }

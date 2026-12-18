@@ -714,6 +714,533 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       }
     ]
   },
+  "objective-1-0-binding": {
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "name"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          17,
+          7,
+          8,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "uuid"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          17,
+          7,
+          8,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "description"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          17,
+          7,
+          8,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "severity"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          17,
+          7,
+          8,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "data"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          17,
+          7,
+          8,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "methodology"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          17,
+          7,
+          8,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "entities"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          17,
+          7,
+          8,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "reuse"
+        ],
+        "input": "00000000-0000-4000-8000-0000000000a1",
+        "msg": "Extra inputs are not permitted",
+        "span": [
+          17,
+          7,
+          12,
+          true
+        ],
+        "type": "extra_forbidden",
+        "yaml_line": 16
+      }
+    ]
+  },
+  "objective-1-1-binding": {
+    "value": {
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "objective::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000003",
+        "version": 1
+      },
+      "name": "Objective",
+      "objective": {
+        "composition": {
+          "description": "compose",
+          "strategy": "synergetic"
+        },
+        "description": "obj",
+        "priority": "High",
+        "signals": [
+          {
+            "reuse": "00000000-0000-4000-8000-0000000000a1"
+          }
+        ],
+        "type": "Threat"
+      }
+    }
+  },
+  "objective-1-1-binding-bad-uuid": {
+    "errors": [
+      {
+        "ctx": {
+          "value": "not-a-uuid"
+        },
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "reuse"
+        ],
+        "input": "not-a-uuid",
+        "msg": "UUID \"not-a-uuid\" is not a valid UUIDv4",
+        "span": [
+          17,
+          14,
+          24,
+          true
+        ],
+        "type": "invalid_uuid",
+        "yaml_line": 16
+      }
+    ]
+  },
+  "objective-1-1-binding-mixed": {
+    "errors": [
+      {
+        "ctx": {
+          "fields": "name"
+        },
+        "field_path": [
+          "objective",
+          "signals",
+          "0"
+        ],
+        "input": null,
+        "msg": "a signal entry is a definition or a binding, not both: `reuse` cannot be combined with `name`",
+        "span": [
+          17,
+          7,
+          8,
+          true
+        ],
+        "type": "signal_entry_mixed",
+        "yaml_line": 16
+      }
+    ]
+  },
+  "objective-1-1-binding-not-a-string": {
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "reuse"
+        ],
+        "input": null,
+        "msg": "Input should be a valid string",
+        "span": [
+          17,
+          14,
+          16,
+          true
+        ],
+        "type": "string_type",
+        "yaml_line": 16
+      }
+    ]
+  },
+  "objective-1-1-binding-uppercase": {
+    "value": {
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "objective::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000003",
+        "version": 1
+      },
+      "name": "Objective",
+      "objective": {
+        "composition": {
+          "description": "compose",
+          "strategy": "synergetic"
+        },
+        "description": "obj",
+        "priority": "High",
+        "signals": [
+          {
+            "reuse": "00000000-0000-4000-8000-0000000000A1"
+          }
+        ],
+        "type": "Threat"
+      }
+    }
+  },
+  "objective-1-1-binding-version-1": {
+    "errors": [
+      {
+        "ctx": {
+          "value": "00000000-0000-1000-8000-0000000000a1"
+        },
+        "field_path": [
+          "objective",
+          "signals",
+          "0",
+          "reuse"
+        ],
+        "input": "00000000-0000-1000-8000-0000000000a1",
+        "msg": "UUID \"00000000-0000-1000-8000-0000000000a1\" is not a valid UUIDv4",
+        "span": [
+          17,
+          14,
+          50,
+          true
+        ],
+        "type": "invalid_uuid",
+        "yaml_line": 16
+      }
+    ]
+  },
+  "objective-1-1-everything": {
+    "value": {
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "objective::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000003",
+        "version": 1
+      },
+      "name": "Objective",
+      "objective": {
+        "composition": {
+          "description": "compose",
+          "strategy": "synergetic"
+        },
+        "description": "obj",
+        "investment": "Medium",
+        "mitre_attack": [
+          "T1059"
+        ],
+        "priority": "High",
+        "signals": [
+          {
+            "data": {
+              "availability": "Complete",
+              "logsources": [
+                "Windows Security"
+              ],
+              "requirements": "logs"
+            },
+            "description": "sig",
+            "detectors": [
+              {
+                "description": "d",
+                "link": "https://example.org",
+                "name": "EDR",
+                "technology": "edr"
+              }
+            ],
+            "effort": 3,
+            "entities": [
+              "Host::Process"
+            ],
+            "examples": [
+              {
+                "description": "e",
+                "language": "kql",
+                "link": "https://example.org",
+                "query": "SecurityEvent"
+              }
+            ],
+            "methodology": "analytics",
+            "name": "Signal",
+            "parent": "00000000-0000-4000-8000-000000000098",
+            "severity": "Medium",
+            "uuid": "00000000-0000-4000-8000-000000000099"
+          },
+          {
+            "reuse": "00000000-0000-4000-8000-0000000000a1"
+          }
+        ],
+        "threats": [
+          "00000000-0000-4000-8000-000000000002"
+        ],
+        "type": "Threat"
+      },
+      "references": {
+        "reports": [
+          "https://example.org"
+        ]
+      }
+    }
+  },
+  "objective-1-1-interleaved": {
+    "value": {
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "objective::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000003",
+        "version": 1
+      },
+      "name": "Objective",
+      "objective": {
+        "composition": {
+          "description": "compose",
+          "strategy": "synergetic"
+        },
+        "description": "obj",
+        "priority": "High",
+        "signals": [
+          {
+            "reuse": "00000000-0000-4000-8000-0000000000a1"
+          },
+          {
+            "data": {
+              "availability": "Complete",
+              "requirements": "logs"
+            },
+            "description": "sig",
+            "entities": [
+              "Host::Process"
+            ],
+            "methodology": "analytics",
+            "name": "Signal",
+            "severity": "Medium",
+            "uuid": "00000000-0000-4000-8000-000000000099"
+          },
+          {
+            "reuse": "00000000-0000-4000-8000-0000000000b2"
+          }
+        ],
+        "type": "Threat"
+      }
+    }
+  },
+  "objective-1-1-minimal": {
+    "value": {
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "objective::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000003",
+        "version": 1
+      },
+      "name": "Objective",
+      "objective": {
+        "composition": {
+          "description": "compose",
+          "strategy": "synergetic"
+        },
+        "description": "obj",
+        "priority": "High",
+        "signals": [
+          {
+            "data": {
+              "availability": "Complete",
+              "requirements": "logs"
+            },
+            "description": "sig",
+            "entities": [
+              "Host::Process"
+            ],
+            "methodology": "analytics",
+            "name": "Signal",
+            "severity": "Medium",
+            "uuid": "00000000-0000-4000-8000-000000000099"
+          }
+        ],
+        "type": "Threat"
+      }
+    }
+  },
+  "objective-1-1-root-composition": {
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "composition"
+        ],
+        "input": null,
+        "msg": "Extra inputs are not permitted",
+        "span": [
+          26,
+          1,
+          12,
+          true
+        ],
+        "type": "extra_forbidden",
+        "yaml_line": 26
+      }
+    ]
+  },
+  "objective-1-1-signals-empty": {
+    "value": {
+      "metadata": {
+        "created": "2026-01-01",
+        "modified": "2026-01-02",
+        "schema": "objective::1.1",
+        "tlp": "clear",
+        "uuid": "00000000-0000-4000-8000-000000000003",
+        "version": 1
+      },
+      "name": "Objective",
+      "objective": {
+        "composition": {
+          "description": "compose",
+          "strategy": "synergetic"
+        },
+        "description": "obj",
+        "priority": "High",
+        "signals": [],
+        "type": "Threat"
+      }
+    }
+  },
+  "objective-1-1-signals-missing": {
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "objective",
+          "signals"
+        ],
+        "input": null,
+        "msg": "Field required",
+        "span": [
+          9,
+          1,
+          10,
+          false
+        ],
+        "type": "missing",
+        "yaml_line": null
+      }
+    ]
+  },
   "objective-effort-boolean": {
     "errors": [
       {
@@ -1172,14 +1699,14 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "error": "unknown schema identifier: \"objective::2.0\"; checked against objective::1.0, the newest objective revision, without the unknown-key check"
+          "error": "unknown schema identifier: \"objective::2.0\"; checked against objective::1.1, the newest objective revision, without the unknown-key check"
         },
         "field_path": [
           "metadata",
           "schema"
         ],
         "input": "objective::2.0",
-        "msg": "unknown schema identifier: \"objective::2.0\"; checked against objective::1.0, the newest objective revision, without the unknown-key check",
+        "msg": "unknown schema identifier: \"objective::2.0\"; checked against objective::1.1, the newest objective revision, without the unknown-key check",
         "span": [
           4,
           11,

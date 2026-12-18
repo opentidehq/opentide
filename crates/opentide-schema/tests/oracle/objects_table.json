@@ -9176,6 +9176,71 @@
    ]
   },
   {
+   "id": "objective-1-1-minimal",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - name: Signal\n      uuid: 00000000-0000-4000-8000-000000000099\n      description: sig\n      severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      data:\n        availability: Complete\n        requirements: logs\n"
+  },
+  {
+   "id": "objective-1-1-everything",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - name: Signal\n      uuid: 00000000-0000-4000-8000-000000000099\n      description: sig\n      severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      data:\n        availability: Complete\n        requirements: logs\n        logsources: [Windows Security]\n      effort: 3\n      detectors:\n        - name: EDR\n          technology: edr\n          description: d\n          link: https://example.org\n      examples:\n        - description: e\n          link: https://example.org\n          language: kql\n          query: SecurityEvent\n      parent: 00000000-0000-4000-8000-000000000098\n    - reuse: 00000000-0000-4000-8000-0000000000a1\n  investment: Medium\n  threats: [00000000-0000-4000-8000-000000000002]\n  mitre_attack: [T1059]\nreferences:\n  reports: [https://example.org]\n"
+  },
+  {
+   "id": "objective-1-1-binding",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 00000000-0000-4000-8000-0000000000a1\n"
+  },
+  {
+   "id": "objective-1-1-binding-uppercase",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 00000000-0000-4000-8000-0000000000A1\n"
+  },
+  {
+   "id": "objective-1-1-interleaved",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 00000000-0000-4000-8000-0000000000a1\n    - name: Signal\n      uuid: 00000000-0000-4000-8000-000000000099\n      description: sig\n      severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      data:\n        availability: Complete\n        requirements: logs\n    - reuse: 00000000-0000-4000-8000-0000000000b2\n"
+  },
+  {
+   "id": "objective-1-1-binding-mixed",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 00000000-0000-4000-8000-0000000000a1\n      name: Signal\n"
+  },
+  {
+   "id": "objective-1-1-binding-bad-uuid",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: not-a-uuid\n"
+  },
+  {
+   "id": "objective-1-1-binding-version-1",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 00000000-0000-1000-8000-0000000000a1\n"
+  },
+  {
+   "id": "objective-1-1-binding-not-a-string",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 12\n"
+  },
+  {
+   "id": "objective-1-1-signals-empty",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals: []\n"
+  },
+  {
+   "id": "objective-1-1-signals-missing",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n"
+  },
+  {
+   "id": "objective-1-1-root-composition",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - name: Signal\n      uuid: 00000000-0000-4000-8000-000000000099\n      description: sig\n      severity: Medium\n      methodology: analytics\n      entities: [Host::Process]\n      data:\n        availability: Complete\n        requirements: logs\ncomposition:\n  strategy: synergetic\n  description: compose\n"
+  },
+  {
+   "id": "objective-1-0-binding",
+   "family": "objective",
+   "yaml": "name: Objective\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000003\n  schema: objective::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\nobjective:\n  priority: High\n  type: Threat\n  description: obj\n  composition:\n    strategy: synergetic\n    description: compose\n  signals:\n    - reuse: 00000000-0000-4000-8000-0000000000a1\n"
+  },
+  {
    "id": "file:tests/fixtures/tide_corpus/current/objects/objectives/objective-0001-credential-access.yaml",
    "family": "objective",
    "yaml": "name: Credential Access Objective\n\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\nobjective:\n  priority: High\n  type: Threat\n  description: Detect credential access techniques\n  composition:\n    strategy: Combined\n    description: Compose signals for credential access detection\n  threats:\n    - 00000000-0000-4000-8001-000000000001\n  signals:\n    - name: Suspicious logon signal\n      uuid: 00000000-0000-4000-8099-000000000001\n      description: Suspicious authentication activity\n      severity: Medium\n      methodology: Statistical\n      entities:\n        - Host::Hostname\n      data:\n        availability: Complete\n        requirements: Security event logs\n",

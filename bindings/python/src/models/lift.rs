@@ -26,13 +26,14 @@ use pyo3::types::{PyBool, PyDict, PyList};
 use serde::Serialize;
 
 use opentide_schema::objects::Any;
+use opentide_schema::objects::objective::SignalEntry;
 use opentide_schema::objects::platform::bitdefender::ProcessAction;
 use opentide_schema::objects::platform::elastic::{IntegrationChoice, RiskChoice, SeverityChoice};
 use opentide_schema::objects::platform::graylog::GraylogEventField;
 
 use super::generated::{
-    BitdefenderProcessScope, ElasticIntegration, ElasticRisk, ElasticSeverity, GraylogEventLookup,
-    GraylogEventTemplate,
+    BitdefenderProcessScope, DetectionSignal, ElasticIntegration, ElasticRisk, ElasticSeverity,
+    GraylogEventLookup, GraylogEventTemplate, SignalBinding,
 };
 use super::read::{node_to_py, serde_to_py};
 #[cfg(feature = "stubs")]
@@ -355,6 +356,59 @@ impl Dump for SeverityChoice {
         match self {
             Self::Level(value) => value.into_bound_py_any(py),
             Self::Mapped(model) => model.dump(py, by_alias, exclude_none),
+        }
+    }
+}
+
+/// `DetectionSignal | SignalBinding`: an `objective.signals` entry of `objective::1.1`, the
+/// definition's class instance or the binding's.
+pub enum SignalEntryOut {
+    /// A signal this objective defines.
+    Definition(DetectionSignal),
+    /// A signal another objective defines.
+    Binding(SignalBinding),
+}
+
+impl Lift for SignalEntry {
+    type Out = SignalEntryOut;
+
+    fn lift(&self) -> SignalEntryOut {
+        match self {
+            Self::Definition(signal) => SignalEntryOut::Definition(signal.lift()),
+            Self::Binding(binding) => SignalEntryOut::Binding(binding.lift()),
+        }
+    }
+}
+
+impl<'py> IntoPyObject<'py> for SignalEntryOut {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    #[cfg(feature = "stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <DetectionSignal as pyo3::PyTypeInfo>::TYPE_HINT,
+        <SignalBinding as pyo3::PyTypeInfo>::TYPE_HINT
+    );
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        match self {
+            Self::Definition(signal) => Ok(Bound::new(py, signal)?.into_any()),
+            Self::Binding(binding) => Ok(Bound::new(py, binding)?.into_any()),
+        }
+    }
+}
+
+impl Dump for SignalEntry {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Self::Definition(model) => model.dump(py, by_alias, exclude_none),
+            Self::Binding(model) => model.dump(py, by_alias, exclude_none),
         }
     }
 }

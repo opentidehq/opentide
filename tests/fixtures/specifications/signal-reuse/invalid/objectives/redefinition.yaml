@@ -1,0 +1,29 @@
+name: Redefinition
+
+metadata:
+  uuid: 00000000-0000-4000-8002-000000000205
+  schema: objective::1.0
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: green
+
+objective:
+  priority: High
+  type: Threat
+  description: "Defines a UUID Owner already defines; objective::1.0 does not check parent"
+  composition:
+    strategy: synergetic
+    description: Compose the redefinition signals
+  signals:
+    - name: Beta again
+      uuid: 00000000-0000-4000-8099-000000000202
+      description: "Same UUID as Owner's Beta"
+      severity: Medium
+      methodology: analytics
+      entities:
+        - Host::Hostname
+      data:
+        availability: Complete
+        requirements: Security event logs
+      parent: 00000000-0000-4000-8099-000000000297

@@ -7,7 +7,8 @@ use indexmap::IndexMap;
 use opentide_schema::error::SchemaError;
 use opentide_schema::from_node::{Invalid, validate};
 use opentide_schema::objects::{
-    ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVector, threat::Killchain,
+    ObjectiveBody, ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVector,
+    threat::Killchain,
 };
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::technique;
@@ -289,7 +290,7 @@ impl<'i> Catalog<'i> {
         }
         let mut objectives = Vec::new();
         for object in index.family("objective") {
-            let objective: ObjectiveV1_0 = typed(&object.document)?;
+            let objective = objective_model(&object.document)?;
             objectives.push((
                 object.uuid.clone(),
                 objective.name.clone(),
@@ -1026,7 +1027,7 @@ pub fn check_model(
     match family {
         "rule" => rule_model(document).map(drop),
         "threat" => typed::<ThreatVector>(document).map(drop),
-        "objective" => typed::<ObjectiveV1_0>(document).map(drop),
+        "objective" => objective_model(document).map(drop),
         _ => Ok(()),
     }
 }
@@ -1043,6 +1044,67 @@ fn rule_model(document: &opentide_schema::node::Document) -> Result<RuleModel, P
         typed::<RuleV1_0>(document).map(|rule| RuleModel::V1_0(Box::new(rule)))
     } else {
         typed::<RuleV1_1>(document).map(|rule| RuleModel::V1_1(Box::new(rule)))
+    }
+}
+
+/// The objective's model, read as the pages show it: an `objective::1.0` as written, any other
+/// revision (as `rule_model` reads a rule) as the newest, `objective::1.1`, shown as its
+/// definitions ([`definitions_only`]).
+fn objective_model(
+    document: &opentide_schema::node::Document,
+) -> Result<ObjectiveV1_0, PhaseError> {
+    let schema = document
+        .root_node()
+        .and_then(|root| root.get("metadata"))
+        .and_then(|metadata| metadata.get("schema"))
+        .and_then(Node::as_str)
+        .unwrap_or_default();
+    if schema == ObjectiveV1_0::SCHEMA_IDENTIFIER {
+        typed::<ObjectiveV1_0>(document)
+    } else {
+        typed::<ObjectiveV1_1>(document).map(definitions_only)
+    }
+}
+
+/// An `objective::1.1` as the pages read an objective: its definitions, in order, with every
+/// binding left out (a page shows what the objective defines). `metadata` is kept as written.
+fn definitions_only(objective: ObjectiveV1_1) -> ObjectiveV1_0 {
+    let ObjectiveV1_1 {
+        name,
+        metadata,
+        objective,
+        references,
+    } = objective;
+    let opentide_schema::objects::ObjectiveBodyV1_1 {
+        priority,
+        r#type,
+        description,
+        signals,
+        composition,
+        investment,
+        threats,
+        mitre_attack,
+    } = objective;
+    ObjectiveV1_0 {
+        name,
+        metadata,
+        objective: ObjectiveBody {
+            priority,
+            r#type,
+            description,
+            signals: signals
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    opentide_schema::objects::SignalEntry::Definition(signal) => Some(signal),
+                    opentide_schema::objects::SignalEntry::Binding(_) => None,
+                })
+                .collect(),
+            composition,
+            investment,
+            threats,
+            mitre_attack,
+        },
+        references,
     }
 }
 
@@ -1143,6 +1205,32 @@ mod tests {
             name.to_owned(),
             Model::Threat(Box::new(threat)),
         )
+    }
+
+    /// An objective with one definition and one binding, under `schema`.
+    fn objective_text(schema: &str) -> String {
+        format!(
+            "name: O\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: {schema}\n  \
+             version: 1\n  created: '2026-01-01'\n  modified: '2026-01-02'\n  tlp: clear\n\
+             objective:\n  priority: High\n  type: Threat\n  description: d\n  composition:\n    \
+             strategy: Combined\n    description: c\n  signals:\n    - reuse: \
+             00000000-0000-4000-8000-0000000000a1\n    - name: S\n      \
+             uuid: 00000000-0000-4000-8000-0000000000d4\n      description: d\n      \
+             severity: Medium\n      methodology: Artifacts\n      entities: [Host::Process]\n      \
+             data:\n        availability: Complete\n        requirements: logs\n"
+        )
+    }
+
+    #[test]
+    fn an_objective_1_1_is_shown_as_its_definitions_and_an_objective_1_0_as_written() {
+        let model = |schema: &str| {
+            objective_model(&opentide_schema::node::load(&objective_text(schema)).unwrap())
+        };
+        let objective = model("objective::1.1").unwrap();
+        assert_eq!(objective.objective.signals.len(), 1);
+        assert_eq!(objective.objective.signals[0].name, "S");
+        // `objective::1.0` has no bindings: its model reads the binding as written.
+        assert!(model("objective::1.0").is_err());
     }
 
     #[test]

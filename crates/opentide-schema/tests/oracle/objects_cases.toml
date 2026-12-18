@@ -1861,6 +1861,363 @@ objective:
   mitre_attack: T1059
 '''
 
+# `objective::1.1` (opentide#587): no Pydantic model ever read it, so the cases below have no
+# recorded result (`objects_table.py` would record the loader's refusal of the identifier). They
+# are in the table for the Rust results' reviewed snapshot, which is their contract.
+
+[[case]]
+id = "objective-1-1-minimal"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - name: Signal
+      uuid: 00000000-0000-4000-8000-000000000099
+      description: sig
+      severity: Medium
+      methodology: analytics
+      entities: [Host::Process]
+      data:
+        availability: Complete
+        requirements: logs
+'''
+
+[[case]]
+id = "objective-1-1-everything"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - name: Signal
+      uuid: 00000000-0000-4000-8000-000000000099
+      description: sig
+      severity: Medium
+      methodology: analytics
+      entities: [Host::Process]
+      data:
+        availability: Complete
+        requirements: logs
+        logsources: [Windows Security]
+      effort: 3
+      detectors:
+        - name: EDR
+          technology: edr
+          description: d
+          link: https://example.org
+      examples:
+        - description: e
+          link: https://example.org
+          language: kql
+          query: SecurityEvent
+      parent: 00000000-0000-4000-8000-000000000098
+    - reuse: 00000000-0000-4000-8000-0000000000a1
+  investment: Medium
+  threats: [00000000-0000-4000-8000-000000000002]
+  mitre_attack: [T1059]
+references:
+  reports: [https://example.org]
+'''
+
+[[case]]
+id = "objective-1-1-binding"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: 00000000-0000-4000-8000-0000000000a1
+'''
+
+[[case]]
+id = "objective-1-1-binding-uppercase"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: 00000000-0000-4000-8000-0000000000A1
+'''
+
+[[case]]
+id = "objective-1-1-interleaved"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: 00000000-0000-4000-8000-0000000000a1
+    - name: Signal
+      uuid: 00000000-0000-4000-8000-000000000099
+      description: sig
+      severity: Medium
+      methodology: analytics
+      entities: [Host::Process]
+      data:
+        availability: Complete
+        requirements: logs
+    - reuse: 00000000-0000-4000-8000-0000000000b2
+'''
+
+[[case]]
+id = "objective-1-1-binding-mixed"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: 00000000-0000-4000-8000-0000000000a1
+      name: Signal
+'''
+
+[[case]]
+id = "objective-1-1-binding-bad-uuid"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: not-a-uuid
+'''
+
+[[case]]
+id = "objective-1-1-binding-version-1"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: 00000000-0000-1000-8000-0000000000a1
+'''
+
+[[case]]
+id = "objective-1-1-binding-not-a-string"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: 12
+'''
+
+[[case]]
+id = "objective-1-1-signals-empty"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals: []
+'''
+
+[[case]]
+id = "objective-1-1-signals-missing"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+'''
+
+[[case]]
+id = "objective-1-1-root-composition"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - name: Signal
+      uuid: 00000000-0000-4000-8000-000000000099
+      description: sig
+      severity: Medium
+      methodology: analytics
+      entities: [Host::Process]
+      data:
+        availability: Complete
+        requirements: logs
+composition:
+  strategy: synergetic
+  description: compose
+'''
+
+[[case]]
+id = "objective-1-0-binding"
+family = "objective"
+yaml = '''
+name: Objective
+metadata:
+  uuid: 00000000-0000-4000-8000-000000000003
+  schema: objective::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+objective:
+  priority: High
+  type: Threat
+  description: obj
+  composition:
+    strategy: synergetic
+    description: compose
+  signals:
+    - reuse: 00000000-0000-4000-8000-0000000000a1
+'''
+
 # The revision registry (UC-1.7, #813; ADR 0009): what `metadata.schema`
 # selects. A revision of the expected family that the registry does not hold
 # is checked against the family's newest revision without the unknown-key

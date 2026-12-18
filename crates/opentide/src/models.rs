@@ -17,10 +17,10 @@
 
 pub use opentide_schema::objects::{
     Any, DetectionExample, DetectionSignal, ExternalDetector, Killchain, ObjectMetadata,
-    ObjectReferences, Objective, ObjectiveBody, ObjectiveComposition, ObjectiveV1_0, Organisation,
-    ResponseProcedure, ResponseSearch, Rule, RuleConfigurations, RuleMetadata, RuleResponse,
-    RuleV1_0, RuleV1_1, SignalData, ThreatActor, ThreatBody, ThreatVector, ThreatVectorV1_0,
-    Version,
+    ObjectReferences, Objective, ObjectiveBody, ObjectiveBodyV1_1, ObjectiveComposition,
+    ObjectiveV1_0, ObjectiveV1_1, Organisation, ResponseProcedure, ResponseSearch, Rule,
+    RuleConfigurations, RuleMetadata, RuleResponse, RuleV1_0, RuleV1_1, SignalBinding, SignalData,
+    SignalEntry, ThreatActor, ThreatBody, ThreatVector, ThreatVectorV1_0, Version,
 };
 pub use opentide_schema::revisions::{Revision, SchemaId, SchemaIdError, TideObject};
 pub use opentide_schema::{SchemaError, Surface};

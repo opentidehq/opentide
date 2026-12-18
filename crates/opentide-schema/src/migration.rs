@@ -24,7 +24,10 @@
 //! ([`vocab_scope`], UC-3.5).
 
 use crate::node::Mark;
-use crate::objects::{ObjectMetadata, RuleMetadata, RuleV1_0, RuleV1_1};
+use crate::objects::{
+    ObjectMetadata, ObjectiveBody, ObjectiveBodyV1_1, ObjectiveV1_0, ObjectiveV1_1, RuleMetadata,
+    RuleV1_0, RuleV1_1, SignalEntry,
+};
 use crate::revisions::{REVISIONS, Revision, SchemaId, TideObject, lookup};
 use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
 use crate::vocab::Version;
@@ -116,6 +119,73 @@ impl From<RuleV1_0> for RuleV1_1 {
     }
 }
 
+impl From<ObjectiveV1_0> for ObjectiveV1_1 {
+    /// `objective::1.0` to `objective::1.1`: every signal becomes a definition entry; the
+    /// metadata is the same but for `schema`, which names the new revision. `metadata.version`
+    /// is the instance's content version and stays.
+    ///
+    /// Nothing else is rewritten, so a definition whose `uuid` is not a UUIDv4, which
+    /// `objective::1.0` never checked, moves over as it was and `objective::1.1` reports it as
+    /// `invalid_uuid` at `objective.signals[i].uuid`. The migrated object is valid only when
+    /// every definition's `uuid` is a UUIDv4.
+    fn from(objective: ObjectiveV1_0) -> Self {
+        // Every field by name, with no `..`: a field added to either revision
+        // fails to compile here until this step says what it becomes.
+        let ObjectiveV1_0 {
+            name,
+            metadata,
+            objective,
+            references,
+        } = objective;
+        let ObjectMetadata {
+            uuid,
+            schema_id: _,
+            version,
+            created,
+            modified,
+            tlp,
+            author,
+            contributors,
+            organisation,
+        } = metadata;
+        let ObjectiveBody {
+            priority,
+            r#type,
+            description,
+            signals,
+            composition,
+            investment,
+            threats,
+            mitre_attack,
+        } = objective;
+        Self {
+            name,
+            metadata: ObjectMetadata {
+                uuid,
+                schema_id: Self::SCHEMA_IDENTIFIER.to_owned(),
+                version,
+                created,
+                modified,
+                tlp,
+                author,
+                contributors,
+                organisation,
+            },
+            objective: ObjectiveBodyV1_1 {
+                priority,
+                r#type,
+                description,
+                signals: signals.into_iter().map(SignalEntry::Definition).collect(),
+                composition,
+                investment,
+                threats,
+                mitre_attack,
+            },
+            references,
+        }
+    }
+}
+
 verus! {
 
 /// `rule::1.0` to `rule::1.1`, by its `From` step. Its contract is its
@@ -126,13 +196,19 @@ fn rule_v1_1(rule: Box<RuleV1_0>) -> Box<RuleV1_1> {
     Box::new(RuleV1_1::from(*rule))
 }
 
+/// `objective::1.0` to `objective::1.1`, by its `From` step: as [`rule_v1_1`].
+#[verifier::external_body]
+fn objective_v1_1(objective: Box<ObjectiveV1_0>) -> Box<ObjectiveV1_1> {
+    Box::new(ObjectiveV1_1::from(*objective))
+}
+
 impl TideObject {
     /// The object's family: `rule`, `threat`, `objective`, one number each.
     pub open spec fn family_of(&self) -> int {
         match self {
             Self::RuleV1_0(_) | Self::RuleV1_1(_) => 0,
             Self::ThreatV1_0(_) => 1,
-            Self::ObjectiveV1_0(_) => 2,
+            Self::ObjectiveV1_0(_) | Self::ObjectiveV1_1(_) => 2,
         }
     }
 
@@ -140,7 +216,7 @@ impl TideObject {
     pub open spec fn version_of(&self) -> Version {
         match self {
             Self::RuleV1_0(_) => Version { major: 1, minor: 0 },
-            Self::RuleV1_1(_) => Version { major: 1, minor: 1 },
+            Self::RuleV1_1(_) | Self::ObjectiveV1_1(_) => Version { major: 1, minor: 1 },
             Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version { major: 1, minor: 0 },
         }
     }
@@ -148,7 +224,7 @@ impl TideObject {
     /// How many steps the object's revision is from its family's newest.
     pub open spec fn steps_left(&self) -> nat {
         match self {
-            Self::RuleV1_0(_) => 1,
+            Self::RuleV1_0(_) | Self::ObjectiveV1_0(_) => 1,
             _ => 0,
         }
     }
@@ -161,7 +237,7 @@ impl TideObject {
     {
         match self {
             Self::RuleV1_0(_) => Version::new(1, 0),
-            Self::RuleV1_1(_) => Version::new(1, 1),
+            Self::RuleV1_1(_) | Self::ObjectiveV1_1(_) => Version::new(1, 1),
             Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version::new(1, 0),
         }
     }
@@ -185,7 +261,8 @@ impl TideObject {
     {
         match self {
             Self::RuleV1_0(rule) => Ok(Self::RuleV1_1(rule_v1_1(rule))),
-            newest @ (Self::RuleV1_1(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_)) => {
+            Self::ObjectiveV1_0(objective) => Ok(Self::ObjectiveV1_1(objective_v1_1(objective))),
+            newest @ (Self::RuleV1_1(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_1(_)) => {
                 Err(newest)
             },
         }

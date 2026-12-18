@@ -1,0 +1,25 @@
+name: Rule On Suspicious Logon
+
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000103
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-13"
+  modified: "2026-12-13"
+  tlp: clear
+
+description: "detection_model is the shared signal itself"
+status: STAGING
+severity: High
+detection_model: 00000000-0000-4000-8099-000000000101
+
+configurations:
+  sentinel:
+    enabled: true
+    name: Rule On Suspicious Logon
+    query: SecurityEvent | take 1
+    scheduling:
+      frequency: PT1H
+      lookback: PT2H
+    alert:
+      title: Rule On Suspicious Logon
