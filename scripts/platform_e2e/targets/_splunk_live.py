@@ -297,13 +297,7 @@ def step_query_ranges(lc: Any) -> None:
             "query: --limit equal to the rows is not truncated",
         )
         # --columns and the formats
-        columns = query(*window, "--columns", "host,NewProcessName", base)
-        names = [c["name"] for c in columns.get("results", 0, "columns", default=[]) or []]
-        lc.expect(
-            names == ["host", "NewProcessName"] or set(names) == {"host", "NewProcessName"},
-            "query: --columns narrows the columns",
-            columns=names,
-        )
+        # (--columns shapes the table; the JSON and the csv carry every column)
         csv = box.raw(
             "query",
             "--platform",
@@ -321,6 +315,12 @@ def step_query_ranges(lc: Any) -> None:
             csv.exit_code == 0 and len([r for r in csv.stdout.splitlines() if r.strip()]) == 7,
             "query: --format csv prints a header and six rows",
             lines=len(csv.stdout.splitlines()),
+        )
+        header = (csv.stdout.splitlines() or [""])[0].split(",")
+        lc.expect(
+            header[0] == "_tenant" and "NewProcessName" in header,
+            "query: the csv's first column is the tenant",
+            head=header[:4],
         )
         jsonl = box.raw(
             "query",

@@ -1132,11 +1132,14 @@ def step_backtest_macro(lc: Any) -> None:
     tenant's parser and counts alerts as for the same rule written out."""
     env = _env(lc)
     name = f"{lc.prefix}_ps"
-    days = seed_days(lc)
+    from targets._splunk_live import consecutive
+
+    days = consecutive(seed_days(lc))
     if not days:
         lc.expect(False, "backtest macro: the index holds the seed's whole days")
         return
-    sched = {"schedule": {"cron": "*/5 * * * *"}, "timerange": {"lookback": "5m"}}
+    # hourly: a macro makes the replay run by run (one query a run), 24 of them a day
+    sched = {"schedule": {"cron": "0 * * * *"}, "timerange": {"lookback": "1h"}}
     with sb.sandbox(lc, toml(lc)) as box:
         with_macro = box.add(
             sb.make_rule(
@@ -1158,7 +1161,6 @@ def step_backtest_macro(lc: Any) -> None:
         try:
             counts = {}
             for rule in (plain, with_macro):
-                day = days[0]
                 ran = box.run(
                     "backtest",
                     "--uuid",
@@ -1166,15 +1168,15 @@ def step_backtest_macro(lc: Any) -> None:
                     "--platform",
                     "splunk",
                     "--from",
-                    day,
+                    days[0],
                     "--to",
-                    _next(day),
+                    _next(days[-1]),
                     "--no-base",
                 )
                 result = ran.get("results", 0) or {}
                 counts[rule.name] = result.get("alerts")
                 lc.expect(
-                    result.get("status") not in ("unreachable", "unsupported"),
+                    result.get("status") not in ("unreachable", "unsupported", "incomplete"),
                     f"backtest macro: {rule.name} could be measured",
                     status=result.get("status"),
                     cause=result.get("cause"),

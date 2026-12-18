@@ -5,6 +5,19 @@ Run by start.sh; run it again to move the events back to "a few minutes ago"
 events). Reads E2E_SPLUNK_BASE, E2E_SPLUNK_PASSWORD (admin) and E2E_SPLUNK_INDEX.
 Each event goes through `services/receivers/simple`, one request each, as the
 key=value text `search` extracts fields from. Stdlib only.
+
+What the index holds is deterministic, so that `opentide backtest` can be held to exact counts
+(``targets/_splunk_live.py`` does, and cross-checks each count against Splunk's own buckets):
+
+* on each of the last ``BACKFILL_DAYS`` whole UTC days before the seeding day, the six EVENTS of the
+  table below at 10:02, 10:03, 10:06 (powershell.exe), 10:04, 10:08 (cmd.exe) and 10:05
+  (notepad.exe), to the minute, every day the same;
+* on the seeding day itself, the same six a few minutes before the container started (the
+  look-back of a saved search and `opentide query --since 24h` see these only).
+
+A step that needs the days finds them in the index (the days before today holding exactly six
+events, all at 10 o'clock), never from a clock, and keeps a window clear of the seeding day, which
+is not a whole day of anything.
 """
 
 from __future__ import annotations
