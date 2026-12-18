@@ -276,14 +276,6 @@ class GraylogContainer(Target):
 
 #: Defects of every Graylog line (each is a step of its own, which holds only that defect).
 _COMMON = {
-    "graylog_drift_series_defaults": _issue(4016)
-    + "a freshly deployed aggregation whose condition calls `avg` or `percentage` is drifted: "
-    "Graylog writes `whole_number: false` and `strategy: COUNT` on the series, which drift "
-    "reports as `added` (the specification lists only `event_limit` and `exclude_empty_fields`)",
-    "graylog_drift_stream_order": _issue(4017)
-    + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
-    "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
-    "as ordered lists",
     "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
     "them; the state keeps one set and the other is orphaned",
 }
