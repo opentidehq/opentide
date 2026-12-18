@@ -123,6 +123,11 @@ impl From<ObjectiveV1_0> for ObjectiveV1_1 {
     /// `objective::1.0` to `objective::1.1`: every signal becomes a definition entry; the
     /// metadata is the same but for `schema`, which names the new revision. `metadata.version`
     /// is the instance's content version and stays.
+    ///
+    /// Nothing else is rewritten, so a definition whose `uuid` is not a UUIDv4, which
+    /// `objective::1.0` never checked, moves over as it was and `objective::1.1` reports it as
+    /// `invalid_uuid` at `objective.signals[i].uuid`. The migrated object is valid only when
+    /// every definition's `uuid` is a UUIDv4.
     fn from(objective: ObjectiveV1_0) -> Self {
         // Every field by name, with no `..`: a field added to either revision
         // fails to compile here until this step says what it becomes.

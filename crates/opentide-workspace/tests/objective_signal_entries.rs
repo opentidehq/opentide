@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use opentide_workspace::diagnostic::ContextValue;
 use opentide_workspace::validate::{Check, Options, Validation};
 use opentide_workspace::{FileSystem, MemoryFs, RootOptions, Workspace};
 
@@ -32,6 +33,10 @@ fn definition(uuid: &str) -> String {
 }
 
 fn validate(text: &str) -> Validation {
+    validate_with(text, Options::default())
+}
+
+fn validate_with(text: &str, options: Options<'_>) -> Validation {
     let fs = Arc::new(MemoryFs::new());
     fs.create_dir("/ws/.opentide/configurations");
     fs.create_dir("/ws/objects/objectives");
@@ -47,7 +52,23 @@ fn validate(text: &str) -> Validation {
         },
     )
     .expect("the workspace opens")
-    .validate(&Options::default())
+    .validate(&options)
+}
+
+/// `(code, field_path)` of each error of a run of `check` alone.
+fn errors_of(text: &str, check: Check) -> Vec<(String, String)> {
+    validate_with(
+        text,
+        Options {
+            check: Some(check),
+            ..Options::default()
+        },
+    )
+    .report
+    .issues
+    .iter()
+    .map(|issue| (issue.code.clone(), issue.field_path.join(".")))
+    .collect()
 }
 
 /// `(code, field_path)` of each error, in the order the report sorts them.
@@ -345,5 +366,127 @@ fn a_definitions_uuid_finding_is_independent_of_its_other_findings() {
             pair("invalid_uuid", "objective.signals.0.uuid"),
             pair("vocab_unknown", "objective.signals.0.severity"),
         ]
+    );
+}
+
+#[test]
+fn an_unknown_key_beside_a_bad_reuse_is_the_unknown_key_only() {
+    // The model's unknown-key error is the entry's one finding: no `invalid_uuid` after it.
+    let signals = format!("{}\n    - reuse: nope\n      note: x", definition(DEFINED));
+    let text = objective("objective::1.1", &signals);
+    let only = [pair("schema_validation", "objective.signals.1.note")];
+    assert_eq!(errors(&text), only);
+    // Whatever checks run: the uuid-format check reports nothing for the entry.
+    assert_eq!(errors_of(&text, Check::UuidFormat), []);
+    assert_eq!(errors_of(&text, Check::Schema), only);
+}
+
+#[test]
+fn invalid_uuid_on_a_signal_is_the_uuid_format_checks_and_the_schema_check_leaves_it() {
+    let reuse = objective("objective::1.1", "\n    - reuse: nope");
+    let v1 = "00000000-0000-1000-8000-0000000000d4";
+    let uuid = objective("objective::1.1", &definition(v1));
+    for (text, path) in [
+        (&reuse, "objective.signals.0.reuse"),
+        (&uuid, "objective.signals.0.uuid"),
+    ] {
+        assert_eq!(
+            errors_of(text, Check::UuidFormat),
+            [pair("invalid_uuid", path)]
+        );
+        assert_eq!(errors_of(text, Check::Schema), [], "{path}");
+        // The code and the path are the same with every check on.
+        assert_eq!(errors(text), [pair("invalid_uuid", path)]);
+        let run = validate(text);
+        let status = |check: Check| {
+            run.checks
+                .iter()
+                .find(|(c, _)| *c == check)
+                .map(|(_, s)| *s)
+        };
+        assert_eq!(status(Check::UuidFormat), Some("failed"), "{path}");
+        assert_eq!(status(Check::Schema), Some("passed"), "{path}");
+    }
+}
+
+#[test]
+fn a_definitions_other_findings_stay_the_schema_checks_beside_its_uuid() {
+    let bad = definition("not-a-uuid").replace("severity: Medium", "severity: Medum");
+    let text = objective("objective::1.1", &bad);
+    assert_eq!(
+        errors_of(&text, Check::UuidFormat),
+        [pair("invalid_uuid", "objective.signals.0.uuid")]
+    );
+    assert_eq!(
+        errors_of(&text, Check::Schema),
+        [pair("vocab_unknown", "objective.signals.0.severity")]
+    );
+}
+
+#[test]
+fn an_entry_with_an_earlier_code_has_no_invalid_uuid_under_any_check() {
+    let mixed = objective(
+        "objective::1.1",
+        &format!(
+            "{}\n    - reuse: nope\n      name: n\n    - {{}}",
+            definition(DEFINED)
+        ),
+    );
+    let old = objective("objective::1.0", "\n    - reuse: nope");
+    for check in [Check::UuidFormat, Check::Schema] {
+        let expected = |code: &str, path: &str| {
+            if check == Check::Schema {
+                vec![pair(code, path)]
+            } else {
+                Vec::new()
+            }
+        };
+        let mut want = expected("signal_entry_mixed", "objective.signals.1");
+        want.extend(expected("signal_entry_mixed", "objective.signals.2"));
+        assert_eq!(errors_of(&mixed, check), want, "{}", check.name());
+        assert_eq!(
+            errors_of(&old, check),
+            expected("binding_requires_1_1", "objective.signals.0.reuse"),
+            "{}",
+            check.name()
+        );
+    }
+}
+
+#[test]
+fn the_codes_carry_the_context_rfc_0011_names() {
+    let list = |values: &[&str]| {
+        ContextValue::List(
+            values
+                .iter()
+                .map(|value| ContextValue::String((*value).to_owned()))
+                .collect(),
+        )
+    };
+    let of = |text: &str| {
+        let report = validate(text).report;
+        assert_eq!(report.issues.len(), 1, "{:?}", report.issues);
+        report.issues[0].context.clone()
+    };
+    let old = of(&objective("objective::1.0", &format!("\n    - reuse: {A}")));
+    assert_eq!(
+        old.get("schema"),
+        Some(&ContextValue::String("objective::1.0".to_owned()))
+    );
+    let mixed = of(&objective(
+        "objective::1.1",
+        &format!("\n    - name: n\n      reuse: {A}\n      severity: High"),
+    ));
+    assert_eq!(mixed.get("fields"), Some(&list(&["name", "severity"])));
+    let bad = of(&objective("objective::1.1", "\n    - reuse: nope"));
+    assert_eq!(
+        bad.get("value"),
+        Some(&ContextValue::String("nope".to_owned()))
+    );
+    let v1 = "00000000-0000-1000-8000-0000000000d4";
+    let uuid = of(&objective("objective::1.1", &definition(v1)));
+    assert_eq!(
+        uuid.get("value"),
+        Some(&ContextValue::String(v1.to_owned()))
     );
 }

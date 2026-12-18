@@ -6446,8 +6446,8 @@
     },
     "SignalBinding": {
       "additionalProperties": false,
-      "description": "A binding: a signal entry that reuses a signal another objective defines (SignalBinding, objective::1.1).\n\nIt has no name, description, severity or data of its own: those are the definition's. The value is any string here; the model's checks ([SignalEntry]) hold it to a UUIDv4.",
-      "markdownDescription": "A binding: a signal entry that reuses a signal another objective defines\n(`SignalBinding`, `objective::1.1`).\n\nIt has no name, description, severity or data of its own: those are the\ndefinition's. The value is any string here; the model's checks\n([`SignalEntry`]) hold it to a UUIDv4.",
+      "description": "A binding: a signal entry that reuses a signal another objective defines (SignalBinding, objective::1.1).\n\nIt has no name, description, severity or data of its own: those are the definition's. The value is any string here; the model's checks hold it to a UUIDv4.",
+      "markdownDescription": "A binding: a signal entry that reuses a signal another objective defines\n(`SignalBinding`, `objective::1.1`).\n\nIt has no name, description, severity or data of its own: those are the\ndefinition's. The value is any string here; the model's checks hold it to a\nUUIDv4.",
       "properties": {
         "reuse": {
           "description": "Signal UUID of a definition in the workspace library",
@@ -6499,8 +6499,8 @@
           "description": "A signal another objective defines, named by its UUID."
         }
       ],
-      "description": "An entry of objective.signals on objective::1.1: a definition or a binding, never both.\n\nRead by key: a mapping with a reuse key is a binding, any other value is read as a definition.",
-      "markdownDescription": "An entry of `objective.signals` on `objective::1.1`: a definition or a\nbinding, never both.\n\nRead by key: a mapping with a `reuse` key is a binding, any other value is\nread as a definition."
+      "description": "An entry of objective.signals on objective::1.1: a definition or a binding, never both.\n\nRead by key: a mapping with a reuse key is a binding, a mapping with any definition field is a definition, and a mapping with neither ({}) or with both is signal_entry_mixed. A value that is not a mapping is read as a definition, which it fails to be.",
+      "markdownDescription": "An entry of `objective.signals` on `objective::1.1`: a definition or a\nbinding, never both.\n\nRead by key: a mapping with a `reuse` key is a binding, a mapping with any\ndefinition field is a definition, and a mapping with neither (`{}`) or with\nboth is `signal_entry_mixed`. A value that is not a mapping is read as a\ndefinition, which it fails to be."
     },
     "Version": {
       "anyOf": [
@@ -6519,7 +6519,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Detection objective schema objective::1.1: objective.signals entries are definitions or bindings.",
-  "markdownDescription": "Detection objective schema ``objective::1.1``: `objective.signals` entries are definitions\nor bindings.",
+  "markdownDescription": "Detection objective schema `objective::1.1`: `objective.signals` entries are definitions\nor bindings.",
   "properties": {
     "metadata": {
       "$ref": "#/$defs/ObjectMetadata",

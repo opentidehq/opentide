@@ -105,7 +105,7 @@ fn every_kind_and_every_platform_is_drawn() {
             platforms.extend(blocks.keys().cloned());
         }
     }
-    assert_eq!(kinds.len(), 4, "{kinds:?}");
+    assert_eq!(kinds.len(), 5, "{kinds:?}");
     for platform in opentide_schema::platforms::PLATFORMS {
         assert!(
             platforms.contains(platform.id),
