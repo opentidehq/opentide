@@ -348,27 +348,7 @@ fn opened(full: bool, tenant: &PlanTenant, search: &Search<'_>) -> bool {
 /// The file's entry as the connector sends it to a tenant whose app is
 /// *tenant_app*.
 pub(crate) fn wanted(entry: &Entry, tenant_app: &str) -> wire::Macro {
-    let sharing = match entry.sharing {
-        core::Sharing::App => wire::Sharing::App,
-        core::Sharing::Global => wire::Sharing::Global,
-    };
-    wire::Macro::new(
-        entry.app.as_deref().unwrap_or(tenant_app),
-        &entry.name,
-        &entry.definition.value,
-    )
-    .with_args(entry.args.iter().cloned())
-    .with_iseval(entry.iseval)
-    .with_validation(
-        entry
-            .validation
-            .as_ref()
-            .map(|validation| validation.value.clone())
-            .unwrap_or_default(),
-        entry.errormsg.clone(),
-    )
-    .with_description(entry.description.clone())
-    .with_sharing(sharing)
+    wire::Macro::from_entry(entry, tenant_app)
 }
 
 /// What the file breaks: the reader's issues and the SPL engine's findings
@@ -657,10 +637,6 @@ fn called_by_rules(
 /// tenant). A drift fix asks it, so the macros it holds a deploy back for
 /// are those the deploy sends. `None` when the file does not read: the
 /// deploy refuses, and every macro is taken as sent.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the drift fix of Splunk macros (#3555) calls it")
-)]
 pub(crate) fn macros_sent_with_rule(
     workspace: &Workspace,
     owned: &Owned,

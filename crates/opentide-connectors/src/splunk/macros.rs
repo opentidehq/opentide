@@ -300,6 +300,36 @@ impl Macro {
         }
     }
 
+    /// What the file's enabled *entry* sends to a tenant whose saved searches
+    /// run in *tenant_app*: the forward mapping of every managed field
+    /// (splunk-macros-1.0, "Deploy to Splunk"), which deploy sends and drift
+    /// compares, and whose inverse a write-back writes. An entry without
+    /// `app` is in *tenant_app*.
+    #[must_use]
+    pub fn from_entry(entry: &opentide_workspace::splunk_macros::Entry, tenant_app: &str) -> Self {
+        let sharing = match entry.sharing {
+            opentide_core::splunk_macros::Sharing::App => Sharing::App,
+            opentide_core::splunk_macros::Sharing::Global => Sharing::Global,
+        };
+        Self::new(
+            entry.app.as_deref().unwrap_or(tenant_app),
+            &entry.name,
+            &entry.definition.value,
+        )
+        .with_args(entry.args.iter().cloned())
+        .with_iseval(entry.iseval)
+        .with_validation(
+            entry
+                .validation
+                .as_ref()
+                .map(|validation| validation.value.clone())
+                .unwrap_or_default(),
+            entry.errormsg.clone(),
+        )
+        .with_description(entry.description.clone())
+        .with_sharing(sharing)
+    }
+
     /// The same macro, with *args*.
     #[must_use]
     pub fn with_args<I, S>(mut self, args: I) -> Self

@@ -1508,6 +1508,16 @@ args = ["drift", "--platform", "sysdig", "--kind", "sysdig_falco_definition", "-
 fixtures = ["deploy-falco-definitions"]
 env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
 
+# Splunk's search macros (#3555): the file's entries on the tenant (corp_index,
+# recorded; corp_hosts, not recorded) stop on the unset credential before any
+# read (not_reached), and a recorded macro the file dropped is retirable, in
+# sync with its note (corp_old), never a finding.
+[[case]]
+command = "drift"
+variant = "splunk-search-macros"
+args = ["drift", "--platform", "splunk", "--kind", "splunk_search_macro"]
+fixtures = ["tide-corpus-splunk-macros-deploy"]
+
 # A kind that is not registered is a usage error, exit 2, naming the kinds.
 [[case]]
 command = "drift"
