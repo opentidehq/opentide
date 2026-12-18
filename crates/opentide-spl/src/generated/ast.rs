@@ -2298,7 +2298,7 @@ impl SearchGroup {
     }
 }
 
-/// `InClause = field:FieldRef 'IN' ValueList`
+/// `InClause = field:FieldRef 'IN' (ValueList | MacroCall)`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InClause {
     syntax: SyntaxNode,
@@ -2326,6 +2326,11 @@ impl InClause {
             self.value_list(),
             &[SyntaxKind::VALUE_LIST as u16],
         );
+        probe.node(
+            "macro_call",
+            self.macro_call(),
+            &[SyntaxKind::MACRO_CALL as u16],
+        );
     }
     /// The `FieldRef` child.
     pub fn field(&self) -> Option<FieldRef> {
@@ -2337,6 +2342,10 @@ impl InClause {
     }
     /// The `ValueList` child.
     pub fn value_list(&self) -> Option<ValueList> {
+        support::child(&self.syntax)
+    }
+    /// The `MacroCall` child.
+    pub fn macro_call(&self) -> Option<MacroCall> {
         support::child(&self.syntax)
     }
 }
@@ -6485,11 +6494,14 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::IN_CLAUSE as u16,
         name: "InClause",
-        text: "field:FieldRef 'IN' ValueList",
+        text: "field:FieldRef 'IN' (ValueList | MacroCall)",
         rule: Rule::Seq(&[
             Rule::Kind(SyntaxKind::FIELD_REF as u16),
             Rule::Kind(T![IN] as u16),
-            Rule::Kind(SyntaxKind::VALUE_LIST as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::VALUE_LIST as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+            ]),
         ]),
     },
     NodeRule {

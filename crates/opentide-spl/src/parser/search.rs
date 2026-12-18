@@ -309,6 +309,10 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) {
         p.bump_as(K::IN_KW.raw());
         if at(p, K::L_PAREN) {
             value_list(p);
+        } else if at(p, K::MACRO_TOKEN) {
+            // A macro that expands to the list: ESCU's
+            // `dest_ip IN `non_public_ip_blocks``.
+            macro_call(p);
         } else {
             p.error("expected `(` after `IN`");
         }
@@ -446,6 +450,16 @@ mod tests {
             assert!(out.contains(node), "{node} in {out}");
         }
         assert_eq!(out.matches("FIELD_VALUE@").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn in_takes_a_macro_that_expands_to_the_list() {
+        // ESCU: `NOT (All_Traffic.dest_ip IN `non_public_ip_blocks`)`.
+        let out = render("x=1 NOT (dest_ip IN `non_public_ip_blocks` OR dest IN `m`)");
+        assert!(out.ends_with("--\n"), "{out}");
+        assert_eq!(out.matches("IN_CLAUSE@").count(), 2, "{out}");
+        assert_eq!(out.matches("MACRO_CALL@").count(), 2, "{out}");
+        assert!(render("x IN y").contains("expected `(` after `IN`"));
     }
 
     #[test]
