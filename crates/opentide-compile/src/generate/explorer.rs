@@ -500,26 +500,15 @@ mod tests {
     fn index_of(objects: &[(&str, &str, &str)]) -> Index {
         let mut index = Index::default();
         for (family, uuid, text) in objects {
-            index
-                .objects
-                .entry((*family).to_owned())
-                .or_default()
-                .insert(
-                    (*uuid).to_owned(),
-                    opentide_workspace::Object {
-                        uuid: (*uuid).to_owned(),
-                        family: (*family).to_owned(),
-                        path: PathBuf::from(format!("{uuid}.yaml")),
-                        document: std::sync::Arc::new(opentide_schema::node::load(text).unwrap()),
-                    },
-                );
+            index.objects.entry((*family).to_owned()).or_default();
+            index.overlay(
+                family,
+                uuid,
+                PathBuf::from(format!("{uuid}.yaml")),
+                std::sync::Arc::new(opentide_schema::node::load(text).unwrap()),
+            );
         }
-        let objectives: Vec<String> = index
-            .objects
-            .get("objective")
-            .map(|objects| objects.keys().cloned().collect())
-            .unwrap_or_default();
-        index.reindex_signals(&objectives);
+        index.rebuild_signals();
         index
     }
 

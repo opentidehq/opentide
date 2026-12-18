@@ -609,6 +609,10 @@ exit: 0
       "meaning": "Two `sharing.toml` blocks share a name."
     },
     {
+      "code": "duplicate_signal",
+      "meaning": "An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that an earlier binding of the same objective already names."
+    },
+    {
       "code": "ecs_type_mismatch",
       "meaning": "The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index."
     },
@@ -1925,6 +1929,10 @@ exit: 0
       "meaning": "A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated."
     },
     {
+      "code": "self_signal",
+      "meaning": "An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries."
+    },
+    {
       "code": "sentinel_frequency",
       "meaning": "A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days."
     },
@@ -1955,6 +1963,10 @@ exit: 0
     {
       "code": "signal_entry_mixed",
       "meaning": "An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither."
+    },
+    {
+      "code": "signal_tlp",
+      "meaning": "An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution."
     },
     {
       "code": "spl_command_without_pipe",
@@ -2645,13 +2657,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "658 diagnostic codes",
+  "message": "661 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 658
+    "codes": 661
   }
 }
 

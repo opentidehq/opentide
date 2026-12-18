@@ -1334,6 +1334,52 @@ fn a_read_answers_the_identity_or_nothing() {
     assert!(absent.is_none());
 }
 
+/// The kind `splunk_search_macro` of drift reads one stanza by `GET` and
+/// answers one finding, keyed by the macro's identity.
+#[test]
+fn the_macro_kind_audits_one_finding_by_a_read_only_get() {
+    use opentide_connectors::connector::{AuditFailure, AuditState, KindAuditor};
+    use opentide_connectors::splunk::kinds::{self, SEARCH_MACRO};
+    let audit = |stand: &Stand, wanted: &Macro| {
+        let request = kinds::macro_request(wanted);
+        on_tenant(stand, async |splunk, cx| {
+            KindAuditor::audit_kind(splunk, cx, &request).await
+        })
+        .unwrap()
+    };
+    let stand = Stand::new();
+    stand.hold(args_entry());
+    let found = audit(&stand, &args_macro());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].audit.state, AuditState::InSync);
+    assert_eq!(found[0].key, kinds::macro_key(&args_macro().identity()));
+    assert_eq!(
+        stand.lines(),
+        ["GET /servicesNS/nobody/search/configs/conf-macros/corp_process_by_user%282%29"]
+    );
+    // A definition edited on the tenant is drift, with the field named.
+    let edited = Macro::new("search", "corp_process_by_user", "index=other")
+        .with_args(["user", "process"])
+        .with_validation("len(\"$process$\") > 0", "process must not be empty")
+        .with_description("Process creations by one user on the corporate Windows hosts.");
+    let found = audit(&stand, &edited);
+    assert_eq!(found[0].audit.state, AuditState::Drifted);
+    assert_eq!(found[0].audit.differences[0].path, "definition");
+    // A stanza the tenant does not hold is missing.
+    let found = audit(&Stand::new(), &args_macro());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].audit.state, AuditState::Missing);
+    // Another kind is no macro.
+    let mut other = kinds::macro_request(&args_macro());
+    other.kind = "splunk_other";
+    assert_ne!(other.kind, SEARCH_MACRO);
+    let refused = on_tenant(&stand, async |splunk, cx| {
+        KindAuditor::audit_kind(splunk, cx, &other).await
+    })
+    .unwrap_err();
+    assert_eq!(refused.class, AuditFailure::Unreadable);
+}
+
 #[test]
 fn the_live_callers_are_named() {
     let stand = Stand::new();

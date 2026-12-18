@@ -8,6 +8,7 @@ use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
 pub mod objects;
+pub mod splunk_macros;
 pub mod sysdig_falco;
 pub mod workspace;
 
@@ -44,6 +45,11 @@ pub const TARGETS: &[Target] = &[
         name: "sysdig_falco",
         format: 1,
         run: sysdig_falco::run,
+    },
+    Target {
+        name: "splunk_macros",
+        format: 1,
+        run: splunk_macros::run,
     },
 ];
 

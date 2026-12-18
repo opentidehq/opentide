@@ -2821,6 +2821,20 @@ mod tests {
     }
 
     #[test]
+    fn an_sdk_error_carries_the_status_carbon_black_answered() {
+        assert_eq!(SdkError::Unauthorized("refused".into()).status(), Some(401));
+        assert_eq!(SdkError::Api(Some(503), "down".into()).status(), Some(503));
+        assert_eq!(SdkError::Api(None, "no request".into()).status(), None);
+        // The status of an error built from an answer is the answer's.
+        let uri = "https://cbc.invalid/x";
+        let status_of =
+            |status| sdk_error("GET", uri, &answer(status, b"")).and_then(|e| e.status());
+        assert_eq!(status_of(401), Some(401));
+        assert_eq!(status_of(429), Some(429));
+        assert_eq!(status_of(307), Some(307));
+    }
+
+    #[test]
     fn sdk_values_are_strings_as_they_are_and_anything_else_as_json() {
         let value = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
         // A string as it is, anything else as its JSON (the job status's

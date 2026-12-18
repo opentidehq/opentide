@@ -185,6 +185,13 @@ fn has_macros_here(system: &str, any: bool) -> bool {
     system == crate::commands::deploy_macros::PLATFORM && any
 }
 
+/// Whether a step goes on to the Splunk macros that left `splunk.toml`: its
+/// sends so far were `deployed`, it has macros (*macros_here*) and the run
+/// was not *interrupted*.
+fn finishes_macros(deployed: &Result<(), Raised>, macros_here: bool, interrupted: bool) -> bool {
+    deployed.is_ok() && macros_here && !interrupted
+}
+
 /// One platform's checklist step: its rules sent, then the rules whose file
 /// is gone retired. The step, whether the platform's sends ran to their
 /// end, and the stop of a platform that stops the run (an interrupt).
@@ -234,9 +241,10 @@ fn platform_step(
     };
     // Then the Splunk macros that left `splunk.toml`, after the saved
     // searches (splunk-macros-1.0, "Ordering").
-    let deployed_here = match deployed_here {
-        Ok(()) if macros_here && !sender.interrupted() => sender.splunk_macros_finish_all(log),
-        other => other,
+    let deployed_here = if finishes_macros(&deployed_here, macros_here, sender.interrupted()) {
+        sender.splunk_macros_finish_all(log)
+    } else {
+        deployed_here
     };
     // A platform that stopped its own tenants on an interrupt returns:
     // the run stops after it all the same.
@@ -314,7 +322,16 @@ fn deployed_to(sender: &Sender<'_, '_>, log: &DeployLog<'_>, system: &str) -> bo
 
 #[cfg(test)]
 mod step_tests {
-    use super::{has_definitions_here, has_macros_here, step_units};
+    use super::{Raised, finishes_macros, has_definitions_here, has_macros_here, step_units};
+
+    #[test]
+    fn a_step_finishes_the_macros_only_when_all_three_hold() {
+        let failed: Result<(), Raised> = Err(Raised::new("failed"));
+        assert!(finishes_macros(&Ok(()), true, false));
+        assert!(!finishes_macros(&failed, true, false));
+        assert!(!finishes_macros(&Ok(()), false, false));
+        assert!(!finishes_macros(&Ok(()), true, true));
+    }
 
     #[test]
     fn a_step_counts_rules_retirements_and_only_sysdigs_definitions() {

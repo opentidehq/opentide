@@ -125,6 +125,9 @@ impl Check {
                 "external_id_in_rule",
                 "external_id_shape",
                 "binding_requires_1_1",
+                "self_signal",
+                "duplicate_signal",
+                "signal_tlp",
                 opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
                 "exabeam_name_duplicate",
@@ -224,6 +227,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "drift_policy_invalid",
     "duplicate_id",
     "duplicate_name",
+    "duplicate_signal",
     "engine_unavailable",
     "exabeam_name_duplicate",
     "external_id_in_rule",
@@ -256,8 +260,10 @@ pub const VALIDATION_CODES: &[&str] = &[
     "schema_missing",
     "schema_validation",
     "scope_no_match",
+    "self_signal",
     "sharing_directory",
     "signal_entry_mixed",
+    "signal_tlp",
     "splunk_macro_args",
     "splunk_macro_config",
     "splunk_macro_cycle",
@@ -863,15 +869,6 @@ impl IdRow<'_> {
     }
 }
 
-/// A scalar as its text, borrowed where it is a string: what
-/// `node.to_string()` makes.
-fn scalar_text(node: Node<'_>) -> std::borrow::Cow<'_, str> {
-    match node.value() {
-        Value::Str(text) | Value::Datetime(text) => std::borrow::Cow::Borrowed(text),
-        _ => std::borrow::Cow::Owned(node.to_string()),
-    }
-}
-
 thread_local! {
     /// [`id_rows_named`].
     static ID_ROWS_NAMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -883,66 +880,32 @@ fn id_rows_named(n: usize) {
     ID_ROWS_NAMED.set(ID_ROWS_NAMED.get() + n);
 }
 
-/// The node `id_rows` lists for an object file: its `metadata.uuid`, when that
-/// holds a name. (The object's identity is `index::identifier`, which prefers
-/// a top-level `uuid`; the two differ in a file that has both.)
-fn metadata_uuid_node(root: Node<'_>) -> Option<Node<'_>> {
-    root.get("metadata")
-        .filter(|m| matches!(m.value(), Value::Map(_)))
-        .and_then(|m| m.get("uuid"))
-        .filter(|uuid| crate::index::holds_name(*uuid))
-}
-
 /// The UUID text `id_rows` lists for a document's own row, if any: what an
 /// edit that leaves the object's identity alone can still change of the rows.
 pub(crate) fn metadata_uuid_text(parsed: &crate::load::Parsed) -> Option<String> {
     let crate::load::Parsed::Document(document) = parsed else {
         return None;
     };
-    let uuid = metadata_uuid_node(document.root_node()?)?;
-    Some(scalar_text(uuid).into_owned())
+    let uuid = crate::index::metadata_uuid_node(document.root_node()?)?;
+    Some(crate::index::scalar_text(uuid).into_owned())
 }
 
+/// The rows of `id_uniqueness`: every identifier of the object files in index order
+/// ([`crate::index::claims`]), the walk the signal library is the first occurrences of.
 fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
-    let mut rows = Vec::new();
-    for source in &index.sources {
-        let Some(root) = source.document.root_node() else {
-            continue;
-        };
-        if let Some(uuid) = metadata_uuid_node(root) {
-            rows.push(IdRow {
-                path: &source.path,
-                family: &source.family,
-                uuid: scalar_text(uuid),
-                named: root,
-                signal: None,
-            });
-        }
-        if source.family == "objective" {
-            let signals = root
-                .get("objective")
-                .filter(|o| matches!(o.value(), Value::Map(_)))
-                .and_then(|o| o.get("signals"));
-            if let Some(Value::Seq(signals)) = signals.map(Node::value) {
-                for (position, signal) in signals.iter().enumerate() {
-                    if !matches!(signal.value(), Value::Map(_)) {
-                        continue;
-                    }
-                    if let Some(uuid) = signal.get("uuid").filter(|u| crate::index::holds_name(*u))
-                    {
-                        rows.push(IdRow {
-                            path: &source.path,
-                            family: "signal",
-                            uuid: scalar_text(uuid),
-                            named: signal,
-                            signal: Some(position),
-                        });
-                    }
-                }
-            }
-        }
-    }
-    rows
+    crate::index::claims(&index.sources)
+        .map(|claim| IdRow {
+            path: &claim.source.path,
+            family: if claim.signal.is_some() {
+                "signal"
+            } else {
+                &claim.source.family
+            },
+            uuid: crate::index::scalar_text(claim.uuid),
+            named: claim.holder,
+            signal: claim.signal,
+        })
+        .collect()
 }
 
 fn file_name(path: &Path) -> String {
@@ -1223,12 +1186,22 @@ fn name_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> 
         .collect()
 }
 
-/// Whether any UUID is written twice: some row of [`id_rows`] has the UUID of
+/// A UUID as it is compared: without regard to case.
+fn folded(uuid: &str) -> std::borrow::Cow<'_, str> {
+    if uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(uuid.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(uuid)
+    }
+}
+
+/// Whether any UUID is written twice, in any case: some row of [`id_rows`] has the UUID of
 /// an earlier one, which is when [`id_uniqueness`] reports a `duplicate_id`.
 pub(crate) fn has_duplicate_ids(index: &Index) -> bool {
     let rows = id_rows(index);
-    let mut seen: HashSet<&str> = HashSet::with_capacity(rows.len());
-    rows.iter().any(|row| !seen.insert(row.uuid.as_ref()))
+    let mut seen: HashSet<std::borrow::Cow<'_, str>> = HashSet::with_capacity(rows.len());
+    rows.iter()
+        .any(|row| !seen.insert(folded(row.uuid.as_ref())))
 }
 
 /// `duplicate_id`: one per UUID written again, on the later file, naming
@@ -1241,19 +1214,18 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
     }
     let fs = ws.fs().as_ref();
     let rows = id_rows(index);
-    let mut first: IndexMap<&str, &IdRow<'_>> = IndexMap::new();
+    let mut first: IndexMap<std::borrow::Cow<'_, str>, &IdRow<'_>> = IndexMap::new();
     let mut out = Vec::new();
     for row in &rows {
-        let Some(original) = first.get(row.uuid.as_ref()).copied() else {
-            first.insert(row.uuid.as_ref(), row);
+        let Some(original) = first.get(&folded(row.uuid.as_ref())).copied() else {
+            first.insert(folded(row.uuid.as_ref()), row);
             continue;
         };
         let in_scope = scope.is_full()
             || !scope.has_targets()
-            || scope
-                .targets()
-                .iter()
-                .any(|t| *t == row.uuid || *t == original.uuid)
+            || scope.targets().iter().any(|t| {
+                t.eq_ignore_ascii_case(&row.uuid) || t.eq_ignore_ascii_case(&original.uuid)
+            })
             || [row.path, original.path]
                 .iter()
                 .any(|path| scope.matches_file(fs, path));

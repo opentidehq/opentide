@@ -3615,6 +3615,29 @@ mod tests {
         }
     }
 
+    /// A Splunk tenant's snapshot and the folder holding them are changes
+    /// the macros resolution watches; nothing else is, not even a Sysdig
+    /// snapshot.
+    #[test]
+    fn a_snapshot_change_is_one_under_the_splunk_catalogs() {
+        for path in [
+            "/ws/.opentide/catalogs/splunk",
+            "/ws/.opentide/catalogs/splunk/prod",
+            "/ws/.opentide/catalogs/splunk/prod/macros.json",
+        ] {
+            assert!(is_splunk_snapshot(path), "{path}");
+        }
+        for path in [
+            "/ws/.opentide/catalogs",
+            "/ws/.opentide/catalogs/sysdig/eu3/meta.json",
+            "/ws/.opentide/catalogs/splunks/prod/meta.json",
+            "/ws/objects/catalogs/splunk/x.json",
+            "/ws/.opentide/configurations/platforms/splunk.toml",
+        ] {
+            assert!(!is_splunk_snapshot(path), "{path}");
+        }
+    }
+
     fn selection_range_of(text: &str, p: lsp::Position) -> lsp::SelectionRange {
         selection_ranges(text, &[p]).remove(0)
     }

@@ -1348,7 +1348,7 @@ fn signals_are_defined_once(index: &opentide_workspace::Index) -> bool {
 }
 
 /// Puts new documents in an index the way the in-flight preview does
-/// (`Index::overlay`, `reindex_signals`, `refresh_references`): the index is
+/// (`Index::overlay`, `rebuild_signals`, `refresh_references`): the index is
 /// then the one a full load of the written files makes.
 fn overlay_check(
     draw: &mut Draw<'_, '_>,
@@ -1382,7 +1382,6 @@ fn overlay_check(
                 .map(move |object| (family.clone(), object.uuid.clone(), object.path.clone()))
         })
         .collect();
-    let mut objectives = Vec::new();
     for _ in 0..=draw.below(3) {
         // `paths.toml` can point a family anywhere: a new file is found only
         // where the folders are the defaults.
@@ -1423,13 +1422,10 @@ fn overlay_check(
             continue;
         }
         fs.write(&path, bytes);
-        if family == "objective" {
-            objectives.push(uuid.clone());
-        }
         reach.mark(if new { "overlay-new" } else { "overlay" });
         index.overlay(&family, &uuid, path, Arc::new(document));
     }
-    index.reindex_signals(&objectives);
+    index.rebuild_signals();
     index.refresh_references();
     let Some(fresh) = generated::open(fs) else {
         return;
