@@ -914,7 +914,7 @@ const SETS: [&str; 4] = [
 /// member the tenant answers empty equals one opentide leaves out (Graylog
 /// returns a `count` series without a field as `"field": null`). What Graylog
 /// writes on a series the deploy leaves out is no difference
-/// ([`without_series_defaults`]).
+/// (`without_series_defaults`).
 ///
 /// The scheduling is the `?schedule` of the `PUT`, not a member of its body:
 /// the tenant's `state` must be `ENABLED` when `enabled`, `DISABLED` otherwise.
