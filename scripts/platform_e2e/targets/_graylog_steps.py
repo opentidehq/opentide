@@ -30,15 +30,6 @@ from targets._graylog_space import Rule, Space, dump, space, toml_for
 #: The member Graylog 6.3 and 7.0 and 7.1 never return, whose absence drift reports.
 PATHS_BEFORE_7_2 = frozenset({"tags", "tactics_techniques"})
 
-#: What Graylog adds to a series (``whole_number``, ``strategy``) and drift reports as a difference
-#: of a fresh rule (#4016); only ``graylog_drift_series_defaults`` holds it against drift.
-STREAM_ORDER = re.compile(r"^config\.(streams|stream_categories)\[\d+\]$")
-
-SERIES_DEFAULTS = re.compile(r"^config\.series\[\d+\]\.(whole_number|strategy)$")
-
-#: Both: what drift reports of a fresh rule and the steps that are not about it leave out.
-KNOWN_DRIFT = re.compile(f"{STREAM_ORDER.pattern}|{SERIES_DEFAULTS.pattern}")
-
 MSHTA = r"EventID:1 AND image_lc:/.*\\mshta\.exe/"
 POWERSHELL = r"EventID:1 AND image_lc:/.*\\powershell\.exe/"
 
@@ -94,8 +85,6 @@ def drift_problems(
     rules: list[Rule],
     *,
     tenant: str | None = None,
-    leave_out: re.Pattern[str] | None = None,
-    known: bool = True,
 ) -> dict[str, list[str]]:
     """The members drift reports for *rules* (uuid to paths), leaving out the ones a server of
     this version cannot give back (``PATHS_BEFORE_7_2`` below 7.2: issue #3994)."""
@@ -110,10 +99,6 @@ def drift_problems(
         paths = [str(d.get("path")) for d in finding.get("differences") or []]
         noise = version_noise(version, by_uuid[finding["uuid"]])
         paths = [p for p in paths if p not in noise]
-        if leave_out is not None:
-            paths = [p for p in paths if not leave_out.match(p)]
-        if known:
-            paths = [p for p in paths if not KNOWN_DRIFT.match(p)]
         if paths or finding.get("state") != "drifted":
             problems[finding["uuid"]] = paths or [f"state {finding.get('state')}"]
     return problems
@@ -174,12 +159,9 @@ def expect_in_sync(
     version: lib.Version,
     rules: list[Rule],
     what: str,
-    *,
-    leave_out: re.Pattern[str] | None = None,
-    known: bool = True,
 ) -> None:
     """Drift names nothing for *rules* (but what ``drift_problems`` leaves out)."""
-    problems = drift_problems(sp, version, rules, leave_out=leave_out, known=known)
+    problems = drift_problems(sp, version, rules)
     run.expect(not problems, f"{what}: drift is in sync", problems=dump(problems))
 
 
@@ -545,14 +527,13 @@ def aggregation_functions(run: Any) -> None:
         held = found.get(ungrouped.uuid)
         if held is not None:
             run.expect(not held["raw"]["config"].get("group_by"), "no group by")
-        expect_in_sync(run, sp, version, rules, "aggregation", leave_out=SERIES_DEFAULTS)
+        expect_in_sync(run, sp, version, rules, "aggregation")
 
 
 def drift_series_defaults(run: Any) -> None:
     """A fresh aggregation rule whose condition calls ``avg`` or ``percentage`` is in sync. Graylog
     writes ``whole_number: false`` on an ``avg`` series and ``strategy: COUNT`` on a
-    ``percentage`` one, which the specification (drift read-back, "Defaults Graylog writes") does
-    not list: drift reports both as differences."""
+    ``percentage`` one: they are Graylog's defaults, not differences (#4016)."""
     version = server_version(run)
     with space(run, "series") as sp:
         rule = sp.rule(
@@ -563,7 +544,7 @@ def drift_series_defaults(run: Any) -> None:
             },
         )
         deploy_and_compare(run, sp, [rule], version, what="series defaults")
-        expect_in_sync(run, sp, version, [rule], "avg and percentage series", known=False)
+        expect_in_sync(run, sp, version, [rule], "avg and percentage series")
 
 
 def priority_mapping(run: Any) -> None:
@@ -812,7 +793,7 @@ def streams(run: Any) -> None:
             ghost_stream_accepted=found.get(rules[5].uuid) is not None,
             ghost_stream_remark="Graylog creates a definition for a stream id it does not know",
         )
-        expect_in_sync(run, sp, version, rules, "streams", leave_out=STREAM_ORDER)
+        expect_in_sync(run, sp, version, rules, "streams")
         # a tenant with no default stream and a block with none
         wide_toml = toml_for(run.session, [{"name": "lab", "streams": []}])
     with space(run, "wide", wide_toml) as wide:
@@ -872,9 +853,7 @@ def drift_stream_order(run: Any) -> None:
             ex["E2E_GRAYLOG_STREAM2_ID"] > ex["E2E_GRAYLOG_STREAM_ID"],
             "the network stream sorts after sysmon: the block's order is not the sorted one",
         )
-        expect_in_sync(
-            run, sp, version, [rule], "streams and categories in the block's order", known=False
-        )
+        expect_in_sync(run, sp, version, [rule], "streams and categories in the block's order")
 
 
 def notifications(run: Any) -> None:

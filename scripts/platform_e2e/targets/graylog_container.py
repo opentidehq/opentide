@@ -276,14 +276,6 @@ class GraylogContainer(Target):
 
 #: Defects of every Graylog line (each is a step of its own, which holds only that defect).
 _COMMON = {
-    "graylog_drift_series_defaults": _issue(4016)
-    + "a freshly deployed aggregation whose condition calls `avg` or `percentage` is drifted: "
-    "Graylog writes `whole_number: false` and `strategy: COUNT` on the series, which drift "
-    "reports as `added` (the specification lists only `event_limit` and `exclude_empty_fields`)",
-    "graylog_drift_stream_order": _issue(4017)
-    + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
-    "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
-    "as ordered lists",
     "graylog_permissions_documented": _issue(4018)
     + "the permissions documented as the least privilege (eventdefinitions create, read, edit, "
     "delete and streams read) are not enough: deploy reads `GET /api/system` first, which needs "
