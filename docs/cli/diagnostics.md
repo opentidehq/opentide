@@ -336,6 +336,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_forbidden`](#graylog_forbidden) | Graylog refused a request for want of a permission. |
 | [`graylog_leading_wildcard`](#graylog_leading_wildcard) | A Graylog query term starts with `*` or `?`. |
 | [`graylog_list_shape`](#graylog_list_shape) | A Graylog list field is not a string or a list of distinct, non-blank strings. |
+| [`graylog_notification_unchecked`](#graylog_notification_unchecked) | Deploy could not read a notification a Graylog event definition names, so nothing checked that it exists. |
 | [`graylog_open_range`](#graylog_open_range) | A Graylog range has an open end, which Graylog's validator refuses. |
 | [`graylog_overlapping_window`](#graylog_overlapping_window) | A Graylog filter searches a window longer than its interval. |
 | [`graylog_priority`](#graylog_priority) | A Graylog block's priority is not one of Graylog's priorities. |
@@ -6227,7 +6228,7 @@ Remove or change the dependent definitions named in the message, then deploy aga
 
 Graylog refused an event definition, naming the fields at fault.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 400 with `{"errors": {<field>: [<message>]}}`: a value it does not accept. Graylog saves a definition that names a notification it does not hold, so before a create or an update deploy reads each notification (`GET /api/events/notifications/<id>`, which needs `eventnotifications:read`); one Graylog answers "doesn't exist" for is this error on `notifications`, and nothing is written. A token that may not read notifications is not asked: Graylog decides.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 400 with `{"errors": {<field>: [<message>]}}`: a value it does not accept. Graylog saves a definition that names a notification it does not hold, so before a create or an update deploy reads each notification (`GET /api/events/notifications/<id>`, which needs `eventnotifications:read`); one Graylog answers "doesn't exist" for is this error on `notifications`, and nothing is written. A notification deploy cannot read (a token without `eventnotifications:read`, a route's 404, a 5xx) does not fail the rule: Graylog decides, and deploy warns `graylog_notification_unchecked`.
 
 ### Example
 
@@ -6385,7 +6386,7 @@ Upgrade the tenant, or remove the field from the block.
 
 Graylog refused a request for want of a permission.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 403; the rule fails and the next one is sent. The token's user needs `eventdefinitions:create`, `eventdefinitions:read`, `eventdefinitions:edit` and `eventdefinitions:delete`, and `streams:read` on every stream a definition names. Nothing else is needed: deploy reads the server's version from `GET /api/`, which asks for no permission.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). Graylog answered 403; the rule fails and the next one is sent. The token's user needs `eventdefinitions:create`, `eventdefinitions:read`, `eventdefinitions:edit` and `eventdefinitions:delete`, and `streams:read` on every stream a definition names. Nothing else is needed (`eventnotifications:read` is optional: without it deploy warns `graylog_notification_unchecked` and cannot refuse a notification id the tenant does not hold): deploy reads the server's version from `GET /api/`, which asks for no permission.
 
 ### Example
 
@@ -6432,6 +6433,22 @@ configurations:
 ### How to fix
 
 Write one string, or a list whose items are non-blank and not repeated.
+
+## graylog_notification_unchecked
+
+Deploy could not read a notification a Graylog event definition names, so nothing checked that it exists.
+
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0), once per rule that names such a notification, listing each id and the answer Graylog gave. Before a create or an update deploy reads each notification (`GET /api/events/notifications/<id>`, which needs `eventnotifications:read`) to refuse an id Graylog does not hold (`graylog_definition_invalid`). Graylog itself saves a definition that names an unknown notification, so when the read fails (HTTP 403 for want of `eventnotifications:read`, which the documented least-privilege token does not have; a 404 that is not Graylog's "doesn't exist", such as a proxy's; a 5xx) the id is unchecked, and a wrong one deploys without an error and notifies nothing. The check stays optional so that a token without the permission still deploys: deploy goes on.
+
+### Example
+
+```text illustrative
+graylog_notification_unchecked: could not read the notification(s) the definition names: 65f0c0ffee0123456789abcf (HTTP 403: the token lacks `eventnotifications:read`); opentide does not check that they exist, and Graylog will not check them either, so an id Graylog does not hold is saved without an error; grant `eventnotifications:read` to check them before saving
+```
+
+### How to fix
+
+Grant the deploy token `eventnotifications:read` so that deploy refuses an unknown notification before anything is written, or check by hand that each id in the tenant's `notification_ids` table is a notification the tenant holds. For a 404 or a 5xx, check the tenant's address, proxy and health, then deploy again.
 
 ## graylog_open_range
 

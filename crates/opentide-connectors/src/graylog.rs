@@ -1139,7 +1139,10 @@ async fn run(
     // Graylog saves a definition that notifies an id it does not hold (#4019):
     // ask first, so that nothing is written. Not under a DISABLEMENT, which
     // stays possible after a notification is deleted.
-    if enabled && let Some(failure) = unknown_notifications(client, &rule.compiled).await? {
+    if enabled
+        && let Some(failure) =
+            unknown_notifications(client, &rule.compiled, &mut outcome.warnings).await?
+    {
         outcome.failure = Some(failure);
         return Ok(());
     }
@@ -1216,14 +1219,20 @@ fn notification_ids_of(compiled: &CompiledDefinition) -> Vec<String> {
 /// The failure of a definition that names notifications Graylog does not hold,
 /// as Graylog would answer a body it refused (`graylog_definition_invalid`,
 /// the field `notifications`), or `None` when none is known to be missing. Only
-/// Graylog's own "doesn't exist" says one is: a notification that cannot be
-/// read (`eventnotifications:read`, which the documented least privilege does
-/// not include) is left to Graylog, as before.
+/// Graylog's own "doesn't exist" says one is. A notification that cannot be
+/// read (a `403` for want of `eventnotifications:read`, which the documented
+/// least privilege does not include; a route's `404`; a `5xx`) does not stop
+/// the deploy, which stays possible without that permission, but is never
+/// skipped silently: the rule's `warnings` get one
+/// [`NOTIFICATION_UNCHECKED`], naming each such id and why, and Graylog
+/// alone checks them.
 async fn unknown_notifications(
     client: &Client<'_>,
     compiled: &CompiledDefinition,
+    warnings: &mut Vec<Warning>,
 ) -> Result<Option<RuleFailure>, Failure> {
     let mut missing: Vec<String> = Vec::new();
+    let mut unchecked: Vec<(String, u16)> = Vec::new();
     for id in notification_ids_of(compiled) {
         // An id that is no 24-hex id is not put in a path.
         if !definition_id_pattern().is_match(&id) {
@@ -1232,11 +1241,13 @@ async fn unknown_notifications(
         match client.notification(&id).await? {
             Ok(()) => {}
             Err(error) if error.notification_missing(&id) => missing.push(id),
-            // Any other answer (403 for want of `eventnotifications:read`, a
-            // route's 404, a 5xx) does not say the notification is missing: Graylog
-            // decides, as before.
-            Err(_) => {}
+            // Any other answer does not say the notification is missing:
+            // Graylog decides when it saves the definition.
+            Err(error) => unchecked.push((id, error.status)),
         }
+    }
+    if let Some(warning) = notifications_unchecked(&unchecked) {
+        warnings.push(warning);
     }
     if missing.is_empty() {
         return Ok(None);
@@ -1252,6 +1263,31 @@ async fn unknown_notifications(
         status: None,
         detail: None,
     }))
+}
+
+/// The warning for notifications that could not be read, each with the status
+/// Graylog answered, or `None` when there are none.
+fn notifications_unchecked(unchecked: &[(String, u16)]) -> Option<Warning> {
+    if unchecked.is_empty() {
+        return None;
+    }
+    let ids = unchecked
+        .iter()
+        .map(|(id, status)| match status {
+            403 => format!("{id} (HTTP 403: the token lacks `eventnotifications:read`)"),
+            status => format!("{id} (HTTP {status})"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(Warning {
+        event: NOTIFICATION_UNCHECKED,
+        detail: format!(
+            "could not read the notification(s) the definition names: {ids}; opentide does not \
+             check that they exist, and Graylog will not check them either, so an id Graylog \
+             does not hold is saved without an error; grant `eventnotifications:read` \
+             to check them before saving"
+        ),
+    })
 }
 
 /// Graylog's verdict on the query, before anything is saved: `false` on
@@ -1616,6 +1652,8 @@ impl Graylog {
 pub const DEFINITION_CREATED: &str = "graylog_definition_created";
 /// A version opentide cannot deploy to, or no version (a tenant's failure).
 pub const VERSION_UNSUPPORTED: &str = "graylog_version_unsupported";
+/// Notifications a definition names that deploy could not read (a warning).
+pub const NOTIFICATION_UNCHECKED: &str = "graylog_notification_unchecked";
 /// A version that does not revoke access tokens reliably (a warning).
 pub const VERSION_VULNERABLE: &str = "graylog_version_vulnerable";
 /// A token Graylog refuses (a tenant's failure).
