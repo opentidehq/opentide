@@ -957,7 +957,10 @@ def step_macros_offline(lc: Any) -> None:
             splunk.saved(env, rule.name) is not None,
             "macros offline: the saved search that calls it was written",
         )
-        splunk.delete_saved(env, rule.name)
+        # every copy, in every app (the PREVIEW tenant `elsewhere` holds one too): the bulk
+        # steps count the run's saved searches
+        splunk.delete_all(env, rule.uuid)
+        splunk.delete_all(env, rule.name)
         splunk.delete_macro(env, f"{prefix}_ps")
         # faults
         for label, text, want in (
