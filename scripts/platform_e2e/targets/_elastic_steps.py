@@ -1119,6 +1119,8 @@ def promotion(run: Any, box: Sandbox, preview: str, release: str) -> None:
         "GITHUB_EVENT_PATH": str(event),
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_SHA": head,
+        # the checkout is the sandbox, not the runner's own (a shallow clone of opentide)
+        "GITHUB_WORKSPACE": str(box.workspace.root),
         "OPENTIDE_DEFAULT_BRANCH": "main",
     }
     saved = dict(box.opentide.env)

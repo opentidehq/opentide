@@ -336,7 +336,7 @@ def create_macro(
     app: str | None = None,
     iseval: bool = False,
 ) -> None:
-    """Define a search macro on the tenant (what a Splunk admin does; opentide never does)."""
+    """Define a search macro on the tenant (as a Splunk admin would, outside opentide)."""
     form = {"name": name, "definition": definition, "iseval": "1" if iseval else "0"}
     if args:
         form["args"] = args

@@ -913,8 +913,8 @@ def step_macros_offline(lc: Any) -> None:
     """The workspace's macros against the real binary and a real tenant's names: the
     configuration's faults, a cycle, a definition that does not parse, a duplicate, a macro
     defined for another tenant (`splunk_macro_not_deployed`) and a call with the wrong argument
-    count (`splunk_macro_arity`) are named; a well-formed macro is resolved and passes. Nothing
-    reaches the tenant: opentide deploys no macro."""
+    count (`splunk_macro_arity`) are named; a well-formed macro is resolved and passes, and a
+    deploy writes it before the saved search that calls it."""
     env = _env(lc)
     prefix = lc.prefix
     exports = lc.session.exports
@@ -936,25 +936,29 @@ def step_macros_offline(lc: Any) -> None:
             "macros offline: the macro defined for `lab` only is not deployed to `elsewhere`",
             codes=shown,
         )
-        # the tenant has no macro of that name: opentide deploys none
+        # the tenant has no macro of that name: the deploy writes the workspace's macro first,
+        # then the saved search that calls it (#3996)
         splunk.delete_macro(env, f"{prefix}_ps")
-        # Splunk saves no search that calls a macro it does not hold, and opentide defines none:
-        # the deploy fails with Splunk's own answer and nothing is written
         deploy = box.deploy("--all")
+        held_macro = splunk.macro(env, f"{prefix}_ps")
         lc.expect(
-            deploy.exit_code == 1 and f"{prefix}_ps" in str(deploy.get("error")),
-            "macros offline: a workspace macro the tenant lacks fails the deploy, naming it",
+            deploy.exit_code == 0,
+            "macros offline: the deploy writes the workspace macro the tenant lacks",
             exit_code=deploy.exit_code,
             message=_quiet(deploy),
         )
         lc.expect(
-            "HTTP 400" in str(deploy.get("error")),
-            "macros offline: the failure carries Splunk's HTTP status",
+            held_macro is not None
+            and "powershell.exe" in str(held_macro.get("content", {}).get("definition")),
+            "macros offline: the tenant holds the macro with the workspace's definition",
+            macro=None if held_macro is None else held_macro.get("content", {}).get("definition"),
         )
         lc.expect(
-            splunk.macro(env, f"{prefix}_ps") is None and splunk.saved(env, rule.name) is None,
-            "macros offline: no macro and no saved search was written",
+            splunk.saved(env, rule.name) is not None,
+            "macros offline: the saved search that calls it was written",
         )
+        splunk.delete_saved(env, rule.name)
+        splunk.delete_macro(env, f"{prefix}_ps")
         # faults
         for label, text, want in (
             (

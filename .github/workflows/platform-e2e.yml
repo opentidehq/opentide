@@ -164,19 +164,19 @@ jobs:
         env:
           PRODUCT: ${{ matrix.product }}
           VERSION: ${{ matrix.version }}
-          # `NAME=value` a product's start needs, from its target (Splunk 9.4's version 3
-          # certificate: its default one is X.509 version 1, which opentide refuses; the 9.4
-          # target's module says when to drop it). Empty for the others.
+          # Space-separated `NAME=value` pairs a product's start needs, from its target (the
+          # Elastic trial targets' licence and HTTPS). Empty for the others.
           START_ENV: ${{ matrix.start_env }}
         run: |
-          if [[ -n "${START_ENV}" ]]; then export "${START_ENV%%=*}=${START_ENV#*=}"; fi
+          read -r -a start_pairs <<< "${START_ENV}"
+          for pair in ${start_pairs[@]+"${start_pairs[@]}"}; do export "${pair}"; done
           bash "scripts/platform_e2e/containers/${PRODUCT}/start.sh" "${VERSION}" > "${RUNNER_TEMP}/start.env"
           # The passwords, tokens and API keys never reach a log.
           grep -E '^export [A-Z0-9_]*(PASSWORD|API_KEY|TOKEN|SECRET)[A-Z0-9_]*=' "${RUNNER_TEMP}/start.env" |
             sed 's/^[^=]*=//' |
             while IFS= read -r secret; do echo "::add-mask::${secret}"; done
           sed 's/^export //' "${RUNNER_TEMP}/start.env" >> "$GITHUB_ENV"
-          if [[ -n "${START_ENV}" ]]; then echo "${START_ENV}" >> "$GITHUB_ENV"; fi
+          for pair in ${start_pairs[@]+"${start_pairs[@]}"}; do echo "${pair}" >> "$GITHUB_ENV"; done
       - name: Run the lifecycle
         env:
           TARGET: ${{ matrix.target }}
