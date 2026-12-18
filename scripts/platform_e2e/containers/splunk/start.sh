@@ -17,7 +17,10 @@
 # user `opentide` with the `admin` role and a JWT token for it (what opentide's
 # `token` setup key takes); the index `e2e`, seeded with Windows-style process
 # events (EventCode=4688, sourcetype e2e:process) by seed.py; the stock `search`
-# app is the app opentide deploys into. No Enterprise Security.
+# app is the app opentide deploys into; a second app, `e2e_b`, is a second tenant's
+# (the two-tenant steps); a role `e2e_searcher` that may search the index and write
+# nothing, with a user and a token (the least-privilege steps); an analyst user
+# `e2e_analyst` (a third owner of a saved search). No Enterprise Security.
 #
 # Environment (all optional):
 #   E2E_CONTAINER_PREFIX  container name prefix (opentide-e2e)
@@ -37,6 +40,7 @@ port="${E2E_SPLUNK_PORT:-18089}"
 name="$e2e_prefix-splunk"
 base="https://127.0.0.1:$port"
 app=search
+app_b=e2e_b
 index=e2e
 
 if [ -n "${SPLUNK_IMAGE:-}" ]; then
@@ -144,6 +148,28 @@ token="$(cat "$token_file")"
 curl -fsSk -H "Authorization: Splunk $token" "$base/services/server/info?output_mode=json" >/dev/null ||
   die "the token is refused"
 
+# A second app (a second tenant's), and a role that may only search: it can read
+# saved searches and run one-shot searches, but not write to the app's namespace.
+sp POST /services/apps/local -d name="$app_b" -d label="opentide e2e second tenant" \
+  -d visible=0 -d version=1.0.0 >/dev/null
+sp POST /services/authorization/roles -d name=e2e_searcher -d capabilities=search \
+  -d srchIndexesAllowed="$index" -d srchIndexesDefault="$index" >/dev/null
+sp POST /services/authentication/users --data-urlencode "name=e2e_searcher" \
+  --data-urlencode "password=e2e-$(rand_hex 12)" -d roles=e2e_searcher >/dev/null
+sp POST /services/authentication/users --data-urlencode "name=e2e_analyst" \
+  --data-urlencode "password=e2e-$(rand_hex 12)" -d roles=power >/dev/null
+ro_file="$(mktemp)"
+make_ro_token() {
+  sp POST /services/authorization/tokens --data-urlencode "name=e2e_searcher" \
+    -d audience=opentide-e2e-ro --data-urlencode "expires_on=+30d" |
+    python3 -I -c 'import json,sys; print(json.load(sys.stdin)["entry"][0]["content"]["token"])' \
+      >"$ro_file"
+}
+wait_for 120 "the searcher's token" make_ro_token
+token_ro="$(cat "$ro_file")"
+rm -f "$ro_file"
+[ -n "$token_ro" ] || die "no searcher token"
+
 log "seeding index $index"
 E2E_SPLUNK_BASE="$base" E2E_SPLUNK_PASSWORD="$password" E2E_SPLUNK_INDEX="$index" \
   python3 -I "$here/seed.py" >&2
@@ -158,6 +184,9 @@ export E2E_SPLUNK_URL=127.0.0.1
 export E2E_SPLUNK_PORT=$port
 export E2E_SPLUNK_BASE=$base
 export E2E_SPLUNK_APP=$app
+export E2E_SPLUNK_APP_B=$app_b
+export E2E_SPLUNK_CONTAINER=$name
+export E2E_SPLUNK_TOKEN_RO=$token_ro
 export E2E_SPLUNK_INDEX=$index
 export E2E_SPLUNK_TOKEN=$token
 export E2E_SPLUNK_USER=admin
