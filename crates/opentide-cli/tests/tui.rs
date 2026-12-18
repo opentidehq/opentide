@@ -1112,7 +1112,7 @@ fn chains_draw_the_attack_flow_around_the_selected_threat() {
             .replace(
                 "  mitre_attack:",
                 &format!(
-                    "  chaining:\n    - relation: sequence::succeeds\n      vector: {THREAT}\n      description: After the actor\n  mitre_attack:"
+                    "  chaining:\n    - relation: succeeds\n      vector: {THREAT}\n      description: After the actor\n  mitre_attack:"
                 ),
             ),
     )

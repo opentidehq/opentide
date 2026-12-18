@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub struct Vocab {
     pub field: String,
     pub title: Option<String>,
+    /// Whether a value is written `<stage>::<key>` (`Host::Process`): the keys are then
+    /// the scoped values. A vocabulary can have stages and stay unscoped
+    /// (`chaining_relations` groups its relations in stages; they are written bare).
+    pub scoped: bool,
     pub keys: Vec<VocabKey>,
 }
 
@@ -19,6 +23,13 @@ pub struct VocabKey {
     pub title: Option<String>,
     pub description: Option<String>,
 }
+
+/// Vocabularies whose `[[stages]]` tables group the keys for display and do not prefix the values,
+/// without a top-level `scoped` key to say so (specifications RFC 0009 adds that key; until the
+/// bundled files carry it, this list is the exception to the shape rule, #4073). `validate` and
+/// the model's pins write `threat.chaining` as a bare relation (`preceeds`): its keys are unique
+/// across its stages, so a prefix would tell nothing apart.
+const STAGES_THAT_GROUP: [&str; 1] = ["chaining_relations"];
 
 /// Stage ids a key belongs to: `"tide.vocab.stages"` is a string or an array of them.
 pub(crate) fn key_stages(key: &toml::Value) -> Vec<String> {
@@ -41,12 +52,19 @@ pub fn parse_vocab(toml_src: &str) -> Result<Vocab, toml::de::Error> {
         .to_string();
     let title = v.get("name").and_then(|v| v.as_str()).map(str::to_string);
     let token_field = v.get("key").and_then(|v| v.as_str()).unwrap_or("name");
-    // A vocabulary with `[[stages]]` tables scopes its keys: the value written in YAML is
-    // `<stage>::<key>` (`support::enabled`), because two stages may define the same key.
+    // The top-level `scoped` key (RFC 0009) decides when the file has it. Without it, a
+    // vocabulary with `[[stages]]` tables scopes its keys: the value written in YAML is
+    // `<stage>::<key>` (`Host::Process`), because two stages may define the same key; but not
+    // one of `STAGES_THAT_GROUP`, whose stages only group.
     let scoped = v
-        .get("stages")
-        .and_then(|v| v.as_array())
-        .is_some_and(|stages| stages.iter().any(|stage| stage.is_table()));
+        .get("scoped")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or_else(|| {
+            !STAGES_THAT_GROUP.contains(&field.as_str())
+                && v.get("stages")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|stages| stages.iter().any(|stage| stage.is_table()))
+        });
     let keys = v
         .get("keys")
         .and_then(|v| v.as_array())
@@ -85,5 +103,10 @@ pub fn parse_vocab(toml_src: &str) -> Result<Vocab, toml::de::Error> {
                 .collect()
         })
         .collect();
-    Ok(Vocab { field, title, keys })
+    Ok(Vocab {
+        field,
+        title,
+        scoped,
+        keys,
+    })
 }
