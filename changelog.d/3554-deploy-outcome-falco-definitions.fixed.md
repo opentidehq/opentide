@@ -1,0 +1,1 @@
+- **`opentide deploy`'s outcome line no longer counts Sysdig's Falco macros and lists as rules** ([#3554](https://github.com/opentidehq/opentide/issues/3554)). A run that wrote two lists and one rule said `Applied 3 rules`; it now says `Applied 1 rule and 2 Falco definitions`. The `--json` `summary` is unchanged.

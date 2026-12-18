@@ -391,7 +391,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-defender-limits"
         | "tide-corpus-harfanglab-sigma"
         | "tide-corpus-sysdig-upstream-source"
-        | "tide-corpus-splunk-macros" => {
+        | "tide-corpus-splunk-macros"
+        | "tide-corpus-splunk-macros-deploy" => {
             fixture("tide-corpus", ws);
             apply_edits(name, ws);
         }
