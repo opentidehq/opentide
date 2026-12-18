@@ -1,5 +1,5 @@
 //! Graylog against a stand-in server: the deploy sequence
-//! (`GET /api/system`, the query check, then create, update, unschedule or
+//! (`GET /api/`, the query check, then create, update, unschedule or
 //! delete), the failure table, the live check and the message search. The
 //! cases are 0.28.0's `tests/test_platforms/test_graylog_{deployer,runner}.py`;
 //! the recorded cassette comes with the golden cases.
@@ -743,7 +743,7 @@ fn the_version_is_read_once_and_bounded_below() {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": "6.2.9+abc"})),
@@ -776,7 +776,7 @@ fn a_version_graylog_does_not_name_is_unsupported() {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
             .mount(&server)
             .await;
@@ -806,7 +806,7 @@ fn the_query_runner_searches_messages() {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({"version": "7.2.2"})),
             )
@@ -870,7 +870,7 @@ fn a_default_stream_written_as_one_string_is_searched_and_checked_as_one_stream(
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({"version": "7.2.2"})),
             )
@@ -921,7 +921,7 @@ fn a_search_answered_503_is_sent_again() {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({"version": "7.1.12"})),
             )
@@ -967,7 +967,7 @@ fn before_7_2_a_search_asks_for_the_fields_the_query_names() {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({"version": "7.1.12"})),
             )
@@ -1023,7 +1023,7 @@ fn an_unknown_stream_alias_refuses_the_query() {
     request.index = vec![STREAM_ID.to_owned()];
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({"version": "7.2.2"})),
             )
@@ -1170,7 +1170,8 @@ fn the_live_check_sends_a_transient_answer_again() {
 }
 
 /// Sends `body` through the platform's [`Deployer`] (`operation`, the id
-/// `rule_id`) to a tenant whose `GET /api/system` answers `system`: the
+/// `rule_id`) to a tenant whose `GET /api/` answers `system` (and whose token may not
+/// read `/api/system`): the
 /// outcome and the requests sent.
 fn deploy_through_platform(
     system: ResponseTemplate,
@@ -1199,8 +1200,18 @@ fn deploy_through_platform_reading(
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(system)
+            .mount(&server)
+            .await;
+        // The token has only the permissions deploy documents: the server's
+        // overview (`system:read`) is refused (#4018).
+        Mock::given(method("GET"))
+            .and(path("/api/system"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"message": "Not authorized"})),
+            )
             .mount(&server)
             .await;
         mount_read(&server, read).await;
@@ -1262,8 +1273,15 @@ fn the_platform_deploys_from_a_compiled_body() {
     assert_eq!(outcome.remote_id.as_deref(), Some(DEFINITION_ID));
     assert_eq!(outcome.operation, Operation::Create);
     assert_eq!(outcome.warnings, Vec::new(), "7.2.1 revokes tokens");
-    // The version is read before any write, as `opentide deploy` reads it.
-    assert_eq!(requests[0].url.path(), "/api/system");
+    // The version is read before any write, as `opentide deploy` reads it, from
+    // the root: a token without `system:read` is refused `/api/system` (#4018).
+    assert_eq!(requests[0].url.path(), "/api/");
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.url.path() != "/api/system"),
+        "{requests:?}"
+    );
     let sent: serde_json::Value = requests[2].body_json().unwrap();
     assert_eq!(sent["entity"]["title"], serde_json::json!(compiled.title));
     assert!(sent["entity"].get("share_request").is_none(), "{sent}");
@@ -1491,7 +1509,7 @@ fn a_begun_tenant_hands_its_version_to_the_deploys_that_follow() {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(version("7.1.0"))
             .mount(&server)
             .await;
@@ -1526,7 +1544,7 @@ fn a_begun_tenant_hands_its_version_to_the_deploys_that_follow() {
         .block_on(server.received_requests())
         .unwrap()
         .iter()
-        .filter(|request| request.url.path() == "/api/system")
+        .filter(|request| request.url.path() == "/api/")
         .count();
     assert_eq!(systems, 1, "the version is read by `begin`, once");
 }
@@ -1538,7 +1556,7 @@ fn a_tenant_whose_version_read_fails_is_not_begun() {
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 ResponseTemplate::new(403)
                     .set_body_json(serde_json::json!({"type": "ApiError", "message": "no"})),

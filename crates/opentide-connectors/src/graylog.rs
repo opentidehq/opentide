@@ -12,8 +12,8 @@
 //! because titles are not unique and a retry may create a second definition
 //! (`graylog_create_unconfirmed`).
 //!
-//! Deploy reads `GET /api/system` once per tenant before any write and builds
-//! every body for that version ([`opentide_compile::graylog`]); before each
+//! Deploy reads `GET /api/` (the version; no permission needed) once per
+//! tenant before any write and builds every body for that version ([`opentide_compile::graylog`]); before each
 //! create and update, `POST /api/search/validate` checks the query, and a
 //! query Graylog reports as `ERROR` is never saved. Deploy never lists
 //! definitions and never calls `/execute`.
@@ -44,8 +44,14 @@ use crate::retry::RetryPolicy;
 /// The platform's identifier.
 pub const PLATFORM: &str = "graylog";
 
-/// The server's own description.
-pub const SYSTEM_PATH: &str = "/api/system";
+/// The API's root: the node's `version`, for any caller. It needs no
+/// permission, which `GET /api/system` (the server's overview, `system:read`)
+/// does, so a token with only the permissions deploy documents reads the
+/// version.
+pub const ROOT_PATH: &str = "/api/";
+/// A read every token that deploys may make (`eventdefinitions:read`), one row
+/// of it: the probe's proof that Graylog accepts the token.
+pub const PROBE_PATH: &str = "/api/events/definitions/paginated?page=1&per_page=1";
 /// The message search.
 pub const MESSAGES_PATH: &str = "/api/search/messages";
 /// The header Graylog requires on every write.
@@ -473,14 +479,14 @@ impl Created {
     }
 }
 
-/// What `/api/system` answers: the server's `version`, as the JSON it is.
+/// What `GET /api/` answers: the server's `version`, as the JSON it is.
 #[derive(Default, Deserialize)]
 struct System {
     #[serde(default)]
     version: Member,
 }
 
-/// The version a `/api/system` answer names when Deploy supports it (6.3 and
+/// The version a `/api/` answer names when Deploy supports it (6.3 and
 /// later), else the text that says what it named: the text quoted, any other
 /// value as JSON, `no version` for none.
 fn supported_version(raw: Option<&Json>) -> Result<Version, String> {
@@ -618,19 +624,19 @@ impl<'a> Client<'a> {
         }
     }
 
-    /// The server version (`GET /api/system`), which deploy reads once per
+    /// The server version (`GET /api/`), which deploy reads once per
     /// tenant before any write (`version`).
     ///
     /// A version below 6.3, or none, refuses the tenant
     /// (`graylog_version_unsupported`).
     pub async fn version(&self) -> Result<Result<Version, ApiError>, CodedError> {
         let method = crate::transport::Method::GET;
-        let answer = match self.send(method.clone(), SYSTEM_PATH, None, None).await? {
+        let answer = match self.send(method.clone(), ROOT_PATH, None, None).await? {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
         let Some(system) = answer.read::<System>() else {
-            return Ok(Err(Self::not_json(&answer, &method, SYSTEM_PATH)));
+            return Ok(Err(Self::not_json(&answer, &method, ROOT_PATH)));
         };
         let raw = system.version.get().filter(|version| !version.is_null());
         match supported_version(raw) {
@@ -1393,7 +1399,7 @@ impl Graylog {
         Self
     }
 
-    /// The tenant's version (`GET /api/system`), read as [`Deployer::deploy`]
+    /// The tenant's version (`GET /api/`), read as [`Deployer::deploy`]
     /// reads it before a rule, for a caller that reads it once per tenant and
     /// then deploys on it ([`Deployer::begin`]), as `opentide deploy`
     /// does: the rules it compiles depend on it.
@@ -1441,22 +1447,28 @@ fn resolve(cx: TenantContext<'_>) -> Result<(), ConnectorError> {
 
 impl Prober for Graylog {
     /// The credentials resolved as a deploy resolves them (Graylog has no
-    /// sign-in), then the one `GET /api/system` a deploy reads the version
-    /// from. Only the answer's status is judged: a version opentide cannot
-    /// deploy to is a deploy's failure, not an unreachable tenant. A 401 is
+    /// sign-in), then one page of one definition ([`PROBE_PATH`]): the root
+    /// ([`ROOT_PATH`]) answers anyone, so it says nothing of the token, and
+    /// the list needs the token and `eventdefinitions:read`, which every
+    /// deploy needs. Only the answer's status is judged. A 401 is
     /// `authentication_failed`, a 403 too; any other non-2xx `tenant_refused`.
     fn probe<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
         crate::connector::probing(async move {
             resolve(cx)?;
             let tenant = &cx.tenant.label.tenant;
             let status = match Client::new(cx)
-                .send(crate::transport::Method::GET, SYSTEM_PATH, None, None)
+                .send(crate::transport::Method::GET, PROBE_PATH, None, None)
                 .await?
             {
                 Ok(answer) => answer.status,
                 Err(error) => error.status,
             };
-            crate::connector::probe_verdict(PLATFORM, tenant, "reading the server", status)
+            crate::connector::probe_verdict(
+                PLATFORM,
+                tenant,
+                "reading the event definitions",
+                status,
+            )
         })
     }
 }
@@ -1679,7 +1691,7 @@ fn rule_uuid(definition: &opentide_compile::json::Object, rule_id: &str) -> Opti
         .and_then(opentide_core::ids::canonical)
 }
 
-/// The tenant's version (`GET /api/system`).
+/// The tenant's version (`GET /api/`).
 async fn tenant_version(cx: TenantContext<'_>) -> Result<Version, Failure> {
     Ok(Client::new(cx).version().await??)
 }

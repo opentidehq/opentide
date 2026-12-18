@@ -284,10 +284,6 @@ _COMMON = {
     + "a freshly deployed rule whose `streams` or `stream_categories` are not in the order "
     "Graylog answers (sorted) is drifted: the lists are sets in Graylog and drift compares them "
     "as ordered lists",
-    "graylog_permissions_documented": _issue(4018)
-    + "the permissions documented as the least privilege (eventdefinitions create, read, edit, "
-    "delete and streams read) are not enough: deploy reads `GET /api/system` first, which needs "
-    "`system:read`",
     "graylog_regex_quote": _issue(4022)
     + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
     "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
