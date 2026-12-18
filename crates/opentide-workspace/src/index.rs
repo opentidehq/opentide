@@ -2163,14 +2163,6 @@ impl Index {
             .or_else(|| self.signal(uuid).map(|signal| signal.uuid.as_str()))
     }
 
-    /// The object `uuid`, looked up across the rules, threats and objectives
-    /// in that order.
-    pub fn lookup(&self, uuid: &str) -> Option<&Object> {
-        ["rule", "threat", "objective"]
-            .iter()
-            .find_map(|family| self.get(family, uuid))
-    }
-
     /// The file name of each UUID (`files`).
     pub fn files(&self) -> IndexMap<String, String> {
         self.objects
