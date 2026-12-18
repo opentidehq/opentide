@@ -58,6 +58,9 @@ struct Held {
     stanzas: BTreeMap<(String, String), Value>,
     seen: Vec<String>,
     refuse_create: Vec<String>,
+    /// Reads of a stanza answer a `404` that is not Splunk's not-found for
+    /// it: the app is gone, the route's failure.
+    route_gone: bool,
     clock: u32,
 }
 
@@ -119,10 +122,18 @@ impl Stand {
                     "conf-macros",
                     stanza,
                 ],
-            ) => match held.stanzas.get(&((*app).to_owned(), (*stanza).to_owned())) {
-                Some(entry) => (200, json!({"entry": [entry]})),
-                None => not_found(stanza),
-            },
+            ) => {
+                if held.route_gone {
+                    return (
+                        404,
+                        json!({"messages": [{"type": "ERROR", "text": format!("Application does not exist: {app}")}]}),
+                    );
+                }
+                match held.stanzas.get(&((*app).to_owned(), (*stanza).to_owned())) {
+                    Some(entry) => (200, json!({"entry": [entry]})),
+                    None => not_found(stanza),
+                }
+            }
             ("POST", ["servicesNS", "nobody", app, "configs", "conf-macros"]) => {
                 let stanza = form.get("name").cloned().unwrap_or_default();
                 if held.refuse_create.contains(&stanza) {
@@ -801,4 +812,20 @@ fn a_state_file_or_a_macro_file_the_plan_refuses_is_unreadable_not_skipped() {
         "{}",
         found[0].1
     );
+}
+
+#[test]
+fn a_404_that_is_not_the_stanzas_not_found_is_the_route_and_not_reached() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = deployed(&stand);
+    stand.0.lock().unwrap().route_gone = true;
+    let (code, document, err) = drift(&stand, ws.path(), &KIND);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let mut found = findings(&document);
+    found.sort();
+    let states: Vec<&str> = found.iter().map(|row| row.1.as_str()).collect();
+    assert_eq!(states, ["not_reached", "not_reached"], "{found:?}");
+    // The route's failure ends the reads of the tenant: one read only.
+    assert_eq!(stand.lines().len(), 1, "{:?}", stand.lines());
 }

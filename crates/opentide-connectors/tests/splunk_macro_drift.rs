@@ -495,3 +495,36 @@ fn a_key_the_entry_does_not_set_is_added_to_it() {
     let read = opentide_workspace::splunk_macros::parse(after, &tenants());
     assert!(read.entries[0].iseval);
 }
+
+#[test]
+fn an_entry_a_configuration_layer_replaces_is_not_written() {
+    // A parent instance's `splunk.toml` sets `[[macros]]`, which replace the
+    // workspace file's: an edit there would not be what applies.
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/p/.opentide/configurations/platforms");
+    fs.create_dir("/p/ws/.opentide/configurations/platforms");
+    fs.create_dir("/p/ws/objects/rules");
+    fs.write(
+        "/p/.opentide/configurations/platforms/splunk.toml",
+        "[[macros]]\nname = \"parent_only\"\ndefinition = 'index=p'\ntenants = [\"splunk-prod\"]\n"
+            .to_owned(),
+    );
+    fs.write(
+        "/p/ws/.opentide/configurations/platforms/splunk.toml",
+        FILE.to_owned(),
+    );
+    let ws = Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        WsOptions {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/p/ws")),
+                cwd: PathBuf::from("/p/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let plan = write_back::plan(&ws, &[finding("definition_edited_by_hand")], &options());
+    assert!(plan.files().is_empty(), "{plan:?}");
+    assert_eq!(plan.not_expressible[0].code, "layered_entry", "{plan:?}");
+}

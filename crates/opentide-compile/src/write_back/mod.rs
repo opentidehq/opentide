@@ -107,6 +107,10 @@ pub const CODES: &[(&str, &str)] = &[
         "the policy's table has no `name` label, and an unset key is not added",
     ),
     (
+        "layered_entry",
+        "a configuration layer replaces the file's entries, so editing the file would not change what applies",
+    ),
+    (
         "lingering",
         "the object lingers: keeping it means choosing a status, a person's decision",
     ),

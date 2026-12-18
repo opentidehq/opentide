@@ -135,6 +135,19 @@ pub(super) fn search_macro(p: &mut Planner<'_>, index: usize, finding: &Finding)
     }
 }
 
+/// Whether the merged configuration's `platforms.splunk.macros` is not the
+/// workspace file's own (*own*, as read): another layer (a parent
+/// instance's `splunk.toml`) sets them, and an array of a later layer
+/// replaces the earlier one whole.
+fn layered(p: &Planner<'_>, own: &Json) -> bool {
+    let merged = p.ws.configuration().resolved.to_json();
+    let merged = merged.pointer("/platforms/splunk/macros");
+    let own = own
+        .get("macros")
+        .and_then(|macros| serde_json::to_value(macros).ok());
+    merged != own.as_ref()
+}
+
 /// The file and the index of the entry of the finding's macro on its
 /// tenant: exactly one enabled entry, for that tenant alone.
 fn place(p: &Planner<'_>, finding: &Finding) -> Result<(PathBuf, usize), Refusal> {
@@ -146,6 +159,16 @@ fn place(p: &Planner<'_>, finding: &Finding) -> Result<(PathBuf, usize), Refusal
         ));
     };
     let (file, data) = read(p).map_err(|why| ("no_file", None, why))?;
+    if layered(p, &data) {
+        return Err((
+            "layered_entry",
+            None,
+            format!(
+                "a configuration layer over {} sets its `[[macros]]`, which replace the file's, so an edit of the file would not be the entries that apply",
+                opentide_workspace::splunk_macros::FILE
+            ),
+        ));
+    }
     let app = tenant_app(p, &finding.tenant);
     let found: Vec<(usize, &Json)> = data
         .get("macros")
