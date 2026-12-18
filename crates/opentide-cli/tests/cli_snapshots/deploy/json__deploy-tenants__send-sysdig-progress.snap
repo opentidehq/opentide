@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-tenants/send-sysdig-progress
 ---
-args: opentide --json deploy --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+args: opentide --json deploy --no-verify --platform sysdig --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
 exit: 0
 
 ━━━ stdout · json, 1 lines
@@ -62,7 +62,8 @@ exit: 0
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "create",
@@ -74,7 +75,8 @@ exit: 0
       "reason": "recreated: missing on tenant",
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "disable",
@@ -85,7 +87,8 @@ exit: 0
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     }
   ],
   "schema_version": 1,

@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-tenants/send-sentinel-one
 ---
-args: opentide --json deploy --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+args: opentide --json deploy --no-verify --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
 exit: 1
 
 ━━━ stdout · json, 1 lines
@@ -86,7 +86,8 @@ exit: 1
       "reason": "rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.",
       "seconds": 0.0,
       "status": "skipped",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "create",
@@ -98,7 +99,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "delete",
@@ -109,7 +111,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "update",
@@ -120,7 +123,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "failed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     }
   ],
   "schema_version": 1,

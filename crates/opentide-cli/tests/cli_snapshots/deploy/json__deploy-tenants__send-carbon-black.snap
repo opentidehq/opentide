@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-tenants/send-carbon-black
 ---
-args: opentide --json deploy --platform carbon_black_cloud --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+args: opentide --json deploy --no-verify --platform carbon_black_cloud --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
 exit: 1
 
 ━━━ stdout · json, 1 lines
@@ -68,7 +68,8 @@ exit: 1
       "reason": "already gone from the tenant",
       "seconds": 0.0,
       "status": "skipped",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -79,7 +80,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "failed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     }
   ],
   "schema_version": 1,

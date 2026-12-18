@@ -41,6 +41,12 @@ Options:
       --keep-deprecated, --drop-deprecated
           Include rules whose status maps to DISABLEMENT or DELETION, so a RELEASE run disables or deletes them. Default: on, off with --all
 
+      --verify, --no-verify
+          Read each rule the run wrote back from its tenant and check the tenant holds it as sent (RFC 0034). Default: on. A rule the tenant does not hold as sent is a deploy_unverified warning; nothing is written again
+
+      --strict
+          Fail the run (exit 1) when a written rule is unverified or could not be read back: deploy_unverified, verify_unreadable. Without it they are warnings
+
       --skip-promotion
           Skip the status promotion of a RELEASE run on a push to the default branch
 

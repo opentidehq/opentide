@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-tenants/send-splunk-gone
 ---
-args: opentide --json deploy --platform splunk --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+args: opentide --json deploy --no-verify --platform splunk --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
 exit: 0
 
 ━━━ stdout · json, 1 lines
@@ -52,7 +52,8 @@ exit: 0
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "delete",
@@ -63,7 +64,8 @@ exit: 0
       "reason": "already gone from the tenant",
       "seconds": 0.0,
       "status": "skipped",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     }
   ],
   "schema_version": 1,

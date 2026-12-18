@@ -14468,6 +14468,38 @@ exit: 0
         },
         {
           "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--verify"
+          ],
+          "help": "Read each rule the run wrote back from its tenant and check the tenant holds it as sent (RFC 0034). Default: on. A rule the tenant does not hold as sent is a deploy_unverified warning; nothing is written again",
+          "is_flag": true,
+          "multiple": false,
+          "name": "verify",
+          "required": false,
+          "secondary_flags": [
+            "--no-verify"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--strict"
+          ],
+          "help": "Fail the run (exit 1) when a written rule is unverified or could not be read back: deploy_unverified, verify_unreadable. Without it they are warnings",
+          "is_flag": true,
+          "multiple": false,
+          "name": "strict",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
           "default": false,
           "envvars": [],
           "flags": [

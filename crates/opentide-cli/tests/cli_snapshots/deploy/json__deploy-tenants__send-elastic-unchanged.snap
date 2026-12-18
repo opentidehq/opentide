@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-tenants/send-elastic-unchanged
 ---
-args: opentide --json deploy --platform elastic --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+args: opentide --json deploy --no-verify --platform elastic --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
 exit: 1
 
 ━━━ stdout · json, 1 lines
@@ -86,7 +86,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "soc"
+      "tenant": "soc",
+      "verified": null
     },
     {
       "action": "unchanged",
@@ -97,7 +98,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "soc"
+      "tenant": "soc",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -108,7 +110,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "failed",
-      "tenant": "soc"
+      "tenant": "soc",
+      "verified": null
     },
     {
       "action": "delete",
@@ -119,7 +122,8 @@ exit: 1
       "reason": "already gone from the tenant",
       "seconds": 0.0,
       "status": "skipped",
-      "tenant": "soc"
+      "tenant": "soc",
+      "verified": null
     }
   ],
   "schema_version": 1,
