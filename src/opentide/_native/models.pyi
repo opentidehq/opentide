@@ -8266,7 +8266,7 @@ class ObjectiveBody_v1_1:
     @property
     def composition(self, /) -> ObjectiveComposition:
         """
-        Nested composition (same semantics as top-level).
+        Composition strategy and description.
         """
     @property
     def description(self, /) -> str:

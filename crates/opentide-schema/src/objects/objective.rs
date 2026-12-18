@@ -189,9 +189,12 @@ pub struct SignalBinding {
 #[serde(untagged)]
 #[garde(context(Pins))]
 #[schemars(rename = "SignalEntry")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the variants are the public shape (`SignalEntry::Definition(DetectionSignal)`) the workspace's other crates read; an objective holds a few entries, so the size gap costs nothing"
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "on 64-bit targets (wasm32's pointers halve the gap, so the lint is quiet there): the variants are the public shape (`SignalEntry::Definition(DetectionSignal)`) the workspace's other crates read; an objective holds a few entries, so the size gap costs nothing"
+    )
 )]
 pub enum SignalEntry {
     /// A signal this objective defines (and owns).
