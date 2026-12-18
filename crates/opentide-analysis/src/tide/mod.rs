@@ -2133,7 +2133,84 @@ pub fn workspace_symbols<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ByteSpan, ShownStyles, merged, overlaps, push_span};
+    use super::{
+        ByteSpan, InjectedQuery, LanguageId, ScalarStyle, ShownStyles, add_splunk_macro_findings,
+        merged, overlaps, push_span, with_splunk_macros,
+    };
+    use opentide_core::Diagnostic;
+    use opentide_core::splunk_macros::{Macro, MacroWorkspace, Origin, Sharing, Tenant};
+    use std::sync::Arc;
+
+    fn injected(language: LanguageId, platform: &str, search: &str) -> InjectedQuery {
+        InjectedQuery {
+            language,
+            platform: platform.to_owned(),
+            field_path: ["configurations", platform, "query"]
+                .map(str::to_owned)
+                .to_vec(),
+            inner: search.to_owned(),
+            host_map: (0..search.len()).collect(),
+            escapes: Vec::new(),
+            host_span: ByteSpan::new(0, search.len()),
+            parts: Vec::new(),
+            style: ScalarStyle::Plain,
+            place: None,
+        }
+    }
+
+    /// A workspace of one tenant with one macro, `known`.
+    fn macros() -> Arc<MacroWorkspace> {
+        Arc::new(MacroWorkspace {
+            macros: vec![Macro {
+                name: "known".into(),
+                args: Vec::new(),
+                definition: "index=main".into(),
+                iseval: false,
+                validation: String::new(),
+                description: String::new(),
+                app: None,
+                sharing: Sharing::App,
+                tenants: vec!["prod".into()],
+                origin: Origin::File(0),
+            }]
+            .into(),
+            tenants: vec![Tenant {
+                name: "prod".into(),
+                app: "search".into(),
+            }],
+            snapshots: std::collections::BTreeMap::new(),
+            path: "splunk.toml".into(),
+        })
+    }
+
+    fn macro_findings(language: LanguageId, platform: &str, rule: bool) -> Vec<Diagnostic> {
+        let inj = injected(language, platform, "`missing` | stats count");
+        let mut found = Vec::new();
+        with_splunk_macros(Some(macros()), || {
+            add_splunk_macro_findings(None, &inj, rule, &mut found);
+        });
+        found
+    }
+
+    /// A Splunk rule's search, and only that, has its macro calls resolved:
+    /// not a hunt's search, not another language's query, not another
+    /// platform's block, each of which has a backtick call all the same.
+    #[test]
+    fn only_a_splunk_rules_spl_search_has_its_macro_calls_resolved() {
+        let found = macro_findings(LanguageId::Spl, "splunk", true);
+        let codes: Vec<&str> = found.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["splunk_macro_unknown"]);
+        assert_eq!(found[0].range.start.character, 0);
+        // A hunt's search.
+        assert!(macro_findings(LanguageId::Spl, "splunk", false).is_empty());
+        // Another language on the Splunk platform.
+        assert!(macro_findings(LanguageId::Kql, "splunk", true).is_empty());
+        // The same language of another platform's block.
+        assert!(macro_findings(LanguageId::Spl, "sentinel", true).is_empty());
+        // Neither: another platform's language, a rule or not.
+        assert!(macro_findings(LanguageId::Kql, "sentinel", true).is_empty());
+        assert!(macro_findings(LanguageId::Kql, "sentinel", false).is_empty());
+    }
 
     /// #3489: the styles of a file's scalars are read when a suggestion is
     /// shown, not when the file's findings are placed: `validate` and `lint`
