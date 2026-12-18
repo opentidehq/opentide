@@ -169,7 +169,7 @@ jobs:
           START_ENV: ${{ matrix.start_env }}
         run: |
           read -r -a start_pairs <<< "${START_ENV}"
-          for pair in ${start_pairs[@]+"${start_pairs[@]}"}; do export "${pair}"; done
+          for pair in ${start_pairs[@]+"${start_pairs[@]}"}; do export "${pair?}"; done
           bash "scripts/platform_e2e/containers/${PRODUCT}/start.sh" "${VERSION}" > "${RUNNER_TEMP}/start.env"
           # The passwords, tokens and API keys never reach a log.
           grep -E '^export [A-Z0-9_]*(PASSWORD|API_KEY|TOKEN|SECRET)[A-Z0-9_]*=' "${RUNNER_TEMP}/start.env" |
