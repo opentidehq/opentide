@@ -868,3 +868,481 @@ fn the_library_is_the_first_occurrence_in_index_order_and_follows_an_edit() {
         .collect();
     assert_eq!(flags, BTreeSet::from([OWNER]));
 }
+
+/// A threat file with `uuid`, for a UUID another object uses first.
+fn threat_file(uuid: &str) -> String {
+    format!(
+        "name: T\ncriticality: High\nmetadata:\n  uuid: {uuid}\n  schema: threat::1.0\n  version: 1\n  tlp: clear\nthreat:\n  severity: Significant incident\n  impact: [Data Breach]\n  leverage: [Elevation of privilege]\n  viability: Likely\n  terrain: t\n  surface: [OS::Windows::Desktop]\n  mitre_attack: [T1059]\n"
+    )
+}
+
+/// The root of the document read from `file` (a name under `objects/objectives/`).
+fn root_of<'i>(
+    index: &'i opentide_workspace::Index,
+    file: &str,
+) -> opentide_schema::tree::Node<'i> {
+    index
+        .sources
+        .iter()
+        .find(|source| source.path.ends_with(file))
+        .and_then(|source| source.document.root_node())
+        .unwrap_or_else(|| panic!("no source {file}"))
+}
+
+#[test]
+fn the_library_and_duplicate_id_read_the_same_walk_when_two_files_share_an_objective() {
+    // a.yaml and b.yaml are both objective OWNER: the later is `duplicate_id` on its
+    // `metadata.uuid`, and neither definition is shadowed, so s1 (a.yaml) and s2 (b.yaml) are both
+    // in the library, whichever file the index keeps for OWNER. c.yaml repeats s1: that is
+    // `duplicate_id` and it is no library signal. d.yaml binds all three UUIDs' definitions.
+    let fs = empty();
+    fs.write(
+        "/ws/objects/objectives/a.yaml",
+        objective(
+            OWNER,
+            "objective::1.0",
+            "red",
+            &[definition(SIGNAL, "Alpha")],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/b.yaml",
+        objective(
+            OWNER,
+            "objective::1.0",
+            "clear",
+            &[definition(OTHER, "Beta")],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/c.yaml",
+        objective(
+            "00000000-0000-4000-8002-000000000003",
+            "objective::1.1",
+            "clear",
+            &[definition(SIGNAL, "Again"), binding(OTHER)],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/d.yaml",
+        objective(
+            CONSUMER,
+            "objective::1.1",
+            "clear",
+            &[binding(SIGNAL), binding(OTHER)],
+        ),
+    );
+    let ws = open(&fs);
+    let validation = ws.validate(&Options::default());
+    let reported = found(&validation);
+    // The library has every definition that `duplicate_id` does not name, and no other.
+    let named: BTreeSet<(String, String)> = reported
+        .iter()
+        .filter(|(_, _, code)| code == "duplicate_id")
+        .map(|(file, path, _)| (file.clone(), path.clone()))
+        .collect();
+    assert_eq!(
+        named,
+        BTreeSet::from([
+            ("b.yaml".to_owned(), "metadata.uuid".to_owned()),
+            ("c.yaml".to_owned(), "objective.signals[0].uuid".to_owned()),
+        ])
+    );
+    let index = ws.index();
+    let library: Vec<&str> = index.signals.keys().map(String::as_str).collect();
+    assert_eq!(library, [SIGNAL, OTHER]);
+    assert!(index.signal(SIGNAL).is_some() && index.signal(OTHER).is_some());
+    // s1 is a.yaml's, the first use: bound by d.yaml, so it resolves (no `invalid_ref`) and it is
+    // `signal_tlp`, because its owner is the red a.yaml and not the clear b.yaml the index keeps
+    // for OWNER. s2 is b.yaml's: clear, so the same binding is valid.
+    assert_eq!(
+        reported
+            .iter()
+            .filter(|(_, _, code)| code != "duplicate_id")
+            .cloned()
+            .collect::<Vec<_>>(),
+        [("d.yaml", "objective.signals[0].reuse", "signal_tlp")].map(|(a, b, c)| (
+            a.to_owned(),
+            b.to_owned(),
+            c.to_owned()
+        ))
+    );
+    let tlp = issue(&validation, "signal_tlp");
+    assert_eq!(
+        tlp.context.get("owner").and_then(ContextValue::as_str),
+        Some(OWNER)
+    );
+    assert_eq!(
+        tlp.context.get("owner_tlp").and_then(ContextValue::as_str),
+        Some("red")
+    );
+    // What each document includes: its own library definitions, and what it binds.
+    assert_eq!(effective_signals(root_of(index, "a.yaml"), index), [SIGNAL]);
+    assert_eq!(effective_signals(root_of(index, "b.yaml"), index), [OTHER]);
+    assert_eq!(effective_signals(root_of(index, "c.yaml"), index), [OTHER]);
+    assert_eq!(
+        effective_signals(root_of(index, "d.yaml"), index),
+        [SIGNAL, OTHER]
+    );
+}
+
+#[test]
+fn an_object_claims_its_metadata_uuid_not_a_top_level_uuid() {
+    // The reference reads `metadata.uuid`. A file with a top-level `uuid` too is indexed under
+    // that one, but it is `metadata.uuid` that claims a UUID: a signal defined with the
+    // top-level value is not shadowed, one with `metadata.uuid` is.
+    let fs = empty();
+    let mut text = objective(
+        OWNER,
+        "objective::1.0",
+        "green",
+        &[definition(SIGNAL, "Alpha"), definition(OTHER, "Beta")],
+    );
+    text.insert_str(0, &format!("uuid: {SIGNAL}\n"));
+    // `OTHER` is this objective's `metadata.uuid`'s twin in the file below.
+    fs.write("/ws/objects/objectives/a.yaml", text);
+    fs.write(
+        "/ws/objects/objectives/b.yaml",
+        objective(OTHER, "objective::1.0", "green", &[definition("x", "X")]),
+    );
+    let ws = open(&fs);
+    let validation = ws.validate(&Options::default());
+    // b.yaml's `metadata.uuid` is OTHER, which a.yaml's definition used first.
+    assert!(
+        found(&validation).contains(&(
+            "b.yaml".to_owned(),
+            "metadata.uuid".to_owned(),
+            "duplicate_id".to_owned()
+        )),
+        "{:?}",
+        found(&validation)
+    );
+    // The top-level `uuid` is not a claim: a.yaml's first definition is in the library.
+    let index = ws.index();
+    assert!(index.signal(SIGNAL).is_some());
+    assert_eq!(index.signal(SIGNAL).expect("a signal").owner, OWNER);
+    assert!(index.signal(OTHER).is_some());
+}
+
+#[test]
+fn effective_signals_counts_a_binding_on_objective_1_1_only() {
+    let owner = || {
+        objective(
+            OWNER,
+            "objective::1.0",
+            "green",
+            &[definition(SIGNAL, "Alpha")],
+        )
+    };
+    for (schema, counts) in [
+        ("objective::1.1", true),
+        ("objective::1.0", false),
+        ("objective::2.0", false),
+        ("objective::1.2", false),
+    ] {
+        let fs = empty();
+        fs.write("/ws/objects/objectives/a.yaml", owner());
+        fs.write(
+            "/ws/objects/objectives/b.yaml",
+            objective(CONSUMER, schema, "green", &[binding(SIGNAL)]),
+        );
+        let ws = open(&fs);
+        let index = ws.index();
+        let want: &[&str] = if counts { &[SIGNAL] } else { &[] };
+        assert_eq!(
+            effective_signals(root_of(index, "b.yaml"), index),
+            want,
+            "{schema}"
+        );
+    }
+}
+
+/// The finding of `code` on `file`, with its context text at `key`.
+fn context_of(validation: &Validation, code: &str, file: &str, key: &str) -> Option<String> {
+    validation
+        .report
+        .issues
+        .iter()
+        .find(|issue| {
+            issue.code == code
+                && issue
+                    .file_path
+                    .as_deref()
+                    .is_some_and(|path| path.ends_with(file))
+        })
+        .and_then(|issue| issue.context.get(key))
+        .and_then(ContextValue::as_str)
+        .map(str::to_owned)
+}
+
+#[test]
+fn every_uuid_in_a_binding_findings_context_is_lower_case() {
+    // Owner and signal UUIDs with letters, written upper case in the files.
+    let owner = "0000000A-0000-4000-8002-00000000000B";
+    let signal = "0000000C-0000-4000-8099-00000000000D";
+    let absent = "0000000E-0000-4000-8099-00000000000F";
+    let fs = empty();
+    fs.write(
+        "/ws/objects/objectives/a.yaml",
+        objective(
+            owner,
+            "objective::1.0",
+            "red",
+            &[definition(signal, "Alpha")],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/dangling.yaml",
+        objective(
+            "00000000-0000-4000-8002-000000000011",
+            "objective::1.1",
+            "red",
+            &[binding(absent), binding(&signal.to_uppercase())],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/twice.yaml",
+        objective(
+            "00000000-0000-4000-8002-000000000012",
+            "objective::1.1",
+            "red",
+            &[binding(signal), binding(&signal.to_uppercase())],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/self.yaml",
+        objective(
+            "00000000-0000-4000-8002-000000000013",
+            "objective::1.1",
+            "red",
+            &[
+                definition("0000000A-0000-4000-8099-000000000014", "Own"),
+                binding("0000000A-0000-4000-8099-000000000014"),
+            ],
+        ),
+    );
+    fs.write(
+        "/ws/objects/objectives/open.yaml",
+        objective(
+            "00000000-0000-4000-8002-000000000015",
+            "objective::1.1",
+            "green",
+            &[binding(&signal.to_uppercase())],
+        ),
+    );
+    let validation = run(&fs);
+    let text = |code: &str, file: &str, key: &str| {
+        context_of(&validation, code, file, key).unwrap_or_else(|| panic!("{code} {file} {key}"))
+    };
+    assert_eq!(
+        text("invalid_ref", "dangling.yaml", "value"),
+        absent.to_lowercase()
+    );
+    assert_eq!(
+        text("duplicate_signal", "twice.yaml", "value"),
+        signal.to_lowercase()
+    );
+    assert_eq!(
+        text("self_signal", "self.yaml", "value"),
+        "0000000a-0000-4000-8099-000000000014"
+    );
+    assert_eq!(
+        text("signal_tlp", "open.yaml", "value"),
+        signal.to_lowercase()
+    );
+    assert_eq!(
+        text("signal_tlp", "open.yaml", "owner"),
+        owner.to_lowercase()
+    );
+    // Nothing else of the context holds an upper-case UUID.
+    for issue in &validation.report.issues {
+        if ![
+            "invalid_ref",
+            "self_signal",
+            "duplicate_signal",
+            "signal_tlp",
+        ]
+        .contains(&issue.code.as_str())
+        {
+            continue;
+        }
+        for (key, value) in &issue.context {
+            if let Some(text) = value.as_str()
+                && matches!(key.as_str(), "value" | "owner")
+            {
+                assert_eq!(text, text.to_lowercase(), "{} {key}", issue.code);
+            }
+        }
+        if let Some(suggestion) = &issue.suggestion {
+            assert_eq!(suggestion, &suggestion.to_lowercase(), "{}", issue.code);
+        }
+    }
+}
+
+#[test]
+fn object_references_match_their_uuid_exactly_and_signal_bindings_in_any_case() {
+    // On an object reference (`detection_model`, `objective.threats`) a UUID in another case is
+    // not found, as it is not by the other consumers of the index (they match the key as
+    // written); a binding, and `duplicate_id`, are the signal library's and ignore case.
+    let fs = empty();
+    let threat = "0000000a-0000-4000-8001-00000000000b";
+    let model = "0000000c-0000-4000-8002-00000000000d";
+    fs.write("/ws/objects/threats/t.yaml", threat_file(threat));
+    let with_threats = |uuid: &str, threats: &str, signals: &[String]| {
+        objective(uuid, "objective::1.0", "green", signals).replace(
+            "  priority: High\n",
+            &format!("  priority: High\n  threats: [{threats}]\n"),
+        )
+    };
+    // The same threat and objective, named in the case they are written in and in the other.
+    fs.write(
+        "/ws/objects/objectives/a.yaml",
+        with_threats(OWNER, threat, &[definition(SIGNAL, "Alpha")]),
+    );
+    fs.write(
+        "/ws/objects/objectives/m.yaml",
+        with_threats(model, &threat.to_uppercase(), &[definition(OTHER, "Beta")]),
+    );
+    fs.write(
+        "/ws/objects/objectives/b.yaml",
+        objective(
+            CONSUMER,
+            "objective::1.1",
+            "green",
+            &[binding(&SIGNAL.to_uppercase())],
+        ),
+    );
+    fs.write(
+        "/ws/objects/rules/r.yaml",
+        rule("00000000-0000-4000-8003-000000000001", model),
+    );
+    fs.write(
+        "/ws/objects/rules/s.yaml",
+        rule(
+            "00000000-0000-4000-8003-000000000002",
+            &model.to_uppercase(),
+        ),
+    );
+    let validation = run(&fs);
+    let refs: Vec<(String, String)> = validation
+        .report
+        .issues
+        .iter()
+        .filter(|issue| issue.code == "invalid_ref")
+        .map(|issue| (issue.object_uuid.clone(), issue.field_path.join(".")))
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            (model.to_owned(), "objective.threats".to_owned()),
+            (
+                "00000000-0000-4000-8003-000000000002".to_owned(),
+                "detection_model".to_owned()
+            ),
+        ],
+        "{:#?}",
+        validation.report.issues
+    );
+    // The binding in upper case resolved: nothing is said of b.yaml.
+    assert!(
+        found(&validation)
+            .iter()
+            .all(|(file, _, _)| file != "b.yaml")
+    );
+}
+
+#[test]
+fn an_edit_of_the_owners_tlp_or_a_bound_definition_changes_what_others_read() {
+    let fs = owner_and(&[binding(SIGNAL)]);
+    let mut ws = open(&fs);
+    assert_eq!(found(&ws.validate(&Options::default())), []);
+    let a = "/ws/objects/objectives/a.yaml";
+    let rewrite = |ws: &mut Workspace, tlp: &str, signals: &[String]| {
+        fs.write(a, objective(OWNER, "objective::1.0", tlp, signals));
+        ws.invalidate(&[opentide_workspace::Change::changed(a)])
+            .expect("invalidates")
+    };
+    let alpha = [definition(SIGNAL, "Alpha")];
+
+    // A change that no binding reads is no change of identity (the control).
+    let described = {
+        fs.write(
+            a,
+            objective(OWNER, "objective::1.0", "green", &alpha).replace(
+                "  description: d\n  composition",
+                "  description: e\n  composition",
+            ),
+        );
+        ws.invalidate(&[opentide_workspace::Change::changed(a)])
+            .expect("invalidates")
+    };
+    assert!(!described.identity_changed, "{described:?}");
+
+    // The owner's TLP alone: the consumer's `signal_tlp` depends on it.
+    let raised = rewrite(&mut ws, "red", &alpha);
+    assert!(raised.identity_changed, "{raised:?}");
+    assert!(raised.affected.contains(CONSUMER), "{:?}", raised.affected);
+    assert_eq!(
+        found(&ws.validate(&Options::default())),
+        [("b.yaml", "objective.signals[0].reuse", "signal_tlp")].map(|(a, b, c)| (
+            a.to_owned(),
+            b.to_owned(),
+            c.to_owned()
+        ))
+    );
+    let lowered = rewrite(&mut ws, "green", &alpha);
+    assert!(lowered.identity_changed, "{lowered:?}");
+    assert_eq!(found(&ws.validate(&Options::default())), []);
+
+    // The definition someone binds, removed.
+    let removed = rewrite(&mut ws, "green", &[definition(OTHER, "Beta")]);
+    assert!(removed.identity_changed, "{removed:?}");
+    assert!(
+        removed.affected.contains(CONSUMER),
+        "{:?}",
+        removed.affected
+    );
+    assert_eq!(
+        found(&ws.validate(&Options::default())),
+        [("b.yaml", "objective.signals[0].reuse", "invalid_ref")].map(|(a, b, c)| (
+            a.to_owned(),
+            b.to_owned(),
+            c.to_owned()
+        ))
+    );
+}
+
+#[test]
+fn a_lookup_in_another_case_finds_the_library_signal_after_every_rebuild() {
+    let fs = empty();
+    fs.write(
+        "/ws/objects/objectives/a.yaml",
+        objective(
+            OWNER,
+            "objective::1.0",
+            "green",
+            &[definition("0000000C-0000-4000-8099-00000000000D", "Alpha")],
+        ),
+    );
+    let ws = open(&fs);
+    let mut index = opentide_workspace::Index::clone(ws.index());
+    for needle in [
+        "0000000C-0000-4000-8099-00000000000D",
+        "0000000c-0000-4000-8099-00000000000d",
+        " 0000000c-0000-4000-8099-00000000000D ",
+    ] {
+        let signal = index.signal(needle).expect("found in any case");
+        assert_eq!(signal.uuid, "0000000C-0000-4000-8099-00000000000D");
+    }
+    assert!(
+        index
+            .signal("0000000c-0000-4000-8099-00000000000e")
+            .is_none()
+    );
+    index.rebuild_signals();
+    assert!(
+        index
+            .signal("0000000c-0000-4000-8099-00000000000d")
+            .is_some()
+    );
+}

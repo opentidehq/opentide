@@ -54,8 +54,12 @@ fn dangling(
         ),
     )
     .at(at(position, key))
-    .suggest(graph.suggest_ref("signal", value))
-    .with("value", value)
+    .suggest(
+        graph
+            .suggest_ref("signal", value)
+            .map(|uuid| uuid.to_lowercase()),
+    )
+    .with("value", value.to_lowercase())
     .with("family", "signal")
 }
 
@@ -110,9 +114,10 @@ pub(super) fn signal_issues(
                 let issue = |code: &str, message: String| {
                     new_issue(subject, code, message)
                         .at(at(position, "reuse"))
-                        .with("value", reuse)
+                        .with("value", lower.as_str())
                 };
                 let name = name_of(signal.node.node(), &signal.uuid);
+                let owner_root = signal.owner_node.node();
                 let earlier = named
                     .iter()
                     .find(|(uuid, _)| *uuid == lower)
@@ -140,8 +145,6 @@ pub(super) fn signal_issues(
                         .with("entry", number(entry)),
                     );
                 } else if let Some((tlp, rank)) = consumer
-                    && let Some(owner) = graph.index.get("objective", &signal.owner)
-                    && let Some(owner_root) = owner.root()
                     && let Some((owner_tlp, owner_rank)) = tlp_of(owner_root)
                     && rank < owner_rank
                 {
@@ -156,7 +159,7 @@ pub(super) fn signal_issues(
                                 owner_tlp.to_uppercase()
                             ),
                         )
-                        .with("owner", signal.owner.as_str())
+                        .with("owner", signal.owner.to_lowercase())
                         .with("tlp", tlp)
                         .with("owner_tlp", owner_tlp),
                     );

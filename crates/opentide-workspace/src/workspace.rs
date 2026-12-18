@@ -1814,6 +1814,14 @@ fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<Stri
             }
             if out.contains(&reference.target) {
                 more.push(reference.from.clone());
+            } else if reference.kind == index::ReferenceKind::Binding
+                && index
+                    .signal(&reference.target)
+                    .is_some_and(|signal| out.contains(&signal.owner))
+            {
+                // A binding names its signal in any case, and its findings are on the objective
+                // that binds: the owner's TLP or definition is what they read.
+                more.push(reference.from.clone());
             }
         }
     }

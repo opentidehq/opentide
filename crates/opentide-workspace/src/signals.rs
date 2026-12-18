@@ -11,7 +11,7 @@ use opentide_schema::objects::objective::DEFINITION_KEYS;
 use opentide_schema::tree::{Node, Value};
 
 use crate::fields::{as_list, get, mapping, schema_id, str_at};
-use crate::index::{Index, definition_uuid, identifier};
+use crate::index::{Index, definition_uuid, owner_uuid};
 
 /// The revision a binding needs.
 pub(crate) const BINDING_SCHEMA: &str = "objective::1.1";
@@ -97,26 +97,30 @@ pub(crate) fn tlp_of(root: Node<'_>) -> Option<(&str, usize)> {
 /// UUIDs its entries name, in list order, each once, lower case.
 ///
 /// A definition counts when it is the library definition of its `uuid`: the first occurrence in
-/// index order, and this objective's (a later duplicate is neither a library signal nor included).
-/// A binding counts when its `reuse` resolves to the library, whatever code `validate` gives it
-/// (`self_signal`, `duplicate_signal`, `signal_tlp`). A binding that does not resolve, any binding
-/// on `objective::1.0` and an entry that mixes `reuse` with definition fields are left out.
+/// index order, and this objective's (a later duplicate is neither a library signal nor included,
+/// whether it is in this objective or another file that shares its UUID). A binding counts when
+/// the document is an `objective::1.1` and its `reuse` resolves to the library, whatever code
+/// `validate` gives it (`self_signal`, `duplicate_signal`, `signal_tlp`). A binding that does not
+/// resolve, any binding on another revision (`objective::1.0`) and an entry that mixes `reuse`
+/// with definition fields are left out.
 ///
 /// `objective` is the objective's document root; `index` is the workspace's, the full one in
 /// every scope.
 pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
-    let me = identifier(objective).map(|id| id.to_string().to_lowercase());
-    let bindings = schema_id(objective).as_deref() != Some("objective::1.0");
+    let me = owner_uuid(objective).map(|id| id.to_lowercase());
+    let bindings = takes_bindings(objective);
     let mut found: Vec<String> = Vec::new();
     for entry in entries(objective) {
         let (uuid, included) = match entry {
             Entry::Definition {
-                uuid: Some(uuid), ..
+                node,
+                uuid: Some(uuid),
+                ..
             } => (
                 uuid,
-                index
-                    .signal(uuid)
-                    .is_some_and(|signal| Some(signal.owner.to_lowercase()) == me),
+                index.signal(uuid).is_some_and(|signal| {
+                    Some(signal.owner.to_lowercase()) == me && signal.node.node().same_value(node)
+                }),
             ),
             Entry::Binding {
                 reuse: Some(uuid), ..

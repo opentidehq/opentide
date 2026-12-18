@@ -869,15 +869,6 @@ impl IdRow<'_> {
     }
 }
 
-/// A scalar as its text, borrowed where it is a string: what
-/// `node.to_string()` makes.
-fn scalar_text(node: Node<'_>) -> std::borrow::Cow<'_, str> {
-    match node.value() {
-        Value::Str(text) | Value::Datetime(text) => std::borrow::Cow::Borrowed(text),
-        _ => std::borrow::Cow::Owned(node.to_string()),
-    }
-}
-
 thread_local! {
     /// [`id_rows_named`].
     static ID_ROWS_NAMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -889,64 +880,32 @@ fn id_rows_named(n: usize) {
     ID_ROWS_NAMED.set(ID_ROWS_NAMED.get() + n);
 }
 
-/// The node `id_rows` lists for an object file: its `metadata.uuid`, when that
-/// holds a name. (The object's identity is `index::identifier`, which prefers
-/// a top-level `uuid`; the two differ in a file that has both.)
-fn metadata_uuid_node(root: Node<'_>) -> Option<Node<'_>> {
-    root.get("metadata")
-        .filter(|m| matches!(m.value(), Value::Map(_)))
-        .and_then(|m| m.get("uuid"))
-        .filter(|uuid| crate::index::holds_name(*uuid))
-}
-
 /// The UUID text `id_rows` lists for a document's own row, if any: what an
 /// edit that leaves the object's identity alone can still change of the rows.
 pub(crate) fn metadata_uuid_text(parsed: &crate::load::Parsed) -> Option<String> {
     let crate::load::Parsed::Document(document) = parsed else {
         return None;
     };
-    let uuid = metadata_uuid_node(document.root_node()?)?;
-    Some(scalar_text(uuid).into_owned())
+    let uuid = crate::index::metadata_uuid_node(document.root_node()?)?;
+    Some(crate::index::scalar_text(uuid).into_owned())
 }
 
+/// The rows of `id_uniqueness`: every identifier of the object files in index order
+/// ([`crate::index::claims`]), the walk the signal library is the first occurrences of.
 fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
-    let mut rows = Vec::new();
-    for source in &index.sources {
-        let Some(root) = source.document.root_node() else {
-            continue;
-        };
-        if let Some(uuid) = metadata_uuid_node(root) {
-            rows.push(IdRow {
-                path: &source.path,
-                family: &source.family,
-                uuid: scalar_text(uuid),
-                named: root,
-                signal: None,
-            });
-        }
-        if source.family == "objective" {
-            let signals = root
-                .get("objective")
-                .filter(|o| matches!(o.value(), Value::Map(_)))
-                .and_then(|o| o.get("signals"));
-            if let Some(Value::Seq(signals)) = signals.map(Node::value) {
-                for (position, signal) in signals.iter().enumerate() {
-                    // A definition: a binding, or an entry mixing `reuse` with definition
-                    // fields, defines nothing.
-                    if let Some(uuid) = crate::index::definition_uuid(signal) {
-                        rows.push(IdRow {
-                            path: &source.path,
-                            family: "signal",
-                            uuid: scalar_text(uuid),
-                            named: signal,
-                            signal: Some(position),
-                        });
-                    }
-                }
-            }
-        }
-    }
-    rows
+    crate::index::claims(&index.sources)
+        .map(|claim| IdRow {
+            path: &claim.source.path,
+            family: if claim.signal.is_some() {
+                "signal"
+            } else {
+                &claim.source.family
+            },
+            uuid: crate::index::scalar_text(claim.uuid),
+            named: claim.holder,
+            signal: claim.signal,
+        })
+        .collect()
 }
 
 fn file_name(path: &Path) -> String {

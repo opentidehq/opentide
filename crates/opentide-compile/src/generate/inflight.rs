@@ -421,21 +421,16 @@ fn skip(preview: Preview, error: String) -> Skipped {
 /// again.
 fn apply(index: &Index, previews: &[Preview]) -> Index {
     let mut overlaid = index.clone();
-    let mut objectives = Vec::new();
     for preview in previews {
-        if overlaid.overlay(
+        overlaid.overlay(
             &preview.family,
             &preview.uuid,
             preview.path.clone(),
             Arc::clone(&preview.document),
-        ) && preview.family == "objective"
-        {
-            objectives.push(preview.uuid.clone());
-        }
+        );
     }
-    if !objectives.is_empty() {
-        overlaid.reindex_signals(&objectives);
-    }
+    // Any family's preview can take a UUID a definition had, so the library is read again.
+    overlaid.rebuild_signals();
     overlaid.refresh_references();
     overlaid
 }
@@ -688,26 +683,15 @@ mod tests {
     fn index_of(objects: &[(&str, &str, &str)]) -> Index {
         let mut index = Index::default();
         for (family, uuid, text) in objects {
-            index
-                .objects
-                .entry((*family).to_owned())
-                .or_default()
-                .insert(
-                    (*uuid).to_owned(),
-                    opentide_workspace::Object {
-                        uuid: (*uuid).to_owned(),
-                        family: (*family).to_owned(),
-                        path: PathBuf::from(format!("{uuid}.yaml")),
-                        document: Arc::new(opentide_schema::node::load(text).unwrap()),
-                    },
-                );
+            index.objects.entry((*family).to_owned()).or_default();
+            index.overlay(
+                family,
+                uuid,
+                PathBuf::from(format!("{uuid}.yaml")),
+                Arc::new(opentide_schema::node::load(text).unwrap()),
+            );
         }
-        let objectives: Vec<String> = index
-            .objects
-            .get("objective")
-            .map(|objects| objects.keys().cloned().collect())
-            .unwrap_or_default();
-        index.reindex_signals(&objectives);
+        index.rebuild_signals();
         index
     }
 
