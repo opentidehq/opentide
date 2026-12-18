@@ -1070,7 +1070,6 @@ impl Push<'_> {
             ),
             ("object_version", version),
             ("content_hash", Json::Str(self.hash.clone())),
-            ("relations_hash", Json::Str(document.relations_hash())),
             ("integration", Json::Str(INTEGRATION_MISP.into())),
             ("target", Json::Str(self.block.name.clone())),
             ("organisation_uuid", Json::Str(self.org.to_owned())),
@@ -1084,6 +1083,7 @@ impl Push<'_> {
         ] {
             record.insert(key.to_owned(), value);
         }
+        keep_relations(&mut record, document);
         let mut ledger = self.ledger.lock().map_err(|_| LedgerWriteFailed)?;
         ledger.put(record);
         ledger.save().map_err(|_| LedgerWriteFailed)
@@ -1169,6 +1169,15 @@ impl Push<'_> {
             .with_remote(&remote)
             .with_notes(notes.clone());
         self.written(self.remember(&remote, published), record, &notes)
+    }
+}
+
+/// The ledger line's `relations_hash`, kept only for an object that has owners to fingerprint:
+/// a line without it holds an object with none, so no line changes for one that has none.
+fn keep_relations(record: &mut Object, document: &TideDocument) {
+    let hash = document.relations_hash();
+    if !hash.is_empty() {
+        record.insert("relations_hash".into(), Json::Str(hash));
     }
 }
 
@@ -1372,10 +1381,8 @@ impl Retract<'_> {
                     .map_or(Json::Null, |schema| Json::Str(schema.to_owned())),
             );
             record.insert("content_hash".into(), Json::Str(document.content_hash()));
-            record.insert(
-                "relations_hash".into(),
-                Json::Str(document.relations_hash()),
-            );
+            record.shift_remove("relations_hash");
+            keep_relations(&mut record, document);
             record.insert(
                 "object_version".into(),
                 document.meta("version").cloned().unwrap_or(Json::Null),
@@ -2073,16 +2080,13 @@ mod tests {
         // Its owners gone: the event changed too.
         assert_eq!(push(&[]), "updated");
         assert_eq!(push(&[]), "unchanged");
-        // A ledger line without the field (an older ledger) holds an object without owners.
-        let mut older = Ledger::load(&path)
+        // A ledger line holds the field only for an object that has owners, so a line without it
+        // (an older ledger's, or one of an object with none) holds an object without owners.
+        let line = Ledger::load(&path)
             .get(uuid, INTEGRATION_MISP, "t")
             .unwrap();
-        older.shift_remove("relations_hash");
-        let mut ledger = Ledger::load(&path);
-        ledger.put(older);
-        ledger.save().unwrap();
-        assert_eq!(push(&[]), "unchanged");
-        // ...and an object with owners is sent once, and then holds the field.
+        assert!(line.get("relations_hash").is_none(), "{line:?}");
+        // An object that gets owners is sent once, and then holds the field.
         assert_eq!(push(&owner_a), "updated");
         assert_eq!(push(&owner_a), "unchanged");
         // The preview and the status read it the same way.
