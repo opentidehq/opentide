@@ -365,6 +365,35 @@ pub fn is_placeholder(value: &Json) -> bool {
     })
 }
 
+/// The body a deploy sends, given an [`AuditRequest`] body.
+///
+/// `opentide deploy --dry-run` shows a deployer platform's request as the
+/// list of its writes, `[{"method", "url", "body"}]`, and drift hands an
+/// auditor that list as it is ([`crate::connector::AuditRequest::body`]).
+/// CrowdStrike, SentinelOne and Defender each write one rule with one
+/// request, and compare the *sent* body with what the tenant holds: this is
+/// that body, the `body` of the one write. Any other value is returned as it
+/// is, so a body already unwrapped (the specifications' fixtures, a create's
+/// rule alone) and a one-item list that is not a write (CrowdStrike's
+/// update body, `[rule]`) are unchanged. A list of no writes, or of several,
+/// is no single body and is returned as it is too.
+///
+/// A platform that reads the writes themselves (Splunk's `expected_settings`,
+/// HarfangLab's `expectation`, which needs each write's `url`) does not call
+/// this.
+///
+/// [`AuditRequest`]: crate::connector::AuditRequest
+pub fn sent_body(body: &Json) -> &Json {
+    if let Json::Array(writes) = body
+        && let [write] = writes.as_slice()
+        && ["method", "url"].iter().all(|key| write.get(key).is_some())
+        && let Some(sent) = write.get("body")
+    {
+        return sent;
+    }
+    body
+}
+
 /// `expected` with each placeholder replaced by what the tenant holds at the
 /// same path, or removed when it holds nothing there. A dry run cannot know
 /// such a value without a tenant, so the held value stands in for it before the
@@ -665,6 +694,52 @@ mod tests {
             .iter()
             .map(|difference| (difference.path.clone(), difference.kind.name()))
             .collect()
+    }
+
+    #[test]
+    fn the_body_of_the_dry_runs_one_write_is_the_sent_body() {
+        const SENT: &str = r#"{"name": "rule", "status": "active"}"#;
+        let sent = json(SENT);
+        let write = |method: &str| {
+            json(&format!(
+                r#"{{"method": "{method}", "url": "https://x.invalid/rules", "body": {SENT}}}"#
+            ))
+        };
+        for method in ["POST", "PATCH", "PUT"] {
+            let list = Json::Array(vec![write(method)]);
+            assert_eq!(sent_body(&list), &sent, "{method}");
+        }
+        // The body of a write may itself be a list (CrowdStrike's update).
+        const UPDATE: &str = r#"[{"id": "x", "name": "rule"}]"#;
+        let list = json(&format!(
+            r#"[{{"method": "PATCH", "url": "https://x.invalid/rules", "body": {UPDATE}}}]"#
+        ));
+        assert_eq!(sent_body(&list), &json(UPDATE));
+    }
+
+    #[test]
+    fn a_body_that_is_not_one_write_is_returned_as_it_is() {
+        let write = r#"{"method": "POST", "url": "https://x.invalid/rules", "body": {"a": 1}}"#;
+        let cases = [
+            // No write, and two: no single body.
+            "[]".to_owned(),
+            format!("[{write}, {write}]"),
+            // An object, even one that looks like a write, is already a body.
+            write.to_owned(),
+            r#"{"data": {"name": "rule"}, "filter": {"accountIds": ["1"]}}"#.to_owned(),
+            // CrowdStrike's update body: a one-rule list is not a write.
+            r#"[{"id": "x", "name": "rule", "search": {"filter": "a"}}]"#.to_owned(),
+            // A one-item list of an object missing a member of a write.
+            r#"[{"method": "POST", "body": {"a": 1}}]"#.to_owned(),
+            r#"[{"method": "POST", "url": "https://x.invalid/rules"}]"#.to_owned(),
+            r#"["write"]"#.to_owned(),
+            "null".to_owned(),
+            r#""text""#.to_owned(),
+        ];
+        for case in cases {
+            let body = json(&case);
+            assert_eq!(sent_body(&body), &body, "{case}");
+        }
     }
 
     #[test]

@@ -660,12 +660,13 @@ pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<
 
 /// The rule an update would send for *request*, in the form [`unchanged`]
 /// takes: the compiled body's rule with the remote id, `tactic` and
-/// `technique` as the deploy's PATCH sends them. The dry run shows an update
-/// as a one-rule list, a create as the rule alone. `None` for a body that is
+/// `technique` as the deploy's PATCH sends them. The body is the dry run's
+/// one write ([`crate::drift::sent_body`]); that write's body is an update's
+/// one-rule list or a create's rule alone. `None` for a body that is
 /// neither, and for a rule expected disabled whose body does not say
 /// `inactive`: the comparison is then changed, never a pass.
 pub fn sent_by_update(request: &AuditRequest, held: &Json) -> Option<Json> {
-    let body = crate::drift::resolve_placeholders(&request.body, held);
+    let body = crate::drift::resolve_placeholders(crate::drift::sent_body(&request.body), held);
     let rule = match &body {
         Json::Array(items) if items.len() == 1 => items.first()?.clone(),
         Json::Object(_) => body.clone(),
