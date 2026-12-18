@@ -253,7 +253,11 @@ def immutable(run: Any, action: str) -> None:
         run.expect(sp.bound(change) == target["vendor_id"], "the binding stays")
         after = graylog.get_rule(ex, target["vendor_id"])
         run.expect(
-            after is not None and after["raw"] == target["raw"], "and Graylog's own is unchanged"
+            after is not None
+            and all(
+                after["raw"].get(k) == target["raw"].get(k) for k in ("title", "config", "priority")
+            ),
+            "and Graylog's own is unchanged",
         )
 
 

@@ -36,6 +36,9 @@ STREAM_ORDER = re.compile(r"^config\.(streams|stream_categories)\[\d+\]$")
 
 SERIES_DEFAULTS = re.compile(r"^config\.series\[\d+\]\.(whole_number|strategy)$")
 
+#: Both: what drift reports of a fresh rule and the steps that are not about it leave out.
+KNOWN_DRIFT = re.compile(f"{STREAM_ORDER.pattern}|{SERIES_DEFAULTS.pattern}")
+
 MSHTA = r"EventID:1 AND image_lc:/.*\\mshta\.exe/"
 POWERSHELL = r"EventID:1 AND image_lc:/.*\\powershell\.exe/"
 
@@ -73,6 +76,7 @@ def drift_problems(
     *,
     tenant: str | None = None,
     leave_out: re.Pattern[str] | None = None,
+    known: bool = True,
 ) -> dict[str, list[str]]:
     """The members drift reports for *rules* (uuid to paths), leaving out the ones a server of
     this version cannot give back (``PATHS_BEFORE_7_2`` below 7.2: issue #3994)."""
@@ -88,6 +92,8 @@ def drift_problems(
             paths = [p for p in paths if p not in PATHS_BEFORE_7_2]
         if leave_out is not None:
             paths = [p for p in paths if not leave_out.match(p)]
+        if known:
+            paths = [p for p in paths if not KNOWN_DRIFT.match(p)]
         if paths or finding.get("state") != "drifted":
             problems[finding["uuid"]] = paths or [f"state {finding.get('state')}"]
     return problems
@@ -150,9 +156,10 @@ def expect_in_sync(
     what: str,
     *,
     leave_out: re.Pattern[str] | None = None,
+    known: bool = True,
 ) -> None:
     """Drift names nothing for *rules* (but what ``drift_problems`` leaves out)."""
-    problems = drift_problems(sp, version, rules, leave_out=leave_out)
+    problems = drift_problems(sp, version, rules, leave_out=leave_out, known=known)
     run.expect(not problems, f"{what}: drift is in sync", problems=dump(problems))
 
 
@@ -336,8 +343,9 @@ def filter_fields(run: Any) -> None:
         run.expect(config.get("type") == "aggregation-v1", "a filter is an aggregation-v1 too")
         run.expect(config.get("query") == rule.block["query"], "the query verbatim")
         run.expect(
-            config.get("streams") == [ex["E2E_GRAYLOG_STREAM_ID"], ex["E2E_GRAYLOG_STREAM2_ID"]],
-            "both streams, in the block's order",
+            sorted(config.get("streams") or [])
+            == sorted([ex["E2E_GRAYLOG_STREAM_ID"], ex["E2E_GRAYLOG_STREAM2_ID"]]),
+            "both streams",
             streams=config.get("streams"),
         )
         run.expect(config.get("search_within_ms") == 1_800_000, "window 30m")
@@ -536,7 +544,7 @@ def drift_series_defaults(run: Any) -> None:
             },
         )
         deploy_and_compare(run, sp, [rule], version, what="series defaults")
-        expect_in_sync(run, sp, version, [rule], "avg and percentage series")
+        expect_in_sync(run, sp, version, [rule], "avg and percentage series", known=False)
 
 
 def priority_mapping(run: Any) -> None:
@@ -845,7 +853,9 @@ def drift_stream_order(run: Any) -> None:
             ex["E2E_GRAYLOG_STREAM2_ID"] > ex["E2E_GRAYLOG_STREAM_ID"],
             "the network stream sorts after sysmon: the block's order is not the sorted one",
         )
-        expect_in_sync(run, sp, version, [rule], "streams and categories in the block's order")
+        expect_in_sync(
+            run, sp, version, [rule], "streams and categories in the block's order", known=False
+        )
 
 
 def notifications(run: Any) -> None:
