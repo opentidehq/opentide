@@ -1074,6 +1074,11 @@ fn a_shipped_stanza_is_managed_and_not_deleted() {
         &MacroFinish::new(global_recorded()).with_retire(Some(Retire::new(true))),
     );
     assert_eq!(failure_code(&outcome), macros::MANAGED);
+    // Splunk refuses the delete (probed on 10.6 with ESCU: `400` `cannot be
+    // deleted in config=macros`); it does not revert to the app's default.
+    let message = &outcome.failure.as_ref().unwrap().message;
+    assert!(message.contains("Splunk refuses to delete it"), "{message}");
+    assert!(!message.contains("revert"), "{message}");
     assert_eq!(stand.lines(), [get(GLOBAL_PATH)]);
     assert!(stand.stanza("search", "corp_windows_process").is_some());
 }
