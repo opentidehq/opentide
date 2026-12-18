@@ -23,7 +23,7 @@ use std::path::Path;
 
 use indexmap::IndexMap;
 use opentide_compile::dry_run::{self, Request};
-use opentide_compile::{Owned, Rule, preview};
+use opentide_compile::{Owned, Rule, preview, write_back};
 use opentide_connectors::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, Held, TenantContext,
 };
@@ -214,6 +214,14 @@ impl Finding {
         matches!(self.state, "unreadable" | "not_reached")
     }
 
+    /// Whether the field at *path* has a reverse mapping toward the
+    /// repository for this finding's kind and platform (a difference's
+    /// `expressible`).
+    pub fn expressible(&self, path: &str) -> bool {
+        write_back::Kind::parse(self.expected.kind)
+            .is_some_and(|kind| write_back::expressible(kind, &self.expected.platform, path))
+    }
+
     /// The finding as the document holds it.
     pub fn to_json(&self) -> Json {
         self.to_json_with(&|_| None)
@@ -252,10 +260,14 @@ impl Finding {
                     .iter()
                     .map(|difference| {
                         let mut json = difference.to_json();
-                        if let (Json::Object(members), Some(direction)) =
-                            (&mut json, direction(difference))
-                        {
-                            members.insert("direction".into(), Json::str(direction));
+                        if let Json::Object(members) = &mut json {
+                            if let Some(direction) = direction(difference) {
+                                members.insert("direction".into(), Json::str(direction));
+                            }
+                            members.insert(
+                                "expressible".into(),
+                                Json::Bool(self.expressible(&difference.path)),
+                            );
                         }
                         json
                     })
@@ -1835,5 +1847,68 @@ mod finding_tests {
             row.as_object().and_then(|members| members.get("remote_id")),
             Some(&Json::Null)
         );
+    }
+
+    /// Each difference's `expressible` says whether its field has a reverse
+    /// mapping toward the repository for the finding's kind and platform:
+    /// true for a mapped field, false for the enabled state, a field with no
+    /// mapping, and a kind the write-back does not know.
+    #[test]
+    fn a_differences_expressible_is_whether_its_field_has_a_reverse_mapping() {
+        let differs = |path: &str| Difference {
+            path: path.into(),
+            kind: opentide_connectors::drift::Kind::Changed,
+            expected: Some(Json::str("a")),
+            observed: Some(Json::str("b")),
+        };
+        let expressible = |finding: &Finding| -> Vec<Json> {
+            let row = finding.to_json();
+            row.as_object()
+                .and_then(|members| members.get("differences"))
+                .and_then(Json::as_array)
+                .expect("a finding lists its differences")
+                .iter()
+                .map(|difference| {
+                    difference
+                        .as_object()
+                        .and_then(|members| members.get("expressible"))
+                        .cloned()
+                        .expect("each difference says whether it is expressible")
+                })
+                .collect()
+        };
+        let mut rule = finding(Some("abc"));
+        rule.state = "drifted";
+        rule.differences = vec![
+            differs("properties.severity"),
+            differs("properties.enabled"),
+            differs("properties.lastModifiedUtc"),
+        ];
+        assert_eq!(
+            expressible(&rule),
+            [Json::Bool(true), Json::Bool(false), Json::Bool(false)]
+        );
+        let mut search_macro = rule.clone();
+        search_macro.expected.platform = "splunk".into();
+        search_macro.expected.kind = "splunk_search_macro";
+        search_macro.differences = [
+            "definition",
+            "args",
+            "iseval",
+            "sharing",
+            "owner",
+            "disabled",
+        ]
+        .into_iter()
+        .map(differs)
+        .collect();
+        assert_eq!(
+            expressible(&search_macro),
+            [true, true, true, true, false, false].map(Json::Bool)
+        );
+        let mut unknown = rule;
+        unknown.expected.kind = "no_such_kind";
+        unknown.differences = vec![differs("properties.severity")];
+        assert_eq!(expressible(&unknown), [Json::Bool(false)]);
     }
 }

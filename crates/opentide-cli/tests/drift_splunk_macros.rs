@@ -578,6 +578,16 @@ fn a_macro_changed_by_hand_is_drifted_and_a_stanza_gone_is_missing() {
         difference.get("observed").and_then(Json::as_str),
         Some("`inner` user=\"$u$\" | head 5")
     );
+    // Both fields write back to the entry, so each is expressible (#4031's
+    // regression: every difference said `false`).
+    for difference in outer.get("differences").and_then(Json::as_array).unwrap() {
+        assert_eq!(
+            difference.get("expressible"),
+            Some(&Json::Bool(true)),
+            "{}",
+            difference.to_compact()
+        );
+    }
     assert!(stand.writes().is_empty(), "{:?}", stand.writes());
 }
 

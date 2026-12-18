@@ -516,6 +516,29 @@ fn not_expressible(
     }
 }
 
+/// Whether the field at `path` of an object of `kind` on `platform` has a
+/// reverse mapping toward the repository: a drift report's `expressible`.
+///
+/// It judges the field, not the value: a field that maps can still be
+/// refused by [`plan`] for what the tenant holds in it (a value outside the
+/// block's schema, a rule whose block is gone, an edit that does not compile
+/// back to what is held), which `drift fix` reports as `not_expressible`.
+#[must_use]
+pub fn expressible(kind: Kind, platform: &str, path: &str) -> bool {
+    match kind {
+        Kind::Rule => {
+            reverse::unwritable(platform, path).is_none()
+                && reverse::refused(platform, path).is_none()
+                && reverse::lookup(platform, path).is_some()
+        }
+        Kind::SysdigFalcoDefinition => matches!(path, "condition" | "items"),
+        Kind::SysdigPolicyMembership => path == "ruleNames",
+        Kind::SysdigPolicyName => path == "name",
+        // A field with a mapping refuses only for want of a value.
+        Kind::SplunkSearchMacro => matches!(splunk::reverse(path, None), Err(("not_held", _))),
+    }
+}
+
 /// Plans the write-back of `findings` into the workspace `ws`.
 ///
 /// Nothing is written. A finding that has a field the repository cannot hold
@@ -1494,6 +1517,65 @@ pub(crate) fn sysdig_file(ws: &Workspace) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A field is expressible when its kind maps it back to the repository:
+    /// a rule's 1:1 field, never its enabled state or a field compiled from
+    /// parts; each other kind's own fields.
+    #[test]
+    fn a_field_is_expressible_when_its_kind_maps_it_back() {
+        assert!(expressible(Kind::Rule, "sentinel", "properties.severity"));
+        assert!(!expressible(Kind::Rule, "sentinel", "properties.enabled"));
+        assert!(!expressible(
+            Kind::Rule,
+            "sentinel",
+            "properties.lastModifiedUtc"
+        ));
+        assert!(!expressible(Kind::Rule, "sysdig", "condition"));
+        assert!(!expressible(
+            Kind::Rule,
+            "no_such_platform",
+            "properties.severity"
+        ));
+        for field in [
+            "definition",
+            "validation",
+            "errormsg",
+            "description",
+            "args",
+            "iseval",
+            "sharing",
+        ] {
+            assert!(
+                expressible(Kind::SplunkSearchMacro, "splunk", field),
+                "{field}"
+            );
+        }
+        for field in ["owner", "disabled", "name", "app"] {
+            assert!(
+                !expressible(Kind::SplunkSearchMacro, "splunk", field),
+                "{field}"
+            );
+        }
+        assert!(expressible(
+            Kind::SysdigFalcoDefinition,
+            "sysdig",
+            "condition"
+        ));
+        assert!(expressible(Kind::SysdigFalcoDefinition, "sysdig", "items"));
+        assert!(!expressible(
+            Kind::SysdigFalcoDefinition,
+            "sysdig",
+            "append"
+        ));
+        assert!(expressible(
+            Kind::SysdigPolicyMembership,
+            "sysdig",
+            "ruleNames"
+        ));
+        assert!(!expressible(Kind::SysdigPolicyMembership, "sysdig", "name"));
+        assert!(expressible(Kind::SysdigPolicyName, "sysdig", "name"));
+        assert!(!expressible(Kind::SysdigPolicyName, "sysdig", "ruleNames"));
+    }
     use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions};
     use std::sync::Arc;
 

@@ -79,8 +79,10 @@ pub struct Difference {
 
 impl Difference {
     /// `{"path", "kind", "expected", "observed", "direction",
-    /// "expressible"}`: no write-back exists yet (RFC 0024 section 14), so
-    /// `direction` is `null` and `expressible` is `false`.
+    /// "expressible"}`, `direction` `null` and `expressible` `false`: a
+    /// difference alone knows neither its object's kind nor the drift
+    /// policy, so the report sets both (the command line's drift finding,
+    /// from the policy and the write-back engine's reverse mappings).
     pub fn to_json(&self) -> Json {
         let mut object = opentide_compile::json::Object::new();
         object.insert("path".into(), Json::Str(self.path.clone()));
@@ -953,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn a_difference_says_no_direction_and_not_expressible_until_a_write_back_exists() {
+    fn a_difference_alone_says_no_direction_and_not_expressible() {
         let difference = Difference {
             path: "a".into(),
             kind: Kind::Missing,
