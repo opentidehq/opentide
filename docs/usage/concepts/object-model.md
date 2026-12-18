@@ -136,7 +136,7 @@ objective:
 ```
 
 - A binding is `reuse` alone: the UUID of a signal definition (a UUID v4). It has no name, description, severity or data of its own; they are the definition's.
-- An entry is one or the other. `reuse` together with any definition field (`name`, `uuid`, `description`, `severity`, `methodology`, `entities`, `data`, `effort`, `detectors`, `examples`, `parent`) is [`signal_entry_mixed`](../../cli/diagnostics.md). A `reuse` that is not a UUID v4 is [`invalid_uuid`](../../cli/diagnostics.md).
+- An entry is one or the other. `reuse` together with any definition field (`name`, `uuid`, `description`, `severity`, `methodology`, `entities`, `data`, `effort`, `detectors`, `examples`, `parent`) is [`signal_entry_mixed`](../../cli/diagnostics.md), and so is an entry with neither `reuse` nor a definition field. A `reuse` that is not a UUID v4 is [`invalid_uuid`](../../cli/diagnostics.md).
 - A binding is valid only on `objective::1.1`. On an `objective::1.0` document it is [`binding_requires_1_1`](../../cli/diagnostics.md); set `metadata.schema` to `objective::1.1`, or write the signal out as a definition.
 - Definitions and bindings may interleave, and the list order is the composition order. A list of bindings alone is valid.
 - Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. `objective::1.0` is not deprecated.

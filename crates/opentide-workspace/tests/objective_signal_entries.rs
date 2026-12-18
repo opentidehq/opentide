@@ -278,3 +278,72 @@ fn the_new_codes_fail_the_schema_check_and_a_bad_reuse_the_uuid_check() {
     let bad = validate(&objective("objective::1.1", "\n    - reuse: nope"));
     assert_eq!(status(&bad, Check::UuidFormat), Some("failed"));
 }
+
+#[test]
+fn a_mixed_entry_with_a_bad_reuse_is_signal_entry_mixed_only() {
+    // objective-1.1.md: a binding gets the first code that applies; `invalid_uuid` is not reported
+    // on the `reuse` of an entry with an earlier code.
+    let signals = format!(
+        "{}\n    - reuse: not-a-uuid\n      name: n",
+        definition(DEFINED)
+    );
+    assert_eq!(
+        errors(&objective("objective::1.1", &signals)),
+        [pair("signal_entry_mixed", "objective.signals.1")]
+    );
+}
+
+#[test]
+fn an_entry_with_neither_reuse_nor_a_definition_field_is_signal_entry_mixed() {
+    assert_eq!(
+        errors(&objective(
+            "objective::1.1",
+            &format!("{}\n    - {{}}", definition(DEFINED))
+        )),
+        [pair("signal_entry_mixed", "objective.signals.1")]
+    );
+}
+
+#[test]
+fn when_every_entry_fails_only_the_entries_codes_are_reported() {
+    // validation.md, "Signal bindings": a failing binding still counts toward the minimum of one
+    // signal, so the list is not also "empty".
+    let signals = format!("\n    - reuse: nope\n    - reuse: {A}\n      name: n\n    - {{}}");
+    assert_eq!(
+        errors(&objective("objective::1.1", &signals)),
+        [
+            pair("invalid_uuid", "objective.signals.0.reuse"),
+            pair("signal_entry_mixed", "objective.signals.1"),
+            pair("signal_entry_mixed", "objective.signals.2"),
+        ]
+    );
+}
+
+#[test]
+fn a_definition_uuid_must_be_a_uuid_v4_on_1_1_only() {
+    let v1 = "00000000-0000-1000-8000-0000000000d4";
+    assert_eq!(
+        errors(&objective("objective::1.1", &definition(v1))),
+        [pair("invalid_uuid", "objective.signals.0.uuid")]
+    );
+    // `objective::1.0` does not check a definition's `uuid`.
+    assert_eq!(errors(&objective("objective::1.0", &definition(v1))), []);
+    // The case of a v4 is not its validity.
+    let upper = DEFINED.to_uppercase();
+    assert_eq!(
+        errors(&objective("objective::1.1", &definition(&upper))),
+        []
+    );
+}
+
+#[test]
+fn a_definitions_uuid_finding_is_independent_of_its_other_findings() {
+    let bad = definition("not-a-uuid").replace("severity: Medium", "severity: Medum");
+    assert_eq!(
+        errors(&objective("objective::1.1", &bad)),
+        [
+            pair("invalid_uuid", "objective.signals.0.uuid"),
+            pair("vocab_unknown", "objective.signals.0.severity"),
+        ]
+    );
+}
