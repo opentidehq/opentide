@@ -118,6 +118,9 @@ def tls_proxy(
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+            if not self.path.startswith("/") or self.path.startswith("//"):
+                self.send_error(400)
+                return
             upstream = http.client.HTTPConnection(host, port, timeout=120)
             try:
                 upstream.request(self.command, self.path, body=body, headers=headers)
@@ -133,7 +136,7 @@ def tls_proxy(
                 return
             self.send_response(answer.status)
             for name, value in answer.getheaders():
-                if name.lower() not in HOP:
+                if name.lower() not in HOP and not any(c in value for c in "\r\n"):
                     self.send_header(name, value)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -147,6 +150,7 @@ def tls_proxy(
     server = _Server(("127.0.0.1", 0), Handler)
     if cert is not None and key is not None:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(str(cert), str(key))
         server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

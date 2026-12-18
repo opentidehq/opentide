@@ -11,9 +11,9 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 from typing import ClassVar
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -25,7 +25,6 @@ import proxy
 import report
 import run
 import targets
-from targets import _containers
 
 
 class CommandTests(unittest.TestCase):
@@ -250,21 +249,24 @@ class ContainerHelperTests(unittest.TestCase):
     def test_exports_are_read_from_start_script_output(self) -> None:
         text = "export A=1\nexport E2E_X=http://h:1/p\nnot an export\nexport E2E_EMPTY=\n"
         self.assertEqual(
-            _containers.parse_exports(text), {"A": "1", "E2E_X": "http://h:1/p", "E2E_EMPTY": ""}
+            targets._containers.parse_exports(text),
+            {"A": "1", "E2E_X": "http://h:1/p", "E2E_EMPTY": ""},
         )
 
     def test_a_running_container_must_be_of_the_named_line(self) -> None:
-        product = _containers.Product(
+        product = targets._containers.Product(
             "elastic", "elasticsearch/elasticsearch", "E2E_V", required=("E2E_URL",)
         )
         environ = {"E2E_URL": "u", "E2E_V": "9.5.6", "OTHER": "x"}
         self.assertEqual(
-            _containers.running(product, "9.5", environ), {"E2E_URL": "u", "E2E_V": "9.5.6"}
+            targets._containers.running(product, "9.5", environ), {"E2E_URL": "u", "E2E_V": "9.5.6"}
         )
-        self.assertIsNone(_containers.running(product, "8.19", environ))
-        self.assertIsNone(_containers.running(product, "9.5", {"E2E_V": "9.5.6"}))
+        self.assertIsNone(targets._containers.running(product, "8.19", environ))
+        self.assertIsNone(targets._containers.running(product, "9.5", {"E2E_V": "9.5.6"}))
         # 9.5 is not 9.50
-        self.assertIsNone(_containers.running(product, "9.5", {**environ, "E2E_V": "9.50.1"}))
+        self.assertIsNone(
+            targets._containers.running(product, "9.5", {**environ, "E2E_V": "9.50.1"})
+        )
 
     def test_the_pinned_version_of_a_line_is_found_in_images_txt(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -272,12 +274,14 @@ class ContainerHelperTests(unittest.TestCase):
             images.write_text(
                 "splunk/splunk:10.6.1 sha256:a\nsplunk/splunk:9.4.18 sha256:b\n", encoding="utf-8"
             )
-            self.assertEqual(_containers.pinned_version(images, "splunk/splunk", "9.4"), "9.4.18")
+            self.assertEqual(
+                targets._containers.pinned_version(images, "splunk/splunk", "9.4"), "9.4.18"
+            )
             with self.assertRaises(RuntimeError):
-                _containers.pinned_version(images, "splunk/splunk", "8.2")
+                targets._containers.pinned_version(images, "splunk/splunk", "8.2")
 
     def test_a_free_port_is_a_port(self) -> None:
-        self.assertGreater(_containers.free_port(), 1023)
+        self.assertGreater(targets._containers.free_port(), 1023)
 
 
 class ReportTests(unittest.TestCase):
