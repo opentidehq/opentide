@@ -3692,6 +3692,7 @@ async fn the_closing_reads_failures_are_classed_as_the_counts_are() {
         ),
         (401, words.clone(), "authentication"),
         (404, missing, "unsupported"),
+        (404, words.clone(), "refused"),
         (400, words.clone(), "refused"),
         (500, words.clone(), "inconclusive"),
         (200, lost_shard, "inconclusive"),
