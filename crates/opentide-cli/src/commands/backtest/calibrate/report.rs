@@ -511,6 +511,39 @@ mod tests {
         );
     }
 
+    /// A rule the store raised nothing for is listed on its own, in the
+    /// table and in the Markdown; a group with no such rule has no list.
+    #[test]
+    fn a_rule_with_no_real_alert_is_listed_apart() {
+        let with = calibration(vec![row(1, 5, 0), row(2, 10, 10)], Vec::new());
+        assert!(
+            table(&with).contains("  no real alert: Rule 1 on prod (backtest 5)\n"),
+            "{}",
+            table(&with)
+        );
+        assert!(
+            markdown(&with).contains(
+                "\nNo real alert on sentinel (replayed):\n\n- Rule 1 on prod (backtest 5)\n"
+            ),
+            "{}",
+            markdown(&with)
+        );
+        let without = calibration(vec![row(1, 5, 5), row(2, 10, 10)], Vec::new());
+        // The rules furthest off are listed whether or not one raised nothing.
+        assert!(
+            markdown(&without).contains(
+                "\nFurthest off on sentinel (replayed):\n\n- Rule 1 on prod: backtest 5, real 5, error 0.0%\n- Rule 2 on prod: backtest 10, real 10, error 0.0%\n"
+            ),
+            "{}",
+            markdown(&without)
+        );
+        assert!(markdown(&with).contains(
+            "\nFurthest off on sentinel (replayed):\n\n- Rule 1 on prod: backtest 5, real 0, error"
+        ));
+        assert!(!table(&without).contains("no real alert"));
+        assert!(!markdown(&without).contains("No real alert"));
+    }
+
     /// A calibration with nothing compared says so, in every format.
     #[test]
     fn nothing_compared_is_said() {
