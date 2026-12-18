@@ -421,7 +421,7 @@ def test_an_objective_1_1_holds_definitions_and_bindings_in_the_order_written():
     assert dumped["objective"]["signals"][1]["uuid"] == DEFINED["uuid"]
     assert m.DetectionObjective_v1_1.model_validate(dumped) == objective
     assert m.SignalBinding.model_validate({"reuse": SIGNAL_A}).model_dump() == {"reuse": SIGNAL_A}
-    assert m.SignalBinding.__tide_fields__ == (("reuse", "reuse"),)
+    assert m.SignalBinding.__tide_fields__ == [("reuse", "reuse")]
 
 
 def test_an_objective_1_1_refuses_a_mixed_entry_and_a_reuse_that_is_no_uuid_v4():

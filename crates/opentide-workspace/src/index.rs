@@ -1838,7 +1838,7 @@ impl Index {
 
     /// Computes [`Self::signals`] again from [`Self::sources`]: a pure function of what the index
     /// holds, so a full load, an incremental one and an overlay agree. It is the first
-    /// occurrence, in the walk `duplicate_id` reports from ([`claims`]), of each UUID, compared
+    /// occurrence, in the walk `duplicate_id` reports from (`claims`), of each UUID, compared
     /// without regard to case, when that occurrence is a definition under an objective's
     /// `signals`. An object's own `metadata.uuid`, or an earlier definition, keeps a later
     /// definition out (it is `duplicate_id`), and the library never keeps the last of two files
