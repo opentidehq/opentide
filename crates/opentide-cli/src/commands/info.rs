@@ -235,10 +235,9 @@ fn indirect_table(index: &Index, covered: &[CoveredObjectives]) -> Option<Table>
         .iter()
         .flat_map(|rule| {
             rule.indirect.iter().map(move |objective| {
+                // The objective's UUID is lower case here, whatever case the file writes.
                 let name = index
-                    .objects
-                    .get("objective")
-                    .and_then(|objectives| objectives.get(&objective.objective))
+                    .object("objective", &objective.objective)
                     .and_then(opentide_workspace::Object::root)
                     .and_then(|root| get(root, "name"))
                     .filter(|node| holds_name(*node))
@@ -809,6 +808,46 @@ mod tests {
         let workspace = signal_reuse();
         assert!(indirect_table(workspace.index(), &covered).is_none());
         assert!(indirect_table(workspace.index(), &[]).is_none());
+    }
+
+    #[test]
+    fn an_indirect_objective_written_in_upper_case_shows_its_name() {
+        use opentide_workspace::coverage::{IndirectObjective, IndirectReason};
+        use opentide_workspace::{FileSystem, MemoryFs, Options};
+        let fs = std::sync::Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let upper = "0000000C-0000-4000-8002-00000000000D";
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            format!("metadata:\n  uuid: {upper}\nname: Lateral Movement\nobjective:\n  signals: []\n"),
+        );
+        let workspace = Workspace::open(
+            std::sync::Arc::clone(&fs) as std::sync::Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        // The coverage derivation names the objective in lower case.
+        let covered = vec![CoveredObjectives {
+            rule: "r".into(),
+            direct: "o".into(),
+            scope: None,
+            indirect: vec![IndirectObjective {
+                objective: upper.to_lowercase(),
+                reason: IndirectReason::Shares,
+                partial: true,
+                via: vec!["s-1".into()],
+                threats: Vec::new(),
+            }],
+        }];
+        let table = indirect_table(workspace.index(), &covered).expect("one row");
+        assert_eq!(table.rows[0][1], upper.to_lowercase());
+        assert_eq!(table.rows[0][2], "Lateral Movement");
     }
 
     #[test]
