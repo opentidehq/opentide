@@ -291,9 +291,6 @@ _COMMON = {
     "graylog_regex_quote": _issue(4022)
     + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
     "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
-    "graylog_ghost_notification": _issue(4019)
-    + "a notification id Graylog does not know is accepted: the definition is created; "
-    "`graylog_definition_invalid` (HTTP 400) is documented",
     "graylog_immutable_update": _issue(4021)
     + "updating a definition outside the default scope is Graylog's HTTP 500 \"Entity scope "
     'cannot be modified.", reported as `graylog_request_failed`, not '
