@@ -29,7 +29,9 @@ use opentide_compile::Json as CJson;
 use opentide_compile::Owned;
 use opentide_compile::plan::{self, Change, Tenant as PlanTenant};
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::splunk::macros::{self as wire, Identity, MacroState, StateEntry};
+use opentide_connectors::splunk::macros::{
+    self as wire, Identity, MacroState, StateEntry, add_callers,
+};
 use opentide_core::splunk_macros::{
     self as core, Found, Macro as CoreMacro, MacroWorkspace, Scanned, Tenant,
 };
@@ -802,9 +804,13 @@ fn after(items: Vec<Item>, needs: &dyn Fn(&Item) -> Vec<Identity>) -> Vec<Item> 
 /// macro", check 4, its offline part): the rules that deploy to the tenant
 /// whose query calls it, the file's entries for the tenant whose definition
 /// calls it, and the snapshot's macros that call it and that this run did
-/// not retire.
+/// not retire. The macros come first, the file's then the snapshot's, each
+/// listed once (a stanza the file deploys is also in the snapshot), then
+/// the rules.
 pub(crate) fn callers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
+    let mut rules: Vec<String> = Vec::new();
+    let mut entries: Vec<String> = Vec::new();
+    let mut snapshotted: Vec<String> = Vec::new();
     let identity = &item.identity;
     let tenant = item.tenant.as_str();
     let resolver = &run.resolver;
@@ -837,7 +843,7 @@ pub(crate) fn callers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<Stri
                     .get("name")
                     .and_then(CJson::as_str)
                     .unwrap_or(&rule.uuid);
-                found.push(format!("rule {} ({title})", rule.uuid));
+                rules.push(format!("rule {} ({title})", rule.uuid));
             }
         }
         for entry in resolver.macros.iter().filter(|m| m.deploys_to(tenant)) {
@@ -846,7 +852,7 @@ pub(crate) fn callers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<Stri
             let calls_it = calls_retired(resolver, on, &app, &entry.definition, item)
                 || calls_retired(resolver, on, &app, &entry.validation, item);
             if own != *identity && calls_it {
-                found.push(format!(
+                entries.push(format!(
                     "macro '{}' (app {app}) of {}",
                     entry.stanza(),
                     file::FILE
@@ -873,15 +879,18 @@ pub(crate) fn callers(item: &Item, run: &Run, workspace: &Workspace) -> Vec<Stri
                 && (direct_call(&held.definition, identity)
                     || direct_call(&held.validation, identity))
             {
-                found.push(format!(
+                snapshotted.push(format!(
                     "macro '{}' (app {}, snapshot)",
                     held.stanza, held.app
                 ));
             }
         }
     }
-    found.sort();
-    found.dedup();
+    let mut found = Vec::new();
+    for mut group in [entries, snapshotted, rules] {
+        group.sort();
+        add_callers(&mut found, group);
+    }
     found
 }
 

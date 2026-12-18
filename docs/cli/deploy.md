@@ -502,7 +502,7 @@ A macro that already is what the file says is sent no write. Before a create, de
 
 A macro is never deleted as a side effect. `--retire-definitions` deletes one only when the tenant has a committed snapshot (`splunk_macro_unverified`), no rule of the run failed on it (`splunk_macro_retire_skipped`), Splunk lets it be removed (`splunk_macro_managed`), and nothing calls it: no workspace rule that deploys to the tenant, no macro of the file, no macro of the snapshot the run does not retire too, and, read just before the `DELETE`, no other stanza of the tenant (`splunk_macro_in_use`).
 
-The dry run and `--json` show one row per macro and tenant in `changes` (and in `results`, once sent), with `kind` (`splunk_macro`), `app`, `name`, `arity`, `action` (`create`, `update`, `unchanged`, `retirable` or `retire`) and, for a macro that left the file, `callers` (what calls it, from the workspace and the snapshot). A row has no `uuid`: its `id` is `splunk_macro/<app>/<stanza>` (`splunk_macro/search/corp_hosts(1)`).
+The dry run and `--json` show one row per macro and tenant in `changes` (and in `results`, once sent), with `kind` (`splunk_macro`), `app`, `name`, `arity`, `action` (`create`, `update`, `unchanged`, `retirable` or `retire`) and, for a macro that left the file, `callers` (what calls it, from the workspace and the snapshot: the file's macros, then the snapshot's, then the rules, a macro the file and the snapshot both hold listed once). A row has no `uuid`: its `id` is `splunk_macro/<app>/<stanza>` (`splunk_macro/search/corp_hosts(1)`).
 
 ### Connectors and status promotion
 

@@ -388,14 +388,15 @@ fn a_create_the_snapshot_shows_taken_is_name_taken_and_a_recorded_one_reads_unch
     );
     assert!(has_snapshot(&workspace, "prod"));
     assert!(!has_snapshot(&workspace, "es"));
-    // The snapshot's `caller` and the file's `outer` call `inner`.
+    // The snapshot's `caller` and the file's `outer` call `inner`: the
+    // file's first, then the snapshot's.
     let inner = run.of("prod").nth(1).unwrap().clone();
     let found = callers(&inner, &run, &workspace);
     assert_eq!(
         found,
         [
-            "macro 'caller' (app search, snapshot)",
             "macro 'outer(1)' (app search) of .opentide/configurations/platforms/splunk.toml",
+            "macro 'caller' (app search, snapshot)",
         ]
     );
     run.retired("prod", &Identity::new("search", "caller", 0));
