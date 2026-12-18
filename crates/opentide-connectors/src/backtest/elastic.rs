@@ -1878,6 +1878,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_native_call_is_named_for_elastic_only() {
+        let refused = |platform: &str| {
+            ConnectorError::refused(
+                platform,
+                "prod",
+                Some(400),
+                "POST /_query was refused (400)",
+                Some("verification_exception".to_owned()),
+            )
+        };
+        assert_eq!(
+            refused_call(&refused(PLATFORM)),
+            Some("POST /_query was refused (400): verification_exception".to_owned())
+        );
+        // Another platform's refusal says nothing of Elastic's words.
+        assert_eq!(refused_call(&refused("splunk")), None);
+        // Any other error of Elastic's is not a refusal.
+        assert_eq!(
+            refused_call(&ConnectorError::unsupported(PLATFORM, "prod", "no")),
+            None
+        );
+    }
+
+    #[test]
     fn a_field_is_read_flat_or_nested_and_flat_wins() {
         let flat = json!({"a.b": 1, "a": {"b": 2}});
         assert_eq!(field(&flat, "a.b"), Some(&json!(1)));
