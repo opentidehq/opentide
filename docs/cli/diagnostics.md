@@ -497,6 +497,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
+| [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
 | [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
@@ -7037,7 +7038,7 @@ Point the field at an object that exists: `detection_model` takes an objective o
 
 An object's `metadata.uuid` is not a UUID v4.
 
-Severity: error. Reported by `opentide validate` (uuid-format check).
+Severity: error. Reported by `opentide validate` (uuid-format check). On an `objective::1.1`, a signal binding's `reuse`, and a signal definition's `uuid`, that is not a UUID v4 is reported as well, at `objective.signals[i].reuse` or `objective.signals[i].uuid` (schema check).
 
 ### Example
 
@@ -7046,9 +7047,15 @@ metadata:
   uuid: 1234-abcd
 ```
 
+```yaml
+objective:
+  signals:
+    - reuse: not-a-uuid       # objective::1.1 binding
+```
+
 ### How to fix
 
-Replace it with a UUID v4. If other objects already point at the old value, update those references in the same change.
+Replace it with a UUID v4 (`objective::1.0` does not check a definition's `uuid`); a binding's `reuse` is the UUID of the signal it reuses. If other objects already point at the old value, update those references in the same change.
 
 ## invalid_value
 
@@ -9434,6 +9441,27 @@ Severity: error. Reported by `opentide validate --check sharing-config` and `ope
 ### How to fix
 
 Move the blocks into `.opentide/configurations/sharing.toml` and remove the directory.
+
+## signal_entry_mixed
+
+An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither.
+
+Severity: error. Reported by `opentide validate` (schema check).
+
+### Example
+
+```yaml
+metadata:
+  schema: objective::1.1
+objective:
+  signals:
+    - reuse: 00000000-0000-4000-8099-000000000001
+      name: Suspicious logon        # a definition field beside `reuse`
+```
+
+### How to fix
+
+An entry is one or the other. A binding is `reuse` alone: the name, description, severity and data come from the signal it names. To define a signal here, remove `reuse` and write the definition in full; to reuse one, remove every other key. An entry with no keys, or with none of the definition fields and no `reuse`, is neither: write the definition or the binding it was meant to be.
 
 ## spl_command_without_pipe
 
