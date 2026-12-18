@@ -4,7 +4,7 @@
   "recorded_from": [
     "/bin/sh",
     "-c",
-    "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec {oracle}/opentide --repo \"$HOME/ws\" --json deploy --platform elastic --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
+    "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform elastic --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
   ],
   "digest": "sha256:0503bff4652e731ee6ebbbab99025802664e3426cc2c0ef9ae75cccffb257a49",
   "interactions": [
