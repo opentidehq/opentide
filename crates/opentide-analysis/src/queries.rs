@@ -193,6 +193,20 @@ pub struct Finding {
     pub shown_suggestion: Option<String>,
 }
 
+impl Finding {
+    /// Whether `validate` reports this finding as a warning of its own, where
+    /// every other warning of the engine is `lint`'s (style): a Splunk search
+    /// macro call that resolves nowhere or with another argument count where
+    /// the tenant may still hold the macro (`splunk_macro_unknown`,
+    /// `splunk_macro_arity`, which are errors once a snapshot says it does not).
+    /// The file's calls are checked against what the workspace defines, so the
+    /// check that reads the workspace says so; the editor reports the same.
+    #[must_use]
+    pub fn is_validate_warning(&self) -> bool {
+        self.severity == EngineSeverity::Warning && self.code.starts_with("splunk_macro_")
+    }
+}
+
 /// One query of one object file and what the engine found in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedQuery {
@@ -1223,7 +1237,8 @@ impl QueryCheck for EngineQueries {
                 }
                 found.queries += 1;
                 for item in &query.findings {
-                    if item.severity != EngineSeverity::Error {
+                    let own_warning = item.is_validate_warning();
+                    if item.severity != EngineSeverity::Error && !own_warning {
                         // Style: lint's queries check.
                         continue;
                     }
@@ -1235,7 +1250,12 @@ impl QueryCheck for EngineQueries {
                     position.insert("column".to_owned(), number(item.column));
                     position.insert("end_line".to_owned(), number(item.end_line));
                     position.insert("end_column".to_owned(), number(item.end_column));
-                    let mut diagnostic = engine_diagnostic(item, severity, object.path, path)
+                    let level = if own_warning {
+                        Severity::Warning
+                    } else {
+                        severity
+                    };
+                    let mut diagnostic = engine_diagnostic(item, level, object.path, path)
                         .object(object.uuid, object.family)
                         .with("source", ENGINE_SOURCE)
                         .with("language", query.language.as_str())
@@ -1245,7 +1265,10 @@ impl QueryCheck for EngineQueries {
                         diagnostic.field_path.clone_from(&query.field_path);
                     }
                     diagnostic.yaml_line = Some(item.line - 1);
-                    if as_warnings {
+                    if own_warning {
+                        // A warning of its own, whatever `--queries` says.
+                        found.warnings.push(diagnostic);
+                    } else if as_warnings {
                         diagnostic = diagnostic.with(REPORTED_AS_WARNING, true);
                         diagnostic
                             .notes

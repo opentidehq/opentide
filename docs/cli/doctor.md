@@ -139,7 +139,7 @@ The sign-in and the request for each platform:
 | `carbon_black_cloud` | None: the API token | `GET` the organisation's watchlists |
 | `elastic` | None: the API key | `GET` one detection rule from Kibana (`per_page=1`) |
 | `sysdig` | None: the API token | `GET /api/v2/policies`; then, for `tenant_setup`, the same listing once more |
-| `graylog` | None: the API token | `GET /api/system` |
+| `graylog` | None: the API token | `GET` one event definition (`/api/events/definitions/paginated`, `per_page=1`) |
 | `exabeam` | OAuth2 token | `GET` the correlation rules named `opentide` |
 | `google_secops` | Google OAuth2 token | `GET` one rule of the instance (`pageSize=1`) |
 | `datadog` | None: the API and application keys | `GET` one detection rule (`page[size]=1`) |

@@ -3716,6 +3716,7 @@ dependencies = [
  "base64 0.23.1",
  "caseless",
  "http",
+ "hyper",
  "hyper-util",
  "jiff",
  "jsonwebtoken",

@@ -1,0 +1,64 @@
+{
+  "synthetic": "synthetic: the data is synthetic (a throwaway Graylog 6.3.5 seeded by a generator); the shape of the answer is what that tenant returned: a pivot with `errors` and a result is a partial count.",
+  "status": 200,
+  "body": {
+    "execution": {
+      "done": true,
+      "cancelled": false,
+      "completed_exceptionally": false
+    },
+    "results": {
+      "q": {
+        "query": {
+          "id": "q"
+        },
+        "execution_stats": {
+          "duration": 71
+        },
+        "search_types": {
+          "count": {
+            "id": "count",
+            "rows": [
+              {
+                "key": [],
+                "values": [
+                  {
+                    "key": [
+                      "count()"
+                    ],
+                    "value": 7,
+                    "rollup": true,
+                    "source": "row-leaf"
+                  }
+                ],
+                "source": "leaf"
+              }
+            ],
+            "column_names": [
+              "count()"
+            ],
+            "total": 7,
+            "type": "pivot",
+            "effective_timerange": {
+              "from": "2026-12-01T10:00:00.000Z",
+              "to": "2026-12-01T10:09:59.999Z",
+              "type": "absolute"
+            }
+          }
+        },
+        "errors": [
+          {
+            "type": "search_type",
+            "description": "one shard failed",
+            "search_type_id": "count",
+            "query_id": "q"
+          }
+        ],
+        "state": "COMPLETED"
+      }
+    },
+    "id": "6b25003deafcaaa159149c89",
+    "search_id": "6b25003deafcaaa159149c87",
+    "owner": "admin"
+  }
+}

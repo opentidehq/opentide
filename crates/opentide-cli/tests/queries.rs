@@ -793,6 +793,61 @@ fn checked_codes(text: &str, files: &[(&str, &str)]) -> (Vec<String>, Vec<String
     (codes(found.errors), codes(found.warnings))
 }
 
+const SPLUNK_FILE: &str = "/ws/.opentide/configurations/platforms/splunk.toml";
+
+/// A Splunk tenant `lab` and one macro of the workspace, `known`.
+const SPLUNK_MACROS: &str = "[platform]\nenabled = true\nname = \"Splunk\"\n\n[[tenants]]\nname = \"lab\"\n\n\
+     [tenants.setup]\nurl = \"https://splunk.example\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n\
+     [[macros]]\nname = \"known\"\ndefinition = \"EventCode=4688\"\ntenants = [\"lab\"]\n";
+
+fn splunk_block(query: &str) -> String {
+    format!("  splunk:\n    enabled: true\n    status: STAGING\n    query: '{query}'\n")
+}
+
+#[test]
+fn a_macro_the_workspace_does_not_define_is_a_warning_of_the_queries_check() {
+    // Without a snapshot the tenant may hold the macro: `splunk_macro_unknown`
+    // is a warning, the queries check's own (#4013), whatever `--queries` says.
+    for as_warnings in [false, true] {
+        let text = rule(&splunk_block("index=e2e `known` `nodef`"));
+        let ws = workspace(&[(FILE, &text), (SPLUNK_FILE, SPLUNK_MACROS)]);
+        let path = PathBuf::from(FILE);
+        let objects = [QueryObject {
+            path: &path,
+            uuid: UUID,
+            family: "rule",
+            source: &text,
+        }];
+        let found = EngineQueries.check(&ws, &objects, as_warnings);
+        assert!(found.errors.is_empty(), "{:#?}", found.errors);
+        assert_eq!(found.warnings.len(), 1, "{:#?}", found.warnings);
+        let warning = &found.warnings[0];
+        assert_eq!(warning.code, "splunk_macro_unknown");
+        assert_eq!(warning.severity, Severity::Warning);
+        assert!(warning.message.contains("`nodef`"), "{}", warning.message);
+        assert!(warning.notes.is_empty(), "no `--queries warn` note");
+        let json = serde_json::to_value(warning).unwrap();
+        assert!(json["context"].get("reported_as_warning").is_none());
+    }
+}
+
+#[test]
+fn macros_the_workspace_defines_and_workspaces_with_none_report_nothing() {
+    let text = rule(&splunk_block("index=e2e `known`"));
+    let (errors, warnings) = checked_codes(&text, &[(SPLUNK_FILE, SPLUNK_MACROS)]);
+    assert!(
+        errors.is_empty() && warnings.is_empty(),
+        "{errors:?} {warnings:?}"
+    );
+    // No `[[macros]]` entry and no snapshot: a call is left as written.
+    let text = rule(&splunk_block("index=e2e `nodef`"));
+    let (errors, warnings) = checked_codes(&text, &[]);
+    assert!(
+        errors.is_empty() && warnings.is_empty(),
+        "{errors:?} {warnings:?}"
+    );
+}
+
 #[test]
 fn a_graylog_query_is_checked_in_the_graylog_dialect() {
     // Graylog's own refusal, not Elastic's Lucene warning.

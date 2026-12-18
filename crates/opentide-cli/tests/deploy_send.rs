@@ -4592,7 +4592,7 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
     };
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 wiremock::ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": version})),
@@ -5792,7 +5792,7 @@ fn graylog_does_not_create_again_a_lost_definition_and_stops_on_a_refused_token(
     let refusing = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 wiremock::ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": "7.2.1"})),
@@ -5869,7 +5869,7 @@ fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
             wiremock::ResponseTemplate::new(403)
                 .set_body_json(serde_json::json!({"type": "ApiError", "message": "no"})),
             "graylog_forbidden",
-            "GET /api/system was refused (HTTP 403)",
+            "GET /api/ was refused (HTTP 403)",
         ),
         (
             wiremock::ResponseTemplate::new(200)
@@ -5881,14 +5881,14 @@ fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
             wiremock::ResponseTemplate::new(500)
                 .set_body_json(serde_json::json!({"type": "ApiError", "message": "down"})),
             "graylog_request_failed",
-            "GET /api/system",
+            "GET /api/",
         ),
     ];
     for (answer, code_logged, reason) in cases {
         let server = rt.block_on(wiremock::MockServer::start());
         rt.block_on(
             wiremock::Mock::given(method("GET"))
-                .and(path("/api/system"))
+                .and(path("/api/"))
                 .respond_with(answer)
                 .expect(1)
                 .mount(&server),
@@ -6273,7 +6273,7 @@ fn a_platform_whose_every_tenant_failed_on_a_rule_is_not_deployed() {
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
         wiremock::Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(
                 wiremock::ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"version": "7.2.1"})),
@@ -9188,7 +9188,7 @@ fn a_tenant_that_signs_in_then_refuses_the_first_rule_fails_before_any_rule() {
                 ("POST", "^/auth/v1/token$", serde_json::json!({"access_token": "t", "expires_in": 3600})),
                 ("POST", "^/token$", serde_json::json!({"access_token": "t", "expires_in": 3600})),
                 ("POST", ":verifyRuleText$", serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]})),
-                ("GET", "^/api/system$", serde_json::json!({"version": "7.2.1"})),
+                ("GET", "^/api/$", serde_json::json!({"version": "7.2.1"})),
                 ("POST", "^/api/search/validate$", serde_json::json!({"status": "OK"})),
                 ("GET", "/_field_caps$", serde_json::json!({"indices": ["logs-1"], "fields": {}})),
                 ("POST", "^/_query$", serde_json::json!({"columns": [], "values": []})),

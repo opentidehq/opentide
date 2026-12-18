@@ -102,7 +102,7 @@ fn tenant(
     runtime.block_on(async {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": version})))
             .mount(&server)
             .await;
@@ -234,7 +234,7 @@ fn a_tenant_that_does_not_answer_its_version_is_not_reached() {
     let server = runtime.block_on(async {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/api/system"))
+            .and(path("/api/"))
             .respond_with(ResponseTemplate::new(503))
             .mount(&server)
             .await;
@@ -248,7 +248,7 @@ fn a_tenant_that_does_not_answer_its_version_is_not_reached() {
     assert!(
         requested
             .iter()
-            .all(|request| request.url.path() == "/api/system"),
+            .all(|request| request.url.path() == "/api/"),
         "{requested:?}"
     );
 }
