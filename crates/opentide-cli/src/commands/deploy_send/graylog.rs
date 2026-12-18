@@ -9,6 +9,7 @@ use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    TenantCause,
 };
 
 impl Sender<'_, '_> {
@@ -43,7 +44,7 @@ impl Sender<'_, '_> {
         let state = match self.block(async { Ok(deployer.begin(context).await) }) {
             Ok(Ok(state)) => state,
             Ok(Err(error)) => {
-                let refused = error.refused_credential();
+                let cause = TenantCause::of(&error);
                 // A refused read has its own code and reason; any other
                 // failure is named by the connector error it came from.
                 let (code, reason) = match error.connector.as_deref() {
@@ -59,7 +60,7 @@ impl Sender<'_, '_> {
                         (code, connector.text())
                     }
                 };
-                self.unusable(PLATFORM, Some(&tenant), &reason, refused);
+                self.unusable(PLATFORM, Some(&tenant), &reason, cause);
                 log.unreached_on(
                     PLATFORM,
                     &tenant,
@@ -79,7 +80,7 @@ impl Sender<'_, '_> {
                 // The run stopped under the read (an interrupt, a runtime
                 // that is gone): the tenant is unreachable.
                 let text = error.text();
-                self.unusable(PLATFORM, Some(&tenant), &text, false);
+                self.unusable(PLATFORM, Some(&tenant), &text, None);
                 log.unreached_on(
                     PLATFORM,
                     &tenant,

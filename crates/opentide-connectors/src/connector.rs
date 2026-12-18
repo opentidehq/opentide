@@ -691,6 +691,32 @@ impl DeployError {
             || code.ends_with("_tenant_unauthorized")
     }
 
+    /// Whether the tenant could not be reached at all (a refused or dropped
+    /// connection, DNS, a certificate it is not trusted for, a proxy), in the
+    /// connector's words ([`ConnectorError::is_unreachable`]) or the
+    /// platform's own code (`tenant_unreachable`,
+    /// `<platform>_tenant_unreachable`). A tenant that answered too slowly,
+    /// a gateway's error and a network that is not there are not: they stay
+    /// what they are, whatever code the platform gave them. What a command
+    /// reports as `tenant_unreachable`.
+    pub fn unreachable(&self) -> bool {
+        if let Some(error) = self.connector.as_deref() {
+            if error.is_unreachable() {
+                return true;
+            }
+            if matches!(
+                error,
+                ConnectorError::Timeout { .. }
+                    | ConnectorError::Gateway { .. }
+                    | ConnectorError::NetworkUnavailable { .. }
+            ) {
+                return false;
+            }
+        }
+        let code = self.failure.code;
+        code == "tenant_unreachable" || code.ends_with("_tenant_unreachable")
+    }
+
     /// The connector error this failure came from; one a [`Deployer`] built
     /// itself is the tenant's refusal, with its message and `detail` field.
     pub fn into_connector(self) -> ConnectorError {
@@ -2249,6 +2275,76 @@ mod tests {
         assert!(!built("sysdig_tenant_unreachable"));
         assert!(!built("graylog_request_failed"));
         assert!(!built("sentinel_one_rule_invalid"));
+    }
+
+    /// An unreachable tenant is one whose connection, DNS, certificate or
+    /// proxy failed, by the connector error or the platform's own code; a
+    /// timeout, a gateway's error, no network and a refusal are not.
+    #[test]
+    fn a_failure_is_an_unreachable_tenant_by_the_connector_error_or_the_platforms_code() {
+        let unreachable = |error: ConnectorError| DeployError::from(error).unreachable();
+        assert!(unreachable(ConnectorError::Unreachable {
+            platform: "splunk".into(),
+            tenant: "soc".into(),
+            address: "https://splunk.example:8089".into(),
+            reason: "connection refused".into(),
+        }));
+        let timeout = || ConnectorError::Timeout {
+            platform: "splunk".into(),
+            tenant: "soc".into(),
+            address: "https://splunk.example:8089".into(),
+            seconds: 30,
+        };
+        assert!(!unreachable(timeout()));
+        assert!(!unreachable(ConnectorError::Gateway {
+            platform: "elastic".into(),
+            tenant: "soc".into(),
+            message: "a gateway answered".into(),
+            status: 502,
+        }));
+        assert!(!unreachable(ConnectorError::NetworkUnavailable {
+            platform: "elastic".into(),
+            tenant: "soc".into(),
+        }));
+        assert!(!unreachable(ConnectorError::authentication(
+            "splunk",
+            "soc",
+            Some(401),
+            "no"
+        )));
+        assert!(!unreachable(ConnectorError::refused(
+            "splunk", "soc", None, "no", None
+        )));
+        assert!(!unreachable(ConnectorError::Cancelled));
+        // The platform's code replaces the connector's: an unreachable
+        // tenant stays one, a timeout stays a timeout.
+        let coded = |code, error| CodedError::new(code, error).into_tenant_failure();
+        let refused_connection = ConnectorError::Unreachable {
+            platform: "graylog".into(),
+            tenant: "soc".into(),
+            address: "https://graylog.example".into(),
+            reason: "connection refused".into(),
+        };
+        let reached = coded("graylog_tenant_unreachable", refused_connection);
+        assert_eq!(reached.failure.code, "graylog_tenant_unreachable");
+        assert!(reached.unreachable());
+        let slow = coded("sysdig_tenant_unreachable", timeout());
+        assert_eq!(slow.failure.code, "sysdig_tenant_unreachable");
+        assert!(!slow.unreachable());
+        // A platform whose own code carries no connector error (Bitdefender's
+        // no answer is a refusal without a status), or a failure a deployer
+        // built itself, by its code.
+        let built = |code| DeployError::tenant(DeployFailure::new(code, "no")).unreachable();
+        assert!(built("tenant_unreachable"));
+        assert!(built("sysdig_tenant_unreachable"));
+        assert!(built("bitdefender_tenant_unreachable"));
+        assert!(built("datadog_tenant_unreachable"));
+        assert!(!built("tenant_timeout"));
+        assert!(!built("tenant_gateway"));
+        assert!(!built("sysdig_tenant_unauthorized"));
+        assert!(!built("authentication_failed"));
+        assert!(!built("graylog_request_failed"));
+        assert!(!built("unreachable"));
     }
 
     #[test]

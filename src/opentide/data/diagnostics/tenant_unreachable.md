@@ -2,7 +2,9 @@
 
 A tenant did not answer, so nothing was checked on it.
 
-Exit 1, as `failure.code` of `validate query --live`, after three queries in a row get no answer or when the tenant answers none. `tenant` and `host` name it, `advice` says what to check, and `rejected` lists the queries refused as invalid before it. `doctor` and the SDKs use the same code for the same failure; `opentide deploy` reports a tenant it cannot reach (a refused certificate too) as the tenant's failure, `failure.code` `command_failed` with the tenant's entry in `failures`.
+Exit 1, as `failure.code` of `validate query --live`, after three queries in a row get no answer or when the tenant answers none. `tenant` and `host` name it, `advice` says what to check, and `rejected` lists the queries refused as invalid before it. `doctor` and the SDKs use the same code for the same failure.
+
+`opentide deploy` reports it as `failure.code` when no rule failed and every tenant that failed could not be reached (a refused or dropped connection, an unknown host, a proxy, a certificate it does not trust): `tenant` names the first tenant, `unreachable_tenants` names them all when there are several, and `failures` holds each tenant's own entry. A tenant that answered too slowly (a timeout, a gateway's error) is not one that could not be reached; a tenant that failed another way too (one that refused the credential, an unset variable) makes the run `command_failed`; a rule that failed is `issues_found` ([a real run](./deploy.md#a-real-run)). Earlier releases reported it as `command_failed`.
 
 ## Example
 

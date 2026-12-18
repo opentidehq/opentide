@@ -25,7 +25,7 @@ exit: 1
   "exit_code": 1,
   "failure": {
     "argument": null,
-    "code": "command_failed",
+    "code": "tenant_unreachable",
     "crash_log": null,
     "message": "Deployment to splunk failed on tenant lab: Cannot reach splunk tenant 'lab' at https://splunk.invalid:8089: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
     "suggestion": null
@@ -77,6 +77,7 @@ exit: 1
     "update": 0,
     "upsert": 0
   },
+  "tenant": "lab",
   "warnings": [
     "This push's diff starts at its last commit's parent: the run names no push event with a `before` commit. Rules that earlier commits of the same push changed are not in it; pass --all to deploy every rule file"
   ]

@@ -5,7 +5,7 @@ use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, Tenan
 
 use super::{
     Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
-    operation_of,
+    TenantCause, operation_of,
 };
 
 impl Sender<'_, '_> {
@@ -55,7 +55,7 @@ impl Sender<'_, '_> {
         if let Err(error) = opened {
             // An unset credential variable, or a sign-in refused or never
             // answered: no rule on the tenant can deploy.
-            let refused = error.refused_credential();
+            let cause = TenantCause::of(&error);
             let text = error.into_connector().text();
             tracing::error!(
                 tenant = tenant.as_str(),
@@ -63,7 +63,7 @@ impl Sender<'_, '_> {
                 critical = true,
                 "exabeam_tenant_deployment_failed"
             );
-            self.unusable(platform, Some(&tenant), &text, refused);
+            self.unusable(platform, Some(&tenant), &text, cause);
             log.unreached_on(
                 platform,
                 &tenant,

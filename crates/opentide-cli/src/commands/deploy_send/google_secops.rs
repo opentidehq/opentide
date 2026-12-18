@@ -9,7 +9,7 @@ use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
-    operation_of,
+    TenantCause, operation_of,
 };
 
 impl Sender<'_, '_> {
@@ -59,10 +59,10 @@ impl Sender<'_, '_> {
                 let code = [CREDENTIALS_MISSING, TENANT_UNAUTHORIZED]
                     .into_iter()
                     .find(|code| *code == error.failure.code);
-                let refused = error.refused_credential();
+                let cause = TenantCause::of(&error);
                 let text = error.into_connector().text();
                 self.google_secops_tenant_failed(&tenant, code, &text);
-                self.unusable(platform, Some(&tenant), &text, refused);
+                self.unusable(platform, Some(&tenant), &text, cause);
                 log.unreached_on(
                     platform,
                     &tenant,

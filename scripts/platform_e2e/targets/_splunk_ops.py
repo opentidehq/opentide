@@ -267,10 +267,10 @@ def step_failure_codes(lc: Any) -> None:
     `validate query --live` fails with `authentication_failed` for a refused token (401) and for
     a role it refuses (403), naming the tenant under `tenant` (`refused_tenants` lists them when
     there are several; a refusal is not a rejected query), and with `tenant_unreachable` for a
-    certificate that is not trusted. `deploy` reports a refused token the same way
-    (`authentication_failed`, the tenant named, a `failures` entry with the tenant and no rule);
-    an untrusted certificate fails the tenant as `command_failed`, and a role without write fails
-    the rule (`issues_found`), as docs/cli/deploy.md says."""
+    certificate that is not trusted. `deploy` reports each the same way (`authentication_failed`
+    for a refused token, `tenant_unreachable` for an untrusted certificate, the tenant named, a
+    `failures` entry with the tenant and no rule); a role without write fails the rule
+    (`issues_found`), as docs/cli/deploy.md says."""
     env = _env(lc)
     read_only = env.get("E2E_SPLUNK_TOKEN_RO")
     rule = _scheduled(f"{lc.prefix} codes one")
@@ -323,11 +323,13 @@ def step_failure_codes(lc: Any) -> None:
         tls = box.deploy("--all")
         lc.expect(
             tls.exit_code == 1
-            and tls.get("failure", "code") == "command_failed"
+            and tls.get("failure", "code") == "tenant_unreachable"
+            and tls.get("tenant") == "lab"
             and _tenant_failure(tls) is not None,
-            "codes: deploy to a tenant whose certificate is not trusted fails the tenant "
-            "(command_failed)",
+            "codes: deploy to a tenant whose certificate is not trusted is tenant_unreachable, "
+            "naming the tenant",
             failure=tls.get("failure"),
+            tenant=tls.get("tenant"),
             failures=tls.get("failures"),
         )
 

@@ -8,7 +8,7 @@ use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 
 use super::{
     Batch, Connection, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, Stops,
-    action_verb, raised,
+    TenantCause, action_verb, raised,
 };
 
 impl Sender<'_, '_> {
@@ -145,7 +145,7 @@ pub(super) fn plugin_raised(error: &ConnectorError) -> Raised {
         ConnectorError::Authentication { message, .. } => {
             Raised::new(format!("PlatformAuthenticationError: {message}"))
                 .stopping(Stops::Tenant)
-                .refusing(error.refused_credential())
+                .caused_by(TenantCause::of_connector(error))
         }
         ConnectorError::Crashed { message, .. } => Raised::new(format!("PluginError: {message}")),
         other => raised(other),

@@ -1095,6 +1095,135 @@ fn a_refusal_beside_another_tenant_failure_is_not_authentication_failed() {
     assert_eq!(failures.len(), 2, "{failures:?}");
 }
 
+fn unreachable_at(tenant: &str) -> ConnectorError {
+    ConnectorError::Unreachable {
+        platform: "sentinel".into(),
+        tenant: tenant.into(),
+        address: "https://management.azure.com".into(),
+        reason: "connection refused".into(),
+    }
+}
+
+/// Every tenant that failed could not be reached (a refused connection, DNS,
+/// a certificate it is not trusted for): `tenant_unreachable` names the
+/// first and lists them all, as `validate query --live` names its tenant.
+#[test]
+fn several_tenants_unreachable_are_tenant_unreachable_naming_them() {
+    let sent = two_tenants_failing(vec![Err(unreachable_at("soc")), Err(unreachable_at("lab"))]);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("tenant_unreachable"),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(value(&sent, "tenant"), &Json::str("soc"));
+    assert_eq!(
+        value(&sent, "unreachable_tenants"),
+        &Json::Array(vec![Json::str("soc"), Json::str("lab")])
+    );
+    assert!(sent.result.get("refused_tenants").is_none());
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    assert_eq!(failures.len(), 2, "{failures:?}");
+}
+
+/// One unreachable tenant beside one that refused the credential: no one
+/// cause, `command_failed` whichever comes first.
+#[test]
+fn an_unreachable_tenant_beside_a_refusal_is_not_tenant_unreachable() {
+    for outcomes in [
+        vec![Err(unreachable_at("soc")), Err(refused_by("lab"))],
+        vec![Err(refused_by("soc")), Err(unreachable_at("lab"))],
+    ] {
+        let sent = two_tenants_failing(outcomes);
+        assert_eq!(sent.result.exit, ExitCode::Failure);
+        assert!(sent.result.failure.code.is_none(), "{:?}", sent.result);
+        assert!(sent.result.get("tenant").is_none());
+        assert!(sent.result.get("unreachable_tenants").is_none());
+        assert!(sent.result.get("refused_tenants").is_none());
+    }
+}
+
+/// A tenant that answered too slowly is not one that could not be reached:
+/// the run stays `command_failed`, as `validate query --live` keeps a single
+/// timeout apart.
+#[test]
+fn a_tenant_that_timed_out_is_not_tenant_unreachable() {
+    let timeout = ConnectorError::Timeout {
+        platform: "sentinel".into(),
+        tenant: "soc".into(),
+        address: "https://management.azure.com".into(),
+        seconds: 30,
+    };
+    let sent = two_tenants_failing(vec![Err(timeout), Err(unreachable_at("lab"))]);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    assert!(sent.result.failure.code.is_none(), "{:?}", sent.result);
+    assert!(sent.result.get("tenant").is_none());
+    assert!(sent.result.get("unreachable_tenants").is_none());
+}
+
+/// A tenant on a port nothing listens on, through the real connectors of two
+/// kinds (Elastic's own connection errors, Datadog's own code): the run is
+/// `tenant_unreachable` naming the tenant, nothing was deployed, and the exit
+/// code is `1`. Port 1 is below every ephemeral range, which a port bound and
+/// released is not (#3749).
+#[test]
+fn a_deploy_to_a_closed_port_is_tenant_unreachable() {
+    let elastic = elastic_workspace(
+        "http://127.0.0.1:1",
+        &[(
+            "a.yaml",
+            "First rule",
+            "00000000-0000-4000-8099-000000000f01",
+            elastic_block("STAGING", ""),
+        )],
+    );
+    let datadog_setup = "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \
+                         \"$DD_APP_KEY\"\napi_url = \"http://127.0.0.1:1/\"\n\
+                         [tenants.setup.notifications]\nsoc = \"@slack-soc\"\n";
+    let datadog = workspace(
+        "datadog",
+        "eu",
+        datadog_setup,
+        &[(
+            "a.yaml",
+            rule(
+                "Failed logins",
+                "00000000-0000-4000-8099-000000000f02",
+                "Failed logins.",
+                DATADOG_BLOCK,
+            ),
+        )],
+    );
+    let env = Env::from_pairs([
+        ("ELASTIC_API_KEY".to_owned(), "key".to_owned()),
+        ("DD_API_KEY".to_owned(), "api".to_owned()),
+        ("DD_APP_KEY".to_owned(), "app".to_owned()),
+    ]);
+    for (ws, platform, tenant) in [(&elastic, "elastic", "lab"), (&datadog, "datadog", "eu")] {
+        let (sent, text) = deploy(
+            ws.path(),
+            platform,
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(sent.result.exit, ExitCode::Failure, "{platform}: {text}");
+        assert_eq!(
+            sent.result.failure.code.as_deref(),
+            Some("tenant_unreachable"),
+            "{platform}: {:?}",
+            sent.result
+        );
+        assert_eq!(value(&sent, "tenant"), &Json::str(tenant), "{platform}");
+        assert!(sent.result.get("unreachable_tenants").is_none());
+        assert_eq!(value(&sent, "deployed"), &Json::Array(Vec::new()));
+        assert_failed_before_any_rule(&sent, platform, tenant, "");
+    }
+}
+
 /// A rule refused before planning (vendor ids on the rule) is a failure
 /// the result lists, while the other rules deploy.
 #[test]
@@ -6677,6 +6806,13 @@ fn exabeam_names_the_code_of_a_tenant_that_never_answers() {
         0,
     );
     assert_failed_before_any_rule(&sent, "exabeam", "lab", "exabeam_tenant_unreachable: ");
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("tenant_unreachable"),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(value(&sent, "tenant"), &Json::str("lab"));
     let Json::Array(failures) = value(&sent, "failures") else {
         panic!("no failures")
     };
@@ -6735,6 +6871,13 @@ fn datadog_names_the_code_of_a_tenant_that_never_answers() {
         0,
     );
     assert_failed_before_any_rule(&sent, "datadog", "eu", "datadog_tenant_unreachable: ");
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("tenant_unreachable"),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(value(&sent, "tenant"), &Json::str("eu"));
     let Json::Array(failures) = value(&sent, "failures") else {
         panic!("no failures")
     };

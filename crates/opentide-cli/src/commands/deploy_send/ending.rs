@@ -3,7 +3,8 @@
 
 use super::super::result::{CommandResult, ExitCode, Status};
 use super::{
-    Raised, RuleResult, Sender, Unusable, bounded, failed, failures, more_failures, outcome_message,
+    Raised, RuleResult, Sender, TenantCause, Unusable, bounded, failed, failures, more_failures,
+    outcome_message,
 };
 use crate::json::{Json, Object};
 
@@ -46,7 +47,7 @@ pub(super) fn stopped_by(
             platform: system.to_owned(),
             tenant: None,
             error: bounded(&error),
-            refused: false,
+            cause: None,
         });
     }
     let failures = failures(results, &unusable, refused_rules);
@@ -93,25 +94,43 @@ pub(super) fn ending(
         message,
         failed: outcome_failed,
         rule_failed: any_failed,
-        refused_tenants: refused_tenants(any_failed || !refused_rules.is_empty(), &sender.failures),
+        tenant_failure: tenant_failure(any_failed || !refused_rules.is_empty(), &sender.failures),
         failures,
         warned: sender.warned,
     })
 }
 
-/// The tenants that refused the credential, in order, when that is the only
-/// way the run failed: no rule failed or was refused, and every other
-/// failure is a tenant whose credential its platform refused. A run that
-/// failed any other way too (an unreachable tenant, a setup that cannot be
-/// used, a rule) has no one cause, and is not `authentication_failed`.
-pub(super) fn refused_tenants(rule_failed: bool, unusable: &[Unusable]) -> Vec<String> {
-    if rule_failed || unusable.iter().any(|failure| !failure.refused) {
-        return Vec::new();
+/// The tenants that failed for one cause, and the cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TenantFailure {
+    /// What every one of them failed for.
+    pub(super) cause: TenantCause,
+    /// The tenants, in order.
+    pub(super) tenants: Vec<String>,
+}
+
+/// The one cause of a run's failure and the tenants that had it, in order,
+/// when that is the only way the run failed: no rule failed or was refused,
+/// and every failure is a tenant with the same cause (it refused the
+/// credential, or it could not be reached). A run that failed any other way
+/// too (a setup that cannot be used, a platform, a rule), or for different
+/// causes, has no one cause, and is neither `authentication_failed` nor
+/// `tenant_unreachable`.
+pub(super) fn tenant_failure(rule_failed: bool, unusable: &[Unusable]) -> Option<TenantFailure> {
+    if rule_failed {
+        return None;
     }
-    unusable
+    let cause = unusable.first()?.cause?;
+    let tenants = unusable
         .iter()
-        .filter_map(|failure| failure.tenant.clone())
-        .collect()
+        .map(|failure| {
+            failure
+                .tenant
+                .clone()
+                .filter(|_| failure.cause == Some(cause))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(TenantFailure { cause, tenants })
 }
 
 /// What a run that sent to its platforms ends with, however it ends.
@@ -138,9 +157,10 @@ pub(super) struct Ending {
     pub(super) failed: bool,
     /// A rule failed (`issues_found`).
     pub(super) rule_failed: bool,
-    /// The tenants that refused the credential, when that is all that failed
-    /// ([`refused_tenants`]): `authentication_failed`, naming the first.
-    pub(super) refused_tenants: Vec<String>,
+    /// The one cause and the tenants that had it, when that is all that
+    /// failed ([`tenant_failure`]): `authentication_failed` or
+    /// `tenant_unreachable`, naming the first.
+    pub(super) tenant_failure: Option<TenantFailure>,
     /// Each failure, its line and its `failures` entry ([`failures`]).
     pub(super) failures: Vec<(String, Json)>,
     /// Some rules reported deployment warnings.
@@ -210,17 +230,18 @@ impl Ran {
         }
         if ending.failed
             && !ending.rule_failed
-            && let Some(first) = ending.refused_tenants.first()
+            && let Some(TenantFailure { cause, tenants }) = &ending.tenant_failure
+            && let Some(first) = tenants.first()
         {
             // As `validate query --live` reports a tenant that refused the
-            // check: the first tenant, and every one when there are several.
-            result.failure.code =
-                Some(super::super::validate_live::AUTHENTICATION_FAILED.to_owned());
+            // check or that it could not reach: the first tenant, and every
+            // one when there are several.
+            result.failure.code = Some(cause.code().to_owned());
             result.data.insert("tenant".into(), Json::str(first));
-            if ending.refused_tenants.len() > 1 {
+            if tenants.len() > 1 {
                 result.data.insert(
-                    "refused_tenants".into(),
-                    Json::Array(ending.refused_tenants.iter().map(Json::str).collect()),
+                    cause.tenants_key().into(),
+                    Json::Array(tenants.iter().map(Json::str).collect()),
                 );
             }
         }
