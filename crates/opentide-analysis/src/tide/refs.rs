@@ -45,7 +45,7 @@ fn is_reference(path: &[Step]) -> bool {
         [body, field, Step::Index(_)] => key(body, "objective") && key(field, "threats"),
         [body, list, Step::Index(_), field] => {
             // A signal, and the signal it refines.
-            (key(body, "objective") && key(list, "signals") && (key(field, "uuid") || key(field, "parent")))
+            (key(body, "objective") && key(list, "signals") && (key(field, "uuid") || key(field, "parent") || key(field, "reuse")))
                 // threat::1.0: the vector a threat chains to.
                 || (key(body, "threat") && key(list, "chaining") && key(field, "vector"))
         }
@@ -417,6 +417,23 @@ mod tests {
         );
         let paths: Vec<String> = refs(&threat).into_iter().map(|r| r.field_path).collect();
         assert_eq!(paths, ["threat.chaining.0.vector"]);
+    }
+
+    #[test]
+    fn a_binding_is_a_ref_with_its_own_range() {
+        let a = "00000000-0000-4000-8001-00000000000a";
+        let source =
+            format!("objective:\n  signals:\n    - reuse: {a}\n    - name: n\n      reuse: {a}\n");
+        let found = placed(&source);
+        assert_eq!(
+            found,
+            [
+                ("objective.signals.0.reuse".to_owned(), 2, a.to_owned()),
+                ("objective.signals.1.reuse".to_owned(), 4, a.to_owned())
+            ]
+        );
+        // `reuse` outside a signal names nothing.
+        assert!(refs(&format!("reuse: {a}\nobjective:\n  reuse: {a}\n")).is_empty());
     }
 
     /// `invalid_ref` reports a reference field whatever its value, and

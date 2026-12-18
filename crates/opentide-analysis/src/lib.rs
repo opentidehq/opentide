@@ -80,6 +80,15 @@ pub trait WorkspaceHost {
         None
     }
 
+    /// The object files `validate` indexes: the workspace's object folders
+    /// with their families. The signal library claims for those files only,
+    /// so a hover or completion names the owner `validate` names. `None`
+    /// (the default): every object of the index counts, under the family
+    /// its schema names.
+    fn signal_scope(&self) -> Option<crate::tide::SignalScope> {
+        None
+    }
+
     /// The text of the Elastic platform configuration
     /// ([`ELASTIC_CONFIGURATION`]) that [`elastic_tenants`] reads: by
     /// default the first of [`documents`](Self::documents) at that path. A
@@ -910,7 +919,7 @@ pub fn hover(
                 }
             }
             let workspace = workspace_index(host);
-            crate::tide::hover_tide(text, offset, &workspace)
+            crate::tide::hover_tide_scoped(text, offset, &workspace, host.signal_scope().as_ref())
         }
         query => query_hover(query, text, offset, ""),
     }
@@ -1068,7 +1077,12 @@ pub fn completions(
                 }
             }
             let workspace = workspace_index(host);
-            crate::tide::completions_tide(text, offset, &workspace)
+            crate::tide::completions_tide_scoped(
+                text,
+                offset,
+                &workspace,
+                host.signal_scope().as_ref(),
+            )
         }
         query => query_completions(query, text, offset, ""),
     }

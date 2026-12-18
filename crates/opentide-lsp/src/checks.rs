@@ -220,6 +220,9 @@ fn open_options(root: &Path) -> Options {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct WatchScope {
     pub object_folders: Vec<PathBuf>,
+    /// Each family's object folder, as the configuration resolved it: the
+    /// folders `validate` reads object files from.
+    pub families: Vec<(String, PathBuf)>,
 }
 
 /// The findings of every object, and what they were made in.
@@ -358,6 +361,11 @@ impl RootChecks {
                 .object_folders
                 .iter()
                 .filter_map(|folder| folder.path.clone())
+                .collect(),
+            families: configuration
+                .object_folders
+                .iter()
+                .filter_map(|folder| Some((folder.family.clone(), folder.path.clone()?)))
                 .collect(),
         };
     }
