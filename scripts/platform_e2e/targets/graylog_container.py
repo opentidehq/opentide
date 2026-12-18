@@ -275,10 +275,7 @@ class GraylogContainer(Target):
 
 
 #: Defects of every Graylog line (each is a step of its own, which holds only that defect).
-_COMMON = {
-    "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
-    "them; the state keeps one set and the other is orphaned",
-}
+_COMMON: dict[str, str] = {}
 
 TARGETS = [
     GraylogContainer("6.3", known_failures=dict(_COMMON)),

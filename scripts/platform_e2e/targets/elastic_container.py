@@ -274,11 +274,7 @@ class ElasticContainer(Target):
 
 def known_failures_of(minor: str, trial: bool) -> dict[str, str]:
     """The steps that fail today for a defect of the product (see each reason)."""
-    found: dict[str, str] = {}
-    found["concurrent_same"] = (
-        _issue(4023) + "two concurrent deploys of the same new rules both create them"
-    )
-    return found
+    return {}
 
 
 TARGETS = [

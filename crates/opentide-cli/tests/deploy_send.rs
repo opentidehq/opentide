@@ -1030,6 +1030,112 @@ fn a_rule_refused_before_planning_is_listed_with_the_failures() {
     );
 }
 
+/// Two deploys of one workspace never overlap (#4023): while another run
+/// holds the workspace's deployment state the deploy sends nothing, says it
+/// waits, and when the lock is released it plans from the state the other
+/// wrote and goes on.
+#[test]
+fn a_deploy_waits_while_another_holds_the_deployment_state() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    use opentide_workspace::state::lock;
+
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let (registry, deployer) = scripted("sentinel", Vec::new());
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let held = lock::acquire(ws.path(), &|| false, &mut |_| {}).unwrap();
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let sent = std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            tracing::subscriber::with_default(subscriber(layer), || {
+                deploy(ws.path(), "sentinel", &env, &registry, 0)
+            })
+            .0
+        });
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(
+            deployer.seen.lock().unwrap().is_empty(),
+            "the deploy sent while the lock was held"
+        );
+        assert!(
+            !run.is_finished(),
+            "the deploy ended while the lock was held"
+        );
+        drop(held);
+        run.join().unwrap()
+    });
+    assert_eq!(sent.result.exit, ExitCode::Success);
+    assert_eq!(deployer.seen.lock().unwrap().len(), 3);
+    assert!(
+        captured.text().contains("deployment_state_wait")
+            || captured.text().contains("Deployment state wait"),
+        "{}",
+        captured.text()
+    );
+}
+
+/// Ctrl-C while the deploy waits for the lock ends it, interrupted, before
+/// anything is sent.
+#[test]
+fn an_interrupt_while_the_deploy_waits_for_the_state_sends_nothing() {
+    use opentide_workspace::state::lock;
+
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let (registry, deployer) = scripted("sentinel", Vec::new());
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let _held = lock::acquire(ws.path(), &|| false, &mut |_| {}).unwrap();
+    let started = std::time::Instant::now();
+    let pressed = move || started.elapsed() > Duration::from_millis(300);
+    let (sent, _) = deploy_watched(
+        ws.path(),
+        &Args {
+            all: true,
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            platform: Some("sentinel".into()),
+            ..Args::default()
+        },
+        &env,
+        (&registry, 0),
+        &Buffer::default(),
+        &pressed,
+    );
+    assert_eq!(sent.result.exit, ExitCode::Interrupted);
+    assert!(deployer.seen.lock().unwrap().is_empty());
+}
+
+/// A directory that is no workspace is refused as before, and the lock does
+/// not make a `.opentide/` there.
+#[test]
+fn a_folder_that_is_no_workspace_is_not_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (registry, deployer) = scripted("sentinel", Vec::new());
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let _ = deploy(dir.path(), "sentinel", &env, &registry, 0);
+    assert!(deployer.seen.lock().unwrap().is_empty());
+    assert!(!dir.path().join(".opentide").exists());
+}
+
 /// An interrupt still stops the run: the rule it came on fails, nothing
 /// after it is sent, and the failures before it are still listed.
 #[test]
