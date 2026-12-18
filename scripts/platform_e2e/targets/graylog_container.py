@@ -294,10 +294,6 @@ _COMMON = {
     "graylog_ghost_notification": _issue(4019)
     + "a notification id Graylog does not know is accepted: the definition is created; "
     "`graylog_definition_invalid` (HTTP 400) is documented",
-    "graylog_immutable_update": _issue(4021)
-    + "updating a definition outside the default scope is Graylog's HTTP 500 \"Entity scope "
-    'cannot be modified.", reported as `graylog_request_failed`, not '
-    "`graylog_definition_immutable`",
     "concurrent_same": _issue(4023) + "two concurrent deploys of the same new rules both create "
     "them; the state keeps one set and the other is orphaned",
     "migrate_state": _issue(4024) + "`deploy migrate-state` drops a Graylog id as "

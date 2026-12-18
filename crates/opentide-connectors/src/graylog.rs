@@ -70,7 +70,7 @@ fn immutable_pattern() -> &'static Regex {
     #[expect(clippy::expect_used, reason = "a literal pattern, tested below")]
     PATTERN.get_or_init(|| {
         Regex::new(
-            r"(?i)immutable entity cannot be modified|non-deletable entity cannot be deleted",
+            r"(?i)immutable entity cannot be modified|non-deletable entity cannot be deleted|entity scope cannot be modified",
         )
         .expect("a valid pattern")
     })
@@ -148,8 +148,9 @@ impl ApiError {
         self.status == 403
     }
 
-    /// "Immutable entity cannot be modified" or "Non-deletable entity cannot
-    /// be deleted".
+    /// "Immutable entity cannot be modified", "Non-deletable entity cannot
+    /// be deleted" or, from 7.x's update of a definition outside the default
+    /// scope (HTTP 500), "Entity scope cannot be modified".
     pub fn immutable(&self) -> bool {
         immutable_pattern().is_match(&self.detail())
     }
@@ -1050,6 +1051,21 @@ async fn run(
     let Some(definition_id) = definition_id else {
         return create(client, rule, outcome).await;
     };
+    // Graylog 6.3 rewrites a definition of another scope (its own) and 7.x
+    // answers HTTP 500 "Entity scope cannot be modified.": read the scope first
+    // and never send the update (#4021).
+    match client.get(&definition_id).await? {
+        Ok(held) => {
+            if let Some(scope) = foreign_scope(&held) {
+                outcome.failure = Some(immutable_scope(&definition_id, &scope));
+                return Ok(());
+            }
+        }
+        Err(error) if error.definition_missing(&definition_id) => {
+            return recreate(client, rule, outcome).await;
+        }
+        Err(error) => return Err(Failure::Rule(error)),
+    }
     let body = update_body(&rule.compiled, &definition_id);
     match client.update(&definition_id, &body, enabled).await? {
         Ok(()) => {
@@ -1058,6 +1074,31 @@ async fn run(
         }
         Err(error) if error.not_found() => recreate(client, rule, outcome).await,
         Err(error) => Err(Failure::Rule(error)),
+    }
+}
+
+/// The scope of a definition Graylog holds when it is not the default one
+/// opentide writes (`DEFAULT`): Graylog's own definitions are in another
+/// (`ILLUMINATE`, `NON_DELETABLE_SYSTEM`...), and a definition that names no
+/// scope is the default's.
+fn foreign_scope(held: &Json) -> Option<String> {
+    match held.get("_scope") {
+        Some(Json::Str(scope)) if scope != "DEFAULT" => Some(scope.clone()),
+        _ => None,
+    }
+}
+
+/// The failure of an update that would change a definition of another scope.
+fn immutable_scope(definition_id: &str, scope: &str) -> RuleFailure {
+    RuleFailure {
+        code: "graylog_definition_immutable",
+        reason: format!(
+            "definition {definition_id} is in the scope {scope}, not DEFAULT (Graylog's own \
+             definitions are not); deploy never changes a definition's scope, so it was not \
+             updated"
+        ),
+        status: None,
+        detail: None,
     }
 }
 
@@ -2273,6 +2314,11 @@ mod tests {
         );
         assert_eq!(
             api("DELETE", 400, "Non-deletable entity cannot be deleted").code(),
+            "graylog_definition_immutable"
+        );
+        // 7.x answers an update of a definition of another scope with a 500 (#4021).
+        assert_eq!(
+            api("PUT", 500, "Entity scope cannot be modified.").code(),
             "graylog_definition_immutable"
         );
         assert_eq!(
