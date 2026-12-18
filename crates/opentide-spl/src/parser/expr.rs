@@ -256,6 +256,15 @@ pub(super) fn where_command(p: &mut Parser<'_>) {
 }
 
 /// `eval name=expr, ...`.
+/// Whether the token `first` ahead ends where the token `second` ahead
+/// starts: no space between.
+pub(super) fn glued(p: &Parser<'_>, first: usize, second: usize) -> bool {
+    match (p.nth_range(first), p.nth_range(second)) {
+        (Some(before), Some(after)) => before.end() == after.start(),
+        _ => false,
+    }
+}
+
 pub(super) fn eval_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::EVAL_KW.raw());
@@ -270,6 +279,15 @@ pub(super) fn eval_command(p: &mut Parser<'_>) {
 
 fn assignment(p: &mut Parser<'_>) {
     let m = p.start();
+    // `-time = _time`: a `-` glued to the name is part of it (ESCU's o365
+    // searches, #4030); `- time` is not.
+    if p.current() == K::MINUS.raw()
+        && p.nth(1) == K::IDENT.raw()
+        && p.nth(2) == K::EQ.raw()
+        && glued(p, 0, 1)
+    {
+        p.bump();
+    }
     let kind = p.current();
     let named = [K::IDENT, K::DYNAMIC_NAME, K::TEMPLATE_NAME, K::STRING_TOKEN]
         .iter()

@@ -1,0 +1,61 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/stats_command__valid.escu_fields.spl
+---
+SOURCE_FILE@0..92
+  PIPELINE@0..92
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    STATS_COMMAND@13..92
+      STATS_KW@13..18 "stats"
+      WHITESPACE@18..19 " "
+      AGGREGATE_ITEM@19..42
+        FUNCTION_CALL@19..29
+          IDENTIFIER@19..22
+            IDENT@19..22 "min"
+          L_PAREN@22..23 "("
+          IDENTIFIER@23..28
+            FIELD_WORD@23..28 "-time"
+          R_PAREN@28..29 ")"
+        WHITESPACE@29..30 " "
+        AS_KW@30..32 "as"
+        WHITESPACE@32..33 " "
+        IDENTIFIER@33..42
+          IDENT@33..42 "firstTime"
+      WHITESPACE@42..43 " "
+      AGGREGATE_ITEM@43..84
+        FUNCTION_CALL@43..59
+          IDENTIFIER@43..49
+            IDENT@43..49 "values"
+          L_PAREN@49..50 "("
+          IDENTIFIER@50..58
+            IDENT@50..58 "aceFlags"
+          R_PAREN@58..59 ")"
+        WHITESPACE@59..60 " "
+        AS_KW@60..62 "as"
+        WHITESPACE@62..63 " "
+        FUNCTION_CALL@63..84
+          IDENTIFIER@63..71
+            IDENT@63..71 "aceFlags"
+          L_PAREN@71..72 "("
+          IDENTIFIER@72..83
+            IDENT@72..83 "inheritance"
+          R_PAREN@83..84 ")"
+      WHITESPACE@84..85 " "
+      BY_CLAUSE@85..92
+        BY_KW@85..87 "by"
+        WHITESPACE@87..88 " "
+        IDENTIFIER@88..92
+          IDENT@88..92 "user"
+--

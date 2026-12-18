@@ -196,7 +196,7 @@ accessors! {
         FieldTarget => [],
         FieldValueRhsItem => [],
         Expr => [],
-        Assignment => [name, eq_token, value],
+        Assignment => [minus_token, name, eq_token, value],
         NameOrString => [],
         CommandOption => [name, eq_token, value],
         StatsItem => [],
