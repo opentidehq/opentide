@@ -65,16 +65,16 @@ graph LR
     rul10["Sysdig Falco Rule"]
     thr1 --> obj1
     obj1 --> sig1
-    obj1 --> rul1
-    obj1 --> rul2
-    obj1 --> rul3
-    obj1 --> rul4
-    obj1 --> rul5
-    obj1 --> rul6
-    obj1 --> rul7
-    obj1 --> rul8
-    obj1 --> rul9
-    obj1 --> rul10
+    sig1 --> rul1
+    sig1 --> rul2
+    sig1 --> rul3
+    sig1 --> rul4
+    sig1 --> rul5
+    sig1 --> rul6
+    sig1 --> rul7
+    sig1 --> rul8
+    sig1 --> rul9
+    sig1 --> rul10
 :::
 
 *Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule.

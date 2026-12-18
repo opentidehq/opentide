@@ -124,16 +124,16 @@ flowchart LR
     end
     thr1 --> obj1
     obj1 --> sig1
-    obj1 --> rul1
-    obj1 --> rul2
-    obj1 --> rul3
-    obj1 --> rul4
-    obj1 --> rul5
-    obj1 --> rul6
-    obj1 --> rul7
-    obj1 --> rul8
-    obj1 --> rul9
-    obj1 --> rul10
+    sig1 --> rul1
+    sig1 --> rul2
+    sig1 --> rul3
+    sig1 --> rul4
+    sig1 --> rul5
+    sig1 --> rul6
+    sig1 --> rul7
+    sig1 --> rul8
+    sig1 --> rul9
+    sig1 --> rul10
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
     classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d

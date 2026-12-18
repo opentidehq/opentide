@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use super::Settings;
-use super::catalog::{Catalog, Graph, Model, Record, RuleModel, Scope};
+use super::catalog::{Catalog, Graph, Model, Record, RuleModel, Scope, SignalRecord};
 use super::cve;
 use super::diagrams;
 use super::facts::{
@@ -229,6 +229,17 @@ impl Pages<'_, '_> {
         href
     }
 
+    /// A link to the heading of `signal` on its owner's page.
+    fn signal_link(&self, signal: &SignalRecord, from: &str) -> String {
+        let name = markdown_text(&collapse(&signal.name));
+        let Some(parent) = self.catalog.record(&signal.owner) else {
+            return name;
+        };
+        let anchor = self.flavor().heading_anchor(&signal.name);
+        let href = Self::href(from, "objectives", &self.filename(parent), Some(&anchor));
+        self.flavor().render_link(&name, &href, self.wiki())
+    }
+
     /// A link to `uuid`'s page, or to its signal's heading on its objective's
     /// page; with `with_uuid`, the UUID after it.
     fn link_to(&self, uuid: &str, from: &str, with_uuid: bool) -> String {
@@ -237,28 +248,25 @@ impl Pages<'_, '_> {
         } else {
             String::new()
         };
-        if let Some(signal) = self.catalog.signal(uuid) {
-            let Some(parent) = self.catalog.record(&signal.owner) else {
-                return format!("{}{suffix}", markdown_text(&signal.name));
-            };
-            let anchor = self.flavor().heading_anchor(&signal.name);
-            let href = Self::href(from, "objectives", &self.filename(parent), Some(&anchor));
-            let link = self
-                .flavor()
-                .render_link(&markdown_text(&signal.name), &href, self.wiki());
-            return format!("{link}{suffix}");
+        // The library's signal, the first occurrence of its UUID, never a copy that repeats it.
+        if let Some(signal) = self
+            .catalog
+            .signal_any_case(uuid)
+            .or_else(|| self.catalog.signal(uuid))
+        {
+            return format!("{}{suffix}", self.signal_link(signal, from));
         }
         let Some(record) = self.catalog.record(uuid) else {
             let name = self.catalog.name(uuid);
             if name != uuid {
-                return format!("{}{suffix}", markdown_text(&name));
+                return format!("{}{suffix}", markdown_text(&collapse(&name)));
             }
             return format!("`{uuid}`");
         };
         let href = Self::href(from, record.scope.folder(), &self.filename(record), None);
-        let link = self
-            .flavor()
-            .render_link(&markdown_text(&record.name), &href, self.wiki());
+        let link =
+            self.flavor()
+                .render_link(&markdown_text(&collapse(&record.name)), &href, self.wiki());
         format!("{link}{suffix}")
     }
 
@@ -573,6 +581,18 @@ impl Pages<'_, '_> {
     /// The coverage diagram, else the relations diagram, and the table of
     /// related objects.
     fn coverage_section(&self, kind: Kind, uuid: &str, name: &str, from: &str) -> Section {
+        self.coverage_section_with(kind, uuid, name, from, Vec::new())
+    }
+
+    /// [`Self::coverage_section`], with `before` subsections ahead of the related objects.
+    fn coverage_section_with(
+        &self,
+        kind: Kind,
+        uuid: &str,
+        name: &str,
+        from: &str,
+        mut before: Vec<Section>,
+    ) -> Section {
         let coverage =
             diagrams::coverage(self.catalog, uuid, name).filter(|diagram| !diagram.is_trivial());
         let (title, diagram) = match coverage {
@@ -582,11 +602,76 @@ impl Pages<'_, '_> {
                 diagrams::relations(self.catalog, uuid, name, kind.node, self.settings.direction),
             ),
         };
-        Section::new(title, [diagrams::fenced(self.flavor(), diagram.as_ref())]).with_children(
-            vec![Section::new(
-                "Related objects",
-                [self.related_table(uuid, from)],
-            )],
+        before.push(Section::new(
+            "Related objects",
+            [self.related_table(uuid, from)],
+        ));
+        Section::new(title, [diagrams::fenced(self.flavor(), diagram.as_ref())])
+            .with_children(before)
+    }
+
+    /// The objectives a rule covers only through signals it implements: partial, with the
+    /// reason (`owns`, `shares`), the signals each is covered through and its threats, which are
+    /// covered only in part (RFC 0011, "Coverage").
+    fn rule_indirect_section(&self, rule: &str) -> Section {
+        let rows: Vec<[String; 4]> = self
+            .catalog
+            .indirect_objectives(rule)
+            .iter()
+            .map(|entry| {
+                let via = entry
+                    .via
+                    .iter()
+                    .map(|signal| {
+                        self.catalog.signal_any_case(signal).map_or_else(
+                            || inline_code(signal),
+                            |known| self.signal_link(known, "rules"),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let threats = self
+                    .catalog
+                    .objective_threats(&entry.objective)
+                    .iter()
+                    .map(|threat| self.link_to(threat, "rules", false))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                // The coverage names the objective in lower case; its page is found by its UUID.
+                let objective = self
+                    .catalog
+                    .objective_named(&entry.objective)
+                    .map_or(entry.objective.as_str(), |record| record.uuid.as_str());
+                [
+                    self.link_to(objective, "rules", false),
+                    inline_code(entry.reason.as_str()),
+                    via,
+                    threats,
+                ]
+            })
+            .collect();
+        if rows.is_empty() {
+            return Section::new("Indirect coverage", [String::new()]);
+        }
+        Section::new(
+            "Indirect coverage",
+            [
+                paragraph(
+                    "Partial coverage: this rule implements signals that other objectives \
+                     include, so it covers each of them, and its threats, only through the \
+                     signals listed. `owns`: the objective defines one of them; `shares`: it \
+                     only includes them. Its detection model is still the one objective above.",
+                ),
+                table(
+                    &[
+                        "Objective",
+                        "Reason",
+                        "Through signals",
+                        "Threats (partial)",
+                    ],
+                    &rows,
+                ),
+            ],
         )
     }
 
@@ -662,7 +747,13 @@ impl Pages<'_, '_> {
             "ATT&CK techniques",
             [self.attack_table(&all_techniques, inherited, None)],
         ));
-        page.add(self.coverage_section(RULE, &record.uuid, &record.name, "rules"));
+        page.add(self.coverage_section_with(
+            RULE,
+            &record.uuid,
+            &record.name,
+            "rules",
+            vec![self.rule_indirect_section(&record.uuid)],
+        ));
         page.add(self.references_section(rule.references));
         page.add(self.metadata_section(&rule.meta));
         Ok(page.render())
@@ -814,6 +905,14 @@ impl Pages<'_, '_> {
             .collect();
         let had_signals = !signals.is_empty();
         page.add(Section::new("Signals", [""]).with_children(signals));
+        page.add(Section::new(
+            "Reused signals",
+            [self.reused_signals_body(&record.uuid)],
+        ));
+        page.add(Section::new(
+            "Indirect coverage",
+            [self.indirect_coverage_body(&record.uuid)],
+        ));
         let techniques = body.mitre_attack.clone().unwrap_or_default();
         let detections = self.technique_detections(&techniques, "objectives");
         page.add(Section::new(
@@ -856,9 +955,7 @@ impl Pages<'_, '_> {
             }
         }
         for record in &self.catalog.rules {
-            if super::catalog::rule_detection_model(&record.model) == Some(uuid)
-                && !found.contains(&record.uuid)
-            {
+            if self.catalog.names_objective(&record.uuid, uuid) && !found.contains(&record.uuid) {
                 found.push(record.uuid.clone());
             }
         }
@@ -956,6 +1053,70 @@ impl Pages<'_, '_> {
                 missing.join(", ")
             ),
         )
+    }
+
+    /// The signals another objective owns that this one includes (`reuse`), with their owner.
+    fn reused_signals_body(&self, uuid: &str) -> String {
+        let rows: Vec<[String; 2]> = self
+            .catalog
+            .bound_signals(uuid)
+            .iter()
+            .filter_map(|bound| self.catalog.signal_any_case(bound))
+            .filter(|signal| signal.owner.to_lowercase() != uuid.to_lowercase())
+            .map(|signal| {
+                [
+                    self.signal_link(signal, "objectives"),
+                    self.link_to(&signal.owner, "objectives", false),
+                ]
+            })
+            .collect();
+        if rows.is_empty() {
+            return String::new();
+        }
+        join([
+            paragraph("Signals other objectives define, included here by reference."),
+            table(&["Signal", "Defined in"], &rows),
+        ])
+    }
+
+    /// The rules that cover the objective only through signals it shares with them: partial, with
+    /// the reason (`owns`, `shares`) and the signals each covers it through.
+    fn indirect_coverage_body(&self, uuid: &str) -> String {
+        let rows: Vec<[String; 3]> = self
+            .catalog
+            .indirect_rules(uuid)
+            .iter()
+            .map(|entry| {
+                let via = entry
+                    .via
+                    .iter()
+                    .map(|signal| {
+                        self.catalog.signal_any_case(signal).map_or_else(
+                            || inline_code(signal),
+                            |known| self.signal_link(known, "objectives"),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                [
+                    self.link_to(&entry.rule, "objectives", false),
+                    inline_code(entry.reason.as_str()),
+                    via,
+                ]
+            })
+            .collect();
+        if rows.is_empty() {
+            return String::new();
+        }
+        join([
+            paragraph(
+                "Partial coverage: these rules implement signals this objective includes, but \
+                 name another objective as their detection model. Each covers this objective \
+                 only through the signals listed. `owns`: the objective defines one of them; \
+                 `shares`: it only includes them.",
+            ),
+            table(&["Rule", "Reason", "Through signals"], &rows),
+        ])
     }
 
     fn composition_body(&self, objective: &opentide_schema::objects::ObjectiveV1_0) -> String {
@@ -1118,8 +1279,7 @@ impl Pages<'_, '_> {
             .rules
             .iter()
             .filter(|record| {
-                super::catalog::rule_detection_model(&record.model) == Some(uuid)
-                    && !listed.contains(&record.uuid)
+                self.catalog.names_objective(&record.uuid, uuid) && !listed.contains(&record.uuid)
             })
             .collect();
         if !direct.is_empty() {

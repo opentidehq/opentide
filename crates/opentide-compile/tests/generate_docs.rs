@@ -14,6 +14,19 @@
 //! field's name), and the tests of inherited techniques and of the
 //! descriptions assert the last two.
 //!
+//! A fourth departure is deliberate (#588): RFC 0011 ("Coverage") has a rule implement every
+//! signal in S, "including the no-reference case, where today they are drawn only for rules that
+//! reference a signal directly". The tide-corpus objective's rules name the objective, so its
+//! signal is implemented by all of them, and its page, which 0.28.1 wrote with the signal
+//! unimplemented, is recorded from this run in each flavour (`objectives/credential-access-objective.md`),
+//! as is the threat page whose coverage diagram draws it (`threats/simulated-actor.md`); GitLab's
+//! are named by UUID, their front matter as 0.28 wrote it.
+//!
+//! A fifth departure follows from the fourth: a rule's page draws the same path, so the diagram of
+//! each rule of the fixture (`rules/*.md`, every flavour) has the objective's signal between the
+//! objective and the rule, `objective --> signal --> rule`, where 0.28.1 drew `objective -->
+//! rule`. Only the "Detection coverage" section of each page differs from 0.28.1's.
+//!
 //! When the fixture changes, record the pages again with 0.28.1 itself, not
 //! by hand: in a venv with `pip install opentide==0.28.1`, lay the fixture
 //! out as `common/golden.rs` does (`.opentide/configurations` and the

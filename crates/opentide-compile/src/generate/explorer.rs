@@ -6,6 +6,7 @@
 //!
 //! The explorer reads them as data: each is serde_json's compact line.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use indexmap::IndexMap;
@@ -145,10 +146,70 @@ fn holds(list: Option<&Json>, uuid: &str) -> bool {
     }
 }
 
+/// The relations signal reuse adds (RFC 0011, "Coverage"): between objectives, one for each
+/// distinct objective that owns a signal another binds, counted once however the two are tied
+/// (a mutual binding is one relation, not two), and between a rule and each objective it covers
+/// other than by naming it: those that include a signal it implements, and the owner of the
+/// signal it names. Built once per bundle, by lower-case UUID.
+#[derive(Debug, Default)]
+struct Reuse {
+    /// The objectives each objective binds a signal of, or has a signal of its own bound by.
+    related: HashMap<String, HashSet<String>>,
+    /// How many objectives each rule covers without naming them.
+    rule_covered: HashMap<String, usize>,
+    /// How many rules cover each objective without naming it.
+    objective_covered: HashMap<String, usize>,
+}
+
+impl Reuse {
+    fn new(index: &Index) -> Self {
+        use opentide_workspace::coverage::{bound_owners, bucket, rule_coverage_index};
+        let mut found = Self::default();
+        for (uuid, objective) in bucket(index, "objective") {
+            let uuid = uuid.to_lowercase();
+            for owner in bound_owners(objective, index) {
+                found
+                    .related
+                    .entry(owner.clone())
+                    .or_default()
+                    .insert(uuid.clone());
+                found.related.entry(uuid.clone()).or_default().insert(owner);
+            }
+        }
+        for (rule, covered) in rule_coverage_index(index) {
+            // A rule that names a signal covers the signal's owner, which it does not name.
+            let scoped = usize::from(covered.scope.is_some());
+            found
+                .rule_covered
+                .insert(rule, covered.indirect.len() + scoped);
+            if covered.scope.is_some() {
+                *found.objective_covered.entry(covered.direct).or_default() += 1;
+            }
+            for entry in covered.indirect {
+                *found.objective_covered.entry(entry.objective).or_default() += 1;
+            }
+        }
+        found
+    }
+
+    /// What reuse adds to the related count of an object, by its type.
+    fn count(&self, uuid: &str, kind: Option<&str>) -> usize {
+        match kind {
+            Some("objective") => {
+                let lower = uuid.to_lowercase();
+                self.related.get(&lower).map_or(0, HashSet::len)
+                    + self.objective_covered.get(&lower).copied().unwrap_or(0)
+            }
+            Some("rule") => self.rule_covered.get(uuid).copied().unwrap_or(0),
+            _ => 0,
+        }
+    }
+}
+
 /// How many objects `uuid` is linked to: the threats an
 /// objective names, a signal's or rule's parent, and every object that names
 /// it as one of those.
-fn related_count(uuid: &str, flat: &Object) -> i64 {
+fn related_count(uuid: &str, flat: &Object, reuse: &Reuse) -> i64 {
     let Some(body) = flat.get(uuid) else {
         return 0;
     };
@@ -190,7 +251,7 @@ fn related_count(uuid: &str, flat: &Object) -> i64 {
         };
         count += i64::from(named);
     }
-    count
+    count + i64::try_from(reuse.count(uuid, infer_type(body).as_deref())).unwrap_or(i64::MAX)
 }
 
 /// The deployment status of every rule on every platform.
@@ -305,6 +366,7 @@ fn summary(
     kind: &str,
     flat: &Object,
     rules: &IndexMap<String, RuleTechniques>,
+    reuse: &Reuse,
 ) -> Result<Json, Cause> {
     let metadata = |key: &str| {
         section(body, "metadata")
@@ -358,7 +420,10 @@ fn summary(
             Vec::new()
         }),
     );
-    entry.insert("relatedCount".into(), Json::Int(related_count(uuid, flat)));
+    entry.insert(
+        "relatedCount".into(),
+        Json::Int(related_count(uuid, flat, reuse)),
+    );
     entry.insert("platforms".into(), strings(platforms));
     Ok(Json::Object(entry))
 }
@@ -383,13 +448,14 @@ pub fn bundle(index: &Index, generated_at: &str) -> Result<Json, PhaseError> {
     let staging = staging_index(bucket("rule"));
     let rule_techniques = opentide_workspace::coverage::rule_technique_index(index);
     let walks = crate::attack::Resolver::new(index);
+    let reuse = Reuse::new(index);
     let mut summaries = Vec::new();
     for (uuid, body) in &flat {
         let Some(kind) = infer_type(body) else {
             continue;
         };
         summaries.push(
-            summary(&walks, uuid, body, &kind, &flat, &rule_techniques)
+            summary(&walks, uuid, body, &kind, &flat, &rule_techniques, &reuse)
                 .map_err(|cause| PhaseError::rendering(uuid, &cause))?,
         );
     }
@@ -562,8 +628,8 @@ mod tests {
         );
         // t1: named by o1's threats.
         assert_eq!(by("t1").get("relatedCount"), Some(&Json::Int(1)));
-        // o1: its threat, s1's owner, r1's model.
-        assert_eq!(by("o1").get("relatedCount"), Some(&Json::Int(3)));
+        // o1: its threat, s1's owner, r1's model, and r2, which implements s1 (RFC 0011).
+        assert_eq!(by("o1").get("relatedCount"), Some(&Json::Int(4)));
         assert_eq!(by("s1").get("type"), Some(&Json::from("signal")));
         assert_eq!(
             by("s1").get("techniques"),
@@ -590,6 +656,125 @@ mod tests {
         );
         let signal = bundle.get("signals").unwrap().get("s1").unwrap();
         assert_eq!(signal.get("owner"), Some(&Json::from("o1")));
+    }
+
+    fn related_counts(index: &Index) -> HashMap<String, Option<Json>> {
+        let bundle = bundle(index, "now").unwrap();
+        let Some(Json::Array(summaries)) = bundle.get("summaries") else {
+            panic!("no summaries")
+        };
+        summaries
+            .iter()
+            .filter_map(|s| {
+                Some((
+                    s.get("uuid")?.as_str()?.to_owned(),
+                    s.get("relatedCount").cloned(),
+                ))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reference_is_one_relation_between_the_consumer_and_the_owner() {
+        let objective = |uuid: &str, threats: &str, signals: &str| {
+            (
+                "objective",
+                uuid.to_owned(),
+                format!(
+                    "name: {uuid}\nmetadata: {{uuid: {uuid}, schema: 'objective::1.1'}}\n\
+                     objective: {{threats: [{threats}], signals: [{signals}]}}\n"
+                ),
+            )
+        };
+        let objects = [
+            objective("o1", "", "{uuid: s1, name: A}, {uuid: s2, name: B}"),
+            // Three bindings of the owner's two signals (one in capitals), an empty one and one
+            // that resolves to nothing: one relation, to o1.
+            objective(
+                "o2",
+                "t1",
+                "{reuse: S1}, {reuse: s1}, {reuse: s2}, {reuse: ''}, {reuse: gone}",
+            ),
+            objective("o3", "", "{reuse: s1}"),
+            // An objective's binding of its own signal is no relation.
+            objective("o4", "", "{uuid: s4, name: D}, {reuse: s4}"),
+            (
+                "rule",
+                "r1".to_owned(),
+                "name: r1\nmetadata: {uuid: r1, schema: 'rule::1.0'}\ndetection_model: o1\n"
+                    .to_owned(),
+            ),
+        ];
+        let objects: Vec<(&str, &str, &str)> = objects
+            .iter()
+            .map(|(family, uuid, text)| (*family, uuid.as_str(), text.as_str()))
+            .collect();
+        let counts = related_counts(&index_of(&objects));
+        // o1: its two signals and the rule naming it, as before, and the two objectives that bind
+        // them, once each however many signals they bind.
+        assert_eq!(counts["o1"], Some(Json::Int(5)));
+        // o2: one threat, one owner, and the rule that covers it through a shared signal.
+        assert_eq!(counts["o2"], Some(Json::Int(3)));
+        // o3: one owner, and the same rule.
+        assert_eq!(counts["o3"], Some(Json::Int(2)));
+        // o4: its own signal, and nothing for binding it.
+        assert_eq!(counts["o4"], Some(Json::Int(1)));
+        // r1: the objective it names, and each of the two it covers indirectly, once.
+        assert_eq!(counts["r1"], Some(Json::Int(3)));
+    }
+
+    /// RFC 0011, Coverage: each covered objective is counted once. Two objectives that bind each
+    /// other's signals are one relation each, not two.
+    #[test]
+    fn a_mutual_binding_is_one_relation() {
+        let objective = |uuid: &str, signals: &str| {
+            (
+                "objective",
+                uuid.to_owned(),
+                format!(
+                    "name: {uuid}\nmetadata: {{uuid: {uuid}, schema: 'objective::1.1'}}\n\
+                     objective: {{threats: [], signals: [{signals}]}}\n"
+                ),
+            )
+        };
+        let objects = [
+            objective("oa", "{uuid: sa, name: A}, {reuse: sb}"),
+            objective("ob", "{uuid: sb, name: B}, {reuse: sa}"),
+        ];
+        let objects: Vec<(&str, &str, &str)> = objects
+            .iter()
+            .map(|(family, uuid, text)| (*family, uuid.as_str(), text.as_str()))
+            .collect();
+        let counts = related_counts(&index_of(&objects));
+        // Its own signal, and the other objective once.
+        assert_eq!(counts["oa"], Some(Json::Int(2)));
+        assert_eq!(counts["ob"], Some(Json::Int(2)));
+    }
+
+    /// RFC 0011, Coverage: a rule that names a signal covers the signal's owner, which it does
+    /// not name: the rule counts the objective, and the objective counts the rule, once.
+    #[test]
+    fn a_rule_that_names_a_signal_and_the_signals_owner_count_each_other() {
+        let objects = [
+            (
+                "objective",
+                "o1",
+                "name: o1\nmetadata: {uuid: o1, schema: 'objective::1.1'}\n\
+                 objective: {threats: [], signals: [{uuid: s1, name: A}]}\n",
+            ),
+            (
+                "rule",
+                "r1",
+                "name: r1\nmetadata: {uuid: r1, schema: 'rule::1.0'}\ndetection_model: s1\n",
+            ),
+        ];
+        let counts = related_counts(&index_of(&objects));
+        // o1: its signal, and the rule that implements it.
+        assert_eq!(counts["o1"], Some(Json::Int(2)));
+        // s1: its owner, and the rule.
+        assert_eq!(counts["s1"], Some(Json::Int(2)));
+        // r1: the signal it names, and the objective that owns it.
+        assert_eq!(counts["r1"], Some(Json::Int(2)));
     }
 
     #[test]

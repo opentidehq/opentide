@@ -189,8 +189,6 @@ Detect credential access techniques
 | Detection rules | 10 rules |
 | Platforms | Carbon Black Cloud, CrowdStrike Falcon, Elastic Security, HarfangLab, Microsoft Defender, Microsoft Sentinel, SentinelOne, Splunk Enterprise Security, Sysdig Secure |
 
-> **Warning:** 1 of 1 signal has no implementing rule yet: *Suspicious logon signal*.
-
 **On this page:** [Composition](#composition) · [Threats addressed](#threats-addressed) · [Signals](#signals) · [Detection coverage](#detection-coverage) · [Metadata](#metadata)
 
 ## Composition
@@ -209,8 +207,7 @@ Compose signals for credential access detection
 
 | Signal | Severity | Methodology | Effort | Rules | Platforms and status |
 | --- | --- | --- | --- | --- | --- |
-| [Suspicious logon signal](#suspicious-logon-signal) | Medium | Statistical | - | *None yet* | - |
-| *Objective as a whole* | - | - | - | [Carbon Black Lucene Rule](../rules/carbon-black-lucene-rule.md)<br>[CrowdStrike Deploy Rule](../rules/crowdstrike-deploy-rule.md)<br>[Defender KQL Rule](../rules/defender-kql-rule.md)<br>[Elastic KQL Rule](../rules/elastic-kql-rule.md)<br>[HarfangLab Deploy Rule](../rules/harfanglab-deploy-rule.md)<br>[Sentinel KQL Rule](../rules/sentinel-kql-rule.md)<br>[SentinelOne S1QL Rule](../rules/sentinelone-s1ql-rule.md)<br>[Splunk SPL Rule](../rules/splunk-spl-rule.md)<br>[Staging Promote Rule](../rules/staging-promote-rule.md)<br>[Sysdig Falco Rule](../rules/sysdig-falco-rule.md) | Carbon Black Cloud `STAGING`<br>CrowdStrike Falcon `STAGING`<br>Microsoft Defender `STAGING`<br>Elastic Security `STAGING`<br>HarfangLab `STAGING`<br>Microsoft Sentinel `STAGING`<br>SentinelOne `STAGING`<br>Splunk Enterprise Security `STAGING`<br>Microsoft Sentinel `STAGING`<br>Sysdig Secure `STAGING` |
+| [Suspicious logon signal](#suspicious-logon-signal) | Medium | Statistical | - | [Carbon Black Lucene Rule](../rules/carbon-black-lucene-rule.md)<br>[CrowdStrike Deploy Rule](../rules/crowdstrike-deploy-rule.md)<br>[Defender KQL Rule](../rules/defender-kql-rule.md)<br>[Elastic KQL Rule](../rules/elastic-kql-rule.md)<br>[HarfangLab Deploy Rule](../rules/harfanglab-deploy-rule.md)<br>[Sentinel KQL Rule](../rules/sentinel-kql-rule.md)<br>[SentinelOne S1QL Rule](../rules/sentinelone-s1ql-rule.md)<br>[Splunk SPL Rule](../rules/splunk-spl-rule.md)<br>[Staging Promote Rule](../rules/staging-promote-rule.md)<br>[Sysdig Falco Rule](../rules/sysdig-falco-rule.md) | Carbon Black Cloud `STAGING`<br>CrowdStrike Falcon `STAGING`<br>Microsoft Defender `STAGING`<br>Elastic Security `STAGING`<br>HarfangLab `STAGING`<br>Microsoft Sentinel `STAGING`<br>SentinelOne `STAGING`<br>Splunk Enterprise Security `STAGING`<br>Microsoft Sentinel `STAGING`<br>Sysdig Secure `STAGING` |
 
 ### Suspicious logon signal
 
@@ -218,7 +215,7 @@ Suspicious authentication activity
 
 - **Data:** Complete. Security event logs
 - **Entities:** Hostname
-- **Implemented by:** *no rule yet*
+- **Implemented by:** [Carbon Black Lucene Rule](../rules/carbon-black-lucene-rule.md), [CrowdStrike Deploy Rule](../rules/crowdstrike-deploy-rule.md), [Defender KQL Rule](../rules/defender-kql-rule.md), [Elastic KQL Rule](../rules/elastic-kql-rule.md), [HarfangLab Deploy Rule](../rules/harfanglab-deploy-rule.md), [Sentinel KQL Rule](../rules/sentinel-kql-rule.md), [SentinelOne S1QL Rule](../rules/sentinelone-s1ql-rule.md), [Splunk SPL Rule](../rules/splunk-spl-rule.md), [Staging Promote Rule](../rules/staging-promote-rule.md), [Sysdig Falco Rule](../rules/sysdig-falco-rule.md)
 - **UUID:** `00000000-0000-4000-8099-000000000001`
 
 ## Detection coverage
@@ -248,16 +245,16 @@ flowchart LR
     end
     thr1 --> obj1
     obj1 --> sig1
-    obj1 --> rul1
-    obj1 --> rul2
-    obj1 --> rul3
-    obj1 --> rul4
-    obj1 --> rul5
-    obj1 --> rul6
-    obj1 --> rul7
-    obj1 --> rul8
-    obj1 --> rul9
-    obj1 --> rul10
+    sig1 --> rul1
+    sig1 --> rul2
+    sig1 --> rul3
+    sig1 --> rul4
+    sig1 --> rul5
+    sig1 --> rul6
+    sig1 --> rul7
+    sig1 --> rul8
+    sig1 --> rul9
+    sig1 --> rul10
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
     classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
@@ -435,25 +432,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["Carbon Black Lucene Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -568,25 +572,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["CrowdStrike Deploy Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -707,25 +718,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["Defender KQL Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -852,25 +870,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["Elastic KQL Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -987,25 +1012,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["HarfangLab Deploy Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -1125,25 +1157,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["Sentinel KQL Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -1261,25 +1300,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["SentinelOne S1QL Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -1391,25 +1437,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["Splunk SPL Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -1527,25 +1580,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["Staging Promote Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -1675,25 +1735,32 @@ flowchart LR
     subgraph lane2["Detection objectives"]
         obj1(["Credential Access<br>Objective"])
     end
-    subgraph lane3["Detection rules"]
+    subgraph lane3["Signals"]
+        sig1(("Suspicious logon signal"))
+    end
+    subgraph lane4["Detection rules"]
         rul1["Sysdig Falco Rule"]
     end
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
+    classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d
     classDef rule fill:#e9f7ef,stroke:#067647,color:#053321
     classDef focus stroke-width:3px
     class thr1 threat
     class obj1 objective
+    class sig1 signal
     class rul1 rule
     class rul1 focus
     style lane1 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane2 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
     style lane3 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
+    style lane4 fill:transparent,stroke:#98a2b3,stroke-dasharray:4 4
 ```
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule; bold outline = this page.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule; bold outline = this page.
 
 ### Related objects
 
@@ -1808,16 +1875,16 @@ flowchart LR
     end
     thr1 --> obj1
     obj1 --> sig1
-    obj1 --> rul1
-    obj1 --> rul2
-    obj1 --> rul3
-    obj1 --> rul4
-    obj1 --> rul5
-    obj1 --> rul6
-    obj1 --> rul7
-    obj1 --> rul8
-    obj1 --> rul9
-    obj1 --> rul10
+    sig1 --> rul1
+    sig1 --> rul2
+    sig1 --> rul3
+    sig1 --> rul4
+    sig1 --> rul5
+    sig1 --> rul6
+    sig1 --> rul7
+    sig1 --> rul8
+    sig1 --> rul9
+    sig1 --> rul10
     classDef threat fill:#fdecea,stroke:#b42318,color:#3d0c09
     classDef objective fill:#fff4e5,stroke:#b54708,color:#3d1d02
     classDef signal fill:#eaf2fd,stroke:#1d4ed8,color:#0b1f4d

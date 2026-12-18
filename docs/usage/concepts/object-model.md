@@ -149,7 +149,7 @@ objective:
 - [`duplicate_signal`](../../cli/diagnostics.md): an earlier binding of the objective names it.
 - [`signal_tlp`](../../cli/diagnostics.md): the objective's `metadata.tlp` is less restrictive than the owner's (`clear < green < amber < amber+strict < red`). A binding may not widen distribution.
 
-A signal definition's `uuid` is an identifier like `metadata.uuid`: a second use of it is [`duplicate_id`](../../cli/diagnostics.md) on the later one, and only the first is in the library. A binding that resolves counts toward the one-signal minimum and toward the objective's effective signals, whatever code it gets. One that does not resolve does not count and is still an error. Raising an owner's TLP, or deleting a definition, can make an objective that binds it invalid without touching that objective: a full `opentide validate` reports it there. The pages, the index and coverage still read an objective's definitions only.
+A signal definition's `uuid` is an identifier like `metadata.uuid`: a second use of it is [`duplicate_id`](../../cli/diagnostics.md) on the later one, and only the first is in the library. A binding that resolves counts toward the one-signal minimum and toward the objective's effective signals, whatever code it gets. One that does not resolve does not count and is still an error. Raising an owner's TLP, or deleting a definition, can make an objective that binds it invalid without touching that objective: a full `opentide validate` reports it there. Coverage, the generated pages and the explorer read bindings too: a rule that implements a reused signal also covers the objectives that include it ([Indirect coverage](indirect-coverage.md)).
 
 ### 3. Rule — how we detect it
 

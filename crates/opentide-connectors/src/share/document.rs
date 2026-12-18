@@ -21,6 +21,11 @@ pub struct TideDocument {
     pub path: Option<PathBuf>,
     /// Why the file did not parse: `missing`, `encoding`, `yaml` or `root`.
     pub parse_error: Option<&'static str>,
+    /// For an objective of a workspace: the objectives that own the signals it binds, lower
+    /// case, ascending, never itself ([`opentide_workspace::coverage::bound_owners`]). The
+    /// event's `opentide-relation`s name them; only the workspace's library knows them, so a
+    /// document read alone has none.
+    pub bound_owners: Vec<String>,
 }
 
 impl TideDocument {
@@ -30,12 +35,36 @@ impl TideDocument {
             body: Object::new(),
             path,
             parse_error: Some(error),
+            bound_owners: Vec::new(),
         }
     }
 
-    /// The SHA-256 of the text, lowercase hex (`content_hash`).
+    /// The SHA-256 of the text, lowercase hex (`content_hash`): the verbatim bytes of the
+    /// object's document, whatever relations its event names (misp-1.0, Identity; a binding does
+    /// not change the consumer's hash, RFC 0011, Sharing).
     pub fn content_hash(&self) -> String {
         opentide_core::text::sha256_hex(self.text.as_bytes())
+    }
+
+    /// A fingerprint of the owners of the signals an objective binds, which its event names as
+    /// `opentide-relation`s: the text does not hold them, and a signal that moves to another
+    /// owner changes the event, so the ledger must not call the object unchanged. Empty when
+    /// there are none, which is also what a ledger line from before the fingerprint holds.
+    pub fn relations_hash(&self) -> String {
+        if self.bound_owners.is_empty() {
+            return String::new();
+        }
+        opentide_core::text::sha256_hex(self.bound_owners.join("\n").as_bytes())
+    }
+
+    /// Whether the ledger's *line* holds the object as it is now: its text and its bound owners.
+    pub fn matches_ledger(&self, line: &Object) -> bool {
+        line.get("content_hash").and_then(Json::as_str) == Some(self.content_hash().as_str())
+            && line
+                .get("relations_hash")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                == self.relations_hash()
     }
 
     /// `metadata`, when it is a mapping.
@@ -91,6 +120,7 @@ pub fn load(raw: &[u8], path: Option<PathBuf>) -> TideDocument {
             body,
             path,
             parse_error: None,
+            bound_owners: Vec::new(),
         },
         _ => TideDocument::failed(text, path, "root"),
     }
@@ -126,7 +156,13 @@ pub fn catalogue(workspace: &Workspace) -> Vec<TideDocument> {
             if let Some(path) = &path {
                 seen.push(resolve(path));
             }
-            documents.push(read(path.as_deref()));
+            let mut document = read(path.as_deref());
+            if family == "objective"
+                && let Some(root) = objects.get(uuid).and_then(opentide_workspace::Object::root)
+            {
+                document.bound_owners = opentide_workspace::coverage::bound_owners(root, index);
+            }
+            documents.push(document);
         }
     }
     for failure in &index.load_errors {
@@ -165,5 +201,45 @@ mod tests {
         assert_eq!(other.family(), None);
         assert_eq!(other.uuid(), None);
         assert_eq!(read(None).parse_error, Some("missing"));
+    }
+
+    #[test]
+    fn the_content_hash_is_the_text_s_and_the_bound_owners_are_a_fingerprint_of_their_own() {
+        let text = "name: A\nmetadata:\n  uuid: u1\n  schema: objective::1.1\n";
+        let mut document = load(text.as_bytes(), None);
+        let expected = opentide_core::text::sha256_hex(text.as_bytes());
+        assert_eq!(document.content_hash(), expected);
+        assert_eq!(document.relations_hash(), "");
+        document.bound_owners = vec!["o-1".to_owned()];
+        // misp-1.0, Identity: the hash is the document's bytes, owners or not.
+        assert_eq!(document.content_hash(), expected);
+        let one = document.relations_hash();
+        assert_ne!(one, "");
+        // A signal that moved to another owner, or a second owner, is another fingerprint.
+        document.bound_owners = vec!["o-2".to_owned()];
+        assert_ne!(document.relations_hash(), one);
+        document.bound_owners = vec!["o-1".to_owned(), "o-2".to_owned()];
+        assert_ne!(document.relations_hash(), one);
+        document.bound_owners = vec!["o-1".to_owned()];
+        assert_eq!(document.relations_hash(), one);
+    }
+
+    #[test]
+    fn a_ledger_line_matches_by_text_and_by_owners_and_one_without_the_field_is_no_owners() {
+        let text = "name: A\nmetadata:\n  uuid: u1\n  schema: objective::1.1\n";
+        let mut document = load(text.as_bytes(), None);
+        let mut line = Object::new();
+        line.insert("content_hash".into(), Json::Str(document.content_hash()));
+        // A line from before the fingerprint: an object without owners is unchanged.
+        assert!(document.matches_ledger(&line));
+        document.bound_owners = vec!["o-1".to_owned()];
+        assert!(!document.matches_ledger(&line));
+        line.insert(
+            "relations_hash".into(),
+            Json::Str(document.relations_hash()),
+        );
+        assert!(document.matches_ledger(&line));
+        document.bound_owners = vec!["o-2".to_owned()];
+        assert!(!document.matches_ledger(&line));
     }
 }
