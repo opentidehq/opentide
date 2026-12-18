@@ -69,6 +69,25 @@ def drift_path(path: str) -> str:
     return re.sub(r"\.(\d+)", r"[\1]", path)
 
 
+def version_noise(version: lib.Version, rule: Rule) -> frozenset[str]:
+    """What drift reports of a fresh *rule* on a server of this version, because it compares the
+    newest shape with what an older server holds (TODO-ISSUE, with #3994, which is ``tags``):
+    below 7.2 the ATT&CK ids in the description and an ``attack_techniques`` event field; below
+    7.1 the event summary template and Informational, which is sent as Low."""
+    paths: set[str] = set()
+    if not lib.takes_tags(version):
+        paths |= PATHS_BEFORE_7_2
+        if rule.techniques:
+            paths |= {"description", "field_spec.attack_techniques"}
+    if not lib.takes_summary(version):
+        if "summary" in rule.block:
+            paths.add("event_summary_template")
+        priority = rule.block.get("priority") or rule.severity
+        if priority == "Informational":
+            paths.add("priority")
+    return frozenset(paths)
+
+
 def drift_problems(
     sp: Space,
     version: lib.Version,
@@ -83,13 +102,14 @@ def drift_problems(
     args = ("--tenant", tenant) if tenant else ()
     command = sp.drift(*args)
     wanted = {rule.uuid for rule in rules}
+    by_uuid = {rule.uuid: rule for rule in rules}
     problems: dict[str, list[str]] = {}
     for finding in command.get("findings", default=[]) or []:
         if finding.get("uuid") not in wanted:
             continue
         paths = [str(d.get("path")) for d in finding.get("differences") or []]
-        if not lib.takes_tags(version):
-            paths = [p for p in paths if p not in PATHS_BEFORE_7_2]
+        noise = version_noise(version, by_uuid[finding["uuid"]])
+        paths = [p for p in paths if p not in noise]
         if leave_out is not None:
             paths = [p for p in paths if not leave_out.match(p)]
         if known:
@@ -195,9 +215,8 @@ def tamper_and_fix(
         return
     wanted = drift_path(names or path)
     command = sp.drift()
-    named = [
-        p for p in lib_paths(command, rule) if lib.takes_tags(version) or p not in PATHS_BEFORE_7_2
-    ]
+    noise = version_noise(version, rule)
+    named = [p for p in lib_paths(command, rule) if p not in noise or under(p, wanted)]
     run.expect(command.exit_code == 1, f"{what}: drift exits 1", exit_code=command.exit_code)
     run.expect(
         any(under(p, wanted) for p in named),
@@ -1113,6 +1132,9 @@ def tamper_aggregation(run: Any) -> None:
             ("notifications.1.notification_id", ex["E2E_GRAYLOG_NOTIFICATION_ID"]),
             ("notification_settings.grace_period_ms", 5),
         ):
+            if path.endswith("exclude_empty_fields") and version < (7, 0, 0):
+                run.note(skipped_exclude_empty_fields="Graylog 6.3 does not map the property")
+                continue
             tamper_and_fix(run, sp, version, rule, path, value, what=f"aggregation: {path}")
 
 
