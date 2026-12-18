@@ -29,9 +29,12 @@ mod span_map;
 pub mod splunk_macros;
 mod sysdig;
 pub mod sysdig_policies;
-#[expect(
-    dead_code,
-    reason = "build.rs includes this file and calls `parse_vocab`; the crate itself reads the pre-parsed blob"
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "build.rs includes this file and calls `parse_vocab`; the crate itself reads the pre-parsed blob (its tests parse a file too)"
+    )
 )]
 mod vocab_model;
 mod vocabs;

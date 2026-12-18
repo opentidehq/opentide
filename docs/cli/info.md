@@ -225,7 +225,7 @@ A file that did not load still has a row, so an editor can show it: its `load_er
 | `covers` | objective → threat | `objective.threats` |
 | `implements` | rule → objective or signal | `detection_model` |
 | `parent` | signal → parent signal | `objective.signals[].parent` |
-| `chains` | threat → threat, with `relation` as written (`sequence::preceeds`) | `threat.chaining` |
+| `chains` | threat → threat, with `relation` as written (`preceeds`, or `sequence::preceeds`) | `threat.chaining` |
 | `technique` | threat, objective or rule → ATT&CK id | `threat.mitre_attack`, `objective.mitre_attack`, `techniques` |
 | `logsource` | signal → log source name from `visibility.toml` | `objective.signals[].data.logsources` |
 

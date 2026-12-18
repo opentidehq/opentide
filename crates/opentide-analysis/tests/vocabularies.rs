@@ -55,7 +55,7 @@ fn the_editor_reads_the_bundled_file_itself() {
     let actors = opentide_analysis::tide::vocab_for_field("actors").unwrap();
     let text = std::fs::read_to_string(vocabulary_dir().join("actors.vocab.toml")).unwrap();
     let document: toml::Value = toml::from_str(&text).unwrap();
-    // `actors` is stage-scoped (`[[stages]]`), so a key is written
+    // `actors` is scoped (`scoped` in the model), so a key is written
     // `<stage>::<id>`: every id of the file is one of the editor's keys.
     let keys = document.get("keys").and_then(|k| k.as_array()).unwrap();
     assert!(keys.len() > 1000, "{}", keys.len());
@@ -88,4 +88,50 @@ fn there_is_no_second_vocabulary_directory() {
         "{} is back: the editor and `validate` read one set of vocabularies (#812)",
         stale.display()
     );
+}
+
+/// The vocabulary a field reference names: `actors::1.1` and `surface` are `actors` and `surface`.
+fn vocabulary_of(reference: &str) -> &str {
+    reference
+        .split_once("::")
+        .map_or(reference, |(field, _)| field)
+}
+
+#[test]
+fn the_editor_scopes_the_vocabularies_the_model_scopes() {
+    // The model's `tide.vocab.scoped` attributes (`opentide generate schemas`'s `vocab_scoped`)
+    // are what `validate` reads; the editor's vocabulary model must write the same values
+    // (`Host::Process`, not `Process`; `preceeds`, not `sequence::preceeds`, #4073).
+    let mut scoped = BTreeSet::new();
+    let mut unscoped = BTreeSet::new();
+    for schema in ["rule::1.0", "rule::1.1", "threat::1.0", "objective::1.0"] {
+        let fields = opentide_highlight::tide_fields_of(schema);
+        assert!(!fields.is_empty(), "{schema}");
+        for field in fields {
+            let (references, is_scoped) = opentide_highlight::tide_field_vocab(field);
+            for reference in references {
+                let vocabulary = vocabulary_of(reference).to_owned();
+                if is_scoped {
+                    scoped.insert(vocabulary);
+                } else {
+                    unscoped.insert(vocabulary);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        scoped.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["actors", "signal.entities", "surface"],
+        "{unscoped:?}"
+    );
+    let editor = opentide_analysis::tide::bundled_vocabs();
+    for field in &scoped {
+        assert!(editor[field].scoped, "{field} is scoped in the model");
+    }
+    for field in &unscoped {
+        assert!(!editor[field].scoped, "{field} is not scoped in the model");
+    }
+    // `threat.chaining` names its vocabulary in no field, `validate` reads it bare
+    // (`relation: preceeds`): so must the editor.
+    assert!(!editor["chaining_relations"].scoped);
 }

@@ -1827,7 +1827,7 @@ fn graph_corpus(root: &Path) -> PathBuf {
     let threat = objects.join("threats/threat-0001-simulated-actor.yaml");
     let mut text = std::fs::read_to_string(&threat).unwrap();
     text.push_str(&format!(
-        "  chaining:\n    - vector: {LATER_THREAT}\n      relation: sequence::preceeds\n"
+        "  chaining:\n    - vector: {LATER_THREAT}\n      relation: preceeds\n"
     ));
     std::fs::write(&threat, text).unwrap();
     std::fs::write(
@@ -2038,8 +2038,8 @@ fn graph_counts_only_known_threats_as_chained() {
     let mut text = std::fs::read_to_string(&orphan).unwrap();
     text.push_str(&format!(
         "  chaining:\n    - vector: 00000000-0000-4000-8001-0000000000ff\n      \
-         relation: sequence::preceeds\n    - vector: {IDLE_OBJECTIVE}\n      \
-         relation: sequence::preceeds\n"
+         relation: preceeds\n    - vector: {IDLE_OBJECTIVE}\n      \
+         relation: preceeds\n"
     ));
     std::fs::write(&orphan, text).unwrap();
     let summary = call(&server(&ws), "graph", json!({}));

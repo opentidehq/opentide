@@ -1547,9 +1547,13 @@ fn relations(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Di
     let Ok(vocab) = "chaining_relations".parse::<VocabRef>() else {
         return Vec::new();
     };
+    // Bare: the pin is `threat.chaining = "chaining_relations::1.0"`, no `scoped`, and the relations
+    // are unique across the vocabulary's stages (`relation: preceeds`, RFC 0009, #4073). Unscoped,
+    // a value still accepts its stage (`sequence::preceeds`), as every unscoped field does; a
+    // suggestion is the bare relation.
     let resolved = graph
         .vocabularies
-        .resolve(&Selector::new(vocab).scoped(true));
+        .resolve(&Selector::new(vocab).scoped(false));
     chain_links(root)
         .into_iter()
         .filter_map(|(index, link)| {
