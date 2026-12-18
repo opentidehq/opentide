@@ -1,15 +1,18 @@
-//! The object kinds of Sysdig other than rules, in `opentide drift`: the
-//! Falco macros and lists of `platforms/sysdig.toml`
-//! (`sysdig_falco_definition`), each rule's memberships of the policies
-//! (`sysdig_policy_membership`) and the names the tenant setup gives its
-//! policies (`sysdig_policy_name`), drift 1.4 *Object kinds*.
+//! The object kinds other than rules, in `opentide drift`: Sysdig's Falco
+//! macros and lists of `platforms/sysdig.toml` (`sysdig_falco_definition`),
+//! each rule's memberships of the policies (`sysdig_policy_membership`) and
+//! the names the tenant setup gives its policies (`sysdig_policy_name`), drift
+//! 1.4 *Object kinds*; and Splunk's search macros of `platforms/splunk.toml`
+//! (`splunk_search_macro`, drift 1.15).
 //!
-//! What each expects is what the deploy would do: the entries of the file
-//! are the deploy's own plan ([`deploy_definitions::plan`], on a full run),
-//! a rule's policies are the block's own or the tenant's by type, and the
-//! record of the policies a rule joined is deployment state's. Everything here
-//! reads: the state files, the plan, and the tenant through
-//! [`KindAuditor`].
+//! What each expects is what the deploy would do: the entries of each file
+//! are the deploy's own plan ([`deploy_definitions::plan`],
+//! [`deploy_macros::plan`], on a full run), a rule's policies are the block's
+//! own or the tenant's by type, and the record of the policies a rule joined
+//! is deployment state's. Only what the state files record or the files hold
+//! is compared: a macro an app ships, or one made in Splunk Web, is never
+//! read. Everything here reads: the state files, the plans, and the tenant
+//! through [`KindAuditor`].
 
 use std::path::Path;
 
@@ -21,6 +24,7 @@ use opentide_connectors::connector::{
     AuditError, AuditFailure, KindAuditor, KindFinding, KindRequest, TenantContext,
 };
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::splunk::kinds as splunk_kinds;
 use opentide_connectors::sysdig::kinds;
 use opentide_connectors::{Environment, Registry};
 use opentide_schema::platforms::PlatformKey;
@@ -29,6 +33,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Context, Expected, Finding, RULE, identifiers, read_with, recorded_of, remote_id};
 use crate::commands::deploy_definitions::{self, PLATFORM, Search};
+use crate::commands::deploy_macros;
+use crate::env::Env;
 use crate::json::Json;
 
 /// One object of another kind to read: what it is, and the request that
@@ -37,14 +43,34 @@ use crate::json::Json;
 pub struct Item {
     /// The finding's identity.
     pub expected: Expected,
-    /// What to read; `None` for an object never deployed (`not_deployed`).
+    /// What to read; `None` for an object never deployed (`not_deployed`),
+    /// or one that is only noted.
     pub request: Option<KindRequest>,
+    /// The note of an object that is not read and is not drift: a Splunk
+    /// macro the state records and the file no longer holds for the tenant
+    /// (`splunk_macro_retirable`).
+    pub note: Option<&'static str>,
+    /// Why the objects of its kind on its tenant could not be planned (a
+    /// file or a state file the deploy's plan refuses): the item is not
+    /// read, and is `unreadable` with this reason, so the run cannot pass.
+    pub unread: Option<String>,
 }
 
-/// An [`Expected`] of *kind*, named by *key*, on *tenant*.
+/// An [`Expected`] of *kind*, named by *key*, on *tenant* of Sysdig.
 fn expected(tenant: &str, kind: &'static str, name: &str, key: Json) -> Expected {
+    expected_on(PLATFORM, tenant, kind, name, key)
+}
+
+/// An [`Expected`] of *kind*, named by *key*, on *tenant* of *platform*.
+fn expected_on(
+    platform: &str,
+    tenant: &str,
+    kind: &'static str,
+    name: &str,
+    key: Json,
+) -> Expected {
     Expected {
-        platform: PLATFORM.to_owned(),
+        platform: platform.to_owned(),
         tenant: tenant.to_owned(),
         uuid: String::new(),
         name: name.to_owned(),
@@ -80,14 +106,15 @@ fn wanted(selected: &[String], kind: &str) -> bool {
     selected.is_empty() || selected.iter().any(|name| name == kind)
 }
 
-/// The Sysdig tenants the run compares: `--tenant`, and those that accept one
-/// of the run's strategies, as a deploy opens them.
+/// The tenants of *platform* the run compares: `--tenant`, and those that
+/// accept one of the run's strategies, as a deploy opens them.
 fn tenants_in_scope<'a>(
     owned: &'a Owned,
+    platform: &str,
     tenants: &[String],
     strategies: &[StatusStrategy],
 ) -> Vec<&'a opentide_compile::config::Tenant> {
-    plan::tenants(&owned.config, &PlatformKey::new(PLATFORM))
+    plan::tenants(&owned.config, &PlatformKey::new(platform))
         .iter()
         .filter(|table| tenants.is_empty() || tenants.contains(&table.name))
         .filter(|table| {
@@ -99,34 +126,68 @@ fn tenants_in_scope<'a>(
         .collect()
 }
 
-/// Whether the run reads Sysdig's other kinds: `--platform` names it or names
-/// no platform, and the workspace enables it.
-fn compares_platform(only_platforms: &[String], enabled: &[String]) -> bool {
-    (only_platforms.is_empty() || only_platforms.iter().any(|only| only == PLATFORM))
-        && enabled.iter().any(|name| name == PLATFORM)
+/// Whether the run reads *platform*'s other kinds: `--platform` names it or
+/// names no platform, and the workspace enables it.
+fn compares_platform(platform: &str, only_platforms: &[String], enabled: &[String]) -> bool {
+    (only_platforms.is_empty() || only_platforms.iter().any(|only| only == platform))
+        && enabled.iter().any(|name| name == platform)
 }
 
-/// The objects of the other kinds the run compares: the Falco entries the
-/// file defines, the memberships of each rule the dry run plans for Sysdig,
-/// and the policy names of the tenant setups.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one run's inputs, each its own; a struct would only rename them"
-)]
+/// What the run reads the other kinds for.
+pub struct Scope<'a> {
+    /// `--kind`.
+    pub selected: &'a [String],
+    /// `--platform`.
+    pub only_platforms: &'a [String],
+    /// `--tenant`.
+    pub tenants: &'a [String],
+    /// The run's strategies.
+    pub strategies: &'a [StatusStrategy],
+    /// The environment: a Splunk tenant's `setup.app` placeholder.
+    pub env: &'a Env,
+}
+
+/// The objects of the other kinds the run compares: the Falco entries
+/// `sysdig.toml` defines, the memberships of each rule the dry run plans for
+/// Sysdig, the policy names of the tenant setups, and the search macros
+/// `splunk.toml` defines.
 pub fn items(
-    selected: &[String],
-    only_platforms: &[String],
-    tenants: &[String],
-    strategies: &[StatusStrategy],
+    scope: &Scope<'_>,
     workspace: &Workspace,
     owned: &Owned,
     root: &Path,
     rules: &[Expected],
 ) -> Vec<Item> {
-    if !compares_platform(only_platforms, &plan::enabled_with(&owned.config, &[])) {
-        return Vec::new();
+    let enabled = plan::enabled_with(&owned.config, &[]);
+    let mut found = Vec::new();
+    if compares_platform(PLATFORM, scope.only_platforms, &enabled) {
+        found.extend(sysdig_items(scope, workspace, owned, root, rules));
     }
-    let in_scope = tenants_in_scope(owned, tenants, strategies);
+    if compares_platform(deploy_macros::PLATFORM, scope.only_platforms, &enabled)
+        && wanted(scope.selected, splunk_kinds::SEARCH_MACRO)
+    {
+        let in_scope = tenants_in_scope(
+            owned,
+            deploy_macros::PLATFORM,
+            scope.tenants,
+            scope.strategies,
+        );
+        let names: Vec<&str> = in_scope.iter().map(|table| table.name.as_str()).collect();
+        found.extend(splunk_macros(workspace, owned, scope.env, &names));
+    }
+    found
+}
+
+/// Sysdig's three kinds.
+fn sysdig_items(
+    scope: &Scope<'_>,
+    workspace: &Workspace,
+    owned: &Owned,
+    root: &Path,
+    rules: &[Expected],
+) -> Vec<Item> {
+    let selected = scope.selected;
+    let in_scope = tenants_in_scope(owned, PLATFORM, scope.tenants, scope.strategies);
     let names: Vec<&str> = in_scope.iter().map(|table| table.name.as_str()).collect();
     let mut found = Vec::new();
     if wanted(selected, kinds::FALCO_DEFINITION) {
@@ -159,31 +220,56 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         keys: &[],
         rules: &none,
     });
-    run.items
+    let issues: Vec<(&str, String)> = run
+        .issues
         .iter()
-        .filter(|item| in_scope.contains(&item.tenant.as_str()))
-        .filter_map(|item| {
-            let content = item.want.as_ref().map(deploy_definitions::content);
-            if content.is_none() && !item.key.append {
-                return None;
-            }
-            let request = kinds::falco_request(
-                item.key.kind,
-                &item.key.name,
-                item.key.append,
-                item.recorded.as_ref().map(|recorded| recorded.id.clone()),
-                content.as_ref(),
-            );
-            // An entry to write that the state does not record was never
-            // deployed, or its state was lost.
-            let deployed = content.is_none() || item.recorded.is_some();
-            let key = key_of(&request);
-            Some(Item {
-                expected: expected(&item.tenant, kinds::FALCO_DEFINITION, &item.key.name, key),
-                request: deployed.then_some(request),
-            })
-        })
-        .collect()
+        .map(|issue| (issue.code, issue.message.clone()))
+        .collect();
+    let states = |tenant: &str| {
+        opentide_workspace::sysdig_falco::load_state(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            tenant,
+        )
+        .err()
+        .map(|error| (error.code, error.message))
+    };
+    let mut found = unplanned(
+        PLATFORM,
+        kinds::FALCO_DEFINITION,
+        in_scope,
+        &issues,
+        &states,
+    );
+    found.extend(
+        run.items
+            .iter()
+            .filter(|item| in_scope.contains(&item.tenant.as_str()))
+            .filter_map(|item| {
+                let content = item.want.as_ref().map(deploy_definitions::content);
+                if content.is_none() && !item.key.append {
+                    return None;
+                }
+                let request = kinds::falco_request(
+                    item.key.kind,
+                    &item.key.name,
+                    item.key.append,
+                    item.recorded.as_ref().map(|recorded| recorded.id.clone()),
+                    content.as_ref(),
+                );
+                // An entry to write that the state does not record was never
+                // deployed, or its state was lost.
+                let deployed = content.is_none() || item.recorded.is_some();
+                let key = key_of(&request);
+                Some(Item {
+                    expected: expected(&item.tenant, kinds::FALCO_DEFINITION, &item.key.name, key),
+                    request: deployed.then_some(request),
+                    note: None,
+                    unread: None,
+                })
+            }),
+    );
+    found
 }
 
 /// A rule's memberships, for each rule the dry run plans for a Sysdig tenant
@@ -230,6 +316,8 @@ fn memberships(root: &Path, rules: &[Expected], in_scope: &[&str]) -> Vec<Item> 
             Some(Item {
                 expected,
                 request: Some(request),
+                note: None,
+                unread: None,
             })
         })
         .collect()
@@ -256,8 +344,127 @@ fn policy_names(in_scope: &[&opentide_compile::config::Tenant]) -> Vec<Item> {
             found.push(Item {
                 expected: expected(&table.name, kinds::POLICY_NAME, label, key),
                 request: Some(request),
+                note: None,
+                unread: None,
             });
         }
+    }
+    found
+}
+
+/// The search macros of `platforms/splunk.toml` on each tenant, as the
+/// deploy of a full run plans them ([`deploy_macros::plan`]): an enabled entry
+/// the state file records is read and compared with what the entry would
+/// send; one it does not record was never deployed (`not_deployed`), or its
+/// state was lost. A macro the state records and the file no longer holds for
+/// the tenant is retirable, not drift: it is noted, not read. A macro the
+/// tenant holds that neither records (an app's own, one made in Splunk Web)
+/// is never compared.
+fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&str]) -> Vec<Item> {
+    let runs = [StatusStrategy::Release, StatusStrategy::Preview];
+    let none = IndexMap::new();
+    let run = deploy_macros::plan(&deploy_macros::Search {
+        workspace,
+        owned,
+        runs: &runs,
+        platform: Some(deploy_macros::PLATFORM),
+        retire: false,
+        selecting: false,
+        keys: &[],
+        rules: &none,
+        env,
+    });
+    let issues: Vec<(&str, String)> = run
+        .issues
+        .iter()
+        .map(|issue| (issue.code, issue.message.clone()))
+        .collect();
+    let states = |tenant: &str| {
+        opentide_connectors::splunk::macros::load_state(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            tenant,
+        )
+        .err()
+        .map(|error| (error.code, error.message))
+    };
+    let mut found = unplanned(
+        deploy_macros::PLATFORM,
+        splunk_kinds::SEARCH_MACRO,
+        in_scope,
+        &issues,
+        &states,
+    );
+    found.extend(
+        run.items
+            .iter()
+            .filter(|item| in_scope.contains(&item.tenant.as_str()))
+            .map(|item| {
+                let expected = expected_on(
+                    deploy_macros::PLATFORM,
+                    &item.tenant,
+                    splunk_kinds::SEARCH_MACRO,
+                    &item.identity.name,
+                    splunk_kinds::macro_key(&item.identity),
+                );
+                match &item.want {
+                    Some(want) => Item {
+                        expected,
+                        request: item
+                            .recorded
+                            .is_some()
+                            .then(|| splunk_kinds::macro_request(want)),
+                        note: None,
+                        unread: None,
+                    },
+                    None => Item {
+                        expected,
+                        request: None,
+                        note: Some(splunk_kinds::RETIRABLE),
+                        unread: None,
+                    },
+                }
+            }),
+    );
+    found
+}
+
+/// The plan's *issues* as `unreadable` items of *kind* on *platform*: one
+/// whose state file *state_error* refuses on a tenant in scope is that
+/// tenant's alone; any other (the file breaks a constraint, and nothing is
+/// planned) is every tenant's in scope.
+fn unplanned(
+    platform: &str,
+    kind: &'static str,
+    in_scope: &[&str],
+    issues: &[(&str, String)],
+    state_error: &dyn Fn(&str) -> Option<(&'static str, String)>,
+) -> Vec<Item> {
+    if issues.is_empty() {
+        return Vec::new();
+    }
+    let states: Vec<(&str, (&'static str, String))> = in_scope
+        .iter()
+        .filter_map(|tenant| state_error(tenant).map(|error| (*tenant, error)))
+        .collect();
+    let item = |tenant: &str, code: &str, message: &str| Item {
+        expected: expected_on(platform, tenant, kind, code, Json::Null),
+        request: None,
+        note: None,
+        unread: Some(format!("{code}: {message}")),
+    };
+    let mut found: Vec<Item> = states
+        .iter()
+        .map(|(tenant, (code, message))| item(tenant, code, message))
+        .collect();
+    for (code, message) in issues {
+        // A state file's issue, of a tenant in scope or not, is that
+        // tenant's.
+        let of_a_state = states.iter().any(|(_, (_, held))| held == message) || in_scope.is_empty();
+        if of_a_state || message.contains(".opentide/states/") {
+            continue;
+        }
+        found.extend(in_scope.iter().map(|tenant| item(tenant, code, message)));
     }
     found
 }
@@ -278,32 +485,47 @@ fn bare(item: &Item, state: &'static str, reason: Option<String>) -> Finding {
 
 /// Reads every item on every tenant, tenant by tenant, as the rules are read:
 /// a failure of the tenant ends the reads of it, and an item the platform has
-/// no read-back for is `unsupported`.
+/// no read-back for is `unsupported`. A noted item is not read: it is
+/// `in_sync`, with its note.
 pub fn audit(items: &[Item], owned: &Owned, cx: &Context<'_>, registry: &Registry) -> Vec<Finding> {
     let environment = Environment::from_pairs(cx.env.iter());
-    let mut by_tenant: IndexMap<&str, Vec<&Item>> = IndexMap::new();
+    let mut by_tenant: IndexMap<(&str, &str), Vec<&Item>> = IndexMap::new();
+    let mut findings = Vec::new();
     for item in items {
+        if let Some(reason) = &item.unread {
+            findings.push(bare(item, "unreadable", Some(reason.clone())));
+            continue;
+        }
+        // A noted object is not read: its finding is the note alone.
+        if let Some(note) = item.note {
+            let mut finding = bare(item, "in_sync", None);
+            finding.info.push(note);
+            findings.push(finding);
+            continue;
+        }
         by_tenant
-            .entry(item.expected.tenant.as_str())
+            .entry((
+                item.expected.platform.as_str(),
+                item.expected.tenant.as_str(),
+            ))
             .or_default()
             .push(item);
     }
-    let kind_auditor = registry
-        .get(PLATFORM)
-        .and_then(|connector| connector.kind_auditor());
-    let mut findings = Vec::new();
-    for (tenant, items) in by_tenant {
-        let Some(kind_auditor) = kind_auditor else {
+    for ((platform, tenant), items) in by_tenant {
+        let Some(kind_auditor) = registry
+            .get(platform)
+            .and_then(|connector| connector.kind_auditor())
+        else {
             findings.extend(items.iter().map(|item| bare(item, "unsupported", None)));
             continue;
         };
-        let setup = plan::tenants(&owned.config, &PlatformKey::new(PLATFORM))
+        let setup = plan::tenants(&owned.config, &PlatformKey::new(platform))
             .iter()
             .find(|table| table.name == tenant)
             .and_then(|table| table.setup.as_object().cloned())
             .unwrap_or_default();
         findings.extend(audit_tenant(
-            tenant,
+            (platform, tenant),
             &setup,
             &items,
             kind_auditor,
@@ -316,7 +538,7 @@ pub fn audit(items: &[Item], owned: &Owned, cx: &Context<'_>, registry: &Registr
 
 /// One tenant: opened as a deploy opens it, then each item read.
 fn audit_tenant(
-    tenant: &str,
+    (platform, tenant): (&str, &str),
     setup: &opentide_core::json::Object,
     items: &[&Item],
     kind_auditor: &dyn KindAuditor,
@@ -333,7 +555,7 @@ fn audit_tenant(
         return unchecked("interrupted".into());
     }
     let (connected, http) = match opentide_connectors::deploy_connection(
-        PLATFORM,
+        platform,
         tenant,
         setup,
         environment,
@@ -460,15 +682,27 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let enabled = names(&["datadog", "sysdig"]);
-        assert!(compares_platform(&[], &enabled));
-        assert!(compares_platform(&names(&["sysdig"]), &enabled));
-        assert!(compares_platform(&names(&["datadog", "sysdig"]), &enabled));
-        assert!(!compares_platform(&names(&["datadog"]), &enabled));
+        assert!(compares_platform("sysdig", &[], &enabled));
+        assert!(compares_platform("sysdig", &names(&["sysdig"]), &enabled));
+        assert!(compares_platform(
+            "sysdig",
+            &names(&["datadog", "sysdig"]),
+            &enabled
+        ));
+        assert!(!compares_platform("sysdig", &names(&["datadog"]), &enabled));
         // Not enabled: nothing to read, named or not.
         let datadog = names(&["datadog"]);
-        assert!(!compares_platform(&[], &datadog));
-        assert!(!compares_platform(&names(&["sysdig"]), &datadog));
-        assert!(!compares_platform(&[], &[]));
+        assert!(!compares_platform("sysdig", &[], &datadog));
+        assert!(!compares_platform("sysdig", &names(&["sysdig"]), &datadog));
+        assert!(!compares_platform("sysdig", &[], &[]));
+        // Each platform by its own name.
+        assert!(!compares_platform("splunk", &[], &enabled));
+        assert!(compares_platform("splunk", &[], &names(&["splunk"])));
+        assert!(!compares_platform(
+            "splunk",
+            &names(&["sysdig"]),
+            &names(&["splunk", "sysdig"])
+        ));
     }
 
     /// A Sysdig rule that deployment state binds is read as the membership
@@ -555,5 +789,60 @@ mod tests {
             key_of(&policy),
             Json::object([("policy_id", Json::str("42"))])
         );
+    }
+
+    #[test]
+    fn a_plans_issues_are_unreadable_on_the_tenants_they_concern() {
+        let state = |tenant: &str| {
+            (tenant == "b").then(|| {
+                (
+                    "deployment_state_shape",
+                    "/ws/.opentide/states/sysdig-falco/b.json cannot be read".to_owned(),
+                )
+            })
+        };
+        let issues = [
+            (
+                "deployment_state_shape",
+                "/ws/.opentide/states/sysdig-falco/b.json cannot be read".to_owned(),
+            ),
+            (
+                "deployment_state_shape",
+                "/ws/.opentide/states/sysdig-falco/other.json cannot be read".to_owned(),
+            ),
+        ];
+        let found = unplanned(
+            PLATFORM,
+            kinds::FALCO_DEFINITION,
+            &["a", "b"],
+            &issues,
+            &state,
+        );
+        let seen: Vec<(&str, Option<&str>)> = found
+            .iter()
+            .map(|item| (item.expected.tenant.as_str(), item.unread.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            [(
+                "b",
+                Some(
+                    "deployment_state_shape: /ws/.opentide/states/sysdig-falco/b.json cannot be read"
+                )
+            )]
+        );
+        // A file's issue is every tenant's in scope.
+        let file = [("sysdig_falco_duplicate", "two entries".to_owned())];
+        let found = unplanned(
+            PLATFORM,
+            kinds::FALCO_DEFINITION,
+            &["a", "b"],
+            &file,
+            &|_| None,
+        );
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|item| item.request.is_none()
+            && item.unread.as_deref() == Some("sysdig_falco_duplicate: two entries")));
+        assert!(unplanned(PLATFORM, kinds::FALCO_DEFINITION, &["a"], &[], &state).is_empty());
     }
 }

@@ -150,10 +150,10 @@ fn definition_intent(p: &Planner<'_>, index: usize, finding: &Finding) -> Result
         id: 0,
         findings: vec![index],
         file,
-        op: FileOp::Toml(Op {
-            path: vec![Seg::key(array), Seg::Index(at), Seg::key(field)],
-            value: held_value(finding, field)?,
-        }),
+        op: FileOp::Toml(Op::set(
+            vec![Seg::key(array), Seg::Index(at), Seg::key(field)],
+            held_value(finding, field)?,
+        )),
         checks: Vec::new(),
     })
 }
@@ -254,8 +254,8 @@ pub(super) fn policy_name(p: &mut Planner<'_>, index: usize, finding: &Finding) 
         id: 0,
         findings: vec![index],
         file,
-        op: FileOp::Toml(Op {
-            path: vec![
+        op: FileOp::Toml(Op::set(
+            vec![
                 Seg::key("tenants"),
                 Seg::Index(tenant_at),
                 Seg::key("setup"),
@@ -263,8 +263,8 @@ pub(super) fn policy_name(p: &mut Planner<'_>, index: usize, finding: &Finding) 
                 Seg::Index(policy_at),
                 Seg::key("name"),
             ],
-            value: New::Text(name.to_owned()),
-        }),
+            New::Text(name.to_owned()),
+        )),
         checks: Vec::new(),
     });
 }

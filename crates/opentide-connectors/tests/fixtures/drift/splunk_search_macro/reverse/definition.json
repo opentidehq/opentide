@@ -1,0 +1,5 @@
+{
+  "field": "definition",
+  "held": "index=wineventlog EventCode=4688",
+  "text": "index=wineventlog EventCode=4688"
+}

@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/servicesNS/nobody/search/configs/conf-macros/corp_windows_process/acl",
+  "query": {
+    "output_mode": "json"
+  },
+  "content_type": "application/x-www-form-urlencoded",
+  "body": {
+    "owner": "nobody",
+    "sharing": "global",
+    "perms.read": "*",
+    "perms.write": "admin,power"
+  }
+}

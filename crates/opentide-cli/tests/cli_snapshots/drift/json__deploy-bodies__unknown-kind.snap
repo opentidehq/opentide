@@ -9,16 +9,16 @@ exit: 2
 {
   "command": "drift",
   "duration_ms": 0,
-  "error": "--kind must be one of the registered kinds (rule, sysdig_falco_definition, sysdig_policy_membership, sysdig_policy_name), not macro",
+  "error": "--kind must be one of the registered kinds (rule, sysdig_falco_definition, sysdig_policy_membership, sysdig_policy_name, splunk_search_macro), not macro",
   "exit_code": 2,
   "failure": {
     "argument": "--kind",
     "code": "usage_invalid_choice",
     "crash_log": null,
-    "message": "--kind must be one of the registered kinds (rule, sysdig_falco_definition, sysdig_policy_membership, sysdig_policy_name), not macro",
+    "message": "--kind must be one of the registered kinds (rule, sysdig_falco_definition, sysdig_policy_membership, sysdig_policy_name, splunk_search_macro), not macro",
     "suggestion": null
   },
-  "message": "--kind must be one of the registered kinds (rule, sysdig_falco_definition, sysdig_policy_membership, sysdig_policy_name), not macro",
+  "message": "--kind must be one of the registered kinds (rule, sysdig_falco_definition, sysdig_policy_membership, sysdig_policy_name, splunk_search_macro), not macro",
   "next_actions": [],
   "ok": false,
   "schema_version": 1,
