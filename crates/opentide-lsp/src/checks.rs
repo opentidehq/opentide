@@ -350,6 +350,31 @@ impl RootChecks {
         self.scope.clone()
     }
 
+    /// Each family's object folder at `root` (resolved, [`resolve`](Self::resolve)):
+    /// the folders `validate` indexes. Those the loaded workspace read, else,
+    /// while it has not loaded (a thread of its own is reading it, or nothing
+    /// has asked yet), those the configuration resolves to now, read from the
+    /// root's `.opentide/configurations` and no object file: a few small
+    /// files, so a request need not wait for the load to know which files
+    /// count. Empty while the configuration does not resolve, as `validate`
+    /// indexes nothing then.
+    pub(crate) fn object_families(&self, root: &Path) -> Vec<(String, PathBuf)> {
+        if !self.scope.families.is_empty() {
+            return self.scope.families.clone();
+        }
+        let fs: &dyn FileSystem = &*self.fs;
+        let roots = opentide_workspace::root::resolve(fs, &open_options(root).roots);
+        opentide_workspace::config::load(fs, &roots)
+            .map(|configuration| {
+                configuration
+                    .object_folders
+                    .into_iter()
+                    .filter_map(|folder| Some((folder.family, folder.path?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Take [`WatchScope`] from the workspace as it is.
     fn note_scope(&mut self) {
         let Some(workspace) = self.workspace.as_ref() else {

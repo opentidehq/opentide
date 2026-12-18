@@ -658,3 +658,75 @@ fn a_top_level_only_objective_and_a_numeric_definition_are_in_the_library() {
         [("Top Level::Only top", S3), ("Top Level::Number", "5")]
     );
 }
+
+/// The same before the root's workspace has loaded (#4072): the folders that
+/// count come from the configuration, so the first request already names the
+/// owner `validate` names.
+#[test]
+fn a_nested_open_buffer_does_not_own_a_signal_before_the_workspace_has_loaded() {
+    let scratch = Scratch::new("signal-nested-early");
+    let root = &scratch.0;
+    let objectives = root.join("objects/objectives");
+    std::fs::create_dir_all(objectives.join("archive")).unwrap();
+    let owner_text = |name: &str, uuid: &str| {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: objective::1.1\n  tlp: amber\nobjective:\n  signals:\n    - name: LSASS read\n      uuid: {S1}\n"
+        )
+    };
+    // `archive/old.yaml` sorts before `z-owner.yaml`.
+    std::fs::write(
+        objectives.join("z-owner.yaml"),
+        owner_text("Z Owner", "00000000-0000-4000-8002-0000000000a1"),
+    )
+    .unwrap();
+    let old_uri = file_uri(&objectives.join("archive/old.yaml"));
+    let consumer_uri = file_uri(&objectives.join("c-consumer.yaml"));
+    let z_uri = file_uri(&objectives.join("z-owner.yaml"));
+    let consumer = format!(
+        "name: Consumer\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a3\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: {S1}\n"
+    );
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "processId": null, "rootUri": file_uri(root), "capabilities": {} }),
+    );
+    lsp.notify("initialized", json!({}));
+    for (uri, text) in [
+        (
+            old_uri.as_str(),
+            owner_text("Old Owner", "00000000-0000-4000-8002-0000000000a2"),
+        ),
+        (consumer_uri.as_str(), consumer.clone()),
+    ] {
+        lsp.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+        );
+    }
+    // No wait: the first request is answered from the configuration, not
+    // from a workspace that may still be loading on its thread.
+    let at = span(&consumer, S1, 0);
+    let hover = lsp.request("textDocument/hover", position(&consumer_uri, at, 5));
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("Owner: **Z Owner**"), "{value}");
+    let def = lsp.request("textDocument/definition", position(&consumer_uri, at, 5));
+    assert_eq!(def["result"]["uri"], z_uri, "{def}");
+    // The library offered is the one `validate` has: `Z Owner`'s signal.
+    let typing_uri = file_uri(&objectives.join("d-typing.yaml"));
+    let typing = "name: Typing\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a4\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": typing_uri, "languageId": "opentide-yaml", "version": 1, "text": typing } }),
+    );
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": typing_uri }, "position": { "line": 6, "character": 13 } }),
+    );
+    let items = reply["result"]
+        .as_array()
+        .or_else(|| reply["result"]["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["Z Owner::LSASS read"]);
+}

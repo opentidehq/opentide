@@ -1401,22 +1401,32 @@ impl WorkspaceHost for SessionHost<'_> {
         Some(self.indexed().0)
     }
 
-    /// The root's object folders as the workspace resolved them, spelled as
-    /// the editor spells the root: what `validate` indexes. `None` before
-    /// the workspace has loaded, outside every root, and while the
-    /// configuration does not resolve.
+    /// The root's object folders, spelled as the editor spells the root: what
+    /// `validate` indexes, which decides whose claim on a signal's UUID is the
+    /// first. The folders the workspace read, else (before it has loaded) the
+    /// ones the configuration resolves to now ([`RootChecks::object_families`]),
+    /// so the answer is the same as soon as the document is open.
+    ///
+    /// `None` outside every root, where no configuration says which folders are
+    /// object folders and `validate` runs on nothing: the library then counts
+    /// every object the editor knows under its schema's family
+    /// ([`SignalLibrary::new`](opentide_analysis::tide::SignalLibrary::new)),
+    /// the best that can be said of a loose file. Also `None` while the
+    /// configuration does not resolve (`validate` stops on it, indexing nothing).
     fn signal_scope(&self) -> Option<opentide_analysis::tide::SignalScope> {
         let root = self.root.and_then(|i| self.session.roots.get(i))?;
         let checks = root.checks.try_borrow().ok()?;
-        let scope = checks.watch_scope();
         let resolved_root = checks.resolve(&root.path);
-        let folders = scope.families.into_iter().map(|(family, folder)| {
-            let folder = match folder.strip_prefix(&resolved_root) {
-                Ok(under) => root.path.join(under),
-                Err(_) => folder,
-            };
-            (family, folder)
-        });
+        let folders = checks
+            .object_families(&resolved_root)
+            .into_iter()
+            .map(|(family, folder)| {
+                let folder = match folder.strip_prefix(&resolved_root) {
+                    Ok(under) => root.path.join(under),
+                    Err(_) => folder,
+                };
+                (family, folder)
+            });
         let scope = opentide_analysis::tide::SignalScope::new(folders);
         (!scope.is_empty()).then_some(scope)
     }
@@ -3773,6 +3783,59 @@ mod tests {
             warned[0].starts_with("Sysdig snapshot of eu3 not read"),
             "{warned:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #4072: before a root's workspace has loaded, the folders that name
+    /// a signal's owner are the ones its configuration resolves to (a
+    /// `paths.toml` that moved the objectives included), not every object the
+    /// editor knows; outside every root there is no configuration to read.
+    #[test]
+    fn the_signal_scope_comes_from_the_configuration_before_the_workspace_loads() {
+        use opentide_analysis::WorkspaceHost;
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-lsp-scope-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let configurations = dir.join(".opentide/configurations");
+        std::fs::create_dir_all(&configurations).unwrap();
+        std::fs::write(
+            configurations.join("paths.toml"),
+            "[paths.objects]\nobjective = \"detections/objectives/\"\n",
+        )
+        .unwrap();
+        let mut session = Session::default();
+        session.roots.push(Root::new(dir.clone()));
+        let at = |path: &str| {
+            let object = opentide_analysis::tide::index_object(
+                &dir.join(path).display().to_string(),
+                "name: n\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.1\n",
+            )
+            .unwrap();
+            let host = session.host(Some(0));
+            // Nothing has loaded the workspace: no folders known the old way.
+            assert!(
+                session.roots[0]
+                    .checks
+                    .borrow()
+                    .watch_scope()
+                    .families
+                    .is_empty()
+            );
+            let scope = host.signal_scope().expect("a scope before the load");
+            scope.family_of(&object).map(str::to_owned)
+        };
+        assert_eq!(
+            at("detections/objectives/a.yaml").as_deref(),
+            Some("objective")
+        );
+        assert_eq!(at("objects/objectives/a.yaml"), None);
+        assert_eq!(at("detections/objectives/nested/a.yaml"), None);
+        // Outside every root there is no configuration: no scope, and the
+        // library files objects under their schema's family.
+        assert!(session.host(None).signal_scope().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
