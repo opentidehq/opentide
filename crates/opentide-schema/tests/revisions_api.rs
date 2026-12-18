@@ -33,7 +33,7 @@ fn an_unknown_threat_revision_is_checked_against_the_newest() {
     let text = THREAT.replace("threat::1.0", "threat::2.0") + "extra: 1\n";
     let document = node::load(&text).unwrap();
     let read = revisions::read(&document, "threat").unwrap();
-    assert_eq!(read.selection.revision().identifier, "threat::1.0");
+    assert_eq!(read.selection.revision().identifier, "threat::1.1");
     let errors = read.result.unwrap_err();
     let paths: Vec<String> = errors.iter().map(|e| e.field_path().join(".")).collect();
     assert_eq!(paths, ["metadata.schema"]);

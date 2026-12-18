@@ -7,7 +7,8 @@ exit: 0
 view: diagnostics (code, severity, file, line, column and counts; a warning's text; log events by name; no other message text)
 
 ━━━ stdout · json
-findings: 0
+findings: 1
+  chaining_relation_deprecated | warning | <WS>/objects/threats/staged-implant-threat-0015.yaml | 40 | 17
 exit_code: 0
 report.stats.objects_checked: 110
 report.stats.queries_checked: 131
@@ -17,11 +18,13 @@ summary.files: 0
 summary.fixable: 0
 summary.objects: 110
 summary.queries: 131
-summary.warning_files: 0
-summary.warnings: 0
+summary.warning_files: 1
+summary.warnings: 1
 next_actions[]: 0 items
 report.issues[]: 0 items
-report.warnings[]: 0 items
+report.warnings[]: 1 items
+warnings[]: 1 items
+warnings[]: Validation reported warnings
 checks.configuration.status: passed x1
 checks.id-uniqueness.status: passed x1
 checks.queries.status: passed x1
