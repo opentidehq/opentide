@@ -239,28 +239,4 @@ class GraylogContainer(Target):
             yield GraylogSession(exports)
 
 
-_TAGS_6_3 = (
-    "Graylog 6.3 returns no `tags` on an event definition, so `opentide drift` reports a freshly "
-    "deployed rule drifted (difference `tags`: expected the opentide tags, observed null); "
-    "https://github.com/opentidehq/opentide/issues/3994"
-)
-
-TARGETS = [
-    GraylogContainer(
-        "6.3",
-        known_failures=dict.fromkeys(
-            (
-                "confirm_drift",
-                "update_drift",
-                "drift_detect",
-                "drift_fix",
-                "drift_missing",
-                "graylog_aggregation",
-                "disable_drift",
-                "delete_drift",
-            ),
-            _TAGS_6_3,
-        ),
-    ),
-    GraylogContainer("7.2"),
-]
+TARGETS = [GraylogContainer("6.3"), GraylogContainer("7.2")]

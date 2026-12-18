@@ -164,8 +164,4 @@ has the options, how to write a target, and the groups.
 
 **Known failures** are product defects this tier found: a target lists the step and the issue
 (`known_failures`), the step is reported `known_failure` and does not fail the night, and a listed
-step that starts to pass **fails** it until the entry is removed. Today:
-
-| Target | Step | Cause | Issue |
-|---|---|---|---|
-| `graylog-6.3` | `confirm_drift`, `update_drift`, `drift_detect`, `drift_fix`, `drift_missing`, `graylog_aggregation`, `disable_drift`, `delete_drift` | Graylog 6.3 returns no `tags` on an event definition, so `opentide drift` reports every freshly deployed rule drifted (difference `tags`, observed null); Graylog 7.2 passes the same steps | [#3994](https://github.com/opentidehq/opentide/issues/3994) |
+step that starts to pass **fails** it until the entry is removed. None today (Graylog 6.3's drift, [#3994](https://github.com/opentidehq/opentide/issues/3994), was the last).
