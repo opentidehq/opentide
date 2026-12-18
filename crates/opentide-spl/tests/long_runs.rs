@@ -95,7 +95,9 @@ fn broken_inputs_are_linear() {
         ("a backslash run before a quote", |n| {
             format!("a={}\"", "\\".repeat(n))
         }),
-        ("escaped quotes in a word", |n| format!("a={}", "\\\"".repeat(n))),
+        ("escaped quotes in a word", |n| {
+            format!("a={}", "\\\"".repeat(n))
+        }),
         ("a backslash run, a quote, again", |n| {
             "a=\\\\\\\\\"b ".repeat(n)
         }),
