@@ -420,6 +420,20 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_stream_name_names_no_stream() {
+        let reads = |block: &str| {
+            extract(&Json::parse(block).unwrap(), &Json::parse("{}").unwrap())
+                .unwrap()
+                .reads_tenant_default
+        };
+        assert!(reads(r#"{"query":"x","streams":""}"#));
+        assert!(reads(r#"{"query":"x","streams":[""]}"#));
+        assert!(!reads(r#"{"query":"x","streams":["", "a"]}"#));
+        assert_eq!(list(Some(&Json::Str(String::new()))), Vec::<String>::new());
+        assert_eq!(list(Some(&Json::Str("a".into()))), vec!["a".to_owned()]);
+    }
+
+    #[test]
     fn the_scope_is_the_streams_the_block_names_not_the_tenants() {
         let scope = |block: &str, setup: &str| {
             extract(&Json::parse(block).unwrap(), &Json::parse(setup).unwrap())

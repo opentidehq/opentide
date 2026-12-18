@@ -1252,6 +1252,15 @@ mod tests {
         assert!(gone("FROM a | DROP @timestamp | EVAL x = 1 | WHERE x == 1"));
     }
 
+    /// A command that may add columns says nothing while the column is still
+    /// there: a later `DROP` or `KEEP` still removes it.
+    #[test]
+    fn a_command_that_may_add_columns_before_the_removal_does_not_hide_it() {
+        assert!(gone("FROM a | ENRICH p | DROP @timestamp"));
+        assert!(gone("FROM a | DISSECT m \"%{x} y\" | KEEP host.name"));
+        assert!(!gone("FROM a | ENRICH p | DROP host.name"));
+    }
+
     #[test]
     fn the_known_columns_decide_when_they_are_known() {
         assert!(gone("ROW a = 1"));

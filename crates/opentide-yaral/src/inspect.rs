@@ -323,6 +323,17 @@ mod tests {
         assert!(found[1].is_open());
     }
 
+    /// A comparison binds only a field to a literal: a right side that is an
+    /// expression beginning with a string is not that literal.
+    #[test]
+    fn a_string_expression_on_the_right_binds_nothing() {
+        assert_eq!(
+            sources("    $e.metadata.event_type = \"A\" + \"B\""),
+            Some(vec![one("$e", &[], &[])])
+        );
+        assert!(one("$e", &[], &[]).is_open());
+    }
+
     #[test]
     fn text_that_is_not_a_rule_or_does_not_parse_has_no_sources() {
         assert_eq!(event_sources("not a rule"), None);
