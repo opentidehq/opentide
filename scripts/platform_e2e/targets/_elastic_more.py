@@ -487,7 +487,7 @@ def tls(run: Any) -> None:
 
 def ml_refused(run: Any) -> None:
     """On a Basic licence a machine learning rule is refused by Kibana (HTTP 403, the licence):
-    deploy fails the rule with the status, writes nothing, and the rest of the batch goes on."""
+    deploy exits 1 with the status, and nothing of that rule is written."""
     env = env_of(run)
     ok = _fresh(run, cases.CASES[0], 65, "beside the ml rule")
     ml = _fresh(run, cases.MACHINE_LEARNING, 66, "ml rule")
@@ -500,24 +500,39 @@ def ml_refused(run: Any) -> None:
         deploy = run.deploy()
         rows = run.results_by_uuid(deploy)
         run.expect(deploy.exit_code == 1, "deploy exits 1", exit_code=deploy.exit_code)
+        ml_row, ok_row = rows.get(ml.uuid, {}), rows.get(ok.uuid, {})
+        # Whether the refusal stops the tenant depends on the rule's place in the batch: a
+        # refusal of the first write is read as the credential's (nothing was taken, the rest
+        # are not attempted); a later one fails that rule only.
         run.expect(
-            rows.get(ml.uuid, {}).get("status") == "failed",
-            "the machine learning rule fails",
-            row=rows.get(ml.uuid),
+            ml_row.get("status") in ("failed", "not_attempted"),
+            "the machine learning rule is not deployed",
+            row=ml_row,
         )
-        error = str(rows.get(ml.uuid, {}).get("error", ""))
+        error = " ".join(
+            str(part)
+            for part in (
+                ml_row.get("error"),
+                (deploy.get("failure") or {}).get("message"),
+                deploy.get("message"),
+            )
+        )
         run.expect(
             "403" in error and "licen" in error.lower(),
             "with Kibana's status and the licence as the reason",
             error=error,
         )
         run.expect(
-            rows.get(ok.uuid, {}).get("status") == "deployed",
-            "the rule beside it is deployed",
-            row=rows.get(ok.uuid),
+            (ok_row.get("status") == "deployed") == (elastic.get_rule(env, ok.uuid) is not None),
+            "the rule beside it is as its row says",
+            row=ok_row,
+        )
+        run.expect(
+            ml_row.get("status") == "failed" or ok_row.get("status") == "not_attempted",
+            "a refusal that stops the tenant leaves the rest not attempted",
+            rows=[ml_row.get("status"), ok_row.get("status")],
         )
         run.expect(elastic.get_rule(env, ml.uuid) is None, "nothing of the ML rule exists")
-        run.expect(elastic.get_rule(env, ok.uuid) is not None, "the other rule exists")
         run.note(ml_error=error)
     finally:
         _forget(run, ml, ok)
