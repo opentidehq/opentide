@@ -1451,11 +1451,7 @@ mod tests {
             1,
             "objective::1.0",
             "",
-            &format!(
-                "{}{}",
-                def("accent", "x-\u{c9}"),
-                def("capital", "ABC")
-            ),
+            &format!("{}{}", def("accent", "x-\u{c9}"), def("capital", "ABC")),
         );
         let workspace = [o];
         let library = SignalLibrary::new(&workspace);
@@ -1663,7 +1659,10 @@ mod tests {
             library.object(&top_uuid.to_uppercase()).unwrap().path,
             "/w/b.yaml"
         );
-        assert!(library.object(B).is_none(), "`metadata.uuid` is claimed, not a key");
+        assert!(
+            library.object(B).is_none(),
+            "`metadata.uuid` is claimed, not a key"
+        );
         assert!(library.object_in("objective", B).is_none());
         assert!(crate::tide::definition(&workspace, top_uuid).is_some());
         assert!(crate::tide::definition(&workspace, B).is_none());

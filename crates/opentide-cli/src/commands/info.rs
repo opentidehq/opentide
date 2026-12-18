@@ -819,7 +819,9 @@ mod tests {
         let upper = "0000000C-0000-4000-8002-00000000000D";
         fs.write(
             "/ws/objects/objectives/o.yaml",
-            format!("metadata:\n  uuid: {upper}\nname: Lateral Movement\nobjective:\n  signals: []\n"),
+            format!(
+                "metadata:\n  uuid: {upper}\nname: Lateral Movement\nobjective:\n  signals: []\n"
+            ),
         );
         let workspace = Workspace::open(
             std::sync::Arc::clone(&fs) as std::sync::Arc<dyn FileSystem>,

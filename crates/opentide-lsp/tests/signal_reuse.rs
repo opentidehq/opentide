@@ -740,9 +740,8 @@ fn a_reference_goes_to_the_identifier_validate_indexes_an_object_under() {
     const META: &str = "00000000-0000-4000-8001-0000000000a2";
     let threat_uri = "file:///w/objects/threats/t.yaml";
     let objective_uri = "file:///w/objects/objectives/o.yaml";
-    let threat = format!(
-        "name: T\nuuid: {TOP}\nmetadata:\n  uuid: {META}\n  schema: threat::1.0\n"
-    );
+    let threat =
+        format!("name: T\nuuid: {TOP}\nmetadata:\n  uuid: {META}\n  schema: threat::1.0\n");
     let objective = format!(
         "name: O\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000b1\n  schema: objective::1.1\nobjective:\n  threats:\n    - {}\n    - {META}\n",
         TOP.to_uppercase()
@@ -777,13 +776,17 @@ fn a_reference_goes_to_the_identifier_validate_indexes_an_object_under() {
         "textDocument/hover",
         position(objective_uri, span(&objective, &upper, 0), 5),
     );
-    let value = hover["result"]["contents"]["value"].as_str().unwrap_or_default();
+    let value = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
     assert!(value.contains(TOP), "{hover}");
     let hover = lsp.request(
         "textDocument/hover",
         position(objective_uri, span(&objective, META, 0), 5),
     );
     // No object hover: what is left is the field's.
-    let value = hover["result"]["contents"]["value"].as_str().unwrap_or_default();
+    let value = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
     assert!(!value.contains(META) && !value.contains("**T**"), "{hover}");
 }

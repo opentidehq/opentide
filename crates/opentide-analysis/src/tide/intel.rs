@@ -133,12 +133,9 @@ pub fn hover_tide_scoped(
             // A reference names a library signal first, else an object, as `validate` resolves
             // it.
             if library.signal(&uuid).is_some() {
-                if let Some(md) = crate::tide::signals::signal_hover(
-                    &cursor,
-                    &uuid,
-                    &library,
-                    (source, offset),
-                ) {
+                if let Some(md) =
+                    crate::tide::signals::signal_hover(&cursor, &uuid, &library, (source, offset))
+                {
                     return Some(md);
                 }
             } else if let Some(o) = library.object(&uuid) {

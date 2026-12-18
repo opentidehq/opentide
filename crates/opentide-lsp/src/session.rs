@@ -3884,7 +3884,10 @@ mod tests {
     #[test]
     fn the_configuration_is_read_once_until_a_configuration_file_changes() {
         let (dir, session) = scoped_root("scope-cache");
-        write_paths(&dir, "[paths.objects]\nobjective = \"detections/objectives/\"\n");
+        write_paths(
+            &dir,
+            "[paths.objects]\nobjective = \"detections/objectives/\"\n",
+        );
         assert_eq!(
             scoped_folder(&session, &dir, "objective").as_deref(),
             Some("detections/objectives")
@@ -3899,16 +3902,25 @@ mod tests {
         );
         // A watcher's event for the file reads it again.
         let paths = dir.join(".opentide/configurations/paths.toml");
-        session.roots[0].checks.borrow_mut().changed([paths.clone()]);
+        session.roots[0]
+            .checks
+            .borrow_mut()
+            .changed([paths.clone()]);
         assert_eq!(
             scoped_folder(&session, &dir, "objective").as_deref(),
             Some("elsewhere")
         );
         // A configuration that never resolves is kept as nothing, until it is mended.
         write_paths(&dir, "[paths.objects\n");
-        session.roots[0].checks.borrow_mut().changed([paths.clone()]);
+        session.roots[0]
+            .checks
+            .borrow_mut()
+            .changed([paths.clone()]);
         assert_eq!(scoped_folder(&session, &dir, "objective"), None);
-        write_paths(&dir, "[paths.objects]\nobjective = \"detections/objectives/\"\n");
+        write_paths(
+            &dir,
+            "[paths.objects]\nobjective = \"detections/objectives/\"\n",
+        );
         session.roots[0].checks.borrow().disk().forget();
         assert_eq!(scoped_folder(&session, &dir, "objective"), None);
         session.roots[0].checks.borrow_mut().changed([paths]);
@@ -3925,11 +3937,18 @@ mod tests {
     #[test]
     fn a_configuration_that_breaks_after_a_load_leaves_no_scope() {
         let (dir, session) = scoped_root("scope-broken");
-        write_paths(&dir, "[paths.objects]\nobjective = \"detections/objectives/\"\n");
+        write_paths(
+            &dir,
+            "[paths.objects]\nobjective = \"detections/objectives/\"\n",
+        );
         let root = session.roots[0].checks.borrow().resolve(&dir);
         {
             let mut checks = session.roots[0].checks.borrow_mut();
-            assert!(checks.workspace(&root, crate::checks::Buffers::default()).is_some());
+            assert!(
+                checks
+                    .workspace(&root, crate::checks::Buffers::default())
+                    .is_some()
+            );
             assert!(!checks.object_families(&root).is_empty());
         }
         assert_eq!(
@@ -3939,12 +3958,19 @@ mod tests {
         // The file breaks and the watcher says so: no scope, before the workspace has taken it...
         write_paths(&dir, "[paths.objects\n");
         let paths = dir.join(".opentide/configurations/paths.toml");
-        session.roots[0].checks.borrow_mut().changed([paths.clone()]);
+        session.roots[0]
+            .checks
+            .borrow_mut()
+            .changed([paths.clone()]);
         assert_eq!(scoped_folder(&session, &dir, "objective"), None);
         // ...and after it refused the configuration.
         {
             let mut checks = session.roots[0].checks.borrow_mut();
-            assert!(checks.workspace(&root, crate::checks::Buffers::default()).is_none());
+            assert!(
+                checks
+                    .workspace(&root, crate::checks::Buffers::default())
+                    .is_none()
+            );
             assert!(checks.failure.is_some());
             assert!(checks.object_families(&root).is_empty());
             // The watchers keep the folders it read, while it is being mended.

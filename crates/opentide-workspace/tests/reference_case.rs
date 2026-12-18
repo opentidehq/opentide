@@ -110,7 +110,14 @@ mod reference_case {
         fs.write("/ws/objects/threats/c.yaml", "metadata:\n  uuid: CCC\n");
         let workspace = open(&fs);
         let mut index = (**workspace.index()).clone();
-        assert!(index.objects.get_mut("threat").unwrap().shift_remove("AAA").is_some());
+        assert!(
+            index
+                .objects
+                .get_mut("threat")
+                .unwrap()
+                .shift_remove("AAA")
+                .is_some()
+        );
         // `aaa` pointed at place 0, which is `bbb` now: it names nothing.
         assert!(index.object("threat", "aaa").is_none());
         // `ccc` pointed at place 2, which is out of range now: it is still found.

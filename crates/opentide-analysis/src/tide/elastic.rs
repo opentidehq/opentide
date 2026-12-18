@@ -372,9 +372,7 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
     }
     strings(body.and_then(|b| b.get("threats")))
         .iter()
-        .filter_map(|id| {
-            crate::tide::named_object(workspace, Some("threat"), id)
-        })
+        .filter_map(|id| crate::tide::named_object(workspace, Some("threat"), id))
         .flat_map(|t| {
             strings(
                 t.body

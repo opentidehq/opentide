@@ -927,7 +927,9 @@ impl IndexedObject {
 
     /// Whether the body names `uuid`, in any case (UUIDs compare without regard to case, RFC 0011).
     pub fn names(&self, uuid: &str) -> bool {
-        self.refs.iter().any(|r| opentide_core::ids::same_case(&r.uuid, uuid))
+        self.refs
+            .iter()
+            .any(|r| opentide_core::ids::same_case(&r.uuid, uuid))
     }
 }
 
@@ -2263,7 +2265,11 @@ mod same_uuid_tests {
         assert!(same_uuid("ABC", "abc"));
         assert!(same_uuid("x-\u{c9}", "X-\u{c9}"));
         assert!(!same_uuid("x-\u{c9}", "x-\u{e9}"));
-        let one = index_object("/w/a.yaml", "name: A\nmetadata:\n  uuid: x-\u{c9}\n  schema: threat::1.0\n").unwrap();
+        let one = index_object(
+            "/w/a.yaml",
+            "name: A\nmetadata:\n  uuid: x-\u{c9}\n  schema: threat::1.0\n",
+        )
+        .unwrap();
         let workspace = [one];
         assert!(definition(&workspace, "X-\u{c9}").is_some());
         assert!(definition(&workspace, "x-\u{e9}").is_none());
@@ -2283,12 +2289,17 @@ mod same_uuid_tests {
         )
         .unwrap();
         let rule = |model: &str| {
-            format!("name: R\nmetadata:\n  uuid: 0000abcd-0000-4000-8003-00000000000c\n  schema: rule::1.0\ndetection_model: {model}\n")
+            format!(
+                "name: R\nmetadata:\n  uuid: 0000abcd-0000-4000-8003-00000000000c\n  schema: rule::1.0\ndetection_model: {model}\n"
+            )
         };
         let workspace = [both];
         assert_eq!(workspace[0].uuid, A);
         assert_eq!(workspace[0].identifier.as_deref(), Some(TOP));
-        assert_eq!(definition(&workspace, &TOP.to_uppercase()).unwrap().path, "/w/t.yaml");
+        assert_eq!(
+            definition(&workspace, &TOP.to_uppercase()).unwrap().path,
+            "/w/t.yaml"
+        );
         assert!(definition(&workspace, A).is_none());
         let links = |model: &str| super::document_links(&rule(model), &workspace);
         assert_eq!(links(&TOP.to_uppercase()).len(), 1);

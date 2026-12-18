@@ -76,7 +76,13 @@ struct Lookup {
 fn mixed(uuid: &str) -> String {
     uuid.chars()
         .enumerate()
-        .map(|(at, c)| if at % 2 == 1 { c.to_ascii_uppercase() } else { c })
+        .map(|(at, c)| {
+            if at % 2 == 1 {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -153,7 +159,11 @@ fn compare(files: &[File]) -> Pair {
             .values()
             .flat_map(|family| family.values().map(|object| object.uuid.clone())),
     );
-    asked.extend(objects.iter().filter_map(|object| object.identifier.clone()));
+    asked.extend(
+        objects
+            .iter()
+            .filter_map(|object| object.identifier.clone()),
+    );
     let upper: Vec<String> = asked.iter().map(|uuid| uuid.to_uppercase()).collect();
     let padded: Vec<String> = asked.iter().map(|uuid| format!(" {uuid} ")).collect();
     let mixed: Vec<String> = asked.iter().map(|uuid| mixed(uuid)).collect();
@@ -474,12 +484,25 @@ fn a_reference_names_the_object_validate_indexes_in_every_case() {
     assert_eq!(found("any family", A), None);
     // A threat that writes both is found by its top-level `uuid` alone.
     assert_eq!(found("the threats", TOP_T), Some("t-d-both.yaml"));
-    assert_eq!(found("the threats", &TOP_T.to_uppercase()), Some("t-d-both.yaml"));
+    assert_eq!(
+        found("the threats", &TOP_T.to_uppercase()),
+        Some("t-d-both.yaml")
+    );
     assert_eq!(found("the threats", META_T), None);
     assert_eq!(found("any family", META_T), None);
     // The signals: `X-\u{c9}` is `x-\u{c9}`'s, never `x-\u{e9}`'s, and the later `abc-1` is no signal.
-    let signals: Vec<&str> = pair.validate.iter().map(|(uuid, _)| uuid.as_str()).collect();
-    assert!(signals.contains(&"x-\u{c9}") && signals.contains(&"x-\u{e9}"), "{signals:?}");
-    assert!(signals.contains(&"ABC-1") && !signals.contains(&"abc-1"), "{signals:?}");
+    let signals: Vec<&str> = pair
+        .validate
+        .iter()
+        .map(|(uuid, _)| uuid.as_str())
+        .collect();
+    assert!(
+        signals.contains(&"x-\u{c9}") && signals.contains(&"x-\u{e9}"),
+        "{signals:?}"
+    );
+    assert!(
+        signals.contains(&"ABC-1") && !signals.contains(&"abc-1"),
+        "{signals:?}"
+    );
     assert_parity(&pair, "malformed");
 }

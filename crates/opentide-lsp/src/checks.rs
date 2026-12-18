@@ -207,9 +207,9 @@ pub(crate) struct Buffers {
 /// (`.opentide/configurations`, the root's or a layered one's).
 fn is_configuration_change(path: &Path) -> bool {
     let parts: Vec<_> = path.components().collect();
-    parts.windows(2).any(|pair| {
-        pair[0].as_os_str() == ".opentide" && pair[1].as_os_str() == "configurations"
-    })
+    parts
+        .windows(2)
+        .any(|pair| pair[0].as_os_str() == ".opentide" && pair[1].as_os_str() == "configurations")
 }
 
 /// How the workspace at `root` is opened: `validate` run there.

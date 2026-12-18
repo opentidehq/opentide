@@ -119,7 +119,8 @@ pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
             } => (
                 uuid,
                 index.signal(uuid).is_some_and(|signal| {
-                    Some(fold_uuid(&signal.owner).into_owned()) == me && signal.node.node().same_value(node)
+                    Some(fold_uuid(&signal.owner).into_owned()) == me
+                        && signal.node.node().same_value(node)
                 }),
             ),
             Entry::Binding {
