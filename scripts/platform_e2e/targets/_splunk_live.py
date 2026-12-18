@@ -318,7 +318,7 @@ def step_query_ranges(lc: Any) -> None:
         )
         header = (csv.stdout.splitlines() or [""])[0].split(",")
         lc.expect(
-            header[0] == "_tenant" and "NewProcessName" in header,
+            header[0] == "_tenant" and "_time" in header,
             "query: the csv's first column is the tenant",
             head=header[:4],
         )
