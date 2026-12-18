@@ -260,6 +260,7 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
         }
     }
     replay_falco(root, &lookup, state_commit, &mut result)?;
+    replay_splunk_macros(root, &lookup, state_commit, &mut result)?;
     Ok(result)
 }
 
@@ -330,6 +331,74 @@ fn replay_falco(
             }
         }
         sysdig_falco::save_state(&OsFs, root, &tip).map_err(ReplayError::Io)?;
+        if tip.entries.is_empty() {
+            result.removed.push(path.to_owned());
+        } else {
+            result.written.push(path.to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// The Splunk search macros' state files (`.opentide/states/splunk-macros/`,
+/// deployment-state 1.19): the same replay, per entry, by (app, name,
+/// arity): an entry this run added or changed is set on the tip's file, one
+/// it removed is removed (a file left with no entry is deleted), and every
+/// entry it did not touch keeps the tip's value. A macro has no vendor id
+/// that two runs could each have created, so an entry both sides changed is
+/// no conflict: this run's, the last write it read back, is kept, and the
+/// next deploy reports a later write as `splunk_macro_changed`.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "a state file is named <tenant>.json in lower case; git lists the paths as committed"
+)]
+fn replay_splunk_macros(
+    root: &Path,
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    state_commit: &str,
+    result: &mut Replayed,
+) -> Result<(), ReplayError> {
+    use opentide_connectors::splunk::macros::{self as wire, Identity, MacroState, StateEntry};
+    let changes =
+        opentide_compile::git::commit_changes(root, lookup, state_commit, wire::STATE_DIR)
+            .map_err(|error| ReplayError::Git(error.message()))?;
+    let entries = |bytes: Option<&[u8]>| -> IndexMap<Identity, StateEntry> {
+        bytes
+            .and_then(|bytes| serde_json::from_slice::<MacroState>(bytes).ok())
+            .map(|state| {
+                state
+                    .entries
+                    .into_iter()
+                    .map(|entry| (entry.identity(), entry))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for change in changes
+        .iter()
+        .filter(|change| change.path.ends_with(".json"))
+    {
+        let path = change.path.as_str();
+        let tenant = Path::new(path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let base = entries(change.before.as_deref());
+        let ours = entries(change.after.as_deref());
+        let mut tip = wire::load_state(&OsFs, root, &tenant).map_err(ReplayError::State)?;
+        let identities: BTreeSet<&Identity> = base.keys().chain(ours.keys()).collect();
+        for identity in identities {
+            if base.get(identity) == ours.get(identity) {
+                continue;
+            }
+            match ours.get(identity) {
+                Some(entry) => tip.put(entry.clone()),
+                None => {
+                    tip.remove(identity);
+                }
+            }
+        }
+        wire::save_state(&OsFs, root, &tip).map_err(ReplayError::Io)?;
         if tip.entries.is_empty() {
             result.removed.push(path.to_owned());
         } else {
@@ -544,6 +613,89 @@ mod tests {
                 ("c".into(), "4".into())
             ]
         );
+    }
+
+    /// The Splunk macros' state files replay by identity: this run's new
+    /// macro is set, its retired one is removed, the tip's other entries
+    /// stay, and a macro both sides wrote takes this run's entry with no
+    /// conflict; a file the replay leaves empty is deleted.
+    #[test]
+    fn a_splunk_macros_state_file_is_replayed_by_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join(".opentide/states/splunk-macros/prod.json");
+        let file = |entries: &[(&str, usize, &str)]| {
+            if entries.is_empty() {
+                std::fs::remove_file(&path).unwrap();
+                return;
+            }
+            let listed: Vec<String> = entries
+                .iter()
+                .map(|(name, arity, updated)| {
+                    format!(
+                        "{{\"app\": \"search\", \"arity\": {arity}, \"name\": \"{name}\", \"owner\": \"nobody\", \"sharing\": \"app\", \"updated\": \"{updated}\"}}"
+                    )
+                })
+                .collect();
+            let text = format!(
+                "{{\"entries\": [{}], \"schema\": \"splunk.macros.state::1.0\", \"tenant\": \"prod\"}}\n",
+                listed.join(",")
+            );
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        };
+        let held = || -> Vec<(String, u64, String)> {
+            let text = std::fs::read_to_string(&path).unwrap();
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| {
+                    (
+                        entry["name"].as_str().unwrap().to_owned(),
+                        entry["arity"].as_u64().unwrap(),
+                        entry["updated"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        git_in(root, &["init", "-q"]);
+        file(&[("a", 0, "t0"), ("m", 1, "t0"), ("s", 0, "t0")]);
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        // This run created `b`, retired `m` and wrote `s` again.
+        file(&[("a", 0, "t0"), ("b", 0, "t1"), ("s", 0, "t1")]);
+        git_in(root, &["commit", "-qam", "ours"]);
+        // The tip: a concurrent run wrote `a` and `s`, and created `c`.
+        file(&[
+            ("a", 0, "t2"),
+            ("c", 2, "t2"),
+            ("m", 1, "t0"),
+            ("s", 0, "t2"),
+        ]);
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.written, [".opentide/states/splunk-macros/prod.json"]);
+        assert!(result.removed.is_empty(), "{:?}", result.removed);
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+        assert_eq!(
+            held(),
+            [
+                ("a".into(), 0, "t2".into()),
+                ("b".into(), 0, "t1".into()),
+                ("c".into(), 2, "t2".into()),
+                ("s".into(), 0, "t1".into()),
+            ]
+        );
+        // A run that retired the last macro deletes the tip's file.
+        file(&[("a", 0, "t0")]);
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "one"]);
+        file(&[]);
+        git_in(root, &["commit", "-qam", "retired"]);
+        file(&[("a", 0, "t0")]);
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.removed, [".opentide/states/splunk-macros/prod.json"]);
+        assert!(!path.exists());
     }
 
     /// An entry both sides changed to different ids is a conflict; one the tip

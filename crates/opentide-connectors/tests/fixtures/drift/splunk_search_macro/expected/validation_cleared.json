@@ -1,0 +1,17 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "validation",
+      "kind": "changed",
+      "expected": "len(\"$process$\") > 0",
+      "observed": ""
+    },
+    {
+      "path": "errormsg",
+      "kind": "changed",
+      "expected": "process must not be empty",
+      "observed": ""
+    }
+  ]
+}

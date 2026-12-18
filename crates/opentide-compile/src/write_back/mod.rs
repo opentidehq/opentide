@@ -33,6 +33,7 @@ pub mod version;
 pub mod yaml;
 
 mod check;
+pub mod splunk;
 mod sysdig;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,12 +95,20 @@ pub const CODES: &[(&str, &str)] = &[
         "neither the block nor a shared field sets it, and an unset key is not added",
     ),
     (
+        "follows_enabled",
+        "the tenant disabled the object; whether opentide deploys it is the entry's `enabled`, a person's decision",
+    ),
+    (
         "forward_normalises",
         "the forward mapping would not send the text as held, so it would not compile back to it",
     ),
     (
         "label_unset",
         "the policy's table has no `name` label, and an unset key is not added",
+    ),
+    (
+        "layered_entry",
+        "a configuration layer replaces the file's entries, so editing the file would not change what applies",
     ),
     (
         "lingering",
@@ -133,6 +142,10 @@ pub const CODES: &[(&str, &str)] = &[
         "never deployed: a create would leave a second copy",
     ),
     ("not_held", "the tenant holds no value at the path"),
+    (
+        "not_managed",
+        "the field is not one opentide manages (a Splunk macro's owner is always `nobody`)",
+    ),
     ("not_own_entry", "the held entry belongs to another rule"),
     (
         "not_recorded",
@@ -188,6 +201,8 @@ pub enum Kind {
     SysdigPolicyMembership,
     /// A Sysdig policy's name.
     SysdigPolicyName,
+    /// A Splunk search macro.
+    SplunkSearchMacro,
 }
 
 impl Kind {
@@ -198,6 +213,7 @@ impl Kind {
             Self::SysdigFalcoDefinition => "sysdig_falco_definition",
             Self::SysdigPolicyMembership => "sysdig_policy_membership",
             Self::SysdigPolicyName => "sysdig_policy_name",
+            Self::SplunkSearchMacro => "splunk_search_macro",
         }
     }
 
@@ -208,6 +224,7 @@ impl Kind {
             Self::SysdigFalcoDefinition,
             Self::SysdigPolicyMembership,
             Self::SysdigPolicyName,
+            Self::SplunkSearchMacro,
         ]
         .into_iter()
         .find(|kind| kind.name() == name)
@@ -240,14 +257,16 @@ pub struct Finding {
     pub uuid: Option<String>,
     /// Another kind's key, as a report names it: `{kind, name, append}` of a
     /// Falco definition, `{policy_id}` of a policy's name, `{policy_id}` of a
-    /// membership (the rule's uuid is `uuid`).
+    /// membership (the rule's uuid is `uuid`), `{app, name, arity}` of a
+    /// Splunk search macro.
     pub key: Json,
     /// The state.
     pub state: State,
     /// What the tenant holds, unmasked and uncut: a rule's body as the
     /// read-back compares it; a definition's `{"condition"}` or `{"items"}`;
     /// a membership's `{"holds": bool}` (whether the policy holds the rule);
-    /// a policy's `{"name"}`. `Json::Null` when nothing is held.
+    /// a policy's `{"name"}`; a Splunk search macro's fields by name
+    /// (`definition`, `args` a list, `iseval` a boolean, `sharing`, ...). `Json::Null` when nothing is held.
     pub held: Json,
     /// For a rule, the paths of the fields that differ
     /// (`drift::Difference::path`).
@@ -1014,6 +1033,7 @@ impl Planner<'_> {
             Kind::SysdigFalcoDefinition => sysdig::definition(self, index, finding),
             Kind::SysdigPolicyMembership => sysdig::membership(self, index, finding),
             Kind::SysdigPolicyName => sysdig::policy_name(self, index, finding),
+            Kind::SplunkSearchMacro => splunk::search_macro(self, index, finding),
         }
     }
 
@@ -1720,6 +1740,7 @@ mod tests {
         "sysdig_falco_definition",
         "sysdig_policy_membership",
         "sysdig_policy_name",
+        "splunk_search_macro",
     ];
 
     /// The string literals of Rust source, comments and char literals left

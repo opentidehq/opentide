@@ -65,11 +65,11 @@ pub const FORMATS: [&str; 3] = ["text", "markdown", "json"];
 /// The object kinds drift compares (RFC 0024 section 12): a platform
 /// registers each kind it deploys. `rule` is every platform's; Sysdig's three
 /// others (`sysdig_falco_definition`, `sysdig_policy_membership`,
-/// `sysdig_policy_name`) join it with their reads, unchanged checks and parity
-/// fixtures.
+/// `sysdig_policy_name`) and Splunk's search macros (`splunk_search_macro`)
+/// join it with their reads, unchanged checks and parity fixtures.
 ///
 /// The one list, the drift policy's too: `drift.toml` names a kind of it.
-pub const KINDS: [&str; 4] = opentide_connectors::drift::policy::KINDS;
+pub const KINDS: [&str; 5] = opentide_connectors::drift::policy::KINDS;
 
 /// The kind of a deployed rule.
 pub const RULE: &str = opentide_connectors::drift::policy::RULE;
@@ -693,10 +693,13 @@ pub fn compare(
     }
     let strategies = status_strategies(&request.strategies);
     let others = kinds::items(
-        &args.kinds,
-        &platforms,
-        &args.tenants,
-        &strategies,
+        &kinds::Scope {
+            selected: &args.kinds,
+            only_platforms: &platforms,
+            tenants: &args.tenants,
+            strategies: &strategies,
+            env: cx.env,
+        },
         &workspace,
         &owned,
         &root,
@@ -813,14 +816,16 @@ fn distinct(platforms: &[String]) -> Vec<String> {
     seen
 }
 
-/// The kinds a platform registers: every platform's `rule`, and Sysdig's
-/// three others.
+/// The kinds a platform registers: every platform's `rule`, Sysdig's three
+/// others and Splunk's search macros.
 fn registered(platform: &str) -> Vec<&'static str> {
-    if platform == "sysdig" {
-        KINDS.to_vec()
-    } else {
-        vec![RULE]
-    }
+    KINDS
+        .into_iter()
+        .filter(|kind| {
+            opentide_connectors::drift::policy::platform_of(kind)
+                .is_none_or(|home| home == platform)
+        })
+        .collect()
 }
 
 /// *rule* with what its platform's read-back needs beyond the dry run's body,

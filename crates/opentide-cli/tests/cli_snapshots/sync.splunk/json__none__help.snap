@@ -1,0 +1,35 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: sync.splunk/json/none/help
+---
+args: opentide --json sync splunk --help
+exit: 0
+
+━━━ stdout
+Write each Splunk tenant's search macros into the workspace
+
+Reads each Splunk tenant's macros.conf stanzas (every app, with one GET) and
+writes its snapshot to .opentide/catalogs/splunk/<tenant>/: macros.json and
+meta.json, sorted, so a sync shows what changed on the tenant as a git diff.
+Validation resolves a rule's macro calls against it, and deploy reads it
+before it retires a macro. A file is written only when it changes. --check
+writes nothing and exits 1 when the snapshot differs from the tenant.
+
+Usage: opentide sync splunk [OPTIONS]
+
+Options:
+      --tenant <NAME>
+          Tenant to sync (repeatable; default: every Splunk tenant)
+
+      --check
+          Write nothing; exit 1 when the snapshot differs from the tenant
+
+      --help
+          Print help
+
+Examples:
+  $ opentide sync splunk
+  $ opentide sync splunk --tenant prod
+  $ opentide --json sync splunk --check
+
+━━━ stderr · empty

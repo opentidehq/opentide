@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "app": "SplunkEnterpriseSecuritySuite",
+      "arity": 0,
+      "name": "corp_windows_process",
+      "owner": "nobody",
+      "sharing": "global"
+    }
+  ],
+  "schema": "splunk.macros.state::1.0",
+  "tenant": "splunk-es"
+}

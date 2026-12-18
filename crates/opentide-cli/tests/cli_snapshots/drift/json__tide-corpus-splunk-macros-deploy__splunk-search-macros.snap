@@ -1,0 +1,104 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/tide-corpus-splunk-macros-deploy/splunk-search-macros
+---
+args: opentide --json drift --platform splunk --kind splunk_search_macro
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "2 objects could not be read back; 1 other in sync",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_incomplete",
+    "crash_log": null,
+    "message": "2 objects could not be read back; 1 other in sync",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "app": "search",
+        "arity": 0,
+        "name": "corp_old"
+      },
+      "kind": "splunk_search_macro",
+      "notes": [
+        "splunk_macro_retirable"
+      ],
+      "platform": "splunk",
+      "reason": null,
+      "remote_id": null,
+      "state": "in_sync",
+      "tenant": "prod"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "app": "search",
+        "arity": 0,
+        "name": "corp_index"
+      },
+      "kind": "splunk_search_macro",
+      "notes": [],
+      "platform": "splunk",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "prod"
+    },
+    {
+      "differences": [],
+      "inflight": null,
+      "key": {
+        "app": "search",
+        "arity": 1,
+        "name": "corp_hosts"
+      },
+      "kind": "splunk_search_macro",
+      "notes": [],
+      "platform": "splunk",
+      "reason": "credentials not set",
+      "remote_id": null,
+      "state": "not_reached",
+      "tenant": "prod"
+    }
+  ],
+  "message": "2 objects could not be read back; 1 other in sync",
+  "next_actions": [],
+  "ok": false,
+  "platforms": [
+    {
+      "kinds": [
+        "splunk_search_macro"
+      ],
+      "platform": "splunk",
+      "supported": true,
+      "tenants": [
+        "prod"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "drifted": 0,
+    "in_sync": 1,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 0,
+    "not_reached": 2,
+    "objects": 3,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty

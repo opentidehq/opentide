@@ -2813,6 +2813,16 @@ fn a_sampled_window_starts_at_the_first_run_of_the_population_that_has_data() {
     sampled.phases[0].population = 56;
     sampled.phases[0].population_by_day = vec![4; 14];
     sampled.notes = vec![Note::Sampled];
+    // The plan covers the window asked for, which ends before the real now (the
+    // executor reads the clock for the tenant's retention). The fixture's
+    // fixed window would, once now is more than 14 days past its end, leave
+    // the data beginning after the whole plan, and the effective window would
+    // start at its end rather than where the data begins.
+    sampled.effective = long;
+    sampled.required = TimeWindow {
+        start: long.from,
+        end: long.to,
+    };
     let extracted = extracted();
     let input = ExecInput {
         extracted: &extracted,
