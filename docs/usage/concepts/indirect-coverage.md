@@ -37,21 +37,32 @@ ATT&CK techniques are not part of it. A rule's inherited techniques (`opentide i
 ## Where it shows
 
 - **Objective pages** (`opentide generate docs`): an **Indirect coverage** section lists the rules that cover the objective this way, with the reason and the signals, and says the coverage is partial. A **Reused signals** section names the signals the objective includes and the objective that defines each.
+- **Rule pages**: an **Indirect coverage** section lists the other objectives the rule covers, with the reason, the signals it covers each through and each one's threats, which are covered in part only. The rule's own objective and threats stay the direct coverage.
 - **A signal's section**: *Implemented by* lists every rule that implements the signal: the rules that name it, and the rules that name an objective that includes it, the owner's and those that reuse it.
-- **The coverage diagram** draws a reused signal beside the objective's own, its edge labelled `reuse`.
-- **The explorer** counts each binding as a relation of the objective and of the signal.
+- **The coverage diagrams** draw a signal an objective reuses beside its own, its edge labelled `reuse`; a rule's diagram draws the signals it implements and, for each indirect objective, the signals it is covered through and its threats, their edges labelled `partial`.
+- **The explorer** counts a reuse as one relation between the objective that reuses a signal and the objective that owns it, however many of its signals are reused, and counts a rule's indirect objectives as relations of the rule, each once.
 - **MISP sharing**: an objective's `opentide-relation` values are its threats and the objectives that define the signals it reuses, never itself, each once, ascending. Every relation value, a rule's `detection_model` and an objective's threats included, is emitted in lower case; a value that is not a UUID still fails the object.
 
 ## An example
 
+Credential Access defines the logon signal:
+
 ```yaml
-# Credential Access defines the logon signal ...
-signals:
-  - name: Suspicious logon
-    uuid: 00000000-0000-4000-8099-000000000001
-# ... Exfiltration reuses it.
-signals:
-  - reuse: 00000000-0000-4000-8099-000000000001
+# objectives/credential-access.yaml
+objective:
+  signals:
+    - name: Suspicious logon
+      uuid: 00000000-0000-4000-8099-000000000001
+      # ...
+```
+
+Exfiltration reuses it:
+
+```yaml
+# objectives/exfiltration.yaml
+objective:
+  signals:
+    - reuse: 00000000-0000-4000-8099-000000000001
 ```
 
 A rule whose `detection_model` is Credential Access covers it directly, and Exfiltration indirectly with the reason `shares`, through the logon signal. A rule on Exfiltration covers Exfiltration directly and Credential Access indirectly with the reason `owns`.

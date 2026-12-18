@@ -18,7 +18,7 @@ use opentide_schema::vocab::{Version, Vocabularies, attack};
 use regex::Regex;
 use serde::Serialize;
 
-use crate::coverage::{bucket, inherited_techniques};
+use crate::coverage::{Library, bucket, inherited_techniques_in};
 use crate::fields::{as_list, get, mapping, role_values, str_at, string, text};
 use crate::fs::FileSystem;
 use crate::index::{DUPLICATE_ID, Index, YAML_PARSE, posix};
@@ -504,10 +504,11 @@ fn parent_threats<'n>(
     family: &str,
     root: Node<'n>,
     index: &'n Index,
+    library: &Library,
 ) -> Vec<&'n str> {
     let objective = match family {
         "threat" => return vec![uuid],
-        "rule" => match crate::coverage::rule_objective(root, index) {
+        "rule" => match library.rule_objective(root, index) {
             Some(objective) => objective,
             None => return Vec::new(),
         },
@@ -667,9 +668,11 @@ pub fn build_from(
             (uuid, actors)
         })
         .collect();
+    let library = Library::new(index);
     let reader = RowReader {
         fs,
         index,
+        library: &library,
         root,
         stage_of: &stage_of,
         tactic_order: &tactic_order,
@@ -734,6 +737,8 @@ pub fn build_from(
 struct RowReader<'a> {
     fs: &'a dyn FileSystem,
     index: &'a Index,
+    /// The first occurrence of every UUID, built once for the run.
+    library: &'a Library,
     root: &'a Path,
     stage_of: &'a HashMap<String, Vec<String>>,
     tactic_order: &'a HashMap<&'a str, usize>,
@@ -754,7 +759,7 @@ impl RowReader<'_> {
         let (fs, index, root) = (self.fs, self.index, self.root);
         let own = role_values(body, FieldRole::Techniques);
         let own_ids: Vec<String> = own.iter().map(|(_, t)| t.clone()).collect();
-        let inherited: Vec<String> = inherited_techniques(family, body, index)
+        let inherited: Vec<String> = inherited_techniques_in(family, body, index, self.library)
             .into_iter()
             .filter(|t| !own_ids.contains(t))
             .collect();
@@ -772,7 +777,7 @@ impl RowReader<'_> {
                 .unwrap_or(self.tactic_order.len())
         });
         let mut actors: Vec<String> = Vec::new();
-        for threat in parent_threats(uuid, family, body, index) {
+        for threat in parent_threats(uuid, family, body, index, self.library) {
             for actor in self.threat_actors.get(threat).into_iter().flatten() {
                 if !actors.contains(actor) {
                     actors.push(actor.clone());

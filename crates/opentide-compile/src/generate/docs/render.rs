@@ -573,6 +573,18 @@ impl Pages<'_, '_> {
     /// The coverage diagram, else the relations diagram, and the table of
     /// related objects.
     fn coverage_section(&self, kind: Kind, uuid: &str, name: &str, from: &str) -> Section {
+        self.coverage_section_with(kind, uuid, name, from, Vec::new())
+    }
+
+    /// [`Self::coverage_section`], with `before` subsections ahead of the related objects.
+    fn coverage_section_with(
+        &self,
+        kind: Kind,
+        uuid: &str,
+        name: &str,
+        from: &str,
+        mut before: Vec<Section>,
+    ) -> Section {
         let coverage =
             diagrams::coverage(self.catalog, uuid, name).filter(|diagram| !diagram.is_trivial());
         let (title, diagram) = match coverage {
@@ -582,11 +594,71 @@ impl Pages<'_, '_> {
                 diagrams::relations(self.catalog, uuid, name, kind.node, self.settings.direction),
             ),
         };
-        Section::new(title, [diagrams::fenced(self.flavor(), diagram.as_ref())]).with_children(
-            vec![Section::new(
-                "Related objects",
-                [self.related_table(uuid, from)],
-            )],
+        before.push(Section::new(
+            "Related objects",
+            [self.related_table(uuid, from)],
+        ));
+        Section::new(title, [diagrams::fenced(self.flavor(), diagram.as_ref())])
+            .with_children(before)
+    }
+
+    /// The objectives a rule covers only through signals it implements: partial, with the
+    /// reason (`owns`, `shares`), the signals each is covered through and its threats, which are
+    /// covered only in part (RFC 0011, "Coverage").
+    fn rule_indirect_section(&self, rule: &str) -> Section {
+        let rows: Vec<[String; 4]> = self
+            .catalog
+            .indirect_objectives(rule)
+            .iter()
+            .map(|entry| {
+                let via = entry
+                    .via
+                    .iter()
+                    .map(|signal| {
+                        self.catalog.signal_any_case(signal).map_or_else(
+                            || inline_code(signal),
+                            |known| self.link_to(&known.uuid, "rules", false),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let threats = self
+                    .catalog
+                    .objective_threats(&entry.objective)
+                    .iter()
+                    .map(|threat| self.link_to(threat, "rules", false))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                [
+                    self.link_to(&entry.objective, "rules", false),
+                    inline_code(entry.reason.as_str()),
+                    via,
+                    threats,
+                ]
+            })
+            .collect();
+        if rows.is_empty() {
+            return Section::new("Indirect coverage", [String::new()]);
+        }
+        Section::new(
+            "Indirect coverage",
+            [
+                paragraph(
+                    "Partial coverage: this rule implements signals that other objectives \
+                     include, so it covers each of them, and its threats, only through the \
+                     signals listed. `owns`: the objective defines one of them; `shares`: it \
+                     only includes them. Its detection model is still the one objective above.",
+                ),
+                table(
+                    &[
+                        "Objective",
+                        "Reason",
+                        "Through signals",
+                        "Threats (partial)",
+                    ],
+                    &rows,
+                ),
+            ],
         )
     }
 
@@ -662,7 +734,13 @@ impl Pages<'_, '_> {
             "ATT&CK techniques",
             [self.attack_table(&all_techniques, inherited, None)],
         ));
-        page.add(self.coverage_section(RULE, &record.uuid, &record.name, "rules"));
+        page.add(self.coverage_section_with(
+            RULE,
+            &record.uuid,
+            &record.name,
+            "rules",
+            vec![self.rule_indirect_section(&record.uuid)],
+        ));
         page.add(self.references_section(rule.references));
         page.add(self.metadata_section(&rule.meta));
         Ok(page.render())
@@ -864,9 +942,7 @@ impl Pages<'_, '_> {
             }
         }
         for record in &self.catalog.rules {
-            if super::catalog::rule_detection_model(&record.model) == Some(uuid)
-                && !found.contains(&record.uuid)
-            {
+            if self.catalog.names_objective(&record.uuid, uuid) && !found.contains(&record.uuid) {
                 found.push(record.uuid.clone());
             }
         }
@@ -1190,8 +1266,7 @@ impl Pages<'_, '_> {
             .rules
             .iter()
             .filter(|record| {
-                super::catalog::rule_detection_model(&record.model) == Some(uuid)
-                    && !listed.contains(&record.uuid)
+                self.catalog.names_objective(&record.uuid, uuid) && !listed.contains(&record.uuid)
             })
             .collect();
         if !direct.is_empty() {

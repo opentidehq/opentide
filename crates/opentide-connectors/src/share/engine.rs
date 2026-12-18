@@ -864,10 +864,7 @@ fn push_block(
         return local;
     };
     let publish = options.publish.unwrap_or(block.publish);
-    let known: Vec<&str> = shareable
-        .iter()
-        .filter_map(|document| document.uuid())
-        .collect();
+    let known = shared_uuids(&shareable);
     let work = |document: &&TideDocument| {
         upsert(
             document,
@@ -890,7 +887,7 @@ fn upsert(
     ledger: &Mutex<Ledger>,
     publish: bool,
     stamp: &str,
-    known: &[&str],
+    known: &[String],
 ) -> Record {
     let block = &probe.block;
     let uuid = document.uuid().unwrap_or_default();
@@ -978,13 +975,23 @@ fn upsert_checks(
     Ok((org, template_note))
 }
 
+/// The UUIDs of the objects a run shares, lower case: a relation is emitted in lower case, and
+/// UUIDs compare without regard to case.
+fn shared_uuids(shareable: &[&TideDocument]) -> Vec<String> {
+    shareable
+        .iter()
+        .filter_map(|document| document.uuid())
+        .map(str::to_lowercase)
+        .collect()
+}
+
 /// The event to send for an object, with the notes its building leaves, or
 /// the record that says why the push stops.
 fn upsert_event(
     document: &TideDocument,
     probe: &Probe,
     client: &dyn Misp,
-    known: &[&str],
+    known: &[String],
     template_note: Option<String>,
 ) -> Result<(Json, Vec<String>), Box<Record>> {
     let block = &probe.block;
@@ -1018,7 +1025,7 @@ fn upsert_event(
         built
             .relations
             .iter()
-            .filter(|relation| !known.contains(&relation.as_str()))
+            .filter(|relation| !known.contains(relation))
             .map(|relation| format!("relation_not_shared:{relation}")),
     );
     Ok((created_event, notes))
@@ -1413,10 +1420,7 @@ fn preview(
         let publish = publish.unwrap_or(block.publish);
         let (local, shareable) = split_local(documents, block, None);
         records.extend(local);
-        let known: Vec<&str> = shareable
-            .iter()
-            .filter_map(|document| document.uuid())
-            .collect();
+        let known = shared_uuids(&shareable);
         for document in shareable {
             let uuid = document.uuid().unwrap_or_default();
             let (org, source) = organisation(block, document);
@@ -1459,7 +1463,7 @@ fn preview(
                 built
                     .relations
                     .iter()
-                    .filter(|relation| !known.contains(&relation.as_str()))
+                    .filter(|relation| !known.contains(relation))
                     .map(|relation| format!("relation_not_shared:{relation}")),
             );
             records.push(
@@ -2000,6 +2004,44 @@ mod tests {
                 .reason
                 .as_deref(),
             Some("organisation_uuid_missing")
+        );
+    }
+
+    /// A relation is emitted in lower case, so it is known to the run by its lower-case UUID: a
+    /// rule that names its shared objective in capitals leaves no `relation_not_shared`.
+    #[test]
+    fn a_relation_is_known_whatever_the_case_of_the_shared_uuid() {
+        let objective = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let objective_text = format!(
+            "name: O\nmetadata:\n  uuid: {}\n  schema: objective::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  tlp: green\nobjective:\n  threats: []\n",
+            objective.to_uppercase()
+        );
+        let rule_text = rule("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "green").replace(
+            "status: PRODUCTION",
+            &format!("detection_model: {objective}\nstatus: PRODUCTION"),
+        );
+        let documents = documents_for_test(&[("o.yaml", &objective_text), ("r.yaml", &rule_text)]);
+        let (_dir, ledger) = ledger();
+        let selected: Vec<&TideDocument> = documents.iter().collect();
+        let records = preview(&selected, &[block("t")], &ledger, None);
+        let notes: Vec<&String> = records.iter().flat_map(|record| &record.notes).collect();
+        assert!(
+            !notes
+                .iter()
+                .any(|note| note.starts_with("relation_not_shared")),
+            "{notes:?}"
+        );
+        // Shared alone, the objective is not there to relate to, in either case.
+        let alone: Vec<&TideDocument> = vec![&documents[1]];
+        let records = preview(&alone, &[block("t")], &ledger, None);
+        assert!(
+            records[0]
+                .notes
+                .iter()
+                .any(|note| note == &format!("relation_not_shared:{objective}")),
+            "{:?}",
+            records[0].notes
         );
     }
 

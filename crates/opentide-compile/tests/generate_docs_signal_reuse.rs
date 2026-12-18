@@ -261,3 +261,119 @@ fn the_coverage_diagram_labels_a_binding_reuse_and_nothing_else() {
     assert!(credential.contains("    obj1 --> sig1\n"), "{credential}");
     assert!(!credential.contains("-->|"), "{credential}");
 }
+
+/// The table rows (not the header) under `### heading`, `None` when the page has no such section.
+fn sub_rows(page: &str, heading: &str) -> Option<Vec<String>> {
+    let (_, rest) = page.split_once(&format!("\n### {heading}\n"))?;
+    let section = rest.split("\n##").next().unwrap();
+    Some(
+        section
+            .lines()
+            .filter(|line| line.starts_with("| ") && !line.starts_with("| ---"))
+            .skip(1)
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+const LOGON_FROM_RULES: &str =
+    "[Suspicious logon](../objectives/credential-access.md#suspicious-logon)";
+const REMOTE_FROM_RULES: &str =
+    "[Remote service logon](../objectives/lateral-movement.md#remote-service-logon)";
+const TOKEN_FROM_RULES: &str =
+    "[Token manipulation](../objectives/privilege-escalation.md#token-manipulation)";
+const CREDENTIAL_THEFT: &str = "[Credential Theft](../threats/credential-theft.md)";
+
+#[test]
+fn a_rule_page_lists_the_objectives_it_covers_indirectly_with_reason_signals_and_threats() {
+    let written = pages_of_valid();
+    let page = |name: &str| written[&format!("docs/rules/{name}.md")].as_str();
+    // The RFC's table, rule by rule (expected.json's `coverage`).
+    assert_eq!(
+        sub_rows(page("rule-on-lateral-movement"), "Indirect coverage").unwrap(),
+        [
+            format!(
+                "| [Credential Access](../objectives/credential-access.md) | `owns` | {LOGON_FROM_RULES} | {CREDENTIAL_THEFT} |"
+            ),
+            format!(
+                "| [Privilege Escalation](../objectives/privilege-escalation.md) | `owns` | {REMOTE_FROM_RULES}, {TOKEN_FROM_RULES} | [Token Abuse](../threats/token-abuse.md) |"
+            ),
+            format!(
+                "| [Exfiltration](../objectives/exfiltration.md) | `shares` | {LOGON_FROM_RULES} | [Data Theft](../threats/data-theft.md), {CREDENTIAL_THEFT} |"
+            ),
+        ]
+    );
+    // A rule on the shared signal: its objective directly, and the objectives that bind it.
+    assert_eq!(
+        sub_rows(page("rule-on-suspicious-logon"), "Indirect coverage").unwrap(),
+        [
+            format!(
+                "| [Lateral Movement](../objectives/lateral-movement.md) | `shares` | {LOGON_FROM_RULES} | [Lateral Spread](../threats/lateral-spread.md) |"
+            ),
+            format!(
+                "| [Exfiltration](../objectives/exfiltration.md) | `shares` | {LOGON_FROM_RULES} | [Data Theft](../threats/data-theft.md), {CREDENTIAL_THEFT} |"
+            ),
+        ]
+    );
+    // The walk stops at S: Privilege Escalation's rule covers Lateral Movement, not Credential
+    // Access (which only Lateral Movement's signals reach).
+    let privilege = sub_rows(page("rule-on-privilege-escalation"), "Indirect coverage").unwrap();
+    assert_eq!(privilege.len(), 1, "{privilege:?}");
+    assert!(
+        privilege[0].starts_with("| [Lateral Movement]"),
+        "{privilege:?}"
+    );
+    // It says the cover is partial, and what each reason means.
+    assert!(
+        page("rule-on-lateral-movement").contains(
+            "Partial coverage: this rule implements signals that other objectives include"
+        )
+    );
+}
+
+#[test]
+fn a_rule_page_has_the_indirect_coverage_section_only_with_a_row() {
+    let written = pages_of_valid();
+    let mut with = 0;
+    for (path, page) in &written {
+        if !path.starts_with("docs/rules/rule-") {
+            continue;
+        }
+        let has_section = page.contains("\n### Indirect coverage\n");
+        let has_row = page.contains("| Objective | Reason | Through signals | Threats (partial) |");
+        assert_eq!(has_section, has_row, "{path}");
+        with += usize::from(has_section);
+    }
+    // All five rules of the workspace cover another objective through a shared signal.
+    assert_eq!(with, 5);
+}
+
+#[test]
+fn a_rules_diagram_draws_its_signals_and_marks_the_other_objectives_threats_partial() {
+    let written = pages_of_valid();
+    let lateral = written["docs/rules/rule-on-lateral-movement.md"].as_str();
+    // The direct path: objective, each signal it includes (reused ones labelled), the rule.
+    for edge in [
+        "    thr1 --> obj1\n",
+        "    obj1 -->|\"reuse\"| sig1\n",
+        "    sig1 --> rul1\n",
+        "    obj1 --> sig2\n",
+        "    sig2 --> rul1\n",
+        "    obj1 -->|\"reuse\"| sig3\n",
+        "    sig3 --> rul1\n",
+        // The other objectives: the signals they are covered through, their threats partial.
+        "    thr2 -->|\"partial\"| obj2\n",
+        "    obj2 --> sig1\n",
+        "    thr3 -->|\"partial\"| obj3\n",
+        "    obj3 --> sig3\n",
+        "    thr4 -->|\"partial\"| obj4\n",
+        "    obj4 -->|\"reuse\"| sig1\n",
+    ] {
+        assert!(lateral.contains(edge), "{edge}\n{lateral}");
+    }
+    // The rule's own objective is not marked partial.
+    assert_eq!(lateral.matches("|\"partial\"|").count(), 4, "{lateral}");
+    // The page of a rule with no indirect coverage draws none.
+    let exfiltration = written["docs/objectives/exfiltration.md"].as_str();
+    assert!(!exfiltration.contains("partial"), "{exfiltration}");
+}

@@ -32,9 +32,8 @@ pub const REQUIRED_RELATIONS: [&str; 6] = [
 const INFO_LIMIT: usize = 255;
 
 /// Whether `text` is a UUID in its canonical form, lower case
-/// ([`opentide_core::ids::is_canonical`]): what an
-/// event carries as it is written, so an upper-case relation is refused
-/// rather than sent.
+/// ([`opentide_core::ids::is_canonical`]): what an event carries as it is written (an
+/// organisation's). A relation is not held to it: [`relations`] lowers it.
 pub fn is_canonical_uuid(text: &str) -> bool {
     opentide_core::ids::is_canonical(text)
 }

@@ -68,12 +68,14 @@ process_name:cmd.exe
 graph LR
     thr1{{"Simulated Actor"}}
     obj1(["Credential Access<br>Objective"])
+    sig1(("Suspicious logon signal"))
     rul1["Carbon Black Lucene Rule"]
     thr1 --> obj1
-    obj1 --> rul1
+    obj1 --> sig1
+    sig1 --> rul1
 :::
 
-*Shapes:* hexagon = threat vector; stadium = detection objective; rectangle = detection rule.
+*Shapes:* hexagon = threat vector; stadium = detection objective; circle = detection signal; rectangle = detection rule.
 
 ### Related objects
 

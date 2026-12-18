@@ -178,6 +178,52 @@ fn the_rules_implementing_each_signal_are_the_specs() {
 }
 
 #[test]
+fn the_invalid_workspace_has_the_library_of_first_occurrences_and_their_rules() {
+    let workspace = open("invalid");
+    let index = workspace.index();
+    let got = rules_by_signal(index);
+    // The rule whose `metadata.uuid` repeats Owner's Alpha signal names Owner, so it implements
+    // both of Owner's signals; the rule with the upper-case model implements Alpha alone.
+    let collision = "00000000-0000-4000-8099-00000000020a";
+    let upper = "00000000-0000-4000-8003-000000000201";
+    // The library is the first occurrence of each UUID: not Shadowed's signal (a threat uses it
+    // first), not Redefinition's repeat of Beta.
+    let mut want: Vec<(&str, Vec<&str>)> = vec![
+        (
+            "00000000-0000-4000-8099-00000000020a",
+            vec![upper, collision],
+        ),
+        ("00000000-0000-4000-8099-000000000202", vec![collision]),
+        ("00000000-0000-4000-8099-000000000203", vec![]),
+        ("00000000-0000-4000-8099-000000000204", vec![]),
+        ("00000000-0000-4000-8099-000000000206", vec![]),
+    ];
+    let got: Vec<(&str, Vec<&str>)> = got
+        .iter()
+        .map(|(signal, rules)| {
+            (
+                signal.as_str(),
+                rules.iter().map(String::as_str).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let mut got = got;
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+    // Each rule's coverage is the same as its resolution says.
+    let coverage = rule_coverage_index(index);
+    assert_eq!(
+        coverage[upper].direct,
+        "00000000-0000-4000-8002-000000000201"
+    );
+    assert_eq!(
+        coverage[upper].scope.as_deref(),
+        Some("00000000-0000-4000-8099-00000000020a")
+    );
+}
+
+#[test]
 fn an_objectives_bound_owners_are_its_misp_objective_relations() {
     // misp-1.0: threats ∪ the owners of the bound signals, never itself, ascending.
     let expected = expected();
