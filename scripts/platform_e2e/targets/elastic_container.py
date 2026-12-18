@@ -12,7 +12,6 @@ by ``rule_id``; the *name* is what the lifecycle's cleanup and counts go by.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 from collections.abc import Iterator, Mapping
 from typing import Any, ClassVar
 
@@ -39,6 +38,7 @@ from harness import (
 from vendor import elastic
 
 from targets import _containers
+from targets import _elastic_steps as _steps
 
 PRODUCT = _containers.Product(
     directory="elastic",
@@ -149,8 +149,11 @@ class ElasticSession(Session):
         )
 
     def count(self, prefix: str) -> int:
+        """The run's rules in every space the run uses."""
         return sum(
-            1 for r in elastic.list_rules(self.exports) if (r["name"] or "").startswith(prefix)
+            1
+            for space in elastic.spaces(self.exports)
+            for r in elastic.list_rules(self.exports, prefix, space)
         )
 
     def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
@@ -160,16 +163,25 @@ class ElasticSession(Session):
             elastic.tamper(self.exports, rule.uuid, "query")
 
     def cleanup(self, prefix: str) -> None:
-        for found in elastic.list_rules(self.exports):
-            if (found["name"] or "").startswith(prefix):
-                elastic.delete_rule(self.exports, found["rule_id"])
+        for space in elastic.spaces(self.exports):
+            for found in elastic.list_rules(self.exports, prefix, space):
+                elastic.delete_rule(self.exports, found["rule_id"], space)
 
     #: A query Kibana's own parser refuses (an unclosed parenthesis).
     bad_query = 'process.name: ("powershell.exe" and'
 
     def extra_steps(self) -> list[ExtraStep]:
         return [
-            ExtraStep("elastic_rule_types", rule_types),
+            ExtraStep("elastic_rule_types", _steps.rule_types),
+            ExtraStep("elastic_indicator_default_path", _steps.indicator_default_path),
+            ExtraStep("elastic_tamper_fields", _steps.tamper_fields),
+            ExtraStep("elastic_alert_counts", _steps.alert_counts),
+            ExtraStep("elastic_query_languages", _steps.query_languages),
+            ExtraStep("elastic_live_validation", _steps.live_validation),
+            ExtraStep("elastic_live_bad_lucene", _steps.live_bad_lucene),
+            ExtraStep("elastic_offline_queries", _steps.offline_queries),
+            ExtraStep("elastic_two_tenants", _steps.two_tenants),
+            ExtraStep("elastic_extract_round_trip", _steps.extract_round_trip),
             ExtraStep(
                 "live_rejects_bad_query",
                 _containers.live_rejects_bad_query,
@@ -184,51 +196,6 @@ class ElasticSession(Session):
             "space": self.exports.get("E2E_ELASTIC_SPACE"),
             "kibana": self.exports.get("E2E_ELASTIC_KIBANA_URL"),
         }
-
-
-#: ES|QL and EQL rules (the lifecycle's own are Kibana KQL): their query and type.
-TYPED = (
-    ("esql", 'FROM logs-* METADATA _id, _version, _index | WHERE process.name == "cmd.exe"'),
-    ("eql", 'process where process.name == "cmd.exe"'),
-)
-
-
-def rule_types(run: Any) -> None:
-    """An ES|QL and an EQL rule are created as their type, in sync, then deleted."""
-    session = run.session
-    rules = [
-        dataclasses.replace(
-            session.make_rule(run.prefix, 6000 + number), query=query, extra={"type": kind}
-        )
-        for number, (kind, query) in enumerate(TYPED)
-    ]
-    run.write_rules(rules)
-    run.workspace.commit("e2e: an ES|QL and an EQL rule")
-    command = run.deploy()
-    run.expect(command.exit_code == 0, "deploy exits 0", exit_code=command.exit_code)
-    rows = run.results_by_uuid(command)
-    for rule in rules:
-        kind = rule.extra["type"]
-        row = rows.get(rule.uuid, {})
-        run.expect(
-            row.get("status") == "deployed" and row.get("action") == "create",
-            f"{kind}: created",
-            row=row,
-        )
-        held = elastic.get_rule(session.exports, rule.uuid)
-        run.expect(held is not None and held["type"] == kind, f"{kind}: Kibana holds it as {kind}")
-        run.expect(
-            held is not None and " ".join(held["query"].split()) == " ".join(rule.query.split()),
-            f"{kind}: Kibana holds the query that was sent",
-            seen=held and held["query"],
-        )
-    run.expect_in_sync(run.drift(), "after the ES|QL and EQL rules")
-    gone = [r.with_status("REMOVED") for r in rules]
-    run.write_rules(gone)
-    run.workspace.commit("e2e: delete them")
-    run.deploy()
-    for rule in rules:
-        run.expect(not session.read(rule).present, f"{rule.extra['type']}: deleted")
 
 
 class ElasticContainer(Target):
