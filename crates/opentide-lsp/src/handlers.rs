@@ -1852,23 +1852,46 @@ struct ItemData {
 /// of its line it names no character, while `offset` is clamped to the line
 /// (#2930). `offset` is the clamped caret, `word_start` at or before it.
 /// Where the value being typed at the end of `before` starts: after the
-/// last `[` or `,` of its line and the blanks after it (a flow list), else
-/// after a block list's `- `, else at `word_start`.
+/// last `[`, `{` or `,` of its line and the blanks after it (a flow list or
+/// mapping), else after a block list's `- `, else at `word_start`. Where
+/// that leaves a `key:` (`- reuse: 0000`, `{reuse: 0000`), the value starts
+/// after the key and its blanks, and after an opening quote: the key and the
+/// quote stay (a bare quoted value, with no key, is replaced with its quote).
 fn value_start(before: &str, word_start: usize) -> usize {
     let line_start = before.rfind('\n').map_or(0, |at| at + 1);
     let line = crate::cut(before, line_start, before.len());
     let skip_blanks = |from: usize| {
         let rest = crate::cut(line, from, line.len());
-        line_start + from + (rest.len() - rest.trim_start_matches([' ', '\t']).len())
+        from + (rest.len() - rest.trim_start_matches([' ', '\t']).len())
     };
-    if let Some(at) = line.rfind(['[', ',']) {
-        return skip_blanks(at + 1);
-    }
     let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-    if crate::cut(line, indent, line.len()).starts_with('-') {
-        return skip_blanks(indent + 1);
+    let from = if let Some(at) = line.rfind(['[', '{', ',']) {
+        skip_blanks(at + 1)
+    } else if crate::cut(line, indent, line.len()).starts_with('-') {
+        skip_blanks(indent + 1)
+    } else {
+        return word_start;
+    };
+    let mut start = from;
+    let rest = crate::cut(line, from, line.len());
+    if let Some(colon) = rest.find(':') {
+        let key = crate::cut(rest, 0, colon);
+        let after = crate::cut(rest, colon + 1, rest.len());
+        let entry = !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            && (after.is_empty() || after.starts_with([' ', '\t']));
+        if entry {
+            start = skip_blanks(from + colon + 1);
+            // The quote a value is written in stays, as the key does: an item
+            // that inserts its own text inserts the value alone.
+            if crate::cut(line, start, line.len()).starts_with(['"', '\'']) {
+                start += 1;
+            }
+        }
     }
-    word_start
+    line_start + start
 }
 
 fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::Range {
@@ -2238,7 +2261,8 @@ fn handle_definition(
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
     // The UUID goes to its first claim: an object, else a signal definition.
-    let library = opentide_analysis::tide::SignalLibrary::new(&workspace);
+    let scope = host.signal_scope();
+    let library = opentide_analysis::tide::SignalLibrary::scoped(&workspace, scope.as_ref());
     match library.resolve(&uuid)? {
         opentide_analysis::tide::SignalClaim::Object(_) => {
             // An object is found by its exact UUID, as `validate` does.
@@ -2314,7 +2338,8 @@ fn handle_references(
     };
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
-    let library = opentide_analysis::tide::SignalLibrary::new(&workspace);
+    let scope = host.signal_scope();
+    let library = opentide_analysis::tide::SignalLibrary::scoped(&workspace, scope.as_ref());
     if library.signal(&uuid).is_some() {
         // A signal: its definition (with the declaration), bindings,
         // parents and the rules' `detection_model`s, each where it is written.
@@ -3551,6 +3576,18 @@ mod tests {
             ("x\n    policies: [Run", 17),
             ("x\n\tpolicies:[a, b", 16),
             ("x\n    name: Run", 99),
+            // A `key:` stays: the value starts after it, and after a quote.
+            ("x\n    - reuse: 0000", 15),
+            ("x\n    - reuse:   0000", 17),
+            ("x\n    - reuse: ", 15),
+            ("x\n    - reuse: \"0000", 16),
+            ("x\n    - reuse: '0000", 16),
+            ("x\n    - {reuse: 0000", 16),
+            ("x\n    - {name: n, reuse: \"00", 26),
+            ("x\n    - Runtime det: x", 8),
+            // A quoted value with no key is replaced with its quote.
+            ("x\n    - \"Runtime", 8),
+            ("x\n    policies: [\"a\", \"lab", 22),
         ] {
             assert_eq!(value_start(before, 99), start, "{before:?}");
         }

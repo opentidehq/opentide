@@ -1401,6 +1401,26 @@ impl WorkspaceHost for SessionHost<'_> {
         Some(self.indexed().0)
     }
 
+    /// The root's object folders as the workspace resolved them, spelled as
+    /// the editor spells the root: what `validate` indexes. `None` before
+    /// the workspace has loaded, outside every root, and while the
+    /// configuration does not resolve.
+    fn signal_scope(&self) -> Option<opentide_analysis::tide::SignalScope> {
+        let root = self.root.and_then(|i| self.session.roots.get(i))?;
+        let checks = root.checks.try_borrow().ok()?;
+        let scope = checks.watch_scope();
+        let resolved_root = checks.resolve(&root.path);
+        let folders = scope.families.into_iter().map(|(family, folder)| {
+            let folder = match folder.strip_prefix(&resolved_root) {
+                Ok(under) => root.path.join(under),
+                Err(_) => folder,
+            };
+            (family, folder)
+        });
+        let scope = opentide_analysis::tide::SignalScope::new(folders);
+        (!scope.is_empty()).then_some(scope)
+    }
+
     fn sysdig_tenants(&self) -> Option<Arc<opentide_core::sysdig::Tenants>> {
         self.root
             .and_then(|i| self.session.roots.get(i))

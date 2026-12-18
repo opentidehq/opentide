@@ -13,9 +13,8 @@ use crate::tide::refs::ObjectRef;
 use crate::tide::yaml_path::YamlCursor;
 use opentide_core::tree::Node;
 use opentide_core::{CompletionItem, Range};
-use std::collections::BTreeSet;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// A signal definition of the library.
 #[derive(Debug, Clone)]
@@ -44,7 +43,8 @@ impl SignalDef<'_> {
             .unwrap_or("")
     }
 
-    /// Where the definition's `uuid` is written in the owner's file.
+    /// Where the definition's `uuid` is written in the owner's file, when the
+    /// index could place it.
     #[must_use]
     pub fn uuid_range(&self) -> Option<Range> {
         let path = format!("objective.signals.{}.uuid", self.position);
@@ -53,6 +53,10 @@ impl SignalDef<'_> {
             .iter()
             .find(|found| found.field_path == path)
             .map(|found| found.range)
+            // A reference the text could not place (an object whose text is
+            // not at hand, a padded value) is a point at the start of the
+            // file: no place, rather than line 0.
+            .filter(|range| range.start != range.end)
     }
 }
 
@@ -146,18 +150,74 @@ pub enum Claim<'a> {
     Signal(SignalDef<'a>),
 }
 
+/// The object files `validate` indexes, as the host knows them: each object
+/// folder of the workspace with its family. `validate` reads the YAML files
+/// directly in those folders and no others (a file in a subfolder is
+/// `nested`, never an object), and files an object under the family of its
+/// folder, whatever its schema says. A library built with a scope claims
+/// only for those files, so the editor names the owner `validate` names.
+#[derive(Debug, Clone, Default)]
+pub struct SignalScope {
+    folders: Vec<(String, PathBuf)>,
+}
+
+impl SignalScope {
+    /// The scope of the object folders `(family, folder)`, each as the host
+    /// spells the paths of its objects.
+    pub fn new(folders: impl IntoIterator<Item = (String, PathBuf)>) -> Self {
+        Self {
+            folders: folders.into_iter().collect(),
+        }
+    }
+
+    /// Whether the scope names no folder, and so tells nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty()
+    }
+
+    /// The family `validate` files `object` under: set when its file is an
+    /// object file (`*.yaml` or `*.yml`, but not `*.debug.yaml` or
+    /// `*.debug.yml`) directly in an object folder, else none.
+    #[must_use]
+    pub fn family_of(&self, object: &IndexedObject) -> Option<&str> {
+        let path = Path::new(&object.path);
+        let name = path.file_name()?.to_str()?;
+        // `opentide_workspace::discover::is_object_file_name`.
+        let suffixed = [".yaml", ".yml"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix));
+        let debug = [".debug.yaml", ".debug.yml"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix));
+        if !suffixed || debug {
+            return None;
+        }
+        let parent = path.parent()?;
+        self.folders
+            .iter()
+            .find(|(_, folder)| folder.as_path() == parent)
+            .map(|(family, _)| family.as_str())
+    }
+}
+
 /// The library of the index: every UUID goes to its first claim, objects and
 /// signal definitions together, in index order. The families come threat,
 /// objective, rule (then any other), each by path in byte order; an
-/// objective's own UUID comes before its definitions. A UUID matches whatever
-/// its case. Build it once for a request and ask it as often as needed.
+/// objective's own UUID comes before its definitions. A UUID matches
+/// whatever its case. Build it once for a request and ask it as often as needed.
 #[derive(Debug)]
 pub struct SignalLibrary<'a> {
     workspace: &'a [IndexedObject],
-    /// The objects in index order.
+    /// The objects that claim, in index order.
     objects: Vec<&'a IndexedObject>,
-    claims: HashMap<String, Claim<'a>>,
+    /// The first object to claim each UUID, by [`claim_key`].
+    object_claims: HashMap<String, &'a IndexedObject>,
     signals: Vec<SignalDef<'a>>,
+    /// The library's signals by the UUID as written.
+    exact: HashMap<&'a str, usize>,
+    /// The same by `to_lowercase`d UUID; the last of two that fold together.
+    folded: HashMap<String, usize>,
 }
 
 /// The key a UUID is compared by: `validate`'s `to_lowercase`, with no
@@ -166,8 +226,18 @@ fn fold(uuid: &str) -> String {
     uuid.to_lowercase()
 }
 
-fn family_rank(object: &IndexedObject) -> u8 {
-    match object.object_type.as_str() {
+/// The key `validate` claims a UUID under: lower-cased when it has an ASCII
+/// capital, else as written (`Index::rebuild_signals`).
+fn claim_key(uuid: &str) -> String {
+    if uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        uuid.to_lowercase()
+    } else {
+        uuid.to_owned()
+    }
+}
+
+fn family_rank(family: &str) -> u8 {
+    match family {
         "threat" => 0,
         "objective" => 1,
         "rule" => 2,
@@ -176,40 +246,73 @@ fn family_rank(object: &IndexedObject) -> u8 {
 }
 
 impl<'a> SignalLibrary<'a> {
-    /// The library of `workspace`.
+    /// The library of `workspace`, every object filed under its schema's
+    /// family. A host that knows which files `validate` indexes uses
+    /// [`Self::scoped`].
     #[must_use]
     pub fn new(workspace: &'a [IndexedObject]) -> Self {
-        let mut objects: Vec<&IndexedObject> = workspace.iter().collect();
-        objects.sort_by(|a, b| {
-            family_rank(a)
-                .cmp(&family_rank(b))
+        Self::scoped(workspace, None)
+    }
+
+    /// The library of the objects of `workspace` that `scope` says `validate`
+    /// indexes, each under its folder's family: an object elsewhere (an open
+    /// buffer in a subfolder, an object a host supplied by its metadata)
+    /// claims nothing. Without a scope, every object counts. The places that
+    /// name a signal ([`Self::refs`]) are still the whole workspace's.
+    #[must_use]
+    pub fn scoped(workspace: &'a [IndexedObject], scope: Option<&SignalScope>) -> Self {
+        let mut members: Vec<(&'a IndexedObject, &str)> = workspace
+            .iter()
+            .filter_map(|object| {
+                let family = match scope {
+                    Some(scope) => scope.family_of(object)?,
+                    None => object.object_type.as_str(),
+                };
+                Some((object, family))
+            })
+            .collect();
+        members.sort_by(|(a, a_family), (b, b_family)| {
+            family_rank(a_family)
+                .cmp(&family_rank(b_family))
                 .then_with(|| a.path.as_bytes().cmp(b.path.as_bytes()))
         });
-        let mut claims = HashMap::new();
+        let mut claimed: HashSet<String> = HashSet::new();
+        let mut object_claims = HashMap::new();
+        let mut objects = Vec::new();
         let mut signals = Vec::new();
-        for &object in &objects {
+        for &(object, family) in &members {
+            objects.push(object);
             // An object claims its `metadata.uuid` (`IndexedObject::uuid`),
             // never a top-level `uuid`.
-            if !object.uuid.is_empty() {
-                claims
-                    .entry(fold(&object.uuid))
-                    .or_insert(Claim::Object(object));
+            if !object.uuid.is_empty() && claimed.insert(claim_key(&object.uuid)) {
+                object_claims.insert(claim_key(&object.uuid), object);
             }
-            if object.object_type != "objective" {
+            if family != "objective" {
                 continue;
             }
             for def in definitions_of(object) {
-                if let Entry::Vacant(slot) = claims.entry(fold(def.uuid)) {
-                    slot.insert(Claim::Signal(def.clone()));
+                if claimed.insert(claim_key(def.uuid)) {
                     signals.push(def);
                 }
             }
         }
+        let exact = signals
+            .iter()
+            .enumerate()
+            .map(|(at, def)| (def.uuid, at))
+            .collect();
+        let folded = signals
+            .iter()
+            .enumerate()
+            .map(|(at, def)| (fold(def.uuid), at))
+            .collect();
         Self {
             workspace,
             objects,
-            claims,
+            object_claims,
             signals,
+            exact,
+            folded,
         }
     }
 
@@ -217,8 +320,13 @@ impl<'a> SignalLibrary<'a> {
     /// whether a definition is in the library. An object's own case is
     /// [`Self::object`]'s.
     #[must_use]
-    pub fn resolve(&self, uuid: &str) -> Option<&Claim<'a>> {
-        self.claims.get(&fold(uuid))
+    pub fn resolve(&self, uuid: &str) -> Option<Claim<'a>> {
+        if let Some(def) = self.signal(uuid) {
+            return Some(Claim::Signal(def.clone()));
+        }
+        self.object_claims
+            .get(&claim_key(uuid))
+            .map(|object| Claim::Object(object))
     }
 
     /// The object `uuid` names, for a reference to an object (an objective's
@@ -234,14 +342,18 @@ impl<'a> SignalLibrary<'a> {
         }
     }
 
-    /// The library definition of `uuid`: none when an object has the UUID
+    /// The library definition of `uuid`, as `validate`'s `Index::signal`
+    /// finds it: the needle without the blanks around it, the UUID as
+    /// written first, else in lower case. None when an object has the UUID
     /// first, or nothing does.
     #[must_use]
     pub fn signal(&self, uuid: &str) -> Option<&SignalDef<'a>> {
-        match self.resolve(uuid)? {
-            Claim::Signal(def) => Some(def),
-            Claim::Object(_) => None,
-        }
+        let needle = uuid.trim();
+        let at = self
+            .exact
+            .get(needle)
+            .or_else(|| self.folded.get(&needle.to_lowercase()))?;
+        self.signals.get(*at)
     }
 
     /// The signals of the library, in index order.
@@ -265,11 +377,11 @@ impl<'a> SignalLibrary<'a> {
         let Some(def) = self.signal(uuid) else {
             return Vec::new();
         };
-        let uuid = fold(uuid);
+        let uuid = fold(uuid.trim());
         self.workspace
             .iter()
             .flat_map(|object| object.refs.iter().map(move |found| (object, found)))
-            .filter(|(_, found)| fold(&found.uuid) == uuid)
+            .filter(|(_, found)| fold(found.uuid.trim()) == uuid)
             .filter(|(object, found)| {
                 let Some(kind) = SignalRefKind::of(&found.field_path) else {
                     return false;
@@ -283,19 +395,57 @@ impl<'a> SignalLibrary<'a> {
     }
 }
 
+/// `text` as Markdown that shows it as written: a name with `*`, `_` or a
+/// backtick in it is not emphasis or code, and a line break is a space.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '|' | '~' | '&' | '!' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' | '\r' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `text` as an inline code span: fenced by one backtick more than its
+/// longest run, and padded when it starts or ends with one.
+fn code(text: &str) -> String {
+    let text = text.replace(['\n', '\r'], " ");
+    let mut longest = 0;
+    let mut run = 0;
+    for c in text.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
 /// The Markdown a hover on a signal UUID shows.
 #[must_use]
 pub fn signal_markdown(def: &SignalDef<'_>) -> String {
     let mut md = format!(
-        "**{}** (signal)\n\n`{}`\n\nOwner: **{}**",
-        def.name, def.uuid, def.owner.name
+        "**{}** (signal)\n\n{}\n\nOwner: **{}**",
+        escape(def.name),
+        code(def.uuid),
+        escape(&def.owner.name)
     );
     if !def.severity.is_empty() {
-        md.push_str(&format!(" · severity `{}`", def.severity));
+        md.push_str(&format!(" · severity {}", code(def.severity)));
     }
     let tlp = def.tlp();
     if !tlp.is_empty() {
-        md.push_str(&format!(" · TLP `{tlp}`"));
+        md.push_str(&format!(" · TLP {}", code(tlp)));
     }
     if !def.description.trim().is_empty() {
         md.push_str("\n\n");
@@ -350,37 +500,79 @@ fn names_signal_at(source: &str, at: usize) -> bool {
         })
 }
 
-/// The completions of an `objective::1.1` `signals[i].reuse` value: the
-/// library's signals, labelled `{owner}::{signal}`, inserting the UUID, except
-/// the definitions of the objective being edited and the UUIDs it binds
-/// already.
-#[must_use]
-pub fn reuse_completions(
-    source: &str,
-    schema: &str,
-    cursor: &YamlCursor,
-    workspace: &[IndexedObject],
-) -> Option<Vec<CompletionItem>> {
-    if schema != "objective::1.1"
-        || cursor.on_key
-        || cursor
+/// The value typed in a flow mapping entry `- {…, reuse: <value>` that ends at
+/// `offset` on its line (a line-based cursor does not place one): the text of
+/// the value, without the quote it opens with, when the caret is in a
+/// `signals` entry's flow mapping.
+fn flow_reuse_typed(source: &str, offset: usize, cursor: &YamlCursor) -> Option<String> {
+    if !(cursor.in_list
+        && cursor
             .path
             .iter()
             .map(String::as_str)
-            .ne(["objective", "signals", "reuse"])
+            .eq(["objective", "signals"]))
     {
         return None;
     }
-    let typed = cursor
-        .value
-        .as_deref()
-        .map(|value| value.trim().trim_matches(['"', '\'']).trim())
-        .unwrap_or("");
+    let before = source.get(..offset)?;
+    let line = before.rsplit('\n').next()?;
+    let entry = line
+        .trim_start()
+        .strip_prefix('-')?
+        .trim_start()
+        .strip_prefix('{')?;
+    // The entry the caret is in is the last one before it.
+    let value = entry
+        .rsplit(',')
+        .next()?
+        .trim_start()
+        .strip_prefix("reuse")?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .trim_start_matches(['"', '\'']);
+    Some(value)
+        .filter(|typed| !typed.contains(['"', '\'', '}', '{', '[', ']']))
+        .map(str::to_owned)
+}
+
+/// The completions of an `objective::1.1` `signals[i].reuse` value: the
+/// library's signals, labelled `{owner}::{signal}`, inserting the UUID, except
+/// the definitions of the objective being edited and the UUIDs it binds
+/// already. `offset` is the caret's byte offset in `source`.
+#[must_use]
+pub fn reuse_completions(
+    source: &str,
+    offset: usize,
+    schema: &str,
+    cursor: &YamlCursor,
+    workspace: &[IndexedObject],
+    scope: Option<&SignalScope>,
+) -> Option<Vec<CompletionItem>> {
+    if schema != "objective::1.1" {
+        return None;
+    }
+    let block = !cursor.on_key
+        && cursor
+            .path
+            .iter()
+            .map(String::as_str)
+            .eq(["objective", "signals", "reuse"]);
+    let typed = if block {
+        cursor
+            .value
+            .as_deref()
+            .map(|value| value.trim().trim_matches(['"', '\'']).trim().to_owned())
+            .unwrap_or_default()
+    } else {
+        flow_reuse_typed(source, offset, cursor)?
+    };
+    let typed = typed.as_str();
     let lowered = fold(typed);
     let buffer = Buffer::parse(source);
     let mut bound = buffer.bound;
     bound.remove(&lowered);
-    let library = SignalLibrary::new(workspace);
+    let library = SignalLibrary::scoped(workspace, scope);
     Some(
         library
             .signals()
@@ -494,6 +686,7 @@ mod tests {
 
     const A: &str = "00000000-0000-4000-8004-00000000000a";
     const B: &str = "00000000-0000-4000-8004-00000000000b";
+    const C: &str = "00000000-0000-4000-8004-00000000000c";
 
     fn objective(path: &str, uuid: u32, schema: &str, tlp: &str, signals: &str) -> IndexedObject {
         let tlp = if tlp.is_empty() {
@@ -669,7 +862,7 @@ mod tests {
 
     fn complete(source: &str, schema: &str, workspace: &[IndexedObject]) -> Option<Vec<String>> {
         let cursor = yaml_cursor(source, source.len() - usize::from(source.ends_with('\n')));
-        reuse_completions(source, schema, &cursor, workspace)
+        reuse_completions(source, source.len(), schema, &cursor, workspace, None)
             .map(|items| items.into_iter().map(|i| i.label).collect())
     }
 
@@ -791,7 +984,15 @@ mod tests {
         let source =
             "name: c\nmetadata:\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
         let cursor = yaml_cursor(source, source.len());
-        let items = reuse_completions(source, "objective::1.1", &cursor, &workspace).unwrap();
+        let items = reuse_completions(
+            source,
+            source.len(),
+            "objective::1.1",
+            &cursor,
+            &workspace,
+            None,
+        )
+        .unwrap();
         assert_eq!(items.len(), 1);
         let item = &items[0];
         assert_eq!(item.label, "O1::alpha");
@@ -1034,18 +1235,58 @@ mod tests {
     }
 
     #[test]
-    fn a_padded_uuid_is_not_trimmed_and_a_blank_one_is_a_name() {
+    fn a_padded_uuid_is_a_name_and_the_needle_is_trimmed() {
         let signals = format!(
-            "    - name: blank\n      uuid: '  '\n    - name: padded\n      uuid: ' {A} '\n"
+            "    - name: blank\n      uuid: '  '\n    - name: padded\n      uuid: ' {A} '\n    - name: plain\n      uuid: {B}\n"
         );
         let o = objective("/w/o.yaml", 1, "objective::1.1", "", &signals);
         let workspace = [o];
         let library = SignalLibrary::new(&workspace);
         // `holds_name`: any non-empty string is a UUID, and none is trimmed.
-        assert_eq!(library.signals().len(), 2);
-        assert!(library.signal("  ").is_some());
-        assert_eq!(library.signal(&format!(" {A} ")).unwrap().name, "padded");
+        assert_eq!(library.signals().len(), 3);
+        // `Index::signal` trims the needle, never the keys: a padded
+        // definition is found by no needle, a plain one by a padded needle.
+        assert!(library.signal(&format!(" {A} ")).is_none());
         assert!(library.signal(A).is_none());
+        assert!(library.signal("  ").is_none());
+        assert_eq!(library.signal(&format!(" {B}\t")).unwrap().name, "plain");
+        assert_eq!(
+            library
+                .signal(&format!(" {} ", B.to_uppercase()))
+                .unwrap()
+                .name,
+            "plain"
+        );
+        // A blank `uuid` is no reference: it has no place of its own.
+        assert!(library.signals()[0].uuid_range().is_none());
+    }
+
+    #[test]
+    fn only_a_uuid_with_an_ascii_capital_is_folded_to_claim() {
+        // `validate` claims a UUID in lower case only when it has an ASCII
+        // capital: without one, `\u{c9}` and `\u{e9}` are two claims.
+        let signals = format!(
+            "{}{}",
+            def("upper", "\u{c9}CLAIR"),
+            def("accent", "\u{c9}\u{e9}")
+        );
+        let o = objective("/w/o.yaml", 1, "objective::1.0", "", &signals);
+        let twin = objective(
+            "/w/p.yaml",
+            2,
+            "objective::1.0",
+            "",
+            &format!(
+                "{}{}",
+                def("lower", "\u{e9}clair"),
+                def("other", "\u{e9}\u{e9}")
+            ),
+        );
+        let workspace = [o, twin];
+        let library = SignalLibrary::new(&workspace);
+        let names: Vec<&str> = library.signals().iter().map(|d| d.name).collect();
+        // `\u{c9}CLAIR` and `\u{e9}clair` fold to one claim; the accents do not.
+        assert_eq!(names, ["upper", "accent", "other"]);
     }
 
     #[test]
@@ -1096,12 +1337,142 @@ mod tests {
         let workspace = [owner, other];
         let source = "name: c\nuuid: 00000000-0000-4000-8002-000000000002\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
         let cursor = yaml_cursor(source, source.len());
-        let labels: Vec<String> = reuse_completions(source, "objective::1.1", &cursor, &workspace)
-            .unwrap()
-            .into_iter()
-            .map(|i| i.label)
-            .collect();
+        let labels: Vec<String> = reuse_completions(
+            source,
+            source.len(),
+            "objective::1.1",
+            &cursor,
+            &workspace,
+            None,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|i| i.label)
+        .collect();
         // Owned by O1 (its `metadata.uuid`): left out; O2's stays.
         assert_eq!(labels, ["O2::gamma"]);
+    }
+
+    #[test]
+    fn markdown_shows_names_as_written() {
+        let o = index_object(
+            "/w/o.yaml",
+            &format!(
+                "name: my_owner*\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.1\nobjective:\n  signals:\n    - name: a_b *c* `d` [e]\n      uuid: {A}\n      severity: 'lo`w'\n"
+            ),
+        )
+        .unwrap();
+        let workspace = [o];
+        let library = SignalLibrary::new(&workspace);
+        let md = signal_markdown(&library.signals()[0]);
+        assert!(
+            md.starts_with("**a\\_b \\*c\\* \\`d\\` \\[e\\]** (signal)\n\n"),
+            "{md}"
+        );
+        assert!(md.contains("Owner: **my\\_owner\\***"), "{md}");
+        // A code span is fenced by more backticks than it holds.
+        assert!(md.contains("severity ``lo`w``"), "{md}");
+    }
+
+    #[test]
+    fn a_definition_the_text_could_not_place_has_no_range() {
+        let source = format!(
+            "name: O\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.1\nobjective:\n  signals:\n    - name: n\n      uuid: {A}\n"
+        );
+        let placed = index_object("/w/o.yaml", &source).unwrap();
+        let body = crate::tide::yaml::parse(&source).unwrap();
+        // An object whose text is not at hand: every reference is a point at
+        // the start of the file.
+        let unplaced = IndexedObject::from_body(
+            "/w/p.yaml",
+            "objective",
+            "00000000-0000-4000-8002-000000000002",
+            "P",
+            body,
+        );
+        let workspace = [placed, unplaced];
+        let library = SignalLibrary::new(&workspace);
+        assert_eq!(library.signals().len(), 1);
+        assert!(library.signals()[0].uuid_range().is_some());
+        let alone = [workspace[1].clone()];
+        let library = SignalLibrary::new(&alone);
+        assert_eq!(library.signals().len(), 1);
+        assert!(library.signals()[0].uuid_range().is_none());
+    }
+
+    #[test]
+    fn a_scope_keeps_the_files_validate_indexes_and_files_them_by_folder() {
+        let nested = objective(
+            "/w/objectives/archive/a.yaml",
+            1,
+            "objective::1.1",
+            "",
+            &def("old", A),
+        );
+        let top = objective(
+            "/w/objectives/z.yaml",
+            2,
+            "objective::1.1",
+            "",
+            &def("new", A),
+        );
+        let debug = objective(
+            "/w/objectives/b.debug.yaml",
+            3,
+            "objective::1.1",
+            "",
+            &def("scratch", B),
+        );
+        let supplied = objective(
+            "opentide-object:x",
+            4,
+            "objective::1.1",
+            "",
+            &def("by_uuid", B),
+        );
+        // A threat in the objectives folder is an objective there.
+        let misfiled = index_object(
+            "/w/objectives/m.yaml",
+            &format!(
+                "name: M\nmetadata:\n  uuid: 00000000-0000-4000-8001-000000000009\n  schema: threat::1.0\nobjective:\n  signals:\n{}",
+                def("misfiled", C)
+            ),
+        )
+        .unwrap();
+        let workspace = [nested, top, debug, supplied, misfiled];
+        let scope = SignalScope::new([
+            ("objective".to_owned(), PathBuf::from("/w/objectives")),
+            ("rule".to_owned(), PathBuf::from("/w/rules")),
+        ]);
+        let library = SignalLibrary::scoped(&workspace, Some(&scope));
+        let found: Vec<(&str, &str)> = library
+            .signals()
+            .iter()
+            .map(|d| (d.name, d.owner.path.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("misfiled", "/w/objectives/m.yaml"),
+                ("new", "/w/objectives/z.yaml")
+            ]
+        );
+        // The unscoped library takes the nested file, which sorts first.
+        let all = SignalLibrary::new(&workspace);
+        assert_eq!(all.signal(A).unwrap().name, "old");
+        // Completion offers the scoped library's signals.
+        let source = "name: T\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000ff\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+        let cursor = yaml_cursor(source, source.len());
+        let items = reuse_completions(
+            source,
+            source.len(),
+            "objective::1.1",
+            &cursor,
+            &workspace,
+            Some(&scope),
+        )
+        .unwrap();
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["M::misfiled", "O2::new"]);
     }
 }

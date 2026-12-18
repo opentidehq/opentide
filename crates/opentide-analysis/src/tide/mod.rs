@@ -57,8 +57,8 @@ pub use falco::{falco_context, with_falco_definitions, with_sysdig_tenants};
 pub use field_tokens::{FieldSyntax, platform_field_syntax};
 pub use injection::hunt_query_language;
 pub use intel::{
-    TideInlay, completions_tide, field_markdown, hover_tide, inlay_hints, resolve_completion,
-    vocab_markdown, vocab_value,
+    TideInlay, completions_tide, completions_tide_scoped, field_markdown, hover_tide,
+    hover_tide_scoped, inlay_hints, resolve_completion, vocab_markdown, vocab_value,
 };
 pub use outline::{
     LinkTarget, OutlineKind, OutlineNode, ReferenceLens, TideLink, attack_url, document_links,
@@ -68,7 +68,9 @@ pub use parts::InjectionPart;
 pub use placeholder::is_placeholder_query;
 pub use refs::{ObjectRef, object_refs};
 pub use repair::repairs;
-pub use signals::{Claim as SignalClaim, SignalDef, SignalLibrary, SignalRefKind, signal_markdown};
+pub use signals::{
+    Claim as SignalClaim, SignalDef, SignalLibrary, SignalRefKind, SignalScope, signal_markdown,
+};
 pub use splunk_macros::with_splunk_macros;
 pub use vocabs::{Vocab, VocabKey, bundled_vocabs, vocab_for_field};
 pub use yaml_path::{

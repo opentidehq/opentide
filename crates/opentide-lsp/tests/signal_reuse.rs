@@ -15,7 +15,7 @@
 
 mod common;
 
-use common::{Lsp, published_for};
+use common::{Lsp, Scratch, file_uri, published_for};
 use serde_json::{Value, json};
 
 const S1: &str = "00000000-0000-4000-8004-000000000001";
@@ -389,4 +389,148 @@ fn a_threat_that_has_the_uuid_first_takes_it_from_the_definition() {
         position(rule_uri, span(&rule, s6, 0), 5),
     );
     assert_eq!(def["result"]["uri"], defs_uri);
+}
+
+/// The completion items at the end of `before` in a buffer that holds
+/// `before` and `after` on its last line (after a header and `lead`).
+fn reuse_items(
+    lsp: &mut Lsp,
+    name: &str,
+    lead: &str,
+    before: &str,
+    after: &str,
+) -> (u64, Vec<Value>) {
+    let uri = format!("file:///w/objects/objectives/{name}.yaml");
+    let text = format!(
+        "name: Shapes\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000f1\n  schema: objective::1.1\nobjective:\n  signals:\n{lead}{before}{after}\n"
+    );
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+    );
+    let line = 6 + lead.matches('\n').count() as u64;
+    let end = before.encode_utf16().count() as u64;
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": end } }),
+    );
+    let items = reply["result"]
+        .as_array()
+        .or_else(|| reply["result"]["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    (line, items)
+}
+
+/// Accepting a `reuse` completion replaces the UUID typed and nothing else:
+/// not the `reuse:` key, the list marker, the flow mapping's brace or the
+/// quote the value is in (the client filters its list against the same text).
+#[test]
+fn a_reuse_completion_replaces_the_typed_value_and_keeps_the_key_and_quote() {
+    let mut lsp = open_all();
+    // (lead lines, text before the caret, text after it, the value typed)
+    let shapes: [(&str, &str, &str, &str); 9] = [
+        ("", "    - reuse: 0000", "", "0000"),
+        ("", "    - reuse: \"0000", "\"", "0000"),
+        ("", "    - reuse: '0000", "'", "0000"),
+        ("", "    - reuse: ", "", ""),
+        ("", "    - reuse:   0000", "", "0000"),
+        ("", "    - {reuse: 0000", "}", "0000"),
+        ("", "    - {reuse: ", "}", ""),
+        ("", "    - {name: n, reuse: \"0000", "\"}", "0000"),
+        ("    - name: n\n", "      reuse: 0000", "", "0000"),
+    ];
+    for (n, (lead, before, after, typed)) in shapes.into_iter().enumerate() {
+        let (line, items) = reuse_items(&mut lsp, &format!("shape-{n}"), lead, before, after);
+        assert!(!items.is_empty(), "{before:?}");
+        let kept = &before[..before.len() - typed.len()];
+        let start = kept.len() as u64;
+        let end = before.len() as u64;
+        for item in &items {
+            let edit = &item["textEdit"];
+            assert_eq!(
+                edit["range"],
+                range((line, start, end)),
+                "{before:?} {item}"
+            );
+            let uuid = item["insertText"].as_str().unwrap();
+            assert_eq!(edit["newText"], uuid, "{before:?}");
+            // The line after the edit keeps everything but the typed value.
+            let accepted = format!("{kept}{uuid}{after}");
+            assert!(accepted.contains("reuse:"), "{accepted:?}");
+            assert!(kept.ends_with(['"', '\'', ' ']), "{accepted:?}");
+        }
+    }
+}
+
+/// Only the files `validate` indexes name a signal's owner: an open buffer in
+/// a subfolder of the objectives folder (a `nested` file `validate` never
+/// reads) claims nothing, though its path sorts before the real owner's.
+#[test]
+fn a_nested_open_buffer_does_not_own_a_signal() {
+    let scratch = Scratch::new("signal-nested");
+    let root = &scratch.0;
+    let objectives = root.join("objects/objectives");
+    std::fs::create_dir_all(objectives.join("archive")).unwrap();
+    let owner_text = |name: &str, uuid: &str| {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: objective::1.1\n  tlp: amber\nobjective:\n  signals:\n    - name: LSASS read\n      uuid: {S1}\n"
+        )
+    };
+    // `archive/old.yaml` sorts before `z-owner.yaml`.
+    std::fs::write(
+        objectives.join("z-owner.yaml"),
+        owner_text("Z Owner", "00000000-0000-4000-8002-0000000000a1"),
+    )
+    .unwrap();
+    let old_uri = file_uri(&objectives.join("archive/old.yaml"));
+    let consumer_uri = file_uri(&objectives.join("c-consumer.yaml"));
+    let z_uri = file_uri(&objectives.join("z-owner.yaml"));
+    let consumer = format!(
+        "name: Consumer\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a3\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: {S1}\n"
+    );
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "processId": null, "rootUri": file_uri(root), "capabilities": {} }),
+    );
+    lsp.notify("initialized", json!({}));
+    for (uri, text) in [
+        (
+            old_uri.as_str(),
+            owner_text("Old Owner", "00000000-0000-4000-8002-0000000000a2"),
+        ),
+        (consumer_uri.as_str(), consumer.clone()),
+    ] {
+        lsp.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+        );
+    }
+    // The workspace has loaded once it has checked the buffers.
+    let _ = published_for(&mut lsp, &consumer_uri);
+    let at = span(&consumer, S1, 0);
+    let hover = lsp.request("textDocument/hover", position(&consumer_uri, at, 5));
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("Owner: **Z Owner**"), "{value}");
+    let def = lsp.request("textDocument/definition", position(&consumer_uri, at, 5));
+    assert_eq!(def["result"]["uri"], z_uri, "{def}");
+    // The library offered is the one `validate` has: `Z Owner`'s signal.
+    let typing_uri = file_uri(&objectives.join("d-typing.yaml"));
+    let typing = "name: Typing\nmetadata:\n  uuid: 00000000-0000-4000-8002-0000000000a4\n  schema: objective::1.1\nobjective:\n  signals:\n    - reuse: ";
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": typing_uri, "languageId": "opentide-yaml", "version": 1, "text": typing } }),
+    );
+    let reply = lsp.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": typing_uri }, "position": { "line": 6, "character": 13 } }),
+    );
+    let items = reply["result"]
+        .as_array()
+        .or_else(|| reply["result"]["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["Z Owner::LSASS read"]);
 }

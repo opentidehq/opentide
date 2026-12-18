@@ -103,6 +103,18 @@ fn enum_hover(field: &TideField, value: &str) -> Option<String> {
 }
 
 pub fn hover_tide(source: &str, offset: usize, workspace: &[IndexedObject]) -> Option<String> {
+    hover_tide_scoped(source, offset, workspace, None)
+}
+
+/// [`hover_tide`] with the object files `validate` indexes
+/// ([`SignalScope`](crate::tide::SignalScope)): a signal's owner is the one
+/// `validate` names.
+pub fn hover_tide_scoped(
+    source: &str,
+    offset: usize,
+    workspace: &[IndexedObject],
+    scope: Option<&crate::tide::SignalScope>,
+) -> Option<String> {
     let cursor = yaml_cursor(source, offset);
     if let Some(md) = crate::tide::bitdefender::hover(source, offset, &cursor) {
         return Some(md);
@@ -117,7 +129,7 @@ pub fn hover_tide(source: &str, offset: usize, workspace: &[IndexedObject]) -> O
         .filter(|v| !v.is_empty() && !is_block_scalar_marker(v))
     {
         if let Some(uuid) = extract_uuid(value) {
-            let library = crate::tide::signals::SignalLibrary::new(workspace);
+            let library = crate::tide::signals::SignalLibrary::scoped(workspace, scope);
             let object = match library.resolve(&uuid) {
                 Some(crate::tide::signals::Claim::Object(_)) => library.object(&uuid),
                 Some(crate::tide::signals::Claim::Signal(_)) => {
@@ -160,26 +172,41 @@ pub fn completions_tide(
     offset: usize,
     workspace: &[IndexedObject],
 ) -> Vec<CompletionItem> {
+    completions_tide_scoped(source, offset, workspace, None)
+}
+
+/// [`completions_tide`] with the object files `validate` indexes
+/// ([`SignalScope`](crate::tide::SignalScope)): the signals offered are the
+/// library `validate` has.
+pub fn completions_tide_scoped(
+    source: &str,
+    offset: usize,
+    workspace: &[IndexedObject],
+    scope: Option<&crate::tide::SignalScope>,
+) -> Vec<CompletionItem> {
     let cursor = yaml_cursor(source, offset);
     if let Some(mut items) = crate::tide::bitdefender::completions(source, offset, &cursor) {
         // The generated catalog may know the same keys and values.
-        for item in completions_at(source, &cursor, workspace) {
+        for item in completions_at(source, offset, &cursor, workspace, scope) {
             if !items.iter().any(|known| known.label == item.label) {
                 items.push(item);
             }
         }
         return items;
     }
-    completions_at(source, &cursor, workspace)
+    completions_at(source, offset, &cursor, workspace, scope)
 }
 
 fn completions_at(
     source: &str,
+    offset: usize,
     cursor: &YamlCursor,
     workspace: &[IndexedObject],
+    scope: Option<&crate::tide::SignalScope>,
 ) -> Vec<CompletionItem> {
     let schema = document_schema_id(source);
-    if let Some(items) = crate::tide::signals::reuse_completions(source, &schema, cursor, workspace)
+    if let Some(items) =
+        crate::tide::signals::reuse_completions(source, offset, &schema, cursor, workspace, scope)
     {
         return items;
     }
