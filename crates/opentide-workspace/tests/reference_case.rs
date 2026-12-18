@@ -101,6 +101,51 @@ mod reference_case {
     }
 
     #[test]
+    fn a_stale_folded_position_never_answers_with_another_object() {
+        // `objects` is public: an object removed from it shifts the places `folded_objects`
+        // kept. The answer is still the object whose UUID folds to the asked one, or none.
+        let fs = Arc::new(MemoryFs::new());
+        fs.write("/ws/objects/threats/a.yaml", "metadata:\n  uuid: AAA\n");
+        fs.write("/ws/objects/threats/b.yaml", "metadata:\n  uuid: bbb\n");
+        fs.write("/ws/objects/threats/c.yaml", "metadata:\n  uuid: CCC\n");
+        let workspace = open(&fs);
+        let mut index = (**workspace.index()).clone();
+        assert!(index.objects.get_mut("threat").unwrap().shift_remove("AAA").is_some());
+        // `aaa` pointed at place 0, which is `bbb` now: it names nothing.
+        assert!(index.object("threat", "aaa").is_none());
+        // `ccc` pointed at place 2, which is out of range now: it is still found.
+        assert_eq!(index.object("threat", "ccc").unwrap().uuid, "CCC");
+        assert_eq!(index.object("threat", "BBB").unwrap().uuid, "bbb");
+        // And an object put in front of the one a folded key pointed at is the first one.
+        let moved = index.objects.get_mut("threat").unwrap();
+        let object = moved.get("CCC").unwrap().clone();
+        moved.shift_remove("CCC");
+        moved.shift_insert(0, "CCC".to_owned(), object);
+        assert_eq!(index.object("threat", "ccc").unwrap().uuid, "CCC");
+        assert_eq!(index.object("threat", "bbb").unwrap().uuid, "bbb");
+    }
+
+    #[test]
+    fn only_ascii_letters_compare_without_regard_to_case() {
+        // `x-É` and `x-é` are two UUIDs: a Unicode lower-casing would join them, and would
+        // change a text's length. `X-É` is `x-É`, though.
+        let fs = Arc::new(MemoryFs::new());
+        fs.write("/ws/objects/threats/a.yaml", "metadata:\n  uuid: x-É\n");
+        fs.write(
+            "/ws/objects/objectives/o.yaml",
+            "metadata:\n  uuid: o-1\nobjective:\n  signals:\n    - uuid: S-É\n    - uuid: s-é\n",
+        );
+        let workspace = open(&fs);
+        let index = workspace.index();
+        assert_eq!(index.object("threat", "X-É").unwrap().uuid, "x-É");
+        assert!(index.object("threat", "x-é").is_none());
+        assert_eq!(index.signal("s-É").unwrap().uuid, "S-É");
+        assert_eq!(index.signal("S-É").unwrap().uuid, "S-É");
+        assert_eq!(index.signal("s-é").unwrap().uuid, "s-é");
+        assert_eq!(index.signals.len(), 2, "{:?}", index.signals.keys());
+    }
+
+    #[test]
     fn referrers_and_the_catalogue_edges_resolve_to_the_objects_own_uuid() {
         let workspace = open(&upper());
         let index = workspace.index();

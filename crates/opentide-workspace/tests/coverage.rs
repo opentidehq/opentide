@@ -468,6 +468,33 @@ mod coverage {
     }
 
     #[test]
+    fn a_numeric_threat_reference_counts_as_validate_reads_it() {
+        // `threats: [5]` names the threat whose UUID `validate` prints as `5` (a scalar's text):
+        // coverage lists it and inherits its techniques, like a threat written as a string.
+        let workspace = open_with(&[
+            (
+                "threats/t5.yaml",
+                "metadata:\n  uuid: 5\nthreat:\n  mitre_attack: [T1059]\n",
+            ),
+            (
+                "threats/ta.yaml",
+                "metadata:\n  uuid: T-A\nthreat:\n  mitre_attack: [T1566]\n",
+            ),
+            (
+                "objectives/o.yaml",
+                &objective_text("o-n", "objective::1.1", "[5, T-A]", &def("s-1")),
+            ),
+        ]);
+        let index = workspace.index();
+        let objective = index.objects["objective"]["o-n"].root().expect("loads");
+        assert_eq!(objective_threats(objective), ["5", "t-a"]);
+        assert_eq!(
+            inherited_techniques("objective", objective, index),
+            ["T1059", "T1566"]
+        );
+    }
+
+    #[test]
     fn indirect_coverage_leaves_the_techniques_on_the_direct_objective() {
         let workspace = open_with(&[
             (

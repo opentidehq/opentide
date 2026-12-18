@@ -1565,16 +1565,11 @@ fn ingest(
     file_folded(&mut index.folded_objects, &index.objects, family, &uuid);
 }
 
-/// A UUID as objects and signals are compared: in lower case (RFC 0011: every UUID comparison
-/// ignores case). Borrowed when it is lower case already, which a lookup of a canonical UUID
-/// always is.
-pub fn fold_uuid(uuid: &str) -> std::borrow::Cow<'_, str> {
-    if uuid.is_ascii() && !uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        std::borrow::Cow::Borrowed(uuid)
-    } else {
-        std::borrow::Cow::Owned(uuid.to_lowercase())
-    }
-}
+/// A UUID as objects and signals are compared: its ASCII letters in lower case, every other
+/// character as written (RFC 0011: every UUID comparison ignores case). It is
+/// [`opentide_core::ids::fold_case`], the one fold `validate` and the editor share. Borrowed
+/// when it is lower case already, which a lookup of a canonical UUID always is.
+pub use opentide_core::ids::fold_case as fold_uuid;
 
 /// Files the object `uuid` of `family` under its folded UUID in `folded`, unless an earlier
 /// object of the family already is (the first of two that fold together keeps the key).
@@ -1867,9 +1862,8 @@ impl Index {
     pub fn signal(&self, uuid: &str) -> Option<&Signal> {
         let needle = uuid.trim();
         self.signals.get(needle).or_else(|| {
-            let folded = needle.to_lowercase();
             self.folded_signals
-                .get(&folded)
+                .get(fold_uuid(needle).as_ref())
                 .and_then(|at| self.signals.get_index(*at))
                 .map(|(_, signal)| signal)
         })
@@ -1887,10 +1881,9 @@ impl Index {
         let mut library: IndexMap<String, Signal> = IndexMap::new();
         for claim in claims(&self.sources) {
             let uuid = scalar_text(claim.uuid);
-            let folded = if uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                std::borrow::Cow::Owned(uuid.to_lowercase())
-            } else {
-                uuid.clone()
+            let folded = match fold_uuid(&uuid) {
+                std::borrow::Cow::Owned(folded) => std::borrow::Cow::Owned(folded),
+                std::borrow::Cow::Borrowed(_) => uuid.clone(),
             };
             if !claimed.insert(folded) || claim.signal.is_none() {
                 continue;
@@ -1913,7 +1906,7 @@ impl Index {
         let folded = library
             .keys()
             .enumerate()
-            .map(|(at, key)| (key.to_lowercase(), at))
+            .map(|(at, key)| (fold_uuid(key).into_owned(), at))
             .collect();
         self.signals = library;
         self.folded_signals = folded;
@@ -2139,11 +2132,23 @@ impl Index {
         if let Some(object) = bucket.get(uuid) {
             return Some(object);
         }
-        let at = self
+        let folded = fold_uuid(uuid);
+        let hit = self
             .folded_objects
-            .get(family)?
-            .get(fold_uuid(uuid).as_ref())?;
-        bucket.get_index(*at).map(|(_, object)| object)
+            .get(family)
+            .and_then(|folded_family| folded_family.get(folded.as_ref()))
+            .and_then(|at| bucket.get_index(*at))
+            .filter(|(key, _)| fold_uuid(key) == folded);
+        match hit {
+            Some((_, object)) => Some(object),
+            // `objects` is public, and an edit of it that left `folded_objects` behind (an
+            // object removed, one inserted before another) must not answer with another
+            // object: the first object in index order that folds to the key, by a scan.
+            None => bucket
+                .iter()
+                .find(|(key, _)| fold_uuid(key) == folded)
+                .map(|(_, object)| object),
+        }
     }
 
     /// The object `uuid` names in the first family, in index order, that has one

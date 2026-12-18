@@ -18,7 +18,7 @@ use opentide_schema::vocab::technique;
 use serde::Serialize;
 
 use crate::fields::{as_list, get, mapping, role_values};
-use crate::index::{Index, Signal, owner_uuid};
+use crate::index::{Index, Signal, fold_uuid, holds_name, owner_uuid, scalar_text};
 use crate::signals::{Entry, effective_signals, entries, takes_bindings};
 
 /// The objects of `family` in the index, by UUID.
@@ -59,8 +59,8 @@ fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let covered = mapping(objective, "objective").map(|section| get(section, "threats"));
     for threat in as_list(covered.flatten()) {
-        if let Value::Str(uuid) = threat.value()
-            && let Some(parent) = lookup(index, "threat", uuid)
+        if holds_name(threat)
+            && let Some(parent) = lookup(index, "threat", &scalar_text(threat))
         {
             for technique in own_techniques(parent) {
                 if !found.contains(&technique) {
@@ -104,7 +104,7 @@ pub fn rule_objective_uuid<'i>(rule: Node<'_>, index: &'i Index) -> Option<&'i s
 /// case. Only what is written out is folded; an object is found by
 /// [`Index::object`], which folds on its own.
 fn fold(uuid: &str) -> String {
-    uuid.trim().to_lowercase()
+    fold_uuid(uuid.trim()).into_owned()
 }
 
 /// The library signals an objective's bindings (`reuse`) name, in entry
@@ -164,7 +164,9 @@ pub fn objective_threats(objective: Node<'_>) -> Vec<String> {
     let covered = mapping(objective, "objective").map(|section| get(section, "threats"));
     let threats: BTreeSet<String> = as_list(covered.flatten())
         .into_iter()
-        .filter_map(|threat| threat.as_str().map(fold))
+        // A number names a threat too (`threats: [5]`), by the text `validate` prints for it.
+        .filter(|threat| holds_name(*threat))
+        .map(|threat| fold(&scalar_text(threat)))
         .filter(|uuid| !uuid.is_empty())
         .collect();
     threats.into_iter().collect()

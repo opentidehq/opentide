@@ -11,7 +11,7 @@ use opentide_schema::objects::objective::DEFINITION_KEYS;
 use opentide_schema::tree::{Node, Value};
 
 use crate::fields::{as_list, get, mapping, schema_id, str_at};
-use crate::index::{Index, definition_uuid, owner_uuid};
+use crate::index::{Index, definition_uuid, fold_uuid, owner_uuid};
 
 /// The revision a binding needs.
 pub(crate) const BINDING_SCHEMA: &str = "objective::1.1";
@@ -107,7 +107,7 @@ pub(crate) fn tlp_of(root: Node<'_>) -> Option<(&str, usize)> {
 /// `objective` is the objective's document root; `index` is the workspace's, the full one in
 /// every scope.
 pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
-    let me = owner_uuid(objective).map(|id| id.to_lowercase());
+    let me = owner_uuid(objective).map(|id| fold_uuid(&id).into_owned());
     let bindings = takes_bindings(objective);
     let mut found: Vec<String> = Vec::new();
     for entry in entries(objective) {
@@ -119,7 +119,7 @@ pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
             } => (
                 uuid,
                 index.signal(uuid).is_some_and(|signal| {
-                    Some(signal.owner.to_lowercase()) == me && signal.node.node().same_value(node)
+                    Some(fold_uuid(&signal.owner).into_owned()) == me && signal.node.node().same_value(node)
                 }),
             ),
             Entry::Binding {
@@ -127,7 +127,7 @@ pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
             } => (uuid, bindings && index.signal(uuid).is_some()),
             _ => continue,
         };
-        let uuid = uuid.trim().to_lowercase();
+        let uuid = fold_uuid(uuid.trim()).into_owned();
         if included && !found.contains(&uuid) {
             found.push(uuid);
         }

@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::coverage::{bucket, inherited_techniques};
 use crate::fields::{as_list, get, mapping, role_values, str_at, string, text};
 use crate::fs::FileSystem;
-use crate::index::{DUPLICATE_ID, Index, YAML_PARSE, posix};
+use crate::index::{DUPLICATE_ID, Index, YAML_PARSE, fold_uuid, holds_name, posix, scalar_text};
 use crate::state::{self, Binding};
 use crate::workspace::Workspace;
 
@@ -518,8 +518,8 @@ fn parent_threats<'n>(
     // threat's own UUID); one the index does not hold names no actors.
     as_list(threats)
         .into_iter()
-        .filter_map(Node::as_str)
-        .filter_map(|threat| index.object("threat", threat))
+        .filter(|threat| holds_name(*threat))
+        .filter_map(|threat| index.object("threat", &scalar_text(threat)))
         .map(|threat| threat.uuid.as_str())
         .collect()
 }
@@ -833,7 +833,7 @@ impl RowReader<'_> {
             },
             deployment: self
                 .bindings
-                .get(&uuid.trim().to_lowercase())
+                .get(fold_uuid(uuid.trim()).as_ref())
                 .cloned()
                 .unwrap_or_default(),
             load_error: None,

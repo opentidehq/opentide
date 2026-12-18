@@ -12,6 +12,7 @@ use opentide_schema::tree::Node;
 
 use super::{Graph, Subject, new_issue};
 use crate::diagnostic::{ContextValue, Diagnostic};
+use crate::index::fold_uuid;
 use crate::signals::{Entry, entries, takes_bindings, tlp_of};
 
 /// What an entry of `objective.signals` is called in a message: its `name`, else its UUID.
@@ -57,9 +58,9 @@ fn dangling(
     .suggest(
         graph
             .suggest_ref("signal", value)
-            .map(|uuid| uuid.to_lowercase()),
+            .map(|uuid| fold_uuid(&uuid).into_owned()),
     )
-    .with("value", value.to_lowercase())
+    .with("value", fold_uuid(value).into_owned())
     .with("family", "signal")
 }
 
@@ -110,7 +111,7 @@ pub(super) fn signal_issues(
                     out.push(dangling(subject, graph, position, "reuse", reuse));
                     continue;
                 };
-                let lower = reuse.to_ascii_lowercase();
+                let lower = fold_uuid(reuse).into_owned();
                 let issue = |code: &str, message: String| {
                     new_issue(subject, code, message)
                         .at(at(position, "reuse"))
@@ -159,7 +160,7 @@ pub(super) fn signal_issues(
                                 owner_tlp.to_uppercase()
                             ),
                         )
-                        .with("owner", signal.owner.to_lowercase())
+                        .with("owner", fold_uuid(&signal.owner).into_owned())
                         .with("tlp", tlp)
                         .with("owner_tlp", owner_tlp),
                     );
