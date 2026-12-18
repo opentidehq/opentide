@@ -41,6 +41,29 @@ A rule covers a technique when it lists it in its own `techniques`, or when it i
 
 A parent technique also matches its sub-techniques (`T1059` finds rules tagged `T1059.001`); a sub-technique does not match its parent. Matching is case-insensitive. `matched_techniques` lists the catalogue's IDs that answered.
 
+#### Indirect coverage
+
+A rule that implements a signal other objectives reuse also covers those objectives, in part ([indirect coverage](../usage/concepts/indirect-coverage.md), RFC 0011). `rule_coverage` lists, for each rule of `rules` in the same order, the objective it implements and the other objectives it covers this way. It never changes which rules match: a technique of an indirect objective's threats is not the rule's, so `rules`, `count`, `own` and `inherited` are the same with or without reused signals.
+
+| Key | Meaning |
+|-----|---------|
+| `rule` | The rule's UUID, as `rules` lists it |
+| `direct` | The objective the rule implements (the one its `detection_model` names, or the owner of the signal it names) |
+| `scope` | The signal a signal-level `detection_model` narrows the direct cover to, else `null` |
+| `indirect` | The other objectives that include a signal the rule implements, in ascending UUID order; `[]` when there are none |
+
+A rule whose `detection_model` is missing or names no object of the repository covers nothing and has no entry. Each `indirect` entry has:
+
+| Key | Meaning |
+|-----|---------|
+| `objective` | The objective's UUID |
+| `reason` | `owns` when the objective defines a signal the rule implements, `shares` when it only reuses them (one reason, `owns` first) |
+| `partial` | Always `true`: only the shared signals are covered, and it is not a second `detection_model` |
+| `via` | The signals the rule implements that the objective includes, in ascending UUID order |
+| `threats` | The threats the objective lists, in ascending UUID order, covered in part through `via` |
+
+Every UUID the entries report is lower case, except `rule`, which is the key `rules` uses. Without `--json`, a table of the rows (rule, objective, name, reason and the number of signals) follows the rules, only when a rule covers another objective.
+
 ## Default output
 
 Without `--json`, `info` prints a Rich table:
@@ -56,7 +79,7 @@ With a section, the table for that section replaces the summary:
 |---------|--------------|
 | `rules` | UUID, name, and the platforms each rule configures |
 | `threats`, `objectives` | UUID and name |
-| `coverage` | `Coverage for T1059: 3 rules (1 own, 2 inherited)`, then the matching rules as in `rules` |
+| `coverage` | `Coverage for T1059: 3 rules (1 own, 2 inherited)`, then the matching rules as in `rules`, then, when a rule covers other objectives through reused signals, the table *Indirect coverage, partial* |
 | `vocab` | The vocabularies table, or with a name, that vocabulary's summary, revisions and pins |
 | `catalog` | Objects by family, signals, edges by kind (and how many name no object), the ATT&CK techniques the catalogue reaches, and load errors |
 
@@ -137,8 +160,28 @@ With coverage, the payload is a `coverage` object:
     "count": 1,
     "own": ["..."],
     "inherited": [],
-    "matched_techniques": ["T1059"]
+    "matched_techniques": ["T1059"],
+    "rule_coverage": ["..."]
   }
+}
+```
+
+A rule on Credential Access, whose logon signal Exfiltration reuses, has an indirect entry for Exfiltration:
+
+```json
+{
+  "rule": "00000000-0000-4000-8003-000000000104",
+  "direct": "00000000-0000-4000-8002-000000000101",
+  "scope": null,
+  "indirect": [
+    {
+      "objective": "00000000-0000-4000-8002-000000000104",
+      "reason": "shares",
+      "partial": true,
+      "via": ["00000000-0000-4000-8099-000000000101"],
+      "threats": ["00000000-0000-4000-8001-000000000101", "00000000-0000-4000-8001-000000000104"]
+    }
+  ]
 }
 ```
 

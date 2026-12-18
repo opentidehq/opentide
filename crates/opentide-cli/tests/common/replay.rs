@@ -227,6 +227,15 @@ pub fn fixture(name: &str, ws: &Path) {
                 std::fs::create_dir_all(ws.join(".opentide").join(dir)).unwrap();
             }
         }
+        // RFC 0011's conformance workspace, vendored: objectives that bind
+        // each other's signals, and the rules on them (#4070).
+        "signal-reuse" => {
+            copy_tree(
+                &repo().join("tests/fixtures/specifications/signal-reuse/valid"),
+                &ws.join("objects"),
+            );
+            std::fs::create_dir_all(ws.join(".opentide")).unwrap();
+        }
         "vscode" => copy_tree(&repo().join("tests/golden/fixtures/vscode-workspace"), ws),
         "setup-merge" => copy_tree(&repo().join("tests/golden/fixtures/setup-merge"), ws),
         "skills-merge" => copy_tree(&repo().join("tests/golden/fixtures/skills-merge"), ws),

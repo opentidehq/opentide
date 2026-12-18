@@ -453,6 +453,11 @@ source = "tests/golden/fixtures/share-misp"
 about = "`share-misp` as a git checkout of one commit, a new repository's first push: every object is new to `share push --changed` (#1662)"
 pushed = []
 
+[fixtures.signal-reuse]
+kind = "copy"
+source = "tests/fixtures/specifications/signal-reuse/valid"
+about = "RFC 0011's conformance workspace, vendored from opentidehq/specifications, laid out under `objects/`: four objectives that bind each other's signals, four threats and five rules, direct and indirect coverage included (#4070)"
+
 [fixtures.empty]
 kind = "skeleton"
 dirs = [".opentide"]
@@ -2354,7 +2359,7 @@ fixtures = ["tide-corpus"]
 command = "info"
 variant = "coverage"
 args = ["info", "coverage", "--technique", "T1059"]
-fixtures = ["tide-corpus"]
+fixtures = ["tide-corpus", "signal-reuse"]
 
 [[case]]
 command = "info"

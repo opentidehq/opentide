@@ -115,7 +115,7 @@
     {
       "name": "coverage",
       "title": "ATT&CK coverage",
-      "description": "ATT&CK coverage: which rules detect a technique, and where the gaps are.\n\ntechnique (T1059): {technique, covered, matched_techniques, rules}; a parent\ntechnique also matches its sub-techniques. Empty: {technique_count, matrix:\n{technique: [rule uuids]}, tactic_filter}. tactic is echoed, never filtered on.\n",
+      "description": "ATT&CK coverage: which rules detect a technique, and where the gaps are.\n\ntechnique (T1059): {technique, covered, matched_techniques, rules, own_rules,\ninherited_rules, rule_coverage}; a parent technique also matches its\nsub-techniques. Empty: {technique_count, matrix: {technique: [rule uuids]},\nown_matrix, rule_coverage, tactic_filter}. tactic is echoed, never filtered on.\n\nrule_coverage lists each rule's direct objective, scope (the signal a signal\ndetection_model narrows it to, else null) and indirect objectives: other\nobjectives that reuse a signal the rule implements, each {objective, reason\n(owns or shares), partial: true, via (signal uuids), threats}. Indirect cover\nis partial, never a second detection_model, and adds no technique. In the\nmatrix it holds only rules with indirect objectives.\n",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -142,7 +142,7 @@
     {
       "name": "graph",
       "title": "Catalogue gaps",
-      "description": "Where the catalogue is blind: the threat -> objective -> rule -> production\nfunnel as counts and gap lists. Use it for \"where are we blind?\" before\nchoosing what to write next.\n\nReturns {counts, release_statuses, rule_blocks_by_status,\nrule_blocks_by_platform, threats_without_objectives, threats_without_rules,\nthreats_without_production_rules, objectives_without_rules}. Each gap is\n{count, items}: at most 25 items in file path order, shaped like search\nresults; count is the full number. A threat lands in the first gap that applies. A rule whose\ndetection_model is a signal counts for the signal's objective. In production\nmeans a platform block whose status is in release_statuses: the\ndeployment.toml statuses mapped to RELEASE or UNIVERSAL; an invalid\ndeployment.toml fails the call. Follow an item with\nget_chaining for its lineage, or coverage for ATT&CK techniques.\n",
+      "description": "Where the catalogue is blind: the threat -> objective -> rule -> production\nfunnel as counts and gap lists. Use it for \"where are we blind?\" before\nchoosing what to write next.\n\nReturns {counts, release_statuses, rule_blocks_by_status,\nrule_blocks_by_platform, threats_without_objectives, threats_without_rules,\nthreats_without_production_rules, objectives_without_rules,\nthreats_indirectly_covered, objectives_indirectly_covered}. Each gap is\n{count, items}: at most 25 items in file path order, shaped like search\nresults; count is the full number. A threat lands in the first gap that applies. A rule whose\ndetection_model is a signal counts for the signal's objective. In production\nmeans a platform block whose status is in release_statuses: the\ndeployment.toml statuses mapped to RELEASE or UNIVERSAL; an invalid\ndeployment.toml fails the call. Follow an item with\nget_chaining for its lineage, or coverage for ATT&CK techniques. The\nindirectly_covered gaps are the members of threats_without_rules and\nobjectives_without_rules that a rule covers in part through a reused signal.\n",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,

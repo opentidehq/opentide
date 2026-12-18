@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use opentide_compile::strategy::{StatusStrategy, Statuses};
 use opentide_schema::objects::FieldRole;
 use opentide_schema::tree::{Node, Value};
-use opentide_workspace::coverage::{bucket, rule_objective_uuid};
+use opentide_workspace::coverage::{bucket, rule_coverage_index, rule_objective_uuid};
 use opentide_workspace::index::ReferenceKind;
-use opentide_workspace::{Workspace, fields};
+use opentide_workspace::{Index, Workspace, fields};
 
 use super::args::Args;
 use super::catalog::{block_statuses, summary};
@@ -96,6 +96,16 @@ struct BlockCounts {
 }
 
 impl BlockCounts {
+    /// The counts per platform, as `{platform: {status: count}}`.
+    fn platforms(&self) -> Json {
+        Json::Object(
+            self.by_platform
+                .iter()
+                .map(|(platform, counts)| (platform.clone(), counted(counts.clone())))
+                .collect(),
+        )
+    }
+
     fn add(&mut self, rule: Node<'_>) {
         let Some(Value::Map(blocks)) = rule.get("configurations").map(Node::value) else {
             return;
@@ -115,6 +125,42 @@ impl BlockCounts {
                 .or_default() += 1;
         }
     }
+}
+
+/// The members of `idle` (objectives) and `no_rule` (threats) that a rule
+/// covers indirectly (RFC 0011), as gaps: partly covered, whatever their own
+/// rules. A gap stays what it was; these are its members that this cover
+/// reaches.
+fn indirectly_covered<'i>(
+    index: &Index,
+    idle: &[(&'i str, Node<'i>)],
+    no_rule: &[(&'i str, Node<'i>)],
+    objectives_of: &HashMap<&str, Vec<&str>>,
+) -> [Json; 2] {
+    let indirect: HashSet<String> = rule_coverage_index(index)
+        .into_values()
+        .flat_map(|coverage| coverage.indirect)
+        .map(|covered| covered.objective)
+        .collect();
+    let is_indirect = |uuid: &str| indirect.contains(&uuid.trim().to_lowercase());
+    let objectives: Vec<_> = idle
+        .iter()
+        .copied()
+        .filter(|(uuid, _)| is_indirect(uuid))
+        .collect();
+    let threats: Vec<_> = no_rule
+        .iter()
+        .copied()
+        .filter(|(uuid, _)| {
+            objectives_of
+                .get(uuid)
+                .is_some_and(|covering| covering.iter().any(|objective| is_indirect(objective)))
+        })
+        .collect();
+    [
+        gap("threat", &threats, GAP_LIMIT),
+        gap("objective", &objectives, GAP_LIMIT),
+    ]
 }
 
 /// `graph`: the `detail` argument checked, then [`summarise`].
@@ -198,6 +244,8 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
         .map(|(_, actor)| actor)
         .collect();
 
+    let [indirect_threats, indirect_objectives] =
+        indirectly_covered(index, &idle, &no_rule, &objectives_of);
     Ok(Json::object([
         (
             "counts",
@@ -214,17 +262,8 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
             "release_statuses",
             Json::Array(release.iter().map(Json::str).collect()),
         ),
-        ("rule_blocks_by_status", counted(blocks.by_status)),
-        (
-            "rule_blocks_by_platform",
-            Json::Object(
-                blocks
-                    .by_platform
-                    .into_iter()
-                    .map(|(platform, counts)| (platform, counted(counts)))
-                    .collect(),
-            ),
-        ),
+        ("rule_blocks_by_status", counted(blocks.by_status.clone())),
+        ("rule_blocks_by_platform", blocks.platforms()),
         (
             "threats_without_objectives",
             gap("threat", &no_objective, limit),
@@ -235,6 +274,8 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
             gap("threat", &no_production, limit),
         ),
         ("objectives_without_rules", gap("objective", &idle, limit)),
+        ("threats_indirectly_covered", indirect_threats),
+        ("objectives_indirectly_covered", indirect_objectives),
     ]))
 }
 

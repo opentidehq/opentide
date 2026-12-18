@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use opentide_schema::objects::FieldRole;
 use opentide_schema::tree::{Node, Value};
-use opentide_workspace::coverage::{match_technique, rule_technique_index, technique_covers};
+use opentide_workspace::coverage::{
+    covered_objectives, match_technique, rule_technique_index, technique_covers,
+};
 use opentide_workspace::{Index, Workspace, fields};
 
 use super::tools::{Context, next_action, validation_next_actions};
@@ -609,6 +611,8 @@ pub fn coverage(index: &Index, technique: &str, tactic: &str) -> Json {
     let techniques = rule_technique_index(index);
     if !technique.is_empty() {
         let found = match_technique(technique, &techniques);
+        let mut rules = found.rules.clone();
+        rules.sort();
         return Json::object([
             ("technique", Json::str(&found.technique)),
             ("covered", Json::Bool(!found.rules.is_empty())),
@@ -619,6 +623,10 @@ pub fn coverage(index: &Index, technique: &str, tactic: &str) -> Json {
             ("rules", sorted(&found.rules)),
             ("own_rules", sorted(&found.own)),
             ("inherited_rules", sorted(&found.inherited)),
+            (
+                "rule_coverage",
+                crate::commands::json(&covered_objectives(index, rules.iter().map(String::as_str))),
+            ),
         ]);
     }
     let mut covered: IndexMap<String, Vec<String>> = IndexMap::new();
@@ -639,10 +647,17 @@ pub fn coverage(index: &Index, technique: &str, tactic: &str) -> Json {
                 .collect(),
         )
     };
+    // Only the rules of the matrix that cover another objective: the rest
+    // are one answer per technique away, and a whole catalogue's rules would
+    // not fit a tool result.
+    let listed: BTreeSet<&str> = covered.values().flatten().map(String::as_str).collect();
+    let mut rule_coverage = covered_objectives(index, listed);
+    rule_coverage.retain(|rule| !rule.indirect.is_empty());
     Json::object([
         ("technique_count", Json::from(covered.len())),
         ("matrix", matrix(covered)),
         ("own_matrix", matrix(own)),
+        ("rule_coverage", crate::commands::json(&rule_coverage)),
         (
             "tactic_filter",
             if tactic.is_empty() {
