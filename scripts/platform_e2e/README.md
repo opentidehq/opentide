@@ -148,6 +148,8 @@ Attributes
     query_for_test  the text `opentide query` is run with (capability "query")
     bad_query       a query the product refuses on deploy though the offline engine accepts it
                     (capability "rejects_bad_rule"); "" otherwise
+    proxy_skips     {"query" | "validate": reason}: a command the `proxy` step must not run through
+                    the proxy because of a defect the tier found (the reason names the issue)
     extra_files     path (relative to the workspace root) -> text, written into the workspace
 
 make_rule(prefix, index, revision=0) -> RuleSpec

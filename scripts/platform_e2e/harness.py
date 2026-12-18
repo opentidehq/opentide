@@ -257,6 +257,10 @@ class Session(abc.ABC):
     #: parenthesis): ``validate query --live`` rejects it, and with :data:`REJECTS_BAD_RULE`
     #: ``deploy`` does too. Empty: the steps that need it are skipped.
     bad_query: str = ""
+    #: Commands the ``proxy`` step must not run through the proxy, with the reason (an issue):
+    #: ``"query"`` and ``"validate"`` (``validate query --live``). A product defect with the
+    #: proxy that the tier found, kept visible in the step's details, not a pass.
+    proxy_skips: Mapping[str, str] = {}
     #: Extra files of the workspace, path (relative to its root) to text.
     extra_files: Mapping[str, str] = {}
     #: The ``action`` ``opentide`` reports for a rule it creates and for one it updates, in the

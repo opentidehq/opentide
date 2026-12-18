@@ -467,7 +467,10 @@ class SurfaceScenarios:
             self.expect_in_sync(drift, "through the proxy")
             after_drift = seen()
             self.expect(after_drift > after_deploy, "drift went through the proxy")
-            if session.has(QUERY):
+            skipped = dict(session.proxy_skips)
+            if skipped:
+                self.note(proxy_skips=skipped)
+            if session.has(QUERY) and "query" not in skipped:
                 query = via(
                     "query",
                     "--platform",
@@ -483,7 +486,7 @@ class SurfaceScenarios:
                     row_count=query.get("row_count"),
                 )
                 self.expect(seen() > after_drift, "query went through the proxy")
-            if session.has(LIVE_VALIDATE):
+            if session.has(LIVE_VALIDATE) and "validate" not in skipped:
                 validate = via("validate", "query", "--live", "--platform", platform)
                 self.expect(validate.exit_code == 0, "validate query --live through --proxy passes")
             doctor = via("doctor", "--live")

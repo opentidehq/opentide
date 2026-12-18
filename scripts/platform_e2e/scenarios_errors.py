@@ -67,8 +67,11 @@ class ErrorScenarios:
             failure=command.get("failure"),
         )
         summary = command.get("summary", default={}) or {}
+        # Every object the workspace holds (the main rules and a target's own steps' rules).
         self.expect(
-            summary.get("not_reached") == total and not summary.get("in_sync"),
+            (summary.get("not_reached") or 0) >= total
+            and summary.get("not_reached") == summary.get("objects")
+            and not summary.get("in_sync"),
             f"{what}: every rule is not_reached, none in sync",
             summary=summary,
         )
