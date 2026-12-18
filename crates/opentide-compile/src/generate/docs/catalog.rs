@@ -264,6 +264,8 @@ pub struct Catalog<'i> {
     /// The rules that implement each signal (lower-case UUID), sorted: every rule whose signals S
     /// contain it.
     implementing: HashMap<String, Vec<String>>,
+    /// The rules that cover each objective (lower-case UUID) indirectly, in catalogue order.
+    indirect: HashMap<String, Vec<IndirectRule>>,
     /// The library signals each objective binds, by lower-case objective UUID, in entry order.
     bound: HashMap<String, Vec<String>>,
     relations: Relations<'i>,
@@ -357,7 +359,9 @@ impl<'i> Catalog<'i> {
         }
         let signal_by_lower = signals_by_lower(&signals, index);
         let objective_by_lower = objectives_by_lower(&objectives);
-        let (coverage, bound, implementing) = reuse(index);
+        let (coverage, bound, mut implementing) = reuse(index);
+        order_by_name(&mut implementing, &rules);
+        let indirect = indirect_by_objective(&coverage, &rules);
         let (techniques, folded) = technique_maps(index);
         Ok(Self {
             rules,
@@ -370,6 +374,7 @@ impl<'i> Catalog<'i> {
             objective_by_lower,
             coverage,
             implementing,
+            indirect,
             bound,
             relations: Relations::new(index),
             statuses,
@@ -445,24 +450,10 @@ impl<'i> Catalog<'i> {
 
     /// The rules that cover the objective `uuid` indirectly, in catalogue order, each with its
     /// one reason and the signals it covers the objective through.
-    pub fn indirect_rules(&self, uuid: &str) -> Vec<IndirectRule> {
-        let wanted = uuid.to_lowercase();
-        self.rules
-            .iter()
-            .filter_map(|record| {
-                let covered = self
-                    .coverage
-                    .get(&record.uuid)?
-                    .indirect
-                    .iter()
-                    .find(|entry| entry.objective == wanted)?;
-                Some(IndirectRule {
-                    rule: record.uuid.clone(),
-                    reason: covered.reason,
-                    via: covered.via.clone(),
-                })
-            })
-            .collect()
+    pub fn indirect_rules(&self, uuid: &str) -> &[IndirectRule] {
+        self.indirect
+            .get(&uuid.trim().to_lowercase())
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The objectives the rule `rule` covers indirectly, ascending by UUID, each with its one
@@ -701,7 +692,8 @@ impl<'i> Catalog<'i> {
         Ok(unique.len())
     }
 
-    /// The rules implementing the signal `uuid`, sorted (`rules_for_signal`): every rule whose
+    /// The rules implementing the signal `uuid`, by rule name (ties by UUID: the catalogue's
+    /// order, `rules_for_signal`): every rule whose
     /// signals S contain it (RFC 0011, "Coverage"). A rule that names the signal implements it
     /// alone; one that names an objective implements each of that objective's effective signals,
     /// reused ones included.
@@ -915,7 +907,7 @@ impl<'i> Catalog<'i> {
     }
 
     /// The objective `uuid` names in any case, the first of its UUID.
-    fn objective_named(&self, uuid: &str) -> Option<&Record> {
+    pub fn objective_named(&self, uuid: &str) -> Option<&Record> {
         self.objective_by_lower
             .get(&uuid.trim().to_lowercase())
             .and_then(|position| self.objectives.get(*position))
@@ -1249,14 +1241,58 @@ fn reuse(index: &Index) -> Reuse {
                 .push(rule.clone());
         }
     }
-    for rules in implementing.values_mut() {
-        rules.sort();
+    // The first objective of a UUID in any case, as `objectives_by_lower` keeps it.
+    let mut bound: HashMap<String, Vec<String>> = HashMap::new();
+    for (uuid, root) in coverage::bucket(index, "objective") {
+        bound
+            .entry(uuid.to_lowercase())
+            .or_insert_with(|| coverage::bound_signals(root, index));
     }
-    let bound = coverage::bucket(index, "objective")
-        .into_iter()
-        .map(|(uuid, root)| (uuid.to_lowercase(), coverage::bound_signals(root, index)))
-        .collect();
     (covered.into_iter().collect(), bound, implementing)
+}
+
+/// The rules of each signal in the catalogue's order: by name, ties by UUID.
+fn order_by_name(implementing: &mut HashMap<String, Vec<String>>, rules: &[Record]) {
+    let names: HashMap<&str, String> = rules
+        .iter()
+        .map(|rule| (rule.uuid.as_str(), rule.name.to_lowercase()))
+        .collect();
+    for list in implementing.values_mut() {
+        list.sort_by(|a, b| {
+            let key = |uuid: &String| {
+                (
+                    names.get(uuid.as_str()).cloned().unwrap_or_default(),
+                    uuid.clone(),
+                )
+            };
+            key(a).cmp(&key(b))
+        });
+    }
+}
+
+/// The rules that cover each objective indirectly, by lower-case objective UUID, each list in
+/// the catalogue's order: one pass over the rules.
+fn indirect_by_objective(
+    coverage: &HashMap<String, RuleCoverage>,
+    rules: &[Record],
+) -> HashMap<String, Vec<IndirectRule>> {
+    let mut found: HashMap<String, Vec<IndirectRule>> = HashMap::new();
+    for record in rules {
+        let Some(covered) = coverage.get(&record.uuid) else {
+            continue;
+        };
+        for entry in &covered.indirect {
+            found
+                .entry(entry.objective.clone())
+                .or_default()
+                .push(IndirectRule {
+                    rule: record.uuid.clone(),
+                    reason: entry.reason,
+                    via: entry.via.clone(),
+                });
+        }
+    }
+    found
 }
 
 /// The objective's model, read as the pages show it: an `objective::1.0` as written, any other

@@ -225,10 +225,11 @@ fn a_signal_is_implemented_by_the_rules_of_the_objectives_that_bind_it() {
     let written = pages_of_valid();
     let credential = written["docs/objectives/credential-access.md"].as_str();
     // `Suspicious logon`: every rule whose signals include it (RFC 0011, "Coverage"): the rule
-    // of Lateral Movement, which binds it, the rule of its owner and the rule that names it.
+    // of its owner, the rule of Lateral Movement, which binds it, and the rule that names it, by
+    // rule name (their UUIDs run the other way: Lateral Movement's rule comes first).
     assert!(
         credential.contains(&format!(
-            "- **Implemented by:** {RULE_LATERAL}, {RULE_CREDENTIAL}, {RULE_LOGON}\n"
+            "- **Implemented by:** {RULE_CREDENTIAL}, {RULE_LATERAL}, {RULE_LOGON}\n"
         )),
         "{credential}"
     );
@@ -409,4 +410,99 @@ fn a_rule_name_with_a_line_break_is_one_line_in_the_implemented_by_list() {
         .unwrap();
     assert!(line.contains("Lateral # Heading - item"), "{line}");
     assert!(!credential.contains("\n# Heading"), "{credential}");
+}
+
+/// The rule lists of a signal, in its section, in its summary row and in the diagram, are in the
+/// catalogue's order: by rule name, not by UUID.
+#[test]
+fn a_signal_s_rules_are_listed_by_rule_name_whatever_their_uuids() {
+    let written = pages_of_valid();
+    let credential = written["docs/objectives/credential-access.md"].as_str();
+    // The summary row of `Suspicious logon`.
+    let row = credential
+        .lines()
+        .find(|line| line.starts_with("| [Suspicious logon]"))
+        .unwrap();
+    let at = |rule: &str| row.find(rule).unwrap_or_else(|| panic!("{rule} in {row}"));
+    assert!(
+        at(RULE_CREDENTIAL) < at(RULE_LATERAL) && at(RULE_LATERAL) < at(RULE_LOGON),
+        "{row}"
+    );
+    // The diagram numbers them in that order too.
+    for edge in [
+        "rul1[\"Rule On Credential Access\"]",
+        "rul2[\"Rule On Lateral Movement\"]",
+        "rul3[\"Rule On Suspicious Logon\"]",
+    ] {
+        assert!(credential.contains(edge), "{edge}\n{credential}");
+    }
+}
+
+/// The fixture's credential objective, under a UUID with letters, in capitals as the rules and
+/// the other objectives write it: the page of a rule that covers it indirectly links to it.
+#[test]
+fn an_indirect_objective_is_linked_whatever_the_case_of_its_uuid() {
+    let lower = "00000000-0000-4000-8002-00000000010a";
+    let (_dir, workspace) = open_with(|ws| {
+        for family in ["objectives", "rules"] {
+            for entry in std::fs::read_dir(ws.join("objects").join(family)).unwrap() {
+                let file = entry.unwrap().path();
+                let text = std::fs::read_to_string(&file).unwrap();
+                std::fs::write(
+                    &file,
+                    text.replace(
+                        "00000000-0000-4000-8002-000000000101",
+                        &lower.to_uppercase(),
+                    ),
+                )
+                .unwrap();
+            }
+        }
+    });
+    let written = render(&workspace);
+    let rule = written["docs/rules/rule-on-lateral-movement.md"].as_str();
+    let row = sub_rows(rule, "Indirect coverage")
+        .unwrap()
+        .into_iter()
+        .find(|row| row.contains("Credential Access"))
+        .unwrap_or_else(|| panic!("{rule}"));
+    assert_eq!(
+        row,
+        format!(
+            "| [Credential Access](../objectives/credential-access.md) | `owns` | {LOGON_FROM_RULES} | {CREDENTIAL_THEFT} |"
+        ),
+        "{rule}"
+    );
+}
+
+/// A signal defined again in another objective (a `duplicate_id` copy) is not the library's: a
+/// binding is linked to the definition the library holds, whatever the catalogue's order.
+#[test]
+fn a_bound_signal_is_linked_to_the_library_s_definition_not_a_copy() {
+    let (_dir, workspace) = open_with(|ws| {
+        // The copy sorts first in the catalogue (by name) and last in the index.
+        let file = ws.join("objects/objectives/privilege-escalation.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text.replacen("name: Privilege Escalation", "name: AAA Copy Holder", 1);
+        let text = text.replacen(
+            "  signals:\n",
+            "  signals:\n    - name: Duplicate logon\n      uuid: 00000000-0000-4000-8099-000000000101\n      \
+             description: A copy\n      severity: High\n      methodology: analytics\n      \
+             entities:\n        - Host::Hostname\n      data:\n        availability: Complete\n        requirements: Logs\n",
+            1,
+        );
+        std::fs::write(&file, text).unwrap();
+    });
+    let written = render(&workspace);
+    let exfiltration = written["docs/objectives/exfiltration.md"].as_str();
+    assert_eq!(
+        rows(exfiltration, "Reused signals").unwrap()[0],
+        format!("| {LOGON} | [Credential Access](credential-access.md) |"),
+        "{exfiltration}"
+    );
+    let rule = written["docs/rules/rule-on-lateral-movement.md"].as_str();
+    assert!(
+        sub_rows(rule, "Indirect coverage").unwrap()[0].contains(LOGON_FROM_RULES),
+        "{rule}"
+    );
 }

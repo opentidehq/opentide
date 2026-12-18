@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use super::Settings;
-use super::catalog::{Catalog, Graph, Model, Record, RuleModel, Scope};
+use super::catalog::{Catalog, Graph, Model, Record, RuleModel, Scope, SignalRecord};
 use super::cve;
 use super::diagrams;
 use super::facts::{
@@ -229,6 +229,17 @@ impl Pages<'_, '_> {
         href
     }
 
+    /// A link to the heading of `signal` on its owner's page.
+    fn signal_link(&self, signal: &SignalRecord, from: &str) -> String {
+        let name = markdown_text(&collapse(&signal.name));
+        let Some(parent) = self.catalog.record(&signal.owner) else {
+            return name;
+        };
+        let anchor = self.flavor().heading_anchor(&signal.name);
+        let href = Self::href(from, "objectives", &self.filename(parent), Some(&anchor));
+        self.flavor().render_link(&name, &href, self.wiki())
+    }
+
     /// A link to `uuid`'s page, or to its signal's heading on its objective's
     /// page; with `with_uuid`, the UUID after it.
     fn link_to(&self, uuid: &str, from: &str, with_uuid: bool) -> String {
@@ -237,18 +248,13 @@ impl Pages<'_, '_> {
         } else {
             String::new()
         };
-        if let Some(signal) = self.catalog.signal(uuid) {
-            let Some(parent) = self.catalog.record(&signal.owner) else {
-                return format!("{}{suffix}", markdown_text(&collapse(&signal.name)));
-            };
-            let anchor = self.flavor().heading_anchor(&signal.name);
-            let href = Self::href(from, "objectives", &self.filename(parent), Some(&anchor));
-            let link = self.flavor().render_link(
-                &markdown_text(&collapse(&signal.name)),
-                &href,
-                self.wiki(),
-            );
-            return format!("{link}{suffix}");
+        // The library's signal, the first occurrence of its UUID, never a copy that repeats it.
+        if let Some(signal) = self
+            .catalog
+            .signal_any_case(uuid)
+            .or_else(|| self.catalog.signal(uuid))
+        {
+            return format!("{}{suffix}", self.signal_link(signal, from));
         }
         let Some(record) = self.catalog.record(uuid) else {
             let name = self.catalog.name(uuid);
@@ -619,7 +625,7 @@ impl Pages<'_, '_> {
                     .map(|signal| {
                         self.catalog.signal_any_case(signal).map_or_else(
                             || inline_code(signal),
-                            |known| self.link_to(&known.uuid, "rules", false),
+                            |known| self.signal_link(known, "rules"),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -631,8 +637,13 @@ impl Pages<'_, '_> {
                     .map(|threat| self.link_to(threat, "rules", false))
                     .collect::<Vec<_>>()
                     .join(", ");
+                // The coverage names the objective in lower case; its page is found by its UUID.
+                let objective = self
+                    .catalog
+                    .objective_named(&entry.objective)
+                    .map_or(entry.objective.as_str(), |record| record.uuid.as_str());
                 [
-                    self.link_to(&entry.objective, "rules", false),
+                    self.link_to(objective, "rules", false),
                     inline_code(entry.reason.as_str()),
                     via,
                     threats,
@@ -1054,7 +1065,7 @@ impl Pages<'_, '_> {
             .filter(|signal| signal.owner.to_lowercase() != uuid.to_lowercase())
             .map(|signal| {
                 [
-                    self.link_to(&signal.uuid, "objectives", false),
+                    self.signal_link(signal, "objectives"),
                     self.link_to(&signal.owner, "objectives", false),
                 ]
             })
@@ -1082,7 +1093,7 @@ impl Pages<'_, '_> {
                     .map(|signal| {
                         self.catalog.signal_any_case(signal).map_or_else(
                             || inline_code(signal),
-                            |known| self.link_to(&known.uuid, "objectives", false),
+                            |known| self.signal_link(known, "objectives"),
                         )
                     })
                     .collect::<Vec<_>>()

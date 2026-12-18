@@ -32,7 +32,7 @@ Compose signals for credential access detection
 
 | Signal | Severity | Methodology | Effort | Rules | Platforms and status |
 | --- | --- | --- | --- | --- | --- |
-| [Suspicious logon signal](#suspicious-logon-signal) | Medium | Statistical | - | [Sentinel KQL Rule](/sentinel-kql-rule)<br>[Defender KQL Rule](/defender-kql-rule)<br>[Splunk SPL Rule](/splunk-spl-rule)<br>[SentinelOne S1QL Rule](/sentinelone-s1ql-rule)<br>[Carbon Black Lucene Rule](/carbon-black-lucene-rule)<br>[CrowdStrike Deploy Rule](/crowdstrike-deploy-rule)<br>[HarfangLab Deploy Rule](/harfanglab-deploy-rule)<br>[Staging Promote Rule](/staging-promote-rule)<br>[Elastic KQL Rule](/elastic-kql-rule)<br>[Sysdig Falco Rule](/sysdig-falco-rule) | Microsoft Sentinel `STAGING`<br>Microsoft Defender `STAGING`<br>Splunk Enterprise Security `STAGING`<br>SentinelOne `STAGING`<br>Carbon Black Cloud `STAGING`<br>CrowdStrike Falcon `STAGING`<br>HarfangLab `STAGING`<br>Microsoft Sentinel `STAGING`<br>Elastic Security `STAGING`<br>Sysdig Secure `STAGING` |
+| [Suspicious logon signal](#suspicious-logon-signal) | Medium | Statistical | - | [Carbon Black Lucene Rule](/carbon-black-lucene-rule)<br>[CrowdStrike Deploy Rule](/crowdstrike-deploy-rule)<br>[Defender KQL Rule](/defender-kql-rule)<br>[Elastic KQL Rule](/elastic-kql-rule)<br>[HarfangLab Deploy Rule](/harfanglab-deploy-rule)<br>[Sentinel KQL Rule](/sentinel-kql-rule)<br>[SentinelOne S1QL Rule](/sentinelone-s1ql-rule)<br>[Splunk SPL Rule](/splunk-spl-rule)<br>[Staging Promote Rule](/staging-promote-rule)<br>[Sysdig Falco Rule](/sysdig-falco-rule) | Carbon Black Cloud `STAGING`<br>CrowdStrike Falcon `STAGING`<br>Microsoft Defender `STAGING`<br>Elastic Security `STAGING`<br>HarfangLab `STAGING`<br>Microsoft Sentinel `STAGING`<br>SentinelOne `STAGING`<br>Splunk Enterprise Security `STAGING`<br>Microsoft Sentinel `STAGING`<br>Sysdig Secure `STAGING` |
 
 ### Suspicious logon signal
 
@@ -40,7 +40,7 @@ Suspicious authentication activity
 
 - **Data:** Complete. Security event logs
 - **Entities:** Hostname
-- **Implemented by:** [Sentinel KQL Rule](/sentinel-kql-rule), [Defender KQL Rule](/defender-kql-rule), [Splunk SPL Rule](/splunk-spl-rule), [SentinelOne S1QL Rule](/sentinelone-s1ql-rule), [Carbon Black Lucene Rule](/carbon-black-lucene-rule), [CrowdStrike Deploy Rule](/crowdstrike-deploy-rule), [HarfangLab Deploy Rule](/harfanglab-deploy-rule), [Staging Promote Rule](/staging-promote-rule), [Elastic KQL Rule](/elastic-kql-rule), [Sysdig Falco Rule](/sysdig-falco-rule)
+- **Implemented by:** [Carbon Black Lucene Rule](/carbon-black-lucene-rule), [CrowdStrike Deploy Rule](/crowdstrike-deploy-rule), [Defender KQL Rule](/defender-kql-rule), [Elastic KQL Rule](/elastic-kql-rule), [HarfangLab Deploy Rule](/harfanglab-deploy-rule), [Sentinel KQL Rule](/sentinel-kql-rule), [SentinelOne S1QL Rule](/sentinelone-s1ql-rule), [Splunk SPL Rule](/splunk-spl-rule), [Staging Promote Rule](/staging-promote-rule), [Sysdig Falco Rule](/sysdig-falco-rule)
 - **UUID:** `00000000-0000-4000-8099-000000000001`
 
 ## Detection coverage
@@ -50,15 +50,15 @@ graph LR
     thr1{{"Simulated Actor"}}
     obj1(["Credential Access<br>Objective"])
     sig1(("Suspicious logon signal"))
-    rul1["Sentinel KQL Rule"]
-    rul2["Defender KQL Rule"]
-    rul3["Splunk SPL Rule"]
-    rul4["SentinelOne S1QL Rule"]
-    rul5["Carbon Black Lucene Rule"]
-    rul6["CrowdStrike Deploy Rule"]
-    rul7["HarfangLab Deploy Rule"]
-    rul8["Staging Promote Rule"]
-    rul9["Elastic KQL Rule"]
+    rul1["Carbon Black Lucene Rule"]
+    rul2["CrowdStrike Deploy Rule"]
+    rul3["Defender KQL Rule"]
+    rul4["Elastic KQL Rule"]
+    rul5["HarfangLab Deploy Rule"]
+    rul6["Sentinel KQL Rule"]
+    rul7["SentinelOne S1QL Rule"]
+    rul8["Splunk SPL Rule"]
+    rul9["Staging Promote Rule"]
     rul10["Sysdig Falco Rule"]
     thr1 --> obj1
     obj1 --> sig1

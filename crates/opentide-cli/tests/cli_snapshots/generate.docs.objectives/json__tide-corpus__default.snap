@@ -83,7 +83,7 @@ Compose signals for credential access detection
 
 | Signal | Severity | Methodology | Effort | Rules | Platforms and status |
 | --- | --- | --- | --- | --- | --- |
-| [Suspicious logon signal](#suspicious-logon-signal) | Medium | Statistical | - | [Sentinel KQL Rule](../rules/sentinel-kql-rule.md)<br>[Defender KQL Rule](../rules/defender-kql-rule.md)<br>[Splunk SPL Rule](../rules/splunk-spl-rule.md)<br>[SentinelOne S1QL Rule](../rules/sentinelone-s1ql-rule.md)<br>[Carbon Black Lucene Rule](../rules/carbon-black-lucene-rule.md)<br>[CrowdStrike Deploy Rule](../rules/crowdstrike-deploy-rule.md)<br>[HarfangLab Deploy Rule](../rules/harfanglab-deploy-rule.md)<br>[Staging Promote Rule](../rules/staging-promote-rule.md)<br>[Elastic KQL Rule](../rules/elastic-kql-rule.md)<br>[Sysdig Falco Rule](../rules/sysdig-falco-rule.md) | Microsoft Sentinel `STAGING`<br>Microsoft Defender `STAGING`<br>Splunk Enterprise Security `STAGING`<br>SentinelOne `STAGING`<br>Carbon Black Cloud `STAGING`<br>CrowdStrike Falcon `STAGING`<br>HarfangLab `STAGING`<br>Microsoft Sentinel `STAGING`<br>Elastic Security `STAGING`<br>Sysdig Secure `STAGING` |
+| [Suspicious logon signal](#suspicious-logon-signal) | Medium | Statistical | - | [Carbon Black Lucene Rule](../rules/carbon-black-lucene-rule.md)<br>[CrowdStrike Deploy Rule](../rules/crowdstrike-deploy-rule.md)<br>[Defender KQL Rule](../rules/defender-kql-rule.md)<br>[Elastic KQL Rule](../rules/elastic-kql-rule.md)<br>[HarfangLab Deploy Rule](../rules/harfanglab-deploy-rule.md)<br>[Sentinel KQL Rule](../rules/sentinel-kql-rule.md)<br>[SentinelOne S1QL Rule](../rules/sentinelone-s1ql-rule.md)<br>[Splunk SPL Rule](../rules/splunk-spl-rule.md)<br>[Staging Promote Rule](../rules/staging-promote-rule.md)<br>[Sysdig Falco Rule](../rules/sysdig-falco-rule.md) | Carbon Black Cloud `STAGING`<br>CrowdStrike Falcon `STAGING`<br>Microsoft Defender `STAGING`<br>Elastic Security `STAGING`<br>HarfangLab `STAGING`<br>Microsoft Sentinel `STAGING`<br>SentinelOne `STAGING`<br>Splunk Enterprise Security `STAGING`<br>Microsoft Sentinel `STAGING`<br>Sysdig Secure `STAGING` |
 
 ### Suspicious logon signal
 
@@ -91,7 +91,7 @@ Suspicious authentication activity
 
 - **Data:** Complete. Security event logs
 - **Entities:** Hostname
-- **Implemented by:** [Sentinel KQL Rule](../rules/sentinel-kql-rule.md), [Defender KQL Rule](../rules/defender-kql-rule.md), [Splunk SPL Rule](../rules/splunk-spl-rule.md), [SentinelOne S1QL Rule](../rules/sentinelone-s1ql-rule.md), [Carbon Black Lucene Rule](../rules/carbon-black-lucene-rule.md), [CrowdStrike Deploy Rule](../rules/crowdstrike-deploy-rule.md), [HarfangLab Deploy Rule](../rules/harfanglab-deploy-rule.md), [Staging Promote Rule](../rules/staging-promote-rule.md), [Elastic KQL Rule](../rules/elastic-kql-rule.md), [Sysdig Falco Rule](../rules/sysdig-falco-rule.md)
+- **Implemented by:** [Carbon Black Lucene Rule](../rules/carbon-black-lucene-rule.md), [CrowdStrike Deploy Rule](../rules/crowdstrike-deploy-rule.md), [Defender KQL Rule](../rules/defender-kql-rule.md), [Elastic KQL Rule](../rules/elastic-kql-rule.md), [HarfangLab Deploy Rule](../rules/harfanglab-deploy-rule.md), [Sentinel KQL Rule](../rules/sentinel-kql-rule.md), [SentinelOne S1QL Rule](../rules/sentinelone-s1ql-rule.md), [Splunk SPL Rule](../rules/splunk-spl-rule.md), [Staging Promote Rule](../rules/staging-promote-rule.md), [Sysdig Falco Rule](../rules/sysdig-falco-rule.md)
 - **UUID:** `00000000-0000-4000-8099-000000000001`
 
 ## Detection coverage
@@ -108,15 +108,15 @@ flowchart LR
         sig1(("Suspicious logon signal"))
     end
     subgraph lane4["Detection rules"]
-        rul1["Sentinel KQL Rule"]
-        rul2["Defender KQL Rule"]
-        rul3["Splunk SPL Rule"]
-        rul4["SentinelOne S1QL Rule"]
-        rul5["Carbon Black Lucene Rule"]
-        rul6["CrowdStrike Deploy Rule"]
-        rul7["HarfangLab Deploy Rule"]
-        rul8["Staging Promote Rule"]
-        rul9["Elastic KQL Rule"]
+        rul1["Carbon Black Lucene Rule"]
+        rul2["CrowdStrike Deploy Rule"]
+        rul3["Defender KQL Rule"]
+        rul4["Elastic KQL Rule"]
+        rul5["HarfangLab Deploy Rule"]
+        rul6["Sentinel KQL Rule"]
+        rul7["SentinelOne S1QL Rule"]
+        rul8["Splunk SPL Rule"]
+        rul9["Staging Promote Rule"]
         rul10["Sysdig Falco Rule"]
     end
     thr1 --> obj1
