@@ -537,12 +537,24 @@ fn space_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
 }
 
 /// The rest of a search word: characters up to white space or an operator,
-/// bracket, quote or backtick (a callback, as [`space_tail`]).
+/// bracket, quote or backtick (a callback, as [`space_tail`]). A quote that
+/// exactly one backslash precedes is part of the word (`escaped_quote`, which
+/// reads the two bytes before it: the source holds them whatever the start of
+/// the token).
 fn word_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
+    let bytes = lex.source().as_bytes();
+    let from = lex.span().end;
     let n = lex
         .remainder()
-        .find(|c: char| c.is_whitespace() || "\"()[]|=<>!,`".contains(c))
-        .unwrap_or(lex.remainder().len());
+        .char_indices()
+        .find(|&(k, c)| {
+            let i = from + k;
+            c.is_whitespace()
+                || "()[]|=<>!,`".contains(c)
+                || (c == '"'
+                    && !(i >= 1 && bytes[i - 1] == b'\\' && (i < 2 || bytes[i - 2] != b'\\')))
+        })
+        .map_or(lex.remainder().len(), |(k, _)| k);
     lex.bump(n);
 }
 
@@ -3599,11 +3611,21 @@ pub open spec fn word_stop_byte(c: u8) -> bool {
         == 0x3Du8 || c == 0x3Cu8 || c == 0x3Eu8 || c == 0x21u8 || c == 0x2Cu8 || c == 0x60u8
 }
 
+/// Whether the `"` at `i` of `b` is escaped inside a search word: one backslash
+/// stands before it and no second (#4030: `*\"privileged\":true*`, which
+/// Splunk reads as one term). The test looks at the two bytes before `i` only, so a
+/// word read from any start in it ends where one read from its first byte does
+/// (`lemma_word_end_from`); two backslashes or more before a quote leave it a
+/// stop, as it was, and a backslash at the end of the source escapes nothing.
+pub open spec fn escaped_quote(b: Seq<u8>, i: int) -> bool {
+    0 < i < b.len() && b[i] == 0x22u8 && b[i - 1] == 0x5Cu8 && (i < 2 || b[i - 2] != 0x5Cu8)
+}
+
 /// Whether a search word stops at `i` of `b`: the end, white space, or a stop
-/// byte (logos's `Search::Word`: its first character is none of them, and
-/// `word_tail` reads up to the first).
+/// byte that is not an escaped quote (logos's `Search::Word`: its first
+/// character is none of them, and `word_tail` reads up to the first).
 pub open spec fn stops_word(b: Seq<u8>, i: int) -> bool {
-    i < 0 || i >= b.len() || word_stop_byte(b[i]) || white_space_at(b, i)
+    i < 0 || i >= b.len() || (word_stop_byte(b[i]) && !escaped_quote(b, i)) || white_space_at(b, i)
 }
 
 /// `stops_word`, read.
@@ -3623,9 +3645,13 @@ fn word_stops(b: &[u8], i: usize) -> (r: bool)
     if c >= 0x80 {
         return is_white_space_at(b, i);
     }
-    c == b'"' || c == b'(' || c == b')' || c == b'[' || c == b']' || c == b'|' || c == b'='
-        || c == b'<' || c == b'>' || c == b'!' || c == b',' || c == b'`' || c == b' ' || (0x09
-        <= c && c <= 0x0D)
+    if c == b'"' {
+        // A quote that exactly one backslash precedes is part of the word.
+        return !(i >= 1 && b[i - 1] == b'\\' && (i < 2 || b[i - 2] != b'\\'));
+    }
+    c == b'(' || c == b')' || c == b'[' || c == b']' || c == b'|' || c == b'=' || c == b'<'
+        || c == b'>' || c == b'!' || c == b',' || c == b'`' || c == b' ' || (0x09 <= c && c
+        <= 0x0D)
 }
 
 /// Where the search word that starts at `i` ends: the first byte it stops at.
@@ -5841,6 +5867,39 @@ mod tests {
         );
     }
 
+    /// #4030: a `"` that exactly one backslash precedes is part of the search word, as Splunk
+    /// reads it; with none, or with two or more before it, it ends the word as it did.
+    #[test]
+    fn a_quote_after_one_backslash_is_part_of_a_search_word() {
+        let texts = |source| {
+            kinds(source)
+                .into_iter()
+                .map(|(_, text)| text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(r#"x=a\"b\":c d"#), vec!["x", "=", r#"a\"b\":c"#, "d"]);
+        assert_eq!(
+            texts(r#"x=*\"p\":true*"#),
+            vec!["x", "=", r#"*\"p\":true*"#]
+        );
+        // No backslash, or two or more: the quote ends the word, and opens a string.
+        assert_eq!(texts(r#"x=a"b c" d"#), vec!["x", "=", "a", r#""b c""#, "d"]);
+        assert_eq!(
+            texts(r#"x=a\\"b c" d"#),
+            vec!["x", "=", r#"a\\"#, r#""b c""#, "d"]
+        );
+        assert_eq!(
+            texts(r#"x=a\\\"b c" d"#),
+            vec!["x", "=", r#"a\\\"#, r#""b c""#, "d"]
+        );
+        // A backslash before another byte, or at the end, escapes nothing.
+        assert_eq!(texts(r"x=a\ b"), vec!["x", "=", r"a\", "b"]);
+        assert_eq!(texts(r"x=a\"), vec!["x", "=", r"a\"]);
+        assert_eq!(texts(r#"x=a\|b"#), vec!["x", "=", r"a\", "|", "b"]);
+        // A backslash that starts the source escapes the quote after it (nothing is before it).
+        assert_eq!(texts(r#"\"a"#), vec![r#"\"a"#]);
+    }
+
     #[test]
     fn eval_splits_names_a_command_argument_keeps() {
         assert_eq!(
@@ -6374,11 +6433,15 @@ mod tests {
                         prefix_field_len(rest),
                         "{source:?} at {at}, with the memo"
                     );
-                    let mut lexer = Search::lexer(rest);
+                    // From `at` of the whole source: a word's tail reads the two bytes
+                    // before an escaped quote (`escaped_quote`), which the text from
+                    // `at` alone lacks.
+                    let mut lexer = Search::lexer(&source);
+                    lexer.bump(at);
                     let Some(Ok(token)) = lexer.next() else {
                         continue;
                     };
-                    let (slice, end) = (lexer.slice(), lexer.span().end);
+                    let (slice, end) = (lexer.slice(), lexer.span().end - at);
                     for flags in 0..64_u32 {
                         let bit = |k: u32| flags >> k & 1 == 1;
                         let ctx = TokenContext {
@@ -7247,10 +7310,12 @@ mod tests {
     /// win with a capped scan of the text (#2737): a hash of every lexeme's kind and range,
     /// FNV-1a. It was computed with the lexer of the commit before that change (`7a6b4eecf`);
     /// a change of the order of the raw-text checks changes it, and a deliberate change of what
-    /// the lexer returns is the only reason to compute it again.
+    /// the lexer returns is the only reason to compute it again. It was, once: #4030 made a `"`
+    /// that exactly one backslash precedes part of a search word, which moves 46 048 of the
+    /// 2 171 616 texts (each holds such a quote, read as the old lexer read the rest).
     #[test]
     fn raw_text_lexes_as_it_did_before_the_call_word_check_moved() {
-        const EXPECTED: u64 = 0x0457_86b3_3096_449e;
+        const EXPECTED: u64 = 0x7539_90d4_8647_118a;
         const PREFIXES: [&str; 8] = [
             "TERM(",
             "CASE(",

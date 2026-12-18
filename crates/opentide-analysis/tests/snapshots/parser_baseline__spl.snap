@@ -2518,6 +2518,18 @@ spl_parse_error error 0:17-0:17 SPL syntax error: expected a field name
 36..37 operator.pipe
 38..44 keyword
 47..51 property
+== corpus/spl/field_value__valid.escaped_quote.spl
+0..5 property
+5..6 operator
+6..9 variable
+10..93 property
+93..94 operator
+94..115 variable
+116..117 operator.pipe
+118..123 keyword
+124..129 function.builtin
+130..132 keyword
+133..146 variable
 == corpus/spl/field_value__valid.loose_operators.spl
 spl_search_operator error 0:17-0:19 '==' is not a search operator: Splunk accepts it but the comparison never matches; use '='
 spl_search_operator error 0:27-0:29 '<>' is not a search operator: Splunk accepts it but the comparison never matches; use '!='

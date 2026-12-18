@@ -619,3 +619,40 @@ fn escu_forms_splunk_parses() {
         "| transaction host startswith=(EventCode=5137",
     ]);
 }
+
+/// #4030: an escaped quote inside a bare search term. Splunk 10.6.1.1's own
+/// parser (`search/parser`, `parse_only=t`) reads `\"` as part of the word
+/// (kubernetes_create_or_update_privileged_pod and
+/// kubernetes_pod_with_host_network_attachment). The faults next to it keep
+/// the lexer's old reading: a quote that no single backslash escapes ends the
+/// word, and a string that never closes is still an error.
+#[test]
+fn escu_escaped_quote_in_a_bare_term() {
+    assert_parses(&[
+        "index=a requestObject.metadata.annotations.kubectl.kubernetes.io/last-applied-configuration=*\\\"privileged\\\":true* | stats count",
+        "index=a x=*\\\"privileged\\\":true* y=1",
+        "`kube_audit` verb=create objectRef.resource=pods requestObject.metadata.annotations.kubectl.kubernetes.io/last-applied-configuration=*\\\"privileged\\\":true* | fillnull | stats count min(_time) as firstTime max(_time) as lastTime by objectRef.namespace objectRef.name user.username",
+        "index=a x=\\\"a\\\"",
+        "index=a \\\"a\\\" b",
+        "index=a x=a\\\"b",
+        "index=a x=a\\\" | stats count",
+        "index=a | search x=*\\\"a\\\":true*",
+        "index=a x=\\\"a\\\" OR x=\\\"b\\\"",
+        // A backslash before another character is read as it was.
+        "index=a x=C:\\Windows\\ | stats count",
+        "index=a x=a\\ b",
+        // A string next to a word still ends it.
+        "index=a x=abc\"def\" y=1",
+        // Two backslashes escape each other: the quote opens a string.
+        "index=a x=a\\\\\"b c\" y=1",
+    ]);
+    assert_rejected(&[
+        // The quote is unescaped: it opens a string that never closes.
+        "index=a x=a\\\\\"bc",
+        "index=a x=\\\"a\" | stats count",
+        // A lone backslash at the end, or before the end of a quoted string.
+        "index=a x=\"a\\",
+        "index=a x=\\\"a\\\" \"b",
+        "index=a x=\"abc",
+    ]);
+}

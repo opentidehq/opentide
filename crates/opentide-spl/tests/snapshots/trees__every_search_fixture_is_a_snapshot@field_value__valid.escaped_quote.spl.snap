@@ -1,0 +1,41 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/field_value__valid.escaped_quote.spl
+---
+SOURCE_FILE@0..146
+  PIPELINE@0..146
+    BARE_SEARCH@0..115
+      FIELD_VALUE@0..9
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..9
+          IDENTIFIER@6..9
+            IDENT@6..9 "k8s"
+      WHITESPACE@9..10 " "
+      FIELD_VALUE@10..115
+        FIELD_REF@10..93
+          SEARCH_WORD@10..93
+            SEARCH_WORD_TOKEN@10..93 "requestObject.metadata.annotations.kubectl.kubernetes.io/last-applied-configuration"
+        EQ@93..94 "="
+        FIELD_VALUE_RHS@94..115
+          GLOB@94..115
+            GLOB_TOKEN@94..115 "*\\\"privileged\\\":true*"
+    WHITESPACE@115..116 " "
+    PIPE@116..117 "|"
+    WHITESPACE@117..118 " "
+    STATS_COMMAND@118..146
+      STATS_KW@118..123 "stats"
+      WHITESPACE@123..124 " "
+      AGGREGATE_ITEM@124..129
+        IDENTIFIER@124..129
+          IDENT@124..129 "count"
+      WHITESPACE@129..130 " "
+      BY_CLAUSE@130..146
+        BY_KW@130..132 "by"
+        WHITESPACE@132..133 " "
+        IDENTIFIER@133..146
+          IDENT@133..146 "user.username"
+--

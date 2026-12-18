@@ -1,0 +1,2 @@
+``` prod:field_value valid
+index=k8s requestObject.metadata.annotations.kubectl.kubernetes.io/last-applied-configuration=*\"privileged\":true* | stats count by user.username
