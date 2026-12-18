@@ -1404,16 +1404,19 @@ impl WorkspaceHost for SessionHost<'_> {
 
     /// The root's object folders, spelled as the editor spells the root: what
     /// `validate` indexes, which decides whose claim on a signal's UUID is the
-    /// first. The folders the workspace read, else (before it has loaded) the
-    /// ones the configuration resolves to now ([`RootChecks::object_families`]),
-    /// so the answer is the same as soon as the document is open.
+    /// first. The folders the workspace read, else (before it has loaded, or
+    /// once a change to a configuration file is waiting for it) the ones the
+    /// configuration resolves to now ([`RootChecks::object_families`], read once
+    /// and kept until a configuration file changes), so the answer is the same
+    /// as soon as the document is open.
     ///
     /// `None` outside every root, where no configuration says which folders are
     /// object folders and `validate` runs on nothing: the library then counts
     /// every object the editor knows under its schema's family
     /// ([`SignalLibrary::new`](opentide_analysis::tide::SignalLibrary::new)),
     /// the best that can be said of a loose file. Also `None` while the
-    /// configuration does not resolve (`validate` stops on it, indexing nothing).
+    /// configuration does not resolve (`validate` stops on it, indexing nothing),
+    /// whether it never did or broke after the workspace loaded.
     fn signal_scope(&self) -> Option<opentide_analysis::tide::SignalScope> {
         let root = self.root.and_then(|i| self.session.roots.get(i))?;
         let checks = root.checks.try_borrow().ok()?;
@@ -3837,6 +3840,124 @@ mod tests {
         // Outside every root there is no configuration: no scope, and the
         // library files objects under their schema's family.
         assert!(session.host(None).signal_scope().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A temporary workspace root whose `paths.toml` the test writes, and a session on it.
+    fn scoped_root(name: &str) -> (std::path::PathBuf, Session) {
+        let dir = std::env::temp_dir().join(format!(
+            "opentide-lsp-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".opentide/configurations")).unwrap();
+        let mut session = Session::default();
+        session.roots.push(Root::new(dir.clone()));
+        (dir, session)
+    }
+
+    fn write_paths(dir: &std::path::Path, text: &str) {
+        std::fs::write(dir.join(".opentide/configurations/paths.toml"), text).unwrap();
+    }
+
+    /// The folder `family` has in the scope the session gives a signal's owner, under `dir`.
+    fn scoped_folder(session: &Session, dir: &std::path::Path, family: &str) -> Option<String> {
+        use opentide_analysis::WorkspaceHost;
+        let scope = session.host(Some(0)).signal_scope()?;
+        let object = |folder: &str| {
+            opentide_analysis::tide::index_object(
+                &dir.join(folder).join("a.yaml").display().to_string(),
+                &format!("name: n\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: {family}::1.1\n"),
+            )
+            .unwrap()
+        };
+        ["detections/objectives", "objects/objectives", "elsewhere"]
+            .into_iter()
+            .find(|folder| scope.family_of(&object(folder)).is_some())
+            .map(str::to_owned)
+    }
+
+    /// #4072: the configuration is read once, not on every request, while the workspace has
+    /// not loaded or its configuration does not resolve; a change to a configuration file
+    /// reads it again.
+    #[test]
+    fn the_configuration_is_read_once_until_a_configuration_file_changes() {
+        let (dir, session) = scoped_root("scope-cache");
+        write_paths(&dir, "[paths.objects]\nobjective = \"detections/objectives/\"\n");
+        assert_eq!(
+            scoped_folder(&session, &dir, "objective").as_deref(),
+            Some("detections/objectives")
+        );
+        // The file changes without a word (the next message forgets what the disk layer kept):
+        // the answer is the one kept, not a new read.
+        write_paths(&dir, "[paths.objects]\nobjective = \"elsewhere/\"\n");
+        session.roots[0].checks.borrow().disk().forget();
+        assert_eq!(
+            scoped_folder(&session, &dir, "objective").as_deref(),
+            Some("detections/objectives")
+        );
+        // A watcher's event for the file reads it again.
+        let paths = dir.join(".opentide/configurations/paths.toml");
+        session.roots[0].checks.borrow_mut().changed([paths.clone()]);
+        assert_eq!(
+            scoped_folder(&session, &dir, "objective").as_deref(),
+            Some("elsewhere")
+        );
+        // A configuration that never resolves is kept as nothing, until it is mended.
+        write_paths(&dir, "[paths.objects\n");
+        session.roots[0].checks.borrow_mut().changed([paths.clone()]);
+        assert_eq!(scoped_folder(&session, &dir, "objective"), None);
+        write_paths(&dir, "[paths.objects]\nobjective = \"detections/objectives/\"\n");
+        session.roots[0].checks.borrow().disk().forget();
+        assert_eq!(scoped_folder(&session, &dir, "objective"), None);
+        session.roots[0].checks.borrow_mut().changed([paths]);
+        assert_eq!(
+            scoped_folder(&session, &dir, "objective").as_deref(),
+            Some("detections/objectives")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #4072: a configuration that breaks after the workspace loaded is counted as `validate`
+    /// counts it (it stops there): no scope, every object under its schema's family, whatever
+    /// the workspace read before.
+    #[test]
+    fn a_configuration_that_breaks_after_a_load_leaves_no_scope() {
+        let (dir, session) = scoped_root("scope-broken");
+        write_paths(&dir, "[paths.objects]\nobjective = \"detections/objectives/\"\n");
+        let root = session.roots[0].checks.borrow().resolve(&dir);
+        {
+            let mut checks = session.roots[0].checks.borrow_mut();
+            assert!(checks.workspace(&root, crate::checks::Buffers::default()).is_some());
+            assert!(!checks.object_families(&root).is_empty());
+        }
+        assert_eq!(
+            scoped_folder(&session, &dir, "objective").as_deref(),
+            Some("detections/objectives")
+        );
+        // The file breaks and the watcher says so: no scope, before the workspace has taken it...
+        write_paths(&dir, "[paths.objects\n");
+        let paths = dir.join(".opentide/configurations/paths.toml");
+        session.roots[0].checks.borrow_mut().changed([paths.clone()]);
+        assert_eq!(scoped_folder(&session, &dir, "objective"), None);
+        // ...and after it refused the configuration.
+        {
+            let mut checks = session.roots[0].checks.borrow_mut();
+            assert!(checks.workspace(&root, crate::checks::Buffers::default()).is_none());
+            assert!(checks.failure.is_some());
+            assert!(checks.object_families(&root).is_empty());
+            // The watchers keep the folders it read, while it is being mended.
+            assert!(!checks.watch_scope().object_folders.is_empty());
+        }
+        assert_eq!(scoped_folder(&session, &dir, "objective"), None);
+        // Mended, the scope comes back.
+        write_paths(&dir, "[paths.objects]\nobjective = \"elsewhere/\"\n");
+        session.roots[0].checks.borrow_mut().changed([paths]);
+        assert_eq!(
+            scoped_folder(&session, &dir, "objective").as_deref(),
+            Some("elsewhere")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -203,6 +203,15 @@ pub(crate) struct Buffers {
     pub stubs: Vec<Stub>,
 }
 
+/// Whether a change at `path` is to a configuration file, or to the folder that holds them
+/// (`.opentide/configurations`, the root's or a layered one's).
+fn is_configuration_change(path: &Path) -> bool {
+    let parts: Vec<_> = path.components().collect();
+    parts.windows(2).any(|pair| {
+        pair[0].as_os_str() == ".opentide" && pair[1].as_os_str() == "configurations"
+    })
+}
+
 /// How the workspace at `root` is opened: `validate` run there.
 fn open_options(root: &Path) -> Options {
     Options {
@@ -304,8 +313,19 @@ pub(crate) struct RootChecks {
     stamps: HashMap<PathBuf, u64>,
     /// Why the configuration does not resolve, when it does not.
     pub failure: Option<String>,
-    /// The folders the last workspace that loaded read.
+    /// The folders the last workspace that loaded read. Its `families` hold only while that
+    /// workspace stands: they are emptied when the configuration stops resolving
+    /// ([`update`](Self::update)) and not trusted while a change to a configuration file waits
+    /// to be handed to it ([`configuration_pending`](Self::configuration_pending)).
     scope: WatchScope,
+    /// The object folders the configuration on disk resolves to, read once, for as long as the
+    /// workspace's own are not to be had ([`object_families`](Self::object_families)); empty for
+    /// a configuration that does not resolve. Cleared by a change to a configuration file
+    /// ([`changed`](Self::changed)).
+    resolved_families: std::cell::RefCell<Option<Vec<(String, PathBuf)>>>,
+    /// Whether a change to a configuration file came in since the workspace last took its
+    /// changes: what it read is then not what the configuration says.
+    configuration_pending: bool,
     /// The field catalogs generated for the workspace.
     catalog: crate::models::FieldCatalog,
 }
@@ -337,6 +357,8 @@ impl Default for RootChecks {
             stamps: HashMap::new(),
             failure: None,
             scope: WatchScope::default(),
+            resolved_families: std::cell::RefCell::new(None),
+            configuration_pending: false,
             catalog: crate::models::FieldCatalog::default(),
         }
     }
@@ -351,28 +373,37 @@ impl RootChecks {
     }
 
     /// Each family's object folder at `root` (resolved, [`resolve`](Self::resolve)):
-    /// the folders `validate` indexes. Those the loaded workspace read, else,
-    /// while it has not loaded (a thread of its own is reading it, or nothing
-    /// has asked yet), those the configuration resolves to now, read from the
-    /// root's `.opentide/configurations` and no object file: a few small
-    /// files, so a request need not wait for the load to know which files
-    /// count. Empty while the configuration does not resolve, as `validate`
-    /// indexes nothing then.
+    /// the folders `validate` indexes. Those the loaded workspace read, while it
+    /// stands and no change to a configuration file waits for it; else those the
+    /// configuration resolves to now (before the workspace has loaded, while a thread
+    /// of its own is reading it, or after a configuration change it has not taken),
+    /// read from the root's `.opentide/configurations` and no object file: a few small
+    /// files, so a request need not wait for the load to know which files count. That
+    /// is read once and kept until a configuration file changes ([`changed`](Self::changed)),
+    /// not on every request. Empty while the configuration does not resolve, as
+    /// `validate` stops there and indexes nothing: the caller then counts every object
+    /// under its schema's family, and a configuration that broke after a load is
+    /// counted so too, whatever the workspace read before.
     pub(crate) fn object_families(&self, root: &Path) -> Vec<(String, PathBuf)> {
-        if !self.scope.families.is_empty() {
+        if !self.configuration_pending && !self.scope.families.is_empty() {
             return self.scope.families.clone();
         }
-        let fs: &dyn FileSystem = &*self.fs;
-        let roots = opentide_workspace::root::resolve(fs, &open_options(root).roots);
-        opentide_workspace::config::load(fs, &roots)
-            .map(|configuration| {
-                configuration
-                    .object_folders
-                    .into_iter()
-                    .filter_map(|folder| Some((folder.family, folder.path?)))
-                    .collect()
+        self.resolved_families
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let fs: &dyn FileSystem = &*self.fs;
+                let roots = opentide_workspace::root::resolve(fs, &open_options(root).roots);
+                opentide_workspace::config::load(fs, &roots)
+                    .map(|configuration| {
+                        configuration
+                            .object_folders
+                            .into_iter()
+                            .filter_map(|folder| Some((folder.family, folder.path?)))
+                            .collect()
+                    })
+                    .unwrap_or_default()
             })
-            .unwrap_or_default()
+            .clone()
     }
 
     /// Take [`WatchScope`] from the workspace as it is.
@@ -430,6 +461,7 @@ impl RootChecks {
             .into_iter()
             .map(|path| Change::changed(self.resolve_folder(&path)))
             .collect();
+
         // Nothing the workspace parses reads a shard: `validate` scans them
         // on a full run only, so the kept findings scan them again.
         self.states_changed |= changes
@@ -438,6 +470,21 @@ impl RootChecks {
         self.reported
             .extend(changes.iter().map(|change| change.path.clone()));
         self.pending.extend(changes);
+        self.note_configuration_change();
+    }
+
+    /// A configuration file (or the folder that holds them) among what waits for the workspace:
+    /// the folders it names are read again, and the workspace's own are the old ones until it
+    /// takes the change. A watcher's event and an edited buffer both come here.
+    fn note_configuration_change(&mut self) {
+        if self
+            .pending
+            .iter()
+            .any(|change| is_configuration_change(&change.path))
+        {
+            self.configuration_pending = true;
+            self.resolved_families.take();
+        }
     }
 
     /// [`resolve`](Self::resolve) for `path`'s folder, with its own name kept.
@@ -550,6 +597,7 @@ impl RootChecks {
         }
         self.buffers = keyed;
         self.overlay = overlay;
+        self.note_configuration_change();
     }
 
     /// The workspace at `root` with `buffers` in place of their files,
@@ -656,6 +704,9 @@ impl RootChecks {
                 }
             };
             self.reported.clear();
+            // Whatever the configuration said is in the workspace now, or is refused.
+            self.configuration_pending = false;
+            self.resolved_families.take();
             match result {
                 Ok(()) => {
                     self.failure = None;
@@ -663,10 +714,14 @@ impl RootChecks {
                 }
                 Err(error) => {
                     // The configuration stops every command: nothing is
-                    // checked until it resolves again.
+                    // checked until it resolves again. `validate` indexes nothing
+                    // then, so no folder counts (`object_families` reads the
+                    // configuration, which does not resolve); the folders the
+                    // watchers have are kept while it is being mended.
                     self.failure = Some(error.to_string());
                     self.workspace = None;
                     self.all = None;
+                    self.scope.families.clear();
                 }
             }
             if self.all.is_none() {
