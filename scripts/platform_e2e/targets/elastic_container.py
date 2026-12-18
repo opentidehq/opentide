@@ -127,6 +127,11 @@ class ElasticSession(Session):
         self.capabilities = self.capabilities | extra
         self.platform_toml = _steps.tenant_toml(exports)
 
+    @property
+    def credential_env(self) -> tuple[str, ...]:
+        """The API key only: ``REQUESTS_CA_BUNDLE`` (HTTPS targets) is trust, not a credential."""
+        return ("E2E_ELASTIC_API_KEY",)
+
     # -- rules ------------------------------------------------------------------------------
 
     def make_rule(self, prefix: str, index: int, revision: int = 0) -> RuleSpec:

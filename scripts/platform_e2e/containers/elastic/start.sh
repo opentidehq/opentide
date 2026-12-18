@@ -13,8 +13,9 @@
 #     learning rules, and the alert suppression that Kibana stores on Basic but
 #     does not apply. E2E_ELASTIC_TLS=1 serves both Elasticsearch and Kibana
 #     over HTTPS with a certificate of a CA made here (openssl, SANs localhost,
-#     127.0.0.1 and the container names), kept in $TMPDIR/<prefix>-elastic-certs
-#     and removed by stop.sh; the CA is exported as E2E_ELASTIC_CA;
+#     127.0.0.1, the container names and the proxy step's tenant.e2e.test),
+#     kept in $TMPDIR/<prefix>-elastic-certs and removed by stop.sh; the CA is
+#     exported as E2E_ELASTIC_CA;
 #   - the Kibana spaces E2E_ELASTIC_SPACE (default `e2e`, the release tenant's)
 #     and E2E_ELASTIC_SPACE_PREVIEW (default `<space>-preview`, a second tenant's);
 #   - a role, a user and an API key for opentide: Kibana `all` in those spaces
@@ -97,7 +98,7 @@ if [ "$tls" = 1 ]; then
       "basicConstraints=CA:FALSE" \
       "keyUsage=digitalSignature,keyEncipherment" \
       "extendedKeyUsage=serverAuth" \
-      "subjectAltName=DNS:localhost,DNS:$es_name,DNS:$kb_name,IP:127.0.0.1" >server.ext
+      "subjectAltName=DNS:localhost,DNS:$es_name,DNS:$kb_name,DNS:tenant.e2e.test,IP:127.0.0.1" >server.ext
     openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3 \
       -sha256 -extfile server.ext -out server.crt 2>/dev/null
     # The containers' users read the key: this is a throwaway on loopback.
