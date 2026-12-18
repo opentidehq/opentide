@@ -145,7 +145,7 @@ them to the job summary (a step table, the slowest steps, the volume timings, ea
 
 | Where | What | Runs |
 |---|---|---|
-| Containers | Elastic 8.19 and 9.5 (Elasticsearch and Kibana), Splunk 9.4 and 10.6, Graylog 6.3 and 7.2 (with OpenSearch and MongoDB), from digest-pinned images | `containers`, one job per version; by hand `E2E_START_CONTAINERS=1 run.py --target elastic-9.5` |
+| Containers | Elastic 8.19 and 9.5 (Elasticsearch and Kibana; each also as `-trial`: a trial licence over HTTPS), Splunk 9.4 and 10.6, Graylog 6.3 and 7.2 (with OpenSearch and MongoDB), from digest-pinned images | `containers`, one job per version; by hand `E2E_START_CONTAINERS=1 run.py --target elastic-9.5` |
 
 **Where it runs.** `.github/workflows/platform-e2e.yml`: nightly.yml calls it; Run workflow runs it
 with a `target` filter (a target or a group), `bulk_rules` and `cycles`; a pull request that changes
@@ -174,8 +174,6 @@ has the options, how to write a target, and the capabilities.
 
 **Known failures** are product defects this tier found: a target lists the step and the issue
 (`known_failures`), the step is reported `known_failure` and does not fail the night, and a listed
-step that starts to pass **fails** it until the entry is removed. Today:
-
-| Target | Step | Cause | Issue |
-|---|---|---|---|
-| `graylog-6.3` | `confirm_drift`, `update_drift`, `drift_detect`, `drift_fix`, `drift_missing`, `graylog_aggregation`, `disable_drift`, `delete_drift` | Graylog 6.3 returns no `tags` on an event definition, so `opentide drift` reports every freshly deployed rule drifted (difference `tags`, observed null); Graylog 7.2 passes the same steps | [#3994](https://github.com/opentidehq/opentide/issues/3994) |
+step that starts to pass **fails** it until the entry is removed. Each target module lists its own
+(`known_failures` in `scripts/platform_e2e/targets/*_container.py`, each reason starting with its
+issue's URL); the tier opened #4010 to #4025 for the defects it found first.
