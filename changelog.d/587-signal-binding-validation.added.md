@@ -1,0 +1,8 @@
+- **`opentide validate` checks `objective::1.1` signal bindings against the workspace** ([#587](https://github.com/opentidehq/opentide/issues/587)). A `reuse` must name a signal definition somewhere in the workspace, also in a run narrowed with `--file`, `--uuid` or `--type`, and the codes are reported on the objective that binds. An entry gets at most one code, the first that applies:
+  - `invalid_ref`: the UUID is no signal definition in the workspace. It is found nowhere, or its first use is an objective, a rule, a threat or an earlier definition. On `objective::1.1`, a definition's `parent` must be a definition too
+  - `self_signal`: the objective defines the UUID itself
+  - `duplicate_signal`: an earlier binding of the objective names it
+  - `signal_tlp`: the objective's `metadata.tlp` is less restrictive than the owner's, so the binding would widen the signal's distribution
+  - A signal definition's `uuid` is an identifier like `metadata.uuid`: a second use is `duplicate_id` at `objective.signals[i].uuid`, and only the first definition is in the signal library. A resolved binding counts toward the one-signal minimum
+  - The same codes appear in the editor. Index and SDK: `Index::signals` is the library, `Index::signal(uuid)` finds a definition in any case, and `effective_signals(objective, index)` lists the signals an objective includes
+- **UUIDs compare without regard to case in `duplicate_id` and in references.** `detection_model`, `objective.threats` and `threat.chaining[].vector` found a UUID only in the case it was written in; an upper-case reference to a lower-case UUID is no longer `invalid_ref`, and two objects whose UUIDs differ only in case are `duplicate_id`.

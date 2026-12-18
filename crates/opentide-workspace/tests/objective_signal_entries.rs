@@ -50,12 +50,18 @@ fn validate(text: &str) -> Validation {
     .validate(&Options::default())
 }
 
-/// `(code, field_path)` of each error, in the order the report sorts them.
+/// `(code, field_path)` of each error, in the order the report sorts them, but for a binding that
+/// names no signal of the workspace (`invalid_ref` at `reuse`): these entries' UUIDs name
+/// nothing, and what a binding resolves to is `signal_bindings.rs`'s.
 fn errors(text: &str) -> Vec<(String, String)> {
     validate(text)
         .report
         .issues
         .iter()
+        .filter(|issue| {
+            !(issue.code == "invalid_ref"
+                && issue.field_path.last().is_some_and(|key| key == "reuse"))
+        })
         .map(|issue| (issue.code.clone(), issue.field_path.join(".")))
         .collect()
 }
