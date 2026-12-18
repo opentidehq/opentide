@@ -2183,7 +2183,7 @@ pub fn find_refs<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Vec<&'a Inde
         .collect()
 }
 
-/// The object `uuid` names, as a reference finds it ([`named_object`]).
+/// The object `uuid` names, as a reference finds it (`named_object`).
 pub fn definition<'a>(workspace: &'a [IndexedObject], uuid: &str) -> Option<&'a IndexedObject> {
     named_object(workspace, None, uuid)
 }

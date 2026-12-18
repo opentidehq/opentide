@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct SignalDef<'a> {
     /// The UUID as the owner's file writes it: a string as itself, a number
-    /// as `validate` prints it (`uuid: 5` is `5`, [`scalar_text`]).
+    /// as `validate` prints it (`uuid: 5` is `5`, `scalar_text`).
     pub uuid: Cow<'a, str>,
     pub name: &'a str,
     pub description: &'a str,
