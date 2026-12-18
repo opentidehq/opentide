@@ -189,8 +189,22 @@ fn compare(files: &[File]) -> Pair {
         })
         .collect();
 
-    // A reference to an object: the library's signal first (`detection_model`), else the object
-    // of a family (`objective.threats`), or of the first family that has one.
+    let found = object_lookups(index, &library, &asked);
+    Pair {
+        validate,
+        editor,
+        lookups,
+        objects: found,
+    }
+}
+
+/// A reference to each of `asked` as an object: the library's signal first (`detection_model`),
+/// else the object of a family (`objective.threats`), or of the first family that has one.
+fn object_lookups(
+    index: &opentide_workspace::Index,
+    library: &SignalLibrary<'_>,
+    asked: &[String],
+) -> Vec<Lookup> {
     let theirs = |object: Option<&opentide_workspace::Object>| -> Found {
         object.map(|object| {
             (
@@ -210,7 +224,7 @@ fn compare(files: &[File]) -> Pair {
         })
     };
     let mut found = Vec::new();
-    for uuid in &asked {
+    for uuid in asked {
         let signal_first = index.signal(uuid).is_some();
         let their = if signal_first { None } else { index.find(uuid) };
         let our = library.object(uuid);
@@ -231,12 +245,7 @@ fn compare(files: &[File]) -> Pair {
             });
         }
     }
-    Pair {
-        validate,
-        editor,
-        lookups,
-        objects: found,
-    }
+    found
 }
 
 fn family_of(folder: &str) -> &'static str {
@@ -313,6 +322,65 @@ fn metadata(uuid: Option<&str>) -> String {
 /// Files `validate` indexes and reports: each case the editor once got wrong, and what
 /// stays right around it.
 fn malformed() -> Vec<File> {
+    let mut files = malformed_signals();
+    files.extend(malformed_objects());
+    files
+}
+
+/// Objects `validate` indexes in more than one way: UUIDs in two cases, a letter beyond ASCII,
+/// and a file that writes both a top-level `uuid` and a `metadata.uuid`.
+fn malformed_objects() -> Vec<File> {
+    vec![
+        // Two threats whose UUIDs differ in case alone: a reference finds the one written as
+        // it is, else the first in index order.
+        file(
+            "threats",
+            "t-a-upper.yaml",
+            format!(
+                "name: Upper\nmetadata:\n  uuid: {}\n  schema: threat::1.0\n",
+                TWIN.to_uppercase()
+            ),
+        ),
+        file(
+            "threats",
+            "t-b-lower.yaml",
+            format!("name: Lower\nmetadata:\n  uuid: {TWIN}\n  schema: threat::1.0\n"),
+        ),
+        // A UUID with a letter beyond ASCII: `\u{c9}` and `\u{e9}` are two letters, and `ABC-1` is
+        // `abc-1`.
+        file(
+            "objectives",
+            "g-accents.yaml",
+            objective(
+                "Accents",
+                &metadata(Some("00000000-0000-4000-8002-0000000000a6")),
+                &[
+                    ("big", "x-\u{c9}"),
+                    ("small", "x-\u{e9}"),
+                    ("caps", "ABC-1"),
+                    ("lower", "abc-1"),
+                ],
+            ),
+        ),
+        file(
+            "threats",
+            "t-c-accent.yaml",
+            "name: Accent\nmetadata:\n  uuid: y-\u{c9}\n  schema: threat::1.0\n".to_owned(),
+        ),
+        // A threat that writes both: a reference finds its top-level `uuid`, never its
+        // `metadata.uuid`.
+        file(
+            "threats",
+            "t-d-both.yaml",
+            format!(
+                "name: Both\nuuid: {TOP_T}\nmetadata:\n  uuid: {META_T}\n  schema: threat::1.0\n"
+            ),
+        ),
+    ]
+}
+
+/// The signals' owners in the malformed cases.
+fn malformed_signals() -> Vec<File> {
     let own = "00000000-0000-4000-8002-0000000000a1";
     let top = |uuid: &str| format!("uuid: {uuid}\n{}", metadata(None));
     let both = format!("uuid: {own}\n{}", metadata(Some(B)));
@@ -371,51 +439,6 @@ fn malformed() -> Vec<File> {
                 "Number",
                 &metadata(Some("7")),
                 &[("seven", "7"), ("float", "1.5")],
-            ),
-        ),
-        // Two threats whose UUIDs differ in case alone: a reference finds the one written as
-        // it is, else the first in index order.
-        file(
-            "threats",
-            "t-a-upper.yaml",
-            format!(
-                "name: Upper\nmetadata:\n  uuid: {}\n  schema: threat::1.0\n",
-                TWIN.to_uppercase()
-            ),
-        ),
-        file(
-            "threats",
-            "t-b-lower.yaml",
-            format!("name: Lower\nmetadata:\n  uuid: {TWIN}\n  schema: threat::1.0\n"),
-        ),
-        // A UUID with a letter beyond ASCII: `\u{c9}` and `\u{e9}` are two letters, and `ABC-1` is
-        // `abc-1`.
-        file(
-            "objectives",
-            "g-accents.yaml",
-            objective(
-                "Accents",
-                &metadata(Some("00000000-0000-4000-8002-0000000000a6")),
-                &[
-                    ("big", "x-\u{c9}"),
-                    ("small", "x-\u{e9}"),
-                    ("caps", "ABC-1"),
-                    ("lower", "abc-1"),
-                ],
-            ),
-        ),
-        file(
-            "threats",
-            "t-c-accent.yaml",
-            "name: Accent\nmetadata:\n  uuid: y-\u{c9}\n  schema: threat::1.0\n".to_owned(),
-        ),
-        // A threat that writes both: a reference finds its top-level `uuid`, never its
-        // `metadata.uuid`.
-        file(
-            "threats",
-            "t-d-both.yaml",
-            format!(
-                "name: Both\nuuid: {TOP_T}\nmetadata:\n  uuid: {META_T}\n  schema: threat::1.0\n"
             ),
         ),
         // A rule with only a top-level UUID claims nothing, and a definition may have it.

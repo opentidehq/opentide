@@ -229,9 +229,6 @@ fn open_options(root: &Path) -> Options {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct WatchScope {
     pub object_folders: Vec<PathBuf>,
-    /// Each family's object folder, as the configuration resolved it: the
-    /// folders `validate` reads object files from.
-    pub families: Vec<(String, PathBuf)>,
 }
 
 /// The findings of every object, and what they were made in.
@@ -313,19 +310,19 @@ pub(crate) struct RootChecks {
     stamps: HashMap<PathBuf, u64>,
     /// Why the configuration does not resolve, when it does not.
     pub failure: Option<String>,
-    /// The folders the last workspace that loaded read. Its `families` hold only while that
-    /// workspace stands: they are emptied when the configuration stops resolving
-    /// ([`update`](Self::update)) and not trusted while a change to a configuration file waits
-    /// to be handed to it ([`configuration_pending`](Self::configuration_pending)).
+    /// The folders the last workspace that loaded read, for the watchers.
     scope: WatchScope,
+    /// Each family's object folder, as the configuration the loaded workspace read resolved
+    /// it: the folders `validate` reads object files from. Held only while that workspace
+    /// stands: emptied when the configuration stops resolving ([`update`](Self::update)) and
+    /// when a change to a configuration file comes in, which the workspace has not taken yet
+    /// ([`note_configuration_change`](Self::note_configuration_change)).
+    pub(crate) families: Vec<(String, PathBuf)>,
     /// The object folders the configuration on disk resolves to, read once, for as long as the
     /// workspace's own are not to be had ([`object_families`](Self::object_families)); empty for
     /// a configuration that does not resolve. Cleared by a change to a configuration file
     /// ([`changed`](Self::changed)).
     resolved_families: std::cell::RefCell<Option<Vec<(String, PathBuf)>>>,
-    /// Whether a change to a configuration file came in since the workspace last took its
-    /// changes: what it read is then not what the configuration says.
-    configuration_pending: bool,
     /// The field catalogs generated for the workspace.
     catalog: crate::models::FieldCatalog,
 }
@@ -358,7 +355,7 @@ impl Default for RootChecks {
             failure: None,
             scope: WatchScope::default(),
             resolved_families: std::cell::RefCell::new(None),
-            configuration_pending: false,
+            families: Vec::new(),
             catalog: crate::models::FieldCatalog::default(),
         }
     }
@@ -385,8 +382,8 @@ impl RootChecks {
     /// under its schema's family, and a configuration that broke after a load is
     /// counted so too, whatever the workspace read before.
     pub(crate) fn object_families(&self, root: &Path) -> Vec<(String, PathBuf)> {
-        if !self.configuration_pending && !self.scope.families.is_empty() {
-            return self.scope.families.clone();
+        if !self.families.is_empty() {
+            return self.families.clone();
         }
         self.resolved_families
             .borrow_mut()
@@ -418,12 +415,12 @@ impl RootChecks {
                 .iter()
                 .filter_map(|folder| folder.path.clone())
                 .collect(),
-            families: configuration
-                .object_folders
-                .iter()
-                .filter_map(|folder| Some((folder.family.clone(), folder.path.clone()?)))
-                .collect(),
         };
+        self.families = configuration
+            .object_folders
+            .iter()
+            .filter_map(|folder| Some((folder.family.clone(), folder.path.clone()?)))
+            .collect();
     }
 
     /// What the workspace read and parsed so far, once loaded.
@@ -482,7 +479,7 @@ impl RootChecks {
             .iter()
             .any(|change| is_configuration_change(&change.path))
         {
-            self.configuration_pending = true;
+            self.families.clear();
             self.resolved_families.take();
         }
     }
@@ -705,7 +702,6 @@ impl RootChecks {
             };
             self.reported.clear();
             // Whatever the configuration said is in the workspace now, or is refused.
-            self.configuration_pending = false;
             self.resolved_families.take();
             match result {
                 Ok(()) => {
@@ -721,7 +717,7 @@ impl RootChecks {
                     self.failure = Some(error.to_string());
                     self.workspace = None;
                     self.all = None;
-                    self.scope.families.clear();
+                    self.families.clear();
                 }
             }
             if self.all.is_none() {

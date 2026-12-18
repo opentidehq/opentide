@@ -3820,14 +3820,7 @@ mod tests {
             .unwrap();
             let host = session.host(Some(0));
             // Nothing has loaded the workspace: no folders known the old way.
-            assert!(
-                session.roots[0]
-                    .checks
-                    .borrow()
-                    .watch_scope()
-                    .families
-                    .is_empty()
-            );
+            assert!(session.roots[0].checks.borrow().families.is_empty());
             let scope = host.signal_scope().expect("a scope before the load");
             scope.family_of(&object).map(str::to_owned)
         };
