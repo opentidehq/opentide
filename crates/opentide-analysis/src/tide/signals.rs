@@ -261,6 +261,11 @@ pub struct SignalLibrary<'a> {
     workspace: &'a [IndexedObject],
     /// The first object to claim each UUID, by [`claim_key`].
     object_claims: HashMap<String, &'a IndexedObject>,
+    /// The first object indexed under each top-level `uuid` it claims
+    /// nothing by ([`IndexedObject::uuid_claimed`] is `false`), by [`fold`]:
+    /// `validate` indexes it under that UUID, so a reference finds it when
+    /// nothing claims the UUID.
+    unclaimed: HashMap<String, &'a IndexedObject>,
     signals: Vec<SignalDef<'a>>,
     /// The library's signals by the UUID as written.
     exact: HashMap<String, usize>,
@@ -326,6 +331,7 @@ impl<'a> SignalLibrary<'a> {
         });
         let mut claimed: HashSet<String> = HashSet::new();
         let mut object_claims = HashMap::new();
+        let mut unclaimed = HashMap::new();
         let mut signals = Vec::new();
         for &(object, family) in &members {
             // An object claims its `metadata.uuid`, never a top-level `uuid`
@@ -337,6 +343,8 @@ impl<'a> SignalLibrary<'a> {
                 && claimed.insert(claim_key(&object.uuid))
             {
                 object_claims.insert(claim_key(&object.uuid), object);
+            } else if !object.uuid_claimed && !object.uuid.is_empty() {
+                unclaimed.entry(fold(&object.uuid)).or_insert(object);
             }
             if family != "objective" {
                 continue;
@@ -360,6 +368,7 @@ impl<'a> SignalLibrary<'a> {
         Self {
             workspace,
             object_claims,
+            unclaimed,
             signals,
             exact,
             folded,
@@ -383,13 +392,15 @@ impl<'a> SignalLibrary<'a> {
     /// `threats`, a rule's `detection_model`): the first object in index order
     /// whose UUID is this one in any case, as `validate` compares them (every
     /// UUID comparison ignores case, RFC 0011), and none when a signal
-    /// definition has the UUID first. One lookup, by the same claim
-    /// [`Self::resolve`] answers.
+    /// definition has the UUID first. The claim [`Self::resolve`] answers;
+    /// when nothing claims the UUID, the first object indexed under it as a
+    /// top-level `uuid`, which `validate`'s index finds too.
     #[must_use]
     pub fn object(&self, uuid: &str) -> Option<&'a IndexedObject> {
-        match self.resolve(uuid)? {
-            Claim::Object(object) => Some(object),
-            Claim::Signal(_) => None,
+        match self.resolve(uuid) {
+            Some(Claim::Object(object)) => Some(object),
+            Some(Claim::Signal(_)) => None,
+            None => self.unclaimed.get(&fold(uuid)).copied(),
         }
     }
 
@@ -1499,6 +1510,11 @@ mod tests {
             .map(|d| (&*d.uuid, d.owner.uuid.as_str()))
             .collect();
         assert_eq!(owners, [(A, top_uuid), (B, top_uuid)]);
+        // A reference to it (a `detection_model`) finds it in any case, as
+        // `validate`'s index does, though its UUID is no claim.
+        let found = library.object(&top_uuid.to_uppercase()).unwrap();
+        assert_eq!(found.path, "/w/a.yaml");
+        assert!(library.resolve(top_uuid).is_none());
         // Its hover, definition and references work as for any owner.
         let def_a = library.signal(A).unwrap();
         assert_eq!(def_a.owner.path, "/w/a.yaml");
