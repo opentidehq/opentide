@@ -936,6 +936,7 @@ fn refusal(cx: TenantContext<'_>, action: &str, reply: &Reply) -> Failure {
         return ConnectorError::authentication(
             PLATFORM,
             &cx.tenant.label.tenant,
+            Some(reply.answer.status),
             format!("{action}: {}", said(reply)),
         )
         .into();
@@ -1628,9 +1629,13 @@ fn name_taken(identity: &Identity, held: &HeldMacro) -> MacroError {
 fn tenant_error(cx: TenantContext<'_>, failure: Failure) -> ConnectorError {
     match failure {
         Failure::Tenant(error) => error,
-        Failure::Macro(error) => {
-            ConnectorError::refused(PLATFORM, &cx.tenant.label.tenant, error.message, None)
-        }
+        Failure::Macro(error) => ConnectorError::refused(
+            PLATFORM,
+            &cx.tenant.label.tenant,
+            error.status,
+            error.message,
+            None,
+        ),
     }
 }
 
