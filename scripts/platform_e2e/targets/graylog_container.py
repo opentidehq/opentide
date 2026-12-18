@@ -288,9 +288,6 @@ _COMMON = {
     + "the permissions documented as the least privilege (eventdefinitions create, read, edit, "
     "delete and streams read) are not enough: deploy reads `GET /api/system` first, which needs "
     "`system:read`",
-    "graylog_regex_quote": _issue(4022)
-    + "the documented example of `graylog_regex_quote` (a warning of `opentide lint`) is an "
-    "error of `opentide validate` (`lucene_regexp`) and `lint` does not report the warning",
     "graylog_ghost_notification": _issue(4019)
     + "a notification id Graylog does not know is accepted: the definition is created; "
     "`graylog_definition_invalid` (HTTP 400) is documented",
