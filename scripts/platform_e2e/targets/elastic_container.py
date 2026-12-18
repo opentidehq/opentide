@@ -1,9 +1,15 @@
 """Elastic Security (Kibana's detection engine) in the real containers of ``containers/elastic``.
 
-Two targets, the floor and the newest line: ``elastic-8.19`` and ``elastic-9.5``. Rules are Kibana
-KQL query rules in the space ``e2e`` that ``start.sh`` creates; the tenant is read and changed
-through Kibana's detection engine API as the container's superuser (``vendor/elastic.py``), never
-through the API key ``opentide`` deploys with.
+Four targets: the floor and the newest line (``elastic-8.19``, ``elastic-9.5``) on a Basic licence
+over HTTP, and the same two lines on a trial licence over HTTPS (``elastic-8.19-trial``,
+``elastic-9.5-trial``: machine learning rules, alert suppression that acts, and the TLS settings).
+The lifecycle's rules are Kibana KQL query rules in the space ``e2e`` that ``start.sh`` creates (a
+second space, ``e2e-preview``, is the preview tenant of ``elastic_two_tenants``); the tenant is read
+and changed through Kibana's detection engine API as the container's superuser
+(``vendor/elastic.py``), never through the API key ``opentide`` deploys with. The Elastic-specific
+steps (``_elastic_steps.py``, ``_elastic_more.py``) cover every rule type, tampers per field,
+backtest counts, queries, two tenants, extraction, weak keys, type changes, a Kibana that stops,
+TLS and what a trial licence adds.
 
 ``opentide`` names a rule on Kibana by its ``metadata.uuid`` (the Kibana ``rule_id``), so a read is
 by ``rule_id``; the *name* is what the lifecycle's cleanup and counts go by.
@@ -39,6 +45,8 @@ from harness import (
 from vendor import elastic
 
 from targets import _containers
+from targets import _elastic_more as _more
+from targets import _elastic_steps as _steps
 
 PRODUCT = _containers.Product(
     directory="elastic",
@@ -46,6 +54,11 @@ PRODUCT = _containers.Product(
     version_variable="E2E_ELASTIC_VERSION",
     required=("E2E_ELASTIC_KIBANA_URL", "E2E_ELASTIC_ES_URL", "E2E_ELASTIC_API_KEY"),
     port_variables=("E2E_ELASTIC_ES_PORT", "E2E_ELASTIC_KIBANA_PORT"),
+)
+
+#: The trial targets: a trial licence and HTTPS with a CA of the run's own.
+TRIAL_PRODUCT = dataclasses.replace(
+    PRODUCT, start_environment={"ELASTIC_TRIAL": "1", "E2E_ELASTIC_TLS": "1"}
 )
 
 #: Kibana's severities; the rule model's ``Informational`` has none.
@@ -57,7 +70,7 @@ class ElasticSession(Session):
 
     platform = "elastic"
     tenant = "lab"
-    capabilities = frozenset(
+    capabilities: frozenset[str] = frozenset(
         {
             LIVE_VALIDATE,
             QUERY,
@@ -89,16 +102,20 @@ class ElasticSession(Session):
         self.exports = exports
         self.version = version
         self.env = {"E2E_ELASTIC_API_KEY": exports["E2E_ELASTIC_API_KEY"]}
-        self.platform_toml = (
-            '[platform]\nenabled = true\nname = "Elastic Security"\n\n'
-            '[[tenants]]\nname = "lab"\nstrategies = ["PREVIEW", "RELEASE"]\n'
-            "[tenants.setup]\nssl = false\n"
-            f'url = "{exports["E2E_ELASTIC_KIBANA_URL"]}"\n'
-            f'elasticsearch_url = "{exports["E2E_ELASTIC_ES_URL"]}"\n'
-            'api_key = "$E2E_ELASTIC_API_KEY"\n'
-            f'space = "{exports.get("E2E_ELASTIC_SPACE", "e2e")}"\n'
-            'index = ["logs-*"]\n'
+        extra = (
+            {_more.BASIC}
+            if exports.get("E2E_ELASTIC_LICENCE", "basic") == "basic"
+            else {_more.TRIAL}
         )
+        if exports.get("E2E_ELASTIC_TLS") == "1" and exports.get("E2E_ELASTIC_CA"):
+            # ssl = true, the CA of the run named by one of the variables opentide reads (the
+            # others are for the tls step, and SSL_CERT_FILE is the proxy step's).
+            self.env["REQUESTS_CA_BUNDLE"] = exports["E2E_ELASTIC_CA"]
+            extra.add(_more.TLS)
+        if exports.get("E2E_ELASTIC_KIBANA_CONTAINER"):
+            extra.add(_more.RESTART)
+        self.capabilities = self.capabilities | extra
+        self.platform_toml = _steps.tenant_toml(exports)
 
     # -- rules ------------------------------------------------------------------------------
 
@@ -149,8 +166,11 @@ class ElasticSession(Session):
         )
 
     def count(self, prefix: str) -> int:
+        """The run's rules in every space the run uses."""
         return sum(
-            1 for r in elastic.list_rules(self.exports) if (r["name"] or "").startswith(prefix)
+            1
+            for space in elastic.spaces(self.exports)
+            for r in elastic.list_rules(self.exports, prefix, space)
         )
 
     def tamper(self, rule: RuleSpec, mode: str = "edit") -> None:
@@ -160,21 +180,45 @@ class ElasticSession(Session):
             elastic.tamper(self.exports, rule.uuid, "query")
 
     def cleanup(self, prefix: str) -> None:
-        for found in elastic.list_rules(self.exports):
-            if (found["name"] or "").startswith(prefix):
-                elastic.delete_rule(self.exports, found["rule_id"])
+        # A step that stopped Kibana and failed leaves it starting: wait for it.
+        elastic.wait_kibana(self.exports, 300)
+        for space in elastic.spaces(self.exports):
+            for found in elastic.list_rules(self.exports, prefix, space):
+                elastic.delete_rule(self.exports, found["rule_id"], space)
+        _more.remove_fixtures(self.exports, prefix)
 
     #: A query Kibana's own parser refuses (an unclosed parenthesis).
     bad_query = 'process.name: ("powershell.exe" and'
 
     def extra_steps(self) -> list[ExtraStep]:
         return [
-            ExtraStep("elastic_rule_types", rule_types),
+            ExtraStep("elastic_rule_types", _steps.rule_types),
+            ExtraStep("elastic_indicator_default_path", _steps.indicator_default_path),
+            ExtraStep("elastic_tamper_fields", _steps.tamper_fields),
+            ExtraStep("elastic_alert_counts", _steps.alert_counts),
+            ExtraStep("elastic_query_languages", _steps.query_languages),
+            ExtraStep("elastic_live_validation", _steps.live_validation),
+            ExtraStep("elastic_live_bad_lucene", _steps.live_bad_lucene),
+            ExtraStep("elastic_offline_queries", _steps.offline_queries),
+            ExtraStep("elastic_two_tenants", _steps.two_tenants),
+            ExtraStep("elastic_extract_round_trip", _steps.extract_round_trip),
+            ExtraStep("elastic_weak_keys", _steps.weak_keys),
+            ExtraStep("elastic_update_semantics", _more.update_semantics),
+            ExtraStep("elastic_type_change", _more.type_change),
+            ExtraStep("elastic_ml_refused", _more.ml_refused, capability=_more.BASIC),
+            ExtraStep("elastic_machine_learning", _more.machine_learning, capability=_more.TRIAL),
+            ExtraStep(
+                "elastic_suppression_applied", _more.suppression_applied, capability=_more.TRIAL
+            ),
+            ExtraStep("elastic_tls", _more.tls, capability=_more.TLS),
+            ExtraStep("elastic_kibana_restart", _more.kibana_restart, capability=_more.RESTART),
             ExtraStep(
                 "live_rejects_bad_query",
                 _containers.live_rejects_bad_query,
                 capability=LIVE_VALIDATE,
             ),
+            ExtraStep("elastic_cases_removed", _more.cases_removed),
+            ExtraStep("elastic_fixtures_removed", _more.fixtures_removed),
         ]
 
     def notes(self) -> dict[str, Any]:
@@ -186,71 +230,63 @@ class ElasticSession(Session):
         }
 
 
-#: ES|QL and EQL rules (the lifecycle's own are Kibana KQL): their query and type.
-TYPED = (
-    ("esql", 'FROM logs-* METADATA _id, _version, _index | WHERE process.name == "cmd.exe"'),
-    ("eql", 'process where process.name == "cmd.exe"'),
-)
-
-
-def rule_types(run: Any) -> None:
-    """An ES|QL and an EQL rule are created as their type, in sync, then deleted."""
-    session = run.session
-    rules = [
-        dataclasses.replace(
-            session.make_rule(run.prefix, 6000 + number), query=query, extra={"type": kind}
-        )
-        for number, (kind, query) in enumerate(TYPED)
-    ]
-    run.write_rules(rules)
-    run.workspace.commit("e2e: an ES|QL and an EQL rule")
-    command = run.deploy()
-    run.expect(command.exit_code == 0, "deploy exits 0", exit_code=command.exit_code)
-    rows = run.results_by_uuid(command)
-    for rule in rules:
-        kind = rule.extra["type"]
-        row = rows.get(rule.uuid, {})
-        run.expect(
-            row.get("status") == "deployed" and row.get("action") == "create",
-            f"{kind}: created",
-            row=row,
-        )
-        held = elastic.get_rule(session.exports, rule.uuid)
-        run.expect(held is not None and held["type"] == kind, f"{kind}: Kibana holds it as {kind}")
-        run.expect(
-            held is not None and " ".join(held["query"].split()) == " ".join(rule.query.split()),
-            f"{kind}: Kibana holds the query that was sent",
-            seen=held and held["query"],
-        )
-    run.expect_in_sync(run.drift(), "after the ES|QL and EQL rules")
-    gone = [r.with_status("REMOVED") for r in rules]
-    run.write_rules(gone)
-    run.workspace.commit("e2e: delete them")
-    run.deploy()
-    for rule in rules:
-        run.expect(not session.read(rule).present, f"{rule.extra['type']}: deleted")
-
-
 class ElasticContainer(Target):
     """Elastic Security of one line (``8.19``, ``9.5``) in containers."""
 
     groups = ("containers", "elastic")
 
-    def __init__(self, minor: str) -> None:
+    def __init__(self, minor: str, *, trial: bool = False) -> None:
         self.minor = minor
-        self.name = f"elastic-{minor}"
-        self.description = f"Elastic Security {minor}.x: Elasticsearch and Kibana in containers"
+        self.trial = trial
+        self.product = TRIAL_PRODUCT if trial else PRODUCT
+        self.name = f"elastic-{minor}" + ("-trial" if trial else "")
+        self.description = f"Elastic Security {minor}.x: Elasticsearch and Kibana in containers" + (
+            ", trial licence, HTTPS" if trial else ""
+        )
+        self.known_failures = known_failures_of(minor, trial)
 
     def job_entry(self) -> dict[str, str]:
-        return _containers.job_entry(self.name, PRODUCT, self.minor)
+        return _containers.job_entry(self.name, self.product, self.minor)
 
     def prerequisites(self) -> str | None:
-        return _containers.prerequisites(PRODUCT, self.minor)
+        return _containers.prerequisites(self.product, self.minor)
 
     @contextlib.contextmanager
     def attach(self, context: AttachContext) -> Iterator[ElasticSession]:
-        with _containers.container(context, PRODUCT, self.minor) as exports:
+        with _containers.container(context, self.product, self.minor) as exports:
+            if self.trial and exports.get("E2E_ELASTIC_LICENCE") != "trial":
+                raise RuntimeError(
+                    f"{self.name} needs a trial licence (ELASTIC_TRIAL=1), the container has "
+                    f"{exports.get('E2E_ELASTIC_LICENCE')!r}"
+                )
             yield ElasticSession(exports, self.minor)
 
 
-TARGETS = [ElasticContainer("8.19"), ElasticContainer("9.5")]
+def known_failures_of(minor: str, trial: bool) -> dict[str, str]:
+    """The steps that fail today for a defect of the product (see each reason)."""
+    found = {
+        "elastic_indicator_default_path": (
+            "TODO-ISSUE: an indicator match rule without threat.indicator_path is held by Kibana "
+            "with threat_indicator_path 'threat.indicator': drift reports it added and every "
+            "redeploy is an update"
+        ),
+        "elastic_live_bad_lucene": (
+            "TODO-ISSUE: validate query --live accepts a Lucene query Elasticsearch refuses "
+            "(process.name:( ): Kibana's rule preview raises no error for it"
+        ),
+    }
+    if trial:
+        found["elastic_machine_learning"] = (
+            "TODO-ISSUE: Kibana answers machine_learning_job_id as a list, opentide plans a "
+            "string: drift reports the job id changed after a clean deploy and a redeploy is an "
+            "update"
+        )
+    return found
+
+
+TARGETS = [
+    ElasticContainer("8.19"),
+    ElasticContainer("9.5"),
+    ElasticContainer("8.19", trial=True),
+    ElasticContainer("9.5", trial=True),
+]
