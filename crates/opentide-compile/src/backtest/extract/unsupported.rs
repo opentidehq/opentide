@@ -386,8 +386,10 @@ fn catalog_command(node: &SyntaxNode) -> Option<Read> {
         .children()
         .map(|argument| {
             let parts: Vec<SyntaxNode> = argument.children().collect();
-            match (argument.kind(), parts.first(), parts.last()) {
-                (K::COMMAND_OPTION, Some(name), Some(value)) if parts.len() >= 2 => {
+            // The pattern needs two parts at least: an option with fewer (never
+            // produced by the grammar) is kept as written, not as `name=name`.
+            match (argument.kind(), parts.as_slice()) {
+                (K::COMMAND_OPTION, [name, .., value]) => {
                     format!("{}={}", name.text(), value.text())
                 }
                 _ => argument.text().to_string(),

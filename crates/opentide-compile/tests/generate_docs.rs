@@ -1515,3 +1515,77 @@ fn the_threat_index_groups_by_phase_and_keeps_them_out_of_the_contents() {
     }
     assert!(!index.contains("On this page"), "{index}");
 }
+
+/// Four threats from the corpus's one: `Alpha` chains to `Bravo` (a relation) and to `Charlie`
+/// (none); `Delta` chains to `Echo`, unrelated to the others.
+fn chained_threats(ws: &Path) {
+    let file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let uuid = |i: usize| format!("00000000-0000-4000-8001-00000000020{i}");
+    let chaining = |links: &[(usize, &str)]| {
+        let mut block = "  chaining:\n".to_owned();
+        for (target, relation) in links {
+            block.push_str(&format!("    - vector: {}\n", uuid(*target)));
+            if !relation.is_empty() {
+                block.push_str(&format!("      relation: {relation}\n"));
+            }
+        }
+        block
+    };
+    let links: [(&str, Vec<(usize, &str)>); 5] = [
+        ("Alpha", vec![(1, "sequence::precedes"), (2, "")]),
+        ("Bravo", vec![]),
+        ("Charlie", vec![]),
+        ("Delta", vec![(4, "sequence::precedes")]),
+        ("Echo", vec![]),
+    ];
+    for (i, (name, targets)) in links.iter().enumerate() {
+        let mut copy = text
+            .replace("Simulated Actor", &format!("Actor {name}"))
+            .replace(
+                "uuid: 00000000-0000-4000-8001-000000000001",
+                &format!("uuid: {}", uuid(i)),
+            );
+        if !targets.is_empty() {
+            copy = copy.replacen(
+                "  mitre_attack:\n",
+                &format!("{}  mitre_attack:\n", chaining(targets)),
+                1,
+            );
+        }
+        std::fs::write(
+            ws.join(format!(
+                "objects/threats/threat-020{i}-{}.yaml",
+                name.to_lowercase()
+            )),
+            copy,
+        )
+        .unwrap();
+    }
+}
+
+/// A threat's chaining table names each relation, `related` for a link without one; its
+/// network holds the threats that chain to it and none that are unrelated.
+#[test]
+fn a_threats_chaining_is_a_table_of_its_links_and_a_network_of_its_neighbours() {
+    let (_dir, workspace) = open_edited("tide-corpus", chained_threats);
+    let written = render(&workspace, Some("generic")).unwrap();
+    let alpha = page_at(&written, "docs/threats/actor-alpha.md");
+    let rows: Vec<&str> = alpha
+        .lines()
+        .filter(|line| line.starts_with("| "))
+        .collect();
+    let bravo_row = rows.iter().find(|row| row.contains("Actor Bravo")).unwrap();
+    let charlie_row = rows
+        .iter()
+        .find(|row| row.contains("Actor Charlie"))
+        .unwrap();
+    assert!(bravo_row.starts_with("| `"), "{bravo_row}");
+    assert!(charlie_row.starts_with("| related |"), "{charlie_row}");
+
+    let bravo = page_at(&written, "docs/threats/actor-bravo.md");
+    assert!(bravo.contains("Actor Alpha"), "{bravo}");
+    for unrelated in ["Actor Delta", "Actor Echo"] {
+        assert!(!bravo.contains(unrelated), "{unrelated}: {bravo}");
+    }
+}
