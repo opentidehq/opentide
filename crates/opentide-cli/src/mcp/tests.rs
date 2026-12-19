@@ -1479,7 +1479,7 @@ fn a_tool_that_fails_reports_is_error_and_one_that_finds_something_does_not() {
         ),
         (
             "validate_query",
-            json!({"query": "x", "platform": "sentinel_one"}),
+            json!({"query": "", "platform": "sentinel_one"}),
         ),
         // An invalid argument: the same JSON as the report, `ok: false`.
         ("validation_report", json!({"queries": "loud"})),

@@ -253,7 +253,7 @@ configurations:
         match_in_order: true
         time_window: 1h
         sub_queries:
-          - query: EventType = "Process Create"
+          - query: event.type = 'Process Creation'
             matches_required: 1
     response:
       treat_as_threat: Malicious
