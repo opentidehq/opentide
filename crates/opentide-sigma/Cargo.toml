@@ -16,7 +16,10 @@ workspace = true
 [dependencies]
 opentide-core.workspace = true
 opentide-dataset.workspace = true
+opentide-highlight.workspace = true
 opentide-parse.workspace = true
+foldhash.workspace = true
+regex.workspace = true
 rowan.workspace = true
 serde.workspace = true
 

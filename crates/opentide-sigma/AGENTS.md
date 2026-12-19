@@ -1,10 +1,11 @@
 # opentide-sigma — agent guide
 
-The Sigma engine (`sigma`): a rule's YAML read the way Sigma reads it. This crate is the
-**parser**: the lossless tree of a Sigma file (a detection rule, a correlation rule, a filter,
-several documents to a file) and the typed AST over it. The checks, the highlight, hover and
-completion, the catalogues and the `Dialect`s' own log sources and fields are later layers of the
-same crate. Sigma is a language with dialects (`Standard`, `HarfangLab`), as ADR 0015 decides.
+The Sigma engine (`sigma`): a rule's YAML read the way Sigma reads it. The lossless tree of a
+Sigma file (a detection rule, a correlation rule, a filter, several documents to a file), the
+typed AST over it, the checks of [sigma-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md)
+under a `Dialect`, the highlight, hover and completion, and the catalogues (the `Dialect`s' own
+log sources and fields). Sigma is a language with dialects (`Standard`, `HarfangLab`), as ADR
+0015 decides.
 
 | File | What |
 |------|------|
@@ -13,19 +14,23 @@ same crate. Sigma is a language with dialects (`Standard`, `HarfangLab`), as ADR
 | `src/parser.rs` | The grammar on `opentide-parse`: YAML's block and flow collections by column, Sigma's structure by key path (`Ctx`), the condition grammar |
 | `src/sigma.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
 | `src/syntax.rs` | `SyntaxKind` (`kinds!`), `Lang`, the rowan aliases |
-| `src/errors.rs` | The parser's one finding, `sigma_parse_error`: the first syntax error of a file, as a diagnostic |
-| `src/lib.rs` | The API (`parse`, `Dialect`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
+| `src/errors.rs` | The parser's one finding, `sigma_parse_error`: the first syntax error of a file (`syntax_diagnostics`) or of each document (`per_document`), as a diagnostic |
+| `src/check.rs` | The one walk (ADR 0014 §5a): the nodes each document's checks need are kept as the walk meets them, each token goes to the highlight, and the checks run on the kept nodes when the walk ends |
+| `src/highlight.rs` | A token's capture, from its kind and its ancestors' kinds |
+| `src/model.rs` | The semantic model: a scalar's type and text (PyYAML's), the shape of a value, the document's tables |
+| `src/assist.rs` | Hover and completion over the catalogues (no signature help: Sigma has no calls) |
+| `src/lib.rs` | The API (`parse`, `Dialect`, `analyze`, `Engine`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
 
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
-and `cargo xtask check-languages` holds them there. `lexer.rs`, `resolve.rs` and `errors.rs`
-are the crate's domain modules. `check.rs`, `highlight.rs`, `assist.rs`, `catalog.rs`,
-`catalog_model.rs`, `build.rs` and `tests/keywords.rs` are the later layers'.
+and `cargo xtask check-languages` holds them there. `lexer.rs`, `resolve.rs` `errors.rs` and
+`model.rs` are the crate's domain modules; `catalog.rs`, `catalog_model.rs` and `build.rs` hold
+the catalogues.
 
 ## Place
 
-foundation, tier 2: depends on opentide-core and opentide-parse (the later layers add
-opentide-highlight and opentide-dataset). Used by opentide-analysis.
+foundation, tier 2: depends on opentide-core, opentide-parse, opentide-highlight and
+opentide-dataset. Used by opentide-analysis.
 
 ## The tree
 
@@ -87,7 +92,6 @@ repository, which this one does not carry) and asserts that each parses without 
 - Give `yml` or `yaml` to `LanguageId::from_extension`: only `.sigma` is Sigma's. A rule in a
   `.yml` file is Sigma where a platform or a setting says so, never by its extension.
 - Make the lexer or the parser read the `Dialect`: a dialect picks catalogues, not syntax.
-- Add a `suggests` kind to a code from here: the checks' layer owns them.
 
 ## Every engine crate
 

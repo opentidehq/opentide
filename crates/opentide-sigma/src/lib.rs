@@ -9,16 +9,21 @@
 //! into name and modifiers, the condition grammar (`1 of selection*`, `all of them`, `not`,
 //! parentheses, Sigma 1's aggregation), correlation conditions and filters.
 //!
-//! This is the parser layer. The checks, the catalogues, the highlight and the assists come
-//! with the rest of the engine; [`syntax_diagnostics`] reports the one finding the parser
-//! makes, `sigma_parse_error`.
+//! [`analyze`] reports each document's first syntax error, else the checks of sigma-1.0 under
+//! the dialect, and the highlight, from one walk of the tree (ADR 0014 §5a); [`hover`] and
+//! [`completions`] read the catalogues. [`syntax_diagnostics`] is the parser's one finding,
+//! `sigma_parse_error`, for the file's first error.
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+pub mod assist;
 mod catalog_model;
+mod check;
 mod errors;
+mod highlight;
 mod lexer;
+mod model;
 mod parser;
 mod resolve;
 mod syntax;
@@ -28,9 +33,15 @@ mod syntax;
 pub mod ast;
 pub mod catalog;
 
+pub use assist::{completions, hover};
+pub use check::Finding;
 pub use errors::syntax_diagnostics;
+pub use opentide_highlight::AnalyzeResult;
 pub use opentide_parse::SyntaxError;
 pub use syntax::{Lang, SyntaxKind, SyntaxNode, SyntaxToken};
+
+use opentide_core::{ByteSpan, Diagnostic, LineIndex};
+use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 
 /// The dialect a Sigma file is read under: the same grammar with its own catalogues.
 ///
@@ -74,6 +85,128 @@ pub fn parse(source: &str) -> Parsed {
         root,
         errors: parse.errors,
     }
+}
+
+/// The Sigma [`QueryEngine`](opentide_highlight::QueryEngine) (#1953): [`analyze`] behind the
+/// shared interface. The setting's platform picks the dialect ([`Dialect::for_platform`]); a
+/// Sigma file has no profile.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Engine;
+
+impl opentide_highlight::QueryEngine for Engine {
+    fn language(&self) -> opentide_core::LanguageId {
+        opentide_core::LanguageId::Sigma
+    }
+
+    fn analyze_for(
+        &self,
+        source: &str,
+        setting: &opentide_highlight::Setting<'_>,
+    ) -> AnalyzeResult {
+        analyze(source, Dialect::for_platform(setting.platform))
+    }
+
+    fn highlight(&self, source: &str) -> Vec<HighlightToken> {
+        let Ok(spec) = HighlightSpec::shared() else {
+            return Vec::new();
+        };
+        highlight(spec, source)
+    }
+
+    fn hover(
+        &self,
+        source: &str,
+        offset: usize,
+        setting: &opentide_highlight::Setting<'_>,
+    ) -> Option<String> {
+        hover(source, offset, Dialect::for_platform(setting.platform))
+    }
+
+    fn completions(
+        &self,
+        source: &str,
+        offset: usize,
+        setting: &opentide_highlight::Setting<'_>,
+    ) -> Vec<opentide_core::CompletionItem> {
+        completions(source, offset, Dialect::for_platform(setting.platform))
+    }
+}
+
+/// Analyzes a Sigma file under `dialect`.
+///
+/// Each document that does not parse gets its first syntax error and nothing else: advice on a
+/// tree that recovery rebuilt is noise, and pySigma reads nothing past the error either. The
+/// documents after it are still checked.
+#[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
+)]
+pub fn analyze(source: &str, dialect: Dialect) -> AnalyzeResult {
+    let spec = HighlightSpec::shared().expect("highlight spec");
+    let (root, parse) = parser::parse(source);
+    let lines = LineIndex::new(source);
+    let broken = errors::per_document(&root, &parse.errors, source);
+    let mut spans: Vec<(ByteSpan, &'static str)> = Vec::new();
+    // One walk for the checks and the highlight (ADR 0014 §5a).
+    let findings = check::walk(
+        &root,
+        source,
+        dialect,
+        &broken.documents,
+        |span, capture| {
+            spans.push((span, capture.name()));
+        },
+    );
+    let mut diagnostics: Vec<Diagnostic> = broken
+        .errors
+        .iter()
+        .map(|error| errors::diagnostic(&root, error, source, &lines))
+        .collect();
+    diagnostics.extend(findings.into_iter().map(|f| {
+        let start = f.span.start.min(source.len());
+        let end = f.span.end.min(source.len()).max(start);
+        let d = Diagnostic::error(f.code, f.message, lines.range(ByteSpan::new(start, end)))
+            .with_severity(f.severity);
+        match f.suggestion {
+            Some(s) => d.with_suggestion(s),
+            None => d,
+        }
+    }));
+    diagnostics.sort_by_key(|d| (d.range.start.line, d.range.start.character));
+    AnalyzeResult {
+        diagnostics,
+        tokens: tokens_in(spec, &lines, &spans).unwrap_or_default(),
+    }
+}
+
+/// The findings of the checks of `source` under `dialect`, without the highlight, the line table
+/// or the syntax errors: what the corpus tests count. A document that does not parse has none.
+#[must_use]
+pub fn findings(source: &str, dialect: Dialect) -> Vec<Finding> {
+    let (root, parse) = parser::parse(source);
+    let broken = errors::per_document(&root, &parse.errors, source);
+    check::walk(&root, source, dialect, &broken.documents, |_, _| {})
+}
+
+/// The highlight tokens of `source`.
+#[must_use]
+pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
+    let spans = highlight_captures(source);
+    tokens_in(spec, &LineIndex::new(source), &spans).unwrap_or_default()
+}
+
+/// The captures of `source`, each its span and the capture's name, in document order: what the
+/// keyword test reads. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn highlight_captures(source: &str) -> Vec<(ByteSpan, &'static str)> {
+    let (root, _) = parser::parse(source);
+    let mut spans: Vec<(ByteSpan, &'static str)> = Vec::new();
+    check::walk(&root, source, Dialect::Standard, &[], |span, capture| {
+        spans.push((span, capture.name()));
+    });
+    spans
 }
 
 /// Whether `source` parses without an error: the parse alone, with no analysis, for the

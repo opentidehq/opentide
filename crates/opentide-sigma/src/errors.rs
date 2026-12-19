@@ -13,12 +13,23 @@ pub fn syntax_diagnostics(source: &str) -> Vec<Diagnostic> {
     let Some(error) = parse.errors.first() else {
         return Vec::new();
     };
-    let (message, span) = describe(&root, error, source);
-    vec![Diagnostic::error(
-        codes::SIGMA_PARSE_ERROR,
-        message,
-        LineIndex::new(source).range(span),
-    )]
+    vec![diagnostic(&root, error, source, &LineIndex::new(source))]
+}
+
+/// `error` as the `sigma_parse_error` diagnostic of a file.
+pub(crate) fn diagnostic(
+    root: &SyntaxNode,
+    error: &SyntaxError,
+    source: &str,
+    lines: &LineIndex<'_>,
+) -> Diagnostic {
+    let (message, span) = describe(root, error, source);
+    Diagnostic::error(codes::SIGMA_PARSE_ERROR, message, lines.range(span))
+}
+
+/// The byte offset a syntax error is reported at.
+pub(crate) fn offset(error: &SyntaxError, source: &str) -> usize {
+    usize::from(error.anchor(source.len()))
 }
 
 /// The message and span of a syntax error: the token the parser stopped at, or the end of the
@@ -94,4 +105,52 @@ fn token_ending_at(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxT
         }
     }
     found
+}
+
+/// The syntax errors a file's documents each report, and which documents are broken.
+pub(crate) struct PerDocument<'e> {
+    /// For each document of the file, in order, whether it has a syntax error.
+    pub(crate) documents: Vec<bool>,
+    /// The first error of each broken document, in order: its one diagnostic.
+    pub(crate) errors: Vec<&'e SyntaxError>,
+}
+
+/// Assigns each syntax error to the document it falls in (a document runs from its first token
+/// to the start of the next) and keeps the first of each: a document that does not parse gets
+/// exactly one `sigma_parse_error` and no other check, the documents after it are still checked.
+pub(crate) fn per_document<'e>(
+    root: &SyntaxNode,
+    errors: &'e [SyntaxError],
+    source: &str,
+) -> PerDocument<'e> {
+    let starts: Vec<usize> = root
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::DOCUMENT)
+        .map(|n| usize::from(n.text_range().start()))
+        .collect();
+    let mut documents = vec![false; starts.len()];
+    let mut first: Vec<&SyntaxError> = Vec::new();
+    for error in errors {
+        let at = offset(error, source);
+        // The last document that starts at or before the error; a file's leading blanks and an
+        // error before the first document belong to the first.
+        let index = starts.partition_point(|&s| s <= at).saturating_sub(1);
+        match documents.get_mut(index) {
+            Some(broken) if !*broken => {
+                *broken = true;
+                first.push(error);
+            }
+            Some(_) => {}
+            // No document at all: the error stands alone.
+            None => {
+                if first.is_empty() {
+                    first.push(error);
+                }
+            }
+        }
+    }
+    PerDocument {
+        documents,
+        errors: first,
+    }
 }
