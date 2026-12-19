@@ -1,0 +1,2 @@
+#### `opentide-analysis`
+- **`tide::ReferenceFields` and `tide::is_whole_reference` tell a whole reference from a longer value.** `ReferenceFields::of(source)` reads a buffer's reference fields once, and `is_whole(span, uuid)` says whether the UUID at a byte span is the whole value of its reference, as the buffer parses it, so an escaped blank counts. `is_whole_reference(source, at, uuid)` asks for one offset ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
