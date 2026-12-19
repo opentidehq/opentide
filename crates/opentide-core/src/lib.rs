@@ -4473,11 +4473,6 @@ pub mod codes {
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
             => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf and file.macho.";
-        // The Sigma form of harfanglab-1.0 (#1703).
-        HARFANGLAB_SIGMA_CONDITION = "harfanglab_sigma_condition"
-            => "A HarfangLab Sigma condition names a selection the block does not define, or a `1 of`/`all of` pattern that matches none.";
-        HARFANGLAB_SIGMA_MODIFIER = "harfanglab_sigma_modifier"
-            => "A HarfangLab Sigma selection uses a modifier the Sigma specification does not define.";
 
         // --- Exabeam.
 

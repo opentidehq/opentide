@@ -1,11 +1,9 @@
-//! The model checks of HarfangLab's Sigma form (#1703): `condition` against
-//! `selections` in the conversion and in garde, and what valid blocks do not
-//! report.
+//! The model checks of HarfangLab's blocks: the Sigma block's shape (its `condition` is the Sigma
+//! engine's, #1561) and the YARA form's.
 
 use garde::Validate;
 
 use super::HarfangLabSigma;
-use super::sigma::codes;
 use crate::FromNode;
 use crate::from_node::Context;
 use crate::pins::Pins;
@@ -37,77 +35,31 @@ fn conversion_errors(
 
 const TWO: &str = "  - name: selection\n    field: Image\n    value: cmd.exe\n    modifiers: [endswith]\n  - name: filter\n    field: ParentImage\n    value: explorer.exe\n";
 
-/// A condition that names an undefined selection is an error typed by
-/// its code, at `condition`: in the conversion, and in garde on a value
-/// built in memory.
+/// The block's `condition` is text to the model: one that names an undefined selection, a
+/// modifier no list has and an aggregation all convert clean, in the conversion and in garde.
+/// The Sigma engine reports them (`sigma_unknown_identifier`, `sigma_unknown_modifier`,
+/// `sigma_aggregation`), on the document the block assembles into (#1561); the model's
+/// `harfanglab_sigma_condition` and `harfanglab_sigma_modifier` checks are retired.
 #[test]
-fn an_undefined_selection_fails_the_model() {
-    let yaml = sigma_block(TWO, "selection and not filtr");
-    let (built, errors) = conversion_errors(&yaml);
-    assert!(built.is_none());
-    assert_eq!(
-        errors,
-        [(
-            crate::error::ErrorKind::Constraint(codes::CONDITION),
-            vec![crate::error::PathSegment::Key("condition".into())]
-        )]
-    );
-    let (built, _) = conversion_errors(&sigma_block(TWO, "selection and not filter"));
-    let mut built = built.unwrap();
-    assert!(built.validate_with(&Pins::default()).is_ok());
-    built.condition = "selection and not filtr".to_owned();
-    let error = built.validate_with(&Pins::default()).unwrap_err();
-    assert!(error.to_string().contains(codes::CONDITION), "{error}");
-    assert!(
-        error.to_string().contains("did you mean \"filter\""),
-        "{error}"
-    );
-}
-
-/// One error for each problem, each at `condition`, so a rule with two
-/// is told both.
-#[test]
-fn each_problem_is_its_own_error() {
-    let yaml = sigma_block(TWO, "selection and not (filtr or 1 of other_*)");
-    let (_, errors) = conversion_errors(&yaml);
-    assert_eq!(errors.len(), 2, "{errors:?}");
-    assert!(errors.iter().all(|(kind, path)| {
-        *kind == crate::error::ErrorKind::Constraint(codes::CONDITION)
-            && *path == [crate::error::PathSegment::Key("condition".into())]
-    }));
-}
-
-/// What HarfangLab accepts is not reported: a set of Sigma blocks that
-/// are valid, with their conditions and modifiers, converts clean.
-#[test]
-fn valid_sigma_blocks_are_not_flagged() {
-    let many = "  - name: selection_img\n    field: Image\n    value: a\n  - name: selection_cmd\n    field: CommandLine\n    value: b\n    modifiers: [contains, all]\n  - name: selection_cmd\n    field: CommandLine\n    value: [c, d]\n    modifiers: [contains]\n  - name: filter_main\n    field: User\n    value: SYSTEM\n  - name: filter_x\n    field: Hashes\n    value: 1\n    modifiers: [re, i]\n";
+fn the_condition_and_modifiers_are_the_engines_to_check() {
     for condition in [
-        "selection_img",
-        "selection_img and selection_cmd",
-        "selection_img and not filter_main",
-        "selection_img or (selection_cmd and not filter_main)",
+        "selection and not filtr",
+        "selection and not (filtr or 1 of other_*)",
+        "selection | count() by User > 5",
         "1 of selection_*",
-        "all of selection_*",
-        "1 of them",
         "all of them",
-        "any of selection_*",
-        "any of them",
-        "2 of selection_*",
-        "selection_img and not 1 of filter_*",
-        "selection_img and not all of filter_*",
-        "1 of selection_* and not 1 of filter_*",
-        "(1 of selection_*) and not (1 of filter_*)",
-        "selection_img AND NOT filter_main",
-        "selection_img\n  and not filter_main",
-        "selection_img | count() by User > 5",
-        "selection_img|count() > 1",
-        "1 of selection_img",
     ] {
-        let (built, errors) = conversion_errors(&sigma_block(many, condition));
+        let yaml = sigma_block(TWO, condition);
+        let (built, errors) = conversion_errors(&yaml);
         assert!(errors.is_empty(), "{condition}: {errors:?}");
-        assert!(built.is_some(), "{condition}");
+        let built = built.unwrap();
+        assert!(built.validate_with(&Pins::default()).is_ok(), "{condition}");
+        assert_eq!(built.condition, condition);
     }
+    let misspelt = "  - name: a\n    field: Image\n    value: x\n    modifiers: [contians]\n";
+    let (built, errors) = conversion_errors(&sigma_block(misspelt, "a"));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(built.is_some());
 }
 
 /// A block with `yara`, built in memory.
