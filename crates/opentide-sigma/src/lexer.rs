@@ -686,34 +686,36 @@ fn split_key(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
     }
 }
 
-/// Whether `c` is a character of a condition word (a search identifier, a pattern, a keyword).
-fn is_word(c: u8) -> bool {
-    !matches!(
+/// Whether `c` separates the pieces of a condition: a blank, a parenthesis, a pipe, a comparison.
+fn is_structural(c: u8) -> bool {
+    matches!(
         c,
-        b' ' | b'\t'
-            | b'\r'
-            | b'\n'
-            | b'('
-            | b')'
-            | b'|'
-            | b','
-            | b'<'
-            | b'>'
-            | b'='
-            | b'\''
-            | b'"'
-            | b'\\'
-            | b'!'
+        b' ' | b'\t' | b'\r' | b'\n' | b'(' | b')' | b'|' | b'<' | b'>' | b'='
     )
+}
+
+/// Whether `c` is a character of a condition word (a search identifier, a pattern, a keyword).
+///
+/// A condition's words are pySigma's `Word(alphanums + "_-")`, and a pattern's the same plus `*`
+/// (sigma-1.0, "Condition grammar": the letters and digits are ASCII), so `a.b`, `é` and `a!` are
+/// not one word. After the pipe of a Sigma 1 aggregation nothing is read further (`count(a.b)`),
+/// and a word is every character no other token takes (`piped`).
+fn is_word(c: u8, piped: bool) -> bool {
+    if piped {
+        !is_structural(c) && !matches!(c, b',' | b'\'' | b'"' | b'\\' | b'!')
+    } else {
+        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'*')
+    }
 }
 
 /// A condition's text as tokens: words, `( ) | < <= > >= =`, trivia, and runs of what no
 /// token takes.
 fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
     let mut i = start;
+    let mut piped = false;
     while i < end {
         let c = b.get(i).copied().unwrap_or(b' ');
-        let run = |pred: fn(u8) -> bool| {
+        let run = |pred: &dyn Fn(u8) -> bool| {
             let mut j = i;
             while j < end && b.get(j).copied().is_some_and(pred) {
                 j += 1;
@@ -721,12 +723,15 @@ fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
             j
         };
         let (kind, j) = match c {
-            b' ' | b'\t' => (K::WHITESPACE, run(is_blank)),
+            b' ' | b'\t' => (K::WHITESPACE, run(&is_blank)),
             b'\r' if b.get(i + 1) == Some(&b'\n') && i + 1 < end => (K::NEWLINE, i + 2),
             b'\r' | b'\n' => (K::NEWLINE, i + 1),
             b'(' => (K::L_PAREN, i + 1),
             b')' => (K::R_PAREN, i + 1),
-            b'|' => (K::PIPE, i + 1),
+            b'|' => {
+                piped = true;
+                (K::PIPE, i + 1)
+            }
             b'<' | b'>' => {
                 let eq = b.get(i + 1) == Some(&b'=') && i + 1 < end;
                 let kind = match (c, eq) {
@@ -737,11 +742,13 @@ fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
                 };
                 (kind, i + 1 + usize::from(eq))
             }
-            b'=' => (K::EQ, run(|c| c == b'=')),
-            c if is_word(c) => (K::NAME, run(is_word)),
+            b'=' => (K::EQ, run(&|c| c == b'=')),
+            c if is_word(c, piped) => (K::NAME, run(&|c| is_word(c, piped))),
+            // Whatever no token takes. Bytes of a multi-byte character are all at or past 0x80
+            // and none is a word or structural byte, so a run never stops inside one.
             _ => (
                 K::COND_JUNK,
-                run(|c| matches!(c, b'\'' | b'"' | b'\\' | b'!' | b',')),
+                run(&|c| !is_word(c, piped) && !is_structural(c)),
             ),
         };
         out.push(lexeme(kind, i, j));

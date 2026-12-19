@@ -437,3 +437,111 @@ fn a_modifier_chain_is_read_by_position() {
     assert_eq!(combination("Image|startswith|base64offset").len(), 1);
     assert_eq!(combination("Image|endswith|base64|base64offset").len(), 2);
 }
+
+/// A rule with two search identifiers (`selection`, `filter`) and this condition.
+fn with_condition(condition: &str) -> String {
+    format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    a: b\n  filter:\n    c: d\n  condition: {condition}\n"
+    )
+}
+
+/// The codes of the diagnostics of a rule with this condition, in order.
+fn condition_codes(condition: &str) -> Vec<String> {
+    crate::analyze(&with_condition(condition), Dialect::Standard)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity != Severity::Hint)
+        .map(|d| d.code.clone())
+        .collect()
+}
+
+/// The condition's keywords are lower case and its quantifier is `1`, `any` or `all`, as
+/// pySigma's grammar has them: anything else is one `sigma_parse_error`, and no check runs on a
+/// document that did not parse.
+#[test]
+fn a_condition_keyword_is_lower_case_and_a_quantifier_is_one_any_or_all() {
+    for condition in [
+        "selection AND NOT filter",
+        "selection and NOT filter",
+        "selection OR filter",
+        "Not selection",
+        "ALL OF them",
+        "all OF them",
+        "ANY of them",
+        "1 OF them",
+        "2 of selection*",
+        "0 of selection*",
+        "01 of selection",
+        "10 of selection",
+        "selection and 2 of filter",
+    ] {
+        assert_eq!(
+            condition_codes(condition),
+            [codes::SIGMA_PARSE_ERROR],
+            "{condition}"
+        );
+    }
+    // `THEM` is a pattern (pySigma: a selector that matches nothing), `NOT` and `AND` are names.
+    assert_eq!(
+        condition_codes("1 of THEM"),
+        [
+            codes::SIGMA_UNUSED_IDENTIFIER,
+            codes::SIGMA_UNUSED_IDENTIFIER,
+            codes::SIGMA_PATTERN_MATCHES_NONE
+        ]
+    );
+    // The lower-case forms read.
+    for condition in [
+        "selection and not filter",
+        "1 of them",
+        "any of them",
+        "all of selection*",
+        "1 of selection*",
+        "selection or filter",
+    ] {
+        assert!(
+            !condition_codes(condition).contains(&codes::SIGMA_PARSE_ERROR.to_owned()),
+            "{condition}"
+        );
+    }
+}
+
+/// The number before `of` is flagged at the number, once.
+#[test]
+fn a_quantifier_other_than_one_is_flagged_at_the_number() {
+    let source = with_condition("2 of selection*");
+    let found = syntax_diagnostics(&source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    // The condition's line is the tenth, and the number follows `  condition: `.
+    assert_eq!(
+        (found[0].range.start.line, found[0].range.start.character),
+        (9, 13)
+    );
+}
+
+/// A condition's words are `[A-Za-z0-9_-]` (and `*` in a pattern), as pySigma's `Word`s are: a
+/// dot, an accent, a `!` end the identifier and are one error.
+#[test]
+fn a_condition_word_is_ascii_alphanumerics_underscore_and_dash() {
+    for condition in [
+        "selection.1",
+        "sélection",
+        "selection!",
+        "selection,filter",
+        "selection:",
+    ] {
+        assert_eq!(
+            condition_codes(condition),
+            [codes::SIGMA_PARSE_ERROR],
+            "{condition}"
+        );
+    }
+    assert!(!condition_codes("1 of sel*").contains(&codes::SIGMA_PARSE_ERROR.to_owned()));
+    // After the pipe nothing is read further.
+    let found = condition_codes("selection | count(a.b) by c.d > 3");
+    assert_eq!(
+        found,
+        [codes::SIGMA_UNUSED_IDENTIFIER, codes::SIGMA_AGGREGATION],
+        "{found:?}"
+    );
+}

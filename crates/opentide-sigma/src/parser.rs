@@ -834,9 +834,10 @@ fn condition(p: &mut P<'_>, m: Marker) {
     p.complete(m, K::CONDITION);
 }
 
-/// Whether the token `n` ahead is the NAME `word`, in any case.
+/// Whether the token `n` ahead is the NAME `word`, exactly: the condition's keywords are lower
+/// case and `AND` is an identifier, as pySigma's `Keyword`s are.
 fn is_word(p: &P<'_>, n: usize, word: &str) -> bool {
-    p.k(n) == K::NAME && p.text(n).eq_ignore_ascii_case(word)
+    p.k(n) == K::NAME && p.text(n) == word
 }
 
 fn or_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
@@ -891,6 +892,8 @@ fn atom(p: &mut P<'_>) -> Option<CompletedMarker> {
         K::L_PAREN => paren(p),
         K::NAME if is_word(p, 0, "and") || is_word(p, 0, "or") => None,
         K::NAME => {
+            // A run of digits reads as a quantifier so that `2 of x` is one error, at the number,
+            // and not two operands in a row.
             let quantifier = is_word(p, 0, "all")
                 || is_word(p, 0, "any")
                 || p.text(0).bytes().all(|c| c.is_ascii_digit());
@@ -931,6 +934,11 @@ fn of_expr(p: &mut P<'_>) -> CompletedMarker {
     } else if is_word(p, 0, "any") {
         K::ANY_KW
     } else {
+        // pySigma's quantifiers are `1`, `any` and `all`: neither Sigma 2.1.0 nor pySigma has
+        // `2 of`, and `01` is not `1`.
+        if p.text(0) != "1" {
+            p.error("a quantifier is `1`, `any` or `all`: Sigma has no other number before `of`");
+        }
         K::NUMBER
     };
     p.bump_as(quantifier);
