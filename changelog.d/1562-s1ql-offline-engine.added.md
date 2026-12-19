@@ -1,0 +1,4 @@
+- **`opentide validate` checks SentinelOne rule queries offline** ([#1562](https://github.com/opentidehq/opentide/issues/1562)). A `sentinel_one` block's single-event query and correlation sub-queries are checked as S1QL 2.0, the language of a STAR rule body, by `validate`, `validate query`, the editor and `opentide mcp start`; a `.s1ql` file is a rule body too. A hunt's search is PowerQuery and stays unchecked.
+  - 24 `s1ql_*` codes, among them `s1ql_null_comparison`, `s1ql_legacy_operator` and `s1ql_pipe_in_rule`
+  - Sub-queries also get `s1ql_subquery_too_long` (over 8,192 characters) and `s1ql_subquery_leading_not`
+  - `validate query --platform sentinel_one` no longer needs `--live`; `--live` still sends the query to the tenant as PowerQuery

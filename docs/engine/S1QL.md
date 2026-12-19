@@ -1,0 +1,152 @@
+---
+title: "S1QL"
+description: "How the engine checks SentinelOne's S1QL 2.0 (`crates/opentide-s1ql`): the grammar, the one profile, where Tide YAML injects it, the diagnostics, the catalogues, and the conformance results against SentinelOne's published rule bodies."
+---
+
+# S1QL
+
+The S1QL engine (`crates/opentide-s1ql`) checks the query language of a SentinelOne STAR custom
+detection rule: the body of a single-event rule and each sub-query of a correlation rule, which
+SentinelOne creates with `queryLang: "2.0"`, and raw `.s1ql` files. The language id is `s1ql`
+(`LanguageId::S1ql`), the file suffix `.s1ql`, the code prefix `s1ql_`. Comments are `//` to the end
+of the line.
+
+It is S1QL 2.0, not the Deep Visibility language of 1.0 (`EventType = "Process Creation" AND
+TgtProcName Contains "cmd.exe"`). opentide always deploys 2.0, and a 2.0 body that holds a 1.0
+operator is accepted by the console and never matches, so the engine reports it.
+
+The contract is `specs/languages/s1ql-1.0.md` in
+[opentidehq/specifications](https://github.com/opentidehq/specifications), and RFC 0035 there says
+why this is a language of its own and not a dialect of PowerQuery. SentinelOne publishes no
+grammar: the contract rests on its reference for PowerQuery and rule bodies and on `pq_lint.py`,
+its offline linter, whose rules are behaviours measured on a live tenant.
+
+| Layer | Source of truth | Engine |
+|-------|-----------------|--------|
+| Syntax, precedence, the profile, every code | the specification | `src/lexer.rs`, `src/parser.rs`, `src/s1ql.ungram`, `src/check.rs` |
+| Fields, `event.type` and `event.category` values, functions, shortcuts, text operators | SentinelOne's references, facts only, pinned in `data/catalogs/s1ql/SOURCES.md` | `data/catalogs/s1ql/` (`scripts/engine/sync_s1ql_catalog.py`), `src/catalog.rs` |
+| Highlighting | the specification (existing HighlightSpec captures only) | `src/highlight.rs`, called by `src/check.rs`'s walk (the same walk as the checks) |
+| Hover, completion, signature help | the catalogues | `src/assist.rs` |
+| Conformance with SentinelOne's rule bodies | [Sentinel-One/detection-as-code](https://github.com/Sentinel-One/detection-as-code) (MIT) | `crates/testdata/conformance/external/s1ql/` |
+
+## Where it runs
+
+| Text | Platform | Checked as |
+|------|----------|------------|
+| `configurations.sentinel_one.condition.single_event.query` | `sentinel_one` | S1QL, `rule` profile |
+| `configurations.sentinel_one.condition.correlation.sub_queries[].query` | `sentinel_one` | S1QL, `rule` profile, with the two sub-query checks |
+| a `.s1ql` file, `opentide validate query --platform sentinel_one --file q.s1ql` | | S1QL, `rule` profile |
+| `response.procedure.searches[]` with `system: sentinel_one` | `sentinel_one` | **not S1QL**: PowerQuery, which has no offline engine; the search is neither checked nor highlighted as S1QL |
+
+`opentide validate` (its `queries` check), `opentide validate query` and the MCP `validate_query`
+tool report the errors; `opentide lint` and the language server report the warnings too.
+`opentide validate query --live` and `opentide query --platform sentinel_one` run PowerQuery on the
+tenant, as before.
+
+## Profile
+
+There is one profile, `rule`. `Engine` checks every `Setting` as `rule`, whatever its platform and
+profile. Two checks apply only where Tide YAML injects the text at a correlation sub-query:
+`s1ql_subquery_too_long` and `s1ql_subquery_leading_not`. The host that injects a sub-query calls
+`opentide_s1ql::analyze_with(text, &Context::SUB_QUERY)`; a `.s1ql` file and a single-event body
+never get them.
+
+## Grammar
+
+A body is one boolean filter expression with no pipe. Juxtaposition is AND, `and`/`&&` and
+`or`/`||` are case-insensitive words or symbols, `!` and `not` bind tighter than a comparison, and
+a ternary (`c ? a : b`) needs spaces around its colon, since a colon is part of a name
+(`sca:ingestTime`). The tree is `src/s1ql.ungram`; `cargo xtask codegen` writes the typed AST from
+it.
+
+```text
+or_expr     = and_expr ( ("or" | "||") and_expr )*
+and_expr    = comparison ( ("and" | "&&")? comparison )*      // juxtaposition is AND
+comparison  = additive ( cmp_op ( additive | list ) )?
+cmp_op      = "=" | "==" | "!=" | "<" | "<=" | ">" | ">="
+            | "contains" (":matchcase" | ":anycase")? | "matches" ":matchcase"?
+            | "starts_with" ":matchcase"? | "ends_with" ":matchcase"? | "in" ":anycase"?
+primary     = "(" expr ")" | any(...) | all(...) | call | "*" | "#shortcut" | $"regex" | field | literal
+```
+
+- A name is one run (`a.b-c.d`, `Source\ User`, `resources[*].name`), read by a callback and not by
+  a repeated regular-expression class, so a long name never overflows the 1 MB stack.
+- A word operator and its modifier is one token (`contains:anycase`). The 1.0 words
+  (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) are one
+  token each, and are `s1ql_legacy_operator`.
+- A string is `'…'`, `"…"` or `"""…"""`: `\\`, `\'` and `\"` are the character and any other
+  backslash is dropped. A raw string (`r'…'`) has no escapes. `$"…"` is the regular-expression
+  shorthand for `message matches "…"`, whose backslashes the checks leave alone.
+- A run of one operator is one flat node, so a chain of 20,000 terms is not 20,000 levels deep.
+  Only a group, a prefix, a call, a method link and a ternary are levels of `MAX_DEPTH` (1,000),
+  held on a 1 MB stack by `tests/parser_depth.rs`.
+- A query that does not parse gets its first syntax error only (`s1ql_parse_error`), and no other
+  check runs on it. A single `|` is the one syntax error with a code of its own,
+  `s1ql_pipe_in_rule`; the tree holds the rest of the text as an error node.
+
+## Diagnostics
+
+The codes, with their severities, are in [`docs/cli/diagnostics.md`](../cli/diagnostics.md), and
+`opentide explain <code>` prints one. An unknown field, an unknown `event.type` value, a bare
+field, a quoted number against a numeric field, the arity of a call and `field."key"` are not
+diagnostics: third-party sources carry fields of their own, and the catalogues make a finding only
+for the three the specification names (`s1ql_hyphen_field`, `s1ql_event_type_case`,
+`s1ql_unknown_function`).
+
+| Group | Codes |
+|-------|-------|
+| Refused by SentinelOne | `s1ql_pipe_in_rule`, `s1ql_bare_star`, `s1ql_not_star`, `s1ql_null_comparison`, `s1ql_shortcut_field`, `s1ql_any_quoted_field`, `s1ql_indexed_array`, `s1ql_bracket_key`, `s1ql_backtick`, `s1ql_unknown_function`, `s1ql_regex_too_long`, `s1ql_subquery_too_long` |
+| Accepted and never matching | `s1ql_legacy_operator`, `s1ql_unparenthesised_negation`, `s1ql_anycase_eq`, `s1ql_contradiction`, `s1ql_regex_backslash` |
+| Warnings (the reading depends on the data) | `s1ql_literal_backslash`, `s1ql_regex_dot`, `s1ql_hyphen_field`, `s1ql_all_field_search`, `s1ql_event_type_case`, `s1ql_subquery_leading_not` |
+| Syntax | `s1ql_parse_error` |
+
+`s1ql_legacy_operator` is a warning for `In (` (the 1.0 spelling of `in (`) and an error for the
+operators, and `s1ql_regex_backslash` is a warning before a dot or other punctuation.
+
+## Catalogues
+
+`data/catalogs/s1ql/` (ADR 0013), written by `scripts/engine/sync_s1ql_catalog.py` from the
+references pinned in its `SOURCES.md` (facts only: no text of the references is copied):
+
+| File | Holds | Makes a finding |
+|------|-------|-----------------|
+| `fields.toml` | Field paths with a type and a summary written here | only to clear `s1ql_hyphen_field` for a name it lists |
+| `values.toml` | The documented `event.type` and `event.category` values | `s1ql_event_type_case` |
+| `functions.toml` | The functions and methods with their arity | `s1ql_unknown_function` |
+| `operators.toml` | The text operators and their modifiers | no |
+| `shortcuts.toml` | The twelve `#name` shortcuts | no: every `#name` is `s1ql_shortcut_field` |
+
+`build.rs` parses the TOML once; the crate does no I/O.
+
+## Highlighting
+
+The language adds no capture to the frozen HighlightSpec: a field is `property`, a regular
+expression a `string`, a shortcut a `variable`, a word operator a `keyword`, a symbol operator an
+`operator`. `cargo run -p opentide-lsp -- generate-highlights` writes
+`highlights/generated/s1ql.tmLanguage.json`; the Tide grammar embeds it in `single_event.query` and
+`sub_queries[].query`.
+
+## Conformance
+
+- **The corpus gate** (`crates/testdata/corpus/s1ql/`): one `__valid` and one `__invalid` file per
+  grammar node, held by `opentide-s1ql`'s `parser_corpus` and by `opentide-analysis`'s `corpus_gate`.
+  The `__invalid` files that parse (`all_fields`, `literal`, `regex_shorthand`, `shortcut_field`)
+  are `S1QL_UNLOCATED` there: their findings are the checks', not a syntax error's place.
+- **SentinelOne's rule bodies** (`crates/testdata/conformance/external/s1ql/`): the 12 bodies of
+  Sentinel-One/detection-as-code at the commit its `SOURCES.md` pins, unmodified (MIT, licence
+  beside), each with a `.broken.s1ql` twin that carries one injected fault. `external_s1ql` checks
+  that every body is clean (the sub-queries under `Context::SUB_QUERY`) and that every twin reports
+  the code `FAULTS.toml` names. `scripts/engine/sync_s1ql_corpus.py` writes all of it.
+- **The vendor differential** compares each `error` of `pq_lint.py` (SentinelOne's linter, fetched
+  at its pinned commit and never vendored) with an error of the engine, and the reverse; a
+  difference is an `[[s1ql]]` entry in `crates/testdata/oracles/exceptions.toml` with its reason.
+  No SentinelOne tenant exists for opentide, so this differential is the proof.
+- **Depth and throughput**: `deep_queries` (chain and nesting floors), and the row in
+  [`THROUGHPUT.md`](THROUGHPUT.md) with its budgets in `tests/bench/instructions.toml`.
+- **Fuzzing**: the `s1ql` target of `crates/opentide-fuzz`, with seeds in `seeds/s1ql/`.
+
+## Not covered
+
+PowerQuery (the language of a hunt and of `opentide query --platform sentinel_one`): S1QL 2.0 as the
+initial filter, then `| command` stages. It would be a `search` profile of this crate, and until
+it lands a hunt's search is not checked offline.

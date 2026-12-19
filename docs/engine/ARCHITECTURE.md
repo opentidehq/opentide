@@ -50,6 +50,9 @@ editors / @opentide/lsp-client / WASM worker
 | `response.procedure.searches[].query` with `system: elastic` | `language` on the entry (`esql`, `eql`, `kuery`, `lucene`); none when omitted (specifications#58) |
 | `response.procedure.searches[].query` with `system: sentinel`, `microsoft_defender`, `splunk`, `carbon_black_cloud`, `graylog` or `crowdstrike` | that platform's language and profile, whatever the order of the entry's keys; any other `system` (`Sentinel`, `Splunk ES`) is free text and is not analysed |
 | `configurations.splunk.actions.notable.drilldown.search` | none: a `$token$` template, not the rule's query |
+| `configurations.sentinel_one.condition.single_event.query` | S1QL 2.0, profile `rule` ([S1QL.md](S1QL.md)) |
+| `configurations.sentinel_one.condition.correlation.sub_queries[].query` | S1QL 2.0, profile `rule`, with the two checks a correlation sub-query has (`s1ql_subquery_too_long`, `s1ql_subquery_leading_not`) |
+| `response.procedure.searches[].query` with `system: sentinel_one` | none: PowerQuery, which has no offline engine; not checked and not highlighted as S1QL |
 | `configurations.crowdstrike.query` | CQL, with the Next-Gen SIEM correlation-rule checks ([CQL.md](CQL.md)) |
 | `configurations.exabeam.sequences[].query` | Exabeam Query Language, profile `rule` (the filter only); the block's constraint codes come from `crates/opentide-analysis/src/tide/exabeam.rs` ([EXABEAM.md](EXABEAM.md)) |
 | `response.procedure.searches[].query` with `system: exabeam` | Exabeam Query Language, profile `search` (the filter and the advanced operators), whatever the order of the entry's keys |
