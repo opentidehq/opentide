@@ -291,9 +291,6 @@ pub fn check(src: &str) -> Check {
         return p.check;
     }
     let node = p.alternation(0);
-    if p.pos < p.src.len() && p.check.errors.is_empty() {
-        p.error(p.pos, p.pos, "unbalanced )");
-    }
     p.check.atoms = node.atoms;
     // A parse that stopped at an error says nothing about the rest.
     let clean = p.check.errors.is_empty();
