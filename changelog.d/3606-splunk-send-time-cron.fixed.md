@@ -1,1 +1,0 @@
-- **A Splunk saved search the tenant holds as defined is no longer rewritten on every deploy in `current` scheduling** ([#3606](https://github.com/opentidehq/opentide/issues/3606)). The send writes its own minute into `cron_schedule`, which the check compared; it now matches that minute against any value and compares the rest of the schedule.

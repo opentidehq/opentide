@@ -1,1 +1,0 @@
-- **A CrowdStrike redeploy clears a tactic or technique removed from the rule** ([#3576](https://github.com/opentidehq/opentide/issues/3576)). An update now sends an empty `tactic` and `technique` when the rule's block leaves them out, so they no longer stay on the tenant.

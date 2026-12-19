@@ -1,1 +1,0 @@
-- **The editor schemas cap the Sentinel alert title and description.** `configurations.sentinel.alert.title` carries `maxLength` 256 and `configurations.sentinel.alert.description` 5000, the lengths Sentinel's rule authoring documentation gives, so the language server flags an over-long value while it is typed instead of at deploy.

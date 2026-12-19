@@ -1,2 +1,0 @@
-#### `opentide-yara`
-- **A finding about a parenthesised operand shows the parentheses** ([#3953](https://github.com/opentidehq/opentide/issues/3953)). For `(1) + 1 < 2 == 3` the type error "this operand is a boolean" marked `1) + 1 < 2`, a closing parenthesis without its opening one; it now marks `(1) + 1 < 2`. The same held for an operand of `%`, `~`, `&`, `|`, `^`, `<<`, `>>`, `contains`, `matches`, a quantifier or percentage, an `at` offset, an index and a range's bounds, and for the range of `a .. b` with parenthesised bounds.
