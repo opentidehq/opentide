@@ -1,0 +1,28 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/all_fields__valid.s1ql
+---
+QUERY@0..96
+  AND_EXPR@0..96
+    COMPARISON@0..21
+      ALL_FIELDS@0..1
+        STAR@0..1 "*"
+      WHITESPACE@1..2 " "
+      CONTAINS_KW@2..10 "contains"
+      WHITESPACE@10..11 " "
+      LITERAL@11..21
+        STRING@11..21 "'evil.com'"
+    WHITESPACE@21..22 "\n"
+    COMMENT@22..72 "// presence on the right is an all-fields node too"
+    WHITESPACE@72..73 "\n"
+    AND_KW@73..76 "and"
+    WHITESPACE@76..77 " "
+    COMPARISON@77..96
+      FIELD@77..92
+        IDENT@77..92 "dataSource.name"
+      WHITESPACE@92..93 " "
+      EQ@93..94 "="
+      WHITESPACE@94..95 " "
+      ALL_FIELDS@95..96
+        STAR@95..96 "*"

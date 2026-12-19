@@ -1,0 +1,28 @@
+# PLACEHOLDER written by the opentide-s1ql crate's author so that the crate builds; the
+# catalogue worker's scripts/engine/sync_s1ql_catalog.py output replaces this file.
+# Text operators: facts only.
+
+[[operator]]
+name = "contains"
+modifiers = ["matchcase", "anycase"]
+summary = "Substring match, case-insensitive by default."
+
+[[operator]]
+name = "matches"
+modifiers = ["matchcase"]
+summary = "Regular expression, case-insensitive and unanchored by default."
+
+[[operator]]
+name = "starts_with"
+modifiers = ["matchcase"]
+summary = "Prefix match, case-insensitive by default."
+
+[[operator]]
+name = "ends_with"
+modifiers = ["matchcase"]
+summary = "Suffix match, case-insensitive by default."
+
+[[operator]]
+name = "in"
+modifiers = ["anycase"]
+summary = "Exact match against any item of a list, case-sensitive by default."

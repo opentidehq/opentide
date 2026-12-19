@@ -1,0 +1,37 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/or_expr__valid.s1ql
+---
+QUERY@0..23
+  OR_EXPR@0..23
+    COMPARISON@0..5
+      FIELD@0..1
+        IDENT@0..1 "a"
+      WHITESPACE@1..2 " "
+      EQ@2..3 "="
+      WHITESPACE@3..4 " "
+      LITERAL@4..5
+        NUMBER@4..5 "1"
+    WHITESPACE@5..6 " "
+    OR_KW@6..8 "or"
+    WHITESPACE@8..9 " "
+    COMPARISON@9..14
+      FIELD@9..10
+        IDENT@9..10 "b"
+      WHITESPACE@10..11 " "
+      EQ@11..12 "="
+      WHITESPACE@12..13 " "
+      LITERAL@13..14
+        NUMBER@13..14 "2"
+    WHITESPACE@14..15 " "
+    PIPE_PIPE@15..17 "||"
+    WHITESPACE@17..18 " "
+    COMPARISON@18..23
+      FIELD@18..19
+        IDENT@18..19 "c"
+      WHITESPACE@19..20 " "
+      EQ@20..21 "="
+      WHITESPACE@21..22 " "
+      LITERAL@22..23
+        NUMBER@22..23 "3"

@@ -1,0 +1,15 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/regex_shorthand__invalid.s1ql
+---
+QUERY@0..12
+  AND_EXPR@0..12
+    ERROR@0..1
+      ERROR_TOKEN@0..1 "$"
+    ERROR@1..2
+      ERROR_TOKEN@1..2 "\""
+    FIELD@2..12
+      IDENT@2..12 "powershell"
+0..0: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote
+1..1: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote

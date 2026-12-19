@@ -1,0 +1,173 @@
+# PLACEHOLDER written by the opentide-s1ql crate's author so that the crate builds; the
+# catalogue worker's scripts/engine/sync_s1ql_catalog.py output replaces this file.
+# Values of event.type and event.category: facts only.
+
+[[value]]
+field = "event.type"
+value = "Process Creation"
+summary = "The `Process Creation` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Process Termination"
+summary = "The `Process Termination` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "File Creation"
+summary = "The `File Creation` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "File Modification"
+summary = "The `File Modification` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "File Deletion"
+summary = "The `File Deletion` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "File Rename"
+summary = "The `File Rename` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "IP Connect"
+summary = "The `IP Connect` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "IP Listen"
+summary = "The `IP Listen` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "DNS Resolved"
+summary = "The `DNS Resolved` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Registry Value Create"
+summary = "The `Registry Value Create` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Registry Value Modified"
+summary = "The `Registry Value Modified` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Registry Key Create"
+summary = "The `Registry Key Create` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Login"
+summary = "The `Login` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Logout"
+summary = "The `Logout` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Module Load"
+summary = "The `Module Load` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Named Pipe Creation"
+summary = "The `Named Pipe Creation` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Scheduled Task Register"
+summary = "The `Scheduled Task Register` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Command Script"
+summary = "The `Command Script` value of `event.type`."
+
+[[value]]
+field = "event.type"
+value = "Url Connection"
+summary = "The `Url Connection` value of `event.type`."
+
+[[value]]
+field = "event.category"
+value = "process"
+summary = "The `process` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "file"
+summary = "The `file` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "registry"
+summary = "The `registry` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "ip"
+summary = "The `ip` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "dns"
+summary = "The `dns` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "url"
+summary = "The `url` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "module"
+summary = "The `module` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "named_pipe"
+summary = "The `named_pipe` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "scheduled_task"
+summary = "The `scheduled_task` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "cross_process"
+summary = "The `cross_process` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "indicators"
+summary = "The `indicators` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "logins"
+summary = "The `logins` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "driver"
+summary = "The `driver` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "command_script"
+summary = "The `command_script` value of `event.category`."
+
+[[value]]
+field = "event.category"
+value = "threat_intelligence_indicators"
+summary = "The `threat_intelligence_indicators` value of `event.category`."

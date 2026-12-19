@@ -1,0 +1,2 @@
+// prod:field valid
+src.process.name = 'a' and resources[*].name = 'b' and `x` = 'c' and Source\ User = 'd'

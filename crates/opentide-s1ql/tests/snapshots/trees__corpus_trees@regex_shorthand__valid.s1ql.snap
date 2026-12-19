@@ -1,0 +1,8 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/regex_shorthand__valid.s1ql
+---
+QUERY@0..20
+  REGEX_SHORTHAND@0..20
+    REGEX_STRING@0..20 "$\"powershell\\s+-enc\""

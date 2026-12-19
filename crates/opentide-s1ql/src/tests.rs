@@ -1,0 +1,927 @@
+//! Unit tests of the checks, one section per code: each has a case that reports it and one that
+//! must not, and the cases are written so that a change of a comparison, a boundary or a
+//! severity fails one.
+
+#![expect(
+    clippy::string_slice,
+    reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
+)]
+
+use super::*;
+use crate::check;
+use opentide_core::{Severity, codes};
+
+/// `(code, severity)` of each diagnostic of `source` as a rule body.
+fn report(source: &str) -> Vec<(String, Severity)> {
+    analyze(source)
+        .diagnostics
+        .into_iter()
+        .map(|d| (d.code, d.severity))
+        .collect()
+}
+
+/// The codes of `source`'s diagnostics, in order.
+fn found(source: &str) -> Vec<String> {
+    report(source).into_iter().map(|(c, _)| c).collect()
+}
+
+/// Asserts that `source` has exactly the diagnostics `expected` (code, severity).
+#[track_caller]
+fn assert_report(source: &str, expected: &[(&str, Severity)]) {
+    let got = report(source);
+    let got: Vec<(&str, Severity)> = got.iter().map(|(c, s)| (c.as_str(), *s)).collect();
+    assert_eq!(got, expected, "{source:?}");
+}
+
+#[track_caller]
+fn assert_error(source: &str, code: &str) {
+    assert_report(source, &[(code, Severity::Error)]);
+}
+
+#[track_caller]
+fn assert_warning(source: &str, code: &str) {
+    assert_report(source, &[(code, Severity::Warning)]);
+}
+
+#[track_caller]
+fn assert_clean(source: &str) {
+    assert_report(source, &[]);
+}
+
+/// The span of the first diagnostic of `source`, as text.
+fn first_span(source: &str) -> String {
+    let result = analyze(source);
+    let d = result.diagnostics.first().expect("a diagnostic");
+    let lines = LineIndex::new(source);
+    source[lines.offset(d.range.start)..lines.offset(d.range.end)].to_owned()
+}
+
+// ---- s1ql_parse_error ----------------------------------------------------------------------
+
+#[test]
+fn a_query_that_parses_has_no_syntax_error() {
+    for source in [
+        "",
+        "// only a comment",
+        "a = 1",
+        "(a = 1)",
+        "a = 'x' // trailing",
+        "\u{feff}a = 1",
+    ] {
+        assert!(
+            !found(source).contains(&codes::S1QL_PARSE_ERROR.to_owned()),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn a_syntax_error_is_one_diagnostic_and_no_other_check() {
+    for source in [
+        "(a = 1",
+        "a = 1)",
+        "a AND",
+        "a =",
+        "()",
+        "a in ()",
+        "a in (b)",
+        "a matches:anycase 'x'",
+        "a = 'unterminated",
+        "a = 'C:\\",
+        "7zip = 1",
+        "a -> b",
+        "a ? b",
+        "resources[*.name = 'x'",
+        "any() = 'x'",
+        "lower(a",
+    ] {
+        // Whatever else the text holds (`a != *`, `#hash`), only the syntax error is reported.
+        let with_more = format!("{source} and b != * and #c = null");
+        assert_error(source, codes::S1QL_PARSE_ERROR);
+        assert_error(&with_more, codes::S1QL_PARSE_ERROR);
+    }
+}
+
+#[test]
+fn a_syntax_error_is_at_the_token_where_the_parser_stopped() {
+    assert_eq!(first_span("a = 1 )"), ")");
+    assert_eq!(first_span("a ="), "");
+    assert_eq!(first_span("(a = 1"), "");
+    assert_eq!(first_span("a = 1 b = ] c"), "]");
+    let d = &analyze("a = 1 )").diagnostics[0];
+    assert!(d.message.contains("near `)`"), "{}", d.message);
+    let d = &analyze("a =").diagnostics[0];
+    assert!(d.message.contains("S1QL syntax error"), "{}", d.message);
+}
+
+#[test]
+fn a_digit_led_word_that_is_no_number_is_a_syntax_error() {
+    assert_error("7zip = 1", codes::S1QL_PARSE_ERROR);
+    assert_error("a = 1.2.3", codes::S1QL_PARSE_ERROR);
+    assert_clean("a = 1_000.5");
+}
+
+#[test]
+fn modifiers_are_checked_against_the_operator() {
+    assert_clean("a contains:matchcase 'x'");
+    assert_clean("a contains:anycase 'x'");
+    assert_clean("a matches:matchcase 'x'");
+    assert_clean("a starts_with:matchcase 'x'");
+    assert_clean("a ends_with:matchcase 'x'");
+    assert_clean("a in:anycase ('x')");
+    assert_error("a matches:anycase 'x'", codes::S1QL_PARSE_ERROR);
+    assert_error("a starts_with:anycase 'x'", codes::S1QL_PARSE_ERROR);
+    assert_error("a ends_with:anycase 'x'", codes::S1QL_PARSE_ERROR);
+    assert_error("a in:matchcase ('x')", codes::S1QL_PARSE_ERROR);
+    // A word that is not a keyword with a colon is a name.
+    assert_clean("in:foo = 1");
+}
+
+// ---- s1ql_pipe_in_rule ---------------------------------------------------------------------
+
+#[test]
+fn a_pipe_is_the_pipe_code_at_the_pipe() {
+    assert_error("a = 1 | limit 1", codes::S1QL_PIPE_IN_RULE);
+    assert_eq!(first_span("a = 1 | limit 1"), "|");
+    assert_error("(a = 1 | group by x)", codes::S1QL_PIPE_IN_RULE);
+    assert_error("| limit 1", codes::S1QL_PIPE_IN_RULE);
+    // The first pipe, though a syntax error comes before it.
+    assert_error("(a = ] | b", codes::S1QL_PIPE_IN_RULE);
+    assert_eq!(first_span("(a = ] | b | c"), "|");
+}
+
+#[test]
+fn a_double_pipe_a_string_and_a_comment_hold_no_pipe() {
+    assert_clean("a = 1 || b = 2");
+    assert_clean("a = 'x | y'");
+    assert_clean("a = 1 // | limit 1");
+    assert_clean("a matches 'x|y'");
+    assert_clean("a = r'x|y'");
+    assert_clean("a = \"\"\"x|y\"\"\"");
+}
+
+#[test]
+fn a_pipe_after_a_character_the_lexer_refuses_is_a_syntax_error() {
+    // The lexer's refusal comes first: that error is the one reported.
+    assert_error("a = 'x | limit 1", codes::S1QL_PARSE_ERROR);
+}
+
+// ---- s1ql_bare_star ------------------------------------------------------------------------
+
+#[test]
+fn a_star_that_is_no_search_is_refused() {
+    assert_error("*", codes::S1QL_BARE_STAR);
+    assert_error("* = 'x'", codes::S1QL_BARE_STAR);
+    assert_error("// c\n *", codes::S1QL_BARE_STAR);
+    assert_error("* and a = 1", codes::S1QL_BARE_STAR);
+    assert_eq!(first_span("  *"), "*");
+}
+
+#[test]
+fn a_star_that_is_presence_or_a_search_is_not() {
+    assert_clean("a = *");
+    assert_clean("a = 1 and b = *");
+    assert_clean("!(a = *)");
+    assert_clean("a * 2 > 3");
+    assert_warning("* contains 'x'", codes::S1QL_ALL_FIELD_SEARCH);
+    assert_warning("* matches 'x'", codes::S1QL_ALL_FIELD_SEARCH);
+    assert_warning("* contains:matchcase 'x'", codes::S1QL_ALL_FIELD_SEARCH);
+}
+
+// ---- s1ql_not_star -------------------------------------------------------------------------
+
+#[test]
+fn a_star_after_not_equal_is_refused() {
+    assert_error("src.process.name != *", codes::S1QL_NOT_STAR);
+    assert_error("a = 1 and b != *", codes::S1QL_NOT_STAR);
+    assert_clean("src.process.name != 'x'");
+    assert_clean("src.process.name = *");
+    assert_clean("src.process.name != null");
+    assert_clean("a != b");
+}
+
+// ---- s1ql_null_comparison ------------------------------------------------------------------
+
+#[test]
+fn a_comparison_with_null_is_refused() {
+    assert_error("src.process.name = null", codes::S1QL_NULL_COMPARISON);
+    assert_error("src.process.name == null", codes::S1QL_NULL_COMPARISON);
+    assert_error("src.process.name == NULL", codes::S1QL_NULL_COMPARISON);
+    assert_clean("src.process.name != null");
+    assert_clean("src.process.name = 'null'");
+    assert_clean("src.process.name = *");
+    assert_clean("src.process.name > 1");
+}
+
+// ---- s1ql_unparenthesised_negation ---------------------------------------------------------
+
+#[test]
+fn a_negation_that_binds_to_the_field_is_refused() {
+    assert_error(
+        "!src.process.name contains 'svchost'",
+        codes::S1QL_UNPARENTHESISED_NEGATION,
+    );
+    assert_error("NOT a = 'y'", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("not a != 'y'", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("not a == 'y'", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("not a in ('x')", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("not a contains 'x'", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("not a matches 'x'", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error(
+        "not a starts_with 'x'",
+        codes::S1QL_UNPARENTHESISED_NEGATION,
+    );
+    assert_error("not a ends_with 'x'", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("!a.b", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("a = 1 and !b", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("a not in ('x', 'y')", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("a not contains 'x'", codes::S1QL_UNPARENTHESISED_NEGATION);
+    assert_error("a NOT MATCHES 'x'", codes::S1QL_UNPARENTHESISED_NEGATION);
+}
+
+#[test]
+fn a_negation_of_a_group_or_a_call_is_right() {
+    assert_clean("!(a contains 'x')");
+    assert_clean("NOT (a = 'y')");
+    assert_clean("!net_rfc1918(dst.ip.address)");
+    assert_clean("not lower(a) = 'x'");
+    assert_clean("!(a = 1) and !(b = 2)");
+    // A `not` no comparison follows is left to SentinelOne's reading (a text search).
+    assert_clean("a = 1 not b");
+    assert_clean("a = 1 and not b");
+}
+
+#[test]
+fn the_negation_is_reported_at_the_negated_text() {
+    assert_eq!(first_span("!a.b contains 'x'"), "!a.b");
+    assert_eq!(first_span("a not in ('x')"), "not in");
+}
+
+// ---- s1ql_legacy_operator ------------------------------------------------------------------
+
+#[test]
+fn a_1_0_operator_is_an_error() {
+    for source in [
+        "a ContainsCIS 'x'",
+        "a StartsWithCIS 'x'",
+        "a EndsWithCIS 'x'",
+        "a RegExp 'x'",
+        "a In Contains ('x')",
+        "a In AnyCase ('x')",
+    ] {
+        assert_error(source, codes::S1QL_LEGACY_OPERATOR);
+    }
+    assert_eq!(first_span("a In  Contains ('x')"), "In  Contains");
+}
+
+#[test]
+fn the_2_0_spellings_are_not_legacy() {
+    assert_clean("a contains 'x'");
+    assert_clean("a containscis 'x'");
+    assert_clean("a regexp 'x'");
+    assert_clean("a = 'ContainsCIS'");
+    assert_clean("a in ('x')");
+    assert_clean("a IN ('x')");
+    assert_clean("a in:anycase ('x')");
+}
+
+#[test]
+fn the_word_in_before_a_list_is_a_warning() {
+    assert_warning("a In ('x')", codes::S1QL_LEGACY_OPERATOR);
+    assert_eq!(first_span("a In ('x')"), "In");
+}
+
+// ---- s1ql_shortcut_field -------------------------------------------------------------------
+
+#[test]
+fn a_shortcut_is_refused() {
+    assert_error("#hash = 'abc'", codes::S1QL_SHORTCUT_FIELD);
+    assert_error("#cmdline contains 'x'", codes::S1QL_SHORTCUT_FIELD);
+    assert_error("#notinthecatalogue = 1", codes::S1QL_SHORTCUT_FIELD);
+    assert_eq!(first_span("a = 1 and #hash = 'abc'"), "#hash");
+    assert_clean("field\\#name = 1");
+    assert_clean("a = '#hash'");
+    assert_clean("a = 1 // #hash");
+}
+
+// ---- s1ql_any_quoted_field -----------------------------------------------------------------
+
+#[test]
+fn a_quoted_name_in_a_field_set_is_refused() {
+    assert_error(
+        "any(actor.email, 'Source User') = 'x'",
+        codes::S1QL_ANY_QUOTED_FIELD,
+    );
+    assert_error("all(a, \"b\") contains 'x'", codes::S1QL_ANY_QUOTED_FIELD);
+    assert_error("ANY(a, r'b') = 'x'", codes::S1QL_ANY_QUOTED_FIELD);
+    assert_eq!(first_span("any(a, 'b c') = 'x'"), "'b c'");
+    assert_clean("any(actor.email, Source\\ User) contains 'x'");
+    assert_clean("any(a, b) = 'x'");
+    assert_clean("all(a) = 'x'");
+}
+
+// ---- s1ql_indexed_array and s1ql_bracket_key -----------------------------------------------
+
+#[test]
+fn an_indexed_array_is_refused_and_the_wildcard_is_not() {
+    assert_error("resources[0].name = 'x'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("a[12] = 1", codes::S1QL_INDEXED_ARRAY);
+    assert_eq!(first_span("resources[0].name = 'x'"), "[0]");
+    assert_clean("resources[*].name = 'x'");
+    assert_clean("resources.name = 'x'");
+}
+
+#[test]
+fn a_quoted_indexed_name_is_refused_where_a_field_stands() {
+    assert_error("'a[0].b'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("x = 1 and 'a[0].b'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("x = 1 or 'a[0].b'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("x = 1 'a[0].b'", codes::S1QL_INDEXED_ARRAY);
+    assert_clean("x = 'a[0].b'");
+    assert_clean("x contains ('a[0].b')");
+    assert_clean("('a[0].b')");
+    assert_clean("x = 1 and ('a[0].b')");
+    assert_clean("lower('a[0].b') = 1");
+    assert_clean("'a[*].b'");
+    assert_clean("'a[b].c'");
+    assert_clean("'[0]'");
+}
+
+#[test]
+fn a_bracketed_key_is_refused() {
+    assert_error("a.b['key'] = 'x'", codes::S1QL_BRACKET_KEY);
+    assert_error("a[\"k\"] = 1", codes::S1QL_BRACKET_KEY);
+    assert_error("a[r'k'] = 1", codes::S1QL_BRACKET_KEY);
+    assert_eq!(first_span("a.b['key'] = 'x'"), "['key']");
+    assert_clean("a.b[*] = 'x'");
+}
+
+// ---- s1ql_backtick -------------------------------------------------------------------------
+
+#[test]
+fn a_backtick_name_is_refused() {
+    assert_error("`src.process.name` = 'x'", codes::S1QL_BACKTICK);
+    assert_error("`unterminated", codes::S1QL_BACKTICK);
+    assert_eq!(first_span("a = 1 and `b` = 2"), "`b`");
+    assert_clean("a = 'x`y'");
+    assert_clean("a = 1 // `b`");
+    assert_clean("a = r'`b`'");
+}
+
+// ---- s1ql_anycase_eq -----------------------------------------------------------------------
+
+#[test]
+fn an_anycase_equality_is_refused() {
+    assert_error("a =:anycase 'x'", codes::S1QL_ANYCASE_EQ);
+    assert_error("a ==:anycase 'x'", codes::S1QL_ANYCASE_EQ);
+    assert_error("a =:ANYCASE 'x'", codes::S1QL_ANYCASE_EQ);
+    assert_eq!(first_span("a ==:anycase 'x'"), "==:anycase");
+    assert_clean("a in:anycase ('x')");
+    assert_clean("a = 'x'");
+    // A colon after the name that follows is the name's own.
+    assert_clean("a =:anycasex");
+}
+
+// ---- s1ql_unknown_function -----------------------------------------------------------------
+
+#[test]
+fn a_call_the_catalogue_does_not_list_is_refused() {
+    assert_error("round(a) > 1", codes::S1QL_UNKNOWN_FUNCTION);
+    assert_error("count_distinct(a) > 1", codes::S1QL_UNKNOWN_FUNCTION);
+    assert_error("a.round(1) > 1", codes::S1QL_UNKNOWN_FUNCTION);
+    assert_error("lower(a).round(1) > 1", codes::S1QL_UNKNOWN_FUNCTION);
+    assert_eq!(first_span("a = 1 and round(b) > 1"), "round");
+    assert_clean("lower(a) = 'x'");
+    assert_clean("LOWER(a) = 'x'");
+    assert_clean("a.substr(1) = 'x'");
+    assert_clean("lower(a).len() > 1");
+    assert_clean("net_ipsubnet(a, '10.0.0.0/8')");
+    // `any` and `all` are field sets, not calls; a name that is no call is a field.
+    assert_clean("any(a, b) = 1");
+    assert_clean("round = 1");
+}
+
+// ---- s1ql_regex_backslash ------------------------------------------------------------------
+
+#[test]
+fn a_dropped_backslash_before_a_letter_or_an_operator_is_an_error() {
+    for pattern in [
+        r"a matches '\d+'",
+        r"a matches '\w'",
+        r"a matches 'x\+'",
+        r"a matches 'x\*'",
+        r"a matches 'x\?'",
+        r"a matches 'x\(y\)'",
+        r"a matches 'x\['",
+        r"a matches 'x\]'",
+        r"a matches 'x\{2}'",
+        r"a matches 'x\|y'",
+        r"a matches '\^x'",
+        r"a matches 'x\$'",
+        r"a matches '[a\-z]'",
+        r"a matches '\0'",
+        r"a matches ('x', '\d')",
+        r#"a matches "\d""#,
+        r"a matches:matchcase '\d'",
+    ] {
+        assert_error(pattern, codes::S1QL_REGEX_BACKSLASH);
+    }
+}
+
+#[test]
+fn a_dropped_backslash_before_other_punctuation_is_a_warning() {
+    for pattern in [
+        r"a matches 'x\.exe'",
+        r"a matches 'x\@y'",
+        r"a matches 'x\#y'",
+        r"a matches 'x\%y'",
+        r"a matches 'x\_y'",
+        r"a matches 'x\~y'",
+    ] {
+        assert_warning(pattern, codes::S1QL_REGEX_BACKSLASH);
+    }
+}
+
+#[test]
+fn a_dropped_backslash_that_changes_nothing_is_not_reported() {
+    for pattern in [
+        r"a matches 'x\/y'",
+        r"a matches 'x\:y'",
+        r"a matches 'x\-y'",
+        r"a matches 'x\ y'",
+        r"a matches '\\d+'",
+        r"a matches '\\\\.'",
+        r"a matches 'it\'s'",
+        r#"a matches "say \"x\"""#,
+        r"a matches r'\d+'",
+        r"a matches R'\d+'",
+        r#"a matches r"\d+""#,
+        r#"a matches """\d+""""#,
+        r#"a = $"\d+""#,
+        r"a contains '\d+'",
+    ] {
+        assert!(
+            !found(pattern).contains(&codes::S1QL_REGEX_BACKSLASH.to_owned()),
+            "{pattern}"
+        );
+    }
+}
+
+#[test]
+fn the_first_error_wins_over_a_warning_of_the_same_pattern() {
+    assert_error(r"a matches 'x\.y\d'", codes::S1QL_REGEX_BACKSLASH);
+    assert_error(r"a matches 'x\d\.y'", codes::S1QL_REGEX_BACKSLASH);
+    assert_eq!(first_span(r"a matches '\d'"), r"'\d'");
+}
+
+#[test]
+fn a_dash_is_a_class_range_only_inside_brackets() {
+    assert_error(r"a matches '[a\-z]'", codes::S1QL_REGEX_BACKSLASH);
+    assert_clean(r"a matches 'a\-z'");
+    assert_clean(r"a matches '[a-z]\-x'");
+    assert_error(r"a matches '[a-z]\d'", codes::S1QL_REGEX_BACKSLASH);
+    // A class that is closed no longer is one.
+    assert_clean(r"a matches '[a]\-b'");
+}
+
+// ---- s1ql_literal_backslash ----------------------------------------------------------------
+
+#[test]
+fn a_single_backslash_in_a_plain_string_is_a_warning() {
+    assert_warning(r"a = 'C:\Temp'", codes::S1QL_LITERAL_BACKSLASH);
+    assert_warning(r#"a = "C:\Temp""#, codes::S1QL_LITERAL_BACKSLASH);
+    assert_warning(r"a in ('x', 'C:\Temp')", codes::S1QL_LITERAL_BACKSLASH);
+    assert_warning(r"a contains 'C:\Temp'", codes::S1QL_LITERAL_BACKSLASH);
+    assert_warning(r"a = 'x\.y'", codes::S1QL_LITERAL_BACKSLASH);
+    assert_eq!(first_span(r"a = 'C:\Temp'"), r"'C:\Temp'");
+}
+
+#[test]
+fn a_kept_escape_a_raw_string_and_a_pattern_have_no_literal_backslash() {
+    assert_clean(r"a = 'C:\\Temp'");
+    assert_clean(r"a = 'it\'s'");
+    assert_clean(r#"a = "say \"x\"""#);
+    assert_clean(r"a = r'C:\Temp'");
+    assert_clean(r#"a = """C:\Temp""""#);
+    assert_clean(r"a = ''");
+    assert_clean(r#"$"C:\Temp""#);
+    // The pattern of `matches` has its own check.
+    assert!(!found(r"a matches '\d'").contains(&codes::S1QL_LITERAL_BACKSLASH.to_owned()));
+}
+
+#[test]
+fn the_text_before_a_matches_is_no_pattern() {
+    // The literal on the left of `matches` is a plain string; one after an `and` is a plain one.
+    assert_eq!(
+        found(r"'C:\x' matches 'a' and b = 'C:\y'"),
+        [codes::S1QL_LITERAL_BACKSLASH, codes::S1QL_LITERAL_BACKSLASH]
+    );
+    assert_eq!(
+        found(r"a matches 'x' and b = 'C:\y'"),
+        [codes::S1QL_LITERAL_BACKSLASH]
+    );
+}
+
+// ---- s1ql_regex_dot ------------------------------------------------------------------------
+
+#[test]
+fn an_unescaped_dot_between_word_characters_is_a_warning() {
+    assert_warning("a matches 'a.b'", codes::S1QL_REGEX_DOT);
+    assert_warning("a matches 'evil.com'", codes::S1QL_REGEX_DOT);
+    assert_warning("a matches 'x_.y'", codes::S1QL_REGEX_DOT);
+    assert_warning("a matches '1.2'", codes::S1QL_REGEX_DOT);
+    assert_warning("a matches ('ok', 'a.b')", codes::S1QL_REGEX_DOT);
+    assert_warning("a matches r'a.b'", codes::S1QL_REGEX_DOT);
+    assert_warning(r"a matches 'x\\\\y.z'", codes::S1QL_REGEX_DOT);
+}
+
+#[test]
+fn an_escaped_dot_and_the_dots_that_mean_any_character_are_not() {
+    assert_clean(r"a matches 'a\\.b'");
+    assert_clean(r"a matches r'a\.b'");
+    assert_clean("a matches '.*'");
+    assert_clean("a matches 'a.*b'");
+    assert_clean("a matches 'a.'");
+    assert_clean("a matches '.a'");
+    assert_clean("a matches 'a .b'");
+    assert_clean("a matches '[a.b]'");
+    assert_clean("a = 'a.b'");
+    assert_clean("a contains 'a.b'");
+    assert_clean(r#"$"a.b""#);
+}
+
+#[test]
+fn a_pattern_with_a_backslash_finding_has_no_dot_finding() {
+    assert_error(r"a matches 'a\d.b'", codes::S1QL_REGEX_BACKSLASH);
+    assert_warning(r"a matches 'a\.b'", codes::S1QL_REGEX_BACKSLASH);
+    assert_report(
+        r"a matches 'a.b' and c matches 'x\d'",
+        &[
+            (codes::S1QL_REGEX_DOT, Severity::Warning),
+            (codes::S1QL_REGEX_BACKSLASH, Severity::Error),
+        ],
+    );
+}
+
+// ---- s1ql_regex_too_long -------------------------------------------------------------------
+
+#[test]
+fn a_pattern_of_more_than_a_thousand_bytes_is_refused() {
+    let at = |n: usize| format!("a matches '{}'", "x".repeat(n));
+    assert_clean(&at(1000));
+    assert_error(&at(1001), codes::S1QL_REGEX_TOO_LONG);
+    assert_error(
+        &format!("a matches r'{}'", "x".repeat(1001)),
+        codes::S1QL_REGEX_TOO_LONG,
+    );
+    assert_clean(&format!("a matches r'{}'", "x".repeat(1000)));
+    assert_error(
+        &format!("a matches \"\"\"{}\"\"\"", "x".repeat(1001)),
+        codes::S1QL_REGEX_TOO_LONG,
+    );
+    assert_error(
+        &format!("a matches ('y', '{}')", "x".repeat(1001)),
+        codes::S1QL_REGEX_TOO_LONG,
+    );
+    assert_error(
+        &format!("a matches:matchcase '{}'", "x".repeat(1001)),
+        codes::S1QL_REGEX_TOO_LONG,
+    );
+}
+
+#[test]
+fn the_length_counts_the_bytes_after_the_escapes_are_read() {
+    // 600 doubled backslashes are 1,200 bytes of source and 600 of pattern.
+    assert_clean(&format!("a matches '{}'", "\\\\".repeat(600)));
+    // 501 two-byte characters are 1,002 bytes.
+    assert_error(
+        &format!("a matches '{}'", "é".repeat(501)),
+        codes::S1QL_REGEX_TOO_LONG,
+    );
+    assert_clean(&format!("a matches '{}'", "é".repeat(500)));
+    // Only a `matches` pattern is held to the ceiling.
+    assert_clean(&format!("a = '{}'", "x".repeat(2000)));
+    assert_clean(&format!("a contains '{}'", "x".repeat(2000)));
+    assert_clean(&format!("$\"{}\"", "x".repeat(2000)));
+}
+
+// ---- s1ql_contradiction --------------------------------------------------------------------
+
+#[test]
+fn one_field_equal_to_two_literals_is_a_contradiction() {
+    assert_error("x = 'a' AND x = 'b'", codes::S1QL_CONTRADICTION);
+    assert_error("x = 1 x = 2", codes::S1QL_CONTRADICTION);
+    assert_error("x == 'a' and x = 'b'", codes::S1QL_CONTRADICTION);
+    assert_error("x = 'a' && y = 1 && x = 'b'", codes::S1QL_CONTRADICTION);
+    assert_error("x = 1 and x = '2'", codes::S1QL_CONTRADICTION);
+    assert_error("x = true and x = false", codes::S1QL_CONTRADICTION);
+    assert_error("x = -1 and x = 1", codes::S1QL_CONTRADICTION);
+    // An `or` inside a string is no `or`.
+    assert_error("x = 'or' and x = '||'", codes::S1QL_CONTRADICTION);
+    assert_eq!(first_span("x = 'a' and x = 'b'"), "x = 'b'");
+}
+
+#[test]
+fn one_contradiction_is_reported_once_per_field() {
+    assert_eq!(
+        found("x = 1 and x = 2 and x = 3 and y = 'a' and y = 'b'"),
+        [codes::S1QL_CONTRADICTION, codes::S1QL_CONTRADICTION]
+    );
+}
+
+#[test]
+fn the_same_literal_twice_or_an_or_is_no_contradiction() {
+    assert_clean("x = 'a' and x = 'a'");
+    assert_clean("x = 1 and x = 1.0");
+    assert_clean("x = 1 and x = '1'");
+    assert_clean("x = 1_000 and x = 1000");
+    assert_clean("x = 'a' and y = 'b'");
+    assert_clean("x = 'a' or x = 'b'");
+    assert_clean("x = 'a' || x = 'b'");
+    assert_clean("x = 'a' and x = 'b' or y = 1");
+    assert_clean("x = 'a' and (y = 1 or x = 'b')");
+    assert_clean("x = 'a' and (x = 'b')");
+    assert_clean("x = 'a' and !(x = 'b')");
+    assert_clean("x = 'a' and not (x = 'b')");
+    assert_clean("x != 'a' and x != 'b'");
+    assert_clean("x in ('a') and x in ('b')");
+    assert_clean("x contains 'a' and x contains 'b'");
+    assert_clean("x = y and x = z");
+    assert_clean("x = 'a'");
+    assert_clean("x.y = 'a' and x.z = 'b'");
+    assert_clean("x = 'a' and X = 'b'");
+}
+
+// ---- s1ql_hyphen_field ---------------------------------------------------------------------
+
+#[test]
+fn a_hyphen_between_two_dotted_parts_is_a_warning() {
+    assert_warning(
+        "src.process.pid-tgt.process.pid > 3",
+        codes::S1QL_HYPHEN_FIELD,
+    );
+    assert_warning("a.b-c.d = 1", codes::S1QL_HYPHEN_FIELD);
+    assert_warning("a.b-c.d-e.f = 1", codes::S1QL_HYPHEN_FIELD);
+    assert_eq!(first_span("x = 1 and a.b-c.d = 1"), "a.b-c.d");
+}
+
+#[test]
+fn a_hyphen_that_is_a_subtraction_or_part_of_a_word_is_not() {
+    assert_clean("a.b - c.d > 3");
+    assert_clean("a.b -c.d > 3");
+    assert_clean("a-b = 1");
+    assert_clean("a.b-c = 1");
+    assert_clean("a-b.c = 1");
+    assert_clean("src.process.name = 1");
+    assert_clean("a.b\\-c.d = 1");
+    assert_clean("a = 'x.y-z.w'");
+    assert_clean("a.b-1.d = 1");
+}
+
+// ---- s1ql_all_field_search -----------------------------------------------------------------
+
+#[test]
+fn an_all_fields_search_is_a_warning_at_any_position() {
+    assert_warning("* contains 'evil.com'", codes::S1QL_ALL_FIELD_SEARCH);
+    assert_warning("a = 1 and * matches 'x'", codes::S1QL_ALL_FIELD_SEARCH);
+    assert_eq!(first_span("* contains 'x'"), "*");
+    assert_clean("a contains 'x'");
+    assert_clean("a = *");
+    assert_clean("a * 2 > 1");
+}
+
+// ---- s1ql_event_type_case ------------------------------------------------------------------
+
+#[test]
+fn a_value_that_matches_a_catalogue_value_only_without_case_is_a_warning() {
+    assert_warning(
+        "event.type = 'process creation'",
+        codes::S1QL_EVENT_TYPE_CASE,
+    );
+    assert_warning(
+        "event.type == 'PROCESS CREATION'",
+        codes::S1QL_EVENT_TYPE_CASE,
+    );
+    assert_warning(
+        "event.type != 'process creation'",
+        codes::S1QL_EVENT_TYPE_CASE,
+    );
+    assert_warning(
+        "event.type in ('Process Creation', 'file modification')",
+        codes::S1QL_EVENT_TYPE_CASE,
+    );
+    assert_warning("event.category = 'PROCESS'", codes::S1QL_EVENT_TYPE_CASE);
+    assert_eq!(
+        first_span("event.type = 'process creation'"),
+        "'process creation'"
+    );
+}
+
+#[test]
+fn an_exact_value_an_unknown_one_and_the_other_operators_are_not() {
+    assert_clean("event.type = 'Process Creation'");
+    assert_clean("event.category = 'process'");
+    assert_clean("event.type = 'Not A Documented Type'");
+    assert_clean("event.type in:anycase ('process creation')");
+    assert_clean("event.type contains 'process creation'");
+    assert_clean("event.type = 5");
+    assert_clean("event.type = event.category");
+    assert_clean("other.type = 'process creation'");
+    assert_clean("event.types = 'process creation'");
+    assert_clean("event.type[*] = 'process creation'");
+}
+
+// ---- Tide-only checks ----------------------------------------------------------------------
+
+fn sub_query(source: &str) -> Vec<(String, Severity)> {
+    analyze_with(source, &Context::SUB_QUERY)
+        .diagnostics
+        .into_iter()
+        .map(|d| (d.code, d.severity))
+        .collect()
+}
+
+#[test]
+fn a_sub_query_of_more_than_8192_characters_is_refused() {
+    let text = |n: usize| format!("a = '{}'", "x".repeat(n - "a = ''".len()));
+    assert_eq!(sub_query(&text(8192)), []);
+    assert_eq!(
+        sub_query(&text(8193)),
+        [(codes::S1QL_SUBQUERY_TOO_LONG.to_owned(), Severity::Error)]
+    );
+    // Characters, not bytes: 8,192 two-byte characters fit.
+    assert_eq!(sub_query(&format!("a = '{}'", "é".repeat(8192 - 6))), []);
+    assert_eq!(
+        sub_query(&format!("a = '{}'", "é".repeat(8192 - 5))),
+        [(codes::S1QL_SUBQUERY_TOO_LONG.to_owned(), Severity::Error)]
+    );
+    // The same text as a rule body is fine.
+    assert_clean(&text(9000));
+}
+
+#[test]
+fn the_length_diagnostic_covers_what_is_past_the_cap() {
+    let source = format!("a = '{}'", "x".repeat(8200));
+    let result = analyze_with(&source, &Context::SUB_QUERY);
+    let d = &result.diagnostics[0];
+    let lines = LineIndex::new(&source);
+    assert_eq!(lines.offset(d.range.start), 8192);
+    assert_eq!(lines.offset(d.range.end), source.len());
+}
+
+#[test]
+fn a_sub_query_that_starts_with_a_bang_is_a_warning() {
+    assert_eq!(
+        sub_query("!(a = 1) AND b = 2"),
+        [(
+            codes::S1QL_SUBQUERY_LEADING_NOT.to_owned(),
+            Severity::Warning
+        )]
+    );
+    assert_eq!(
+        sub_query("// why\n  !(a = 1)"),
+        [(
+            codes::S1QL_SUBQUERY_LEADING_NOT.to_owned(),
+            Severity::Warning
+        )]
+    );
+    assert_eq!(sub_query("a = 1 AND !(b = 2)"), []);
+    assert_eq!(sub_query("NOT (a = 1) AND b = 2"), []);
+    assert_eq!(sub_query("(!(a = 1))"), []);
+    // A rule body and a file are not sub-queries.
+    assert_clean("!(a = 1) AND b = 2");
+}
+
+// ---- The walk, the highlight, the engine ---------------------------------------------------
+
+/// The walk visits each element of the tree once (ADR 0014 §5a): checks and highlight share it.
+#[test]
+fn one_walk_visits_each_element_once() {
+    let source = "a = 1 and !(b contains:matchcase ('x', 'y')) or lower(c).len() > 2 // c\n\
+                  any(d, e) = * x matches 'a.b' and #h and `q` and r[0].s = $\"x\"";
+    let (root, _) = parser::parse(source);
+    let elements = root.descendants_with_tokens().count();
+    let before = check::visits();
+    let mut tokens = 0;
+    check::walk(&root, source, Context::RULE, |_, _| tokens += 1);
+    assert_eq!(check::visits() - before, elements);
+    assert!(tokens > 0);
+    // `analyze_with` walks once too: the highlight is not a second walk.
+    let before = check::visits();
+    let result = analyze_with(source, &Context::RULE);
+    assert_eq!(check::visits() - before, elements);
+    assert!(!result.tokens.is_empty());
+}
+
+#[test]
+fn the_highlight_has_the_captures_of_the_spec() {
+    let spec = opentide_highlight::HighlightSpec::shared().expect("spec");
+    let source = "src.process.name = 'a' and !(b contains:matchcase ('x', 1_0)) && c matches r'\\d' \
+                  || d in:anycase (true, false) any(e, f) = null lower(g) = * round(h) > 1 \
+                  #hash i ? j : k resources[*].m = $\"re\" // why\n| n";
+    let tokens = crate::highlight(spec, source);
+    let capture_of = |text: &str| {
+        let start = source.find(text).expect(text);
+        tokens
+            .iter()
+            .find(|t| t.span.start == start)
+            .map(|t| t.capture.clone())
+    };
+    assert_eq!(capture_of("src.process.name").as_deref(), Some("property"));
+    assert_eq!(capture_of("'a'").as_deref(), Some("string"));
+    assert_eq!(capture_of("=").as_deref(), Some("operator"));
+    assert_eq!(capture_of("and").as_deref(), Some("keyword"));
+    assert_eq!(capture_of("!").as_deref(), Some("operator"));
+    assert_eq!(capture_of("(b").as_deref(), Some("punctuation.bracket"));
+    assert_eq!(capture_of("contains:matchcase").as_deref(), Some("keyword"));
+    assert_eq!(capture_of("1_0").as_deref(), Some("number"));
+    assert_eq!(capture_of("&&").as_deref(), Some("keyword"));
+    assert_eq!(capture_of("matches").as_deref(), Some("keyword"));
+    assert_eq!(capture_of("r'\\d'").as_deref(), Some("string"));
+    assert_eq!(capture_of("||").as_deref(), Some("keyword"));
+    assert_eq!(capture_of("in:anycase").as_deref(), Some("keyword"));
+    assert_eq!(capture_of("true").as_deref(), Some("boolean"));
+    assert_eq!(capture_of("false").as_deref(), Some("boolean"));
+    assert_eq!(capture_of("any(e").as_deref(), Some("function.builtin"));
+    let e = source.find("any(e").expect("any(e") + 4;
+    assert_eq!(
+        tokens
+            .iter()
+            .find(|t| t.span.start == e)
+            .map(|t| t.capture.as_str()),
+        Some("property")
+    );
+    assert_eq!(capture_of("null").as_deref(), Some("constant"));
+    assert_eq!(capture_of("lower").as_deref(), Some("function.builtin"));
+    assert_eq!(capture_of("round").as_deref(), Some("function"));
+    assert_eq!(capture_of("#hash").as_deref(), Some("variable"));
+    assert_eq!(capture_of("?").as_deref(), Some("operator"));
+    assert_eq!(capture_of("resources").as_deref(), Some("property"));
+    assert_eq!(capture_of("[*").as_deref(), Some("punctuation.bracket"));
+    assert_eq!(capture_of("$\"re\"").as_deref(), Some("string"));
+    assert_eq!(capture_of("// why").as_deref(), Some("comment"));
+    assert_eq!(capture_of("| n").as_deref(), Some("error"));
+    let last = tokens.last().expect("a token");
+    assert_eq!(
+        (last.span.start, last.capture.as_str()),
+        (source.len() - 1, "error")
+    );
+}
+
+#[test]
+fn the_engine_is_the_analysis_behind_the_shared_interface() {
+    use opentide_highlight::QueryEngine;
+    let engine = Engine;
+    assert_eq!(engine.language(), opentide_core::LanguageId::S1ql);
+    let setting = opentide_highlight::Setting::default();
+    let result = engine.analyze_for("a != *", &setting);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].code, codes::S1QL_NOT_STAR);
+    assert!(!engine.highlight("a = 1").is_empty());
+    assert!(engine.hover("src.process.name = 1", 3, &setting).is_some());
+    assert!(!engine.completions("", 0, &setting).is_empty());
+    assert!(engine.signature_help("lower(", 6, &setting).is_some());
+}
+
+#[test]
+fn findings_are_the_diagnostics_without_the_line_table() {
+    let findings = findings("a != * and b = null", &Context::RULE);
+    let codes: Vec<&str> = findings.iter().map(|f| f.code).collect();
+    assert_eq!(codes, [codes::S1QL_NOT_STAR, codes::S1QL_NULL_COMPARISON]);
+    assert!(findings[0].span.start < findings[1].span.start);
+    let broken = crate::findings("(a", &Context::RULE);
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].code, codes::S1QL_PARSE_ERROR);
+}
+
+#[test]
+fn diagnostics_come_in_document_order() {
+    assert_eq!(
+        found("b = null and a != * and #c = 1"),
+        [
+            codes::S1QL_NULL_COMPARISON,
+            codes::S1QL_NOT_STAR,
+            codes::S1QL_SHORTCUT_FIELD
+        ]
+    );
+}
+
+#[test]
+fn the_debug_hooks_describe_the_tree() {
+    let (error, kinds) = debug_kinds("a = 1");
+    assert!(!error);
+    assert!(kinds.contains(&"comparison".to_owned()) && kinds.contains(&"field".to_owned()));
+    assert!(debug_kinds("a =").0);
+    assert!(parses("a = 1") && !parses("a ="));
+    assert!(debug_node_kinds().contains(&"field_set".to_owned()));
+    assert!(!debug_node_kinds().contains(&"error".to_owned()));
+    let within = debug_error_kinds("(a = 1");
+    assert_eq!(within.len(), 1);
+    assert!(within[0].contains(&"paren_expr".to_owned()), "{within:?}");
+    assert_eq!(
+        debug_roundtrip("a = 'x"),
+        ("a = 'x".to_owned(), debug_errors("a = 'x").len())
+    );
+    assert!(debug_tree("a = 1").starts_with("QUERY@0..5"));
+    assert!(!debug_lex("a = 1").is_empty());
+}

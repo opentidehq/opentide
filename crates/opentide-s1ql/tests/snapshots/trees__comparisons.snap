@@ -1,0 +1,58 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(\"a contains:matchcase ('x', 'y') b not in (1, -2) c = * d != null\")"
+---
+QUERY@0..64
+  AND_EXPR@0..64
+    COMPARISON@0..31
+      FIELD@0..1
+        IDENT@0..1 "a"
+      WHITESPACE@1..2 " "
+      CONTAINS_KW@2..20 "contains:matchcase"
+      WHITESPACE@20..21 " "
+      LIST@21..31
+        L_PAREN@21..22 "("
+        LITERAL@22..25
+          STRING@22..25 "'x'"
+        COMMA@25..26 ","
+        WHITESPACE@26..27 " "
+        LITERAL@27..30
+          STRING@27..30 "'y'"
+        R_PAREN@30..31 ")"
+    WHITESPACE@31..32 " "
+    COMPARISON@32..48
+      FIELD@32..33
+        IDENT@32..33 "b"
+      WHITESPACE@33..34 " "
+      NOT_KW@34..37 "not"
+      WHITESPACE@37..38 " "
+      IN_KW@38..40 "in"
+      WHITESPACE@40..41 " "
+      LIST@41..48
+        L_PAREN@41..42 "("
+        LITERAL@42..43
+          NUMBER@42..43 "1"
+        COMMA@43..44 ","
+        WHITESPACE@44..45 " "
+        LITERAL@45..47
+          MINUS@45..46 "-"
+          NUMBER@46..47 "2"
+        R_PAREN@47..48 ")"
+    WHITESPACE@48..49 " "
+    COMPARISON@49..54
+      FIELD@49..50
+        IDENT@49..50 "c"
+      WHITESPACE@50..51 " "
+      EQ@51..52 "="
+      WHITESPACE@52..53 " "
+      ALL_FIELDS@53..54
+        STAR@53..54 "*"
+    WHITESPACE@54..55 " "
+    COMPARISON@55..64
+      FIELD@55..56
+        IDENT@55..56 "d"
+      WHITESPACE@56..57 " "
+      BANG_EQ@57..59 "!="
+      WHITESPACE@59..60 " "
+      LITERAL@60..64
+        NULL_KW@60..64 "null"

@@ -1,0 +1,2 @@
+// prod:ternary_expr invalid
+a.b ? c.d

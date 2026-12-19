@@ -1,0 +1,2 @@
+// prod:prefix_expr valid
+!(a contains 'x') and not (b = 'y') and !net_rfc1918(dst.ip.address)

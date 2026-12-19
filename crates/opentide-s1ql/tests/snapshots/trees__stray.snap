@@ -1,0 +1,35 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(\"a = 1) and = b @ c\")"
+---
+QUERY@0..18
+  COMPARISON@0..5
+    FIELD@0..1
+      IDENT@0..1 "a"
+    WHITESPACE@1..2 " "
+    EQ@2..3 "="
+    WHITESPACE@3..4 " "
+    LITERAL@4..5
+      NUMBER@4..5 "1"
+  ERROR@5..6
+    R_PAREN@5..6 ")"
+  WHITESPACE@6..7 " "
+  ERROR@7..10
+    AND_KW@7..10 "and"
+  WHITESPACE@10..11 " "
+  ERROR@11..12
+    EQ@11..12 "="
+  WHITESPACE@12..13 " "
+  AND_EXPR@13..18
+    FIELD@13..14
+      IDENT@13..14 "b"
+    WHITESPACE@14..15 " "
+    ERROR@15..16
+      ERROR_TOKEN@15..16 "@"
+    WHITESPACE@16..17 " "
+    FIELD@17..18
+      IDENT@17..18 "c"
+5..5: unexpected
+6..7: unexpected
+10..11: unexpected
+14..15: a character no S1QL token holds

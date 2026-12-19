@@ -1,0 +1,2 @@
+// prod:regex_shorthand valid
+$"powershell\s+-enc"

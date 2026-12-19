@@ -1,0 +1,53 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(\"a = 1 or b = 2 c = 3 and d = 4 || !e\")"
+---
+QUERY@0..36
+  OR_EXPR@0..36
+    COMPARISON@0..5
+      FIELD@0..1
+        IDENT@0..1 "a"
+      WHITESPACE@1..2 " "
+      EQ@2..3 "="
+      WHITESPACE@3..4 " "
+      LITERAL@4..5
+        NUMBER@4..5 "1"
+    WHITESPACE@5..6 " "
+    OR_KW@6..8 "or"
+    WHITESPACE@8..9 " "
+    AND_EXPR@9..30
+      COMPARISON@9..14
+        FIELD@9..10
+          IDENT@9..10 "b"
+        WHITESPACE@10..11 " "
+        EQ@11..12 "="
+        WHITESPACE@12..13 " "
+        LITERAL@13..14
+          NUMBER@13..14 "2"
+      WHITESPACE@14..15 " "
+      COMPARISON@15..20
+        FIELD@15..16
+          IDENT@15..16 "c"
+        WHITESPACE@16..17 " "
+        EQ@17..18 "="
+        WHITESPACE@18..19 " "
+        LITERAL@19..20
+          NUMBER@19..20 "3"
+      WHITESPACE@20..21 " "
+      AND_KW@21..24 "and"
+      WHITESPACE@24..25 " "
+      COMPARISON@25..30
+        FIELD@25..26
+          IDENT@25..26 "d"
+        WHITESPACE@26..27 " "
+        EQ@27..28 "="
+        WHITESPACE@28..29 " "
+        LITERAL@29..30
+          NUMBER@29..30 "4"
+    WHITESPACE@30..31 " "
+    PIPE_PIPE@31..33 "||"
+    WHITESPACE@33..34 " "
+    PREFIX_EXPR@34..36
+      BANG@34..35 "!"
+      FIELD@35..36
+        IDENT@35..36 "e"

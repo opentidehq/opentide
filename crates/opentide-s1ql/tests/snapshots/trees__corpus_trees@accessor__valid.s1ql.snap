@@ -1,0 +1,51 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/accessor__valid.s1ql
+---
+QUERY@0..72
+  AND_EXPR@0..72
+    COMPARISON@0..23
+      FIELD@0..17
+        IDENT@0..9 "resources"
+        ACCESSOR@9..12
+          L_BRACK@9..10 "["
+          STAR@10..11 "*"
+          R_BRACK@11..12 "]"
+        IDENT@12..17 ".name"
+      WHITESPACE@17..18 " "
+      EQ@18..19 "="
+      WHITESPACE@19..20 " "
+      LITERAL@20..23
+        STRING@20..23 "'a'"
+    WHITESPACE@23..24 " "
+    AND_KW@24..27 "and"
+    WHITESPACE@27..28 " "
+    COMPARISON@28..51
+      FIELD@28..45
+        IDENT@28..37 "resources"
+        ACCESSOR@37..40
+          L_BRACK@37..38 "["
+          NUMBER@38..39 "0"
+          R_BRACK@39..40 "]"
+        IDENT@40..45 ".name"
+      WHITESPACE@45..46 " "
+      EQ@46..47 "="
+      WHITESPACE@47..48 " "
+      LITERAL@48..51
+        STRING@48..51 "'b'"
+    WHITESPACE@51..52 " "
+    AND_KW@52..55 "and"
+    WHITESPACE@55..56 " "
+    COMPARISON@56..72
+      FIELD@56..66
+        IDENT@56..59 "a.b"
+        ACCESSOR@59..66
+          L_BRACK@59..60 "["
+          STRING@60..65 "'key'"
+          R_BRACK@65..66 "]"
+      WHITESPACE@66..67 " "
+      EQ@67..68 "="
+      WHITESPACE@68..69 " "
+      LITERAL@69..72
+        STRING@69..72 "'c'"

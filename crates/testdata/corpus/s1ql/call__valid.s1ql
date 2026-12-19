@@ -1,0 +1,3 @@
+// prod:call valid
+lower(src.process.name) = 'cmd.exe' and src.process.cmdline.len() > 100
+net_ipsubnet(dst.ip.address, '10.0.0.0/8')

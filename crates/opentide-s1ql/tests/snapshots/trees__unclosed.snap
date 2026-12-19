@@ -1,0 +1,35 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(\"(a = 1 and (b = 'x\")"
+---
+QUERY@0..18
+  PAREN_EXPR@0..18
+    L_PAREN@0..1 "("
+    AND_EXPR@1..18
+      COMPARISON@1..6
+        FIELD@1..2
+          IDENT@1..2 "a"
+        WHITESPACE@2..3 " "
+        EQ@3..4 "="
+        WHITESPACE@4..5 " "
+        LITERAL@5..6
+          NUMBER@5..6 "1"
+      WHITESPACE@6..7 " "
+      AND_KW@7..10 "and"
+      WHITESPACE@10..11 " "
+      PAREN_EXPR@11..18
+        L_PAREN@11..12 "("
+        AND_EXPR@12..18
+          COMPARISON@12..17
+            FIELD@12..13
+              IDENT@12..13 "b"
+            WHITESPACE@13..14 " "
+            EQ@14..15 "="
+            WHITESPACE@15..16 " "
+            ERROR@16..17
+              ERROR_TOKEN@16..17 "'"
+          FIELD@17..18
+            IDENT@17..18 "x"
+15..16: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote
+18..18: missing `)` (expected R_PAREN)
+18..18: missing `)` (expected R_PAREN)

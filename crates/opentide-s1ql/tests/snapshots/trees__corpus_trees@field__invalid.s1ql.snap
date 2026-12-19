@@ -1,0 +1,12 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/field__invalid.s1ql
+---
+QUERY@0..18
+  FIELD@0..18
+    IDENT@0..16 "src.process.name"
+    ACCESSOR@16..18
+      L_BRACK@16..17 "["
+      STAR@17..18 "*"
+18..18: missing `]` (expected R_BRACK)

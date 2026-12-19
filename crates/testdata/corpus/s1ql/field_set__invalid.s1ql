@@ -1,0 +1,2 @@
+// prod:field_set invalid
+any(a, b = 'x'

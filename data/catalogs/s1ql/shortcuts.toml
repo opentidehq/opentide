@@ -1,0 +1,51 @@
+# PLACEHOLDER written by the opentide-s1ql crate's author so that the crate builds; the
+# catalogue worker's scripts/engine/sync_s1ql_catalog.py output replaces this file.
+# Shortcut fields: facts only.
+
+[[shortcut]]
+name = "cmdline"
+summary = "`#cmdline` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "dns"
+summary = "`#dns` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "filepath"
+summary = "`#filepath` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "hash"
+summary = "`#hash` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "ip"
+summary = "`#ip` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "md5"
+summary = "`#md5` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "name"
+summary = "`#name` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "sha1"
+summary = "`#sha1` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "sha256"
+summary = "`#sha256` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "storylineid"
+summary = "`#storylineid` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "uid"
+summary = "`#uid` searches several related fields at once; a rule body refuses it."
+
+[[shortcut]]
+name = "username"
+summary = "`#username` searches several related fields at once; a rule body refuses it."

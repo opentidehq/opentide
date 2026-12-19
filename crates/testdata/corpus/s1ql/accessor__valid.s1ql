@@ -1,0 +1,2 @@
+// prod:accessor valid
+resources[*].name = 'a' and resources[0].name = 'b' and a.b['key'] = 'c'

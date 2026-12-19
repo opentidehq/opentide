@@ -1,0 +1,113 @@
+# PLACEHOLDER written by the opentide-s1ql crate's author so that the crate builds; the
+# catalogue worker's scripts/engine/sync_s1ql_catalog.py output replaces this file.
+# Fields: facts only.
+
+[[field]]
+name = "event.type"
+type = "string"
+summary = "The event's type: an exact, case-sensitive value (`Process Creation`)."
+
+[[field]]
+name = "event.category"
+type = "string"
+summary = "The event's category (`process`, `file`, `ip`)."
+
+[[field]]
+name = "dataSource.name"
+type = "string"
+summary = "The data source that sent the event."
+
+[[field]]
+name = "endpoint.name"
+type = "string"
+summary = "The endpoint's name."
+
+[[field]]
+name = "src.process.name"
+type = "string"
+summary = "The acting process's image name."
+
+[[field]]
+name = "src.process.cmdline"
+type = "string"
+summary = "The acting process's command line."
+
+[[field]]
+name = "src.process.pid"
+type = "number"
+summary = "The acting process's id."
+
+[[field]]
+name = "src.process.user"
+type = "string"
+summary = "The acting process's user."
+
+[[field]]
+name = "tgt.process.name"
+type = "string"
+summary = "The target process's image name."
+
+[[field]]
+name = "tgt.process.cmdline"
+type = "string"
+summary = "The target process's command line."
+
+[[field]]
+name = "tgt.process.pid"
+type = "number"
+summary = "The target process's id."
+
+[[field]]
+name = "tgt.file.path"
+type = "string"
+summary = "The target file's path."
+
+[[field]]
+name = "dst.ip.address"
+type = "string"
+summary = "The destination IP address."
+
+[[field]]
+name = "dst.port.number"
+type = "number"
+summary = "The destination port."
+
+[[field]]
+name = "src.ip.address"
+type = "string"
+summary = "The source IP address."
+
+[[field]]
+name = "src.port.number"
+type = "number"
+summary = "The source port."
+
+[[field]]
+name = "event.dns.request"
+type = "string"
+summary = "The DNS name requested."
+
+[[field]]
+name = "indicator.name"
+type = "string"
+summary = "The indicator's name."
+
+[[field]]
+name = "indicator.category"
+type = "string"
+summary = "The indicator's category."
+
+[[field]]
+name = "registry.keyPath"
+type = "string"
+summary = "The registry key's path."
+
+[[field]]
+name = "event.login.type"
+type = "string"
+summary = "The login's type."
+
+[[field]]
+name = "severity"
+type = "number"
+summary = "The severity of an alert or indicator record."

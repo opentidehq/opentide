@@ -1,0 +1,2 @@
+// prod:arg_list valid
+net_ipsubnet(dst.ip.address, '10.0.0.0/8')

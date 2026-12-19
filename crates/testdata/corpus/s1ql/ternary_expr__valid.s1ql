@@ -1,0 +1,2 @@
+// prod:ternary_expr valid
+a.b ? c.d : e.f = 1

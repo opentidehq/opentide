@@ -1,0 +1,50 @@
+# opentide-s1ql — agent guide
+
+The S1QL 2.0 engine (`s1ql`): SentinelOne's query language as STAR custom rules read it, in the
+bodies of `configurations.sentinel_one.condition` and in `.s1ql` files. The contract is the
+specification
+[`specs/languages/s1ql-1.0.md`](https://github.com/opentidehq/specifications/blob/main/specs/languages/s1ql-1.0.md)
+(opentidehq/specifications): it wins over the code, and a difference is reported there. The
+corpus is `crates/testdata/corpus/s1ql/`, described in
+[`docs/engine/LANGUAGE.md`](../../docs/engine/LANGUAGE.md).
+
+| File | What |
+|------|------|
+| `src/lexer.rs` | The logos lexer. A name is one run (`a.b-c.d`, `sca:ingestTime`, a backslash escaping the next character) read by a callback, never by a repeated regex class (the 1 MB stack); a word operator and its `:matchcase` or `:anycase` is one token; `In Contains` and the 1.0 words are one `LEGACY_OPERATOR`. Quoted strings go through `opentide_parse::quote_end` with a memo; triple-quoted and raw strings (no escapes) have a memo of their own, so an unterminated one is scanned once |
+| `src/parser.rs` | The grammar on `opentide-parse`. Binary levels are loops of one `binary` function, not one function each, so a group nests through five small frames (1,000 levels on a 1 MB stack); a run of one operator is one flat node; only a group, a prefix, a call, a method link and a ternary are levels of `MAX_DEPTH` (1,000). A pipe takes the rest of the text into one error node |
+| `src/s1ql.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
+| `src/check.rs` | The checks of the spec's rule profile in one walk (`walk`, ADR 0014 §5a), which hands each token to the highlight; a node's children are read through the typed AST (`ast::`), never by kind. The checks that need the whole query (`s1ql_contradiction`) collect on the way and decide when the walk ends |
+| `src/highlight.rs` | A token's capture from its kind and its parent's (`capture`), from the frozen HighlightSpec: a field is `property`, a regular expression a `string` |
+| `src/catalog.rs`, `src/catalog_model.rs` | The catalogues (`data/catalogs/s1ql/`, generated from the pinned SentinelOne references): fields, `event.type` and `event.category` values, functions, shortcuts, text operators. `build.rs` parses the TOML once (#1743) |
+| `src/assist.rs` | Hover, completion and signature help, read off the lexer's tokens (the text being typed rarely parses) |
+| `src/tests.rs` | One section per diagnostic code: a case that reports it, one that must not |
+
+The files are the roles of ADR 0017's layout
+([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
+and `cargo xtask check-languages` holds them there. The crate has no domain modules.
+
+## Place
+
+foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight. Wired into
+opentide-analysis (`ENGINES`) and the hosts by the language's wiring change, not by this crate.
+
+## Invariants
+
+- I/O-free: no `std::fs` in `src/`; the catalogue is pre-parsed by `build.rs`.
+- Findings are `s1ql_*` codes from `opentide_core::codes`, with the spec's severities. There is
+  one profile, `rule`. A query that does not parse gets its first syntax error only
+  (`s1ql_parse_error`; a `|` before the first character the lexer refuses is
+  `s1ql_pipe_in_rule`, at the first pipe): advice on a tree recovery rebuilt is noise.
+- `s1ql_subquery_too_long` and `s1ql_subquery_leading_not` are reported only for
+  `Context::SUB_QUERY` (a correlation sub-query of a Tide rule); the `QueryEngine` has no flag for
+  it, so the host that injects a sub-query calls `analyze_with`.
+- A negation binds at the operand: `!a contains 'x'` negates the bare field `a`
+  (`s1ql_unparenthesised_negation`); `a not in (…)` is read as a comparison and refused.
+- A string is read one way: `\\`, `\'` and `\"` are the character and any other backslash is
+  dropped; raw (`r'…'`) and triple-quoted strings have no escapes; `$"…"` is a regex shorthand
+  whose backslashes the checks leave alone.
+- An unknown field, an unknown `event.type` value, a bare field, a quoted number against a numeric
+  field, the arity of a call and `field."key"` are not diagnostics: the catalogues make a finding
+  only for the three the spec names (hyphen field, `event.type` case, unknown function).
+- The nesting floor is 1,000 levels on a 1 MB stack, held by `tests/parser_depth.rs`; a change to
+  the grammar's recursion is measured there first.

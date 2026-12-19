@@ -1,0 +1,40 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/comparison__valid.s1ql
+---
+QUERY@0..112
+  AND_EXPR@0..112
+    COMPARISON@0..65
+      FIELD@0..16
+        IDENT@0..16 "src.process.name"
+      WHITESPACE@16..17 " "
+      CONTAINS_KW@17..35 "contains:matchcase"
+      WHITESPACE@35..36 " "
+      LIST@36..65
+        L_PAREN@36..37 "("
+        LITERAL@37..46
+          STRING@37..46 "'cmd.exe'"
+        COMMA@46..47 ","
+        WHITESPACE@47..48 " "
+        LITERAL@48..64
+          STRING@48..64 "'powershell.exe'"
+        R_PAREN@64..65 ")"
+    WHITESPACE@65..66 "\n"
+    COMPARISON@66..88
+      FIELD@66..77
+        IDENT@66..77 "endpoint.os"
+      WHITESPACE@77..78 " "
+      BANG_EQ@78..80 "!="
+      WHITESPACE@80..81 " "
+      LITERAL@81..88
+        STRING@81..88 "'linux'"
+    WHITESPACE@88..89 " "
+    COMPARISON@89..112
+      FIELD@89..104
+        IDENT@89..104 "dst.port.number"
+      WHITESPACE@104..105 " "
+      GT_EQ@105..107 ">="
+      WHITESPACE@107..108 " "
+      LITERAL@108..112
+        NUMBER@108..112 "1024"
