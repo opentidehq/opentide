@@ -1172,7 +1172,7 @@ mod tests {
     }
 
     /// The tree of each language is its text: `Some`, the very bytes, for the
-    /// twelve languages that give one (a deleted arm is a `None`), and none for
+    /// fourteen languages that give one (a deleted arm is a `None`), and none for
     /// Tide YAML.
     #[test]
     fn every_query_language_gives_a_tree_that_is_its_text() {
