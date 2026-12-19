@@ -466,7 +466,7 @@ fn a_quoted_indexed_name_is_refused_where_a_field_stands() {
 }
 
 /// A quoted name is the left side of a comparison too, outside any group; free text that holds
-/// `name[1]` is no name (`pq_lint.py` matches the whole string against
+/// `name[1]` is no name (SentinelOne's linter matches the whole string against
 /// `[A-Za-z_][\w.]*\[\d+\][\w.]*`).
 #[test]
 fn a_quoted_indexed_name_on_the_left_of_a_comparison_is_refused() {

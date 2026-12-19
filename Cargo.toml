@@ -27,6 +27,7 @@ members = [
     "crates/opentide-yara",
     "crates/opentide-yaral",
     "crates/opentide-datadog",
+    "crates/opentide-s1ql",
     "crates/opentide-schema-derive",
     "crates/opentide-schema",
     "crates/opentide-workspace",

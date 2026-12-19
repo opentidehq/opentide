@@ -894,7 +894,7 @@ fn hyphenated(path: &str) -> bool {
 }
 
 /// Whether a string is, as a whole, an indexed array field name: `name[digits]` in a dotted
-/// path, `[A-Za-z_][\w.]*\[\d+\][\w.]*` (`pq_lint.py`'s full match). Text that only holds one
+/// path, `[A-Za-z_][\w.]*\[\d+\][\w.]*` (the full match SentinelOne's linter requires). Text that only holds one
 /// (`failed for user list[1] now`) is not.
 fn indexed_name(text: &str) -> bool {
     let path = |s: &str| {
