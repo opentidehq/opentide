@@ -533,4 +533,40 @@ mod tests {
             "{text}"
         );
     }
+
+    /// A drifted rule that matched neither the committed object nor an open
+    /// pull request's shard lists the differences against the shard; a shard
+    /// with none adds no empty table.
+    #[test]
+    fn the_differences_against_a_pull_requests_version_are_listed_only_when_there_are_some() {
+        let change = |differences: Option<Vec<Difference>>| super::super::inflight::Change {
+            number: Json::Int(7),
+            url: Json::str("https://example.invalid/pull/7"),
+            written_at: "2026-12-01T00:00:00Z".into(),
+            differences,
+        };
+        let mut with = finding("drifted", Vec::new());
+        with.inflight = Some(change(Some(vec![Difference {
+            path: "properties.query".into(),
+            kind: Kind::Changed,
+            expected: Some(Json::str("from the pull request")),
+            observed: Some(Json::str("from the tenant")),
+        }])));
+        let text = render(&[with], "9.9.9");
+        assert!(
+            text.contains(
+                "Against the pull request's version:\n\n| Field | Change | Pull request | Tenant |\n|---|---|---|---|\n| `properties.query` | changed | `from the pull request` | `from the tenant` |\n"
+            ),
+            "{text}"
+        );
+        for none in [Some(Vec::new()), None] {
+            let mut without = finding("drifted", Vec::new());
+            without.inflight = Some(change(none));
+            let text = render(&[without], "9.9.9");
+            assert!(
+                !text.contains("Against the pull request's version"),
+                "{text}"
+            );
+        }
+    }
 }

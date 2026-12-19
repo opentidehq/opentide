@@ -280,6 +280,16 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// Runs `opentide <argv>` in `ws` against *stand*: the exit code, stdout
 /// and stderr.
 fn cli(stand: &Stand, ws: &Path, argv: &[&str]) -> (i32, String, String) {
+    cli_with_env(stand, ws, argv, &[])
+}
+
+/// [`cli`] with *extra* variables in the run's environment.
+fn cli_with_env(
+    stand: &Stand,
+    ws: &Path,
+    argv: &[&str],
+    extra: &[(&str, &str)],
+) -> (i32, String, String) {
     use opentide_cli::logging::Sink;
     use opentide_cli::{Host, run as run_cli};
     let _installed = transport::install(Arc::new(stand.clone()));
@@ -300,7 +310,12 @@ fn cli(stand: &Stand, ws: &Path, argv: &[&str]) -> (i32, String, String) {
     let env = Env::from_pairs(
         isolate::env()
             .into_iter()
-            .chain([("SPLUNK_TOKEN".to_owned(), TOKEN.to_owned())]),
+            .chain([("SPLUNK_TOKEN".to_owned(), TOKEN.to_owned())])
+            .chain(
+                extra
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            ),
     );
     let code = run_cli(&argv, &env, &host, &mut out, &mut err);
     let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
@@ -357,10 +372,19 @@ const RUN: [&str; 8] = [
 ];
 
 fn json_run(stand: &Stand, ws: &Path, extra: &[&str]) -> (i32, Json, String) {
+    json_run_with_env(stand, ws, extra, &[])
+}
+
+fn json_run_with_env(
+    stand: &Stand,
+    ws: &Path,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> (i32, Json, String) {
     let mut argv = vec!["--json"];
     argv.extend(RUN);
     argv.extend(extra);
-    let (code, out, err) = cli(stand, ws, &argv);
+    let (code, out, err) = cli_with_env(stand, ws, &argv, env);
     (
         code,
         Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}")),
@@ -498,12 +522,118 @@ fn a_create_whose_macros_state_is_hidden_by_gitignore_is_refused_as_ignored() {
         .unwrap();
     let error = inner.get("error").and_then(Json::as_str).unwrap();
     assert!(error.contains("deployment_state_ignored"), "{error}");
+    // The ignore's own message, not the CI run's wording for a create that
+    // cannot be recorded.
+    assert!(error.contains("git ignores .opentide/states/"), "{error}");
+    assert!(!error.contains("cannot be recorded"), "{error}");
     assert!(
         stand.lines().iter().all(|line| !line.starts_with("POST")),
         "{:?}",
         stand.lines()
     );
     assert!(state(ws.path()).is_none());
+}
+
+/// A create in a pull request's CI run, which commits no state, is refused
+/// before any request, in the macro's own words (deployment-state 1.16).
+#[test]
+fn a_create_in_a_pull_request_run_is_refused_as_unpersisted_in_the_macros_words() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(CHAIN);
+    let (code, document, err) = json_run_with_env(
+        &stand,
+        ws.path(),
+        &[],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let Some(Json::Array(raw)) = document.get("results") else {
+        panic!("{}", document.to_compact())
+    };
+    let inner = raw
+        .iter()
+        .find(|row| row.get("id").and_then(Json::as_str) == Some("splunk_macro/search/inner"))
+        .unwrap();
+    let error = inner.get("error").and_then(Json::as_str).unwrap();
+    assert!(error.contains("deployment_state_unpersisted"), "{error}");
+    assert!(
+        error.contains(
+            "a create of a Splunk search macro on tenant \"prod\" in this CI run cannot be recorded"
+        ),
+        "{error}"
+    );
+    assert!(error.contains("--persist-state-externally"), "{error}");
+    assert!(
+        stand.lines().iter().all(|line| !line.starts_with("POST")),
+        "{:?}",
+        stand.lines()
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// A saved search that calls a macro that failed is held back, but a
+/// rule the run deletes calls nothing: it is not held for the macro.
+#[test]
+fn a_saved_search_calling_a_failed_macro_is_held_but_a_deleted_one_is_not() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    stand.0.lock().unwrap().refuse_create.push("inner".into());
+    let ws = workspace(CHAIN);
+    let rule = |name: &str, uuid: &str, status: &str| {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: {name} \
+             detects it.\nresponse:\n  alert_severity: High\nconfigurations:\n  splunk:\n    \
+             status: {status}\n    query: '`inner`'\n"
+        )
+    };
+    let held = "00000000-0000-4000-8047-000000000a01";
+    let deleted = "00000000-0000-4000-8047-000000000a02";
+    let rules = ws.path().join("objects/rules");
+    std::fs::write(
+        rules.join("held.yaml"),
+        rule("Held search", held, "PRODUCTION"),
+    )
+    .unwrap();
+    std::fs::write(
+        rules.join("deleted.yaml"),
+        rule("Deleted search", deleted, "1"),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"PRODUCTION\"\ndescription = \"d\"\nstrategy = \"RELEASE\"\n\n\
+         [[statuses]]\nname = \"1\"\ndescription = \"d\"\nstrategy = \"DELETION\"\n",
+    )
+    .unwrap();
+    let (_, document, err) = json_run(&stand, ws.path(), &["--keep-deprecated"]);
+    let Some(Json::Array(raw)) = document.get("results") else {
+        panic!("{}\n{err}", document.to_compact())
+    };
+    let error_of = |uuid: &str| {
+        raw.iter()
+            .find(|row| row.get("id").and_then(Json::as_str) == Some(uuid))
+            .unwrap_or_else(|| panic!("{uuid}: {}\n{err}", document.to_compact()))
+            .get("error")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let held_error = error_of(held);
+    assert!(
+        held_error.starts_with("splunk_macro_failed"),
+        "{held_error}"
+    );
+    assert!(held_error.contains("inner"), "{held_error}");
+    let deleted_error = error_of(deleted);
+    assert!(
+        !deleted_error.contains("splunk_macro_failed"),
+        "{deleted_error}"
+    );
 }
 
 #[test]
