@@ -1,2 +1,0 @@
-- **Elastic's unchanged check compares the keys a block omits, and `required_fields[].ecs` is Kibana's** ([#3600](https://github.com/opentidehq/opentide/issues/3600)). A key the block can set and omits must be empty (`null`, `""`, `[]`, `{}`) or Kibana's default (`max_signals: 100`, `interval: 5m`, `from: now-6m`, `to: now`); a value set in Kibana on it, `false` included, is a difference, so `opentide deploy` writes the rule and `opentide drift` reports it.
-  - The `ecs` Kibana adds to each `required_fields` entry no longer makes a rule read as changed.

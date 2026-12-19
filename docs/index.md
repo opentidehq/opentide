@@ -18,10 +18,10 @@ description: Spec-driven development for agentic detection engineering — valid
 
 ## Quick start
 
-The latest release is **[1.3.1](./usage/releases.md)** (12 December 2026). The first public release was **0.1.0**.
+The latest release is **[1.4.1](./usage/releases.md)** (19 December 2026). The first public release was **0.1.0**.
 
 ```bash
-pip install 'opentide==1.3.1'
+pip install 'opentide==1.4.1'
 export OPENTIDE_REPO_ROOT=/path/to/detection-repo
 
 opentide setup --yes --platform sentinel --ci github

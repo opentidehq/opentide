@@ -1,4 +1,0 @@
-#### `opentide-analysis`
-- **The hover shows no signal or object for a padded reference.** On a UUID inside a value with blanks around it, `hover_tide` shows no signal or object, and `document_links` and `inlay_hints` leave it out, as `opentide validate` finds none ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
-#### `opentide-lsp`
-- **A padded reference names nothing in the editor.** `textDocument/definition`, `textDocument/references`, `textDocument/documentHighlight`, document links and inlay hints find no object or signal for a UUID inside a quoted value with blanks around it, written as spaces or as an escape (`"\t<uuid>"`). `textDocument/references` lists each rule at the field that names the object, not at the first place the file spells its UUID ([#4071](https://github.com/opentidehq/opentide/issues/4071)).

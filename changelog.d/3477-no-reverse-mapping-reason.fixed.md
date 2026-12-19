@@ -1,1 +1,0 @@
-- **`drift fix --to repository`: the `no_reverse_mapping` reason says what it means.** It read "the platform's own field, or a value opentide does not send", which was wrong for a field the block sets and write-back has no 1:1 mapping for (Splunk's `cron_schedule`, Graylog's search window). It now says that no 1:1 mapping writes the field back.

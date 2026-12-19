@@ -66,6 +66,48 @@ if (mode === 'imports') {
   send('exit', null, false);
   assert.ok(server.closed);
   console.log('browser artifact: the language server answers initialize, diagnostics, hover and completion');
+
+  // A workspace pull checks the workspace's configuration, which reads
+  // today's date (`backtest.toml`'s exceptions). The browser has no clock std
+  // can read: 1.4.0 panicked there, and the module, built with panic=abort,
+  // trapped for good, every later call failing with "recursive use of an
+  // object". Each request answers, and the server is still up after them.
+  const workspace = new wasm.LanguageServer();
+  const ask = (method, params, request = true) =>
+    workspace
+      .handle(JSON.stringify({ jsonrpc: '2.0', ...(request ? { id: ++id } : {}), method, params }))
+      .map((text) => JSON.parse(text));
+  const rootUri = 'file:///ws';
+  ask('initialize', {
+    processId: null,
+    rootUri,
+    workspaceFolders: [{ uri: rootUri, name: 'ws' }],
+    capabilities: { workspace: { diagnostics: { refreshSupport: true } }, textDocument: { diagnostic: {} } },
+  });
+  ask('initialized', {}, false);
+  ask('textDocument/didOpen', {
+    textDocument: {
+      uri: `${rootUri}/.opentide/configurations/paths.toml`,
+      languageId: 'toml',
+      version: 1,
+      text: '[paths.objects]\nrule = "detections/rules/"\n',
+    },
+  }, false);
+  ask('textDocument/didOpen', {
+    textDocument: {
+      uri: `${rootUri}/detections/rules/r.yaml`,
+      languageId: 'yaml',
+      version: 1,
+      text: 'name: r\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000001\n  schema: rule::1.0\n',
+    },
+  }, false);
+  for (let pull = 0; pull < 2; pull++) {
+    const pulled = ask('workspace/diagnostic', { previousResultIds: [] }).find((m) => m.id === id);
+    assert.ok(Array.isArray(pulled?.result?.items), `workspace/diagnostic: ${JSON.stringify(pulled)}`);
+  }
+  const [down] = ask('shutdown', null);
+  assert.equal(down.result, null);
+  console.log('browser artifact: the language server answers workspace/diagnostic in a workspace');
 } else if (mode === 'wasi') {
   const { WASI } = await import('node:wasi');
   const dir = mkdtempSync(join(tmpdir(), 'opentide-wasi-'));

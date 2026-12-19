@@ -27,7 +27,6 @@ members = [
     "crates/opentide-yara",
     "crates/opentide-yaral",
     "crates/opentide-datadog",
-    "crates/opentide-s1ql",
     "crates/opentide-schema-derive",
     "crates/opentide-schema",
     "crates/opentide-workspace",
@@ -48,7 +47,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.3.1"
+version = "1.4.1"
 edition = "2024"
 rust-version = "1.95"
 license = "EUPL-1.2"
@@ -57,36 +56,36 @@ homepage = "https://opentide.org"
 authors = ["opentide"]
 
 [workspace.dependencies]
-opentide-spec = { path = "crates/opentide-spec", version = "=1.3.1" }
-opentide-core = { path = "crates/opentide-core", version = "=1.3.1" }
-opentide-dataset = { path = "crates/opentide-dataset", version = "=1.3.1" }
-opentide-highlight = { path = "crates/opentide-highlight", version = "=1.3.1" }
-opentide-parse = { path = "crates/opentide-parse", version = "=1.3.1" }
-opentide-kql = { path = "crates/opentide-kql", version = "=1.3.1" }
-opentide-spl = { path = "crates/opentide-spl", version = "=1.3.1" }
-opentide-esql = { path = "crates/opentide-esql", version = "=1.3.1" }
-opentide-eql = { path = "crates/opentide-eql", version = "=1.3.1" }
-opentide-kuery = { path = "crates/opentide-kuery", version = "=1.3.1" }
-opentide-lucene = { path = "crates/opentide-lucene", version = "=1.3.1" }
-opentide-falco = { path = "crates/opentide-falco", version = "=1.3.1" }
-opentide-cql = { path = "crates/opentide-cql", version = "=1.3.1" }
-opentide-exabeam = { path = "crates/opentide-exabeam", version = "=1.3.1" }
-opentide-ecs = { path = "crates/opentide-ecs", version = "=1.3.1" }
-opentide-yara = { path = "crates/opentide-yara", version = "=1.3.1" }
-opentide-yaral = { path = "crates/opentide-yaral", version = "=1.3.1" }
-opentide-datadog = { path = "crates/opentide-datadog", version = "=1.3.1" }
-opentide-s1ql = { path = "crates/opentide-s1ql", version = "=1.3.1" }
-opentide-schema = { path = "crates/opentide-schema", version = "=1.3.1" }
-opentide-schema-derive = { path = "crates/opentide-schema-derive", version = "=1.3.1" }
-opentide-workspace = { path = "crates/opentide-workspace", version = "=1.3.1" }
+opentide-spec = { path = "crates/opentide-spec", version = "=1.4.1" }
+opentide-core = { path = "crates/opentide-core", version = "=1.4.1" }
+opentide-dataset = { path = "crates/opentide-dataset", version = "=1.4.1" }
+opentide-highlight = { path = "crates/opentide-highlight", version = "=1.4.1" }
+opentide-parse = { path = "crates/opentide-parse", version = "=1.4.1" }
+opentide-kql = { path = "crates/opentide-kql", version = "=1.4.1" }
+opentide-spl = { path = "crates/opentide-spl", version = "=1.4.1" }
+opentide-esql = { path = "crates/opentide-esql", version = "=1.4.1" }
+opentide-eql = { path = "crates/opentide-eql", version = "=1.4.1" }
+opentide-kuery = { path = "crates/opentide-kuery", version = "=1.4.1" }
+opentide-lucene = { path = "crates/opentide-lucene", version = "=1.4.1" }
+opentide-falco = { path = "crates/opentide-falco", version = "=1.4.1" }
+opentide-cql = { path = "crates/opentide-cql", version = "=1.4.1" }
+opentide-exabeam = { path = "crates/opentide-exabeam", version = "=1.4.1" }
+opentide-ecs = { path = "crates/opentide-ecs", version = "=1.4.1" }
+opentide-yara = { path = "crates/opentide-yara", version = "=1.4.1" }
+opentide-yaral = { path = "crates/opentide-yaral", version = "=1.4.1" }
+opentide-datadog = { path = "crates/opentide-datadog", version = "=1.4.1" }
+opentide-s1ql = { path = "crates/opentide-s1ql", version = "=1.4.1" }
+opentide-schema = { path = "crates/opentide-schema", version = "=1.4.1" }
+opentide-schema-derive = { path = "crates/opentide-schema-derive", version = "=1.4.1" }
+opentide-workspace = { path = "crates/opentide-workspace", version = "=1.4.1" }
 # Without its default `terminal` feature (the terminal UI and the wizard's
 # prompts): the facade's `plugins` feature needs the engines, not a terminal;
 # its `cli` feature turns `terminal` on.
-opentide-cli = { path = "crates/opentide-cli", version = "=1.3.1", default-features = false }
-opentide-compile = { path = "crates/opentide-compile", version = "=1.3.1" }
-opentide-analysis = { path = "crates/opentide-analysis", version = "=1.3.1" }
-opentide-lsp = { path = "crates/opentide-lsp", version = "=1.3.1" }
-opentide-connectors = { path = "crates/opentide-connectors", version = "=1.3.1" }
+opentide-cli = { path = "crates/opentide-cli", version = "=1.4.1", default-features = false }
+opentide-compile = { path = "crates/opentide-compile", version = "=1.4.1" }
+opentide-analysis = { path = "crates/opentide-analysis", version = "=1.4.1" }
+opentide-lsp = { path = "crates/opentide-lsp", version = "=1.4.1" }
+opentide-connectors = { path = "crates/opentide-connectors", version = "=1.4.1" }
 opentide-cassette = { path = "crates/opentide-cassette" }
 # The fuzz targets as plain functions (never shipped): the engine and `cargo xtask fuzz` call it.
 opentide-fuzz = { path = "crates/opentide-fuzz" }

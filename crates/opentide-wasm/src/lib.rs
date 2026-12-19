@@ -6,6 +6,9 @@
 //! 0012), so the module needs no C toolchain and no libc, and imports nothing
 //! but wasm-bindgen's glue.
 
+// Linked for its `js` feature only (Cargo.toml): the clock the engine reads.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use jiff as _;
 use opentide::analysis::{self, LanguageId};
 use wasm_bindgen::prelude::*;
 

@@ -1,1 +1,0 @@
-1. If a script or CI step reads `failure.code` of `opentide --json deploy` (or `ship`) and treats `command_failed` as "a tenant could not be reached", also accept `tenant_unreachable`: the tenant is `tenant`, and `unreachable_tenants` lists every one when several could not be reached. The exit code is unchanged (`1`).
