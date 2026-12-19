@@ -594,6 +594,7 @@ fn escu_forms_splunk_parses() {
         "| eval -time = _time",
         "| eval a=1, -time = _time, b=2",
         "| stats min(-time) as firstTime max(-time) as lastTime",
+        "| stats min(-a_b1) as lo",
         // A parenthesis glued to an alias is part of its name.
         "| stats values(aceFlags) as aceFlags(inheritance) values(x) as y by user",
         "| stats values(eval(if(OperationType==\"%%14675\",AttributeValue,null))) as old_value",
@@ -659,6 +660,8 @@ fn escu_forms_splunk_parses_the_rest() {
         "index=a | convert ctime(*ttime)",
         "index=a | convert ctime(*)",
         "index=a | convert ctime(a*) none(foo*bar) num(_time)",
+        // A `*` after the key's `)` is not the key's: a quoted key is an expression.
+        "index=a | convert ctime(\"_time\") num(a*)",
         "index=a | convert timeformat=\"%H\" ctime(*time)",
         // Empty parentheses glued to a wildcard are part of the term.
         "index=a Processes.process=*GetCurrent()*",
@@ -711,6 +714,9 @@ fn escu_forms_splunk_parses_the_rest() {
         r#"| eval b=if(a IN (,"x"),1,0)"#,
         r#"| where (a="x",)"#,
         r#"| eval z=(a="x",)"#,
+        // A `-` name is a name: no point or sign inside it.
+        "| stats min(-a.b) as lo",
+        "| stats min(-a-b) as lo",
         // "The conversion specifier is invalid. It must be convert_type(key)."
         "index=a | convert ctime(a b)",
         "index=a | convert ctime(*time as x",
