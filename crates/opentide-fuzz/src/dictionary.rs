@@ -31,6 +31,10 @@ pub fn language(target: &str) -> Option<LanguageId> {
 /// Words a language knows that its highlight table does not list: the boolean operators of the
 /// languages whose lexer reads them as words (`tm_extras` colours them from its own pattern),
 /// comparison words and the literals a query is made of.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per language: the table grows with each"
+)]
 fn extra(language: LanguageId) -> &'static [&'static str] {
     match language {
         LanguageId::Spl => &[

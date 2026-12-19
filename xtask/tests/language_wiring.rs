@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use opentide_core::LanguageId;
-use opentide_schema::platforms::PLATFORMS;
+use opentide_schema::platforms::{PLATFORMS, TIDE_SUFFIXES};
 use xtask::languages::{self, EXCEPTIONS};
 
 fn root() -> PathBuf {
@@ -85,7 +85,9 @@ fn every_query_language_has_a_fuzz_target_and_class() {
 
 /// The registry's query files and its offline languages say the same thing:
 /// each suffix `validate query` accepts for a platform is in a language the
-/// platform checks offline, and each of those languages has a suffix.
+/// platform checks offline, and each of those languages has a suffix. Tide's own
+/// suffixes (`TIDE_SUFFIXES`: `.yml` and `.yaml`) are no language's, though HarfangLab
+/// reads a Sigma document under them (`query_file_suffixes_of`).
 #[test]
 fn the_registry_s_suffixes_match_its_offline_languages() {
     let mut mismatched = Vec::new();
@@ -93,6 +95,7 @@ fn the_registry_s_suffixes_match_its_offline_languages() {
         let by_suffix: BTreeSet<&str> = platform
             .query_file_suffixes
             .iter()
+            .filter(|suffix| !TIDE_SUFFIXES.contains(suffix))
             .map(|suffix| LanguageId::from_extension(suffix).map_or("?", LanguageId::as_str))
             .collect();
         let offline: BTreeSet<&str> = platform.offline_languages.iter().copied().collect();

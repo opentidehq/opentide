@@ -1503,7 +1503,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
                 "{lang}"
             );
         }
-        assert_eq!(LANGUAGE_CRATES.len(), 11);
+        assert_eq!(LANGUAGE_CRATES.len(), 12);
     }
 
     #[test]

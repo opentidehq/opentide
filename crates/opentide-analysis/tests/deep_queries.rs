@@ -736,6 +736,10 @@ fn stopped(diagnostics: &[Diagnostic]) -> Vec<&str> {
 }
 
 /// The precedence ladder of each pure-Rust parser.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table row per language: it grows with each"
+)]
 fn ladders() -> [Ladder; 13] {
     [
         Ladder {
