@@ -6170,7 +6170,8 @@ exit: 0
             "exabeam",
             "yaral",
             "cql",
-            "datadog"
+            "datadog",
+            "sigma"
           ],
           "title": "Language",
           "type": "string"
