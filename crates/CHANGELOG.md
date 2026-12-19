@@ -6,6 +6,125 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-19
+
+The engine and language server follow opentide 1.4.0: signal reuse in the editor, UUID references matched exactly, and parser fixes.
+
+### Upgrade
+
+#### Across crates
+
+- If you build a `ReportDeploy`, drop `report`; if you match a `CarbonBlack::deploy_report` result, read its `change`, and `elsewhere` and `left` for the other reports ([#3619](https://github.com/opentidehq/opentide/issues/3619)).
+
+#### `opentide-analysis`
+
+- If you pass a UUID a person typed to `SignalLibrary::signal`, `SignalLibrary::refs` or `Index::signal`, trim it first: they compare it as written.
+
+### Breaking
+
+#### `opentide-connectors`
+
+- **`CarbonBlack::deploy_report` returns `Deployed`.** It holds the rule's `ReportChange`, the other reports the rule's IOC was taken out of (`elsewhere`) and those it could not be taken out of (`left`); `ReportChange::IocRemoved` and `ReportDeploy::report` are removed: a rule's report is titled with its `name` ([#3619](https://github.com/opentidehq/opentide/issues/3619)).
+
+#### `opentide-compile`
+
+- **`carbon_black::Report::report` is removed.** The report's title is `Report::name`, and the deploy body has no `report` member ([#3619](https://github.com/opentidehq/opentide/issues/3619)).
+
+#### `opentide-schema`
+
+- **`CarbonBlackConfig::report` is removed.** A block that sets it fails the model's unknown-key check, which `validate` reports as `carbon_black_report_removed` ([#3619](https://github.com/opentidehq/opentide/issues/3619)).
+
+#### `opentide-analysis`
+
+- **`SignalLibrary::signal` and `SignalLibrary::refs` do not trim the UUID.** A UUID compares by its exact text with ASCII letters folded, so a value with blanks around a UUID names no signal, as `opentide validate` has it ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+
+#### `opentide-workspace`
+
+- **`Index::signal` and the coverage views do not trim the UUID they look up.** A `reuse` or a `detection_model` with blanks around a UUID resolves to no signal: `effective_signals`, `bound_signals`, `bound_owners`, the coverage reports, the object view's links and the catalogue's edges leave it out, where `Index::signal` trimmed its needle and `Index::object` never did ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+
+### Added
+
+#### `opentide-analysis`
+
+- **`tide::SignalLibrary`** is the signal library of the workspace index: every UUID goes to its first claim in index order (threats, objectives, rules by path in byte order; an objective's own UUID before its definitions), whatever its case. `SignalLibrary::new` builds it once, and `SignalLibrary::scoped` with a `SignalScope` (the object folders `validate` reads, which a host gives through `WorkspaceHost::signal_scope`) counts only the files `validate` indexes, each under its folder's family; `resolve` gives a `SignalClaim` (an object or a `SignalDef`), `signal` the definition (the needle trimmed, as `validate` finds it), `signals` the library in order and `refs` the places that name a signal. `SignalDef` (the UUID, name, description, severity, owning objective and position of a definition, with `tlp` and `uuid_range`), `SignalRefKind`, `signal_markdown`, `hover_tide_scoped` and `completions_tide_scoped` are public too ([#587](https://github.com/opentidehq/opentide/issues/587)).
+- **`ObjectRef`, and so `opentide/catalog`'s `refs`, list `objective.signals.N.reuse`** (and the definitions' `uuid` and `parent`), for `objective::1.0` as well ([#587](https://github.com/opentidehq/opentide/issues/587)).
+- **`tide::ReferenceFields` and `tide::is_whole_reference` tell a whole reference from a longer value.** `ReferenceFields::of(source)` reads a buffer's reference fields once, and `is_whole(span, uuid)` says whether the UUID at a byte span is the whole value of its reference, as the buffer parses it, so an escaped blank counts. `is_whole_reference(source, at, uuid)` asks for one offset ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+
+#### `opentide-lsp`
+
+- **Signal UUIDs resolve in the editor.** `textDocument/definition` on a signal UUID (an `objective::1.1` `signals[i].reuse`, a definition's `uuid` or `parent`, a rule's `detection_model`) goes to the `uuid` line of its first definition in the library, the owner `validate` names (only the object files `validate` indexes claim a UUID: a buffer in a subfolder of an objects folder does not); `textDocument/hover` shows its name, owning objective, severity, TLP and description; `textDocument/references` lists its declaration (the library's definition, with `includeDeclaration`), twin definitions, bindings, parents and rules' `detection_model`s, in any letter case. A UUID an object (a threat, an objective, a rule) has first resolves to that object, never to a signal ([#587](https://github.com/opentidehq/opentide/issues/587)).
+- **`textDocument/completion` offers the signal library inside `signals[i].reuse`.** Each item reads `{owner}::{signal}`, inserts the UUID, replaces the value typed and keeps the `reuse:` key, the quote and the flow mapping's brace, and leaves out the definitions the buffer being edited holds and the UUIDs it binds already ([#587](https://github.com/opentidehq/opentide/issues/587)).
+- **The editor checks Splunk search macros.** In a Splunk rule's query, each backtick call resolves against the `[[macros]]` of `platforms/splunk.toml` and the tenants' snapshots, with the `splunk_macro_*` diagnostics at the call; completion after a backtick, hover with the expansion, and go to definition into `splunk.toml`, whose entries get the configuration checks as you type ([#3554](https://github.com/opentidehq/opentide/issues/3554)).
+- **The editor reports `carbon_black_report_removed` and `carbon_black_report_collision`.** A Carbon Black Cloud block that still sets `report`, and two rules that would deploy to one report, are errors as you type, the second on each rule's file ([#3619](https://github.com/opentidehq/opentide/issues/3619)).
+
+#### `opentide-compile`
+
+- **`opentide_compile::dry_run::Request::platforms` and `Request::narrowed_to`: a plan narrowed to several platforms** ([#3591](https://github.com/opentidehq/opentide/issues/3591)). `platforms` names more platforms beside `platform`; the plan covers their union, and every platform when both are empty. `narrowed_to` lists them, each once.
+
+#### `opentide-esql`
+
+- **`removes_column` says whether an ES|QL query clearly leaves a column out** ([#3836](https://github.com/opentidehq/opentide/issues/3836)). It is `true` when `output_columns` knows the columns and the name is not among them, or when a `KEEP` without it, a `DROP` pattern that matches it or a `RENAME` of it removes it while the columns stay unknown, read from the tree; a query that does not parse, or one with a command that may define the name again, is `false`.
+
+### Changed
+
+#### `opentide-connectors`
+
+- **`crowdstrike::Session::delete_detection_rule` returns whether the rule was gone already** ([#3849](https://github.com/opentidehq/opentide/issues/3849)). It returns `Result<bool, ConnectorError>`, `true` when a `DELETE` answered `404` or `409` was followed by a read that confirms the rule gone (`crowdstrike::confirms_gone`, new, whose error `crowdstrike::NotGone` says what the read showed); a rule listed `deleting` is read again, `connector::DELETE_PASSES` (3, new) reads at most. `sentinel_one::SentinelOne::delete_unless_gone` (new) is the deploy's delete, read back the same way after every `DELETE` (`sentinel_one::confirms_gone` and `sentinel_one::NotGone`, new), and sent again while the console still lists a rule a `200` matched, `DELETE_PASSES` passes at most; `delete_rule` sends the `DELETE` alone, as before. `crowdstrike::held_rule` finds the rule by `id` or `rule_id`, and reads a `200` whose only errors have code `404` as no rule.
+- **`sysdig::RuleOutcome` has a `gone` field** ([#3849](https://github.com/opentidehq/opentide/issues/3849)). It is `true` when a delete found its rule gone from Sysdig, confirmed by the rule-name lookup, and wrote nothing. Its `Deployer` then raises `RULE_GONE`. A struct literal of `RuleOutcome` needs the field. `google_secops::client::Client::rule_listed` (new) reads the instance's rule list, every page, for one rule id, and `google_secops::client::names_rule` (new) says whether a rule resource name is that rule's. A DELETION's `NOT_FOUND` is gone only when that list answers without the rule.
+- **`datadog::Session::delete_rule` returns a `datadog::Deleted`** ([#3849](https://github.com/opentidehq/opentide/issues/3849)), `Deleted` for a 2xx or `NotFound { action, resent }` for a `404`, which the deploy confirms against the org's listing before a rule is gone; it returned `bool`. `exabeam::Session::all_rules` (new) lists the tenant's rules unfiltered, each an object with an `id`. `google_secops::client::Client::rule_listed` takes only a JSON object for a page, and refuses any page token it has seen on the listing.
+
+#### `opentide-lsp`
+
+- **Object references resolve in any letter case in the editor.** `textDocument/definition` on a `detection_model`, an `objective.threats` entry or a `threat.chaining[].vector`, `textDocument/references`, document links, inlay hints, the reference lens and document highlights find the object when the UUID differs from the object's own only in case, as `opentide validate` does; `SignalLibrary::object` finds an object by the identifier `validate` indexes it under, as a reference does ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+- **One case fold for UUIDs, the ASCII one.** Letters of ASCII compare without regard to case and every other character is as written, in the editor as in `opentide validate`: `opentide_core::ids::fold_case` is the one definition both use (`SignalLibrary`, `index_object`, `uuid_span`, document highlights), and `x-É` is not `x-é` ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+- **A padded reference names nothing in the editor.** `textDocument/definition`, `textDocument/references`, `textDocument/documentHighlight`, document links and inlay hints find no object or signal for a UUID inside a quoted value with blanks around it, written as spaces or as an escape (`"\t<uuid>"`). `textDocument/references` lists each rule at the field that names the object, not at the first place the file spells its UUID ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+
+#### `opentide-workspace`
+
+- **`Index::object(family, uuid)` finds an object in any case, and `Index::lookup` is removed in favour of `Index::find`.** `Index::find(uuid)` resolves in index order (threat, objective, rule) in any case, where `lookup` tried the rules first and compared the UUID as written. `Index::canonical(uuid)` gives an object's or a signal's own UUID; `Index::get` stays exact, and `index::fold_uuid` is `opentide_core::ids::fold_case` ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+
+#### `opentide-analysis`
+
+- **The hover shows no signal or object for a padded reference.** On a UUID inside a value with blanks around it, `hover_tide` shows no signal or object, and `document_links` and `inlay_hints` leave it out, as `opentide validate` finds none ([#4071](https://github.com/opentidehq/opentide/issues/4071)).
+
+### Fixed
+
+#### `opentide-esql`
+
+- **`HIGHLIGHT ... ON` and `FILLNULL ... ON` take name patterns inside a subquery or a `FORK` branch** ([#3604](https://github.com/opentidehq/opentide/issues/3604)). In `EXPLAIN (FROM a | HIGHLIGHT ON *x, b.*)`, a `FROM (...)` subquery or a branch of `FORK (...)`, `*x` and `b.*` were a syntax error ("expected a name pattern"), because the lexer read the names after `ON` only at the top of the query. They now read as they do there.
+
+#### `opentide-falco`
+
+- **A Falco transformer shows its hover again, with an example Falco loads** ([#3604](https://github.com/opentidehq/opentide/issues/3604)). Hovering `tolower(`, `getopt(`, any other transformer or `val(` showed nothing. Their token includes its `(`, and the lookup did not match it. Two of the examples were also refused by the engine, as libsinsp refuses them: `getopt` and `join` take a list, and `proc.args` and `proc.aname` are one string each. `getopt`'s example is now `getopt((proc.args[0], proc.args[1]), "nt:")[t]`, and `join`'s is `join(",", fd.types)`.
+
+#### `opentide-kuery`
+
+- **The "no implicit `and`" syntax error no longer reads a brace into a value** ([#3604](https://github.com/opentidehq/opentide/issues/3604)). For `(a:1}or b:2)` it said `1}or b` is read as one value. Kibana never reads `{` or `}` into a value, so the error now points at the brace.
+
+#### `opentide-analysis`
+
+- **`backtest::classify` tells an EQL event query and a row-wise ES|QL query from the rest** ([#3836](https://github.com/opentidehq/opentide/issues/3836)). Both were `QueryShape::Unknown` and so replayed run by run. A `<category> where <condition>` EQL query with no pipe is `RowWise`, and so is an ES|QL query that starts with `FROM` and holds only `WHERE`, `EVAL`, `KEEP`, `DROP`, `RENAME`, `DISSECT`, `GROK` and `ENRICH`; every other command, a sequence, a pipe or a subquery is `Aggregating`, and text that does not parse stays `Unknown`. `time_relative` is true for ES|QL that calls `NOW` or has a query parameter, and `rebase` answers `Unsupported` for it.
+- **`tide::SignalLibrary` gives a UUID to the owner `validate` names in the malformed cases** ([#4072](https://github.com/opentidehq/opentide/issues/4072)). `index_object` and `index_value` index an object that writes its UUID only at the top level (`IndexEntry::uuid` is the `metadata.uuid`, else that one, and `IndexEntry::uuid_claimed` is `false` for it: an objective owns its definitions under it and claims nothing, and `IndexEntry::identifier` is the UUID `validate` indexes the object under, which a reference finds it by: `SignalLibrary::object` answers none when a library signal has the UUID, else the object written exactly so, else the first in index order in another case, so a file that writes both a top-level `uuid` and a `metadata.uuid` is found by the first alone), and an identifier that is a number (`uuid: 5` is `5`, as `validate` prints it). A signal definition whose `uuid` is a number is a definition and a claim, so `SignalDef::uuid` is a `Cow<str>`; `ObjectRef` lists a reference field that holds a number. `tests/signal_library_parity.rs` builds `opentide_workspace::Index` and the library on the signal-reuse conformance workspaces and on malformed ones and asserts each signal UUID has the same owner and each reference the same object.
+
+#### `opentide-lucene`
+
+- **`regexp::check` holds its work budget to the 30 ms it documents** ([#3952](https://github.com/opentidehq/opentide/issues/3952)). `WORK_BUDGET` was 8 million units, documented as about 30 ms of one construction and measured at 50 to 100 ms (6 to 11 ns a unit, up to 15 on nested repetitions), and a body is built up to three times (9.x's two readings and 8.19's). It is 3 million units now. A body whose construction needs more returns `Verdict::Unchecked`, which `elasticsearch_problems` reports as "may refuse" or "cannot be checked", never a wrong verdict; a body of 14 nested `+` groups, which 9.x refuses at 5.5 million units, is one of them. The `query_at` fuzz input of the issue spent 14.5 million units across its three constructions and now spends 8.5 million.
+
+#### `opentide-yara`
+
+- **A finding about a parenthesised operand shows the parentheses** ([#3953](https://github.com/opentidehq/opentide/issues/3953)). For `(1) + 1 < 2 == 3` the type error "this operand is a boolean" marked `1) + 1 < 2`, a closing parenthesis without its opening one; it now marks `(1) + 1 < 2`. The same held for an operand of `%`, `~`, `&`, `|`, `^`, `<<`, `>>`, `contains`, `matches`, a quantifier or percentage, an `at` offset, an index and a range's bounds, and for the range of `a .. b` with parenthesised bounds.
+
+#### `opentide-spl`
+
+- **`signature_help` no longer reads a call left open before a `|` as the call the next stage is in.** After `in(ex=main | lookup `, it showed the `in` function's help instead of `lookup`'s. A pipe now ends the calls open in its stage, a `|`, `,` or parenthesis inside a quoted string is text, and a `[` subsearch starts afresh ([#4001](https://github.com/opentidehq/opentide/issues/4001), [#4002](https://github.com/opentidehq/opentide/issues/4002)).
+- **`rename` reads a quoted name glued to the rest of its word as one name, and `IN` takes a macro call as its list.** `rename "Web".* AS *` (ES's `drop_dm_object_name("Web")` expanded) no longer reports `expected `as``, and `dest IN `private_ranges`` in a search or in `where` no longer reports `expected `(` after `IN``. `InClause` gains a `macro_call` accessor: its grammar is `field:FieldRef 'IN' (ValueList | MacroCall)` ([#4026](https://github.com/opentidehq/opentide/issues/4026)).
+- **The SPL grammar reads five more forms of ESCU's detection searches that Splunk 10.6 parses** ([#4030](https://github.com/opentidehq/opentide/issues/4030)). `mstats` is a `TstatsCommand`, its keyword a `tstats` token. `Assignment` takes a leading `-` glued to its name (`-time = _time`). An aggregate reads a `-name` field (`min(-time)`) and an alias with a glued parenthesis (`as aceFlags(inheritance)`, a `FunctionCall`). A search's `IN` list takes a trailing comma. `transaction`'s `startswith=` and `endswith=` take a `SearchGroup` or a `FieldValue` (`OptionValue` has both).
+- **The SPL lexer and grammar read ten more forms of ESCU's detection searches that Splunk 10.6 parses** ([#4030](https://github.com/opentidehq/opentide/issues/4030)). A search word keeps a `"` that an odd run of backslashes escapes (`stops_word`, `escaped_quote`: proved with the rest of the word scan, `cargo xtask verify`; `a=x\\"y` still ends the word at the quote, as Splunk's own parser reads it). `/` may continue a field word. `Glob` takes empty parentheses glued to it, and the word after them (`*GetCurrent()*`), and a `convert` key of glued pieces (`ctime(*ttime)`). `Number` takes a leading `.`, where an operand starts (`.25`). `SearchExpression` takes commas between the terms of a group, a search's `IN` list a leading comma, and `tstats`'s `ByClause` options before its first field. `Identifier` may end in a stray `search_word` quote (`count'`). `stats` reads `.name` as a field (`values(.process_hash)`).
+
+#### `opentide-lsp`
+
+- **The signal library of a document in a root counts the root's configured object folders before its workspace has loaded** ([#4072](https://github.com/opentidehq/opentide/issues/4072)). The scope is read from the root's configuration, once and kept until a configuration file changes, not from the loaded workspace, so a hover, definition, references or completion on a signal answers with the owner `validate` names at once (a file in a subfolder of an objects folder, or outside the folders `paths.toml` names, claims nothing). A document outside every root, and a root whose configuration does not resolve (or broke after its workspace loaded), count every object under its schema's family.
+
 ## [1.3.1] - 2026-12-12
 
 Sysdig's Falco macros and lists are read from `platforms/sysdig.toml`.
@@ -1871,7 +1990,8 @@ The first working server serves KQL, SPL and Tide YAML over stdio and WASM, with
 - **A frozen HighlightSpec with generated editor maps.** Semantic tokens use the standard LSP legend.
 - **Stdio and WASM hosts, with Zed, Helix and Neovim samples.**
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/opentidehq/opentide/releases/tag/v1.4.0
 [1.3.1]: https://github.com/opentidehq/opentide/releases/tag/v1.3.1
 [1.3.0]: https://github.com/opentidehq/opentide/releases/tag/v1.3.0
 [1.2.0]: https://github.com/opentidehq/opentide/releases/tag/v1.2.0

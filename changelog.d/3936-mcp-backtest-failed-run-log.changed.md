@@ -1,1 +1,0 @@
-- **A `backtest_rule` run that writes no result now leaves its log in the MCP server log** ([#3936](https://github.com/opentidehq/opentide/issues/3936)). The call still fails with `command_failed`, but the run's standard error, which names any job left on a tenant, is no longer dropped.

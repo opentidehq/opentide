@@ -1,3 +1,0 @@
-- **ESCU searches that call `drop_dm_object_name("…")` or `IN` with a macro no longer fail `opentide validate`** ([#4026](https://github.com/opentidehq/opentide/issues/4026)). With a Splunk snapshot, 177 of ESCU's 2,267 detection searches were reported as `splunk_macro_expansion`, and 6 more as `spl_parse_error` with or without one, though Splunk runs them:
-  - `rename "Web".* AS *`, what ES's `drop_dm_object_name("Web")` expands to: a quoted name with the rest of the word glued to it is one name, as Splunk reads it.
-  - `dest_ip IN `non_public_ip_blocks``, and `| where x IN `m``: a macro call can be `IN`'s list.

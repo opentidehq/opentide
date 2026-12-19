@@ -1,2 +1,0 @@
-#### `opentide-esql`
-- **`removes_column` says whether an ES|QL query clearly leaves a column out** ([#3836](https://github.com/opentidehq/opentide/issues/3836)). It is `true` when `output_columns` knows the columns and the name is not among them, or when a `KEEP` without it, a `DROP` pattern that matches it or a `RENAME` of it removes it while the columns stay unknown, read from the tree; a query that does not parse, or one with a command that may define the name again, is `false`.

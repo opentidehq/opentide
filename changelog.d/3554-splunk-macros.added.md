@@ -1,5 +1,0 @@
-- **`opentide validate` checks Splunk search macros** ([#3554](https://github.com/opentidehq/opentide/issues/3554)). An organisation's macros are the `[[macros]]` of `platforms/splunk.toml` (splunk-macros-1.0); a Splunk rule's backtick calls resolve for each tenant it deploys to, against the file, then the tenant's snapshot, then the macros Splunk's apps ship, and the SPL engine checks the search with the calls expanded.
-  - `splunk_macro_config`, `splunk_macro_tenant`, `splunk_macro_name`, `splunk_macro_args`, `splunk_macro_duplicate`, `splunk_macro_cycle`: an entry that breaks the file's rules (the `configuration` check)
-  - `splunk_macro_definition`: a definition or `validation` that does not parse on its own
-  - `splunk_macro_call`, `splunk_macro_unknown`, `splunk_macro_arity`, `splunk_macro_not_deployed`, `splunk_macro_not_visible`, `splunk_macro_depth`, `splunk_macro_expansion`: a call in a rule's query that is malformed, does not resolve on a tenant, or breaks the search once expanded
-  - The editor reports the same, completes macro names after a backtick, shows a call's expansion on hover and goes from a call to its entry

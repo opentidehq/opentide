@@ -1,1 +1,0 @@
-- **Defender: removing `alert.recommendation` now clears it on the tenant** ([#3573](https://github.com/opentidehq/opentide/issues/3573)). A deploy of a rule whose block no longer sets a recommendation left the old text in Defender, so the rule was rewritten on every run. The update now sends an empty recommendation.
