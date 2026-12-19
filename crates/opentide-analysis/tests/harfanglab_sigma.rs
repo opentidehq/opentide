@@ -448,3 +448,42 @@ fn the_blocks_text_is_coloured_by_the_sigma_engine() {
     assert_eq!(on_name.len(), 1, "{on_name:?}");
     assert_eq!(on_name[0].capture, "string");
 }
+
+/// The block's `tags` are Sigma's tags in the document deploy sends, so a tag the Sigma
+/// specification refuses (no `namespace.`) is the engine's `sigma_attribute_type` on that tag's
+/// own bytes, whatever else deploy writes (sigma-1.0 lists it for both dialects; the platform
+/// model accepts any string, which is for the specification to settle: the finding's severity is
+/// not asserted here).
+#[test]
+fn a_tag_without_a_namespace_is_reported_on_that_tag() {
+    let source = rule(&block(
+        PROCESS,
+        &[["selection", "Image", "[endswith]", "'\\whoami.exe'"]],
+        "selection",
+    ))
+    .replace(
+        "- attack.execution",
+        "- attack.execution\n      - ransomware\n      - cve.2024-1234\n      - Some_Tag",
+    );
+    let found: Vec<_> = sigma(&source)
+        .into_iter()
+        .map(|f| (f.code, f.path, f.text, f.at))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "sigma_attribute_type".to_owned(),
+                "configurations.harfanglab.tags.1".to_owned(),
+                "ransomware".to_owned(),
+                at(&source, "ransomware", 0),
+            ),
+            (
+                "sigma_attribute_type".to_owned(),
+                "configurations.harfanglab.tags.3".to_owned(),
+                "Some_Tag".to_owned(),
+                at(&source, "Some_Tag", 0),
+            ),
+        ]
+    );
+}
