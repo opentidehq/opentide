@@ -1039,6 +1039,47 @@ mod tests {
         }
     }
 
+    /// A reference already broken in the committed index is not a preview's doing: a newer
+    /// version of the object that holds it, still broken the same way, is kept; one that
+    /// breaks a reference of its own is not.
+    #[test]
+    fn a_reference_broken_before_the_preview_does_not_blame_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = index_of(&[(
+            "rule",
+            "r0",
+            "metadata: {uuid: r0, version: 1}\ndetection_model: gone\nconfigurations: {a: {}}\n",
+        )]);
+        index.refresh_references();
+        write(
+            dir.path(),
+            "a.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "r0", "schema": "rule::1.1", "version": 2}, "detection_model": "gone", "configurations": {"a": {}}}}"#,
+        );
+        let shards = load(dir.path());
+        let (overlaid, skipped) = vet(&index, previews(&index, &shards), &|_, _| Ok(()));
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(
+            object_version(overlaid.objects["rule"]["r0"].root().unwrap()),
+            2
+        );
+
+        // The same rule, now naming another missing object, is the preview's doing.
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "b.json",
+            r#"{"schema": "inflight.shard::1.0", "object": {"metadata": {"uuid": "r0", "schema": "rule::1.1", "version": 2}, "detection_model": "other", "configurations": {"a": {}}}}"#,
+        );
+        let shards = load(dir.path());
+        let (overlaid, skipped) = vet(&index, previews(&index, &shards), &|_, _| Ok(()));
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert_eq!(
+            object_version(overlaid.objects["rule"]["r0"].root().unwrap()),
+            1
+        );
+    }
+
     #[test]
     fn previews_that_do_not_hold_up_are_left_out_and_named() {
         let dir = tempfile::tempdir().unwrap();

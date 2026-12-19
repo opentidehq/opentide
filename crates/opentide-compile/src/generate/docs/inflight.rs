@@ -217,4 +217,43 @@ mod tests {
         assert_eq!(version_number("x"), 0);
         assert_eq!(version_number(" 4 "), 4);
     }
+
+    /// A shard of a family the index holds no objects of is not previewed: it is left out
+    /// without a word (not as a skipped preview), and the shards of the families it does hold
+    /// are overlaid.
+    #[test]
+    fn a_shard_of_a_family_the_index_lacks_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = Index::default();
+        index.objects.entry("threat".to_owned()).or_default();
+        index.overlay(
+            "threat",
+            "t1",
+            std::path::PathBuf::from("t1.yaml"),
+            Arc::new(load("metadata: {uuid: t1, version: 1}\nthreat: {a: 1}\n").unwrap()),
+        );
+        let threat = serde_json::json!({
+            "name": "New",
+            "criticality": "High",
+            "metadata": {
+                "uuid": "t2", "schema": "threat::1.0", "version": 1,
+                "created": "2026-01-01", "modified": "2026-01-01", "tlp": "clear"
+            },
+            "threat": {
+                "description": "d", "severity": "s", "impact": ["i"], "leverage": ["l"],
+                "viability": "v", "terrain": "t", "surface": ["s"], "mitre_attack": ["T1059"]
+            }
+        });
+        std::fs::write(dir.path().join("a.json"), threat.to_string()).unwrap();
+        let rule = serde_json::json!({
+            "metadata": {"uuid": "r1", "schema": "rule::1.1", "version": 1},
+            "configurations": {"a": {}}
+        });
+        std::fs::write(dir.path().join("b.json"), rule.to_string()).unwrap();
+        let (overlaid, skipped) = overlay(&index, dir.path());
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let overlaid = overlaid.expect("the threat is previewed");
+        assert!(overlaid.objects["threat"].contains_key("t2"));
+        assert!(!overlaid.objects.contains_key("rule"));
+    }
 }

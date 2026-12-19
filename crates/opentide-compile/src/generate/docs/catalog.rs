@@ -1487,6 +1487,20 @@ mod tests {
         )
     }
 
+    /// The model check reads each family by its own model: a threat that lacks its `threat`
+    /// block is refused, a valid one and a family it does not know are not.
+    #[test]
+    fn the_model_check_reads_a_threat_by_its_model() {
+        let load = |text: &str| opentide_schema::node::load(text).unwrap();
+        let valid = load(
+            "name: T\ncriticality: High\nmetadata:\n  uuid: t1\n  schema: threat::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-01\n  tlp: clear\nthreat:\n  description: d\n  severity: s\n  impact: [i]\n  leverage: [l]\n  viability: v\n  terrain: t\n  surface: [s]\n  mitre_attack: [T1059]\n",
+        );
+        let invalid = load("name: T\nmetadata:\n  uuid: t1\n  schema: threat::1.0\n  version: 1\n");
+        assert!(check_model("threat", &valid).is_ok());
+        assert!(check_model("threat", &invalid).is_err());
+        assert!(check_model("widget", &invalid).is_ok());
+    }
+
     /// An objective with one definition and one binding, under `schema`.
     fn objective_text(schema: &str) -> String {
         format!(
