@@ -16,6 +16,7 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
+mod catalog_model;
 mod errors;
 mod lexer;
 mod parser;
@@ -25,6 +26,7 @@ mod syntax;
 /// The typed AST of `sigma.ungram`, written by `cargo xtask codegen`.
 #[path = "generated/ast.rs"]
 pub mod ast;
+pub mod catalog;
 
 pub use errors::syntax_diagnostics;
 pub use opentide_parse::SyntaxError;
