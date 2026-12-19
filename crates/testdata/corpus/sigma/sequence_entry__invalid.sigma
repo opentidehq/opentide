@@ -1,0 +1,5 @@
+# prod:sequence_entry invalid
+tags:
+  - a
+  - b
+    c: d

@@ -1,0 +1,15 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"title: 'abc\\nlevel: low\\n\")"
+---
+SOURCE_FILE@0..23
+  DOCUMENT@0..23
+    BLOCK_MAPPING@0..23
+      MAPPING_ENTRY@0..23
+        KEY@0..5
+          PLAIN@0..5 "title"
+        COLON@5..6 ":"
+        WHITESPACE@6..7 " "
+        SCALAR@7..23
+          UNCLOSED_QUOTED@7..23 "'abc\nlevel: low\n"
+6..7: the quoted string is never closed

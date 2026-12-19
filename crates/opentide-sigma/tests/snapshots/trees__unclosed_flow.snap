@@ -1,0 +1,32 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"a: [1, 2\\nb: 3\\n\")"
+---
+SOURCE_FILE@0..14
+  DOCUMENT@0..13
+    BLOCK_MAPPING@0..13
+      MAPPING_ENTRY@0..13
+        KEY@0..1
+          PLAIN@0..1 "a"
+        COLON@1..2 ":"
+        WHITESPACE@2..3 " "
+        FLOW_SEQUENCE@3..13
+          L_BRACK@3..4 "["
+          SCALAR@4..5
+            INT@4..5 "1"
+          COMMA@5..6 ","
+          WHITESPACE@6..7 " "
+          SCALAR@7..8
+            INT@7..8 "2"
+          NEWLINE@8..9 "\n"
+          ERROR@9..10
+            PLAIN@9..10 "b"
+          MAPPING_ENTRY@10..13
+            KEY@10..10
+            COLON@10..11 ":"
+            WHITESPACE@11..12 " "
+            SCALAR@12..13
+              INT@12..13 "3"
+  NEWLINE@13..14 "\n"
+8..9: expected `,` or `]`
+13..14: the flow sequence is never closed: missing `]`

@@ -1,0 +1,5 @@
+# prod:condition valid
+detection:
+  selection:
+    a: b
+  condition: selection

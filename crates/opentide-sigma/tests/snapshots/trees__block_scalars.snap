@@ -1,0 +1,72 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"description: |\\n    line one\\n\\n    line two\\ndetection:\\n    selection:\\n        a: b\\n    condition: >-\\n        selection\\n        and not other\\nlevel: low\\n\")"
+---
+SOURCE_FILE@0..150
+  DOCUMENT@0..149
+    BLOCK_MAPPING@0..149
+      MAPPING_ENTRY@0..41
+        KEY@0..11
+          PLAIN@0..11 "description"
+        COLON@11..12 ":"
+        WHITESPACE@12..13 " "
+        BLOCK_SCALAR@13..41
+          BLOCK_HEADER@13..14 "|"
+          NEWLINE@14..15 "\n"
+          BLOCK_BODY@15..41 "    line one\n\n    line two"
+      NEWLINE@41..42 "\n"
+      MAPPING_ENTRY@42..138
+        KEY@42..51
+          PLAIN@42..51 "detection"
+        COLON@51..52 ":"
+        NEWLINE@52..53 "\n"
+        WHITESPACE@53..57 "    "
+        DETECTION@57..138
+          BLOCK_MAPPING@57..138
+            MAPPING_ENTRY@57..80
+              KEY@57..66
+                PLAIN@57..66 "selection"
+              COLON@66..67 ":"
+              NEWLINE@67..68 "\n"
+              WHITESPACE@68..76 "        "
+              SEARCH_IDENTIFIER@76..80
+                BLOCK_MAPPING@76..80
+                  MAPPING_ENTRY@76..80
+                    FIELD_KEY@76..77
+                      FIELD_NAME@76..77 "a"
+                    COLON@77..78 ":"
+                    WHITESPACE@78..79 " "
+                    SCALAR@79..80
+                      PLAIN@79..80 "b"
+            NEWLINE@80..81 "\n"
+            WHITESPACE@81..85 "    "
+            MAPPING_ENTRY@85..138
+              KEY@85..94
+                PLAIN@85..94 "condition"
+              COLON@94..95 ":"
+              WHITESPACE@95..96 " "
+              CONDITION@96..138
+                BLOCK_HEADER@96..98 ">-"
+                NEWLINE@98..99 "\n"
+                WHITESPACE@99..107 "        "
+                AND_EXPR@107..138
+                  NAME_REF@107..116
+                    NAME@107..116 "selection"
+                  NEWLINE@116..117 "\n"
+                  WHITESPACE@117..125 "        "
+                  AND_KW@125..128 "and"
+                  WHITESPACE@128..129 " "
+                  NOT_EXPR@129..138
+                    NOT_KW@129..132 "not"
+                    WHITESPACE@132..133 " "
+                    NAME_REF@133..138
+                      NAME@133..138 "other"
+      NEWLINE@138..139 "\n"
+      MAPPING_ENTRY@139..149
+        KEY@139..144
+          PLAIN@139..144 "level"
+        COLON@144..145 ":"
+        WHITESPACE@145..146 " "
+        SCALAR@146..149
+          PLAIN@146..149 "low"
+  NEWLINE@149..150 "\n"

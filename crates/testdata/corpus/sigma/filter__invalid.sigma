@@ -1,0 +1,5 @@
+# prod:filter invalid
+filter:
+  rules:
+    - r1
+   selection: a

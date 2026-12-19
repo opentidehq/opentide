@@ -1,0 +1,9 @@
+# prod:detection valid
+title: t
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: '\cmd.exe'
+  condition: selection

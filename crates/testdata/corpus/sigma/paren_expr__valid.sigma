@@ -1,0 +1,5 @@
+# prod:paren_expr valid
+detection:
+  s1:
+    a: b
+  condition: (s1)

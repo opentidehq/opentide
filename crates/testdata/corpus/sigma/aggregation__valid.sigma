@@ -1,0 +1,5 @@
+# prod:aggregation valid
+detection:
+  s1:
+    a: b
+  condition: s1 | count(user) by host > 5

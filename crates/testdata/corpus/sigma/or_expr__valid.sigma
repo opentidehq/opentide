@@ -1,0 +1,7 @@
+# prod:or_expr valid
+detection:
+  s1:
+    a: b
+  s2:
+    c: d
+  condition: s1 or s2

@@ -1,0 +1,3 @@
+# prod:alias_ref valid
+a: &x 1
+b: *x

@@ -1,0 +1,5 @@
+# prod:of_expr valid
+detection:
+  selection_a:
+    a: b
+  condition: 1 of selection_* and all of them

@@ -1,0 +1,85 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"title: Many failed logins\\ncorrelation:\\n    type: event_count\\n    rules:\\n        - 5638f7c0-ac70-491d-8465-2a65075e0d86\\n    group-by:\\n        - Host\\n    timespan: 1h\\n    condition:\\n        gte: 100\\n\")"
+---
+SOURCE_FILE@0..197
+  DOCUMENT@0..196
+    BLOCK_MAPPING@0..196
+      MAPPING_ENTRY@0..25
+        KEY@0..5
+          PLAIN@0..5 "title"
+        COLON@5..6 ":"
+        WHITESPACE@6..7 " "
+        SCALAR@7..25
+          PLAIN@7..25 "Many failed logins"
+      NEWLINE@25..26 "\n"
+      MAPPING_ENTRY@26..196
+        KEY@26..37
+          PLAIN@26..37 "correlation"
+        COLON@37..38 ":"
+        NEWLINE@38..39 "\n"
+        WHITESPACE@39..43 "    "
+        CORRELATION@43..196
+          BLOCK_MAPPING@43..196
+            MAPPING_ENTRY@43..60
+              KEY@43..47
+                PLAIN@43..47 "type"
+              COLON@47..48 ":"
+              WHITESPACE@48..49 " "
+              SCALAR@49..60
+                PLAIN@49..60 "event_count"
+            NEWLINE@60..61 "\n"
+            WHITESPACE@61..65 "    "
+            MAPPING_ENTRY@65..118
+              KEY@65..70
+                PLAIN@65..70 "rules"
+              COLON@70..71 ":"
+              NEWLINE@71..72 "\n"
+              WHITESPACE@72..80 "        "
+              BLOCK_SEQUENCE@80..118
+                SEQUENCE_ENTRY@80..118
+                  DASH@80..81 "-"
+                  WHITESPACE@81..82 " "
+                  SCALAR@82..118
+                    PLAIN@82..118 "5638f7c0-ac70-491d-8465-2a65075e0d86"
+            NEWLINE@118..119 "\n"
+            WHITESPACE@119..123 "    "
+            MAPPING_ENTRY@123..147
+              KEY@123..131
+                PLAIN@123..131 "group-by"
+              COLON@131..132 ":"
+              NEWLINE@132..133 "\n"
+              WHITESPACE@133..141 "        "
+              BLOCK_SEQUENCE@141..147
+                SEQUENCE_ENTRY@141..147
+                  DASH@141..142 "-"
+                  WHITESPACE@142..143 " "
+                  SCALAR@143..147
+                    PLAIN@143..147 "Host"
+            NEWLINE@147..148 "\n"
+            WHITESPACE@148..152 "    "
+            MAPPING_ENTRY@152..164
+              KEY@152..160
+                PLAIN@152..160 "timespan"
+              COLON@160..161 ":"
+              WHITESPACE@161..162 " "
+              SCALAR@162..164
+                DURATION@162..164 "1h"
+            NEWLINE@164..165 "\n"
+            WHITESPACE@165..169 "    "
+            MAPPING_ENTRY@169..196
+              KEY@169..178
+                PLAIN@169..178 "condition"
+              COLON@178..179 ":"
+              NEWLINE@179..180 "\n"
+              WHITESPACE@180..188 "        "
+              CORRELATION_CONDITION@188..196
+                BLOCK_MAPPING@188..196
+                  MAPPING_ENTRY@188..196
+                    KEY@188..191
+                      PLAIN@188..191 "gte"
+                    COLON@191..192 ":"
+                    WHITESPACE@192..193 " "
+                    SCALAR@193..196
+                      INT@193..196 "100"
+  NEWLINE@196..197 "\n"

@@ -1,0 +1,2 @@
+# prod:alias_ref invalid
+b: *x

@@ -1,0 +1,92 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"title: Filter admins\\nlogsource:\\n    category: process_creation\\n    product: windows\\nfilter:\\n    rules:\\n        - 6f3e2987-db24-4c78-a860-b4f4095a7095 # rar\\n    selection:\\n        User|startswith: 'adm_'\\n    condition: selection\\n\")"
+---
+SOURCE_FILE@0..228
+  DOCUMENT@0..227
+    BLOCK_MAPPING@0..227
+      MAPPING_ENTRY@0..20
+        KEY@0..5
+          PLAIN@0..5 "title"
+        COLON@5..6 ":"
+        WHITESPACE@6..7 " "
+        SCALAR@7..20
+          PLAIN@7..20 "Filter admins"
+      NEWLINE@20..21 "\n"
+      MAPPING_ENTRY@21..83
+        KEY@21..30
+          PLAIN@21..30 "logsource"
+        COLON@30..31 ":"
+        NEWLINE@31..32 "\n"
+        WHITESPACE@32..36 "    "
+        LOGSOURCE@36..83
+          BLOCK_MAPPING@36..83
+            MAPPING_ENTRY@36..62
+              KEY@36..44
+                PLAIN@36..44 "category"
+              COLON@44..45 ":"
+              WHITESPACE@45..46 " "
+              SCALAR@46..62
+                PLAIN@46..62 "process_creation"
+            NEWLINE@62..63 "\n"
+            WHITESPACE@63..67 "    "
+            MAPPING_ENTRY@67..83
+              KEY@67..74
+                PLAIN@67..74 "product"
+              COLON@74..75 ":"
+              WHITESPACE@75..76 " "
+              SCALAR@76..83
+                PLAIN@76..83 "windows"
+      NEWLINE@83..84 "\n"
+      MAPPING_ENTRY@84..227
+        KEY@84..90
+          PLAIN@84..90 "filter"
+        COLON@90..91 ":"
+        NEWLINE@91..92 "\n"
+        WHITESPACE@92..96 "    "
+        FILTER@96..227
+          BLOCK_MAPPING@96..227
+            MAPPING_ENTRY@96..149
+              KEY@96..101
+                PLAIN@96..101 "rules"
+              COLON@101..102 ":"
+              NEWLINE@102..103 "\n"
+              WHITESPACE@103..111 "        "
+              BLOCK_SEQUENCE@111..149
+                SEQUENCE_ENTRY@111..149
+                  DASH@111..112 "-"
+                  WHITESPACE@112..113 " "
+                  SCALAR@113..149
+                    PLAIN@113..149 "6f3e2987-db24-4c78-a860-b4f4095a7095"
+            WHITESPACE@149..150 " "
+            COMMENT@150..155 "# rar"
+            NEWLINE@155..156 "\n"
+            WHITESPACE@156..160 "    "
+            MAPPING_ENTRY@160..202
+              KEY@160..169
+                PLAIN@160..169 "selection"
+              COLON@169..170 ":"
+              NEWLINE@170..171 "\n"
+              WHITESPACE@171..179 "        "
+              SEARCH_IDENTIFIER@179..202
+                BLOCK_MAPPING@179..202
+                  MAPPING_ENTRY@179..202
+                    FIELD_KEY@179..194
+                      FIELD_NAME@179..183 "User"
+                      PIPE@183..184 "|"
+                      MODIFIER@184..194 "startswith"
+                    COLON@194..195 ":"
+                    WHITESPACE@195..196 " "
+                    SCALAR@196..202
+                      SQUOTED@196..202 "'adm_'"
+            NEWLINE@202..203 "\n"
+            WHITESPACE@203..207 "    "
+            MAPPING_ENTRY@207..227
+              KEY@207..216
+                PLAIN@207..216 "condition"
+              COLON@216..217 ":"
+              WHITESPACE@217..218 " "
+              CONDITION@218..227
+                NAME_REF@218..227
+                  NAME@218..227 "selection"
+  NEWLINE@227..228 "\n"

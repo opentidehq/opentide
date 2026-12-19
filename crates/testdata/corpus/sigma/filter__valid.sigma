@@ -1,0 +1,7 @@
+# prod:filter valid
+filter:
+  rules:
+    - r1
+  selection:
+    User: admin
+  condition: selection

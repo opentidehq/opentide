@@ -1,0 +1,5 @@
+# prod:condition invalid
+detection:
+  selection:
+    a: b
+  condition: selection )

@@ -1,0 +1,7 @@
+# prod:field_key valid
+detection:
+  selection:
+    Image|endswith|all:
+      - a
+    '|re': b
+  condition: selection

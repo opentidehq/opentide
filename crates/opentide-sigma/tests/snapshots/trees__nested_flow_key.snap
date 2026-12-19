@@ -1,0 +1,33 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"a: {{b: 1}: 2}\\n\")"
+---
+SOURCE_FILE@0..15
+  DOCUMENT@0..14
+    BLOCK_MAPPING@0..14
+      MAPPING_ENTRY@0..14
+        KEY@0..1
+          PLAIN@0..1 "a"
+        COLON@1..2 ":"
+        WHITESPACE@2..3 " "
+        FLOW_MAPPING@3..14
+          L_BRACE@3..4 "{"
+          FLOW_MAPPING@4..10
+            L_BRACE@4..5 "{"
+            MAPPING_ENTRY@5..9
+              KEY@5..6
+                PLAIN@5..6 "b"
+              COLON@6..7 ":"
+              WHITESPACE@7..8 " "
+              SCALAR@8..9
+                INT@8..9 "1"
+            R_BRACE@9..10 "}"
+          ERROR@10..11
+            COLON@10..11 ":"
+          WHITESPACE@11..12 " "
+          MAPPING_ENTRY@12..13
+            KEY@12..13
+              PLAIN@12..13 "2"
+          R_BRACE@13..14 "}"
+  NEWLINE@14..15 "\n"
+10..10: expected `,` or `}`

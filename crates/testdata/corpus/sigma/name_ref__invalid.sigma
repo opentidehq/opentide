@@ -1,0 +1,5 @@
+# prod:name_ref invalid
+detection:
+  s1:
+    a: b
+  condition: s1 s2

@@ -1,0 +1,5 @@
+# prod:search_identifier valid
+detection:
+  selection:
+    a: b
+  condition: selection

@@ -1,0 +1,10 @@
+# prod:correlation valid
+correlation:
+  type: event_count
+  rules:
+    - r1
+  group-by:
+    - Host
+  timespan: 1h
+  condition:
+    gte: 100

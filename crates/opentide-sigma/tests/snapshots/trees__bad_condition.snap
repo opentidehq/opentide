@@ -1,0 +1,51 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"detection:\\n    s:\\n        a: b\\n    condition: s and (not\\n\")"
+---
+SOURCE_FILE@0..57
+  DOCUMENT@0..56
+    BLOCK_MAPPING@0..56
+      MAPPING_ENTRY@0..56
+        KEY@0..9
+          PLAIN@0..9 "detection"
+        COLON@9..10 ":"
+        NEWLINE@10..11 "\n"
+        WHITESPACE@11..15 "    "
+        DETECTION@15..56
+          BLOCK_MAPPING@15..56
+            MAPPING_ENTRY@15..30
+              KEY@15..16
+                PLAIN@15..16 "s"
+              COLON@16..17 ":"
+              NEWLINE@17..18 "\n"
+              WHITESPACE@18..26 "        "
+              SEARCH_IDENTIFIER@26..30
+                BLOCK_MAPPING@26..30
+                  MAPPING_ENTRY@26..30
+                    FIELD_KEY@26..27
+                      FIELD_NAME@26..27 "a"
+                    COLON@27..28 ":"
+                    WHITESPACE@28..29 " "
+                    SCALAR@29..30
+                      PLAIN@29..30 "b"
+            NEWLINE@30..31 "\n"
+            WHITESPACE@31..35 "    "
+            MAPPING_ENTRY@35..56
+              KEY@35..44
+                PLAIN@35..44 "condition"
+              COLON@44..45 ":"
+              WHITESPACE@45..46 " "
+              CONDITION@46..56
+                AND_EXPR@46..56
+                  NAME_REF@46..47
+                    NAME@46..47 "s"
+                  WHITESPACE@47..48 " "
+                  AND_KW@48..51 "and"
+                  WHITESPACE@51..52 " "
+                  PAREN_EXPR@52..56
+                    L_PAREN@52..53 "("
+                    NOT_EXPR@53..56
+                      NOT_KW@53..56 "not"
+  NEWLINE@56..57 "\n"
+56..57: expected a condition after `not`
+56..57: missing `)`

@@ -1,0 +1,20 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"detection:\\n\\tselection: a\\n\")"
+---
+SOURCE_FILE@0..25
+  DOCUMENT@0..24
+    BLOCK_MAPPING@0..24
+      MAPPING_ENTRY@0..10
+        KEY@0..9
+          PLAIN@0..9 "detection"
+        COLON@9..10 ":"
+      NEWLINE@10..11 "\n"
+      ERROR@11..24
+        ERROR_TOKEN@11..12 "\t"
+        PLAIN@12..21 "selection"
+        COLON@21..22 ":"
+        WHITESPACE@22..23 " "
+        PLAIN@23..24 "a"
+  NEWLINE@24..25 "\n"
+10..11: expected a mapping key
