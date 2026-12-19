@@ -215,6 +215,14 @@ opentide validate --strict
 
 See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#140--2026-12-19) for every change.
 
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.4.0/)
+- [crates.io](https://crates.io/crates/opentide/1.4.0)
+- [npm](https://www.npmjs.com/package/@opentide/opentide/v/1.4.0)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.4.0)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.3.1 — 12 December 2026
 
 Sysdig's Falco macros and lists move into `platforms/sysdig.toml`.
