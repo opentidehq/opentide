@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-tenants/send-defender
 ---
-args: opentide --json deploy --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+args: opentide --json deploy --no-verify --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
 exit: 1
 
 ━━━ stdout · json, 1 lines
@@ -129,7 +129,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "update",
@@ -144,7 +145,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "update",
@@ -155,7 +157,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "disable",
@@ -166,7 +169,8 @@ exit: 1
       "reason": "not on the tenant: nothing to disable",
       "seconds": 0.0,
       "status": "skipped",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "delete",
@@ -177,7 +181,8 @@ exit: 1
       "reason": "no rule opentide-00000000-0000-4000-8047-0000000000d5 on the tenant",
       "seconds": 0.0,
       "status": "skipped",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -188,7 +193,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "failed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -199,7 +205,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "failed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "unchanged",
@@ -210,7 +217,8 @@ exit: 1
       "reason": null,
       "seconds": 0.0,
       "status": "deployed",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     }
   ],
   "schema_version": 1,

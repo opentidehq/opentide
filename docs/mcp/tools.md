@@ -46,7 +46,7 @@ Every tool and resource answers for the files as they are on disk at the call. T
 | `deploy_rule` | Deploy a rule | false | true | false | true |
 | `deployment_status` | Deployment status | true | false | true | false |
 
-`validate_query` reads only the workspace offline, but `live: true` contacts the tenant. `run_query` saves no search or rule, yet an Elastic `kuery` runs a rule preview that writes its alerts to the preview index, so it is not read-only. `deploy_rule` is marked for `dry_run: false`, which creates or replaces the rule on the tenant (a repeat can create it twice when no deployment state was recorded); with `dry_run: true`, the default, it only plans.
+`validate_query` reads only the workspace offline, but `live: true` contacts the tenant. `run_query` saves no search or rule, yet an Elastic `kuery` runs a rule preview that writes its alerts to the preview index, so it is not read-only. `deploy_rule` is marked for `dry_run: false`, which creates or replaces the rule on the tenant (a repeat can create it twice when no deployment state was recorded); with `dry_run: true`, the default, it only plans. A deploy that is not a dry run reads each rule back from its tenant once it has written it ([Verification](../cli/deploy.md#verification)): a rule the tenant did not keep as sent is a `deploy_unverified` warning of the command line, and the call can take up to 30 seconds longer for it.
 
 ### Failures and `isError`
 

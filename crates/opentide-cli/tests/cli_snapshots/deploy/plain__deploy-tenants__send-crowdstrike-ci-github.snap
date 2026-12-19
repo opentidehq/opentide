@@ -2,7 +2,7 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/plain/deploy-tenants/send-crowdstrike-ci-github
 ---
-args: opentide deploy --platform crowdstrike --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
+args: opentide deploy --no-verify --platform crowdstrike --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
 exit: 0
 
 ━━━ stdout

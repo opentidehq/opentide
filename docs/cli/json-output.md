@@ -61,6 +61,8 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `no_tenant_reached` | 2 | `validate query --live` sent no query because no configured tenant takes the rules |
 | `query_unverified` | 2 | `validate query --live`: no query was rejected and none timed out, but a tenant answered at least one with a server error or a rate limit, which says nothing about the query. `unverified` lists them |
 | `deploy_bulk_refused` | 2 | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to ([Bulk changes](./deploy.md#bulk-changes)); `bulk` names each tenant, its count and the limit |
+| `deploy_unverified` | 1 | `deploy --strict`: a rule the run wrote is not held by its tenant as sent after the verification window; `differences` on its row names the fields ([Verification](./deploy.md#verification)). Without `--strict` it is a warning |
+| `verify_unreadable` | 1 | `deploy --strict`: a rule the run wrote could not be read back, and none was found different |
 | `drift_found` | 1 | `drift`: at least one object on a tenant differs from what the next deploy would send ([drift](./drift.md#exit-codes)); `--allow-drift` exits `0` |
 | `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back; `drift fix`: some objects could not be read, so they were neither compared nor fixed |
 | `drift_unresolved` | 1 | `drift fix`: some findings had no direction, conflicted, held a value the repository cannot express, or are in a state 1.0 only reports ([drift fix](./drift.md#exit-codes)) |

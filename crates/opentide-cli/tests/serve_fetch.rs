@@ -502,8 +502,10 @@ fn a_deploy_through_the_client_is_the_native_deploy() {
     let _session = session();
     let result = same_through_the_client(&Case {
         fixture: "deploy-tenants",
+        // The cassette holds the writes only, so no read-back.
         argv: &[
             "deploy",
+            "--no-verify",
             "--platform",
             "crowdstrike",
             "--strategy",

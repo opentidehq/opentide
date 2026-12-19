@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from _util import StepSkip, count_by, norm, short
+from _util import StepSkip, count_by, norm, short, verification
 from harness import (
     BACKTEST,
     CONCURRENCY,
@@ -355,6 +355,15 @@ class Lifecycle(ErrorScenarios, StateScenarios, SurfaceScenarios, ScaleScenarios
             f"`{label}` printed no JSON document on stdout (--json purity)",
             exit_code=command.exit_code,
         )
+        # Every deploy of every step: a rule it wrote must have been read back and found as sent
+        # (RFC 0034). A row that is `unverified` or `unreadable` fails the step, with the reason.
+        written, problems = verification(args, command.json)
+        for problem in problems:
+            self.expect(False, f"`{label}` did not verify a rule it wrote: {problem}")
+        if written and self._current is not None:
+            counts = self._current.details.setdefault("verification", {"written": 0, "verified": 0})
+            counts["written"] += written
+            counts["verified"] += written - len(problems)
         return command
 
     # ---------------------------------------------------------------- helpers for steps
@@ -572,6 +581,12 @@ class Lifecycle(ErrorScenarios, StateScenarios, SurfaceScenarios, ScaleScenarios
             summary=command.get("summary"),
         )
         self.expect(command.get("summary", "failed") == 0, "no rule failed")
+        verification = command.get("summary", "verification")
+        self.expect(
+            isinstance(verification, dict) and verification.get("verified") == len(want),
+            "the summary counts every created rule verified",
+            verification=verification,
+        )
         self.expect(
             self.session.count(self.prefix) == len(want),
             "the tenant holds exactly the rules sent",

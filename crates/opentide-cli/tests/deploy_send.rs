@@ -3775,6 +3775,8 @@ fn datadog_records_the_rule_an_unconfirmed_create_made() {
         ws.path(),
         &[
             "deploy",
+            // The stand holds the writes only.
+            "--no-verify",
             "--platform",
             "datadog",
             "--strategy",
@@ -4645,6 +4647,8 @@ fn a_push_deploys_the_rule_it_promotes_to_its_release_tenants() {
     let argv = [
         "--json",
         "deploy",
+        // The stand holds the version and the writes only.
+        "--no-verify",
         "--platform",
         "graylog",
         "--strategy",
@@ -5001,6 +5005,8 @@ fn graylog_deploy(ws: &Path) -> (i32, String) {
         &[
             "--verbose",
             "deploy",
+            // The stand holds the writes only.
+            "--no-verify",
             "--platform",
             "graylog",
             "--strategy",

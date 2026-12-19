@@ -764,6 +764,10 @@ fn apply(
             tenants: vec![tenant.clone()],
             definitions: group.definitions,
             splunk_macros: group.splunk_macros,
+            // No `verify`: a fix reports its own rows and has no channel for
+            // verification warnings, and a read-back window of up to 30 s per
+            // tenant would pass unannounced. The next `opentide drift` is the
+            // check that the fix held (RFC 0034 verifies `deploy`'s runs).
             ..deploy_send::Args::default()
         };
         let sent = deploy_send::run(

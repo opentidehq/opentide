@@ -119,6 +119,31 @@ pub struct Context<'a> {
     pub interrupted: &'a (dyn Fn() -> bool + Sync),
 }
 
+impl Context<'_> {
+    /// What a read of a tenant needs of the run.
+    pub(crate) fn host(&self) -> Host<'_> {
+        Host {
+            env: self.env,
+            proxy: self.proxy,
+            interrupted: self.interrupted,
+        }
+    }
+}
+
+/// What reading a tenant needs of the command that reads it: the
+/// environment, the proxy and Ctrl-C. `opentide drift` and `opentide deploy`
+/// (its verification, [`super::deploy_send`]) each have their own context and
+/// lend these three to the same reads.
+#[derive(Clone, Copy)]
+pub(crate) struct Host<'a> {
+    /// The environment.
+    pub(crate) env: &'a Env,
+    /// `--proxy`.
+    pub(crate) proxy: Option<&'a str>,
+    /// Whether Ctrl-C was pressed.
+    pub(crate) interrupted: &'a (dyn Fn() -> bool + Sync),
+}
+
 /// One rule on one tenant, as the dry run plans it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expected {
@@ -379,7 +404,7 @@ fn body_for(item: &Json, tenant: &str) -> Json {
 /// The id a deploy addresses the rule by on the tenant: the vendor id
 /// deployment state records, for a platform that keeps one; the rule's
 /// UUID otherwise.
-fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
+pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
     if opentide_workspace::state::stores_ids(&expected.platform) {
         opentide_compile::plan::state_id(
             &OsFs,
@@ -663,7 +688,7 @@ pub fn compare(
         return Err(Box::new(plan_failure(&outcome)));
     }
     let wanted = |rule: &Expected| in_scope(args, &platforms, rule);
-    let versions = GraylogVersions::new(&owned, cx);
+    let versions = GraylogVersions::new(&owned, cx.host());
     let expected: Vec<Expected> = expectations(&outcome.payload)
         .into_iter()
         .filter(wanted)
@@ -854,7 +879,7 @@ fn registered(platform: &str) -> Vec<&'static str> {
 /// run does not ask (it compiles for the newest): the body is compiled again
 /// for the version a deploy would read from the tenant ([`GraylogVersions`],
 /// [`preview::graylog_body`]).
-fn with_compiled(
+pub(crate) fn with_compiled(
     mut rule: Expected,
     workspace: &Workspace,
     owned: &Owned,
@@ -906,9 +931,9 @@ const GRAYLOG: &str = "graylog";
 /// `opentide deploy` reads it before any write
 /// ([`opentide_connectors::graylog::Graylog::read_version`]), when a rule
 /// of the tenant first needs it.
-struct GraylogVersions<'a> {
+pub(crate) struct GraylogVersions<'a> {
     owned: &'a Owned,
-    cx: &'a Context<'a>,
+    host: Host<'a>,
     environment: Environment,
     read: std::cell::RefCell<
         IndexMap<String, Result<opentide_compile::graylog::Version, AuditError>>,
@@ -916,11 +941,11 @@ struct GraylogVersions<'a> {
 }
 
 impl<'a> GraylogVersions<'a> {
-    fn new(owned: &'a Owned, cx: &'a Context<'a>) -> Self {
+    pub(crate) fn new(owned: &'a Owned, host: Host<'a>) -> Self {
         Self {
             owned,
-            cx,
-            environment: Environment::from_pairs(cx.env.iter()),
+            host,
+            environment: Environment::from_pairs(host.env.iter()),
             read: std::cell::RefCell::default(),
         }
     }
@@ -928,7 +953,10 @@ impl<'a> GraylogVersions<'a> {
     /// The version `tenant` runs, or why it is not known: the tenant cannot
     /// be opened, or answers its version with a refusal (a version below the
     /// one opentide deploys to included).
-    fn of(&self, tenant: &str) -> Result<opentide_compile::graylog::Version, AuditError> {
+    pub(crate) fn of(
+        &self,
+        tenant: &str,
+    ) -> Result<opentide_compile::graylog::Version, AuditError> {
         if let Some(read) = self.read.borrow().get(tenant) {
             return *read;
         }
@@ -949,7 +977,7 @@ impl<'a> GraylogVersions<'a> {
             &setup,
             &self.environment,
             Resolve::Required,
-            self.cx.proxy,
+            self.host.proxy,
         )
         .map_err(|error| AuditError::of(&error))?;
         let cancel = CancellationToken::new();
@@ -962,7 +990,7 @@ impl<'a> GraylogVersions<'a> {
             opentide_connectors::runtime::block_on(watched(
                 async { Ok(opentide_connectors::graylog::Graylog::read_version(context).await) },
                 &cancel,
-                self.cx.interrupted,
+                self.host.interrupted,
             ))
         });
         match ran {
@@ -1031,7 +1059,8 @@ fn audit_all(
     shards: &inflight::Inflight,
     versions: &GraylogVersions<'_>,
 ) -> Vec<Finding> {
-    let environment = Environment::from_pairs(cx.env.iter());
+    let host = cx.host();
+    let environment = Environment::from_pairs(host.env.iter());
     let mut by_tenant: IndexMap<(String, String), Vec<&Expected>> = IndexMap::new();
     for rule in expected {
         // A disable or a delete with no id recorded: nothing is known to
@@ -1064,24 +1093,10 @@ fn audit_all(
             .get(&platform)
             .and_then(|connector| connector.auditor());
         let Some(auditor) = auditor else {
-            findings.extend(rules.into_iter().map(|rule| Finding {
-                expected: rule.clone(),
-                remote_id: None,
-                state: "unsupported",
-                differences: Vec::new(),
-                // The state says it; the report's text explains it.
-                info: Vec::new(),
-                inflight: None,
-                held: None,
-                reason: None,
-            }));
+            findings.extend(rules.into_iter().map(unsupported));
             continue;
         };
-        let setup = opentide_compile::plan::tenants(&owned.config, &PlatformKey::new(&platform))
-            .iter()
-            .find(|table| table.name == tenant)
-            .and_then(|table| table.setup.as_object().cloned())
-            .unwrap_or_default();
+        let setup = tenant_setup(owned, &platform, &tenant);
         findings.extend(audit_tenant(
             &platform,
             &tenant,
@@ -1090,12 +1105,124 @@ fn audit_all(
             auditor,
             &environment,
             root,
-            cx,
+            host,
             shards,
             versions,
         ));
     }
     findings
+}
+
+/// The finding of a rule on a platform with no read-back.
+pub(crate) fn unsupported(rule: &Expected) -> Finding {
+    Finding {
+        expected: rule.clone(),
+        remote_id: None,
+        state: "unsupported",
+        differences: Vec::new(),
+        // The state says it; the report's text explains it.
+        info: Vec::new(),
+        inflight: None,
+        held: None,
+        reason: None,
+    }
+}
+
+/// The `setup` table of *tenant* of *platform* in the configuration.
+pub(crate) fn tenant_setup(
+    owned: &Owned,
+    platform: &str,
+    tenant: &str,
+) -> opentide_core::json::Object {
+    opentide_compile::plan::tenants(&owned.config, &PlatformKey::new(platform))
+        .iter()
+        .find(|table| table.name == tenant)
+        .and_then(|table| table.setup.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// The findings of *rules* that were not read: each in *state*, for *reason*.
+pub(crate) fn unchecked(rules: &[&Expected], state: &'static str, reason: &str) -> Vec<Finding> {
+    rules
+        .iter()
+        .map(|rule| Finding {
+            expected: (*rule).clone(),
+            remote_id: None,
+            state,
+            differences: Vec::new(),
+            info: Vec::new(),
+            inflight: None,
+            held: None,
+            reason: Some(reason.to_owned()),
+        })
+        .collect()
+}
+
+/// A tenant's connection, opened as a deploy opens it: the client, the
+/// resolved credentials and the identifiers a report masks.
+pub(crate) struct Opened {
+    connected: opentide_connectors::Tenant,
+    http: opentide_connectors::HttpClient,
+    cancel: CancellationToken,
+    identifiers: Vec<String>,
+}
+
+impl Opened {
+    /// Opens *tenant* of *platform*; why it cannot be is the read's reason.
+    ///
+    /// # Errors
+    ///
+    /// The class of the failure, when the tenant's settings or credentials
+    /// do not make a connection.
+    pub(crate) fn open(
+        platform: &str,
+        tenant: &str,
+        setup: &opentide_core::json::Object,
+        environment: &Environment,
+        mode: Resolve,
+        proxy: Option<&str>,
+    ) -> Result<Self, AuditError> {
+        let (connected, http) = opentide_connectors::deploy_connection(
+            platform,
+            tenant,
+            setup,
+            environment,
+            mode,
+            proxy,
+        )
+        .map_err(|error| AuditError::of(&error))?;
+        let identifiers = identifiers(&connected);
+        Ok(Self {
+            connected,
+            http,
+            cancel: CancellationToken::new(),
+            identifiers,
+        })
+    }
+
+    fn context(&self) -> TenantContext<'_> {
+        TenantContext {
+            tenant: &self.connected,
+            http: &self.http,
+            cancel: &self.cancel,
+        }
+    }
+}
+
+/// What the reads of one tenant share, beyond the tenant itself.
+pub(crate) struct Reads<'a> {
+    pub(crate) auditor: &'a dyn Auditor,
+    pub(crate) root: &'a Path,
+    pub(crate) host: Host<'a>,
+    /// The inflight shards a `drifted` rule is compared with too; none for a
+    /// deploy's verification.
+    pub(crate) shards: Option<&'a inflight::Inflight>,
+    pub(crate) versions: &'a GraylogVersions<'a>,
+    /// The id a rule is read under on the tenant; `None`: no id is recorded
+    /// (`not_deployed`).
+    pub(crate) id_of: &'a dyn Fn(&Expected) -> Option<String>,
+    pub(crate) platform: &'a str,
+    pub(crate) tenant: &'a str,
 }
 
 /// One tenant: opened as a deploy opens it, then each rule read back.
@@ -1111,64 +1238,59 @@ fn audit_tenant(
     auditor: &dyn Auditor,
     environment: &Environment,
     root: &Path,
-    cx: &Context<'_>,
+    host: Host<'_>,
     shards: &inflight::Inflight,
     versions: &GraylogVersions<'_>,
 ) -> Vec<Finding> {
-    let unchecked = |state: &'static str, reason: String| -> Vec<Finding> {
-        rules
-            .iter()
-            .map(|rule| Finding {
-                expected: (*rule).clone(),
-                remote_id: None,
-                state,
-                differences: Vec::new(),
-                info: Vec::new(),
-                inflight: None,
-                held: None,
-                reason: Some(reason.clone()),
-            })
-            .collect()
-    };
-    if (cx.interrupted)() {
-        return unchecked("not_reached", "interrupted".into());
+    if (host.interrupted)() {
+        return unchecked(rules, "not_reached", "interrupted");
     }
-    let (connected, http) = match opentide_connectors::deploy_connection(
+    let opened = match Opened::open(
         platform,
         tenant,
         setup,
         environment,
         Resolve::Required,
-        cx.proxy,
+        host.proxy,
     ) {
-        Ok(connection) => connection,
-        Err(error) => return unchecked("not_reached", AuditError::of(&error).reason()),
+        Ok(opened) => opened,
+        Err(error) => return unchecked(rules, "not_reached", &error.reason()),
     };
-    let cancel = CancellationToken::new();
-    let context = TenantContext {
-        tenant: &connected,
-        http: &http,
-        cancel: &cancel,
-    };
-    let ids = identifiers(&connected);
-    let identifiers: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let id_of = |rule: &Expected| remote_id(root, rule);
+    read_tenant(
+        &opened,
+        &Reads {
+            auditor,
+            root,
+            host,
+            shards: Some(shards),
+            versions,
+            id_of: &id_of,
+            platform,
+            tenant,
+        },
+        rules,
+    )
+}
+
+/// Each of *rules* read back on the opened tenant, in order. A failure of the
+/// tenant ends its reads: the rules after it are `not_reached`.
+pub(crate) fn read_tenant(opened: &Opened, reads: &Reads<'_>, rules: &[&Expected]) -> Vec<Finding> {
+    let ids: Vec<&str> = opened.identifiers.iter().map(String::as_str).collect();
     let mut findings = Vec::new();
     // Why the rest of the tenant is not read: a failure of the tenant, or a
     // stop, ends the reads, and no further request is made to it.
     let mut halted: Option<String> = None;
     // A Graylog tenant whose version a deploy could not read is not compared
     // with a body compiled for another: its rules are not read.
-    if platform == GRAYLOG
+    if reads.platform == GRAYLOG
         && rules.iter().any(|rule| !rule.body.is_null())
-        && let Err(error) = versions.of(tenant)
+        && let Err(error) = reads.versions.of(reads.tenant)
     {
-        halted = Some(opentide_connectors::drift::mask(
-            &error.reason(),
-            &identifiers,
-        ));
+        halted = Some(opentide_connectors::drift::mask(&error.reason(), &ids));
     }
     for rule in rules {
-        let Some(id) = remote_id(root, rule) else {
+        let Some(id) = (reads.id_of)(rule) else {
             findings.push(Finding {
                 expected: (*rule).clone(),
                 remote_id: None,
@@ -1196,21 +1318,10 @@ fn audit_tenant(
             });
             continue;
         }
-        let reading = Reading {
-            auditor,
-            context,
-            root,
-            cancel: &cancel,
-            cx,
-            identifiers: &identifiers,
-            shards,
-            platform,
-            tenant,
-        };
-        findings.push(match read_rule(&reading, rule, &id) {
+        findings.push(match read_rule(opened, reads, &ids, rule, &id) {
             Ok(finding) => finding,
             Err(error) => {
-                let (finding, stop) = unread(rule, id, error, &identifiers);
+                let (finding, stop) = unread(rule, id, error, &ids);
                 if stop.is_some() {
                     halted = stop;
                 }
@@ -1221,41 +1332,31 @@ fn audit_tenant(
     findings
 }
 
-/// What one tenant's reads share.
-struct Reading<'a> {
-    auditor: &'a dyn Auditor,
-    context: TenantContext<'a>,
-    root: &'a Path,
-    cancel: &'a CancellationToken,
-    cx: &'a Context<'a>,
-    identifiers: &'a [&'a str],
-    shards: &'a inflight::Inflight,
-    platform: &'a str,
-    tenant: &'a str,
-}
-
 /// *rule* read from the tenant under *id* and compared with the committed
 /// object; one that is `drifted` on a tenant that takes shards is compared
 /// with the shard's version too ([`reconcile`]).
-fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding, AuditError> {
-    let Reading {
-        auditor,
-        context,
-        root,
-        cancel,
-        cx,
-        identifiers,
-        shards,
-        platform,
-        tenant,
-    } = *reading;
-    let recorded = recorded_of(root, platform, tenant, rule);
+fn read_rule(
+    opened: &Opened,
+    reads: &Reads<'_>,
+    identifiers: &[&str],
+    rule: &Expected,
+    id: &str,
+) -> Result<Finding, AuditError> {
+    let context = opened.context();
+    let recorded = recorded_of(reads.root, reads.platform, reads.tenant, rule);
     let request = request_for(rule, id);
     let Audit {
         state,
         differences,
         held,
-    } = read_one(auditor, context, &request, recorded.as_ref(), cancel, cx)?;
+    } = read_one(
+        reads.auditor,
+        context,
+        &request,
+        recorded.as_ref(),
+        &opened.cancel,
+        reads.host,
+    )?;
     let mut finding = Finding {
         expected: rule.clone(),
         remote_id: Some(id.to_owned()),
@@ -1274,16 +1375,19 @@ fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding
     // version instead (a restored rule, a deleted one); held as neither, it
     // is drift.
     if matches!(finding.state, "drifted" | "missing" | "lingering")
-        && let Some(shard) = shards.of(rule).filter(|shard| !shard.added)
+        && let Some(shard) = reads
+            .shards
+            .and_then(|shards| shards.of(rule))
+            .filter(|shard| !shard.added)
     {
-        let recorded = recorded_of(root, platform, tenant, &shard.expected);
+        let recorded = recorded_of(reads.root, reads.platform, reads.tenant, &shard.expected);
         let held = read_one(
-            auditor,
+            reads.auditor,
             context,
             &request_for(&shard.expected, id),
             recorded.as_ref(),
-            cancel,
-            cx,
+            &opened.cancel,
+            reads.host,
         );
         reconcile(&mut finding, &shard.change, held, identifiers);
     }
@@ -1291,7 +1395,7 @@ fn read_rule(reading: &Reading<'_>, rule: &Expected, id: &str) -> Result<Finding
 }
 
 /// What the platform's check is asked of *rule* on the tenant under *id*.
-fn request_for(rule: &Expected, id: &str) -> AuditRequest {
+pub(crate) fn request_for(rule: &Expected, id: &str) -> AuditRequest {
     AuditRequest {
         rule_id: id.to_owned(),
         expect: if rule.action == "delete" {
@@ -1442,13 +1546,13 @@ fn read_one(
     request: &AuditRequest,
     recorded: Option<&opentide_workspace::state::sysdig::Recorded>,
     cancel: &CancellationToken,
-    cx: &Context<'_>,
+    host: Host<'_>,
 ) -> Result<Audit, AuditError> {
     let ran = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(watched(
             async { Ok(auditor.audit_recorded(context, request, recorded).await) },
             cancel,
-            cx.interrupted,
+            host.interrupted,
         ))
     });
     match ran {
