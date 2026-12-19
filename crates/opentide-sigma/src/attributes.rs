@@ -263,11 +263,16 @@ fn attribute(ctx: &Ctx, kind: Document, top: &Top, sink: &mut Sink) {
         "tags" => {
             for tag in strings(top, &shape, false, sink) {
                 if !has_namespace(&tag.text) {
-                    sink.error(
-                        codes::SIGMA_ATTRIBUTE_TYPE,
-                        tag.span,
-                        format!("the tag `{}` has no namespace (`namespace.name`)", tag.text),
-                    );
+                    let message =
+                        format!("the tag `{}` has no namespace (`namespace.name`)", tag.text);
+                    // pySigma refuses such a tag; HarfangLab's model takes free-form
+                    // tags (`ransomware`) and its own loader is not public, so under
+                    // its dialect the departure is a warning (sigma-1.0, diagnostics).
+                    if ctx.dialect == Dialect::HarfangLab {
+                        sink.warning(codes::SIGMA_ATTRIBUTE_TYPE, tag.span, message);
+                    } else {
+                        sink.error(codes::SIGMA_ATTRIBUTE_TYPE, tag.span, message);
+                    }
                 }
             }
         }

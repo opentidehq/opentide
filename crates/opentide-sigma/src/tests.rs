@@ -248,6 +248,22 @@ fn a_dialect_sets_the_severity_of_an_unknown_field() {
     );
 }
 
+/// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
+/// model takes free-form tags (`ransomware`).
+#[test]
+fn a_tag_without_a_namespace_is_a_warning_under_harfanglab_alone() {
+    let source = "title: t\ntags:\n  - ransomware\n  - attack.t1059\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image: x\n  condition: selection\n";
+    let code = codes::SIGMA_ATTRIBUTE_TYPE;
+    assert_eq!(
+        severity_of(source, Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        severity_of(source, Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+}
+
 /// A rule of another taxonomy has its own log sources and fields.
 #[test]
 fn another_taxonomy_is_not_judged() {
