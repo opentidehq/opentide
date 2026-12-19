@@ -196,9 +196,8 @@ fn rules() -> Vec<(&'static str, String)> {
 /// `content` without its `status:` line.
 fn without_status(content: &str) -> String {
     content
-        .lines()
+        .split_inclusive('\n')
         .filter(|line| !line.starts_with("status: "))
-        .map(|line| format!("{line}\n"))
         .collect()
 }
 

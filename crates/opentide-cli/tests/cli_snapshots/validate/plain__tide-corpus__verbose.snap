@@ -6,6 +6,6 @@ args: opentide validate --verbose
 exit: 0
 
 ━━━ stdout
-✓ 12 objects valid · 8 queries · <SECONDS>
+✓ 12 objects valid · 9 queries · <SECONDS>
 
 ━━━ stderr · empty

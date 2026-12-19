@@ -87,7 +87,7 @@ exit: 1
       "object_workers": "<CORES>",
       "objects_checked": 30,
       "parallel": "<CORES>",
-      "queries_checked": 25,
+      "queries_checked": 26,
       "wall_ms": 0.0,
       "workers": "<CORES>"
     },
@@ -100,7 +100,7 @@ exit: 1
     "files": 1,
     "fixable": 0,
     "objects": 30,
-    "queries": 25,
+    "queries": 26,
     "warning_files": 0,
     "warnings": 0
   },

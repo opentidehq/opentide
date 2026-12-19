@@ -1352,11 +1352,8 @@ fn engine_findings(
     // Hunts have no tenants; only the rule block's ES|QL is targeted, and
     // the Elastic block's Kibana KQL (its embedded `not` is text from 9.6,
     // #3124; OpenSearch's dashboards run no Kibana).
-    let targeted = match inj.language {
-        LanguageId::Esql => true,
-        LanguageId::Kuery => inj.platform == "elastic",
-        _ => false,
-    };
+    let targeted = inj.language == LanguageId::Esql
+        || (inj.language == LanguageId::Kuery && inj.platform == "elastic");
     let stack = (rule && targeted)
         .then(|| {
             elastic::stack_target(
@@ -1371,9 +1368,8 @@ fn engine_findings(
         profile: if rule { Profile::Rule } else { Profile::Search },
         stack: stack.as_deref(),
     };
-    // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and
-    // a language this crate does not analyse yet have no engine, and no
-    // findings or tokens.
+    // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and a language
+    // this crate does not analyse yet have no engine, so no findings or tokens.
     let checked = || {
         engines::engine(inj.language)
             .map(|engine| engine.analyze_for(&inj.inner, &setting))
@@ -1443,15 +1439,7 @@ fn engine_findings(
                 .collect();
             (diagnostics, r.tokens)
         }
-        // HarfangLab's `sigma` block, assembled as deploy writes it (harfanglab-1.0): the
-        // dialect is the platform's, and the tokens stay on the block's own text.
-        LanguageId::Sigma => {
-            let r = checked();
-            (
-                r.diagnostics,
-                harfanglab_sigma::tokens_on_assembled(inj, r.tokens),
-            )
-        }
+        LanguageId::Sigma => harfanglab_sigma::on_assembled(inj, checked()),
         LanguageId::Yaral if is_secops_section(inj) => {
             let key = inj.field_path.last().map_or("", String::as_str);
             let found = secops

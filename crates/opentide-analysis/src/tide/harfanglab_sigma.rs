@@ -50,7 +50,7 @@ use crate::tide::yara::{
 };
 use crate::tide::{InjectedQuery, ScalarStyle};
 use opentide_core::tree::{Node, Value};
-use opentide_core::{ByteSpan, LanguageId};
+use opentide_core::{ByteSpan, Diagnostic, LanguageId};
 use opentide_highlight::HighlightToken;
 
 /// The block, from the rule's root.
@@ -281,7 +281,9 @@ impl Assembly<'_> {
             plain_value_safe(&full)
         };
         if safe {
-            pieces.iter().for_each(|p| self.push(p));
+            for p in pieces {
+                self.push(p);
+            }
             return false;
         }
         let first_line = full.split('\n').next().unwrap_or_default();
@@ -589,7 +591,7 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
         real = written(false);
     }
     if real.is_empty() {
-        real = map.clone();
+        real.clone_from(&map);
     }
     let start = real.iter().copied().min()?;
     let end = real.iter().copied().max()? + 1;
@@ -613,6 +615,17 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     })
 }
 
+/// The engine's findings and tokens on an assembled block: the findings as they come (the
+/// engine's ranges are in the assembled text, the caller maps them), the tokens trimmed to the
+/// block's own text.
+pub(crate) fn on_assembled(
+    inj: &InjectedQuery,
+    result: opentide_highlight::AnalyzeResult,
+) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
+    let tokens = tokens_on_assembled(inj, result.tokens);
+    (result.diagnostics, tokens)
+}
+
 /// The tokens of the Sigma engine on an assembled block, on the bytes the author wrote: a
 /// token that starts in text deploy writes (the quote before a value) starts where the block's
 /// own text does, and none runs past the part it starts in. A token with no text of the block
@@ -634,6 +647,10 @@ pub(crate) fn tokens_on_assembled(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::string_slice,
+    reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
+)]
 mod tests {
     use super::*;
     use crate::tide::remap_span;

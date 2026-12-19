@@ -2,6 +2,7 @@
 //! deploy sends (harfanglab-1.0, "Sigma language and dialect", #1561): each finding of the
 //! document is reported on the block field it is about, at the exact bytes of the Tide file.
 
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 #![expect(
     clippy::string_slice,
     reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
