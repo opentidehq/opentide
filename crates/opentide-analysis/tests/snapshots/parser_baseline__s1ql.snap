@@ -675,3 +675,220 @@ s1ql_parse_error error 0:9-0:9 S1QL syntax error: expected ` : ` (with spaces ar
 12..15 property
 16..17 operator
 18..19 number
+== oracles/s1ql/any_quoted_field.s1ql
+s1ql_any_quoted_field error 0:17-0:30 a quoted name in `any()` or `all()` is refused by SentinelOne (HTTP 400 `Expected ")"`); write the name bare, escaping a space as `\ `
+0..3 function.builtin
+3..4 punctuation.bracket
+4..15 property
+15..16 punctuation.delimiter
+17..30 string
+30..31 punctuation.bracket
+32..33 operator
+34..37 string
+== oracles/s1ql/anycase_eq.s1ql
+s1ql_anycase_eq error 0:17-0:26 `=:anycase` matches nothing on a populated field; write `in:anycase ('value')`
+0..16 property
+17..26 operator
+27..40 string
+== oracles/s1ql/backslash_quote.s1ql
+s1ql_parse_error error 0:19-0:20 S1QL syntax error near `'`: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote
+0..16 property
+17..18 operator
+19..20 error
+20..24 property
+== oracles/s1ql/backtick.s1ql
+s1ql_backtick error 0:0-0:18 a backtick-quoted name is refused by SentinelOne (`Don't understand [`]`): write src.process.name bare
+0..18 property
+19..20 operator
+21..24 string
+== oracles/s1ql/bare_negation.s1ql
+s1ql_unparenthesised_negation error 0:0-0:17 `! src.process.name` negates the field, not the comparison: SentinelOne matches nothing or every event; write `!(…)` around the whole comparison
+0..1 operator
+1..17 property
+18..26 keyword
+27..36 string
+== oracles/s1ql/bare_star.s1ql
+s1ql_bare_star error 0:0-0:1 a `*` that is not the left side of `contains` or `matches` is refused by SentinelOne (`Don't understand [*]`); presence is `field = *`
+0..1 operator
+== oracles/s1ql/bracket_key.s1ql
+s1ql_bracket_key error 0:3-0:10 a bracketed key is refused by SentinelOne (HTTP 400); write the key as a path segment
+0..3 property
+3..4 punctuation.bracket
+4..9 string
+9..10 punctuation.bracket
+11..12 operator
+13..16 string
+== oracles/s1ql/contradiction.s1ql
+s1ql_contradiction error 0:12-0:19 `x` is compared with `=` to two different values in an AND: no event carries both, so the rule matches nothing; write `x in (…)` for either
+0..1 property
+2..3 operator
+4..7 string
+8..11 keyword
+12..13 property
+14..15 operator
+16..19 string
+== oracles/s1ql/count_presence.s1ql
+s1ql_unknown_function error 0:0-0:5 `count` is not a function of S1QL 2.0: SentinelOne answers HTTP 400 `Unknown function`
+0..5 function
+5..6 punctuation.bracket
+6..22 property
+23..24 operator
+25..26 operator
+26..27 punctuation.bracket
+28..29 operator
+30..31 number
+== oracles/s1ql/indexed_array.s1ql
+s1ql_indexed_array error 0:9-0:12 `[0]` indexes an array, which SentinelOne refuses (HTTP 400); use the `[*]` wildcard accessor
+0..9 property
+9..10 punctuation.bracket
+10..11 number
+11..12 punctuation.bracket
+12..17 property
+18..19 operator
+20..23 string
+== oracles/s1ql/indexed_array_quoted.s1ql
+s1ql_indexed_array error 0:0-0:8 a quoted indexed array name is refused by SentinelOne (HTTP 400); use the `[*]` wildcard accessor
+0..8 string
+9..10 operator
+11..14 string
+== oracles/s1ql/legacy_operator.s1ql
+s1ql_legacy_operator error 0:17-0:28 `ContainsCIS` is an S1QL 1.0 operator: a 2.0 body accepts it and it never matches
+0..16 property
+17..28 keyword
+29..32 string
+== oracles/s1ql/negation_in_parentheses.s1ql
+s1ql_unparenthesised_negation error 0:1-0:18 `! src.process.name` negates the field, not the comparison: SentinelOne matches nothing or every event; write `!(…)` around the whole comparison
+0..1 punctuation.bracket
+1..2 operator
+2..18 property
+18..19 punctuation.bracket
+20..23 keyword
+24..25 property
+26..27 operator
+28..29 number
+== oracles/s1ql/not_in.s1ql
+s1ql_unparenthesised_negation error 0:2-0:8 `not in` is not a negated comparison in S1QL and matches nothing: negate the comparison, `!(a in …)`
+0..1 property
+2..5 keyword
+6..8 keyword
+9..10 punctuation.bracket
+10..13 string
+13..14 punctuation.delimiter
+15..18 string
+18..19 punctuation.bracket
+== oracles/s1ql/not_star.s1ql
+s1ql_not_star error 0:0-0:21 `field != *` is refused by SentinelOne (HTTP 400); absence is `!(field = *)`
+0..16 property
+17..19 operator
+20..21 operator
+== oracles/s1ql/null_comparison.s1ql
+s1ql_null_comparison error 0:0-0:24 `== null` is refused in a rule body (HTTP 500 `Illegal value [null]`); presence is `field = *`, absence `!(field = *)`
+0..16 property
+17..19 operator
+20..24 constant
+== oracles/s1ql/ok_any_escaped_space.s1ql
+0..3 function.builtin
+3..4 punctuation.bracket
+4..15 property
+15..16 punctuation.delimiter
+17..29 property
+29..30 punctuation.bracket
+31..32 operator
+33..36 string
+== oracles/s1ql/ok_contradiction_accessor.s1ql
+0..9 property
+9..10 punctuation.bracket
+10..11 operator
+11..12 punctuation.bracket
+12..17 property
+18..19 operator
+20..23 string
+24..27 keyword
+28..37 property
+37..38 punctuation.bracket
+38..39 operator
+39..40 punctuation.bracket
+40..45 property
+46..47 operator
+48..51 string
+== oracles/s1ql/ok_contradiction_or.s1ql
+0..1 property
+2..3 operator
+4..7 string
+8..10 keyword
+11..12 property
+13..14 operator
+15..18 string
+== oracles/s1ql/ok_negated_group.s1ql
+0..1 operator
+1..2 punctuation.bracket
+2..18 property
+19..27 keyword
+28..37 string
+37..38 punctuation.bracket
+39..42 keyword
+43..44 operator
+44..45 punctuation.bracket
+45..46 property
+47..49 keyword
+50..51 punctuation.bracket
+51..54 string
+54..55 punctuation.delimiter
+56..59 string
+59..60 punctuation.bracket
+60..61 punctuation.bracket
+== oracles/s1ql/ok_not_null.s1ql
+0..16 property
+17..19 operator
+20..24 constant
+== oracles/s1ql/ok_raw_regex.s1ql
+0..1 property
+2..9 keyword
+10..16 string
+== oracles/s1ql/ok_regex_doubled.s1ql
+0..1 property
+2..9 keyword
+10..16 string
+17..20 keyword
+21..28 string
+== oracles/s1ql/ok_star_contains.s1ql
+s1ql_all_field_search warning 0:0-0:1 `* contains` and `* matches` search every indexed field: valid, but slow in a rule body, and not valid in PowerQuery Alerts
+0..1 operator
+2..10 keyword
+11..21 string
+== oracles/s1ql/pipe.s1ql
+s1ql_pipe_in_rule error 0:6-0:7 a rule body is one filter expression: SentinelOne refuses a `|` and the stages after it (`Don't understand [|]`)
+0..1 property
+2..3 operator
+4..5 number
+6..7 error
+7..8 error
+8..13 error
+13..14 error
+14..15 error
+== oracles/s1ql/regex_backslash.s1ql
+s1ql_regex_backslash error 0:10-0:15 in a `matches` pattern a single backslash is dropped by the string before the regex sees it (`\d` reaches the regex as `d`): double it, `\\d`, or use a raw string
+0..1 property
+2..9 keyword
+10..15 string
+== oracles/s1ql/shortcut_field.s1ql
+s1ql_shortcut_field error 0:0-0:5 `#hash` is a shortcut field: SentinelOne refuses it in a rule body and disables the rule (`Don't understand [#]`); name the field
+0..5 variable
+6..7 operator
+8..13 string
+== oracles/s1ql/unknown_function.s1ql
+s1ql_unknown_function error 0:0-0:5 `round` is not a function of S1QL 2.0: SentinelOne answers HTTP 400 `Unknown function`
+0..5 function
+5..6 punctuation.bracket
+6..7 property
+7..8 punctuation.bracket
+9..10 operator
+11..12 number
+== oracles/s1ql/unknown_function_unlisted.s1ql
+s1ql_unknown_function error 0:0-0:10 `frobnicate` is not a function of S1QL 2.0: SentinelOne answers HTTP 400 `Unknown function`
+0..10 function
+10..11 punctuation.bracket
+11..12 property
+12..13 punctuation.bracket
+14..15 operator
+16..17 number
