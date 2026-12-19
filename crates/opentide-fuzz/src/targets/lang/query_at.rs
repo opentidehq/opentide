@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn the_first_byte_picks_the_language() {
         assert_eq!(drawn(&[0, 0, 0, 0]).0, LanguageId::Kql);
-        for byte in [1u8, 13, 25] {
+        for byte in [1u8, 14, 27] {
             assert_eq!(drawn(&[byte, 0, 0, 0]).0, LanguageId::Spl, "{byte}");
         }
     }

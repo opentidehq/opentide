@@ -150,6 +150,16 @@ parse_external_allocations = 8701
 deploy-plan = 293931346
 deploy-plan_allocations = 1667239
 
+[sigma]
+analyze_corpus = 3068459
+analyze_corpus_allocations = 10567
+analyze_external = 2781149
+analyze_external_allocations = 7176
+parse_corpus = 1627403
+parse_corpus_allocations = 3858
+parse_external = 1405288
+parse_external_allocations = 1497
+
 [spl]
 analyze_corpus = 7024806
 analyze_corpus_allocations = 16647

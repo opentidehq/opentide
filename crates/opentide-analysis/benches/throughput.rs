@@ -178,6 +178,19 @@ const LANGUAGES: &[Language] = &[
             std::hint::black_box(opentide_yaral::parses(s));
         },
     },
+    Language {
+        name: "sigma",
+        id: LanguageId::Sigma,
+        extensions: &["sigma"],
+        corpus: "sigma",
+        // No public rule set is vendored yet (SigmaHQ's, DRL 1.1): the specification's valid
+        // fixtures stand in, one of each form of rule, filter and correlation.
+        external: &["../sigma/valid"],
+        skip: &[],
+        parse: |s| {
+            std::hint::black_box(opentide_sigma::parses(s));
+        },
+    },
 ];
 
 /// The texts under `dir`, its subdirectories included, in path order: each

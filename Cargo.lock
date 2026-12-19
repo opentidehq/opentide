@@ -3950,6 +3950,7 @@ dependencies = [
  "opentide-lucene",
  "opentide-parse",
  "opentide-schema",
+ "opentide-sigma",
  "opentide-spl",
  "opentide-workspace",
  "opentide-yara",
