@@ -1125,6 +1125,23 @@ mod tests {
         assert!(one("5", "5.0"));
         assert!(!one("5", "5.5"));
         assert!(!one("-1", "18446744073709551615"));
+        // Two integers above i64::MAX (read as unsigned) differ by one: the
+        // same f64, so only the exact comparison tells them apart.
+        assert!(!one("18446744073709551615", "18446744073709551614"));
+        assert!(one("18446744073709551615", "18446744073709551615"));
+    }
+
+    #[test]
+    fn a_placeholder_in_a_list_is_not_compared_with_what_the_tenant_holds() {
+        let sent = json(r#"{"l": ["<tenant:z>", "k"]}"#);
+        let held = json(r#"{"l": ["whatever", "k"]}"#);
+        assert!(diff(&sent, &held, &Profile::default()).is_empty());
+        // The item beside it is still compared.
+        let held = json(r#"{"l": ["whatever", "other"]}"#);
+        assert_eq!(
+            paths(&diff(&sent, &held, &Profile::default())),
+            vec![("l[1]".to_owned(), "changed")]
+        );
     }
 
     #[test]

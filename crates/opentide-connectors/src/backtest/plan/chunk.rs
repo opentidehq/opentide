@@ -243,6 +243,22 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_length_is_the_whole_span_even_across_a_midnight_and_a_short_one() {
+        // The span is the step: a short span that crosses a midnight is not
+        // cut there, as a step of a day or more would be.
+        let (start, end) = (ts("2026-12-01T23:00:00Z"), ts("2026-12-02T01:00:00Z"));
+        let chunks = tile(start, end, Duration::ZERO);
+        assert_eq!(chunks, [TimeWindow { start, end }]);
+        // A bound of one chunk holds it.
+        assert_eq!(
+            super::tile(start, end, Duration::ZERO, false, 1)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn an_empty_or_reversed_span_has_no_chunks() {
         let t = ts("2026-12-01T00:00:00Z");
         assert!(tile(t, t, Duration::from_hours(1)).is_empty());

@@ -684,6 +684,30 @@ async fn bins_sum_the_count_field_by_name_into_epoch_aligned_bins() {
 }
 
 #[tokio::test]
+async fn a_bin_row_on_the_first_second_of_the_span_is_counted_and_ones_outside_are_not() {
+    let stand = Stand::start().await;
+    stand.searches("bins_on_edge").await;
+    let bins = stand
+        .backtester()
+        .bins(
+            stand.cx(),
+            &bins_request(window(TEN.0, "2026-12-01T10:08:00Z")),
+        )
+        .await
+        .unwrap();
+    // The span is [start, end): its first second is in, the second before
+    // and the end itself are out.
+    assert_eq!(
+        bins.bins,
+        [Bin {
+            start: at("2026-12-01T10:00:00Z"),
+            count: 7,
+            group: vec!["alice".to_owned()],
+        }]
+    );
+}
+
+#[tokio::test]
 async fn a_bin_answer_without_the_count_field_or_with_a_negative_one_is_an_error() {
     for name in ["bins_no_count", "bins_negative_count"] {
         let stand = Stand::start().await;

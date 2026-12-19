@@ -1393,6 +1393,39 @@ fn the_live_callers_are_named() {
     assert_eq!(callers, ["saved search 'One' (app search)"]);
 }
 
+#[test]
+fn the_macro_itself_is_not_its_own_caller_but_another_that_calls_it_is() {
+    let stand = Stand::new();
+    // A definition that names itself: still not a caller of itself.
+    stand.hold(json!({
+        "name": "corp_local",
+        "acl": {"app": "search", "sharing": "app"},
+        "content": {"definition": "`corp_local` | head 1"},
+    }));
+    stand.hold(json!({
+        "name": "corp_other",
+        "acl": {"app": "search", "sharing": "app"},
+        "content": {"definition": "`corp_local` | head 2"},
+    }));
+    let callers = on_tenant(&stand, async |splunk, cx| {
+        splunk
+            .macro_callers(cx, &Identity::new("search", "corp_local", 0), "app")
+            .await
+    })
+    .unwrap();
+    assert_eq!(callers, ["macro 'corp_other' (app search)"]);
+}
+
+#[test]
+fn a_macro_error_displays_its_message() {
+    let error = macros::MacroError {
+        code: "x",
+        status: Some(409),
+        message: "the macro is held elsewhere".to_owned(),
+    };
+    assert_eq!(error.to_string(), "the macro is held elsewhere");
+}
+
 // ---- the state file --------------------------------------------------------
 
 #[test]
