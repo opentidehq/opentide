@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use opentide_sigma::{debug_roundtrip, syntax_diagnostics};
+use opentide_sigma::{Dialect, debug_roundtrip, findings, syntax_diagnostics};
 
 const N: usize = 20_000;
 
@@ -31,22 +31,33 @@ fn time(source: &str) -> Duration {
     start.elapsed()
 }
 
-/// The best of [`RUNS`] parses of each of `small` and `large`, alternated so that a busy spell
+/// One run of the checks over `source` (the standard dialect), timed.
+fn time_checks(source: &str) -> Duration {
+    let start = Instant::now();
+    std::hint::black_box(findings(source, Dialect::Standard));
+    start.elapsed()
+}
+
+/// The best of [`RUNS`] runs of each of `small` and `large`, alternated so that a busy spell
 /// slows both sizes alike.
-fn measure(small: &str, large: &str) -> (Duration, Duration) {
+fn measure(timed: fn(&str) -> Duration, small: &str, large: &str) -> (Duration, Duration) {
     let (mut best_small, mut best_large) = (Duration::MAX, Duration::MAX);
     for _ in 0..RUNS {
-        best_small = best_small.min(time(small));
-        best_large = best_large.min(time(large));
+        best_small = best_small.min(timed(small));
+        best_large = best_large.min(timed(large));
     }
     (best_small, best_large)
 }
 
 fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
+    grows_linearly_by(time, name, build);
+}
+
+fn grows_linearly_by(timed: fn(&str) -> Duration, name: &str, build: impl Fn(usize) -> String) {
     let (small_source, large_source) = (build(N), build(4 * N));
     let mut seen = Vec::with_capacity(MEASUREMENTS);
     for _ in 0..MEASUREMENTS {
-        let (small, large) = measure(&small_source, &large_source);
+        let (small, large) = measure(timed, &small_source, &large_source);
         // 4x the input: linear is about 4x; quadratic would be 16x. Allow 8x, and a floor so
         // that a run too fast to time does not fail.
         let bound = small.saturating_mul(8).max(Duration::from_millis(50));
@@ -143,5 +154,31 @@ fn long_valid_inputs_are_linear() {
     ];
     for (name, build) in cases {
         grows_linearly(name, build);
+    }
+}
+
+/// A detection of the identifiers `names`, and `condition`.
+fn detection_of(names: &[String], condition: &str) -> String {
+    let mut text = String::from("detection:\n");
+    for name in names {
+        text.push_str(&format!("  {name}:\n    a: b\n"));
+    }
+    text.push_str(&format!("  condition: {condition}\n"));
+    text
+}
+
+#[test]
+fn the_checks_of_a_long_condition_are_linear() {
+    let cases: [Case; 1] = [
+        // One long identifier against a pattern with a wildcard inside whose tail almost matches
+        // it everywhere: a backtracking glob is quadratic in the two lengths.
+        ("a pattern against a long identifier", |n| {
+            let name = "a".repeat(n);
+            let pattern = format!("a*{}b", "a".repeat(n / 2));
+            detection_of(&[name], &format!("1 of {pattern}"))
+        }),
+    ];
+    for (name, build) in cases {
+        grows_linearly_by(time_checks, name, build);
     }
 }

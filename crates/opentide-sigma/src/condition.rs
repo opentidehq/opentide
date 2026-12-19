@@ -324,28 +324,30 @@ fn select(
 }
 
 /// Whether `name` matches `pattern`, `*` standing for any run of characters.
+///
+/// Linear in the two lengths together: the pattern is its literal segments between the stars, the
+/// first must start the name, the last must end it, and each segment between is found at its
+/// first occurrence after the one before (`str::find` is two-way, linear in what it reads). The
+/// leftmost occurrence leaves the most room for the segments after it, so greedy is complete. A
+/// glob that backtracks to the last star on a mismatch is quadratic (`a*aaa…ab` against `aaa…`).
 pub(crate) fn glob(pattern: &str, name: &str) -> bool {
-    let p = pattern.as_bytes();
-    let n = name.as_bytes();
-    let (mut pi, mut ni) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while ni < n.len() {
-        if p.get(pi) == Some(&b'*') {
-            star = Some((pi, ni));
-            pi += 1;
-        } else if p.get(pi) == n.get(ni) {
-            pi += 1;
-            ni += 1;
-        } else if let Some((sp, sn)) = star {
-            pi = sp + 1;
-            ni = sn + 1;
-            star = Some((sp, sn + 1));
-        } else {
-            return false;
+    let mut segments = pattern.split('*');
+    let first = segments.next().unwrap_or_default();
+    let Some(rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    // No star: the pattern is the name.
+    let Some(last) = segments.next_back() else {
+        return rest.is_empty();
+    };
+    let Some(mut rest) = rest.strip_suffix(last) else {
+        return false;
+    };
+    for segment in segments.filter(|s| !s.is_empty()) {
+        match rest.find(segment) {
+            Some(at) => rest = rest.get(at + segment.len()..).unwrap_or_default(),
+            None => return false,
         }
     }
-    while p.get(pi) == Some(&b'*') {
-        pi += 1;
-    }
-    pi == p.len()
+    true
 }

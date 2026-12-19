@@ -333,3 +333,39 @@ fn properties_on_a_key_line_leave_the_collection_to_the_next_lines() {
         assert!(!parses(source), "{source:?}");
     }
 }
+
+/// The glob the selectors use, against the plain recursive definition of `*`, on every pattern
+/// and name of up to five characters over `a`, `b` and `*` (names have no star).
+#[test]
+fn a_glob_matches_as_the_recursive_definition_does() {
+    fn reference(pattern: &[u8], name: &[u8]) -> bool {
+        match pattern.split_first() {
+            None => name.is_empty(),
+            Some((b'*', rest)) => (0..=name.len()).any(|n| reference(rest, &name[n..])),
+            Some((c, rest)) => name.first() == Some(c) && reference(rest, &name[1..]),
+        }
+    }
+    fn words(alphabet: &[u8], up_to: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..up_to {
+            layer = layer
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |&c| format!("{w}{}", c as char)))
+                .collect();
+            all.extend(layer.iter().cloned());
+        }
+        all
+    }
+    let patterns = words(b"ab*", 5);
+    let names = words(b"ab", 5);
+    for pattern in &patterns {
+        for name in &names {
+            assert_eq!(
+                crate::condition::glob(pattern, name),
+                reference(pattern.as_bytes(), name.as_bytes()),
+                "`{pattern}` against `{name}`"
+            );
+        }
+    }
+}
