@@ -90,7 +90,11 @@ specification's table gives under the dialect), `tests/ast_conformance.rs` (the 
 files and broken inputs), `tests/parser_depth.rs` (a million characters of every token class on a
 1 MB stack, nesting past the limit) and `tests/long_runs.rs` (growth n against 4n, never absolute
 time). `tests/sweep.rs` is ignored: it reads the rules under `$SIGMA_SWEEP_DIR` (SigmaHQ's
-repository, which this one does not carry) and asserts that each parses without an error.
+repository, which this one does not carry): `every_rule_parses` asserts that each file parses
+without an error, `every_rule_checks` runs the checks (standard dialect) over the `rules*` folders
+and prints the files with an error or a warning and each code with its count and first file; it
+fails on any error, since pySigma loads every one of those rules. A subset of those rules, with
+fault twins, is held by `opentide-analysis`'s `tests/external_sigma.rs`.
 
 ## The checks
 

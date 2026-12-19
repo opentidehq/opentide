@@ -442,7 +442,7 @@ fn sigma_nest_past_its_limit_is_one_error() {
         sigma(&"(".repeat(200_000)),
         sigma(&"not (".repeat(50_000)),
         format!("a: {}", "[".repeat(200_000)),
-        "a:\n".repeat(1).repeat(1) + &"- ".repeat(200_000),
+        format!("a:\n{}", "- ".repeat(200_000)),
     ] {
         let diagnostics =
             on_small_stack("sigma nest past the limit", move || sigma_diagnostics(&q));

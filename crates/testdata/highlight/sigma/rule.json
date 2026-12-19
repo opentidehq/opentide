@@ -1,0 +1,1260 @@
+{
+  "language_id": "sigma",
+  "tokens": [
+    {
+      "span": {
+        "start": 0,
+        "end": 5
+      },
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 0
+        },
+        "end": {
+          "line": 0,
+          "character": 5
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 5,
+        "end": 6
+      },
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 5
+        },
+        "end": {
+          "line": 0,
+          "character": 6
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 7,
+        "end": 25
+      },
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 7
+        },
+        "end": {
+          "line": 0,
+          "character": 25
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 26,
+        "end": 28
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 0
+        },
+        "end": {
+          "line": 1,
+          "character": 2
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 28,
+        "end": 29
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 2
+        },
+        "end": {
+          "line": 1,
+          "character": 3
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 30,
+        "end": 66
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 4
+        },
+        "end": {
+          "line": 1,
+          "character": 40
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 67,
+        "end": 73
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 0
+        },
+        "end": {
+          "line": 2,
+          "character": 6
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 73,
+        "end": 74
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 6
+        },
+        "end": {
+          "line": 2,
+          "character": 7
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 75,
+        "end": 79
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 8
+        },
+        "end": {
+          "line": 2,
+          "character": 12
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 80,
+        "end": 89
+      },
+      "range": {
+        "start": {
+          "line": 3,
+          "character": 0
+        },
+        "end": {
+          "line": 3,
+          "character": 9
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 89,
+        "end": 90
+      },
+      "range": {
+        "start": {
+          "line": 3,
+          "character": 9
+        },
+        "end": {
+          "line": 3,
+          "character": 10
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 95,
+        "end": 103
+      },
+      "range": {
+        "start": {
+          "line": 4,
+          "character": 4
+        },
+        "end": {
+          "line": 4,
+          "character": 12
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 103,
+        "end": 104
+      },
+      "range": {
+        "start": {
+          "line": 4,
+          "character": 12
+        },
+        "end": {
+          "line": 4,
+          "character": 13
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 105,
+        "end": 121
+      },
+      "range": {
+        "start": {
+          "line": 4,
+          "character": 14
+        },
+        "end": {
+          "line": 4,
+          "character": 30
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 126,
+        "end": 133
+      },
+      "range": {
+        "start": {
+          "line": 5,
+          "character": 4
+        },
+        "end": {
+          "line": 5,
+          "character": 11
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 133,
+        "end": 134
+      },
+      "range": {
+        "start": {
+          "line": 5,
+          "character": 11
+        },
+        "end": {
+          "line": 5,
+          "character": 12
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 135,
+        "end": 142
+      },
+      "range": {
+        "start": {
+          "line": 5,
+          "character": 13
+        },
+        "end": {
+          "line": 5,
+          "character": 20
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 143,
+        "end": 152
+      },
+      "range": {
+        "start": {
+          "line": 6,
+          "character": 0
+        },
+        "end": {
+          "line": 6,
+          "character": 9
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 152,
+        "end": 153
+      },
+      "range": {
+        "start": {
+          "line": 6,
+          "character": 9
+        },
+        "end": {
+          "line": 6,
+          "character": 10
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 158,
+        "end": 167
+      },
+      "range": {
+        "start": {
+          "line": 7,
+          "character": 4
+        },
+        "end": {
+          "line": 7,
+          "character": 13
+        }
+      },
+      "capture": "constant",
+      "token_type": 12
+    },
+    {
+      "span": {
+        "start": 167,
+        "end": 168
+      },
+      "range": {
+        "start": {
+          "line": 7,
+          "character": 13
+        },
+        "end": {
+          "line": 7,
+          "character": 14
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 177,
+        "end": 182
+      },
+      "range": {
+        "start": {
+          "line": 8,
+          "character": 8
+        },
+        "end": {
+          "line": 8,
+          "character": 13
+        }
+      },
+      "capture": "variable",
+      "token_type": 7
+    },
+    {
+      "span": {
+        "start": 182,
+        "end": 183
+      },
+      "range": {
+        "start": {
+          "line": 8,
+          "character": 13
+        },
+        "end": {
+          "line": 8,
+          "character": 14
+        }
+      },
+      "capture": "operator.pipe",
+      "token_type": 3
+    },
+    {
+      "span": {
+        "start": 183,
+        "end": 191
+      },
+      "range": {
+        "start": {
+          "line": 8,
+          "character": 14
+        },
+        "end": {
+          "line": 8,
+          "character": 22
+        }
+      },
+      "capture": "function",
+      "token_type": 4
+    },
+    {
+      "span": {
+        "start": 191,
+        "end": 192
+      },
+      "range": {
+        "start": {
+          "line": 8,
+          "character": 22
+        },
+        "end": {
+          "line": 8,
+          "character": 23
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 193,
+        "end": 210
+      },
+      "range": {
+        "start": {
+          "line": 8,
+          "character": 24
+        },
+        "end": {
+          "line": 8,
+          "character": 41
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 219,
+        "end": 230
+      },
+      "range": {
+        "start": {
+          "line": 9,
+          "character": 8
+        },
+        "end": {
+          "line": 9,
+          "character": 19
+        }
+      },
+      "capture": "variable",
+      "token_type": 7
+    },
+    {
+      "span": {
+        "start": 230,
+        "end": 231
+      },
+      "range": {
+        "start": {
+          "line": 9,
+          "character": 19
+        },
+        "end": {
+          "line": 9,
+          "character": 20
+        }
+      },
+      "capture": "operator.pipe",
+      "token_type": 3
+    },
+    {
+      "span": {
+        "start": 231,
+        "end": 239
+      },
+      "range": {
+        "start": {
+          "line": 9,
+          "character": 20
+        },
+        "end": {
+          "line": 9,
+          "character": 28
+        }
+      },
+      "capture": "function",
+      "token_type": 4
+    },
+    {
+      "span": {
+        "start": 239,
+        "end": 240
+      },
+      "range": {
+        "start": {
+          "line": 9,
+          "character": 28
+        },
+        "end": {
+          "line": 9,
+          "character": 29
+        }
+      },
+      "capture": "operator.pipe",
+      "token_type": 3
+    },
+    {
+      "span": {
+        "start": 240,
+        "end": 243
+      },
+      "range": {
+        "start": {
+          "line": 9,
+          "character": 29
+        },
+        "end": {
+          "line": 9,
+          "character": 32
+        }
+      },
+      "capture": "function",
+      "token_type": 4
+    },
+    {
+      "span": {
+        "start": 243,
+        "end": 244
+      },
+      "range": {
+        "start": {
+          "line": 9,
+          "character": 32
+        },
+        "end": {
+          "line": 9,
+          "character": 33
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 257,
+        "end": 258
+      },
+      "range": {
+        "start": {
+          "line": 10,
+          "character": 12
+        },
+        "end": {
+          "line": 10,
+          "character": 13
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 259,
+        "end": 266
+      },
+      "range": {
+        "start": {
+          "line": 10,
+          "character": 14
+        },
+        "end": {
+          "line": 10,
+          "character": 21
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 279,
+        "end": 280
+      },
+      "range": {
+        "start": {
+          "line": 11,
+          "character": 12
+        },
+        "end": {
+          "line": 11,
+          "character": 13
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 281,
+        "end": 289
+      },
+      "range": {
+        "start": {
+          "line": 11,
+          "character": 14
+        },
+        "end": {
+          "line": 11,
+          "character": 22
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 298,
+        "end": 309
+      },
+      "range": {
+        "start": {
+          "line": 12,
+          "character": 8
+        },
+        "end": {
+          "line": 12,
+          "character": 19
+        }
+      },
+      "capture": "variable",
+      "token_type": 7
+    },
+    {
+      "span": {
+        "start": 309,
+        "end": 310
+      },
+      "range": {
+        "start": {
+          "line": 12,
+          "character": 19
+        },
+        "end": {
+          "line": 12,
+          "character": 20
+        }
+      },
+      "capture": "operator.pipe",
+      "token_type": 3
+    },
+    {
+      "span": {
+        "start": 310,
+        "end": 312
+      },
+      "range": {
+        "start": {
+          "line": 12,
+          "character": 20
+        },
+        "end": {
+          "line": 12,
+          "character": 22
+        }
+      },
+      "capture": "function",
+      "token_type": 4
+    },
+    {
+      "span": {
+        "start": 312,
+        "end": 313
+      },
+      "range": {
+        "start": {
+          "line": 12,
+          "character": 22
+        },
+        "end": {
+          "line": 12,
+          "character": 23
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 314,
+        "end": 333
+      },
+      "range": {
+        "start": {
+          "line": 12,
+          "character": 24
+        },
+        "end": {
+          "line": 12,
+          "character": 43
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 338,
+        "end": 349
+      },
+      "range": {
+        "start": {
+          "line": 13,
+          "character": 4
+        },
+        "end": {
+          "line": 13,
+          "character": 15
+        }
+      },
+      "capture": "constant",
+      "token_type": 12
+    },
+    {
+      "span": {
+        "start": 349,
+        "end": 350
+      },
+      "range": {
+        "start": {
+          "line": 13,
+          "character": 15
+        },
+        "end": {
+          "line": 13,
+          "character": 16
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 351,
+        "end": 353
+      },
+      "range": {
+        "start": {
+          "line": 13,
+          "character": 17
+        },
+        "end": {
+          "line": 13,
+          "character": 19
+        }
+      },
+      "capture": "type",
+      "token_type": 6
+    },
+    {
+      "span": {
+        "start": 362,
+        "end": 366
+      },
+      "range": {
+        "start": {
+          "line": 14,
+          "character": 8
+        },
+        "end": {
+          "line": 14,
+          "character": 12
+        }
+      },
+      "capture": "variable",
+      "token_type": 7
+    },
+    {
+      "span": {
+        "start": 366,
+        "end": 367
+      },
+      "range": {
+        "start": {
+          "line": 14,
+          "character": 12
+        },
+        "end": {
+          "line": 14,
+          "character": 13
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 368,
+        "end": 374
+      },
+      "range": {
+        "start": {
+          "line": 14,
+          "character": 14
+        },
+        "end": {
+          "line": 14,
+          "character": 20
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 379,
+        "end": 387
+      },
+      "range": {
+        "start": {
+          "line": 15,
+          "character": 4
+        },
+        "end": {
+          "line": 15,
+          "character": 12
+        }
+      },
+      "capture": "constant",
+      "token_type": 12
+    },
+    {
+      "span": {
+        "start": 387,
+        "end": 388
+      },
+      "range": {
+        "start": {
+          "line": 15,
+          "character": 12
+        },
+        "end": {
+          "line": 15,
+          "character": 13
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 397,
+        "end": 398
+      },
+      "range": {
+        "start": {
+          "line": 16,
+          "character": 8
+        },
+        "end": {
+          "line": 16,
+          "character": 9
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 399,
+        "end": 404
+      },
+      "range": {
+        "start": {
+          "line": 16,
+          "character": 10
+        },
+        "end": {
+          "line": 16,
+          "character": 15
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 409,
+        "end": 418
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 4
+        },
+        "end": {
+          "line": 17,
+          "character": 13
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 418,
+        "end": 419
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 13
+        },
+        "end": {
+          "line": 17,
+          "character": 14
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 420,
+        "end": 429
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 15
+        },
+        "end": {
+          "line": 17,
+          "character": 24
+        }
+      },
+      "capture": "constant",
+      "token_type": 12
+    },
+    {
+      "span": {
+        "start": 430,
+        "end": 433
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 25
+        },
+        "end": {
+          "line": 17,
+          "character": 28
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 434,
+        "end": 437
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 29
+        },
+        "end": {
+          "line": 17,
+          "character": 32
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 438,
+        "end": 439
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 33
+        },
+        "end": {
+          "line": 17,
+          "character": 34
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 440,
+        "end": 442
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 35
+        },
+        "end": {
+          "line": 17,
+          "character": 37
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 443,
+        "end": 450
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 38
+        },
+        "end": {
+          "line": 17,
+          "character": 45
+        }
+      },
+      "capture": "constant",
+      "token_type": 12
+    },
+    {
+      "span": {
+        "start": 450,
+        "end": 451
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 45
+        },
+        "end": {
+          "line": 17,
+          "character": 46
+        }
+      },
+      "capture": "operator",
+      "token_type": 2
+    },
+    {
+      "span": {
+        "start": 452,
+        "end": 454
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 47
+        },
+        "end": {
+          "line": 17,
+          "character": 49
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 455,
+        "end": 458
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 50
+        },
+        "end": {
+          "line": 17,
+          "character": 53
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 459,
+        "end": 461
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 54
+        },
+        "end": {
+          "line": 17,
+          "character": 56
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 462,
+        "end": 470
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 57
+        },
+        "end": {
+          "line": 17,
+          "character": 65
+        }
+      },
+      "capture": "constant",
+      "token_type": 12
+    },
+    {
+      "span": {
+        "start": 471,
+        "end": 474
+      },
+      "range": {
+        "start": {
+          "line": 17,
+          "character": 66
+        },
+        "end": {
+          "line": 17,
+          "character": 69
+        }
+      },
+      "capture": "comment",
+      "token_type": 0
+    },
+    {
+      "span": {
+        "start": 475,
+        "end": 480
+      },
+      "range": {
+        "start": {
+          "line": 18,
+          "character": 0
+        },
+        "end": {
+          "line": 18,
+          "character": 5
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 480,
+        "end": 481
+      },
+      "range": {
+        "start": {
+          "line": 18,
+          "character": 5
+        },
+        "end": {
+          "line": 18,
+          "character": 6
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 482,
+        "end": 486
+      },
+      "range": {
+        "start": {
+          "line": 18,
+          "character": 7
+        },
+        "end": {
+          "line": 18,
+          "character": 11
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    }
+  ],
+  "legend": [
+    "comment",
+    "keyword",
+    "operator",
+    "operator.pipe",
+    "function",
+    "function.builtin",
+    "type",
+    "variable",
+    "property",
+    "string",
+    "number",
+    "boolean",
+    "constant",
+    "punctuation",
+    "punctuation.bracket",
+    "punctuation.delimiter",
+    "error",
+    "tide.keyword",
+    "tide.property",
+    "tide.uuid",
+    "tide.schema",
+    "markdown.heading",
+    "markdown.emphasis",
+    "markdown.strong",
+    "markdown.code",
+    "markdown.link",
+    "markdown.list",
+    "markdown.quote",
+    "macro"
+  ]
+}
