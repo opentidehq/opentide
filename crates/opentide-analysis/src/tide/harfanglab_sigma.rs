@@ -122,6 +122,9 @@ struct Assembly<'a> {
     /// The `sigma` key's byte: where text no field holds points.
     host: usize,
     b: Builder,
+    /// The source tokens a re-spelled scalar (`1.50`, written `1.5`; `True`, written `true`) stands
+    /// for as a whole: a range inside the text is the whole token in the file.
+    tokens: std::cell::RefCell<Vec<ByteSpan>>,
 }
 
 impl Assembly<'_> {
@@ -174,7 +177,8 @@ impl Assembly<'_> {
     }
 
     /// A piece of `text`, which the source writes as `at`'s scalar: byte for byte when it is
-    /// what is written, else every byte at the scalar's start.
+    /// what is written, else every byte at the scalar's start, and the scalar's whole source
+    /// token the one thing any range of it stands for.
     fn spelled(&self, p: &[&str], text: String, written: bool) -> Option<Piece> {
         let key = find(self.keys, p)?;
         let at = key.scalar?;
@@ -182,6 +186,9 @@ impl Assembly<'_> {
         let map = if source.text() == text {
             source.map().to_vec()
         } else {
+            self.tokens
+                .borrow_mut()
+                .push(ByteSpan::new(at, source.end().max(at + 1)));
             vec![at; text.len()]
         };
         Some(Piece {
@@ -564,6 +571,7 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
             core: parts::Builder::new(),
             items: Vec::new(),
         },
+        tokens: std::cell::RefCell::new(Vec::new()),
     };
     let entries = assembly.entries()?;
     let condition = assembly.scalar(&[BLOCK[0], BLOCK[1], BLOCK[2], "condition"], true)?;
@@ -576,6 +584,7 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
         true,
     )?;
     assembly.document(&entries, &condition, [&category, &product]);
+    let tokens = assembly.tokens.into_inner();
     let Builder { core, items } = assembly.b;
     let (text, map, parts) = core.into_parts();
     let block_path = path(&BLOCK);
@@ -595,12 +604,17 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     }
     let start = real.iter().copied().min()?;
     let end = real.iter().copied().max()? + 1;
-    let decoded = escapes_of(
+    // A re-spelled scalar is plain (a number, a boolean), so no escape of its own overlaps the
+    // token that stands for it whole.
+    let mut decoded = escapes_of(
         source,
         keys.iter()
             .filter_map(|k| k.scalar)
             .chain(items.iter().copied()),
     );
+    decoded.extend(tokens);
+    decoded.sort_by_key(|e| (e.start, e.end));
+    decoded.dedup();
     Some(InjectedQuery {
         language: LanguageId::Sigma,
         platform: "harfanglab".into(),
@@ -841,6 +855,40 @@ mod tests {
             path_at(&inj, "all", 0),
             [BLOCK.as_slice(), &["selections", "2", "modifiers", "1"]].concat()
         );
+    }
+
+    /// A number or a boolean the file spells differently from deploy's text (`1.50`, `0x10`,
+    /// `True`) is the one token in the file: a range of any part of it, not just its first
+    /// byte.
+    #[test]
+    fn a_respelled_scalar_maps_to_its_whole_token() {
+        let block = "      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: a\n          field: Ratio\n          value: 1.50\n        - name: a\n          field: Mask\n          value: 0x10\n        - name: a\n          field: Flag\n          value: True\n        - name: a\n          field: Plain\n          value: 42\n      condition: a\n";
+        let source = rule(block);
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner.contains(
+                "        Ratio: 1.5\n        Mask: 16\n        Flag: true\n        Plain: 42\n"
+            ),
+            "{}",
+            inj.inner
+        );
+        let span_of = |at: usize, len: usize| {
+            let span = remap_span(&inj, ByteSpan::new(at, at + len));
+            &source[span.start..span.end]
+        };
+        let at = inj.inner.find("1.5").unwrap();
+        for (from, len) in [(0, 3), (0, 1), (1, 1), (2, 1), (1, 2), (0, 2)] {
+            assert_eq!(span_of(at + from, len), "1.50", "{from}+{len}");
+        }
+        let at = inj.inner.find("16").unwrap();
+        assert_eq!(span_of(at + 1, 1), "0x10");
+        assert_eq!(span_of(at, 2), "0x10");
+        let at = inj.inner.find("true").unwrap();
+        assert_eq!(span_of(at + 3, 1), "True");
+        assert_eq!(span_of(at, 4), "True");
+        // A number written as the text is: byte for byte, not the whole token.
+        let at = inj.inner.find("42").unwrap();
+        assert_eq!(span_of(at + 1, 1), "2");
     }
 
     #[test]
