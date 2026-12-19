@@ -1,0 +1,18 @@
+title: Many failed logons
+correlation:
+    type: event_count
+    rules:
+        - failed_login
+    timespan: 10m
+    condition:
+        gte: 10
+---
+title: Single failed login
+name: failed_login
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+    condition: selection

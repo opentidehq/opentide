@@ -6,8 +6,10 @@
 //! the nodes it needs, never the tokens, ADR 0014 §5a); the checks then read those nodes' direct
 //! children through the typed AST.
 
-use crate::syntax::SyntaxKind as K;
+use crate::ast;
+use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
+use opentide_parse::ast::AstNode as _;
 use rowan::TextRange;
 use std::borrow::Cow;
 
@@ -98,4 +100,309 @@ pub(crate) fn key_text(text: &str) -> String {
         _ => K::PLAIN,
     };
     unquote(kind, text).into_owned()
+}
+
+/// What a scalar is, as PyYAML's `safe_load` gives it. A quoted scalar is always a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Type {
+    /// `null`, `~` or no value.
+    Null,
+    /// A boolean, in any of YAML 1.1's spellings.
+    Bool,
+    /// An integer.
+    Int,
+    /// A float.
+    Float,
+    /// A date or timestamp.
+    Timestamp,
+    /// Text (a plain, quoted or block scalar).
+    Str,
+    /// A correlation `timespan` (`15m`).
+    Duration,
+}
+
+impl Type {
+    /// Whether the value is a number.
+    pub(crate) fn is_number(self) -> bool {
+        matches!(self, Type::Int | Type::Float)
+    }
+
+    /// How a message names the type.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Type::Null => "null",
+            Type::Bool => "a boolean",
+            Type::Int => "an integer",
+            Type::Float => "a number",
+            Type::Timestamp => "a date",
+            Type::Str => "a string",
+            Type::Duration => "a duration",
+        }
+    }
+}
+
+/// A scalar value: its type, its text (quotes removed, escapes read), where it is.
+#[derive(Debug, Clone)]
+pub(crate) struct Scalar {
+    pub(crate) ty: Type,
+    pub(crate) text: String,
+    pub(crate) span: ByteSpan,
+}
+
+/// What a value is, shallowly: the shape the checks ask about.
+#[derive(Debug, Clone)]
+pub(crate) enum Shape {
+    /// No value (`key:` and nothing after it).
+    Missing,
+    /// A scalar.
+    Scalar(Scalar),
+    /// An alias (`*a`): it has no known type, and no check looks through it.
+    Alias(ByteSpan),
+    /// A block or flow mapping.
+    Map(SyntaxNode),
+    /// A block or flow sequence.
+    Seq(SyntaxNode),
+    /// A condition.
+    Condition(SyntaxNode),
+}
+
+impl Shape {
+    /// The shape of a value node.
+    pub(crate) fn of(value: Option<ast::Value>) -> Shape {
+        let Some(value) = value else {
+            return Shape::Missing;
+        };
+        match value {
+            ast::Value::Scalar(s) => {
+                scalar_of_node(s.syntax()).map_or(Shape::Missing, Shape::Scalar)
+            }
+            ast::Value::BlockScalar(b) => Shape::Scalar(Scalar {
+                ty: Type::Str,
+                text: b
+                    .block_body_token()
+                    .map(|t| t.text().to_owned())
+                    .unwrap_or_default(),
+                span: span(b.syntax().text_range()),
+            }),
+            ast::Value::AliasRef(a) => Shape::Alias(span(a.syntax().text_range())),
+            ast::Value::BlockSequence(n) => Shape::Seq(n.syntax().clone()),
+            ast::Value::FlowSequence(n) => Shape::Seq(n.syntax().clone()),
+            ast::Value::BlockMapping(n) => Shape::Map(n.syntax().clone()),
+            ast::Value::FlowMapping(n) => Shape::Map(n.syntax().clone()),
+            ast::Value::Condition(c) => Shape::Condition(c.syntax().clone()),
+            // The structural wrappers hold one value: the mapping, the sequence or the scalar.
+            ast::Value::Logsource(n) => Shape::of(n.value()),
+            ast::Value::Detection(n) => Shape::of(n.value()),
+            ast::Value::SearchIdentifier(n) => Shape::of(n.value()),
+            ast::Value::Correlation(n) => Shape::of(n.value()),
+            ast::Value::CorrelationCondition(n) => Shape::of(n.value()),
+            ast::Value::Filter(n) => Shape::of(n.value()),
+        }
+    }
+
+    /// The span of the value, if it has one.
+    pub(crate) fn span(&self) -> Option<ByteSpan> {
+        match self {
+            Shape::Missing => None,
+            Shape::Scalar(s) => Some(s.span),
+            Shape::Alias(s) => Some(*s),
+            Shape::Map(n) | Shape::Seq(n) | Shape::Condition(n) => Some(span(n.text_range())),
+        }
+    }
+}
+
+/// The scalar a `SCALAR` node holds; `None` for one that holds no token (an empty value).
+fn scalar_of_node(node: &SyntaxNode) -> Option<Scalar> {
+    let token = node
+        .children_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .find(|t| is_scalar_token(t.kind()))?;
+    Some(scalar_of(&token))
+}
+
+/// Whether a token is the body of a scalar (not an anchor, a tag or trivia).
+fn is_scalar_token(kind: K) -> bool {
+    matches!(
+        kind,
+        K::PLAIN
+            | K::NULL
+            | K::BOOL
+            | K::INT
+            | K::FLOAT
+            | K::TIMESTAMP
+            | K::DURATION
+            | K::SQUOTED
+            | K::DQUOTED
+            | K::UNCLOSED_QUOTED
+    )
+}
+
+/// The scalar a token is.
+pub(crate) fn scalar_of(token: &SyntaxToken) -> Scalar {
+    let kind = token.kind();
+    let ty = match kind {
+        K::NULL => Type::Null,
+        K::BOOL => Type::Bool,
+        K::INT => Type::Int,
+        K::FLOAT => Type::Float,
+        K::TIMESTAMP => Type::Timestamp,
+        K::DURATION => Type::Duration,
+        _ => Type::Str,
+    };
+    Scalar {
+        ty,
+        text: unquote(kind, token.text()).into_owned(),
+        span: span(token.text_range()),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mappings and sequences, read through the typed AST
+// ---------------------------------------------------------------------------------------------
+
+/// The entries of a mapping node (a block or flow mapping, or one `key: value` entry written
+/// as a flow sequence item).
+pub(crate) fn entries(node: &SyntaxNode) -> Vec<ast::MappingEntry> {
+    if let Some(m) = ast::BlockMapping::cast(node.clone()) {
+        m.mapping_entries().collect()
+    } else if let Some(m) = ast::FlowMapping::cast(node.clone()) {
+        m.mapping_entries().collect()
+    } else {
+        ast::MappingEntry::cast(node.clone()).into_iter().collect()
+    }
+}
+
+/// The items of a sequence node, each as its shape.
+pub(crate) fn items(node: &SyntaxNode) -> Vec<Shape> {
+    if let Some(s) = ast::BlockSequence::cast(node.clone()) {
+        s.sequence_entries().map(|e| Shape::of(e.value())).collect()
+    } else if let Some(s) = ast::FlowSequence::cast(node.clone()) {
+        s.flow_items().map(Shape::of_item).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+impl Shape {
+    /// The shape of an item of a flow sequence.
+    fn of_item(item: ast::FlowItem) -> Shape {
+        match item {
+            ast::FlowItem::MappingEntry(e) => Shape::Map(e.syntax().clone()),
+            ast::FlowItem::FlowMapping(m) => Shape::Map(m.syntax().clone()),
+            ast::FlowItem::FlowSequence(s) => Shape::Seq(s.syntax().clone()),
+            ast::FlowItem::Scalar(s) => Shape::of(Some(ast::Value::Scalar(s))),
+            ast::FlowItem::AliasRef(a) => Shape::Alias(span(a.syntax().text_range())),
+            ast::FlowItem::Condition(c) => Shape::Condition(c.syntax().clone()),
+        }
+    }
+}
+
+/// A mapping entry's key: its text (quotes removed; a field key's name and modifiers as
+/// written) and where it is. `None` for a key with no text (an alias, an empty key).
+pub(crate) fn key_of(entry: &ast::MappingEntry) -> Option<(String, ByteSpan)> {
+    match entry.key()? {
+        ast::EntryKey::Key(k) => {
+            let token = k
+                .plain_token()
+                .or_else(|| k.squoted_token())
+                .or_else(|| k.dquoted_token())
+                .or_else(|| k.unclosed_quoted_token())?;
+            Some((
+                unquote(token.kind(), token.text()).into_owned(),
+                span(token.text_range()),
+            ))
+        }
+        ast::EntryKey::FieldKey(k) => {
+            let parts = FieldKey::of(&k);
+            if parts.name.is_none() && parts.modifiers.is_empty() {
+                return None;
+            }
+            Some((parts.text(), span(k.syntax().text_range())))
+        }
+    }
+}
+
+/// The value of the entry `name` of the mapping `node`: the last one, as PyYAML keeps it.
+pub(crate) fn get(node: &SyntaxNode, name: &str) -> Option<ast::MappingEntry> {
+    entries(node)
+        .into_iter()
+        .rev()
+        .find(|e| key_of(e).is_some_and(|(k, _)| k == name))
+}
+
+/// A field key, cut into its name and its modifiers.
+#[derive(Debug, Clone)]
+pub(crate) struct FieldKey {
+    /// The field name, if the key has one (`'|all'` has none).
+    pub(crate) name: Option<(String, ByteSpan)>,
+    /// The modifiers, in order, each with its span.
+    pub(crate) modifiers: Vec<(String, ByteSpan)>,
+    /// The span of the whole key.
+    pub(crate) span: ByteSpan,
+}
+
+impl FieldKey {
+    /// The pieces of `key`.
+    pub(crate) fn of(key: &ast::FieldKey) -> FieldKey {
+        let mut name = None;
+        let mut modifiers = Vec::new();
+        for token in key
+            .syntax()
+            .children_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+        {
+            match token.kind() {
+                K::FIELD_NAME => {
+                    name = Some((token.text().to_owned(), span(token.text_range())));
+                }
+                K::MODIFIER => {
+                    modifiers.push((token.text().to_owned(), span(token.text_range())));
+                }
+                _ => {}
+            }
+        }
+        FieldKey {
+            name,
+            modifiers,
+            span: span(key.syntax().text_range()),
+        }
+    }
+
+    /// The key as written without its quotes: `Image|endswith|windash`.
+    pub(crate) fn text(&self) -> String {
+        let mut out = self
+            .name
+            .as_ref()
+            .map(|(n, _)| n.clone())
+            .unwrap_or_default();
+        for (m, _) in &self.modifiers {
+            out.push('|');
+            out.push_str(m);
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A document's tables
+// ---------------------------------------------------------------------------------------------
+
+/// What the walk keeps of one document: the nodes its checks read, in document order. Nodes, not
+/// tokens (ADR 0014 §5a): a kept token's cursor stays alive with the tree.
+#[derive(Default)]
+pub(crate) struct Doc {
+    /// The `DOCUMENT` node.
+    pub(crate) node: Option<SyntaxNode>,
+    /// The entries of the top-level mapping.
+    pub(crate) top: Vec<ast::MappingEntry>,
+    /// The entries of a search identifier whose key is a field key, and not inside another such
+    /// entry's value (a field whose value is a mapping has its own, reported once).
+    pub(crate) fields: Vec<ast::MappingEntry>,
+    /// The conditions of `detection` or `filter`.
+    pub(crate) conditions: Vec<ast::Condition>,
+    /// The references a condition makes outside a Sigma 1 aggregation: a search identifier
+    /// (`NAME_REF`) or a selector (`OF_EXPR`).
+    pub(crate) refs: Vec<ast::CondExpr>,
+    /// The Sigma 1 aggregations after a condition.
+    pub(crate) aggregations: Vec<ast::Aggregation>,
 }

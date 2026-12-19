@@ -1,0 +1,9 @@
+title: Level out of range
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+    condition: selection
+level: severe

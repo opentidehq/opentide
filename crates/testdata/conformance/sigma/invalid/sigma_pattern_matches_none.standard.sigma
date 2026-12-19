@@ -1,0 +1,8 @@
+title: Pattern matches none
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+    condition: selection and not 1 of filter*

@@ -17,14 +17,18 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 | `src/errors.rs` | The parser's one finding, `sigma_parse_error`: the first syntax error of a file (`syntax_diagnostics`) or of each document (`per_document`), as a diagnostic |
 | `src/check.rs` | The one walk (ADR 0014 §5a): the nodes each document's checks need are kept as the walk meets them, each token goes to the highlight, and the checks run on the kept nodes when the walk ends |
 | `src/highlight.rs` | A token's capture, from its kind and its ancestors' kinds |
-| `src/model.rs` | The semantic model: a scalar's type and text (PyYAML's), the shape of a value, the document's tables |
+| `src/model.rs` | The semantic model: a scalar's type and text (PyYAML's), the shape of a value, a field key's name and modifiers, the tables the walk keeps of a document |
+| `src/attributes.rs` | The attributes of a rule, a correlation rule and a filter: the required keys, the unknown ones, each attribute's type and enumeration, the correlation's own keys |
+| `src/logsource.rs` | The `logsource` against the dialect's catalogue (hints under `Standard`, warnings under `HarfangLab`) and the field list the log source selects |
+| `src/search.rs` | The search identifiers: shapes, each field's modifiers against each other and against its values, `re` and `cidr` validity, `unknown_field` |
+| `src/condition.rs` | The condition: its references (`unknown_identifier`, `all of them`, patterns that match nothing, unused identifiers) and the Sigma 1 aggregation |
 | `src/assist.rs` | Hover and completion over the catalogues (no signature help: Sigma has no calls) |
 | `src/lib.rs` | The API (`parse`, `Dialect`, `analyze`, `Engine`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
 
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
-and `cargo xtask check-languages` holds them there. `lexer.rs`, `resolve.rs` `errors.rs` and
-`model.rs` are the crate's domain modules; `catalog.rs`, `catalog_model.rs` and `build.rs` hold
+and `cargo xtask check-languages` holds them there. `lexer.rs`, `resolve.rs`, `errors.rs`, `model.rs`,
+`attributes.rs`, `logsource.rs`, `search.rs` and `condition.rs` are the crate's domain modules; `catalog.rs`, `catalog_model.rs` and `build.rs` hold
 the catalogues.
 
 ## Place
@@ -79,12 +83,30 @@ SIGMA_SWEEP_DIR=/path/to/sigma cargo test -p opentide-sigma --test sweep -- --ig
 `src/tests.rs` (the API), `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` (every fixture of
 `crates/testdata/corpus/sigma/`: the lexemes tile it, the tree holds every byte, a valid fixture
 parses clean and has its production, an invalid one is rejected where it says),
-`tests/ast_conformance.rs` (the trees against the `.ungram`, every accessor), `tests/trees.rs`
+`tests/conformance.rs` (every fixture of `crates/testdata/conformance/sigma/`, copied from the
+specification: a valid one reports no error, an invalid one exactly its code at the severity the
+specification's table gives under the dialect), `tests/ast_conformance.rs` (the trees against the `.ungram`, every accessor), `tests/trees.rs`
 (snapshots of a rule, a correlation, a filter, block scalars, flow collections, multi-document
 files and broken inputs), `tests/parser_depth.rs` (a million characters of every token class on a
 1 MB stack, nesting past the limit) and `tests/long_runs.rs` (growth n against 4n, never absolute
 time). `tests/sweep.rs` is ignored: it reads the rules under `$SIGMA_SWEEP_DIR` (SigmaHQ's
 repository, which this one does not carry) and asserts that each parses without an error.
+
+## The checks
+
+- One walk (`check::walk`): it keeps the nodes of each document that the checks read (top-level
+  entries, field entries, conditions, references, aggregations), hands every token to the
+  highlight, and runs the checks per document when the walk ends. A document with a syntax
+  error is skipped by the checks; its siblings are still checked.
+- A code's severity depends on the dialect where the specification says so (`unknown_logsource`,
+  `unknown_field`, `aggregation`); `Finding` carries it.
+- `re` values compile with the `regex` crate under a size limit (1 MiB of compiled program, nesting
+  128) and a value over 64 KiB is not compiled; `cidr` values are read with `std::net`.
+- Pattern selectors (`1 of a*`) over the sorted identifier names are a range, not a scan; a
+  pattern with a wildcard inside spends a budget (`MATCH_BUDGET`) and, past it, gives up without a
+  report, so a hostile condition cannot make the check quadratic.
+- Suggestions come from the catalogue's prepared `Candidates` (built once per catalogue), never
+  rebuilt per call.
 
 ## Do not
 

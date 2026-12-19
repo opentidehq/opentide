@@ -1,0 +1,16 @@
+title: Mimikatz Keywords In A Command Line
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    keywords:
+        - 'event::clear'
+        - 'event::drop'
+    keywords_all:
+        '|all':
+            - 'sekurlsa'
+            - 'logonpasswords'
+    _helper:
+        Image|endswith: '\mimikatz.exe'
+    condition: 1 of them
+level: high

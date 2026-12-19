@@ -1,0 +1,8 @@
+title: Inline flag
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        CommandLine|re: '(?i)whoami'
+    condition: selection

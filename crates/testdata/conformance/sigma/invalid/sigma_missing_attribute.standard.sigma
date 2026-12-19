@@ -1,0 +1,5 @@
+title: No log source
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+    condition: selection

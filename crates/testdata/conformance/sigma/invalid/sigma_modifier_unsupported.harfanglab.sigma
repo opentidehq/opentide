@@ -1,0 +1,8 @@
+title: Modifier outside HarfangLab's list
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|neq: 'C:\Windows\System32\cmd.exe'
+    condition: selection
