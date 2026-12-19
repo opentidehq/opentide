@@ -111,7 +111,9 @@ warmup = 1
 # #3459 moved it from cdef1b2e1948dc35: the Sysdig tenant lists its policies as
 # `[[tenants.setup.policies]]` tables, with no type key. The rules are the same; the medians
 # stand until a CI run re-records them, in a change of its own.
-digest = "748db77a39e93d74"
+# #4077 moved it from 748db77a39e93d74: the generator writes threat::1.1 with `sequence::precedes`
+# (it wrote the deprecated `preceeds`, a warning per link). The rules are the same.
+digest = "b7273ca4bb06f8ca"
 # The platforms the heavy workspace holds: the ones opentide 0.23.0 knows, in the connector
 # order (xtask's bench::oracle::ORACLE_PLATFORMS). Bitdefender, Graylog, Exabeam and Google
 # SecOps join when the oracle pin moves past 0.28.

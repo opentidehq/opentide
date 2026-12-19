@@ -364,7 +364,7 @@ fn threat(rng: &mut Rng, index: usize, layout: Layout, ids: &mut Ids) -> File {
     let uuid = rng.uuid();
     let name = object_name(rng, "Threat", index);
     let slug = slugify(&name);
-    let (meta, _) = metadata(rng, &uuid, "threat::1.0", ids);
+    let (meta, _) = metadata(rng, &uuid, "threat::1.1", ids);
     let mut tags = Vec::new();
     let mut body = vec![
         (

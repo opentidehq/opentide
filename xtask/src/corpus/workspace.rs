@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 /// What a file is, for target selectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Family {
-    /// A threat vector (`threat::1.0`).
+    /// A threat vector (`threat::1.1`).
     Threat,
     /// A detection objective (`objective::1.0`).
     Objective,
