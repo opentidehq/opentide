@@ -94,9 +94,9 @@ pub const SURFACE: &[&str] = &[
 ];
 /// `killchain::1.0`.
 pub const KILLCHAIN: &[&str] = &["Reconnaissance", "Weaponization", "Delivery"];
-/// `chaining_relations::1.0`, stage-scoped as the chaining check reads it.
+/// `chaining_relations::2.0`, stage-scoped as the chaining check reads it.
 pub const CHAINING: &[&str] = &[
-    "sequence::preceeds",
+    "sequence::precedes",
     "sequence::succeeds",
     "atomicity::implemented",
     "atomicity::implements",

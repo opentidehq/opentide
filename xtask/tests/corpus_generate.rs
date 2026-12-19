@@ -24,16 +24,16 @@ fn small(seed: u64, layout: Layout) -> Options {
 #[test]
 fn recorded_digests() {
     let cases = [
-        (small(1, Layout::Explicit), "85c798f9abbd8e6a"),
-        (small(1, Layout::Standard), "aeacb96c4d28e99a"),
-        (Options::new(20_261_107), "b2eaf628dbc2f414"),
+        (small(1, Layout::Explicit), "df15ce83615c86fc"),
+        (small(1, Layout::Standard), "f132111b46781c2c"),
+        (Options::new(20_261_107), "f954aee9f03cc56a"),
         (
             Options {
                 counts: Counts::scaled(0.1).unwrap(),
                 layout: Layout::Custom,
                 ..Options::new(20_261_107)
             },
-            "e2ac41b5f9741026",
+            "d547a34987ec974c",
         ),
         // The benchmarks' workspace: the platforms their 0.23.0 oracle knows,
         // the corpus their baselines were measured on (tests/bench/budgets.toml).
@@ -42,7 +42,7 @@ fn recorded_digests() {
                 platforms: xtask::bench::oracle::ORACLE_PLATFORMS,
                 ..Options::new(20_261_107)
             },
-            "748db77a39e93d74",
+            "b7273ca4bb06f8ca",
         ),
     ];
     for (options, digest) in cases {
@@ -298,4 +298,27 @@ fn the_benchmark_workspace_dry_runs_deploy_clean() {
             .is_some_and(|planned| !planned.is_empty()),
         "the workspace plans CrowdStrike rules"
     );
+}
+
+/// The benchmarks expect `validate` to warn once per disabled platform block
+/// and nowhere else (`bench::validate_warnings`): the generator writes the
+/// current revision and spelling, never a deprecated chaining relation
+/// (`sequence::preceeds` made 26 more warnings after threat::1.1, #4077).
+#[test]
+fn threats_use_the_current_revision_and_no_deprecated_chaining_relation() {
+    let workspace = generate::generate(&Options::new(20_261_107));
+    let rendered: String = workspace
+        .rendered()
+        .into_iter()
+        .map(|(_, body)| body)
+        .collect();
+    assert!(
+        !rendered.contains("preceeds"),
+        "a deprecated chaining relation"
+    );
+    assert!(
+        !rendered.contains("threat::1.0"),
+        "a threat on the old revision"
+    );
+    assert!(rendered.contains("sequence::precedes"));
 }
