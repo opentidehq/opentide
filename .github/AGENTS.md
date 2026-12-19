@@ -193,10 +193,11 @@ on the Rust lines changed since the commit the last night tested, in up to 16 ti
 the files of the mutants the box did not reach carried to the next night;
 an issue labelled `mutants` per pull request with survivors no issue holds yet; survivors never
 fail the nightly; `mutants-report` writes, `issues`), and `packages`, which calls release-check.yml without the antivirus gate,
-with the two jobs that take its artifacts: `cli-windows-smoke`
+with the job that takes its artifacts: `cli-windows-smoke`
 (the console launcher and Ctrl-C on the `wheels-windows-x64` wheel `packages` built; nothing
-compiles) and `engine-release-consumers` (the engine assets in vscode-extension), each
-`!cancelled()` so an unrelated package failure does not skip it. So every artifact is
+compiles), `!cancelled()` so an unrelated package failure does not skip it. The engine assets
+in vscode-extension are the pipeline's own `vscode-extension` job (the extension's main on this
+run's assets, then its browser tests), so they gate every release, not only the nightly. So every artifact is
 smoke-tested nightly (the pipeline's `smoke` runs the npm local-registry test on the real
 tarballs). `report` waits for every job and opens or comments on the one open issue labelled
 `nightly-failure` with the run's failing jobs, nested ones included (`Packages / Release pipeline
