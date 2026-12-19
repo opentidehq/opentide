@@ -87,12 +87,6 @@ exclude_globs = [
 # it. Its body replaced by `Ok(String::new())` or `Ok("xyzzy")` fails `node --test`'s
 # `test/backtest.test.mjs` ("a rule is YAML text or an object", "a rule given as an object, ...
 # give the same result"), which CI's `node` job runs (#3879).
-# `has_signal_uuid_candidate`'s `&&` to `||` (opentide-workspace, validate/objects.rs): the function
-# is only a pre-filter that spares reading an objective again. The mutant makes more entries
-# candidates (any string `uuid`, and any non-string one), but `signal_uuid_issues` then keeps only
-# the model's `invalid_uuid` errors on a signal's `reuse` or `uuid`, and the model emits none for a
-# valid string or a non-string (a type error, `schema_validation`, the `schema` check's:
-# `a_non_string_definition_uuid_is_not_an_invalid_uuid`). The output cannot change; only work is spent.
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
@@ -104,5 +98,4 @@ exclude_re = [
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::SUBQUERY \\| K::TOSCALAR_EXPR \\| K::MATERIALIZE_EXPRESSION in shape_of$",
     "^bindings/node/src/backtest\\.rs:\\d+:\\d+: replace stringify -> ",
     "opentide-compile/src/backtest/schedule/cron\\.rs:\\d+:\\d+: replace [-+] with [-+*/] in days_around$",
-    "opentide-workspace/src/validate/objects\\.rs:\\d+:\\d+: replace && with \\|\\| in has_signal_uuid_candidate$",
 ]

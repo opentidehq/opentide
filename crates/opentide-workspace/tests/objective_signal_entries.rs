@@ -501,9 +501,7 @@ fn the_codes_carry_the_context_rfc_0011_names() {
 fn a_non_string_definition_uuid_is_not_an_invalid_uuid() {
     // Only a string `uuid` that is not a v4 is `invalid_uuid`: a number is the model's type
     // error (the `schema` check's), so the `uuid-format` check reports nothing for it.
-    let text = objective("objective::1.1", &definition("12345"));
-    assert_eq!(errors_of(&text, Check::UuidFormat), []);
-    for value in ["null", "true", "[]", "{}", "1.5"] {
+    for value in ["12345", "null", "true", "[]", "{}", "1.5"] {
         let text = objective("objective::1.1", &definition(value));
         assert_eq!(errors_of(&text, Check::UuidFormat), [], "{value}");
         assert_eq!(

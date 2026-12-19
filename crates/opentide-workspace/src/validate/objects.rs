@@ -537,10 +537,7 @@ fn has_signal_uuid_candidate(root: Node<'_>) -> bool {
         .into_iter()
         .flat_map(|items| items.iter())
         .any(|entry| {
-            entry.get("reuse").is_some()
-                || entry
-                    .get("uuid")
-                    .is_some_and(|uuid| uuid.as_str().is_some() && !is_uuid_v4(uuid))
+            entry.get("reuse").is_some() || entry.get("uuid").is_some_and(|uuid| !is_uuid_v4(uuid))
         })
 }
 
