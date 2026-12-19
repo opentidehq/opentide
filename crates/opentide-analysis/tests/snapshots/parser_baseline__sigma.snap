@@ -5276,7 +5276,7 @@ sigma_modifier_combination warning 19:23-19:26 `all` joins two or more values: t
 1189..1190 punctuation.delimiter
 1191..1194 string
 == conformance/external/sigma/proc_creation_win_csc_susp_parent.broken.sigma
-sigma_invalid_regex error 43:32-43:160 not a regular expression: error: unclosed group
+sigma_invalid_regex error 43:32-43:160 not a regular expression: missing ): (unclosed(?:[Pp]rogram[Dd]ata|%(?:[Ll]ocal)?[Aa]p…
 sigma_unknown_attribute hint 86:0-86:21 `regression_tests_path` is not an attribute of the Sigma specification; custom attributes are allowed
 0..5 property
 5..6 punctuation.delimiter
@@ -5787,7 +5787,7 @@ sigma_unknown_attribute hint 86:0-86:21 `regression_tests_path` is not an attrib
 4289..4290 punctuation.delimiter
 4291..4380 string
 == conformance/external/sigma/proc_creation_win_curl_ntlm_hash_leak_attempt.broken.sigma
-sigma_invalid_regex error 28:24-28:56 not a regular expression: error: unclosed group
+sigma_invalid_regex error 28:24-28:56 not a regular expression: missing ): (unclosed(?i)\s(-u|--user)\s*:
 sigma_unknown_attribute hint 33:0-33:21 `regression_tests_path` is not an attribute of the Sigma specification; custom attributes are allowed
 0..5 property
 5..6 punctuation.delimiter
@@ -7780,7 +7780,7 @@ sigma_pattern_matches_none error 128:20-128:44 `selection_webserver__zz*` matche
 4362..4363 punctuation.delimiter
 4364..4368 string
 == conformance/external/sigma/proxy_susp_ipfs_cred_harvest.broken.sigma
-sigma_invalid_regex error 18:19-18:73 not a regular expression: error: unclosed group
+sigma_invalid_regex error 18:19-18:73 not a regular expression: missing ): (unclosed(?i)(ipfs\.io/|ipfs\.io\s).+\..+@.+\.[a-…
 0..5 property
 5..6 punctuation.delimiter
 7..49 string
@@ -10304,7 +10304,7 @@ sigma_invalid_cidr error 6:28-6:42 `10.0.0.300/8` is not an IPv4 or IPv6 network
 167..168 punctuation.delimiter
 169..178 constant
 == conformance/sigma/invalid/sigma_invalid_regex.standard.sigma
-sigma_invalid_regex error 6:24-6:33 not a regular expression: error: unclosed group
+sigma_invalid_regex error 6:24-6:33 not a regular expression: missing ): (whoami
 0..5 property
 5..6 punctuation.delimiter
 7..33 string

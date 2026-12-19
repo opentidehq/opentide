@@ -28,6 +28,7 @@ mod lexer;
 mod logsource;
 mod model;
 mod parser;
+mod re2;
 mod resolve;
 mod search;
 mod syntax;
@@ -304,6 +305,14 @@ pub fn debug_lex(source: &str) -> Vec<(SyntaxKind, std::ops::Range<usize>)> {
 #[must_use]
 pub fn debug_errors(source: &str) -> Vec<SyntaxError> {
     parser::parse(source).1.errors
+}
+
+/// What the `re` modifier's check says of a regular expression: `None` when RE2 takes it, else
+/// the error. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_regex(pattern: &str) -> Option<String> {
+    search::regex_error(pattern)
 }
 
 /// The tree of `source` and its errors, as text, for snapshots. Not part of the API.

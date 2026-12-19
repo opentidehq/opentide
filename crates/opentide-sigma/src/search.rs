@@ -472,44 +472,54 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
 /// The longest regular expression the engine compiles to check it.
 const MAX_REGEX: usize = 64 * 1024;
 
-/// A `re` value: it has to compile; an inline flag group and a lazy quantifier load but are not
-/// in the appendix's list.
+/// A `re` value: it has to be a regular expression RE2 takes (`re2`, which reads it as RE2
+/// does and hands `regex` the normalised pattern to build); an inline flag group and a lazy
+/// quantifier load but are not in the appendix's list.
 fn regex(value: &Scalar, sink: &mut Sink) {
     let pattern = value.text.as_str();
     if pattern.len() > MAX_REGEX {
         return;
     }
-    let built = regex::RegexBuilder::new(pattern)
+    if let Some(message) = regex_error(pattern) {
+        sink.error(
+            codes::SIGMA_INVALID_REGEX,
+            value.span,
+            format!("not a regular expression: {message}"),
+        );
+        return;
+    }
+    if has_inline_flags(pattern) {
+        sink.warning(
+            codes::SIGMA_INVALID_REGEX,
+            value.span,
+            "an inline flag group such as `(?i)` is not in the appendix: use the `i`, `m` and `s` modifiers".to_owned(),
+        );
+    }
+    if has_lazy_quantifier(pattern) {
+        sink.warning(
+            codes::SIGMA_INVALID_REGEX,
+            value.span,
+            "a lazy quantifier (`.*?`) is not in the appendix's list of regular expression constructs".to_owned(),
+        );
+    }
+}
+
+/// Why RE2 refuses `pattern`, or `None` when it takes it (or when it is too big to build, or
+/// nests deeper than `regex` reads: neither is a fault of the pattern).
+pub(crate) fn regex_error(pattern: &str) -> Option<String> {
+    let normalised = match crate::re2::translate(pattern) {
+        Ok(normalised) => normalised,
+        Err(message) => return Some(message),
+    };
+    let built = regex::RegexBuilder::new(&normalised)
         .size_limit(1 << 20)
         .nest_limit(128)
         .build();
     match built {
-        Err(regex::Error::Syntax(message)) => {
-            let first = message.lines().last().unwrap_or("").trim();
-            sink.error(
-                codes::SIGMA_INVALID_REGEX,
-                value.span,
-                format!("not a regular expression: {first}"),
-            );
+        Err(regex::Error::Syntax(message)) if !message.contains("nested parentheses") => {
+            Some(message.lines().last().unwrap_or("").trim().to_owned())
         }
-        // A pattern too big to build is valid, only large.
-        Err(_) => {}
-        Ok(_) => {
-            if has_inline_flags(pattern) {
-                sink.warning(
-                    codes::SIGMA_INVALID_REGEX,
-                    value.span,
-                    "an inline flag group such as `(?i)` is not in the appendix: use the `i`, `m` and `s` modifiers".to_owned(),
-                );
-            }
-            if has_lazy_quantifier(pattern) {
-                sink.warning(
-                    codes::SIGMA_INVALID_REGEX,
-                    value.span,
-                    "a lazy quantifier (`.*?`) is not in the appendix's list of regular expression constructs".to_owned(),
-                );
-            }
-        }
+        _ => None,
     }
 }
 

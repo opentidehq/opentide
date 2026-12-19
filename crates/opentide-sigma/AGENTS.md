@@ -21,6 +21,7 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 | `src/attributes.rs` | The attributes of a rule, a correlation rule and a filter: the required keys, the unknown ones, each attribute's type and enumeration, the correlation's own keys |
 | `src/logsource.rs` | The `logsource` against the dialect's catalogue (hints under `Standard`, warnings under `HarfangLab`) and the field list the log source selects |
 | `src/search.rs` | The search identifiers: shapes, each field's modifiers against each other and against its values, `re` and `cidr` validity, `unknown_field` |
+| `src/re2.rs` | The `re` modifier's patterns read as RE2 reads them (pySigma compiles with google-re2): a one-pass reader that refuses what RE2 refuses and hands `regex` a normalised pattern |
 | `src/condition.rs` | The condition: its references (`unknown_identifier`, `all of them`, patterns that match nothing, unused identifiers) and the Sigma 1 aggregation |
 | `src/assist.rs` | Hover (from the tree: the token and its ancestors) and completion (from the line: the keys above the cursor give its path; the document gives its kind, log source and identifiers) over the catalogues; no signature help: Sigma has no calls |
 | `src/lib.rs` | The API (`parse`, `Dialect`, `analyze`, `Engine`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
@@ -28,7 +29,7 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
 and `cargo xtask check-languages` holds them there. `lexer.rs`, `resolve.rs`, `errors.rs`, `model.rs`,
-`attributes.rs`, `logsource.rs`, `search.rs` and `condition.rs` are the crate's domain modules; `catalog.rs`, `catalog_model.rs` and `build.rs` hold
+`attributes.rs`, `logsource.rs`, `search.rs`, `re2.rs` and `condition.rs` are the crate's domain modules; `catalog.rs`, `catalog_model.rs` and `build.rs` hold
 the catalogues.
 
 ## Place
@@ -104,8 +105,14 @@ fault twins, is held by `opentide-analysis`'s `tests/external_sigma.rs`.
   error is skipped by the checks; its siblings are still checked.
 - A code's severity depends on the dialect where the specification says so (`unknown_logsource`,
   `unknown_field`, `aggregation`); `Finding` carries it.
-- `re` values compile with the `regex` crate under a size limit (1 MiB of compiled program, nesting
-  128) and a value over 64 KiB is not compiled; `cidr` values are read with `std::net`.
+- `re` values are read by `re2.rs` first (RE2's syntax: a brace that is no repetition is a literal,
+  `\Q…\E`, octal, `\C`; a stacked repetition, one over 1,000 or a nest of them past it, a
+  back-reference, a look-around, a flag outside `imsU` are errors) and the normalised pattern is
+  compiled with the `regex` crate under a size limit (1 MiB of compiled program, nesting 128: a
+  pattern too big or too nested for it is not judged). A value over 64 KiB is not read. RE2's own
+  program-size refusal (`\pL{1000}`) is not reproduced. Differential testing against
+  `google-re2` (the `re2` module of pySigma's venv) is how the reader was held: 0 differences over
+  450,000 random patterns; `cidr` values are read with `std::net`.
 - Pattern selectors (`1 of a*`) over the sorted identifier names are a range, not a scan; a
   pattern with a wildcard inside spends a budget (`MATCH_BUDGET`) and, past it, gives up without a
   report, so a hostile condition cannot make the check quadratic.

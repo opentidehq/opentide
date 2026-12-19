@@ -197,6 +197,28 @@ fn the_checks_of_a_long_condition_are_linear() {
 }
 
 #[test]
+fn the_checks_of_a_long_regular_expression_are_linear() {
+    // The largest is 4 x 15,000 characters: under the 64 KiB the check reads.
+    let rule =
+        |pattern: String| format!("detection:\n  s:\n    Image|re: '{pattern}'\n  condition: s\n");
+    let cases: [Case; 3] = [
+        ("many classes and counted repetitions", |n| {
+            "[a-c\\d]{2,9}(?:x|\\Q.\\E)*".repeat(n * 3 / 4 / 24)
+        }),
+        ("a deep group nest", |n| {
+            format!("{}a{}", "(".repeat(n * 3 / 8), ")".repeat(n * 3 / 8))
+        }),
+        ("a long run of counted nested groups", |n| {
+            format!("{}a{}", "(?:".repeat(n / 8), "){2}".repeat(n / 8))
+        }),
+    ];
+    for (name, build) in cases {
+        let build = |n: usize| rule(build(n));
+        grows_linearly_by(time_checks, name, build);
+    }
+}
+
+#[test]
 fn the_checks_of_a_long_modifier_chain_are_linear() {
     let cases: [Case; 3] = [
         // Each `utf16le` asks whether a `base64` follows it.

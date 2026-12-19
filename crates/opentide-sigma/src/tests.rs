@@ -275,7 +275,8 @@ fn a_regular_expression_is_bounded() {
             "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    A|re: '{pattern}'\n  condition: s\n"
         )
     };
-    let big = rule("((a{1000}){1000}){1000}");
+    // Too big for `regex` to build is not the pattern's fault (RE2 would call it too large).
+    let big = rule(r"\pL{1000}");
     assert_eq!(severity_of(&big, Dialect::Standard, code), None);
     let broken = rule("(unclosed");
     assert_eq!(
@@ -673,4 +674,148 @@ fn a_quoted_key_in_a_flow_mapping_takes_its_colon_without_a_blank() {
     // It is a key: its modifiers are read, and the value is the value.
     let source = "detection:\n  s: {\"Image|bogus\":b}\n  condition: s\n";
     assert!(codes_of(source).contains(&codes::SIGMA_UNKNOWN_MODIFIER));
+}
+
+/// What the `re` modifier takes is RE2's syntax, not the `regex` crate's: a brace that is no
+/// repetition is a literal, `\Q…\E` quotes, octal and `\C` exist, and a repetition after a
+/// repetition, over 1,000 or nested past it, is refused. Each verdict is google-re2's (the oracle
+/// pySigma compiles with), checked against it when this table was written.
+#[test]
+fn a_regular_expression_is_read_as_re2_reads_it() {
+    // RE2 takes these and `regex` does not.
+    for pattern in [
+        "a{",
+        "{a}",
+        "a{,3}",
+        "a{1,",
+        "x{1,2,3}",
+        "a{ 1}",
+        "a{01}",
+        "a{2147483648}",
+        r"\101",
+        r"\0",
+        r"\012",
+        r"\Q.*\E",
+        r"\Q(unclosed",
+        r"a\Q\E*",
+        r"\C",
+        r"\C+",
+        r"\x{10FFFF}",
+        r"\x{D800}",
+        r"\_\-\ \<\>\%",
+        "(?P<n>a)(?P<n>b)",
+        "(?<n>a)",
+        "(?P<é>a)",
+        "(?)",
+        "a(?i)+",
+        "a(?i)*",
+        "^*",
+        "[a&&b]",
+        "[a[b]]",
+        "[]a]",
+        "[^]a]",
+        "[a-z-9]",
+        "[[:alpha:][:^digit:]]",
+        r"[\d-z]",
+        "a{1000}",
+        "(a{10}){100}",
+        "(a{500}){2}",
+        "(a{2,}){500}",
+        "x{0}",
+        r"\pL\p{Greek}\p{^Lu}\PN\p{Any}",
+    ] {
+        assert_eq!(crate::search::regex_error(pattern), None, "{pattern}");
+    }
+}
+
+/// The other direction: RE2 refuses these and `regex` does not (or says something else).
+#[test]
+fn a_regular_expression_re2_refuses_is_refused() {
+    for pattern in [
+        "a*+",
+        "a++",
+        "a?+",
+        "a**",
+        "a*??",
+        "a{2}{3}",
+        "a{1,}{2}",
+        "a{2}*",
+        "a{1001}",
+        "a{1,1001}",
+        "a{1001,}",
+        "a{2,1}",
+        "(a{1000}){1000}",
+        "(a{1000}){2}",
+        "(a{500}){3}",
+        "(a{2,}){501}",
+        "*a",
+        "(*)",
+        "a|*",
+        "{2}",
+        "a|{2}",
+        "(?i)+",
+        "(?=a)",
+        "(?!a)",
+        "(?<=a)",
+        "(?<!a)",
+        "(?x)a",
+        "(?u)a",
+        "(?-)a",
+        "(?i-)a",
+        "(?i-s-m)a",
+        "(?#c)",
+        "(?>a)",
+        "(?P=n)",
+        "(?P<>a)",
+        "(?P<a-b>a)",
+        r"\1",
+        r"(a)\1",
+        r"\78",
+        r"\8",
+        r"\E",
+        r"\Z",
+        r"\G",
+        r"\e",
+        r"\u0041",
+        r"\x4",
+        r"\x{}",
+        r"\x{110000}",
+        r"\pX",
+        r"\p{IsLatin}",
+        r"\p{Letter}",
+        r"[\b]",
+        r"[\C]",
+        r"[a-\d]",
+        "[b-a]",
+        "[a--b]",
+        "[[:foo:]]",
+        "[a",
+        "[]",
+        "(a",
+        "a)",
+        "(?i:a",
+        "a\\",
+    ] {
+        assert!(
+            crate::search::regex_error(pattern).is_some(),
+            "{pattern} is refused"
+        );
+    }
+}
+
+/// The groups are on a stack of the heap's: a pattern nested thousands deep is not the call
+/// stack's, and `regex`'s own nesting limit is not a fault of the pattern.
+#[test]
+fn a_deeply_nested_regular_expression_is_neither_an_overflow_nor_an_error() {
+    let deep = format!("{}a{}", "(".repeat(5000), ")".repeat(5000));
+    assert_eq!(crate::search::regex_error(&deep), None);
+    assert!(crate::search::regex_error(&format!("{}a", "(".repeat(5000))).is_some());
+}
+
+/// RE2 quotes the whole pattern in an unclosed-group error: the message shows its start.
+#[test]
+fn a_regular_expression_error_quotes_a_bounded_start_of_the_pattern() {
+    let message = crate::search::regex_error(&format!("({}", "a".repeat(5000))).expect("refused");
+    assert!(message.starts_with("missing ): (aaa"), "{message}");
+    assert!(message.chars().count() < 80, "{message}");
 }
