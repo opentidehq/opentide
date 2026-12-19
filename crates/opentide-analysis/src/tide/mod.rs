@@ -15,6 +15,7 @@ mod falco;
 mod field_tokens;
 mod folded;
 mod google_secops;
+mod harfanglab_sigma;
 mod injection;
 mod intel;
 mod microsoft_defender;
@@ -41,6 +42,7 @@ mod vocabs;
 mod yaml;
 mod yaml_path;
 mod yaml_scalar;
+mod yaml_write;
 mod yara;
 
 use opentide_core::tree::{Node, NodeRef, Value};
@@ -109,8 +111,9 @@ pub fn language_for_field_path(path: &[&str]) -> Option<LanguageId> {
 /// Every built-in platform answers, so a new one cannot be left out. The
 /// queries whose language depends on more than the path are not here:
 /// Elastic's (`type` and `language`, [`elastic_query_language`]), Sysdig's
-/// `output` and macro conditions, and HarfangLab's decomposed YARA rule
-/// (the `yara` module); SentinelOne's PowerQuery has no offline engine.
+/// `output` and macro conditions, HarfangLab's decomposed YARA rule
+/// (the `yara` module) and its Sigma block (the `harfanglab_sigma` module, assembled
+/// into the document deploy sends); SentinelOne's PowerQuery has no offline engine.
 pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<LanguageId> {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender => {
@@ -1439,6 +1442,15 @@ fn engine_findings(
                 .filter_map(|d| yara::on_assembled(inj, &inner_lines, d))
                 .collect();
             (diagnostics, r.tokens)
+        }
+        // HarfangLab's `sigma` block, assembled as deploy writes it (harfanglab-1.0): the
+        // dialect is the platform's, and the tokens stay on the block's own text.
+        LanguageId::Sigma => {
+            let r = checked();
+            (
+                r.diagnostics,
+                harfanglab_sigma::tokens_on_assembled(inj, r.tokens),
+            )
         }
         LanguageId::Yaral if is_secops_section(inj) => {
             let key = inj.field_path.last().map_or("", String::as_str);
