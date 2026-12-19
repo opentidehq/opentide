@@ -77,11 +77,10 @@ fn found(validation: &Validation) -> Vec<(String, String, String)> {
         .map(|issue| {
             let file = issue.file_path.as_deref().unwrap_or(Path::new(""));
             (
-                file.to_string_lossy()
-                    .rsplit('/')
-                    .next()
+                file.file_name()
                     .unwrap_or_default()
-                    .to_owned(),
+                    .to_string_lossy()
+                    .into_owned(),
                 spec_path(&issue.field_path),
                 issue.code.clone(),
             )
