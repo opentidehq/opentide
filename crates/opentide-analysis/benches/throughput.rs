@@ -168,6 +168,17 @@ const LANGUAGES: &[Language] = &[
         },
     },
     Language {
+        name: "s1ql",
+        id: LanguageId::S1ql,
+        extensions: &["s1ql"],
+        corpus: "s1ql",
+        external: &["s1ql"],
+        skip: &[],
+        parse: |s| {
+            std::hint::black_box(opentide_s1ql::parses(s));
+        },
+    },
+    Language {
         name: "yaral",
         id: LanguageId::Yaral,
         extensions: &["yaral", "yl2"],

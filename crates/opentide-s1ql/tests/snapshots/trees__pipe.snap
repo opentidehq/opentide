@@ -1,0 +1,24 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(\"a = 1 | limit 1 (b\")"
+---
+QUERY@0..18
+  COMPARISON@0..5
+    FIELD@0..1
+      IDENT@0..1 "a"
+    WHITESPACE@1..2 " "
+    EQ@2..3 "="
+    WHITESPACE@3..4 " "
+    LITERAL@4..5
+      NUMBER@4..5 "1"
+  WHITESPACE@5..6 " "
+  ERROR@6..18
+    PIPE@6..7 "|"
+    WHITESPACE@7..8 " "
+    IDENT@8..13 "limit"
+    WHITESPACE@13..14 " "
+    NUMBER@14..15 "1"
+    WHITESPACE@15..16 " "
+    L_PAREN@16..17 "("
+    IDENT@17..18 "b"
+5..6: a rule body is one filter expression: `|` starts a PowerQuery pipeline, which a rule does not take

@@ -1,0 +1,971 @@
+//! The checks of the spec's rule profile and the highlight, in one walk over the tree (ADR 0014
+//! §5a): [`walk`] visits each element once, in preorder, runs the checks of a node when it enters
+//! it and those of a token when it meets it, and hands each token's capture to the highlight.
+//!
+//! Every check reads the element it is at, its direct children (through the typed AST of
+//! `s1ql.ungram`, [`crate::ast`]) or its ancestors' frames (kept on one stack), never the whole
+//! tree again, so the walk is linear in the tree. The checks that need the whole query (a
+//! contradiction is only one if no `or` stands anywhere) collect while the walk goes and decide
+//! when it ends.
+
+use crate::Context;
+use crate::ast;
+use crate::catalog::Catalog;
+use crate::highlight::capture;
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use opentide_core::{ByteSpan, Severity, codes};
+use opentide_highlight::Capture;
+use opentide_parse::ast::AstNode;
+use opentide_parse::{Ancestors, walk_once};
+use rowan::{NodeOrToken, TextRange};
+use std::collections::{HashMap, HashSet};
+
+/// A correlation sub-query's longest text, in characters (`sub_query exceeds maximum length of
+/// 8192 characters`).
+pub(crate) const SUBQUERY_MAX_CHARS: usize = 8192;
+
+/// The longest pattern of `matches`, in bytes.
+pub(crate) const REGEX_MAX_BYTES: usize = 1000;
+
+/// One finding of a check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// Its `s1ql_*` code.
+    pub code: &'static str,
+    /// Its severity.
+    pub severity: Severity,
+    /// What it says.
+    pub message: String,
+    /// Where it is, in bytes.
+    pub span: ByteSpan,
+}
+
+/// What the walk keeps of a node above the element it is at.
+#[derive(Debug, Clone, Copy)]
+struct Frame {
+    kind: K,
+    /// The node or one above it is a group: a parenthesis, an argument list, a list, a field
+    /// set. A string standing where a field does is only refused outside one.
+    grouped: bool,
+    /// For a `matches` comparison, where its operator ends: a literal after it is a pattern.
+    pattern_from: Option<usize>,
+}
+
+/// A literal a field is compared to with `=` or `==` in the top-level AND chain.
+#[derive(Debug, Clone, PartialEq)]
+enum Key {
+    Text(String),
+    Number(f64),
+}
+
+/// The pipe, if the query has one before the first character the lexer refuses: the one place
+/// `s1ql_pipe_in_rule` is read off the tree.
+pub(crate) fn first_pipe(root: &SyntaxNode) -> Option<ByteSpan> {
+    for token in root
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        match token.kind() {
+            K::PIPE => return Some(span(token.text_range())),
+            K::ERROR_TOKEN => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Walks `root` once: the findings of the checks, and each token's highlight capture handed to
+/// `highlight` in document order.
+pub(crate) fn walk(
+    root: &SyntaxNode,
+    source: &str,
+    ctx: Context,
+    mut highlight: impl FnMut(ByteSpan, Capture),
+) -> Vec<Finding> {
+    let mut w = Walker {
+        source,
+        ctx,
+        findings: Vec::new(),
+        equalities: Vec::new(),
+        saw_or: false,
+    };
+    let mut ancestors: Ancestors<Frame> = Ancestors::default();
+    walk_once(root, |element, depth| {
+        count_visit();
+        let above = ancestors.at(depth);
+        match element {
+            NodeOrToken::Node(node) => {
+                w.node(&node, above);
+                let kind = node.kind();
+                let grouped = above.last().is_some_and(|f| f.grouped)
+                    || matches!(
+                        kind,
+                        K::PAREN_EXPR | K::ARG_LIST | K::LIST | K::FIELD_SET | K::ACCESSOR
+                    );
+                let pattern_from = (kind == K::COMPARISON)
+                    .then(|| pattern_start(&node))
+                    .flatten();
+                ancestors.push(Frame {
+                    kind,
+                    grouped,
+                    pattern_from,
+                });
+            }
+            NodeOrToken::Token(token) => {
+                let parent = above.last().map_or(K::QUERY, |f| f.kind);
+                w.token(&token);
+                if let Some(capture) = capture(&token, parent) {
+                    let range = token.text_range();
+                    if !range.is_empty() {
+                        highlight(span(range), capture);
+                    }
+                }
+            }
+        }
+    });
+    w.contradictions();
+    let mut findings = w.findings;
+    findings.sort_by_key(|f| f.span.start);
+    findings
+}
+
+/// Where the pattern of a `matches` comparison starts: the end of its operator.
+fn pattern_start(node: &SyntaxNode) -> Option<usize> {
+    let comparison = ast::Comparison::cast(node.clone())?;
+    let operator = comparison.operator()?;
+    (operator.kind() == K::MATCHES_KW).then(|| usize::from(operator.text_range().end()))
+}
+
+struct Walker<'s> {
+    source: &'s str,
+    ctx: Context,
+    findings: Vec<Finding>,
+    /// The `field = literal` comparisons of the top-level AND chain, in order.
+    equalities: Vec<(String, Key, ByteSpan)>,
+    /// An `or` or `||` stands somewhere in the query.
+    saw_or: bool,
+}
+
+impl Walker<'_> {
+    fn push(&mut self, code: &'static str, severity: Severity, message: String, span: ByteSpan) {
+        self.findings.push(Finding {
+            code,
+            severity,
+            message,
+            span,
+        });
+    }
+
+    fn error(&mut self, code: &'static str, message: String, span: ByteSpan) {
+        self.push(code, Severity::Error, message, span);
+    }
+
+    fn warning(&mut self, code: &'static str, message: String, span: ByteSpan) {
+        self.push(code, Severity::Warning, message, span);
+    }
+
+    /// The checks of a node, as the walk enters it. `above` is the stack of its ancestors.
+    fn node(&mut self, node: &SyntaxNode, above: &[Frame]) {
+        match node.kind() {
+            K::QUERY => with_ast(node, |n: ast::Query| self.query(&n)),
+            K::OR_EXPR => self.saw_or = true,
+            K::COMPARISON => with_ast(node, |n: ast::Comparison| self.comparison(&n)),
+            K::PREFIX_EXPR => with_ast(node, |n: ast::PrefixExpr| self.prefix(&n)),
+            K::SHORTCUT_FIELD => self.error(
+                codes::S1QL_SHORTCUT_FIELD,
+                format!(
+                    "`{}` is a shortcut field: SentinelOne refuses it in a rule body and disables \
+                     the rule (`Don't understand [#]`); name the field",
+                    self.text(node.text_range())
+                ),
+                span(node.text_range()),
+            ),
+            K::FIELD_SET => with_ast(node, |n: ast::FieldSet| self.field_set(&n)),
+            K::FIELD => with_ast(node, |n: ast::Field| self.field(&n)),
+            K::CALL => with_ast(node, |n: ast::Call| self.call(&n)),
+            K::LITERAL => with_ast(node, |n: ast::Literal| self.literal(&n, above)),
+            K::REGEX_SHORTHAND => with_ast(node, |n: ast::RegexShorthand| self.shorthand(&n)),
+            _ => {}
+        }
+    }
+
+    /// The checks of a token, as the walk meets it.
+    fn token(&mut self, token: &SyntaxToken) {
+        match token.kind() {
+            K::OR_KW | K::PIPE_PIPE => self.saw_or = true,
+            K::BACKTICK_NAME => self.backtick(token),
+            K::LEGACY_OPERATOR => self.error(
+                codes::S1QL_LEGACY_OPERATOR,
+                format!(
+                    "`{}` is an S1QL 1.0 operator: a 2.0 body accepts it and it never matches",
+                    token.text()
+                ),
+                span(token.text_range()),
+            ),
+            _ => {}
+        }
+    }
+
+    /// `s1ql_backtick`: the name to write bare, when the backticks hold one.
+    fn backtick(&mut self, token: &SyntaxToken) {
+        let name = token.text().trim_matches('`');
+        let advice = if name.is_empty() || name.contains(char::is_whitespace) {
+            "name the field without backticks".to_owned()
+        } else {
+            format!("write {name} bare")
+        };
+        let closed = token.text().len() > 1 && token.text().ends_with('`');
+        self.error(
+            codes::S1QL_BACKTICK,
+            format!(
+                "a backtick-quoted name is refused by SentinelOne (`Don't understand [`]`): \
+                 {advice}{}",
+                if closed {
+                    ""
+                } else {
+                    " (the closing backtick is missing)"
+                }
+            ),
+            span(token.text_range()),
+        );
+    }
+
+    fn text(&self, range: TextRange) -> &str {
+        self.source
+            .get(usize::from(range.start())..usize::from(range.end()))
+            .unwrap_or("")
+    }
+
+    /// The checks of the whole query: a bare `*`, and the two of a correlation sub-query.
+    fn query(&mut self, query: &ast::Query) {
+        let first = first_significant(query.syntax());
+        if let Some(star) = first.as_ref().filter(|t| t.kind() == K::STAR) {
+            let next = next_significant(star);
+            if !matches!(
+                next.as_ref().map(SyntaxToken::kind),
+                Some(K::CONTAINS_KW | K::MATCHES_KW)
+            ) {
+                self.error(
+                    codes::S1QL_BARE_STAR,
+                    "a `*` that is not the left side of `contains` or `matches` is refused by \
+                     SentinelOne (`Don't understand [*]`); presence is `field = *`"
+                        .to_owned(),
+                    span(star.text_range()),
+                );
+            }
+        }
+        if let Some(ast::Expr::AndExpr(and)) = query.expr() {
+            for term in and.exprs() {
+                if let ast::Expr::Comparison(c) = term {
+                    self.collect_equality(&c);
+                }
+            }
+        }
+        if self.ctx.sub_query {
+            self.sub_query(first.as_ref());
+        }
+    }
+
+    /// The two checks that apply only where Tide injects the text at a correlation sub-query.
+    fn sub_query(&mut self, first: Option<&SyntaxToken>) {
+        if let Some((at, _)) = self.source.char_indices().nth(SUBQUERY_MAX_CHARS) {
+            self.error(
+                codes::S1QL_SUBQUERY_TOO_LONG,
+                format!(
+                    "a correlation sub-query holds at most {SUBQUERY_MAX_CHARS} characters \
+                     (SentinelOne: `sub_query exceeds maximum length of {SUBQUERY_MAX_CHARS} \
+                     characters`); this one holds {}",
+                    self.source.chars().count()
+                ),
+                ByteSpan::new(at, self.source.len()),
+            );
+        }
+        if let Some(bang) = first.filter(|t| t.kind() == K::BANG) {
+            self.warning(
+                codes::S1QL_SUBQUERY_LEADING_NOT,
+                "a correlation sub-query should not start with `!`: the API accepts it and the \
+                 rule misbehaves; put the negation after a positive term"
+                    .to_owned(),
+                span(bang.text_range()),
+            );
+        }
+    }
+
+    /// `field = literal` in the top-level AND chain, kept for the contradiction check.
+    fn collect_equality(&mut self, c: &ast::Comparison) {
+        let Some(op) = c.operator() else { return };
+        if !matches!(op.kind(), K::EQ | K::EQ_EQ) {
+            return;
+        }
+        let (Some(ast::Expr::Field(field)), Some(ast::Operand::Expr(rhs))) = (c.lhs(), c.rhs())
+        else {
+            return;
+        };
+        // `resources[*].name = 'a' AND resources[*].name = 'b'`: `[*]` is any element, and two
+        // elements can carry one value each.
+        if field.accessors().next().is_some() {
+            return;
+        }
+        let key = match rhs {
+            ast::Expr::Literal(lit) => literal_key(&lit, false),
+            // A negative number is a prefix `-` and a number outside a list.
+            ast::Expr::PrefixExpr(minus)
+                if minus.operator().is_some_and(|o| o.kind() == K::MINUS) =>
+            {
+                match minus.operand() {
+                    Some(ast::Expr::Literal(lit)) => literal_key(&lit, true),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(key) = key else { return };
+        self.equalities.push((
+            self.text(field.syntax().text_range()).to_owned(),
+            key,
+            span(c.syntax().text_range()),
+        ));
+    }
+
+    /// `s1ql_contradiction`: decided when the walk has seen the whole query.
+    fn contradictions(&mut self) {
+        if self.saw_or {
+            return;
+        }
+        let mut first: HashMap<&str, &Key> = HashMap::new();
+        let mut reported: HashSet<&str> = HashSet::new();
+        let mut found = Vec::new();
+        for (path, key, at) in &self.equalities {
+            match first.get(path.as_str()) {
+                None => {
+                    first.insert(path, key);
+                }
+                Some(seen) if *seen != key && reported.insert(path.as_str()) => {
+                    found.push((path.clone(), *at));
+                }
+                Some(_) => {}
+            }
+        }
+        for (path, at) in found {
+            self.error(
+                codes::S1QL_CONTRADICTION,
+                format!(
+                    "`{path}` is compared with `=` to two different values in an AND: no event \
+                     carries both, so the rule matches nothing; write `{path} in (…)` for either"
+                ),
+                at,
+            );
+        }
+    }
+
+    /// The checks of a comparison.
+    fn comparison(&mut self, c: &ast::Comparison) {
+        let Some(op) = c.operator() else { return };
+        let op_span = span(op.text_range());
+        let lhs = c.lhs();
+        let rhs = c.rhs();
+        match op.kind() {
+            K::EQ_ANYCASE => self.error(
+                codes::S1QL_ANYCASE_EQ,
+                format!(
+                    "`{}` matches nothing on a populated field; write `in:anycase ('value')`",
+                    op.text()
+                ),
+                op_span,
+            ),
+            K::BANG_EQ if matches!(rhs, Some(ast::Operand::Expr(ast::Expr::AllFields(_)))) => {
+                self.error(
+                    codes::S1QL_NOT_STAR,
+                    "`field != *` is refused by SentinelOne (HTTP 400); absence is \
+                     `!(field = *)`"
+                        .to_owned(),
+                    span(c.syntax().text_range()),
+                );
+            }
+            K::EQ | K::EQ_EQ => {
+                if let Some(ast::Operand::Expr(ast::Expr::Literal(lit))) = &rhs
+                    && lit.value().is_some_and(|v| v.kind() == K::NULL_KW)
+                {
+                    self.error(
+                        codes::S1QL_NULL_COMPARISON,
+                        format!(
+                            "`{} null` is refused in a rule body (HTTP 500 `Illegal value \
+                             [null]`); presence is `field = *`, absence `!(field = *)`",
+                            op.text()
+                        ),
+                        span(c.syntax().text_range()),
+                    );
+                }
+            }
+            K::IN_KW if op.text() == "In" && matches!(rhs, Some(ast::Operand::List(_))) => {
+                self.warning(
+                    codes::S1QL_LEGACY_OPERATOR,
+                    "`In (` is the 1.0 spelling: the 2.0 operator is `in`".to_owned(),
+                    op_span,
+                );
+            }
+            _ => {}
+        }
+        if let Some(not) = c.not_token() {
+            self.error(
+                codes::S1QL_UNPARENTHESISED_NEGATION,
+                format!(
+                    "`not {}` is not a negated comparison in S1QL and matches nothing: negate \
+                     the comparison, `!(a {} …)`",
+                    op.text(),
+                    op.text()
+                ),
+                span(TextRange::new(
+                    not.text_range().start(),
+                    op.text_range().end(),
+                )),
+            );
+        }
+        if matches!(op.kind(), K::CONTAINS_KW | K::MATCHES_KW)
+            && let Some(ast::Expr::AllFields(star)) = &lhs
+        {
+            self.warning(
+                codes::S1QL_ALL_FIELD_SEARCH,
+                "`* contains` and `* matches` search every indexed field: valid, but slow in a \
+                 rule body, and not valid in PowerQuery Alerts"
+                    .to_owned(),
+                span(star.syntax().text_range()),
+            );
+        }
+        self.event_type_case(&op, lhs.as_ref(), rhs.as_ref());
+    }
+
+    /// `s1ql_event_type_case`: a string that is a documented value of `event.type` or
+    /// `event.category` only without regard to case.
+    fn event_type_case(
+        &mut self,
+        op: &SyntaxToken,
+        lhs: Option<&ast::Expr>,
+        rhs: Option<&ast::Operand>,
+    ) {
+        let exact_operator = match op.kind() {
+            K::EQ | K::EQ_EQ | K::BANG_EQ => true,
+            K::IN_KW => !op.text().to_ascii_lowercase().ends_with(":anycase"),
+            _ => false,
+        };
+        if !exact_operator {
+            return;
+        }
+        let Some(ast::Expr::Field(field)) = lhs else {
+            return;
+        };
+        let Some(name) = field.name() else { return };
+        if field.accessors().next().is_some() || name.kind() != K::IDENT {
+            return;
+        }
+        let path = name.text();
+        if path != "event.type" && path != "event.category" {
+            return;
+        }
+        let literals: Vec<ast::Literal> = match rhs {
+            Some(ast::Operand::Expr(ast::Expr::Literal(l))) => vec![l.clone()],
+            Some(ast::Operand::List(list)) => list.literals().collect(),
+            _ => return,
+        };
+        let catalog = Catalog::cached();
+        for lit in literals {
+            let Some(value) = lit.value() else { continue };
+            let Some(text) = string_value(&value) else {
+                continue;
+            };
+            if let Some(known) = catalog.folded_value(path, &text) {
+                self.warning(
+                    codes::S1QL_EVENT_TYPE_CASE,
+                    format!(
+                        "`{path}` is matched exactly: `{text}` matches nothing, the value is \
+                         `{}`",
+                        known.value
+                    ),
+                    span(lit.syntax().text_range()),
+                );
+            }
+        }
+    }
+
+    /// `s1ql_unparenthesised_negation` for a prefix `!` or `not` before a field path.
+    fn prefix(&mut self, n: &ast::PrefixExpr) {
+        let (Some(op), Some(ast::Expr::Field(field))) = (n.operator(), n.operand()) else {
+            return;
+        };
+        let flagged = match op.kind() {
+            K::BANG => true,
+            K::NOT_KW => n
+                .syntax()
+                .last_token()
+                .and_then(|last| next_significant(&last))
+                .is_some_and(|t| {
+                    matches!(
+                        t.kind(),
+                        K::EQ
+                            | K::EQ_EQ
+                            | K::BANG_EQ
+                            | K::IN_KW
+                            | K::CONTAINS_KW
+                            | K::MATCHES_KW
+                            | K::STARTS_WITH_KW
+                            | K::ENDS_WITH_KW
+                    )
+                }),
+            _ => false,
+        };
+        if flagged {
+            let name = self.text(field.syntax().text_range()).to_owned();
+            self.error(
+                codes::S1QL_UNPARENTHESISED_NEGATION,
+                format!(
+                    "`{} {name}` negates the field, not the comparison: SentinelOne matches \
+                     nothing or every event; write `{}(…)` around the whole comparison",
+                    op.text(),
+                    if op.kind() == K::BANG { "!" } else { "not " }
+                ),
+                span(n.syntax().text_range()),
+            );
+        }
+    }
+
+    /// `s1ql_any_quoted_field`: a string in the field list of `any()` or `all()`.
+    fn field_set(&mut self, n: &ast::FieldSet) {
+        for arg in n.field_args() {
+            if let ast::FieldArg::Literal(lit) = arg {
+                self.error(
+                    codes::S1QL_ANY_QUOTED_FIELD,
+                    "a quoted name in `any()` or `all()` is refused by SentinelOne (HTTP 400 \
+                     `Expected \")\"`); write the name bare, escaping a space as `\\ `"
+                        .to_owned(),
+                    span(lit.syntax().text_range()),
+                );
+            }
+        }
+    }
+
+    /// The checks of a field path: an indexed array, a bracketed key, a hyphenated name.
+    fn field(&mut self, n: &ast::Field) {
+        for accessor in n.accessors() {
+            let Some(key) = accessor.key() else { continue };
+            match key.kind() {
+                K::NUMBER => self.error(
+                    codes::S1QL_INDEXED_ARRAY,
+                    format!(
+                        "`[{}]` indexes an array, which SentinelOne refuses (HTTP 400); use the \
+                         `[*]` wildcard accessor",
+                        key.text()
+                    ),
+                    span(accessor.syntax().text_range()),
+                ),
+                K::STRING | K::RAW_STRING | K::TRIPLE_STRING => self.error(
+                    codes::S1QL_BRACKET_KEY,
+                    "a bracketed key is refused by SentinelOne (HTTP 400); write the key as a \
+                     path segment"
+                        .to_owned(),
+                    span(accessor.syntax().text_range()),
+                ),
+                _ => {}
+            }
+        }
+        let Some(name) = n.name().filter(|t| t.kind() == K::IDENT) else {
+            return;
+        };
+        if hyphenated(name.text()) && Catalog::cached().field(name.text()).is_none() {
+            self.warning(
+                codes::S1QL_HYPHEN_FIELD,
+                format!(
+                    "`{}` is read as one field name, null unless such a field exists; to \
+                     subtract, put spaces around the `-`",
+                    name.text()
+                ),
+                span(name.text_range()),
+            );
+        }
+    }
+
+    /// `s1ql_unknown_function`: a call the functions catalogue does not list.
+    fn call(&mut self, n: &ast::Call) {
+        let Some(name) = n.name() else { return };
+        let last = name.text().rsplit('.').next().unwrap_or(name.text());
+        if Catalog::cached().function(last).is_none() {
+            self.error(
+                codes::S1QL_UNKNOWN_FUNCTION,
+                format!("`{last}` is not a function of S1QL 2.0: SentinelOne answers HTTP 400 `Unknown function`"),
+                span(name.text_range()),
+            );
+        }
+    }
+
+    /// The checks of a literal: a pattern's backslashes, dots and length, a plain string's
+    /// backslashes, a string that stands as a field.
+    fn literal(&mut self, lit: &ast::Literal, above: &[Frame]) {
+        let Some(value) = lit.value() else { return };
+        let at = span(lit.syntax().text_range());
+        let start = at.start;
+        let (parent, grand) = match above {
+            [.., g, p] => (Some(p), Some(g)),
+            [p] => (Some(p), None),
+            [] => (None, None),
+        };
+        let in_pattern = |f: &Frame| f.pattern_from.is_some_and(|from| start >= from);
+        let pattern = parent
+            .is_some_and(|p| in_pattern(p) || (p.kind == K::LIST && grand.is_some_and(in_pattern)));
+        match value.kind() {
+            K::STRING | K::RAW_STRING | K::TRIPLE_STRING => {}
+            _ => return,
+        }
+        let Some(inner) = string_inner(&value) else {
+            return;
+        };
+        if pattern {
+            self.pattern(&value, inner, at);
+        } else {
+            if value.kind() == K::STRING && has_literal_backslash(inner) {
+                self.warning(
+                    codes::S1QL_LITERAL_BACKSLASH,
+                    "a single backslash in a string is read as an escape and dropped, so \
+                     the value is not the text written: double it, or use a raw string `r'…'`"
+                        .to_owned(),
+                    at,
+                );
+            }
+            // A string where a field stands: a whole term of the top level, or the left side of
+            // a comparison outside any group.
+            let top = parent.is_some_and(|p| {
+                (matches!(p.kind, K::QUERY | K::AND_EXPR | K::OR_EXPR)
+                    || (p.kind == K::COMPARISON && is_left_side(lit)))
+                    && !p.grouped
+            });
+            if top && indexed_name(inner) {
+                self.error(
+                    codes::S1QL_INDEXED_ARRAY,
+                    "a quoted indexed array name is refused by SentinelOne (HTTP 400); use the \
+                     `[*]` wildcard accessor"
+                        .to_owned(),
+                    at,
+                );
+            }
+        }
+    }
+
+    /// The checks of a `$"…"` shorthand, a pattern whose backslashes are single-escaped: its
+    /// length and its dots, on the text as written. No backslash check: nothing drops one.
+    fn shorthand(&mut self, n: &ast::RegexShorthand) {
+        let Some(token) = n.regex_string_token() else {
+            return;
+        };
+        let Some(inner) = string_inner(&token) else {
+            return;
+        };
+        self.pattern(&token, inner, span(token.text_range()));
+    }
+
+    /// The checks of the pattern of a `matches`.
+    fn pattern(&mut self, token: &SyntaxToken, inner: &str, at: ByteSpan) {
+        let plain = token.kind() == K::STRING;
+        let decoded = if plain {
+            decode(inner)
+        } else {
+            inner.to_owned()
+        };
+        if decoded.len() > REGEX_MAX_BYTES {
+            self.error(
+                codes::S1QL_REGEX_TOO_LONG,
+                format!(
+                    "a `matches` pattern holds at most {REGEX_MAX_BYTES} bytes; this one holds {}",
+                    decoded.len()
+                ),
+                at,
+            );
+        }
+        let mut backslash = false;
+        if plain && let Some((severity, what)) = dropped_backslash(inner) {
+            backslash = true;
+            self.push(
+                codes::S1QL_REGEX_BACKSLASH,
+                severity,
+                format!(
+                    "in a `matches` pattern a single backslash is dropped by the string \
+                     before the regex sees it (`\\{what}` reaches the regex as `{what}`): \
+                     double it, `\\\\{what}`, or use a raw string"
+                ),
+                at,
+            );
+        }
+        if !backslash && has_regex_dot(&decoded) {
+            self.warning(
+                codes::S1QL_REGEX_DOT,
+                "an unescaped `.` between two word characters matches any character; escape \
+                 it as `\\\\.`"
+                    .to_owned(),
+                at,
+            );
+        }
+    }
+}
+
+/// Whether `lit` is the left side of its comparison.
+fn is_left_side(lit: &ast::Literal) -> bool {
+    lit.syntax()
+        .parent()
+        .and_then(ast::Comparison::cast)
+        .and_then(|c| c.lhs())
+        .is_some_and(|lhs| lhs.syntax() == lit.syntax())
+}
+
+/// The typed node `N` of `node`, if it is one, handed to `check`.
+fn with_ast<N: AstNode<Language = Lang>>(node: &SyntaxNode, check: impl FnOnce(N)) {
+    if let Some(n) = N::cast(node.clone()) {
+        check(n);
+    }
+}
+
+/// The first token of `node` that is not trivia.
+fn first_significant(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let mut token = node.first_token();
+    while let Some(t) = token {
+        if !t.kind().is_trivia() {
+            return Some(t);
+        }
+        token = t.next_token();
+    }
+    None
+}
+
+/// The token after `token` that is not trivia.
+fn next_significant(token: &SyntaxToken) -> Option<SyntaxToken> {
+    let mut next = token.next_token();
+    while let Some(t) = next {
+        if !t.kind().is_trivia() {
+            return Some(t);
+        }
+        next = t.next_token();
+    }
+    None
+}
+
+/// The text of the string `token` holds (a quoted or raw or triple-quoted string), decoded.
+fn string_value(token: &SyntaxToken) -> Option<String> {
+    let inner = string_inner(token)?;
+    Some(if token.kind() == K::STRING {
+        decode(inner)
+    } else {
+        inner.to_owned()
+    })
+}
+
+/// The text between the quotes of a string token.
+fn string_inner(token: &SyntaxToken) -> Option<&str> {
+    let text = token.text();
+    let (open, close) = match token.kind() {
+        K::STRING => (1, 1),
+        K::RAW_STRING => (2, 1),
+        K::TRIPLE_STRING => (3, 3),
+        K::REGEX_STRING => (2, 1),
+        _ => return None,
+    };
+    text.get(open..text.len().checked_sub(close)?)
+}
+
+/// A string's value: `\\`, `\'` and `\"` are the character, and a backslash before anything
+/// else is dropped.
+pub(crate) fn decode(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Whether a plain string holds a single backslash: one not followed by `\`, `'` or `"`.
+fn has_literal_backslash(inner: &str) -> bool {
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' && !matches!(chars.next(), Some('\\' | '\'' | '"')) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The first backslash of a pattern's source the string drops, with its severity and the
+/// character it stood before: error before a letter, a digit, a regex operator, a `-` inside
+/// `[…]` or the end; warning before other punctuation, but `/`, `:` and a `-` outside `[…]`,
+/// whose regex is the same.
+fn dropped_backslash(inner: &str) -> Option<(Severity, String)> {
+    let mut found: Option<(Severity, String)> = None;
+    let mut in_class = false;
+    // The regex reads the next character as escaped: a `\\` the string keeps is a backslash
+    // for it, and `\\[` is a bracket, not the start of a class.
+    let mut escaped = false;
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        let was_escaped = std::mem::take(&mut escaped);
+        match c {
+            '\\' => match chars.next() {
+                // The string keeps these: they are the character, not an escape for the regex.
+                Some('\\') => escaped = !was_escaped,
+                Some('\'' | '"') => {}
+                None => return Some((Severity::Error, "end of the pattern".to_owned())),
+                Some(next) => {
+                    let severity = if next.is_alphanumeric()
+                        || "+*?()[]{}|^$".contains(next)
+                        || (next == '-' && in_class)
+                    {
+                        Some(Severity::Error)
+                    } else if next.is_ascii_punctuation() && !matches!(next, '/' | ':' | '-') {
+                        Some(Severity::Warning)
+                    } else {
+                        None
+                    };
+                    if let Some(severity) = severity {
+                        if severity == Severity::Error {
+                            return Some((severity, next.to_string()));
+                        }
+                        found.get_or_insert((severity, next.to_string()));
+                    }
+                }
+            },
+            '[' if !was_escaped => in_class = true,
+            ']' if !was_escaped => in_class = false,
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Whether a decoded pattern holds an unescaped `.` between two word characters, outside a
+/// character class.
+fn has_regex_dot(pattern: &str) -> bool {
+    let chars: Vec<char> = pattern.chars().collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut in_class = false;
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 1,
+            '[' => in_class = true,
+            ']' => in_class = false,
+            '.' if !in_class
+                && i > 0
+                && chars.get(i - 1).is_some_and(|&c| word(c))
+                && chars.get(i + 1).is_some_and(|&c| word(c)) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a path is a hyphen that joins two parts that each hold a dot (`a.b-c.d`).
+fn hyphenated(path: &str) -> bool {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut start = 0;
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'-' => {
+                parts.push(path.get(start..i).unwrap_or(""));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    parts.push(path.get(start..).unwrap_or(""));
+    parts.windows(2).any(|w| {
+        let dotted = |s: &str| {
+            s.contains('.') && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        };
+        dotted(w[0]) && dotted(w[1])
+    })
+}
+
+/// Whether a string is, as a whole, an indexed array field name: `name[digits]` in a dotted
+/// path, `[A-Za-z_][\w.]*\[\d+\][\w.]*` (the full match SentinelOne's linter requires). Text that only holds one
+/// (`failed for user list[1] now`) is not.
+fn indexed_name(text: &str) -> bool {
+    let path = |s: &str| {
+        s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    };
+    let Some((head, tail)) = text.split_once('[') else {
+        return false;
+    };
+    let mut head = head.chars();
+    let Some(first) = head.next() else {
+        return false;
+    };
+    let Some((digits, after)) = tail.split_once(']') else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && path(head.as_str())
+        && !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+        && path(after)
+}
+
+/// The key a literal compares by: a string by its text, a number by its value; a string that
+/// reads as a number is one.
+fn literal_key(lit: &ast::Literal, negated: bool) -> Option<Key> {
+    let value = lit.value()?;
+    let negative = negated || lit.sign().is_some();
+    match value.kind() {
+        K::NUMBER => {
+            let n: f64 = value.text().replace('_', "").parse().ok()?;
+            Some(Key::Number(if negative { -n } else { n }))
+        }
+        K::STRING | K::RAW_STRING | K::TRIPLE_STRING => {
+            let text = string_value(&value)?;
+            Some(numeric(&text).map_or(Key::Text(text), Key::Number))
+        }
+        K::TRUE_KW => Some(Key::Text("true".to_owned())),
+        K::FALSE_KW => Some(Key::Text("false".to_owned())),
+        _ => None,
+    }
+}
+
+/// The number a string of digits (with a fraction and a sign) reads as.
+fn numeric(text: &str) -> Option<f64> {
+    let body = text.strip_prefix('-').unwrap_or(text);
+    let digits = !body.is_empty()
+        && body.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && body.chars().next().is_some_and(|c| c.is_ascii_digit());
+    if digits { text.parse().ok() } else { None }
+}
+
+pub(crate) fn span(range: TextRange) -> ByteSpan {
+    ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The elements the walk visited on this thread: [`visits`].
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one element visit, in tests (ADR 0014 §7).
+#[inline]
+fn count_visit() {
+    #[cfg(test)]
+    VISITS.set(VISITS.get() + 1);
+}
+
+/// How many elements the walk visited on this thread.
+#[cfg(test)]
+pub(crate) fn visits() -> usize {
+    VISITS.get()
+}

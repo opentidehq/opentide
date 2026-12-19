@@ -1084,6 +1084,14 @@ mod tests {
             ],
         ),
         (
+            "opentide-s1ql",
+            &[
+                ("opentide-core", None),
+                ("opentide-parse", None),
+                ("opentide-highlight", None),
+            ],
+        ),
+        (
             "opentide-sigma",
             &[
                 ("opentide-core", None),
@@ -1126,6 +1134,7 @@ mod tests {
                 ("opentide-cql", None),
                 ("opentide-exabeam", None),
                 ("opentide-datadog", None),
+                ("opentide-s1ql", None),
                 ("opentide-sigma", None),
                 ("opentide-yara", None),
                 ("opentide-yaral", None),

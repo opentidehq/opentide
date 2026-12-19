@@ -1,0 +1,1 @@
+event.type = "Process Creation" AND (src.process.name[0] = "psexec.exe" OR src.process.name = "psexesvc.exe")

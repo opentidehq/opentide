@@ -523,9 +523,8 @@ def test_the_nightly_report_waits_for_every_job_and_closes_its_issue_on_a_pass()
     assert set(report["needs"]) == set(jobs) - {"report"}
     assert report["if"] == "always()"
     # The jobs that take the packages' artifacts run whatever else in them failed.
-    for job_id in ("cli-windows-smoke", "engine-release-consumers"):
-        assert jobs[job_id]["needs"] == "packages", job_id
-        assert jobs[job_id]["if"] == "${{ !cancelled() }}", job_id
+    assert jobs["cli-windows-smoke"]["needs"] == "packages"
+    assert jobs["cli-windows-smoke"]["if"] == "${{ !cancelled() }}"
     assert jobs["packages"]["uses"] == "./.github/workflows/release-check.yml"
     assert jobs["packages"]["with"]["av-gate"] is False
     # A passing nightly on the base branch closes the open failure issue; one on another
@@ -1078,3 +1077,30 @@ def test_a_nightly_off_development_never_writes_to_the_issue() -> None:
     script = report["steps"][0]["run"]
     guard = script.index('if [[ "${REF}" != "development" ]]; then')
     assert guard < script.index("gh issue comment") and guard < script.index("gh issue create")
+
+
+def test_every_release_build_runs_the_extension_browser_tests_on_its_assets() -> None:
+    """1.4.0's browser engine trapped on workspace/diagnostic and only vscode-extension's
+    browser tests, run after the release, caught it (#4099): every release build runs them on
+    its own assets, before anything publishes, against the extension's main."""
+    pipeline = load(WORKFLOWS / "release-pipeline.yml")["jobs"]
+    job = pipeline["vscode-extension"]
+    assert set(job["needs"]) == {"plan", "assemble"}
+    assert "if" not in job
+    checkouts = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
+    extension = next(
+        s for s in checkouts if s["with"].get("repository") == "opentidehq/vscode-extension"
+    )
+    assert extension["with"]["ref"] == "main"
+    assert all(s["with"]["persist-credentials"] is False for s in checkouts)
+    runs = [str(s.get("run", "")) for s in job["steps"]]
+    prepare = next(i for i, r in enumerate(runs) if "check-vscode-extension.mjs" in r)
+    install = next(i for i, r in enumerate(runs) if r.strip() == "npm ci")
+    tests = next(i for i, r in enumerate(runs) if r.strip() == "npm run test:web")
+    assert install < prepare < tests
+    assert "needs.plan.outputs.tag" in str(job["steps"][prepare].get("env", {}))
+    # publish.yml publishes only after the whole pipeline passed: this job gates it.
+    publish = load(WORKFLOWS / "publish.yml")["jobs"]
+    assert publish["build"]["uses"] == "./.github/workflows/release-pipeline.yml"
+    # The nightly's copy, pinned to a stale extension commit, is gone.
+    assert "engine-release-consumers" not in load(WORKFLOWS / "nightly.yml")["jobs"]

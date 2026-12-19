@@ -190,6 +190,11 @@ fn rule_object(language: LanguageId, platform: &str, text: &str) -> Option<Strin
         ),
         ("datadog", LanguageId::Datadog) => ("    queries:\n", "      - query: |-\n", 10),
         ("exabeam", LanguageId::Exabeam) => ("    sequences:\n", "      - query: |-\n", 10),
+        ("sentinel_one", LanguageId::S1ql) => (
+            "    condition:\n      type: Single Event\n      single_event:\n",
+            "        query: |-\n",
+            10,
+        ),
         ("sysdig", LanguageId::Falco) => ("", "    condition: |-\n", 6),
         ("bitdefender", LanguageId::Yara) => ("    yara:\n", "      signature: |-\n", 8),
         _ => return None,
@@ -268,7 +273,7 @@ mod tests {
     #[test]
     fn the_first_byte_picks_the_language() {
         assert_eq!(drawn(&[0, 0, 0, 0]).0, LanguageId::Kql);
-        for byte in [1u8, 14, 27] {
+        for byte in [1u8, 15, 29] {
             assert_eq!(drawn(&[byte, 0, 0, 0]).0, LanguageId::Spl, "{byte}");
         }
     }
@@ -370,7 +375,7 @@ mod tests {
     /// block: the comparison runs, it is not skipped for want of a match.
     #[test]
     fn every_head_reaches_its_block() {
-        let heads: [(LanguageId, &str, &str); 14] = [
+        let heads: [(LanguageId, &str, &str); 15] = [
             (LanguageId::Kql, "sentinel", "SecurityEvent | take 1"),
             (
                 LanguageId::Kql,
@@ -402,6 +407,11 @@ mod tests {
             ),
             (LanguageId::Kuery, "elastic", "process.name: a"),
             (LanguageId::Datadog, "datadog", "source:okta"),
+            (
+                LanguageId::S1ql,
+                "sentinel_one",
+                "event.type = 'Login' and src.ip.address = '10.0.0.1'",
+            ),
             (
                 LanguageId::Exabeam,
                 "exabeam",

@@ -1388,6 +1388,157 @@
           ]
         },
         {
+          "begin": "^(\\s+)(sentinel_one)(\\s*)(:)\\s*(?:#.*)?$",
+          "beginCaptures": {
+            "2": {
+              "name": "entity.name.tag.yaml.tide"
+            },
+            "4": {
+              "name": "punctuation.separator.key-value.tide"
+            }
+          },
+          "comment": "configurations.{sentinel_one}.single_event|sub_queries[].query: s1ql queries (#1919)",
+          "end": "^(?!\\1\\s+\\S|\\s*$)",
+          "patterns": [
+            {
+              "begin": "^(\\s+)(single_event|sub_queries)(\\s*)(:)\\s*(?:#.*)?$",
+              "beginCaptures": {
+                "2": {
+                  "name": "entity.name.tag.yaml.tide"
+                },
+                "4": {
+                  "name": "punctuation.separator.key-value.tide"
+                }
+              },
+              "end": "^(?!\\1(?:\\s+\\S|-\\s)|\\s*$)",
+              "patterns": [
+                {
+                  "begin": "^(\\s*)(-)(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
+                  "beginCaptures": {
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "entity.name.tag.yaml.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    }
+                  },
+                  "contentName": "meta.embedded.block.s1ql",
+                  "end": "^(?!\\1\\s\\s\\s+\\S|\\s*$)",
+                  "patterns": [
+                    {
+                      "include": "source.s1ql"
+                    }
+                  ]
+                },
+                {
+                  "begin": "^(\\s*)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
+                  "beginCaptures": {
+                    "2": {
+                      "name": "entity.name.tag.yaml.tide"
+                    },
+                    "4": {
+                      "name": "punctuation.separator.key-value.tide"
+                    }
+                  },
+                  "contentName": "meta.embedded.block.s1ql",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
+                  "patterns": [
+                    {
+                      "include": "source.s1ql"
+                    }
+                  ]
+                },
+                {
+                  "captures": {
+                    "10": {
+                      "name": "meta.embedded.block.s1ql",
+                      "patterns": [
+                        {
+                          "include": "source.s1ql"
+                        }
+                      ]
+                    },
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "entity.name.tag.yaml.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    },
+                    "7": {
+                      "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
+                    },
+                    "8": {
+                      "name": "meta.embedded.block.s1ql",
+                      "patterns": [
+                        {
+                          "include": "source.s1ql"
+                        }
+                      ]
+                    },
+                    "9": {
+                      "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
+                    }
+                  },
+                  "match": "^(\\s*)(-)(\\s+)(query)(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\7)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+                },
+                {
+                  "captures": {
+                    "10": {
+                      "name": "meta.embedded.block.s1ql",
+                      "patterns": [
+                        {
+                          "include": "source.s1ql"
+                        }
+                      ]
+                    },
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "entity.name.tag.yaml.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    },
+                    "7": {
+                      "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
+                    },
+                    "8": {
+                      "name": "meta.embedded.block.s1ql",
+                      "patterns": [
+                        {
+                          "include": "source.s1ql"
+                        }
+                      ]
+                    },
+                    "9": {
+                      "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
+                    }
+                  },
+                  "match": "^(\\s*)()()(query)(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\7)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+                },
+                {
+                  "comment": "capture:comment",
+                  "match": "(?<=[ \\t])#.*$",
+                  "name": "comment.line.opentide"
+                },
+                {
+                  "include": "$self"
+                }
+              ]
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
           "include": "$self"
         }
       ]

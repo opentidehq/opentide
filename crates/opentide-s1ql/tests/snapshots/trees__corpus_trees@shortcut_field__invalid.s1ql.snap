@@ -1,0 +1,15 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/shortcut_field__invalid.s1ql
+---
+QUERY@0..9
+  COMPARISON@0..9
+    ERROR@0..1
+      ERROR_TOKEN@0..1 "#"
+    WHITESPACE@1..2 " "
+    EQ@2..3 "="
+    WHITESPACE@3..4 " "
+    LITERAL@4..9
+      STRING@4..9 "'abc'"
+0..0: a character no S1QL token holds

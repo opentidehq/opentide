@@ -196,8 +196,8 @@ connection.capabilities.live_validation  # True
 
 async def hunt():
     check, found = await asyncio.gather(
-        connection.validate_query("EventType = 'Process Creation'"),
-        connection.query("EventType = 'Process Creation'", limit=10),
+        connection.validate_query("event.type = 'Process Creation'"),
+        connection.query("event.type = 'Process Creation'", limit=10),
     )
     print(check.errors, found.columns, found.truncated)
     return found.rows
@@ -224,7 +224,7 @@ A platform that cannot do an operation raises `operation_unsupported`, never a f
 from opentide import OpentideError
 
 try:
-    asyncio.run(connection.query("EventType = 'Process Creation' | syntax"))
+    asyncio.run(connection.query("event.type = 'Process Creation' | syntax"))
 except OpentideError as error:
     print(error.code, error.detail)  # tenant_refused Syntax error at 3
 ```

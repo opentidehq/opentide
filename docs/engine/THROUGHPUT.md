@@ -40,6 +40,7 @@ only.
 | Exabeam † | 20.1 | 41.6 | 6.6 | 3.7 | 4, 794 |
 | YARA-L † | 14.4 | 26.4 | 22.3 | 10.3 | 79, 243,055 |
 | Datadog ‡ | 3.9 | 8.7 | 17.3 | 9.1 | 2,895, 148,278 |
+| S1QL § | 2.1 | 6.4 | 39.9 | 15.9 | 12, 1,189 |
 | Sigma § | 5.4 | 13.8 | 28.8 | 9.5 | 46, 75,221 |
 
 How to read the table:
@@ -58,6 +59,10 @@ How to read the table:
   Lucene measured 5.2, 11.6, 10.3 and 4.2 on the same run, so the row compares with the
   others to within that machine's difference. Its external set is Datadog's 2,895 published
   queries (`published.jsonl`, one text per query, 51 bytes on average).
+- **S1QL (§)** was measured on 2026-12-19, on another machine, when the language was added; KQL
+  measured 4.4, 22.3, 35.8 and 6.3 on the same run, so the row compares with the others to within
+  that machine's difference. Its external set is SentinelOne's 12 published rule bodies (the
+  `s1ql` and `subQuery` members of its detection-as-code examples, 99 bytes on average).
 - **Sigma (§)** was measured on 2026-12-19, on another machine, with the SigmaHQ subset vendored
   (`conformance/external/sigma`, the `.broken` twins left out: 46 rules, 75,221 bytes). The same run
   measured the Datadog row at 1.8, 3.4, 17.5 and 8.8, YARA-L at 6.0, 20.4, 47.7 and 12.3 and KQL at

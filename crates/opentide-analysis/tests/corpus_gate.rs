@@ -372,6 +372,13 @@ fn kind_names(language: LanguageId) -> Box<dyn KindNames> {
             DATADOG_TAGS,
             DATADOG_TOKENS,
         ),
+        LanguageId::S1ql => rust(
+            opentide_s1ql::debug_node_kinds,
+            opentide_s1ql::debug_kinds,
+            Some(opentide_s1ql::debug_error_kinds),
+            S1QL_TAGS,
+            S1QL_TOKENS,
+        ),
         LanguageId::Sigma => rust(
             opentide_sigma::debug_node_kinds,
             opentide_sigma::debug_kinds,
@@ -406,6 +413,9 @@ const EXABEAM_TOKENS: &[&str] = &[];
 // production of its own.
 const DATADOG_TAGS: &[(&str, &str)] = &[];
 const DATADOG_TOKENS: &[&str] = &[];
+// S1QL names every node kind as the corpus tags it, and no token is a production of its own.
+const S1QL_TAGS: &[(&str, &str)] = &[];
+const S1QL_TOKENS: &[&str] = &[];
 // Sigma names every node kind as the corpus tags it, and no token is a production of its own.
 const SIGMA_TAGS: &[(&str, &str)] = &[];
 const SIGMA_TOKENS: &[&str] = &[];
@@ -953,6 +963,17 @@ const DATADOG_UNLOCATED: &[(&str, &str)] = &[
     ("quoted_field__invalid.datadog", UNCLOSED),
     ("range_bound__invalid.datadog", UNFORMED),
 ];
+/// S1QL: a pipe takes the rest of the text into one error node of the root, and a string, a
+/// regular expression or a `#` with no name is an error token of the lexer.
+const S1QL_UNLOCATED: &[(&str, &str)] = &[
+    (
+        "all_fields__invalid.s1ql",
+        "a pipe ends the query: the error is the pipe's, in the root",
+    ),
+    ("literal__invalid.s1ql", UNCLOSED),
+    ("regex_shorthand__invalid.s1ql", UNCLOSED),
+    ("shortcut_field__invalid.s1ql", UNFORMED),
+];
 /// Sigma's scalars and keys are whatever their token is, and the block around a line it cannot
 /// place wraps the line in an error of its own: the fault is the enclosing node's.
 const SIGMA_UNLOCATED: &[(&str, &str)] = &[
@@ -1454,6 +1475,18 @@ fn datadog_corpus_gate() {
         structural: &["query"],
         unparsed: &[],
         unlocated: DATADOG_UNLOCATED,
+    });
+}
+
+#[test]
+fn s1ql_corpus_gate() {
+    check_gate(&ElasticGate {
+        language: LanguageId::S1ql,
+        id: "s1ql",
+        // The root.
+        structural: &["query"],
+        unparsed: &[],
+        unlocated: S1QL_UNLOCATED,
     });
 }
 

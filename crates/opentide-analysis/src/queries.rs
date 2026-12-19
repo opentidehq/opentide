@@ -75,7 +75,7 @@ pub const DECLARED_DATASET_CODES: [&str; 3] = [
 
 /// Code prefix, then the language and the reference a finding without a
 /// suggestion points at.
-pub const ENGINE_REFERENCES: [(&str, &str, &str); 15] = [
+pub const ENGINE_REFERENCES: [(&str, &str, &str); 16] = [
     ("kql_", "KQL", "https://learn.microsoft.com/kusto/query/"),
     (
         "spl_",
@@ -137,6 +137,11 @@ pub const ENGINE_REFERENCES: [(&str, &str, &str); 15] = [
         "datadog_",
         "Datadog log search syntax",
         "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+    ),
+    (
+        "s1ql_",
+        "S1QL 2.0",
+        "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
     ),
     (
         "sigma_",
@@ -1871,6 +1876,25 @@ mod tests {
                 .any(|(prefix, language, _)| *prefix == "graylog_"
                     && *language == "Graylog search query")
         );
+    }
+
+    /// S1QL's reference is a file of a repository that moves: the link is pinned at the commit
+    /// the catalogues were generated from (`data/catalogs/s1ql/SOURCES.md`), never at a branch.
+    #[test]
+    fn the_s1ql_reference_is_pinned_at_a_commit() {
+        let (_, _, url) = ENGINE_REFERENCES
+            .iter()
+            .find(|(prefix, _, _)| *prefix == "s1ql_")
+            .copied()
+            .unwrap();
+        assert!(
+            url.contains("/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/"),
+            "{url}"
+        );
+        assert!(!url.contains("/blob/main/"), "{url}");
+        for (_, _, url) in ENGINE_REFERENCES {
+            assert!(!url.contains("/blob/main/"), "{url}");
+        }
     }
 
     #[test]

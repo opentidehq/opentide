@@ -263,6 +263,10 @@ fn cmd_generate_highlights(check: bool) -> Result<()> {
             serde_json::to_string_pretty(&generate_tm_language(LanguageId::Datadog, &spec))?,
         ),
         (
+            root.join("s1ql.tmLanguage.json"),
+            serde_json::to_string_pretty(&generate_tm_language(LanguageId::S1ql, &spec))?,
+        ),
+        (
             root.join("sigma.tmLanguage.json"),
             serde_json::to_string_pretty(&generate_tm_language(LanguageId::Sigma, &spec))?,
         ),

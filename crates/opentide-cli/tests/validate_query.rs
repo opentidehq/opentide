@@ -700,6 +700,87 @@ fn datadog_queries_and_datadog_files_are_checked_offline() {
     assert_eq!(file.json()["queries"][0]["language"], "datadog");
 }
 
+/// #1562: SentinelOne's rule bodies are S1QL 2.0, checked offline: the single-event query and each
+/// correlation sub-query of a block (the sub-query's own checks apply there), and a `.s1ql` file. A
+/// hunt's PowerQuery stays unchecked.
+#[test]
+fn sentinel_one_rule_bodies_and_s1ql_files_are_checked_offline() {
+    let (_scratch, ws) = corpus();
+    let rules = ws.join("objects/rules");
+    // `validate query` reports a query's errors: the sub-query's length cap applies to a
+    // correlation sub-query and only there (the same text as the single-event body passes).
+    let long = format!("event.type = '{}'", "x".repeat(8200));
+    std::fs::write(
+        rules.join("sentinel-one-s1ql.yaml"),
+        format!(
+            "name: SentinelOne rule\nmetadata:\n  uuid: 00000000-0000-4000-8003-0000000005e1\n  \
+             schema: rule::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  \
+             tlp: clear\ndescription: d\nconfigurations:\n  sentinel_one:\n    status: STAGING\n    \
+             condition:\n      type: Single Event\n      single_event:\n        query: \
+             \"{long} AND src.process.name = null\"\n      correlation:\n        \
+             entity: host\n        match_in_order: false\n        time_window: 1h\n        \
+             sub_queries:\n          - query: \"{long}\"\n            matches_required: 1\n"
+        ),
+    )
+    .unwrap();
+    let ran = opentide(
+        &ws,
+        &["--json", "validate", "query", "--platform", "sentinel_one"],
+        &[],
+    );
+    let document = ran.json();
+    assert_eq!(ran.code, 1, "{}", ran.stdout);
+    assert_eq!(document["mode"], "offline", "{}", ran.stdout);
+    // The corpus's own SentinelOne rule is clean and checked too.
+    let queries: Vec<&Value> = document["queries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["path"] == "objects/rules/sentinel-one-s1ql.yaml")
+        .collect();
+    assert_eq!(queries.len(), 2, "{}", ran.stdout);
+    assert!(queries.iter().all(|q| q["language"] == "s1ql"));
+    assert_eq!(
+        queries[0]["field_path"],
+        serde_json::json!([
+            "configurations",
+            "sentinel_one",
+            "condition",
+            "single_event",
+            "query"
+        ])
+    );
+    let codes: Vec<&str> = document["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["code"].as_str())
+        .collect();
+    assert_eq!(
+        codes,
+        ["s1ql_null_comparison", "s1ql_subquery_too_long"],
+        "{}",
+        ran.stdout
+    );
+    // A `.s1ql` file is a rule body.
+    std::fs::write(ws.join("body.s1ql"), "event.type = 'Login' AND a = null\n").unwrap();
+    let file = opentide(
+        &ws,
+        &["--json", "validate", "query", "--file", "body.s1ql"],
+        &[],
+    );
+    assert_eq!(file.code, 1, "{}", file.stdout);
+    assert_eq!(file.json()["queries"][0]["language"], "s1ql");
+    // The platform alone names the language of a bare query on the command line.
+    std::fs::write(ws.join("clean.s1ql"), "event.type = 'Login'\n").unwrap();
+    let clean = opentide(
+        &ws,
+        &["--json", "validate", "query", "--file", "clean.s1ql"],
+        &[],
+    );
+    assert_eq!(clean.code, 0, "{}", clean.stdout);
+}
+
 /// #3416: `lint --file` takes a `.datadog` search: its warnings are lint's,
 /// at their place in the file, as a search (`*:term` is no warning there, as
 /// Logs Search takes it); its errors stay `validate`'s. The file counts as
@@ -984,15 +1065,16 @@ fn bitdefender_signatures_and_yar_files_are_checked_offline_as_yara() {
 #[test]
 fn platforms_the_engine_cannot_parse_are_refused() {
     let (_scratch, ws) = corpus();
-    let tenant_only = opentide(
+    // SentinelOne's rule bodies are S1QL (#1562): it was the one platform the engine parsed
+    // nothing of, and `--live` was required. Every built-in platform has an offline language now.
+    let offline = opentide(
         &ws,
         &["--json", "validate", "query", "--platform", "sentinel_one"],
         &[],
     );
-    let document = tenant_only.json();
-    assert_eq!(tenant_only.code, 2);
-    assert_eq!(failure_code(&document), "usage_missing_option");
-    assert_eq!(document["failure"]["argument"], "--live");
+    assert_eq!(offline.code, 0, "{}", offline.stdout);
+    assert_eq!(offline.json()["mode"], "offline");
+    assert_eq!(offline.json()["queries"][0]["language"], "s1ql");
     // Every platform's queries are checked offline, on a tenant, or both
     // (as in 0.28.1); `--live` on one checked offline only is unsupported.
     let neither = opentide(

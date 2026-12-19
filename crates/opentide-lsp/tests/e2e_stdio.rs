@@ -2659,6 +2659,43 @@ fn datadog_over_stdio() {
 }
 
 #[test]
+fn s1ql_over_stdio() {
+    let mut lsp = Lsp::spawn();
+    lsp.request("initialize", json!({ "capabilities": {} }));
+    lsp.notify("initialized", json!({}));
+    // The `.s1ql` suffix selects the engine when the client reports no known
+    // id; a raw file is a rule body.
+    let broken = "event.type = 'Process Creation' AND src.process.name = null\n";
+    let codes = published_codes(&mut lsp, "file:///tmp/r.s1ql", "plaintext", broken);
+    assert_eq!(codes, vec!["s1ql_null_comparison"], "raw .s1ql file");
+    let uri = "file:///tmp/h.s1ql";
+    let text =
+        "event.type = 'Process Creation' AND\ntgt.process.cmdline contains:anycase 'whoami'\n";
+    let codes = published_codes(&mut lsp, uri, "s1ql", text);
+    assert!(codes.is_empty(), "{codes:?}");
+    let at = |line: u32, character: usize| {
+        json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": line, "character": character }
+        })
+    };
+    let hover = lsp.request("textDocument/hover", at(0, 3));
+    let value = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(value.contains("event.type"), "{hover}");
+    let tokens = lsp.request(
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let data = tokens["result"]["data"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(data.len() >= 5 * 7, "semantic tokens for .s1ql: {tokens}");
+}
+
+#[test]
 fn sigma_over_stdio() {
     let mut lsp = Lsp::spawn();
     lsp.request("initialize", json!({ "capabilities": {} }));

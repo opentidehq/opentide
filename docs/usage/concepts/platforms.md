@@ -1,6 +1,6 @@
 ---
 title: Platforms
-description: Fourteen deployment platforms, ten query validators on a tenant and thirteen offline, twelve query runners, and where each platform block schema is specified.
+description: Fourteen deployment platforms, ten query validators on a tenant and fourteen offline, twelve query runners, and where each platform block schema is specified.
 ---
 
 # Platforms
@@ -15,7 +15,7 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 | Microsoft Defender | `microsoft_defender` | yes | yes | yes | yes | KQL | available (replayed) |
 | Elastic Security | `elastic` | yes | yes | yes | yes | Kuery / Lucene / EQL / ES\|QL | available (native) |
 | Splunk Enterprise Security | `splunk` | yes | yes | yes | yes | SPL | available (replayed) |
-| SentinelOne | `sentinel_one` | yes | yes | no | yes | S1QL | available (estimated) |
+| SentinelOne | `sentinel_one` | yes | yes | yes (S1QL) | yes | PowerQuery | available (estimated) |
 | Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | available (estimated) |
 | CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) |
 | HarfangLab | `harfanglab` | yes | no | YARA | telemetry filters | Sigma or YARA | no |
@@ -235,7 +235,7 @@ On every platform whose block holds a technique list, the block's list wins; oth
 
 ## Query validation policy
 
-Only platforms with `can_validate=True` check queries on the tenant. CrowdStrike, HarfangLab, Sysdig and Bitdefender have no tenant check: CLI and MCP return `supported: false` for them with `--live` (`live: true`) — **never fake validation**. CrowdStrike's CQL, Sysdig's Falco conditions, HarfangLab's YARA and Sigma, and Bitdefender's YARA are checked offline only. SentinelOne is checked on the tenant only: without `--live`, `validate query --platform sentinel_one` exits `2` and names `--live`. Graylog and Exabeam are checked both ways: offline by default, on the tenant with `--live`.
+Only platforms with `can_validate=True` check queries on the tenant. CrowdStrike, HarfangLab, Sysdig and Bitdefender have no tenant check: CLI and MCP return `supported: false` for them with `--live` (`live: true`) — **never fake validation**. CrowdStrike's CQL, Sysdig's Falco conditions, HarfangLab's YARA and Sigma, and Bitdefender's YARA are checked offline only. SentinelOne's rule bodies are S1QL 2.0 and are checked offline too; `--live` runs the query on the tenant as PowerQuery, the language of a hunt, which is not checked offline. Graylog and Exabeam are checked both ways: offline by default, on the tenant with `--live`.
 
 ```bash
 opentide validate query --platform crowdstrike          # the offline CQL check
@@ -244,8 +244,7 @@ opentide validate query --platform harfanglab           # reports unsupported
 ```
 
 For the six that can, `opentide validate query` checks each query offline with
-the analysis engine (every platform but SentinelOne, whose S1QL it does not
-parse), and `--live` submits the catalogue queries to the tenants, which
+the analysis engine (every platform), and `--live` submits the catalogue queries to the tenants, which
 requires credentials; every vendor SDK ships with `pip install opentide`. A
 missing plan fails that check. Only the requested platform's engine is
 imported, so a Sentinel run never loads the CrowdStrike or HarfangLab modules.

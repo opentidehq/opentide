@@ -1,0 +1,2 @@
+// prod:and_expr valid
+a = 1 and b = 2 && c = 3 d = 4

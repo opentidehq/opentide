@@ -1,0 +1,3 @@
+// prod:comparison valid
+src.process.name contains:matchcase ('cmd.exe', 'powershell.exe')
+endpoint.os != 'linux' dst.port.number >= 1024

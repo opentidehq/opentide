@@ -6171,6 +6171,7 @@ exit: 0
             "yaral",
             "cql",
             "datadog",
+            "s1ql",
             "sigma"
           ],
           "title": "Language",
@@ -12629,7 +12630,7 @@ exit: 0
           "flags": [
             "--platform"
           ],
-          "help": "Check this platform's queries. Offline, default every platform the engine parses: sentinel, microsoft_defender, splunk, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog. --live needs one of: sentinel, microsoft_defender, splunk, sentinel_one, carbon_black_cloud, elastic, graylog, exabeam, google_secops, datadog",
+          "help": "Check this platform's queries. Offline, default every platform the engine parses: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog. --live needs one of: sentinel, microsoft_defender, splunk, sentinel_one, carbon_black_cloud, elastic, graylog, exabeam, google_secops, datadog",
           "is_flag": false,
           "multiple": false,
           "name": "platform",
@@ -12722,7 +12723,7 @@ exit: 0
           "flags": [
             "--file"
           ],
-          "help": "Check only this rule file, or this query file (.kql, .spl, .esql, .eql, .kuery, .lucene, .falco, .yar, .yara, .yaral, .yl2, .cql, .exabeam, .datadog, .sigma) offline (repeatable)",
+          "help": "Check only this rule file, or this query file (.kql, .spl, .esql, .eql, .kuery, .lucene, .falco, .yar, .yara, .yaral, .yl2, .cql, .s1ql, .exabeam, .datadog, .sigma) offline (repeatable)",
           "is_flag": false,
           "multiple": true,
           "name": "file",
@@ -18651,7 +18652,7 @@ exit: 0
       "deprecated": false,
       "example": "opentide lsp start",
       "group": true,
-      "help": "Serve the language server for editors\n\nThe server is the analysis engine that pip install opentide installs: KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, YARA, Exabeam, YARA-L, Datadog and Tide YAML. The editor owns the process and speaks the protocol on stdio. On the command line, opentide validate and opentide lint report what it finds.",
+      "help": "Serve the language server for editors\n\nThe server is the analysis engine that pip install opentide installs: KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, YARA, Exabeam, YARA-L, Datadog, S1QL and Tide YAML. The editor owns the process and speaks the protocol on stdio. On the command line, opentide validate and opentide lint report what it finds.",
       "name": "lsp",
       "options": [],
       "output_schema": {

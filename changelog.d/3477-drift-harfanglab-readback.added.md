@@ -1,3 +1,0 @@
-- **`opentide drift` reads HarfangLab rules back** ([#3477](https://github.com/opentidehq/opentide/issues/3477)). It reads each Sigma rule at `SigmaRule/{uuid}/` and each YARA file at `YaraFile/{uuid}/`, and reports each as `in_sync`, `drifted`, `missing` or `lingering`, with the members that differ. The verdict is `harfanglab::unchanged`, the function a deploy's write is checked against. This read-back is not yet qualified: HarfangLab's answer is held by synthetic fixtures, so a YARA file whose answer carries a member the deploy never sends (`enabled`) is reported as drifted until a tenant's answer is recorded.
-  - `not_reached`: a `401`, a `403` or a `404` that is not the rule's stops the reads of the tenant
-  - `unreadable`: a `200` that is not a rule

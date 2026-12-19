@@ -41,7 +41,7 @@ type Pair = (fn(&str) -> bool, fn(&str) -> (bool, Vec<String>));
 
 #[test]
 fn a_plain_parse_gives_the_verdict_of_debug_kinds() {
-    let languages: [(&str, Pair); 8] = [
+    let languages: [(&str, Pair); 9] = [
         ("spl", (opentide_spl::parses, opentide_spl::debug_kinds)),
         ("cql", (opentide_cql::parses, opentide_cql::debug_kinds)),
         (
@@ -61,6 +61,7 @@ fn a_plain_parse_gives_the_verdict_of_debug_kinds() {
             "datadog",
             (opentide_datadog::parses, opentide_datadog::debug_kinds),
         ),
+        ("s1ql", (opentide_s1ql::parses, opentide_s1ql::debug_kinds)),
         (
             "sigma",
             (opentide_sigma::parses, opentide_sigma::debug_kinds),

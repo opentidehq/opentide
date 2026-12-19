@@ -1,6 +1,6 @@
 {
   "field": "query",
-  "held": "EventType = \"Process Create\" AND src.process.name = \"cmd.exe\"",
-  "text": "EventType = \"Process Create\" AND src.process.name = \"cmd.exe\"",
+  "held": "event.type = \"Process Creation\" AND src.process.name = \"cmd.exe\"",
+  "text": "event.type = \"Process Creation\" AND src.process.name = \"cmd.exe\"",
   "variant": "single_event"
 }

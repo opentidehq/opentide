@@ -1,4 +1,0 @@
-- **A tenant may carry `[tenants.backtest]`** ([#3646](https://github.com/opentidehq/opentide/issues/3646)). A separate, read-only credential for backtests that is used in place of the tenant's `setup` credential, and for Datadog the opt-in `native_jobs`; a deploy, a query and a drift run never read it. `opentide validate` and the editor check the table.
-  - Each key is the platform's own credential key as a `$NAME` placeholder; on Sentinel and Microsoft Defender the table supplies the whole credential for its `auth` mode, so a deploy secret or token is never used
-  - `backtest_unknown_key`: a key the table does not take, such as `native_jobs` on a platform that is not Datadog
-  - `backtest_invalid_value`: a value of the wrong type, or a literal secret

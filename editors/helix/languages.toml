@@ -93,6 +93,14 @@ scope = "source.datadog"
 file-types = ["datadog"]
 language-servers = ["opentide-lsp"]
 
+# S1QL 2.0 (SentinelOne STAR custom rules). A `.s1ql` file is a rule body.
+[[language]]
+name = "s1ql"
+scope = "source.s1ql"
+file-types = ["s1ql"]
+comment-token = "//"
+language-servers = ["opentide-lsp"]
+
 # Sigma (the SigmaHQ detection rule format, specification 2.1.0): a `.sigma`
 # file is Sigma, checked under the standard dialect. A `.yml` or `.yaml` Sigma
 # rule is read as YAML by the editor; the server reads it as Sigma when the

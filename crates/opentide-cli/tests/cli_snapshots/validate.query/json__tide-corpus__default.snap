@@ -15,7 +15,7 @@ exit: 0
   },
   "exit_code": 0,
   "failure": null,
-  "message": "9 queries valid",
+  "message": "10 queries valid",
   "mode": "offline",
   "next_actions": [],
   "ok": true,
@@ -27,6 +27,7 @@ exit: 0
     "harfanglab",
     "microsoft_defender",
     "sentinel",
+    "sentinel_one",
     "splunk",
     "sysdig"
   ],
@@ -69,6 +70,23 @@ exit: 0
       "line": 27,
       "path": "objects/rules/rule-0003-splunk-spl.yaml",
       "platform": "splunk"
+    },
+    {
+      "column": 20,
+      "errors": 0,
+      "field_path": [
+        "configurations",
+        "sentinel_one",
+        "condition",
+        "correlation",
+        "sub_queries",
+        "0",
+        "query"
+      ],
+      "language": "s1ql",
+      "line": 34,
+      "path": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",
+      "platform": "sentinel_one"
     },
     {
       "column": 12,
@@ -149,15 +167,15 @@ exit: 0
       "platform": "sysdig"
     }
   ],
-  "queries_validated": 9,
+  "queries_validated": 10,
   "schema_version": 1,
   "status": "passed",
   "summary": {
     "error_files": 0,
     "errors": 0,
-    "files": 9,
+    "files": 10,
     "notes": 0,
-    "queries": 9,
+    "queries": 10,
     "warning_files": 0,
     "warnings": 0
   },

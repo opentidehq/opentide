@@ -2,7 +2,7 @@
 -- Disable yamlls on objects/**. Languages: opentide-yaml, kql, spl, esql, eql,
 -- kuery (Kibana KQL), lucene, falco (Falco conditions), cql (CrowdStrike
 -- Query Language), yara, exabeam (Exabeam Query Language), yaral (YARA-L),
--- datadog (the Datadog log search syntax), sigma (Sigma rules, *.sigma; a
+-- datadog (the Datadog log search syntax), s1ql (SentinelOne S1QL 2.0), sigma (Sigma rules, *.sigma; a
 -- .yml Sigma rule is analysed as Sigma from its text), and opentide-config for .opentide/configurations/**/*.toml (not sql).
 -- Configuration checks need `opentide lsp start`: `opentide-lsp` on its own
 -- reports nothing there. Cassandra's CQL uses *.cql too: drop
@@ -62,7 +62,7 @@ vim.api.nvim_create_autocmd({ "BufRead", "BufNewFile" }, {
   end,
 })
 
-for _, lang in ipairs({ "esql", "eql", "kuery", "lucene", "falco", "cql", "exabeam", "datadog", "sigma" }) do
+for _, lang in ipairs({ "esql", "eql", "kuery", "lucene", "falco", "cql", "exabeam", "datadog", "s1ql", "sigma" }) do
   vim.api.nvim_create_autocmd({ "BufRead", "BufNewFile" }, {
     pattern = { "*." .. lang },
     callback = function()
@@ -93,7 +93,7 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 
 vim.api.nvim_create_autocmd("FileType", {
-  pattern = { "opentide-yaml", "kql", "spl", "esql", "eql", "kuery", "lucene", "falco", "cql", "yara", "exabeam", "yaral", "datadog", "sigma" },
+  pattern = { "opentide-yaml", "kql", "spl", "esql", "eql", "kuery", "lucene", "falco", "cql", "yara", "exabeam", "yaral", "datadog", "s1ql", "sigma" },
   callback = function()
     vim.lsp.start({
       name = "opentide-lsp",

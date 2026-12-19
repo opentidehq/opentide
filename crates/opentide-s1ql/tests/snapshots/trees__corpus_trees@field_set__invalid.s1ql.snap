@@ -1,0 +1,22 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/field_set__invalid.s1ql
+---
+QUERY@0..14
+  COMPARISON@0..14
+    FIELD_SET@0..8
+      ANY_KW@0..3 "any"
+      L_PAREN@3..4 "("
+      FIELD@4..5
+        IDENT@4..5 "a"
+      COMMA@5..6 ","
+      WHITESPACE@6..7 " "
+      FIELD@7..8
+        IDENT@7..8 "b"
+    WHITESPACE@8..9 " "
+    EQ@9..10 "="
+    WHITESPACE@10..11 " "
+    LITERAL@11..14
+      STRING@11..14 "'x'"
+8..9: unexpected (expected R_PAREN)

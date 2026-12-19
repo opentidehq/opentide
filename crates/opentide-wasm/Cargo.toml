@@ -25,3 +25,12 @@ opentide = { path = "../opentide", default-features = false, features = ["analys
 serde_json.workspace = true
 wasm-bindgen.workspace = true
 js-sys.workspace = true
+
+# The browser has no clock std can read: jiff's `js` feature reads it from
+# JavaScript's `Date`. Without it any `jiff::Timestamp::now()` the engine
+# reaches (the date `backtest.toml`'s checks compare with, read once per
+# workspace check) panics, and with panic=abort the module traps for good
+# (1.4.0's `workspace/diagnostic`). Feature unification turns it on for every
+# crate of this build; the target is the only one it changes.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+jiff = { workspace = true, features = ["js"] }

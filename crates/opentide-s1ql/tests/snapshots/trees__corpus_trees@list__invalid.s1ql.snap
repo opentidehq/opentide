@@ -1,0 +1,20 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/list__invalid.s1ql
+---
+QUERY@0..11
+  COMPARISON@0..11
+    FIELD@0..1
+      IDENT@0..1 "a"
+    WHITESPACE@1..2 " "
+    IN_KW@2..4 "in"
+    WHITESPACE@4..5 " "
+    LIST@5..11
+      L_PAREN@5..6 "("
+      LITERAL@6..9
+        STRING@6..9 "'x'"
+      COMMA@9..10 ","
+      ERROR@10..10
+      R_PAREN@10..11 ")"
+10..10: a list holds literals only: strings, numbers, `true` and `false`

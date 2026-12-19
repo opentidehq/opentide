@@ -1,0 +1,46 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/and_expr__valid.s1ql
+---
+QUERY@0..30
+  AND_EXPR@0..30
+    COMPARISON@0..5
+      FIELD@0..1
+        IDENT@0..1 "a"
+      WHITESPACE@1..2 " "
+      EQ@2..3 "="
+      WHITESPACE@3..4 " "
+      LITERAL@4..5
+        NUMBER@4..5 "1"
+    WHITESPACE@5..6 " "
+    AND_KW@6..9 "and"
+    WHITESPACE@9..10 " "
+    COMPARISON@10..15
+      FIELD@10..11
+        IDENT@10..11 "b"
+      WHITESPACE@11..12 " "
+      EQ@12..13 "="
+      WHITESPACE@13..14 " "
+      LITERAL@14..15
+        NUMBER@14..15 "2"
+    WHITESPACE@15..16 " "
+    AMP_AMP@16..18 "&&"
+    WHITESPACE@18..19 " "
+    COMPARISON@19..24
+      FIELD@19..20
+        IDENT@19..20 "c"
+      WHITESPACE@20..21 " "
+      EQ@21..22 "="
+      WHITESPACE@22..23 " "
+      LITERAL@23..24
+        NUMBER@23..24 "3"
+    WHITESPACE@24..25 " "
+    COMPARISON@25..30
+      FIELD@25..26
+        IDENT@25..26 "d"
+      WHITESPACE@26..27 " "
+      EQ@27..28 "="
+      WHITESPACE@28..29 " "
+      LITERAL@29..30
+        NUMBER@29..30 "4"

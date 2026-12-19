@@ -1,0 +1,18 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/literal__invalid.s1ql
+---
+QUERY@0..6
+  AND_EXPR@0..6
+    COMPARISON@0..5
+      FIELD@0..1
+        IDENT@0..1 "a"
+      WHITESPACE@1..2 " "
+      EQ@2..3 "="
+      WHITESPACE@3..4 " "
+      ERROR@4..5
+        ERROR_TOKEN@4..5 "'"
+    FIELD@5..6
+      IDENT@5..6 "x"
+3..4: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote

@@ -225,6 +225,44 @@ fn expected_exabeam(
     }
 }
 
+/// The bodies of SentinelOne's block: the single-event query and each correlation sub-query
+/// (S1QL). A hunt of `system: sentinel_one` is PowerQuery and no query here.
+fn expected_sentinel_one(
+    configurations: Option<Config<'_>>,
+    add: &mut impl FnMut(String, LanguageId, &str, &str),
+) {
+    let condition = configurations
+        .and_then(|c| c.get("sentinel_one"))
+        .and_then(|b| b.get("condition"));
+    if let Some(value) = text(
+        condition
+            .and_then(|c| c.get("single_event"))
+            .and_then(|e| e.get("query")),
+    ) {
+        add(
+            "configurations.sentinel_one.condition.single_event.query".to_string(),
+            LanguageId::S1ql,
+            "sentinel_one",
+            value,
+        );
+    }
+    let sub_queries = sequence(
+        condition
+            .and_then(|c| c.get("correlation"))
+            .and_then(|c| c.get("sub_queries")),
+    );
+    for (n, item) in sub_queries.into_iter().flatten().enumerate() {
+        if let Some(value) = text(item.get("query")) {
+            add(
+                format!("configurations.sentinel_one.condition.correlation.sub_queries.{n}.query"),
+                LanguageId::S1ql,
+                "sentinel_one",
+                value,
+            );
+        }
+    }
+}
+
 /// The queries a YAML loader finds, as `(path, language, platform, text)`.
 fn expected(doc: Node<'_>, source: &str) -> BTreeSet<Query> {
     let mut out = BTreeSet::new();
@@ -246,6 +284,7 @@ fn expected(doc: Node<'_>, source: &str) -> BTreeSet<Query> {
     expected_sysdig(configurations, &mut add);
     expected_google_secops(configurations, &mut add);
     expected_exabeam(configurations, &mut add);
+    expected_sentinel_one(configurations, &mut add);
     let searches = sequence(
         doc.get("response")
             .and_then(|r| r.get("procedure"))

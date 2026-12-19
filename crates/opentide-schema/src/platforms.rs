@@ -353,8 +353,11 @@ pub exec const PLATFORMS: &[Platform]
         live_check: true,
         query_runner: true,
         runner_languages: &["powerquery"],
-        offline_languages: &[],
-        query_file_suffixes: &[],
+        // A rule's bodies are S1QL 2.0 (`condition.single_event.query`, the
+        // correlation sub-queries), and a `.s1ql` file. A hunt, and the
+        // `--live` run, are PowerQuery, which the engine does not parse.
+        offline_languages: &["s1ql"],
+        query_file_suffixes: &["s1ql"],
         backtest: BacktestSupport::Available(Fidelity::Estimated),
     },
     Platform {
@@ -1304,16 +1307,16 @@ mod tests {
         assert_eq!(
             query_file_suffixes(),
             [
-                "kql", "spl", "cql", "yar", "yara", "sigma", "lucene", "esql", "eql", "kuery",
-                "falco", "exabeam", "yaral", "yl2", "datadog"
+                "kql", "spl", "s1ql", "cql", "yar", "yara", "sigma", "lucene", "esql", "eql",
+                "kuery", "falco", "exabeam", "yaral", "yl2", "datadog"
             ]
         );
         // `.yml` and `.yaml` are Tide's: a query file on HarfangLab alone.
         assert_eq!(
             query_file_suffixes_of(Some("harfanglab")),
             [
-                "kql", "spl", "cql", "yar", "yara", "sigma", "lucene", "esql", "eql", "kuery",
-                "falco", "exabeam", "yaral", "yl2", "datadog", "yml", "yaml"
+                "kql", "spl", "s1ql", "cql", "yar", "yara", "sigma", "lucene", "esql", "eql",
+                "kuery", "falco", "exabeam", "yaral", "yl2", "datadog", "yml", "yaml"
             ]
         );
         assert_eq!(
@@ -1428,12 +1431,13 @@ mod tests {
         }
     }
 
-    /// #1614: `offline` is the row's languages, and `None` for the one
-    /// platform the engine parses nothing of.
+    /// #1614: `offline` is the row's languages, and `None` for a platform
+    /// the engine parses nothing of (none now: SentinelOne's rule bodies are
+    /// S1QL, #1562).
     #[test]
     fn offline_is_the_rows_languages_or_none() {
         let offline = |id: &str| super::get(id).unwrap().offline();
-        assert_eq!(offline("sentinel_one"), None);
+        assert_eq!(offline("sentinel_one"), Some(&["s1ql"][..]));
         assert_eq!(offline("sentinel"), Some(&["kql"][..]));
         // harfanglab-1.0: YARA first (the default), then its Sigma dialect.
         assert_eq!(offline("harfanglab"), Some(&["yara", "sigma"][..]));

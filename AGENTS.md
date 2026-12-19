@@ -201,7 +201,7 @@ capability there, not in a list of names.
 | `sentinel` | Microsoft Sentinel | ✅ | ✅ | ✅ | KQL | KQL | available (replayed) |
 | `microsoft_defender` | Microsoft Defender | ✅ | — | ✅ | KQL | KQL | available (replayed) |
 | `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) |
-| `sentinel_one` | SentinelOne | ✅ | — | ✅ | — (`--live` required) | PowerQuery | available (estimated) |
+| `sentinel_one` | SentinelOne | ✅ | — | ✅ | S1QL 2.0 (`.s1ql`) | PowerQuery | available (estimated) |
 | `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) |
 | `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no |
 | `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | available (estimated) |
@@ -213,8 +213,8 @@ capability there, not in a list of names.
 | `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | available (native) |
 | `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) |
 
-All 14 deploy; 10 have a tenant check, 13 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). A check a platform
-does not have is `supported: false` (or, offline, a usage error naming `--live`), never a fake pass.
+All 14 deploy; 10 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). A check a platform
+does not have is `supported: false`, never a fake pass.
 Every platform's block is also checked by its model (`opentide validate`'s `schema` check) and, in the
 editor, by the language server. A change to this table is a change to the registry, the user docs
 (`docs/cli/validate.md`, `docs/usage/concepts/platforms.md`, `docs/cli/new.md`, `docs/cli/query.md`,

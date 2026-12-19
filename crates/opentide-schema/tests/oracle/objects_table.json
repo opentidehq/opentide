@@ -9432,7 +9432,7 @@
   {
    "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0004-sentinel-one-s1ql.yaml",
    "family": "rule",
-   "yaml": "name: SentinelOne S1QL Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000004\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated SentinelOne rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  sentinel_one:\n    enabled: true\n    name: SentinelOne S1QL Rule\n    status: STAGING\n    condition:\n      type: Correlation\n      correlation:\n        entity: host\n        match_in_order: true\n        time_window: 1h\n        sub_queries:\n          - query: EventType = \"Process Create\"\n            matches_required: 1\n    response:\n      treat_as_threat: Malicious\n      network_quarantine: false\n",
+   "yaml": "name: SentinelOne S1QL Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000004\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated SentinelOne rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  sentinel_one:\n    enabled: true\n    name: SentinelOne S1QL Rule\n    status: STAGING\n    condition:\n      type: Correlation\n      correlation:\n        entity: host\n        match_in_order: true\n        time_window: 1h\n        sub_queries:\n          - query: event.type = 'Process Creation'\n            matches_required: 1\n    response:\n      treat_as_threat: Malicious\n      network_quarantine: false\n",
    "value": {
     "name": "SentinelOne S1QL Rule",
     "metadata": {
@@ -9467,7 +9467,7 @@
         "time_window": "1h",
         "sub_queries": [
          {
-          "query": "EventType = \"Process Create\"",
+          "query": "event.type = 'Process Creation'",
           "matches_required": 1
          }
         ]

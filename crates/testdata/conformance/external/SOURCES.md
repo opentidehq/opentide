@@ -268,6 +268,10 @@ Set aside, because they are not log search:
 - Monitor Summary searches (`manage_status` widgets);
 - event-stream filters, which use the legacy events syntax.
 
+## S1QL — Sentinel-One/detection-as-code (MIT)
+
+Licence text: [`s1ql/LICENSE.MIT-SentinelOne-detection-as-code.txt`](s1ql/LICENSE.MIT-SentinelOne-detection-as-code.txt). Twelve STAR rule bodies (the `events` rules' `s1ql` and the `correlation` rules' sub-queries) from `Sentinel-One/detection-as-code@f5b1adeae44be4a78df58b80a00641ca8b963ed1`, unmodified, each with a `.broken.` twin (a modified copy with one injected fault). The list, and each twin's fault and code, are in [`s1ql/SOURCES.md`](s1ql/SOURCES.md) and [`s1ql/FAULTS.toml`](s1ql/FAULTS.toml); `scripts/engine/sync_s1ql_corpus.py` writes them.
+
 ## Sigma — SigmaHQ/sigma (Detection Rule License 1.1)
 
 Licence text: [`LICENSE.DRL-1.1.md`](LICENSE.DRL-1.1.md). SigmaHQ rules at `SigmaHQ/sigma@5ba74f214919cf937f1f1c37ea0044940913eca0`, kept byte for byte as authored (their `author`, `id` and `title` are the rule's own): only the file name's extension differs, `.sigma` in place of `.yml`, because that is the suffix this engine reads Sigma by (`.yml` is Tide's). The `.broken.sigma` twins are modified copies under the same licence, each the rule with one line changed, added or removed (the fault named below: an undefined search identifier in the condition, a trailing `and`, an unclosed parenthesis or regular expression, a CIDR prefix of 33, a misspelled modifier, `all` on one value, a repeated `title`, a missing `title` or `condition`, a `status`, `id` or `date` that is not one, a pattern that matches nothing, a tab in the indentation). `crates/opentide-analysis/tests/external_sigma.rs` holds the rules to no error and each twin to its fault, on the line it was given.

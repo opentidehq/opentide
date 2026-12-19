@@ -1909,6 +1909,102 @@ exit: 0
       "meaning": "A `sharing.toml` block lists a rule status your configuration does not declare."
     },
     {
+      "code": "s1ql_all_field_search",
+      "meaning": "`* contains …` or `* matches …` in an S1QL query: valid, but it searches every field, which is slow in a rule body."
+    },
+    {
+      "code": "s1ql_any_quoted_field",
+      "meaning": "A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected \")\"`): the list takes bare field names, with an escaped space for a name that holds one."
+    },
+    {
+      "code": "s1ql_anycase_eq",
+      "meaning": "`=:anycase` or `==:anycase` in an S1QL query, which matches nothing on a populated field: write `in:anycase ('value')`."
+    },
+    {
+      "code": "s1ql_backtick",
+      "meaning": "A backtick-quoted name in an S1QL query, which SentinelOne refuses (`Don't understand [`]`): write the dotted field name bare."
+    },
+    {
+      "code": "s1ql_bare_star",
+      "meaning": "A SentinelOne rule body is `*`, or starts with a `*` that is not the left side of `contains` or `matches`: the console refuses it (`Don't understand [*]`)."
+    },
+    {
+      "code": "s1ql_bracket_key",
+      "meaning": "A bracketed key (`field['key']`) in an S1QL query, which SentinelOne refuses (HTTP 400)."
+    },
+    {
+      "code": "s1ql_contradiction",
+      "meaning": "An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`."
+    },
+    {
+      "code": "s1ql_event_type_case",
+      "meaning": "An S1QL `event.type` or `event.category` compared to a value that equals a documented one only without regard to case: `event.type` is matched exactly, so the rule matches nothing."
+    },
+    {
+      "code": "s1ql_hyphen_field",
+      "meaning": "A hyphen without spaces joins two dotted field names into one name in an S1QL query (`a.b-c.d`), which is null when no such field exists: write `a.b - c.d` to subtract."
+    },
+    {
+      "code": "s1ql_indexed_array",
+      "meaning": "An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor."
+    },
+    {
+      "code": "s1ql_legacy_operator",
+      "meaning": "An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning)."
+    },
+    {
+      "code": "s1ql_literal_backslash",
+      "meaning": "A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`."
+    },
+    {
+      "code": "s1ql_not_star",
+      "meaning": "`field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`."
+    },
+    {
+      "code": "s1ql_null_comparison",
+      "meaning": "`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`."
+    },
+    {
+      "code": "s1ql_parse_error",
+      "meaning": "The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`."
+    },
+    {
+      "code": "s1ql_pipe_in_rule",
+      "meaning": "A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`)."
+    },
+    {
+      "code": "s1ql_regex_backslash",
+      "meaning": "A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash."
+    },
+    {
+      "code": "s1ql_regex_dot",
+      "meaning": "An unescaped dot between two word characters in the pattern of an S1QL `matches`, which matches any character."
+    },
+    {
+      "code": "s1ql_regex_too_long",
+      "meaning": "The pattern of an S1QL `matches` is longer than 1,000 bytes, SentinelOne's ceiling for a regular expression."
+    },
+    {
+      "code": "s1ql_shortcut_field",
+      "meaning": "A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields."
+    },
+    {
+      "code": "s1ql_subquery_leading_not",
+      "meaning": "A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term."
+    },
+    {
+      "code": "s1ql_subquery_too_long",
+      "meaning": "A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses."
+    },
+    {
+      "code": "s1ql_unknown_function",
+      "meaning": "A call to a name the S1QL function reference does not list, which SentinelOne refuses (HTTP 400 `Unknown function`)."
+    },
+    {
+      "code": "s1ql_unparenthesised_negation",
+      "meaning": "A `!` or `not` in an S1QL query negates the bare field, not the comparison that follows (or stands before `in` or a word operator): the rule matches nothing, or every event. Write `!(field contains 'x')`."
+    },
+    {
       "code": "schema_missing",
       "meaning": "An object has no `metadata.schema`, so no schema can check it."
     },
@@ -2721,13 +2817,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "677 diagnostic codes",
+  "message": "701 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 677
+    "codes": 701
   }
 }
 

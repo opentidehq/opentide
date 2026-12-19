@@ -41,7 +41,9 @@ fn language_of(platform: &str, query: &str) -> &'static str {
 /// registry fails to compile here until it names its language.
 const fn builtin_default_language(platform: PlatformId) -> &'static str {
     match platform {
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::SentinelOne => "kql",
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender => "kql",
+        // A STAR rule's body (s1ql-1.0); a hunt's PowerQuery is not offline.
+        PlatformId::SentinelOne => "s1ql",
         PlatformId::Splunk => "spl",
         PlatformId::CarbonBlackCloud | PlatformId::Graylog => "lucene",
         PlatformId::Elastic => "kuery",
@@ -748,15 +750,15 @@ mod tests {
     }
 
     /// The default of every registry platform, as it was written when it
-    /// was a name match: the platforms with no offline engine, and a
-    /// plugin's, take KQL.
+    /// was a name match (SentinelOne's moved from KQL to S1QL, #1562): a
+    /// plugin's takes KQL.
     #[test]
     fn each_platform_defaults_to_the_language_it_always_did() {
         let expected = [
             ("sentinel", "kql"),
             ("microsoft_defender", "kql"),
             ("splunk", "spl"),
-            ("sentinel_one", "kql"),
+            ("sentinel_one", "s1ql"),
             ("crowdstrike", "cql"),
             ("harfanglab", "yara"),
             ("carbon_black_cloud", "lucene"),

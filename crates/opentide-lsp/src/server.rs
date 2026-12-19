@@ -651,6 +651,8 @@ mod tests {
         assert_eq!(lang("file:///q.yar", None), Some(LanguageId::Yara));
         assert_eq!(lang("file:///q.exabeam", None), Some(LanguageId::Exabeam));
         assert_eq!(lang("file:///q.datadog", None), Some(LanguageId::Datadog));
+        assert_eq!(lang("file:///q.s1ql", None), Some(LanguageId::S1ql));
+        assert_eq!(lang("file:///q.txt", Some("s1ql")), Some(LanguageId::S1ql));
         assert_eq!(
             lang("file:///q.txt", Some("datadog")),
             Some(LanguageId::Datadog)

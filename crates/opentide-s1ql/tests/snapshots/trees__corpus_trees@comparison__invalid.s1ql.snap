@@ -1,0 +1,12 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/comparison__invalid.s1ql
+---
+QUERY@0..18
+  COMPARISON@0..18
+    FIELD@0..16
+      IDENT@0..16 "src.process.name"
+    WHITESPACE@16..17 " "
+    EQ@17..18 "="
+18..18: expected a value after the operator

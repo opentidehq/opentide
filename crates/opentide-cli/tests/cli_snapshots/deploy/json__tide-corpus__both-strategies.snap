@@ -542,7 +542,7 @@ exit: 0
                   "subQueries": [
                     {
                       "matchesRequired": 1,
-                      "subQuery": "EventType = \"Process Create\""
+                      "subQuery": "event.type = 'Process Creation'"
                     }
                   ],
                   "timeWindow": {

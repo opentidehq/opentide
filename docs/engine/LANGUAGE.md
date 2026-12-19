@@ -450,6 +450,33 @@ Language id `datadog` (`.datadog`). The Datadog log search syntax of Datadog Clo
 | datadog.range | `range` | `range__valid`, `range__invalid` | punctuation.bracket, keyword (`TO`) |
 | datadog.range-bound | `range_bound` | `range_bound__valid`, `range_bound__invalid` | number, string |
 
+## S1QL
+
+Language id `s1ql` (`.s1ql`). S1QL 2.0 as SentinelOne's STAR custom rules read it ([s1ql-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/s1ql-1.0.md); `crates/opentide-s1ql`): a rule body is one filter expression, no pipe. `.s1ql` files and the single-event and correlation sub-query bodies of `configurations.sentinel_one` (profile `rule`, the only one). A comment is `//` to the end of the line, so each fixture's tag is that comment, on its first line, which the gate drops. Precedence, tightest first: a prefix (`!`, `not`, unary `-`), `*` `/` `%`, `+` `-`, a comparison, AND (written, `&&` or implied), OR, the ternary; a run of one operator is one flat node.
+
+| id | grammar rule | fixture ids | capture |
+| --- | --- | --- | --- |
+| s1ql.or | `or_expr` | `or_expr__valid`, `or_expr__invalid` | keyword (`or`, `\|\|`) |
+| s1ql.and | `and_expr` | `and_expr__valid`, `and_expr__invalid` | keyword (`and`, `&&`) |
+| s1ql.ternary | `ternary_expr` | `ternary_expr__valid`, `ternary_expr__invalid` | operator (`?`, `:`) |
+| s1ql.comparison | `comparison` | `comparison__valid`, `comparison__invalid` | operator, keyword (word operators and their modifiers) |
+| s1ql.add | `add_expr` | `add_expr__valid`, `add_expr__invalid` | operator |
+| s1ql.mul | `mul_expr` | `mul_expr__valid`, `mul_expr__invalid` | operator |
+| s1ql.prefix | `prefix_expr` | `prefix_expr__valid`, `prefix_expr__invalid` | operator (`!`, `-`), keyword (`not`) |
+| s1ql.paren | `paren_expr` | `paren_expr__valid`, `paren_expr__invalid` | punctuation.bracket |
+| s1ql.field-set | `field_set` | `field_set__valid`, `field_set__invalid` | function.builtin (`any`, `all`), property |
+| s1ql.call | `call` | `call__valid`, `call__invalid` | function.builtin (a function of the catalogue), function |
+| s1ql.arguments | `arg_list` | `arg_list__valid`, `arg_list__invalid` | punctuation.bracket, punctuation.delimiter |
+| s1ql.all-fields | `all_fields` | `all_fields__valid`, `all_fields__invalid` | operator (`*`) |
+| s1ql.shortcut | `shortcut_field` | `shortcut_field__valid`, `shortcut_field__invalid` | variable |
+| s1ql.regex | `regex_shorthand` | `regex_shorthand__valid`, `regex_shorthand__invalid` | string |
+| s1ql.field | `field` | `field__valid`, `field__invalid` | property |
+| s1ql.accessor | `accessor` | `accessor__valid`, `accessor__invalid` | punctuation.bracket, operator (`*`), number |
+| s1ql.list | `list` | `list__valid`, `list__invalid` | punctuation.bracket, punctuation.delimiter |
+| s1ql.literal | `literal` | `literal__valid`, `literal__invalid` | string, number, boolean, constant (`null`) |
+
+An invalid fixture of a production that is one token (`all_fields`, `literal`, `regex_shorthand`, `shortcut_field`) fails in the node around it: the gate lists those as unlocated.
+
 ## Sigma
 
 Language id `sigma` (`.sigma`). Sigma, the open detection-rule format, as [sigma-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md) reads it, under a dialect (`standard`, `harfanglab`): `.sigma` files, a YAML document the language server reads as Sigma, and a HarfangLab `sigma` block. `docs/engine/SIGMA.md` has the dialects, the catalogues and the codes.

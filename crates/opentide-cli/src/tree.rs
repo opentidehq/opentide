@@ -2052,9 +2052,9 @@ pub fn validate_query_platform_help() -> String {
 /// The query file suffixes in the order `validate query --file`'s help
 /// names them (0.28.1's, then the ones added since, in the order they came;
 /// one that is missing here comes last, in the platform table's order).
-const SUFFIX_ORDER: [&str; 15] = [
+const SUFFIX_ORDER: [&str; 16] = [
     "kql", "spl", "esql", "eql", "kuery", "lucene", "falco", "yar", "yara", "yaral", "yl2", "cql",
-    "exabeam", "datadog", "sigma",
+    "s1ql", "exabeam", "datadog", "sigma",
 ];
 
 /// `validate query --file`'s help, with every query file suffix of the
@@ -2298,7 +2298,7 @@ pub enum RootCommand {
     #[command(
         name = "lsp",
         about = "Serve the language server for editors",
-        long_about = "Serve the language server for editors\n\nThe server is the analysis engine that pip install opentide installs: KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, YARA, Exabeam, YARA-L, Datadog and Tide YAML. The editor owns the process and speaks the protocol on stdio. On the command line, opentide validate and opentide lint report what it finds.",
+        long_about = "Serve the language server for editors\n\nThe server is the analysis engine that pip install opentide installs: KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, YARA, Exabeam, YARA-L, Datadog, S1QL and Tide YAML. The editor owns the process and speaks the protocol on stdio. On the command line, opentide validate and opentide lint report what it finds.",
         after_help = "Examples:\n  $ opentide lsp start",
         subcommand_required = true,
         arg_required_else_help = true,

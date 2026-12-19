@@ -10,7 +10,7 @@ opentide exposes the engine to AI agents through an [MCP server](../../mcp/index
 ## What agents can and cannot do today
 
 <Callout type="warn">
-`validate_query` checks the `query` argument offline with the analysis engine (KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, YARA, Exabeam and YARA-L, by platform): it proves the query parses in its platform's language and names slow shapes, not that it returns rows. `live: true` checks the catalogue rules against the tenant, not the argument; SentinelOne queries are checked that way only. A missing SDK is a failed live check. `run_query` refuses until you pass `live: true`; then it runs a read-only query on the tenants you name and returns the rows, as the [query command](../../cli/query.md) does. Both live calls use the configured credentials, so the agent should ask first. Use `validation_report` for structured object validation an agent can act on.
+`validate_query` checks the `query` argument offline with the analysis engine (KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, YARA, Exabeam, YARA-L, Datadog and S1QL, by platform): it proves the query parses in its platform's language and names slow shapes, not that it returns rows. `live: true` checks the catalogue rules against the tenant, not the argument. A missing SDK is a failed live check. `run_query` refuses until you pass `live: true`; then it runs a read-only query on the tenants you name and returns the rows, as the [query command](../../cli/query.md) does. Both live calls use the configured credentials, so the agent should ask first. Use `validation_report` for structured object validation an agent can act on.
 </Callout>
 
 | Capability | Status |
@@ -20,7 +20,7 @@ opentide exposes the engine to AI agents through an [MCP server](../../mcp/index
 | Explain a diagnostic code (`explain`, or `opentide explain <code>`) | Supported |
 | List every CLI command and option (`opentide --json commands`) | Supported |
 | Dry-run deploy (`deploy_rule`, `dry_run=true`) | Supported |
-| Offline query check via MCP (`validate_query`) | Supported — the `query` string, in its platform's language; not SentinelOne |
+| Offline query check via MCP (`validate_query`) | Supported — the `query` string, in its platform's language |
 | Tenant query check via MCP (`validate_query`, `live: true`) | Supported — catalogue rules, not the `query` string |
 | Language server for the editor (`opentide lsp start`) | Supported — diagnostics, hover and completion for objects and queries |
 | Read-only query on a tenant via MCP (`run_query`, `live: true`) | Supported — every platform; rows capped by `limit` |
@@ -28,7 +28,7 @@ opentide exposes the engine to AI agents through an [MCP server](../../mcp/index
 ## Install and configure the server
 
 ```bash
-pip install 'opentide==1.3.1'
+pip install 'opentide==1.4.1'
 opentide setup mcp --cursor --yes
 ```
 

@@ -1,6 +1,6 @@
 ---
 name: add-language
-description: Add a query language to opentide's engine (S1QL, Sigma) - the step-by-step checklist from deciding the language through LanguageId, a pure-Rust parser on opentide-parse (logos lexer, hand-written grammar, rowan, .ungram), ADR 0013 catalogs, HighlightSpec and its KEYWORDS table, ADR 0014's analysis rules and §5a's single walk, the depth contract, YAML and hunt injection, every place a language is wired (registry, CLI, MCP, hosts, editors, CI), the proofs (corpus gate, vendor differential, work counts, throughput budgets, fuzz target, snapshots) and the docs and companion updates, with a definition of done. SQL stays unsupported. Use when creating a new engine crate or parser.
+description: Add a query language to opentide's engine (Sigma) - the step-by-step checklist from deciding the language through LanguageId, a pure-Rust parser on opentide-parse (logos lexer, hand-written grammar, rowan, .ungram), ADR 0013 catalogs, HighlightSpec and its KEYWORDS table, ADR 0014's analysis rules and §5a's single walk, the depth contract, YAML and hunt injection, every place a language is wired (registry, CLI, MCP, hosts, editors, CI), the proofs (corpus gate, vendor differential, work counts, throughput budgets, fuzz target, snapshots) and the docs and companion updates, with a definition of done. SQL stays unsupported. Use when creating a new engine crate or parser.
 license: EUPL-1.2
 metadata:
   author: opentidehq
@@ -109,7 +109,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   `opentide-connectors` and its row in the registry
   ([`platforms.rs`](../../../crates/opentide-schema/src/platforms.rs): `runner_languages`,
   `offline_languages`). Where they name different languages (SentinelOne's rules are S1QL 2.0,
-  while its `opentide query` runner is PowerQuery), settle which one the engine checks, for rule
+  while its `opentide query` runner is PowerQuery: the engine checks the rule blocks as S1QL and leaves hunts unchecked), settle which one the engine checks, for rule
   blocks and for hunts, in an issue before writing code.
 - [ ] **The sources.** The grammar's reference, the field and function reference the catalogs
   come from, and public rules for the conformance corpus, each with its licence. Where one is not

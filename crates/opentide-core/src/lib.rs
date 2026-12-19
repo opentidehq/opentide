@@ -101,6 +101,11 @@ pub enum LanguageId {
     /// queries, `.datadog` files): Datadog's API calls it `event_query`.
     #[serde(rename = "datadog", alias = "opentide-datadog")]
     Datadog,
+    /// S1QL 2.0, the query language of a SentinelOne STAR custom detection
+    /// rule's body (s1ql-1.0; `configurations.sentinel_one`, `.s1ql` files).
+    /// Not S1QL 1.0 (Deep Visibility) and not PowerQuery.
+    #[serde(rename = "s1ql", alias = "opentide-s1ql")]
+    S1ql,
     /// Sigma: the generic detection rule format (Sigma specification 2.1.0:
     /// detection, correlation and filter documents), with a dialect per
     /// platform (`standard`, `harfanglab`). `.sigma` files; never `.yml` or
@@ -126,6 +131,7 @@ impl LanguageId {
             Self::Exabeam => "exabeam",
             Self::Yaral => "yaral",
             Self::Datadog => "datadog",
+            Self::S1ql => "s1ql",
             Self::Sigma => "sigma",
         }
     }
@@ -146,6 +152,7 @@ impl LanguageId {
             "exabeam" | "opentide-exabeam" | "Exabeam" => Some(Self::Exabeam),
             "yaral" | "opentide-yaral" | "yara-l" | "YARA-L" => Some(Self::Yaral),
             "datadog" | "opentide-datadog" | "Datadog" => Some(Self::Datadog),
+            "s1ql" | "opentide-s1ql" | "S1QL" => Some(Self::S1ql),
             "sigma" | "opentide-sigma" | "Sigma" => Some(Self::Sigma),
             _ => None,
         }
@@ -167,6 +174,7 @@ impl LanguageId {
             "exabeam" => Some(Self::Exabeam),
             "yaral" | "yl2" => Some(Self::Yaral),
             "datadog" => Some(Self::Datadog),
+            "s1ql" => Some(Self::S1ql),
             "sigma" => Some(Self::Sigma),
             _ => None,
         }
@@ -187,6 +195,7 @@ impl LanguageId {
         Self::Exabeam,
         Self::Yaral,
         Self::Datadog,
+        Self::S1ql,
         Self::Sigma,
     ];
 }
@@ -4815,6 +4824,60 @@ pub mod codes {
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
             => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
 
+        // --- S1QL (SentinelOne STAR rule bodies, specs/languages/s1ql-1.0.md).
+        //
+        // Errors are the forms STAR rule creation refuses, auto-disables, or accepts and
+        // never matches with a certain wrong result; warnings depend on the data. A query
+        // that does not parse gets s1ql_parse_error (or s1ql_pipe_in_rule for a single
+        // `|`) and no other finding. The last two are Tide only (a correlation sub-query).
+        S1QL_PARSE_ERROR = "s1ql_parse_error"
+            => "The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`.";
+        S1QL_PIPE_IN_RULE = "s1ql_pipe_in_rule"
+            => "A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`).";
+        S1QL_BARE_STAR = "s1ql_bare_star"
+            => "A SentinelOne rule body is `*`, or starts with a `*` that is not the left side of `contains` or `matches`: the console refuses it (`Don't understand [*]`).";
+        S1QL_NOT_STAR = "s1ql_not_star"
+            => "`field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`.";
+        S1QL_NULL_COMPARISON = "s1ql_null_comparison"
+            => "`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.";
+        S1QL_UNPARENTHESISED_NEGATION = "s1ql_unparenthesised_negation"
+            => "A `!` or `not` in an S1QL query negates the bare field, not the comparison that follows (or stands before `in` or a word operator): the rule matches nothing, or every event. Write `!(field contains 'x')`.";
+        S1QL_LEGACY_OPERATOR = "s1ql_legacy_operator"
+            => "An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning).";
+        S1QL_SHORTCUT_FIELD = "s1ql_shortcut_field"
+            => "A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields.";
+        S1QL_ANY_QUOTED_FIELD = "s1ql_any_quoted_field"
+            => "A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected \")\"`): the list takes bare field names, with an escaped space for a name that holds one.";
+        S1QL_INDEXED_ARRAY = "s1ql_indexed_array"
+            => "An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor.";
+        S1QL_BRACKET_KEY = "s1ql_bracket_key"
+            => "A bracketed key (`field['key']`) in an S1QL query, which SentinelOne refuses (HTTP 400).";
+        S1QL_BACKTICK = "s1ql_backtick"
+            => "A backtick-quoted name in an S1QL query, which SentinelOne refuses (`Don't understand [`]`): write the dotted field name bare.";
+        S1QL_ANYCASE_EQ = "s1ql_anycase_eq"
+            => "`=:anycase` or `==:anycase` in an S1QL query, which matches nothing on a populated field: write `in:anycase ('value')`.";
+        S1QL_UNKNOWN_FUNCTION = "s1ql_unknown_function"
+            => "A call to a name the S1QL function reference does not list, which SentinelOne refuses (HTTP 400 `Unknown function`).";
+        S1QL_REGEX_BACKSLASH = "s1ql_regex_backslash"
+            => "A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash.";
+        S1QL_LITERAL_BACKSLASH = "s1ql_literal_backslash"
+            => "A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`.";
+        S1QL_REGEX_DOT = "s1ql_regex_dot"
+            => "An unescaped dot between two word characters in the pattern of an S1QL `matches`, which matches any character.";
+        S1QL_REGEX_TOO_LONG = "s1ql_regex_too_long"
+            => "The pattern of an S1QL `matches` is longer than 1,000 bytes, SentinelOne's ceiling for a regular expression.";
+        S1QL_CONTRADICTION = "s1ql_contradiction"
+            => "An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`.";
+        S1QL_HYPHEN_FIELD = "s1ql_hyphen_field"
+            => "A hyphen without spaces joins two dotted field names into one name in an S1QL query (`a.b-c.d`), which is null when no such field exists: write `a.b - c.d` to subtract.";
+        S1QL_ALL_FIELD_SEARCH = "s1ql_all_field_search"
+            => "`* contains …` or `* matches …` in an S1QL query: valid, but it searches every field, which is slow in a rule body.";
+        S1QL_EVENT_TYPE_CASE = "s1ql_event_type_case"
+            => "An S1QL `event.type` or `event.category` compared to a value that equals a documented one only without regard to case: `event.type` is matched exactly, so the rule matches nothing.";
+        S1QL_SUBQUERY_TOO_LONG = "s1ql_subquery_too_long"
+            => "A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses.";
+        S1QL_SUBQUERY_LEADING_NOT = "s1ql_subquery_leading_not"
+            => "A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
         // Severity policy: an error is what pySigma refuses or YAML broken; a warning is

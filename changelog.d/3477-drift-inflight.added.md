@@ -1,5 +1,0 @@
-- **`opentide drift` reconciles inflight shards** ([#3477](https://github.com/opentidehq/opentide/issues/3477)). On a tenant that accepts only `PREVIEW`, a rule with a shard in `.opentide/inflight/` is read against two expectations, the committed object and the shard's.
-  - `inflight`: the tenant holds only the shard's version, so it is not drift; the finding's `inflight` names the pull request's `number`, `url` and `written_at`, and its `differences` are against the committed object. A rule that only a shard holds is `inflight` when held.
-  - `drifted`: the tenant holds neither, and `inflight.differences` lists the differences against the shard beside the committed ones.
-  - `stale_inflight`: a shard older than `inflight_max_age` days (14) is not applied, and the rule is compared with the committed object alone.
-  - A tenant that accepts `RELEASE`, or both strategies, never takes a shard.

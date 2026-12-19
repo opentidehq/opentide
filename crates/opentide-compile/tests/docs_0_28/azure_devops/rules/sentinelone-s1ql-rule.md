@@ -43,7 +43,7 @@ Status `STAGING` · deployed by PREVIEW runs · tenants: no tenant configured
 **`condition.correlation.sub_queries[0].query`** (S1QL): S1QL sub-query.
 
 ```sql
-EventType = "Process Create"
+event.type = 'Process Creation'
 ```
 
 | Setting | Value | Description |

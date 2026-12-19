@@ -171,6 +171,7 @@ baseline_tests! {
     kql => LanguageId::Kql,
     kuery => LanguageId::Kuery,
     lucene => LanguageId::Lucene,
+    s1ql => LanguageId::S1ql,
     sigma => LanguageId::Sigma,
     spl => LanguageId::Spl,
     yara => LanguageId::Yara,
@@ -188,8 +189,8 @@ fn every_query_language_has_a_baseline() {
     assert_eq!(
         languages,
         [
-            "cql", "datadog", "eql", "esql", "exabeam", "falco", "kql", "kuery", "lucene", "sigma",
-            "spl", "yara", "yaral"
+            "cql", "datadog", "eql", "esql", "exabeam", "falco", "kql", "kuery", "lucene", "s1ql",
+            "sigma", "spl", "yara", "yaral"
         ]
     );
 }

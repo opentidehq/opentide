@@ -1,6 +1,6 @@
 //! The interface every query-language engine implements (#1953).
 //!
-//! Each of the twelve query crates (`opentide-kql` … `opentide-datadog`)
+//! Each of the fourteen query crates (`opentide-kql` … `opentide-sigma`)
 //! implements [`QueryEngine`] on a struct of its own; the registry that maps
 //! a [`LanguageId`] to its engine is defined in `opentide_analysis::tide::engines`, the
 //! lowest crate that depends on all of them, and read as

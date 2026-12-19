@@ -1,0 +1,1 @@
+1. If `opentide validate` reports `s1ql_legacy_operator` or another `s1ql_*` error on a SentinelOne rule, rewrite its query in S1QL 2.0: `event.type = 'Process Creation' AND src.process.name contains:anycase 'x'` for `EventType = "Process Create" AND SrcProcName ContainsCIS "x"`. `opentide explain <code>` says what each code means and how to fix it.

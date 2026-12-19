@@ -113,7 +113,8 @@ pub fn language_for_field_path(path: &[&str]) -> Option<LanguageId> {
 /// Elastic's (`type` and `language`, [`elastic_query_language`]), Sysdig's
 /// `output` and macro conditions, HarfangLab's decomposed YARA rule
 /// (the `yara` module) and its Sigma block (the `harfanglab_sigma` module, assembled
-/// into the document deploy sends); SentinelOne's PowerQuery has no offline engine.
+/// into the document deploy sends); SentinelOne's hunts are PowerQuery, which has no
+/// offline engine (its rule bodies are S1QL, below).
 pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<LanguageId> {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender => {
@@ -159,7 +160,19 @@ pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<L
             }
             _ => None,
         },
-        PlatformId::Elastic | PlatformId::SentinelOne => None,
+        // A SentinelOne STAR rule's bodies are S1QL 2.0 (s1ql-1.0): the
+        // single-event query and each correlation sub-query. A hunt's search
+        // is PowerQuery and no field of the block holds one.
+        PlatformId::SentinelOne => match field {
+            ["condition", "single_event", "query"] => Some(LanguageId::S1ql),
+            ["condition", "correlation", "sub_queries", item, "query"]
+                if !item.is_empty() && item.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                Some(LanguageId::S1ql)
+            }
+            _ => None,
+        },
+        PlatformId::Elastic => None,
     }
 }
 
@@ -1333,6 +1346,28 @@ fn analyze_injections(
     out
 }
 
+/// Whether the Elastic stack's version targets `inj`: ES|QL, and the Elastic block's Kibana KQL.
+fn stack_targeted(inj: &InjectedQuery) -> bool {
+    match inj.language {
+        LanguageId::Esql => true,
+        LanguageId::Kuery => inj.platform == "elastic",
+        _ => false,
+    }
+}
+
+/// Whether `inj` is an item of a correlation rule's `sub_queries`.
+fn is_sub_query(inj: &InjectedQuery) -> bool {
+    inj.field_path
+        .iter()
+        .any(|segment| segment == "sub_queries")
+}
+
+/// A SentinelOne correlation sub-query, which has two checks a rule body has not.
+fn s1ql_sub_query(text: &str) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
+    let r = opentide_s1ql::analyze_with(text, &opentide_s1ql::Context::SUB_QUERY);
+    (r.diagnostics, r.tokens)
+}
+
 /// The findings and highlight tokens of one injected query from its engine,
 /// in the query's own coordinates; findings that come with its block go to
 /// `extra`.
@@ -1352,9 +1387,7 @@ fn engine_findings(
     // Hunts have no tenants; only the rule block's ES|QL is targeted, and
     // the Elastic block's Kibana KQL (its embedded `not` is text from 9.6,
     // #3124; OpenSearch's dashboards run no Kibana).
-    let targeted = inj.language == LanguageId::Esql
-        || (inj.language == LanguageId::Kuery && inj.platform == "elastic");
-    let stack = (rule && targeted)
+    let stack = (rule && stack_targeted(inj))
         .then(|| {
             elastic::stack_target(
                 configurations.and_then(|c| c.get("elastic")),
@@ -1449,6 +1482,10 @@ fn engine_findings(
             extra.extend(secops_block.take().unwrap_or_default());
             (found, opentide_yaral::highlight(&inj.inner))
         }
+        // S1QL's two checks of a correlation sub-query (`s1ql_subquery_too_long`,
+        // `s1ql_subquery_leading_not`) are Tide's: the engine's setting has no
+        // flag for them (specs/languages/s1ql-1.0.md).
+        LanguageId::S1ql if is_sub_query(inj) => s1ql_sub_query(&inj.inner),
         // Each engine maps the setting onto its own profile: KQL's rule
         // profile (Sentinel's limits), SPL, ES|QL, CQL (a block's query
         // is a Next-Gen SIEM correlation rule), YARA-L (a hunt with
@@ -2982,6 +3019,16 @@ threat:
                 &["sequences", "12", "query"],
                 LanguageId::Exabeam,
             ),
+            (
+                PlatformId::SentinelOne,
+                &["condition", "single_event", "query"],
+                LanguageId::S1ql,
+            ),
+            (
+                PlatformId::SentinelOne,
+                &["condition", "correlation", "sub_queries", "1", "query"],
+                LanguageId::S1ql,
+            ),
         ];
         for (platform, field, language) in accepted {
             assert_eq!(
@@ -3002,6 +3049,19 @@ threat:
             (PlatformId::Exabeam, &["query"]),
             (PlatformId::Elastic, &["query"]),
             (PlatformId::SentinelOne, &["query"]),
+            (PlatformId::SentinelOne, &["condition", "query"]),
+            (
+                PlatformId::SentinelOne,
+                &["condition", "single_event", "query", "x"],
+            ),
+            (
+                PlatformId::SentinelOne,
+                &["condition", "correlation", "sub_queries", "x", "query"],
+            ),
+            (
+                PlatformId::SentinelOne,
+                &["condition", "correlation", "sub_queries", "", "query"],
+            ),
         ];
         for (platform, field) in refused {
             assert_eq!(
@@ -3040,7 +3100,8 @@ threat:
             PlatformId::Exabeam => Some(LanguageId::Exabeam),
             PlatformId::Datadog => Some(LanguageId::Datadog),
             PlatformId::Elastic => Some(LanguageId::Esql),
-            // Sysdig's query is a block's `condition`, never a hunt's.
+            // Sysdig's query is a block's `condition`, never a hunt's, and
+            // SentinelOne's hunts are PowerQuery (its rule bodies are S1QL).
             PlatformId::Sysdig
             | PlatformId::Harfanglab
             | PlatformId::Bitdefender

@@ -1,0 +1,17 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/accessor__invalid.s1ql
+---
+QUERY@0..16
+  FIELD@0..16
+    IDENT@0..9 "resources"
+    ACCESSOR@9..16
+      L_BRACK@9..10 "["
+      WHITESPACE@10..11 " "
+      ERROR@11..16
+        EQ@11..12 "="
+        WHITESPACE@12..13 " "
+        STRING@13..16 "'a'"
+10..11: expected `*`, a number or a string between `[` and `]`
+16..16: missing `]` (expected R_BRACK)

@@ -1,0 +1,15 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/ternary_expr__invalid.s1ql
+---
+QUERY@0..9
+  TERNARY_EXPR@0..9
+    FIELD@0..3
+      IDENT@0..3 "a.b"
+    WHITESPACE@3..4 " "
+    QUESTION@4..5 "?"
+    WHITESPACE@5..6 " "
+    FIELD@6..9
+      IDENT@6..9 "c.d"
+9..9: expected ` : ` (with spaces around it) in the ternary

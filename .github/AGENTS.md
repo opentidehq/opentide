@@ -193,10 +193,11 @@ on the Rust lines changed since the commit the last night tested, in up to 16 ti
 the files of the mutants the box did not reach carried to the next night;
 an issue labelled `mutants` per pull request with survivors no issue holds yet; survivors never
 fail the nightly; `mutants-report` writes, `issues`), and `packages`, which calls release-check.yml without the antivirus gate,
-with the two jobs that take its artifacts: `cli-windows-smoke`
+with the job that takes its artifacts: `cli-windows-smoke`
 (the console launcher and Ctrl-C on the `wheels-windows-x64` wheel `packages` built; nothing
-compiles) and `engine-release-consumers` (the engine assets in vscode-extension), each
-`!cancelled()` so an unrelated package failure does not skip it. So every artifact is
+compiles), `!cancelled()` so an unrelated package failure does not skip it. The engine assets
+in vscode-extension are the pipeline's own `vscode-extension` job (the extension's main on this
+run's assets, then its browser tests), so they gate every release, not only the nightly. So every artifact is
 smoke-tested nightly (the pipeline's `smoke` runs the npm local-registry test on the real
 tarballs). `report` waits for every job and opens or comments on the one open issue labelled
 `nightly-failure` with the run's failing jobs, nested ones included (`Packages / Release pipeline
@@ -439,7 +440,8 @@ trigger stays harmless.
   Its issue job is the only job in any workflow with `issues: write`, and it never runs on a pull
   request (`tests/test_ci/test_workflows.py`).
 - [`oracle.yml`](workflows/oracle.yml) checks the query parsers against Kusto.Language, Splunk,
-  Elasticsearch, Lucene, Kibana, Falco, YARA-X and VRL's Datadog search grammar
+  Elasticsearch, Lucene, Kibana, Falco, YARA-X, pySigma (every SigmaHQ rule at a pinned commit), VRL's Datadog search grammar and SentinelOne's
+  `pq_lint.py` for S1QL (fetched at a pinned commit, its SHA-256 checked, run as a child process)
   (`OPENTIDE_ORACLE_REQUIRED`), the vendors' own parsers
   (not the Python oracle), in the nightly (nightly.yml calls it, with the Carbon Black Cloud tenant)
   and on demand: every reference on each run. Its network-heavy references keep it out of ci.yml. The pinned Elastic

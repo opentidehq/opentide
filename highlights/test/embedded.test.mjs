@@ -343,6 +343,7 @@ test('package-contributions.json maps each region to its language id', () => {
     'meta.embedded.block.kuery': 'kuery',
     'meta.embedded.block.exabeam': 'exabeam',
     'meta.embedded.block.datadog': 'datadog',
+    'meta.embedded.block.s1ql': 's1ql',
   });
 });
 

@@ -1,0 +1,13 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/call__invalid.s1ql
+---
+QUERY@0..7
+  CALL@0..7
+    IDENT@0..5 "lower"
+    ARG_LIST@5..7
+      L_PAREN@5..6 "("
+      FIELD@6..7
+        IDENT@6..7 "a"
+7..7: missing `)` (expected R_PAREN)

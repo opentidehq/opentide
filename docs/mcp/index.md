@@ -11,7 +11,7 @@ The opentide MCP server exposes catalogue search, validation, deployment, and re
 ## Quick start
 
 ```bash
-pip install 'opentide==1.3.1'
+pip install 'opentide==1.4.1'
 export OPENTIDE_REPO_ROOT=/path/to/detection-repo
 opentide setup mcp --cursor --yes
 ```
@@ -56,7 +56,7 @@ Then they give the agent its workflow: search (`search`, `coverage`, `get_chaini
 
 <Callout type="warn">
 `validate_query` checks the `query` argument offline, with the engine
-compiled into opentide, on every platform but SentinelOne. With `live: true` it
+compiled into opentide, on every platform. With `live: true` it
 checks the catalogue rules for the platform against the tenant instead, and
 does not scan the `query` argument. A missing plan or an unreachable tenant is
 a failed live check. `run_query` refuses until `live: true`, then runs a

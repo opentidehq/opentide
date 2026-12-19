@@ -12,6 +12,7 @@
           "meta.embedded.block.kql": "kql",
           "meta.embedded.block.kuery": "kuery",
           "meta.embedded.block.lucene": "lucene",
+          "meta.embedded.block.s1ql": "s1ql",
           "meta.embedded.block.spl": "spl",
           "meta.embedded.block.yaral": "yaral"
         },

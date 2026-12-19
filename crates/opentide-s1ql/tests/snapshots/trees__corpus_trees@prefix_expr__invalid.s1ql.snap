@@ -1,0 +1,9 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/prefix_expr__invalid.s1ql
+---
+QUERY@0..1
+  PREFIX_EXPR@0..1
+    BANG@0..1 "!"
+1..1: expected a value after the operator
