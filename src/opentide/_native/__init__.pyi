@@ -25,6 +25,7 @@ Language = Literal[
     "exabeam",
     "yaral",
     "datadog",
+    "sigma",
     "opentide-yaml",
 ]
 
