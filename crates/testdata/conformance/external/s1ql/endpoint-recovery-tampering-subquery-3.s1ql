@@ -1,0 +1,1 @@
+event.type = "Process Creation" AND src.process.name = "wevtutil.exe" AND src.process.cmdline contains " cl "

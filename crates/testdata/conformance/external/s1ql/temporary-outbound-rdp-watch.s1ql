@@ -1,0 +1,1 @@
+event.type = "IP Connect" AND event.network.connection.direction = "outbound" AND event.network.port = 3389

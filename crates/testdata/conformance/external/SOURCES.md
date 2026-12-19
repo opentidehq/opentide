@@ -267,3 +267,7 @@ Set aside, because they are not log search:
 - templated dashboard queries (`$var`, `{{…}}`);
 - Monitor Summary searches (`manage_status` widgets);
 - event-stream filters, which use the legacy events syntax.
+
+## S1QL — Sentinel-One/detection-as-code (MIT)
+
+Licence text: [`s1ql/LICENSE.MIT-SentinelOne-detection-as-code.txt`](s1ql/LICENSE.MIT-SentinelOne-detection-as-code.txt). Twelve STAR rule bodies (the `events` rules' `s1ql` and the `correlation` rules' sub-queries) from `Sentinel-One/detection-as-code@f5b1adeae44be4a78df58b80a00641ca8b963ed1`, unmodified, each with a `.broken.` twin (a modified copy with one injected fault). The list, and each twin's fault and code, are in [`s1ql/SOURCES.md`](s1ql/SOURCES.md) and [`s1ql/FAULTS.toml`](s1ql/FAULTS.toml); `scripts/engine/sync_s1ql_corpus.py` writes them.

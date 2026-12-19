@@ -1,0 +1,1 @@
+event.type = "Process Creation" AND src.process.name = "bcdedit.exe" AND NOT src.process.cmdline contains "recoveryenabled no"
