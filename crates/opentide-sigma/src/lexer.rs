@@ -193,7 +193,7 @@ impl<'s> Lexer<'s> {
                 self.single(K::QUESTION);
             }
             b':' if self.blank_or_end(i + 1)
-                || (self.flow > 0 && self.flow_indicator_at(i + 1)) =>
+                || (self.flow > 0 && (self.flow_indicator_at(i + 1) || self.after_quoted(i))) =>
             {
                 self.single(K::COLON);
             }
@@ -219,6 +219,15 @@ impl<'s> Lexer<'s> {
             b'|' | b'>' | b'%' | b'@' | b'`' => self.error_char(),
             _ => self.plain(),
         }
+    }
+
+    /// Whether a quoted scalar ends at `i`: in a flow collection its colon needs no blank after
+    /// it (`{"User":b}`, as in JSON), where a plain key's does.
+    fn after_quoted(&self, i: usize) -> bool {
+        self.out.last().is_some_and(|l| {
+            (l.kind == K::SQUOTED.raw() || l.kind == K::DQUOTED.raw())
+                && usize::from(l.range.end()) == i
+        })
     }
 
     fn flow_indicator_at(&self, j: usize) -> bool {
@@ -360,7 +369,19 @@ impl<'s> Lexer<'s> {
             j += 1;
         }
         if self.at(j) == Some(b':') && self.blank_or_end(j + 1) {
-            self.ind = self.col(start);
+            // The key's anchors and tags, on its line, belong to it: the mapping's column is the
+            // first of them (`&a Image: x` and a continuation indented past the `&`).
+            let mut from = start;
+            for lexeme in self.out.iter().rev().skip(1) {
+                if lexeme.kind == K::WHITESPACE.raw() {
+                    continue;
+                }
+                if lexeme.kind != K::ANCHOR.raw() && lexeme.kind != K::TAG.raw() {
+                    break;
+                }
+                from = usize::from(lexeme.range.start());
+            }
+            self.ind = self.col(from);
         }
     }
 

@@ -629,3 +629,48 @@ fn a_quoted_condition_that_does_not_read_is_one_parse_error() {
         assert_eq!(crate::debug_roundtrip(&source).0, source, "{condition}");
     }
 }
+
+/// An anchor or a tag on a mapping key belongs to the key: the mapping's column is the first
+/// property's, so a plain value's continuation indented past it (and not past the key) continues
+/// the value (YAML, and PyYAML).
+#[test]
+fn properties_on_a_key_are_the_keys_column() {
+    for source in [
+        "detection:\n  s:\n    &a Image: foo\n      bar\n  condition: s\n",
+        "detection:\n  s:\n    !!str Image: foo\n      bar\n  condition: s\n",
+        "detection:\n  s:\n    &a !!str Image: foo\n      bar\n    &b User: x\n      y\n  condition: s\n",
+        "detection:\n  s:\n    - &a Image: foo\n        bar\n      User: x\n  condition: s\n",
+        "a:\n  &x b: c\n    d\n",
+    ] {
+        assert!(
+            parses(source),
+            "{source:?}: {:?}",
+            syntax_diagnostics(source)
+        );
+    }
+    // A continuation at the key's own column is a key, as before.
+    assert!(!parses("a:\n  &x b: c\n  d\n"));
+    // The key is a field key: its modifiers are read.
+    let source = "detection:\n  s:\n    &a Image|bogus: foo\n      bar\n  condition: s\n";
+    assert!(codes_of(source).contains(&codes::SIGMA_UNKNOWN_MODIFIER));
+}
+
+/// A quoted key's colon needs no blank after it in a flow mapping, as in JSON: `{"User":b}`.
+#[test]
+fn a_quoted_key_in_a_flow_mapping_takes_its_colon_without_a_blank() {
+    for source in [
+        "detection:\n  s: {Image: a, \"User\":b}\n  condition: s\n",
+        "detection:\n  s: {'Image':a, \"User\":b}\n  condition: s\n",
+        "detection:\n  s: {\"User\":\"b\", Image: a}\n  condition: s\n",
+        "a: [{\"b\":c}, {'d':e}]\n",
+    ] {
+        assert!(
+            parses(source),
+            "{source:?}: {:?}",
+            syntax_diagnostics(source)
+        );
+    }
+    // It is a key: its modifiers are read, and the value is the value.
+    let source = "detection:\n  s: {\"Image|bogus\":b}\n  condition: s\n";
+    assert!(codes_of(source).contains(&codes::SIGMA_UNKNOWN_MODIFIER));
+}

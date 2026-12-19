@@ -128,7 +128,7 @@ fn broken_conditions_are_linear() {
 
 #[test]
 fn long_valid_inputs_are_linear() {
-    let cases: [Case; 8] = [
+    let cases: [Case; 10] = [
         ("a long mapping", |n| "key: value\n".repeat(n)),
         ("a long sequence", |n| {
             "a:\n".to_owned() + &"  - item\n".repeat(n)
@@ -141,6 +141,12 @@ fn long_valid_inputs_are_linear() {
         }),
         ("a long plain scalar", |n| {
             "a: x\n".to_owned() + &"  more\n".repeat(n)
+        }),
+        ("many properties on one key", |n| {
+            "&a ".repeat(n) + "key: value\n"
+        }),
+        ("many quoted keys in a flow mapping", |n| {
+            format!("a: {{{}}}", vec!["\"k\":v"; n].join(", "))
         }),
         ("an or chain", |n| condition(&vec!["a"; n].join(" or "))),
         ("an and chain", |n| condition(&vec!["a"; n].join(" and "))),
