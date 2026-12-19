@@ -21,7 +21,25 @@ use opentide_parse::ast::AstNode as _;
 /// The steps a document's pattern matching may take before it gives up: past it a pattern is
 /// taken to match something, so that no finding rests on work the check did not do. Bounds a
 /// document of many identifiers and many patterns with a wildcard inside.
-const MATCH_BUDGET: usize = 4_000_000;
+pub(crate) const MATCH_BUDGET: usize = 4_000_000;
+
+thread_local! {
+    /// The identifiers a pattern with a wildcard inside was scanned against: [`scanned`].
+    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one identifier scanned against a pattern, in tests (ADR 0014 §7).
+#[inline]
+fn count_scan() {
+    #[cfg(test)]
+    SCANNED.set(SCANNED.get() + 1);
+}
+
+/// How many identifiers this thread scanned against a pattern.
+#[cfg(test)]
+pub(crate) fn scanned() -> usize {
+    SCANNED.get()
+}
 
 /// The condition checks of a detection rule or a filter.
 pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mut Sink) {
@@ -291,6 +309,7 @@ fn select(
             return true;
         }
         *budget -= pattern.len() + id.name.len();
+        count_scan();
         if id.name.starts_with('_') && !pattern.starts_with('_') {
             continue;
         }
@@ -305,7 +324,7 @@ fn select(
 }
 
 /// Whether `name` matches `pattern`, `*` standing for any run of characters.
-fn glob(pattern: &str, name: &str) -> bool {
+pub(crate) fn glob(pattern: &str, name: &str) -> bool {
     let p = pattern.as_bytes();
     let n = name.as_bytes();
     let (mut pi, mut ni) = (0, 0);

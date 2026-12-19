@@ -22,7 +22,7 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 | `src/logsource.rs` | The `logsource` against the dialect's catalogue (hints under `Standard`, warnings under `HarfangLab`) and the field list the log source selects |
 | `src/search.rs` | The search identifiers: shapes, each field's modifiers against each other and against its values, `re` and `cidr` validity, `unknown_field` |
 | `src/condition.rs` | The condition: its references (`unknown_identifier`, `all of them`, patterns that match nothing, unused identifiers) and the Sigma 1 aggregation |
-| `src/assist.rs` | Hover and completion over the catalogues (no signature help: Sigma has no calls) |
+| `src/assist.rs` | Hover (from the tree: the token and its ancestors) and completion (from the line: the keys above the cursor give its path; the document gives its kind, log source and identifiers) over the catalogues; no signature help: Sigma has no calls |
 | `src/lib.rs` | The API (`parse`, `Dialect`, `analyze`, `Engine`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
 
 The files are the roles of ADR 0017's layout
@@ -80,7 +80,7 @@ cargo test -p opentide-sigma --test parser_depth --test long_runs
 SIGMA_SWEEP_DIR=/path/to/sigma cargo test -p opentide-sigma --test sweep -- --ignored --nocapture
 ```
 
-`src/tests.rs` (the API), `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` (every fixture of
+`src/tests.rs` (the API, the checks' edge cases and ADR 0014's work counts: the element visits equal the tree's, a prefix pattern scans nothing, a repeated pattern is scanned once, the budget bounds a hostile condition, the candidates are prepared once), `tests/assist.rs` (hover and completion under both dialects), `tests/keywords.rs` (the highlight against `KEYWORDS`), `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` (every fixture of
 `crates/testdata/corpus/sigma/`: the lexemes tile it, the tree holds every byte, a valid fixture
 parses clean and has its production, an invalid one is rejected where it says),
 `tests/conformance.rs` (every fixture of `crates/testdata/conformance/sigma/`, copied from the

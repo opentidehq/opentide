@@ -127,3 +127,178 @@ fn each_broken_document_has_one_syntax_diagnostic() {
         .collect();
     assert_eq!(errors, [4, 10], "{found:?}");
 }
+
+/// A rule with `count` search identifiers named `s<i>` and `condition`.
+fn many(count: usize, condition: &str) -> String {
+    let mut source = String::from("title: t\nlogsource:\n  product: linux\ndetection:\n");
+    for i in 0..count {
+        source.push_str(&format!("  s{i}:\n    - a{i}\n"));
+    }
+    source.push_str(&format!("  condition: {condition}\n"));
+    source
+}
+
+fn codes_of(source: &str) -> Vec<&'static str> {
+    crate::findings(source, Dialect::Standard)
+        .iter()
+        .map(|f| f.code)
+        .collect()
+}
+
+/// A pattern with its one `*` last is a range of the sorted names: no identifier is scanned
+/// (ADR 0014 §1).
+#[test]
+fn a_prefix_pattern_scans_no_identifier() {
+    let before = crate::condition::scanned();
+    let source = many(3000, "1 of s* and 1 of s1* and all of s2*");
+    let found = codes_of(&source);
+    assert_eq!(crate::condition::scanned() - before, 0);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A pattern with a wildcard inside is scanned once, however often the condition writes it
+/// (§2: a memo).
+#[test]
+fn a_repeated_pattern_is_scanned_once() {
+    let condition = vec!["1 of s*9"; 60].join(" or ");
+    let before = crate::condition::scanned();
+    let found = codes_of(&many(300, &condition));
+    assert_eq!(crate::condition::scanned() - before, 300);
+    assert!(
+        !found.contains(&codes::SIGMA_PATTERN_MATCHES_NONE),
+        "{found:?}"
+    );
+}
+
+/// A hostile condition (thousands of distinct patterns over thousands of identifiers) spends a
+/// bounded budget and then says nothing it cannot know (§4).
+#[test]
+fn the_pattern_budget_bounds_the_work() {
+    let condition = (0..3000)
+        .map(|i| format!("1 of s*a{i}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let before = crate::condition::scanned();
+    let found = codes_of(&many(2000, &condition));
+    let scanned = crate::condition::scanned() - before;
+    assert!(
+        scanned > 0 && scanned <= crate::condition::MATCH_BUDGET / 2,
+        "{scanned}"
+    );
+    // The patterns scanned before the budget ran out match nothing, truly; the rest are not
+    // judged, and neither is any identifier's use.
+    let none = found
+        .iter()
+        .filter(|c| **c == codes::SIGMA_PATTERN_MATCHES_NONE)
+        .count();
+    assert!(none > 0 && none < 1000, "{none}");
+    assert!(
+        !found.contains(&codes::SIGMA_UNUSED_IDENTIFIER),
+        "gave up quietly"
+    );
+}
+
+/// The candidates of a name set are prepared once, not per finding (§3).
+#[test]
+fn suggestions_prepare_their_candidates_once() {
+    let mut source = String::from(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n",
+    );
+    for i in 0..500 {
+        source.push_str(&format!("    Imagee{i}: x\n"));
+    }
+    source.push_str("  condition: selection\n");
+    let first = crate::findings(&source, Dialect::Standard);
+    let warm = crate::catalog::prepared();
+    let second = crate::findings(&source, Dialect::Standard);
+    assert_eq!(
+        crate::catalog::prepared(),
+        warm,
+        "a second run prepares nothing"
+    );
+    let unknown: Vec<_> = second
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_FIELD)
+        .collect();
+    assert_eq!(unknown.len(), 500);
+    assert_eq!(unknown[0].suggestion.as_deref(), Some("Image"));
+    assert_eq!(first.len(), second.len());
+}
+
+fn severity_of(source: &str, dialect: Dialect, code: &str) -> Option<Severity> {
+    crate::findings(source, dialect)
+        .iter()
+        .find(|f| f.code == code)
+        .map(|f| f.severity)
+}
+
+const UNKNOWN_FIELD: &str = "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Imagee: x\n  condition: selection\n";
+
+/// The same rule is a hint under the standard dialect and a warning under HarfangLab's.
+#[test]
+fn a_dialect_sets_the_severity_of_an_unknown_field() {
+    let code = codes::SIGMA_UNKNOWN_FIELD;
+    assert_eq!(
+        severity_of(UNKNOWN_FIELD, Dialect::Standard, code),
+        Some(Severity::Hint)
+    );
+    assert_eq!(
+        severity_of(UNKNOWN_FIELD, Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+}
+
+/// A rule of another taxonomy has its own log sources and fields.
+#[test]
+fn another_taxonomy_is_not_judged() {
+    let source = format!("taxonomy: ecs\n{UNKNOWN_FIELD}");
+    for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+        let found: Vec<_> = crate::findings(&source, dialect)
+            .iter()
+            .map(|f| f.code)
+            .collect();
+        assert!(!found.contains(&codes::SIGMA_UNKNOWN_FIELD), "{found:?}");
+        assert!(
+            !found.contains(&codes::SIGMA_UNKNOWN_LOGSOURCE),
+            "{found:?}"
+        );
+    }
+}
+
+/// A regular expression that would compile to a program past the bound is not built, and not an
+/// error either (it is large, not malformed); a value past 64 KiB is not compiled at all.
+#[test]
+fn a_regular_expression_is_bounded() {
+    let code = codes::SIGMA_INVALID_REGEX;
+    let rule = |pattern: &str| {
+        format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    A|re: '{pattern}'\n  condition: s\n"
+        )
+    };
+    let big = rule("((a{1000}){1000}){1000}");
+    assert_eq!(severity_of(&big, Dialect::Standard, code), None);
+    let broken = rule("(unclosed");
+    assert_eq!(
+        severity_of(&broken, Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    let long = rule(&"a".repeat(70_000));
+    assert_eq!(severity_of(&long, Dialect::Standard, code), None);
+}
+
+/// Seen through a document: a repeated key is reported on a long mapping without a quadratic
+/// scan.
+#[test]
+fn a_long_mapping_reports_its_one_duplicate() {
+    let mut source = String::from("title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n");
+    for i in 0..20_000 {
+        source.push_str(&format!("    F{i}: x\n"));
+    }
+    source.push_str("    F7: y\n  condition: s\n");
+    let found = crate::findings(&source, Dialect::Standard);
+    let duplicates = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_DUPLICATE_KEY)
+        .count();
+    assert_eq!(duplicates, 1);
+}

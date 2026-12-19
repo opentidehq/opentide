@@ -108,7 +108,7 @@ impl Spec {
     pub fn suggest_modifier(&self, name: &str) -> Option<&Modifier> {
         let candidates = self
             .modifier_candidates
-            .get_or_init(|| Candidates::new(self.modifiers.iter().map(|m| m.name.as_str())));
+            .get_or_init(|| prepare(self.modifiers.iter().map(|m| m.name.as_str())));
         candidates.closest(name).and_then(|i| self.modifiers.get(i))
     }
 
@@ -127,7 +127,7 @@ impl Spec {
                 .filter(|(_, a)| a.document == document && !a.path.contains(['.', '[']))
                 .map(|(i, _)| i)
                 .collect();
-            let candidates = Candidates::new(
+            let candidates = prepare(
                 indices
                     .iter()
                     .filter_map(|&i| self.attributes.get(i))
@@ -210,6 +210,25 @@ impl Spec {
 // Fields
 // ---------------------------------------------------------------------------------------------
 
+thread_local! {
+    /// The candidate sets this thread has built: [`prepared`].
+    static PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Prepares the candidates of a name set, once per set (each caller keeps its result in a
+/// `OnceLock`); counted in tests (ADR 0014 §7).
+fn prepare<'a>(names: impl IntoIterator<Item = &'a str>) -> Candidates {
+    #[cfg(test)]
+    PREPARED.set(PREPARED.get() + 1);
+    Candidates::new(names)
+}
+
+/// How many candidate sets this thread built.
+#[cfg(test)]
+pub(crate) fn prepared() -> usize {
+    PREPARED.get()
+}
+
 /// One field of a log source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
@@ -269,7 +288,7 @@ impl FieldSet {
 
     fn candidates(&self) -> &Candidates {
         self.candidates
-            .get_or_init(|| Candidates::new(self.fields.iter().map(|f| f.name.as_str())))
+            .get_or_init(|| prepare(self.fields.iter().map(|f| f.name.as_str())))
     }
 
     /// Up to `limit` fields within `edits` edits of `name`, best first
@@ -381,7 +400,7 @@ struct NameSet {
 
 impl NameSet {
     fn new(names: Vec<String>) -> Self {
-        let candidates = Candidates::new(names.iter().map(String::as_str));
+        let candidates = prepare(names.iter().map(String::as_str));
         NameSet { names, candidates }
     }
 

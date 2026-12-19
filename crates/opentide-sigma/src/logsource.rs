@@ -40,46 +40,60 @@ fn text(map: &crate::SyntaxNode, key: &str) -> Option<Scalar> {
     }
 }
 
+/// What a document's `logsource` names.
+pub(crate) struct Selection {
+    /// Where the `logsource` entry is.
+    pub(crate) span: ByteSpan,
+    pub(crate) product: Option<Scalar>,
+    pub(crate) category: Option<Scalar>,
+    pub(crate) service: Option<Scalar>,
+}
+
+/// The log source a document names, when its names are the catalogue's to judge: none for a
+/// correlation rule, a rule whose `taxonomy` names another than `sigma`, or no `logsource` map.
+pub(crate) fn selection(kind: Document, top: &[Top]) -> Option<Selection> {
+    if kind == Document::Correlation {
+        return None;
+    }
+    if let Some(t) = find(top, "taxonomy")
+        && matches!(t.shape(), Shape::Scalar(s) if s.text != "sigma")
+    {
+        return None;
+    }
+    let source = find(top, "logsource")?;
+    let Shape::Map(map) = source.shape() else {
+        return None;
+    };
+    Some(Selection {
+        span: source.span,
+        product: text(&map, "product"),
+        category: text(&map, "category"),
+        service: text(&map, "service"),
+    })
+}
+
 /// Checks the log source of the document and returns it for the fields' checks.
 ///
 /// A rule whose `taxonomy` names another than `sigma` gets neither finding: the log sources and
 /// field names are that taxonomy's.
 pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], sink: &mut Sink) -> Logsource {
-    if kind == Document::Correlation {
-        return Logsource::open();
-    }
-    if let Some(t) = find(top, "taxonomy")
-        && matches!(t.shape(), Shape::Scalar(s) if s.text != "sigma")
-    {
-        return Logsource::open();
-    }
-    let Some(source) = find(top, "logsource") else {
+    let Some(named) = selection(kind, top) else {
         return Logsource::open();
     };
-    let Shape::Map(map) = source.shape() else {
-        return Logsource::open();
-    };
-    let product = text(&map, "product");
-    let category = text(&map, "category");
-    let service = text(&map, "service");
+    let (product, category, service) = (
+        named.product.as_ref(),
+        named.category.as_ref(),
+        named.service.as_ref(),
+    );
     match ctx.dialect {
-        Dialect::Standard => standard(
-            ctx,
-            source.span,
-            product.as_ref(),
-            category.as_ref(),
-            service.as_ref(),
-            sink,
-        ),
-        Dialect::HarfangLab => {
-            harfanglab(ctx, source.span, product.as_ref(), category.as_ref(), sink);
-        }
+        Dialect::Standard => standard(ctx, named.span, product, category, service, sink),
+        Dialect::HarfangLab => harfanglab(ctx, named.span, product, category, sink),
     }
-    fields(ctx, product.as_ref(), category.as_ref(), service.as_ref())
+    fields(ctx, product, category, service)
 }
 
 /// The fields the catalogue lists for the log source.
-fn fields(
+pub(crate) fn fields(
     ctx: &Ctx,
     product: Option<&Scalar>,
     category: Option<&Scalar>,
