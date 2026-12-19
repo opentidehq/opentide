@@ -1,33 +1,111 @@
 //! How deploy writes a YAML scalar, for the text a Tide block is assembled into.
 //!
 //! HarfangLab's Sigma rule is written by the YAML serialiser `opentide-compile` uses
-//! (`serde-saphyr`, YAML 1.1 reading of scalars): a string is a plain scalar when no reader
-//! could take it for another type or another structure, else a double-quoted one with YAML's
-//! escapes, and a string with a line break is a literal block scalar when its characters can
-//! stand in one. This module decides the same, so the language server checks the text deploy
-//! sends ([`crate::tide::harfanglab_sigma`]); where it is unsure it quotes, which never
-//! changes the value a reader gets, only the spelling.
+//! (`serde-saphyr`, pinned by `Cargo.lock`, with its YAML 1.1 reading of scalars). This module
+//! makes the same decisions, so the language server checks the text deploy sends
+//! ([`crate::tide::harfanglab_sigma`]), byte for byte; `harfanglab_sigma_assembly.rs` in
+//! `opentide-cli` holds the two equal over a table of strings and every short string of the
+//! characters that decide a style. [`style_of`] is the decision for a mapping value or a list
+//! item (`serialize_str`), [`key_style_of`] the one for a mapping key (`scalar_key_to_string`):
+//!
+//! | The string | A value | A key |
+//! |------------|---------|-------|
+//! | has a line break, and every character can stand in a block scalar | a literal block (`|`, an indentation indicator when it starts, past its line breaks, with a blank, and a chomping one) | double-quoted |
+//! | is `-`, `.` or `#` | single-quoted | as below |
+//! | no reader could take it for another type or structure | plain | plain, and has none of `:,[]{}` |
+//! | else | double-quoted | double-quoted |
 
-/// Whether a reader that resolves plain scalars as YAML 1.1 (PyYAML, which pySigma uses) would
-/// take `s` for something other than a string.
-fn is_ambiguous(s: &str) -> bool {
-    s.is_empty()
-        || s == "~"
-        || s == "<<"
-        || s == "="
-        || [
-            "null", "true", "false", "yes", "no", "on", "off", "y", "n", "nan", "inf", "+inf",
-            "-inf",
-        ]
-        .iter()
-        .any(|word| s.eq_ignore_ascii_case(word))
-        || is_numeric(s)
-        || is_timestamp(s)
+/// The line breaks a string ends with decide its block scalar's chomping.
+const BLOCK_INDENT_INDICATOR: char = '4';
+
+/// How deploy writes a string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Style {
+    /// As it is.
+    Plain,
+    /// Between single quotes, which `-`, `.` and `#` alone are written in.
+    Single,
+    /// Between double quotes, with the escapes of [`escape_of`].
+    Double,
+    /// A literal block scalar, whose header is `|`, the indicator, the chomping one.
+    Block {
+        /// The indentation indicator: the string starts, past its leading line breaks, with a
+        /// blank.
+        indicator: bool,
+        /// The chomping indicator: `-` (no line break ends the string), nothing (one does) or
+        /// `+` (more do, or it is nothing but line breaks).
+        chomp: Chomp,
+    },
 }
 
-/// A number as YAML 1.1 resolves one: decimal, binary, octal and hexadecimal integers and
-/// floats, with `_` separators, sexagesimal `1:30`, and `.inf` and `.nan`.
-fn is_numeric(s: &str) -> bool {
+/// A block scalar's chomping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Chomp {
+    /// `-`
+    Strip,
+    /// Nothing.
+    Clip,
+    /// `+`
+    Keep,
+}
+
+impl Style {
+    /// The header of a block scalar: `|`, its indentation indicator and its chomping indicator.
+    pub(crate) fn header(self) -> Option<String> {
+        let Self::Block { indicator, chomp } = self else {
+            return None;
+        };
+        let mut header = String::from("|");
+        if indicator {
+            header.push(BLOCK_INDENT_INDICATOR);
+        }
+        match chomp {
+            Chomp::Strip => header.push('-'),
+            Chomp::Clip => {}
+            Chomp::Keep => header.push('+'),
+        }
+        Some(header)
+    }
+}
+
+/// How deploy writes `s` as a mapping value or a list item.
+pub(crate) fn style_of(s: &str) -> Style {
+    if s.contains('\n') && block_safe(s) {
+        let content = s.trim_end_matches('\n');
+        let breaks = s.len() - content.len();
+        let chomp = match breaks {
+            0 => Chomp::Strip,
+            1 if !content.is_empty() => Chomp::Clip,
+            _ => Chomp::Keep,
+        };
+        return Style::Block {
+            indicator: s.trim_start_matches('\n').starts_with([' ', '\t']),
+            chomp,
+        };
+    }
+    if matches!(s, "." | "#" | "-") {
+        return Style::Single;
+    }
+    if is_plain_value_safe(s, false, false) {
+        Style::Plain
+    } else {
+        Style::Double
+    }
+}
+
+/// How deploy writes `s` as a mapping key: plain or double-quoted.
+pub(crate) fn key_style_of(s: &str) -> Style {
+    if is_plain_safe(s) && is_plain_value_safe(s, false, true) {
+        Style::Plain
+    } else {
+        Style::Double
+    }
+}
+
+/// Whether `s` is numeric to a YAML reader (`yaml_12`: of YAML 1.2, else 1.1, with its base 60
+/// numbers and `_` separators), without the magnitude: an overflow does not make a string
+/// plain.
+fn is_numeric(s: &str, yaml_12: bool) -> bool {
     if !matches!(
         s.as_bytes().first(),
         Some(b'0'..=b'9' | b'+' | b'-' | b'.' | b'_')
@@ -38,43 +116,91 @@ fn is_numeric(s: &str) -> bool {
     if unsigned.eq_ignore_ascii_case(".inf") || unsigned.eq_ignore_ascii_case(".nan") {
         return true;
     }
-    if is_sexagesimal(unsigned) {
-        return true;
-    }
-    let digits_of = |text: &str, radix: u32| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|c| c == '_' || (c.is_ascii() && c.is_digit(radix)))
-    };
-    let lower = unsigned.to_ascii_lowercase();
-    for (prefix, radix) in [("0b", 2), ("0o", 8), ("0x", 16)] {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            return digits_of(rest, radix);
+    if !yaml_12 {
+        if is_sexagesimal(s) {
+            return true;
+        }
+        // The radix productions of YAML 1.1 take `_` for a digit, even a run of nothing else.
+        if let Some((radix, digits)) = radix_digits(unsigned)
+            && is_digit_run(digits, radix, false)
+        {
+            return true;
         }
     }
-    let plain = unsigned.replace('_', "");
-    let (mantissa, exponent) = match plain.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa.to_owned(), Some(exponent.to_owned())),
-        None => (plain, None),
+    // YAML 1.1 readers drop the `_`s before they read a number.
+    let normalized;
+    let s = if !yaml_12 && s.contains('_') {
+        normalized = s.replace('_', "");
+        normalized.as_str()
+    } else {
+        s
     };
-    if let Some(exponent) = exponent {
-        let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(&exponent);
-        if !digits_of(exponent, 10) {
-            return false;
-        }
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if let Some((radix, digits)) = radix_digits(unsigned) {
+        // A sign after a lowercase `0b` or `0o`, which some readers take.
+        let digits = if !yaml_12 && (s.starts_with("0b") || s.starts_with("0o")) {
+            digits.strip_prefix(['+', '-']).unwrap_or(digits)
+        } else {
+            digits
+        };
+        return is_digit_run(digits, radix, true);
     }
+    let mantissa = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => {
+            let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            if !is_digit_run(exponent, 10, true) {
+                return false;
+            }
+            mantissa
+        }
+        None => unsigned,
+    };
     match mantissa.split_once('.') {
         Some((whole, fraction)) => {
-            (whole.is_empty() || digits_of(whole, 10))
-                && fraction.chars().all(|c| c.is_ascii_digit() || c == '.')
+            if !whole.is_empty() && !is_digit_run(whole, 10, true) {
+                return false;
+            }
+            if !yaml_12 {
+                fraction.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            } else if fraction.is_empty() {
+                !whole.is_empty()
+            } else {
+                is_digit_run(fraction, 10, true)
+            }
         }
-        None => digits_of(&mantissa, 10),
+        None => is_digit_run(mantissa, 10, true),
     }
 }
 
+/// The radix and digits of a `0b`, `0o` or `0x` number.
+fn radix_digits(s: &str) -> Option<(u32, &str)> {
+    let digits = s.get(2..)?;
+    match s.as_bytes() {
+        [b'0', b'b' | b'B', ..] => Some((2, digits)),
+        [b'0', b'o' | b'O', ..] => Some((8, digits)),
+        [b'0', b'x' | b'X', ..] => Some((16, digits)),
+        _ => None,
+    }
+}
+
+/// Digits of `radix` (and `_`, but a strict run has one only between two digits), at least one.
+fn is_digit_run(s: &str, radix: u32, strict_underscores: bool) -> bool {
+    let is_digit = |b: u8| b.is_ascii() && char::from(b).is_digit(radix);
+    let bytes = s.as_bytes();
+    !bytes.is_empty()
+        && bytes.iter().enumerate().all(|(i, &b)| {
+            is_digit(b)
+                || (b == b'_'
+                    && (!strict_underscores
+                        || (i > 0
+                            && is_digit(bytes[i.saturating_sub(1)])
+                            && bytes.get(i + 1).is_some_and(|&next| is_digit(next)))))
+        })
+}
+
 /// `1:30`, `190:20:30.15`: YAML 1.1's base 60 numbers.
-fn is_sexagesimal(unsigned: &str) -> bool {
+fn is_sexagesimal(s: &str) -> bool {
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
     let (integer, fraction) = match unsigned.split_once('.') {
         Some((integer, fraction)) => (integer, Some(fraction)),
         None => (unsigned, None),
@@ -82,34 +208,105 @@ fn is_sexagesimal(unsigned: &str) -> bool {
     let Some((first, rest)) = integer.split_once(':') else {
         return false;
     };
-    let first_ok = first.starts_with(|c: char| c.is_ascii_digit())
-        && first.chars().all(|c| c.is_ascii_digit() || c == '_')
-        && (fraction.is_some() || !first.starts_with('0'));
-    first_ok
-        && rest.split(':').all(|part| match part.as_bytes() {
-            [digit] => digit.is_ascii_digit(),
-            [tens, units] => matches!(tens, b'0'..=b'5') && units.is_ascii_digit(),
-            _ => false,
-        })
-        && fraction.is_none_or(|part| part.chars().all(|c| c.is_ascii_digit() || c == '_'))
-}
-
-/// `2024-01-31` and what follows it as a date-time: YAML 1.1's timestamp.
-fn is_timestamp(s: &str) -> bool {
-    let mut parts = s.splitn(3, '-');
-    let (Some(year), Some(month), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
+    let Some(first_digit) = first.as_bytes().first() else {
         return false;
     };
-    let digits = |text: &str, min: usize, max: usize| {
-        (min..=max).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
-    };
-    let day_len = rest.bytes().take_while(u8::is_ascii_digit).count();
-    digits(year, 4, 4)
-        && digits(month, 1, 2)
-        && (1..=2).contains(&day_len)
-        && rest
-            .get(day_len..)
-            .is_some_and(|tail| tail.is_empty() || tail.starts_with(['T', 't', ' ', '\t']))
+    if !first_digit.is_ascii_digit()
+        || (fraction.is_none() && *first_digit == b'0')
+        || !first.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+    {
+        return false;
+    }
+    rest.split(':').all(|part| match part.as_bytes() {
+        [digit] => digit.is_ascii_digit(),
+        [tens, units] => matches!(tens, b'0'..=b'5') && units.is_ascii_digit(),
+        _ => false,
+    }) && fraction.is_none_or(|part| part.bytes().all(|b| b.is_ascii_digit() || b == b'_'))
+}
+
+/// A date, and a time after it: the shape of YAML 1.1's timestamp (the calendar is not
+/// checked: a reader tags it before it constructs it).
+fn is_timestamp(s: &str) -> bool {
+    fn digits(s: &mut &str, min: usize, max: usize) -> bool {
+        let len = s.bytes().take_while(u8::is_ascii_digit).count();
+        if !(min..=max).contains(&len) {
+            return false;
+        }
+        *s = s.get(len..).unwrap_or_default();
+        true
+    }
+    fn prefix(s: &mut &str, ch: char) -> bool {
+        if let Some(rest) = s.strip_prefix(ch) {
+            *s = rest;
+            true
+        } else {
+            false
+        }
+    }
+    let mut s = s;
+    if !digits(&mut s, 4, 4)
+        || !prefix(&mut s, '-')
+        || !digits(&mut s, 1, 2)
+        || !prefix(&mut s, '-')
+        || !digits(&mut s, 1, 2)
+    {
+        return false;
+    }
+    if s.is_empty() {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix(['T', 't']) {
+        s = rest;
+    } else {
+        let rest = s.trim_start_matches([' ', '\t']);
+        if rest.len() == s.len() {
+            return false;
+        }
+        s = rest;
+    }
+    if !digits(&mut s, 1, 2)
+        || !prefix(&mut s, ':')
+        || !digits(&mut s, 1, 2)
+        || !prefix(&mut s, ':')
+        || !digits(&mut s, 1, 2)
+    {
+        return false;
+    }
+    if prefix(&mut s, '.') || prefix(&mut s, ',') {
+        digits(&mut s, 0, usize::MAX);
+    }
+    s = s.trim_start_matches([' ', '\t']);
+    if s.is_empty() || s == "Z" {
+        return true;
+    }
+    if !(prefix(&mut s, '+') || prefix(&mut s, '-')) || !digits(&mut s, 1, 2) {
+        return false;
+    }
+    if prefix(&mut s, ':') && !digits(&mut s, 2, 2) {
+        return false;
+    }
+    s.is_empty()
+}
+
+/// Whether a reader that resolves plain scalars could take `s` for something other than a
+/// string.
+fn is_ambiguous(s: &str, yaml_12: bool) -> bool {
+    s.is_empty()
+        || s == "~"
+        || s.eq_ignore_ascii_case("null")
+        || s.eq_ignore_ascii_case("true")
+        || s.eq_ignore_ascii_case("false")
+        || is_numeric(s, yaml_12)
+        || s.eq_ignore_ascii_case("nan")
+        || s.eq_ignore_ascii_case("inf")
+        || s.eq_ignore_ascii_case("+inf")
+        || s.eq_ignore_ascii_case("-inf")
+        || (!yaml_12
+            && (["yes", "y", "on", "no", "n", "off"].iter().any(|word| {
+                s.trim_matches([' ', '\t', '\r', '\n'])
+                    .eq_ignore_ascii_case(word)
+            }) || is_timestamp(s)
+                || matches!(s, "<<" | "=")))
 }
 
 /// Whether `c` is a character that cannot stand raw in a plain or single-quoted scalar.
@@ -137,37 +334,65 @@ fn starts_with_document_marker(s: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace()))
 }
 
-/// What a plain scalar may not start with, as a value (`flow`: a `,` and the brackets are
-/// structure there).
-fn bad_start(s: &str) -> bool {
-    match s.as_bytes() {
-        [b'-' | b'?', b1, ..] if b1.is_ascii_whitespace() => true,
-        [b'-' | b'?'] => true,
+/// Whether `s` has a character that needs an escape, or one of `more`.
+fn has_any(s: &str, more: &[char]) -> bool {
+    s.chars().any(|c| needs_escape(c) || more.contains(&c))
+}
+
+/// Whether `s` is a plain scalar as a mapping value (`in_flow`: inside a flow collection,
+/// where `,`, `[`, `]`, `{` and `}` are structure).
+fn is_plain_value_safe(s: &str, yaml_12: bool, in_flow: bool) -> bool {
+    if is_ambiguous(s, yaml_12) || starts_with_document_marker(s) {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    if bytes.first().is_some_and(u8::is_ascii_whitespace)
+        || bytes.last().is_some_and(u8::is_ascii_whitespace)
+    {
+        return false;
+    }
+    match bytes {
+        [b'-' | b'?', b1, ..] if b1.is_ascii_whitespace() => return false,
+        [b'-' | b'?']
+        | [
+            b',' | b':' | b'[' | b']' | b'{' | b'}' | b'#' | b'&' | b'*' | b'!' | b'|' | b'>'
+            | b'\'' | b'"' | b'%' | b'@' | b'`',
+            ..,
+        ] => return false,
+        _ => {}
+    }
+    if s.contains(": ") || s.trim().ends_with(':') {
+        return false;
+    }
+    if in_flow {
+        !has_any(s, &[',', '[', ']', '{', '}']) && !has_comment_start(s)
+    } else {
+        !has_any(s, &[]) && !has_comment_start(s)
+    }
+}
+
+/// Whether `s` is a plain scalar as a mapping key, as YAML 1.2 reads it: a `:` anywhere ends it.
+fn is_plain_safe(s: &str) -> bool {
+    if is_ambiguous(s, true) || s == "<<" || starts_with_document_marker(s) {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    if bytes.first().is_some_and(u8::is_ascii_whitespace)
+        || bytes.last().is_some_and(u8::is_ascii_whitespace)
+    {
+        return false;
+    }
+    match bytes {
+        [b'-' | b'?'] => return false,
+        [b'-' | b'?', b1, ..] if b1.is_ascii_whitespace() => return false,
         [
             b',' | b':' | b'[' | b']' | b'{' | b'}' | b'#' | b'&' | b'*' | b'!' | b'|' | b'>'
             | b'\'' | b'"' | b'%' | b'@' | b'`',
             ..,
-        ] => true,
-        _ => false,
+        ] => return false,
+        _ => {}
     }
-}
-
-/// Whether `s` is a plain scalar as a mapping value: what deploy writes without quotes.
-pub(crate) fn plain_value_safe(s: &str) -> bool {
-    !is_ambiguous(s)
-        && !starts_with_document_marker(s)
-        && !s.starts_with(|c: char| c.is_ascii_whitespace())
-        && !s.ends_with(|c: char| c.is_ascii_whitespace())
-        && !bad_start(s)
-        && !s.contains(": ")
-        && !s.trim().ends_with(':')
-        && !s.chars().any(needs_escape)
-        && !has_comment_start(s)
-}
-
-/// Whether `s` is a plain scalar as a mapping key: a `:` anywhere ends it.
-pub(crate) fn plain_key_safe(s: &str) -> bool {
-    plain_value_safe(s) && !s.contains(':')
+    !has_any(s, &[':']) && !has_comment_start(s)
 }
 
 /// Whether the characters of `s` can stand in a literal block scalar.
@@ -248,7 +473,7 @@ mod tests {
             // A float YAML 1.1 readers may take for one: deploy quotes an address.
             "10.0.0.1",
         ] {
-            assert!(!plain_value_safe(text), "{text:?}");
+            assert_ne!(style_of(text), Style::Plain, "{text:?}");
         }
         for text in [
             "cmd.exe",
@@ -264,7 +489,7 @@ mod tests {
             "http://example.org",
             "é",
         ] {
-            assert!(plain_value_safe(text), "{text:?}");
+            assert_eq!(style_of(text), Style::Plain, "{text:?}");
         }
     }
 
@@ -295,16 +520,58 @@ mod tests {
             "a #b",
             "---",
             "--- a",
-            "a\nb",
             "a\tb\u{7}",
         ] {
-            assert!(!plain_value_safe(text), "{text:?}");
+            assert_ne!(style_of(text), Style::Plain, "{text:?}");
         }
         // `-x` and `?x` are plain; a key may not hold a colon.
-        assert!(plain_value_safe("-x"));
-        assert!(plain_value_safe("a:b"));
-        assert!(!plain_key_safe("a:b"));
-        assert!(plain_key_safe("Image|endswith"));
+        assert_eq!(style_of("-x"), Style::Plain);
+        assert_eq!(style_of("a:b"), Style::Plain);
+        assert_eq!(key_style_of("a:b"), Style::Double);
+        assert_eq!(key_style_of("Image|endswith"), Style::Plain);
+    }
+
+    #[test]
+    fn a_key_is_quoted_for_the_flow_characters_a_value_keeps() {
+        for text in ["a,b", "a[b]", "a{b}", ",", "a]"] {
+            assert_eq!(key_style_of(text), Style::Double, "{text:?}");
+            assert_eq!(
+                style_of(text),
+                if text.starts_with(',') {
+                    Style::Double
+                } else {
+                    Style::Plain
+                },
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn three_one_character_strings_are_single_quoted_as_values() {
+        for text in ["-", ".", "#"] {
+            assert_eq!(style_of(text), Style::Single, "{text:?}");
+            assert_eq!(key_style_of(text), Style::Double, "{text:?}");
+        }
+        assert_eq!(style_of("?"), Style::Double);
+    }
+
+    #[test]
+    fn a_string_with_line_breaks_is_a_block_by_its_edges() {
+        let header = |text: &str| style_of(text).header();
+        assert_eq!(header("a\nb").as_deref(), Some("|-"));
+        assert_eq!(header("a\n").as_deref(), Some("|"));
+        assert_eq!(header("a\n\n").as_deref(), Some("|+"));
+        // A block of nothing but line breaks keeps them.
+        assert_eq!(header("\n").as_deref(), Some("|+"));
+        // The first line empty: the block starts at the next, whose blank needs the indicator.
+        assert_eq!(header("\na").as_deref(), Some("|-"));
+        assert_eq!(header(" a\nb").as_deref(), Some("|4-"));
+        assert_eq!(header("\n\ta\n").as_deref(), Some("|4"));
+        assert_eq!(header("a\n b").as_deref(), Some("|-"));
+        // A character a block cannot hold: double-quoted.
+        assert_eq!(style_of("a\r\nb"), Style::Double);
+        assert_eq!(header("plain"), None);
     }
 
     #[test]
