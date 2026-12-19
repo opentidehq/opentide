@@ -329,13 +329,13 @@ fn link(value: &Scalar, links: &BTreeMap<String, LinkTarget>) -> Option<LinkTarg
     let Scalar::Text(text) = value else {
         return None;
     };
-    let trimmed = text.trim();
-    if !opentide_core::ids::is_hyphenated(trimmed) {
+    // Never trimmed: a value with blanks around it names nothing (RFC 0011).
+    if !opentide_core::ids::is_hyphenated(text) {
         return None;
     }
     links
-        .get(trimmed)
-        .or_else(|| links.get(&trimmed.to_lowercase()))
+        .get(text.as_str())
+        .or_else(|| links.get(&text.to_lowercase()))
         .cloned()
 }
 
@@ -760,6 +760,38 @@ mod tests {
             .collect();
         assert_eq!(unset, [("references", true), ("response", false)]);
         assert!(view.unknown_schema.is_none());
+    }
+
+    #[test]
+    fn a_reference_with_blanks_around_it_links_nothing() {
+        // RFC 0011: a reference is never trimmed, so a quoted, padded UUID names no object.
+        let uuid = "00000000-0000-4000-8002-000000000001";
+        let objective = LinkTarget {
+            uuid: uuid.into(),
+            name: "Objective".into(),
+            kind: "objective".into(),
+            opens: uuid.into(),
+        };
+        let links = BTreeMap::from([(objective.uuid.clone(), objective.clone())]);
+        for (written, linked) in [
+            (uuid.to_owned(), true),
+            (uuid.to_uppercase(), true),
+            (format!("' {uuid} '"), false),
+            (format!("\"{}\\t\"", uuid.to_uppercase()), false),
+        ] {
+            let text = RULE.replace(uuid, &written);
+            let document = opentide_schema::node::load(&text).unwrap();
+            let view = build_object_view(document.root_node().unwrap(), "rule", &links, &nodes());
+            assert_eq!(
+                view.links,
+                if linked {
+                    vec![objective.clone()]
+                } else {
+                    vec![]
+                },
+                "{written}"
+            );
+        }
     }
 
     #[test]

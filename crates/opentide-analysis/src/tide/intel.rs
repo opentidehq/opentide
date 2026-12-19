@@ -138,7 +138,11 @@ pub fn hover_tide_scoped(
                 {
                     return Some(md);
                 }
-            } else if let Some(o) = library.object(&uuid) {
+            } else if let Some(o) = library
+                .object(&uuid)
+                // A reference with blanks around it names nothing (RFC 0011), as in `validate`.
+                .filter(|_| crate::tide::is_whole_reference(source, offset, &uuid))
+            {
                 return Some(format!(
                     "**{}** (`{}::1.0`)\n\n`{}`\n\n{}",
                     o.name,
@@ -495,11 +499,18 @@ pub fn inlay_hints(source: &str, workspace: &[IndexedObject]) -> Vec<TideInlay> 
 fn inlay_hints_lines(source: &str, workspace: &[IndexedObject]) -> Vec<TideInlay> {
     let self_uuid = document_uuid(source);
     let mut out = Vec::new();
+    // What the buffer parses to, read once and only when a UUID names an object: a UUID inside a
+    // reference with more than the UUID in it names nothing (RFC 0011).
+    let fields = std::cell::OnceCell::new();
     for m in opentide_core::ids::finder().find_iter(source) {
         if self_uuid.as_deref() == Some(m.as_str()) {
             continue;
         }
-        if let Some(obj) = crate::tide::named_object(workspace, None, m.as_str()) {
+        if let Some(obj) = crate::tide::named_object(workspace, None, m.as_str()).filter(|_| {
+            fields
+                .get_or_init(|| crate::tide::ReferenceFields::of(source))
+                .is_whole(opentide_core::ByteSpan::new(m.start(), m.end()), m.as_str())
+        }) {
             out.push(TideInlay {
                 position: offset_to_position(source, m.end()),
                 label: format!("{} {}", obj.object_type, obj.name),

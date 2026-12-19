@@ -790,3 +790,221 @@ fn a_reference_goes_to_the_identifier_validate_indexes_an_object_under() {
         .unwrap_or_default();
     assert!(!value.contains(META) && !value.contains("**T**"), "{hover}");
 }
+
+/// RFC 0011 (#4071): a reference is never trimmed, so a quoted value with blanks around a UUID
+/// names nothing, as `validate` has it: no hover of the signal or the object, and no jump to
+/// its definition from the UUID inside it. The same value without its blanks does.
+#[test]
+fn a_reference_with_blanks_around_it_names_nothing_in_the_editor() {
+    const OBJECTIVE: &str = "00000000-0000-4000-8002-00000000000a";
+    const PADDED: &str = "file:///w/objects/rules/padded.yaml";
+    let mut lsp = open_all();
+    let padded = |model: &str| {
+        format!(
+            "name: P\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000f\n  schema: rule::1.0\ndetection_model: {model}\n"
+        )
+    };
+    let mut version = 1;
+    let mut ask = |lsp: &mut Lsp, method: &str, text: &str, uuid: &str| {
+        version += 1;
+        lsp.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": PADDED, "version": version },
+                "contentChanges": [{ "text": text }]
+            }),
+        );
+        lsp.request(method, position(PADDED, span(text, uuid, 0), 5))
+    };
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": PADDED, "languageId": "opentide-yaml", "version": 1, "text": padded(S2) } }),
+    );
+    let owner = owner();
+    for (uuid, target) in [
+        (S2, span(&owner, S2, 0)),
+        (OBJECTIVE, span(&owner, OBJECTIVE, 0)),
+    ] {
+        let plain = padded(uuid);
+        let def = ask(&mut lsp, "textDocument/definition", &plain, uuid);
+        assert_eq!(
+            def["result"],
+            json!({ "uri": OWNER, "range": range(target) }),
+            "{uuid}"
+        );
+        let hover = ask(&mut lsp, "textDocument/hover", &plain, uuid);
+        assert!(!hover["result"]["contents"]["value"].is_null(), "{uuid}");
+        // The blanks as the text spells them, and as a double-quoted value spells them with
+        // an escape: the source holds none, the value parsed does (RFC 0011).
+        for blanks in [
+            format!("' {uuid} '"),
+            format!("\"{uuid} \""),
+            format!("\"\\t{uuid}\""),
+            format!("\"{uuid}\\n\""),
+            format!("\"\\x20{uuid}\""),
+        ] {
+            let text = padded(&blanks);
+            let def = ask(&mut lsp, "textDocument/definition", &text, uuid);
+            assert!(def["result"].is_null(), "{blanks}: {def}");
+            let hover = ask(&mut lsp, "textDocument/hover", &text, uuid);
+            let shown = hover["result"]["contents"]["value"].as_str().unwrap_or("");
+            assert!(!shown.contains("(signal)"), "{blanks}: {shown}");
+            assert!(!shown.contains(OWNER), "{blanks}: {shown}");
+            assert!(
+                shown.starts_with("**Detection Model**"),
+                "{blanks}: {shown}"
+            );
+        }
+    }
+}
+
+const OBJECTIVE: &str = "00000000-0000-4000-8002-00000000000a";
+const PADDED: &str = "file:///w/objects/rules/padded.yaml";
+/// The lines of the description and of the `detection_model` of [`padded_rule`].
+const DESCRIBED: u64 = 4;
+const FIELD: u64 = 5;
+
+/// A rule that names the objective in its description and, as written, in `detection_model`.
+fn padded_rule(model: &str) -> String {
+    format!(
+        "name: P\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000f\n  schema: rule::1.0\ndescription: see {OBJECTIVE}\ndetection_model: {model}\n"
+    )
+}
+
+/// What the editor answers on the `nth` spelling of the objective's UUID in `text` (the open
+/// `padded.yaml`): the highlights and references from it, the document's links and inlay hints,
+/// and the references from the objective's own UUID.
+struct Answers {
+    highlight: Value,
+    references: Value,
+    links: Value,
+    hints: Value,
+    elsewhere: Value,
+}
+
+fn answers(lsp: &mut Lsp, text: &str, nth: usize) -> Answers {
+    let at = span(text, OBJECTIVE, nth);
+    let owner = owner();
+    Answers {
+        highlight: lsp.request("textDocument/documentHighlight", position(PADDED, at, 5)),
+        references: lsp.request(
+            "textDocument/references",
+            json!({
+                "textDocument": { "uri": PADDED },
+                "position": position(PADDED, at, 5)["position"],
+                "context": { "includeDeclaration": false }
+            }),
+        ),
+        links: lsp.request(
+            "textDocument/documentLink",
+            json!({ "textDocument": { "uri": PADDED } }),
+        ),
+        hints: lsp.request(
+            "textDocument/inlayHint",
+            json!({
+                "textDocument": { "uri": PADDED },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 20, "character": 0 } }
+            }),
+        ),
+        elsewhere: lsp.request(
+            "textDocument/references",
+            json!({
+                "textDocument": { "uri": OWNER },
+                "position": position(OWNER, span(&owner, OBJECTIVE, 0), 5)["position"],
+                "context": { "includeDeclaration": false }
+            }),
+        ),
+    }
+}
+
+/// The lines of the ranges (or, for hints, positions) of an answer.
+fn lines_of(answer: &Value) -> Vec<u64> {
+    answer
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            item["range"]["start"]["line"]
+                .as_u64()
+                .or_else(|| item["position"]["line"].as_u64())
+                .unwrap()
+        })
+        .collect()
+}
+
+fn change(lsp: &mut Lsp, version: usize, text: &str) {
+    lsp.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": { "uri": PADDED, "version": version },
+            "contentChanges": [{ "text": text }]
+        }),
+    );
+}
+
+/// RFC 0011 (#4071): the editor's other features follow the same rule as hover and definition.
+/// The reference as it is: both lines are occurrences, and the rule is listed by the objective
+/// where the field is, not where the description first spells the UUID.
+#[test]
+fn a_whole_reference_is_an_occurrence_of_its_object_where_it_is_written() {
+    let mut lsp = open_all();
+    let text = padded_rule(OBJECTIVE);
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": PADDED, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+    );
+    let found = answers(&mut lsp, &text, 1);
+    assert_eq!(lines_of(&found.highlight["result"]), [DESCRIBED, FIELD]);
+    assert_eq!(lines_of(&found.links["result"]), [DESCRIBED, FIELD]);
+    assert_eq!(lines_of(&found.hints["result"]), [DESCRIBED, FIELD]);
+    let listed = found.elsewhere["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|location| location["uri"] == PADDED)
+        .unwrap_or_else(|| panic!("{}", found.elsewhere));
+    assert_eq!(listed["range"], range(span(&text, OBJECTIVE, 1)));
+}
+
+/// A UUID inside a reference with more than the UUID in it, blanks as the text spells them or as
+/// an escape does, is no occurrence of the object: it is not listed by the object's references,
+/// highlighted, linked or given an inlay hint, and a request made from it finds nothing. The
+/// same UUID in a description still is all of those.
+#[test]
+fn a_reference_with_blanks_around_it_is_no_occurrence_of_its_object() {
+    let mut lsp = open_all();
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": PADDED, "languageId": "opentide-yaml", "version": 1, "text": padded_rule(OBJECTIVE) } }),
+    );
+    for (version, blanks) in [
+        format!("' {OBJECTIVE} '"),
+        format!("\"{OBJECTIVE} \""),
+        format!("\"\\t{OBJECTIVE}\""),
+        format!("\"{OBJECTIVE}\\n\""),
+        format!("\"\\x20{OBJECTIVE}\""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = padded_rule(&blanks);
+        change(&mut lsp, version + 2, &text);
+        // From the padded UUID: nothing is its occurrence or its reference.
+        let from_field = answers(&mut lsp, &text, 1);
+        assert_eq!(from_field.highlight["result"], json!([]), "{blanks}");
+        assert_eq!(from_field.references["result"], json!([]), "{blanks}");
+        // From the description's UUID, the padded one is not among the occurrences.
+        let from_description = answers(&mut lsp, &text, 0);
+        let own = [DESCRIBED];
+        assert_eq!(
+            lines_of(&from_description.highlight["result"]),
+            own,
+            "{blanks}"
+        );
+        assert_eq!(lines_of(&from_description.links["result"]), own, "{blanks}");
+        assert_eq!(lines_of(&from_description.hints["result"]), own, "{blanks}");
+        // And the objective's references do not list the rule that names it with blanks.
+        let named = from_field.elsewhere["result"].as_array().unwrap();
+        assert!(named.iter().all(|l| l["uri"] != PADDED), "{blanks}");
+    }
+}

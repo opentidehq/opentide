@@ -142,7 +142,7 @@ fn indirectly_covered<'i>(
         .flat_map(|coverage| coverage.indirect)
         .map(|covered| covered.objective)
         .collect();
-    let is_indirect = |uuid: &str| indirect.contains(&uuid.trim().to_lowercase());
+    let is_indirect = |uuid: &str| indirect.contains(opentide_core::ids::fold_case(uuid).as_ref());
     let objectives: Vec<_> = idle
         .iter()
         .copied()
@@ -176,7 +176,7 @@ fn objectives_by_threat(index: &Index) -> HashMap<&str, Vec<&str>> {
     let mut objectives_of: HashMap<&str, Vec<&str>> = HashMap::new();
     for reference in &index.references {
         if reference.kind == ReferenceKind::Threat {
-            let target = reference.target.trim();
+            let target = reference.target.as_str();
             objectives_of
                 .entry(index.canonical(target).unwrap_or(target))
                 .or_default()
@@ -238,7 +238,6 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     let mut chained: HashSet<&str> = HashSet::new();
     for (uuid, relation) in &index.chaining {
         for vector in relation.values().flatten() {
-            let vector = vector.trim();
             let vector = index.canonical(vector).unwrap_or(vector);
             if known.contains(uuid.as_str()) && known.contains(vector) {
                 chained.insert(uuid);
@@ -349,5 +348,142 @@ mod tests {
                 "{gap}: {graph:?}"
             );
         }
+    }
+
+    /// A workspace of `files` (path under `/ws`, text) in memory.
+    fn workspace_of(files: &[(&str, String)]) -> Workspace {
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write("/ws/.opentide/configurations/.keep", Vec::new());
+        for (path, text) in files {
+            fs.write(format!("/ws/{path}"), text.clone());
+        }
+        Workspace::open(
+            std::sync::Arc::new(fs),
+            opentide_workspace::Options {
+                roots: opentide_workspace::RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..opentide_workspace::RootOptions::default()
+                },
+            },
+        )
+        .unwrap()
+    }
+
+    fn count(graph: &Json, gap: &str) -> Json {
+        graph
+            .get(gap)
+            .and_then(|gap| gap.get("count"))
+            .cloned()
+            .unwrap_or_else(|| panic!("{gap}: {graph:?}"))
+    }
+
+    /// A reference is never trimmed (RFC 0011, #4071): a threat an objective lists with blanks
+    /// around its UUID is listed by no objective, and an objective a rule names so has no rule.
+    #[test]
+    fn a_reference_with_blanks_around_it_covers_nothing() {
+        let threat = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let objective = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let files = |threats: &str, model: &str| {
+            [
+                (
+                    "objects/threats/t.yaml",
+                    format!(
+                        "name: T\nmetadata: {{uuid: {threat}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n"
+                    ),
+                ),
+                (
+                    "objects/objectives/o.yaml",
+                    format!(
+                        "name: O\nmetadata: {{uuid: {objective}, schema: objective::1.0}}\nobjective:\n  threats: [{threats}]\n"
+                    ),
+                ),
+                (
+                    "objects/rules/r.yaml",
+                    format!(
+                        "name: R\nmetadata: {{uuid: cccccccc-cccc-4ccc-8ccc-cccccccccccc, schema: rule::1.0}}\ndetection_model: {model}\n"
+                    ),
+                ),
+            ]
+        };
+        let graph = summarise(&workspace_of(&files(threat, objective))).unwrap();
+        for gap in [
+            "threats_without_objectives",
+            "threats_without_rules",
+            "objectives_without_rules",
+        ] {
+            assert_eq!(count(&graph, gap), Json::from(0usize), "{gap}: {graph:?}");
+        }
+        // Padded, the threat is no objective's and the objective no rule's.
+        let graph = summarise(&workspace_of(&files(
+            &format!("' {threat} '"),
+            &format!("' {objective} '"),
+        )))
+        .unwrap();
+        assert_eq!(
+            count(&graph, "threats_without_objectives"),
+            Json::from(1usize),
+            "{graph:?}"
+        );
+        assert_eq!(
+            count(&graph, "objectives_without_rules"),
+            Json::from(1usize),
+            "{graph:?}"
+        );
+        // One reference padded does not take the other along.
+        let graph = summarise(&workspace_of(&files(&format!("' {threat} '"), objective))).unwrap();
+        assert_eq!(
+            count(&graph, "threats_without_objectives"),
+            Json::from(1usize),
+            "{graph:?}"
+        );
+        assert_eq!(
+            count(&graph, "objectives_without_rules"),
+            Json::from(0usize),
+            "{graph:?}"
+        );
+    }
+
+    /// Letters beyond ASCII are their own (RFC 0011): of the objectives `X-\u{c9}` and
+    /// `x-\u{e9}`, the one that binds a signal a rule implements is covered indirectly, and the
+    /// other, which binds nothing, is not taken for it by a Unicode lower case.
+    #[test]
+    fn objectives_whose_uuids_differ_beyond_ascii_are_covered_apart() {
+        let signal = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let objective = |name: &str, uuid: &str, signals: &str| {
+            format!(
+                "name: {name}\nmetadata: {{uuid: '{uuid}', schema: objective::1.1}}\nobjective:\n  signals:\n{signals}"
+            )
+        };
+        let owner = objective(
+            "Owner",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            &format!("    - {{name: S, uuid: {signal}}}\n"),
+        );
+        let binder = objective("Binder", "X-\u{c9}", &format!("    - reuse: {signal}\n"));
+        let idle = objective(
+            "Idle",
+            "x-\u{e9}",
+            "    - {name: Own, uuid: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee}\n",
+        );
+        let workspace = workspace_of(&[
+            ("objects/objectives/owner.yaml", owner),
+            ("objects/objectives/binder.yaml", binder),
+            ("objects/objectives/idle.yaml", idle),
+            (
+                "objects/rules/r.yaml",
+                format!(
+                    "name: R\nmetadata: {{uuid: cccccccc-cccc-4ccc-8ccc-cccccccccccc, schema: rule::1.0}}\ndetection_model: {signal}\n"
+                ),
+            ),
+        ]);
+        let graph = summarise(&workspace).unwrap();
+        let covered = graph.get("objectives_indirectly_covered").unwrap();
+        assert_eq!(covered.get("count"), Some(&Json::from(1usize)), "{graph:?}");
+        let listed = format!("{covered:?}");
+        assert!(
+            listed.contains("X-\u{c9}") && !listed.contains("x-\u{e9}"),
+            "{listed}"
+        );
     }
 }

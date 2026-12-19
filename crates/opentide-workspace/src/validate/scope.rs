@@ -22,6 +22,9 @@ pub struct Scope {
     narrow: bool,
     /// Every `--file` target (stripped) and `--uuid`.
     targets: BTreeSet<String>,
+    /// `targets` as a UUID is compared (RFC 0011): the argument without the blanks around it
+    /// (it is typed), ASCII letters folded. The UUID of an object is compared as written.
+    folded_targets: BTreeSet<String>,
     /// `--type`.
     object_types: BTreeSet<String>,
     file_names: BTreeSet<String>,
@@ -84,6 +87,11 @@ impl Scope {
             });
         }
         scope.targets.extend(selection.uuids.iter().cloned());
+        scope.folded_targets = scope
+            .targets
+            .iter()
+            .map(|target| opentide_core::ids::fold_case(target.trim()).into_owned())
+            .collect();
         scope.file_path_names = scope
             .file_paths
             .iter()
@@ -234,7 +242,11 @@ impl Scope {
         if self.targets.is_empty() {
             return !self.object_types.is_empty();
         }
-        self.targets.contains(uuid) || self.matches_file_keeping(path, name_kept, resolve)
+        // A `--uuid` names an object in any ASCII case, and the object's own UUID is as written:
+        // blanks around it are part of it (RFC 0011), as in `dry-run`.
+        self.folded_targets
+            .contains(opentide_core::ids::fold_case(uuid).as_ref())
+            || self.matches_file_keeping(path, name_kept, resolve)
     }
 
     /// The `--file` targets, as given, that name a path (not a bare file name)
@@ -414,6 +426,34 @@ mod tests {
         assert!(!uuid.includes_object(&fs, "v", "rule", Path::new("/w/a.yaml")));
         assert!(!uuid.includes_object(&fs, "u", "threat", Path::new("/w/a.yaml")));
         assert_eq!(uuid.targets(), vec!["u".to_owned()]);
+    }
+
+    /// A `--uuid` is typed: its blanks go, and its ASCII letters compare without regard to case
+    /// (RFC 0011). The UUID of an object is as written: blanks around it are part of it, and a
+    /// letter beyond ASCII is its own.
+    #[test]
+    fn a_uuid_argument_selects_by_ascii_fold_and_the_objects_uuid_is_not_trimmed() {
+        let fs = MemoryFs::new();
+        let path = Path::new("/w/a.yaml");
+        let selects = |argument: &str, uuid: &str| {
+            scope(&[], &[argument], &[]).includes_object(&fs, uuid, "rule", path)
+        };
+        assert!(selects("abc-1", "abc-1"));
+        assert!(selects("ABC-1", "abc-1"));
+        assert!(selects("abc-1", "ABC-1"));
+        assert!(selects(" abc-1\t", "abc-1"));
+        assert!(!selects("abc-2", "abc-1"));
+        // The object's UUID with blanks around it is no argument's.
+        assert!(!selects("abc-1", " abc-1 "));
+        assert!(!selects(" abc-1 ", "abc-1 "));
+        assert!(selects(" abc-1 ", "abc-1"));
+        // `X-\u{c9}` and `x-\u{e9}` are two UUIDs.
+        assert!(selects("x-\u{c9}", "X-\u{c9}"));
+        assert!(!selects("x-\u{e9}", "X-\u{c9}"));
+        assert!(!selects("X-\u{c9}", "x-\u{e9}"));
+        // A `--file` that is a UUID selects as it always did.
+        let file = scope(&["ABC-1 "], &[], &[]);
+        assert!(file.includes_object(&fs, "abc-1", "rule", path));
     }
 
     #[test]

@@ -447,25 +447,25 @@ fn organisation_for(config: Node<'_>) -> OrganisationChoice {
     }
 }
 
-/// `metadata.uuid` of every object under `folder`, lower-cased.
+/// `metadata.uuid` of every object under `folder`, with its ASCII letters lower-cased.
 #[cfg(test)]
 fn catalogue_uuids(folder: &Path) -> HashSet<String> {
     catalogue_spellings(folder).into_keys().collect()
 }
 
-/// `metadata.uuid` of every object under `folder`, as written, by its
-/// lower-cased form.
+/// `metadata.uuid` of every object under `folder`, as written, by its form with
+/// ASCII letters lower-cased (RFC 0011).
 fn catalogue_spellings(folder: &Path) -> HashMap<String, String> {
     object_files(folder)
         .iter()
         .filter_map(|path| metadata_of(path))
-        .filter_map(|metadata| text_of(metadata.node(), "uuid").map(|uuid| uuid.trim().to_owned()))
-        .map(|uuid| (uuid.to_lowercase(), uuid))
+        .filter_map(|metadata| text_of(metadata.node(), "uuid").map(str::to_owned))
+        .map(|uuid| (opentide_core::ids::fold_case(&uuid).into_owned(), uuid))
         .collect()
 }
 
 /// `objective.signals[].uuid` of every objective under `folder`, as written,
-/// by its lower-cased form: a rule's `detection_model` may name a signal as
+/// by its form with ASCII letters lower-cased: a rule's `detection_model` may name a signal as
 /// well as its objective.
 fn signal_spellings(folder: &Path) -> HashMap<String, String> {
     let mut found = HashMap::new();
@@ -489,7 +489,12 @@ fn signal_spellings(folder: &Path) -> HashMap<String, String> {
                 signals
                     .iter()
                     .filter_map(|signal| text_of(signal, "uuid"))
-                    .map(|uuid| (uuid.trim().to_lowercase(), uuid.trim().to_owned())),
+                    .map(|uuid| {
+                        (
+                            opentide_core::ids::fold_case(uuid).into_owned(),
+                            uuid.to_owned(),
+                        )
+                    }),
             );
         }
     }
@@ -846,7 +851,9 @@ fn resolve_references(
             }
             uuids
         });
-        let spelled = uuids.get(&value.to_lowercase()).cloned();
+        let spelled = uuids
+            .get(opentide_core::ids::fold_case(value).as_ref())
+            .cloned();
         if *referred == "objective" {
             objective_uuid.clone_from(&spelled);
         }

@@ -1062,7 +1062,7 @@ impl Pages<'_, '_> {
             .bound_signals(uuid)
             .iter()
             .filter_map(|bound| self.catalog.signal_any_case(bound))
-            .filter(|signal| signal.owner.to_lowercase() != uuid.to_lowercase())
+            .filter(|signal| !opentide_core::ids::same_case(&signal.owner, uuid))
             .map(|signal| {
                 [
                     self.signal_link(signal, "objectives"),

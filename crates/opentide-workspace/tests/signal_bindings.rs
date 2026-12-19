@@ -1346,11 +1346,17 @@ fn a_lookup_in_another_case_finds_the_library_signal_after_every_rebuild() {
     for needle in [
         "0000000C-0000-4000-8099-00000000000D",
         "0000000c-0000-4000-8099-00000000000d",
-        " 0000000c-0000-4000-8099-00000000000D ",
+        "0000000c-0000-4000-8099-00000000000D",
     ] {
         let signal = index.signal(needle).expect("found in any case");
         assert_eq!(signal.uuid, "0000000C-0000-4000-8099-00000000000D");
     }
+    // Never trimmed: a value with blanks around it is no UUID of the library (#4071).
+    assert!(
+        index
+            .signal(" 0000000c-0000-4000-8099-00000000000D ")
+            .is_none()
+    );
     assert!(
         index
             .signal("0000000c-0000-4000-8099-00000000000e")
@@ -1362,4 +1368,131 @@ fn a_lookup_in_another_case_finds_the_library_signal_after_every_rebuild() {
             .signal("0000000c-0000-4000-8099-00000000000d")
             .is_some()
     );
+}
+
+#[test]
+fn a_padded_reuse_names_nothing_and_counts_for_nothing() {
+    // RFC 0011: a UUID reference is compared by its exact text, ASCII case folded, and never
+    // trimmed. Only a quoted YAML scalar can hold blanks around a UUID, and that value is no
+    // UUID of the library: the binding is `invalid_uuid` (its format is checked on the text as
+    // written, as it always was), and it is no effective signal, owner or coverage, where the
+    // lookup used to trim it and count it (#4071).
+    for padded in [format!("' {SIGNAL} '"), format!("\"{SIGNAL}\\t\"")] {
+        let fs = owner_and(&[binding(&padded)]);
+        let validation = run(&fs);
+        assert_eq!(
+            codes(&validation),
+            [(
+                "invalid_uuid".to_owned(),
+                "objective.signals[0].reuse".to_owned()
+            )],
+            "{padded}"
+        );
+        let ws = open(&fs);
+        let index = ws.index();
+        let consumer = index.get("objective", CONSUMER).expect("the consumer");
+        let root = consumer.root().expect("a root");
+        assert!(effective_signals(root, index).is_empty(), "{padded}");
+        assert!(
+            opentide_workspace::coverage::bound_signals(root, index).is_empty(),
+            "{padded}"
+        );
+        assert!(
+            opentide_workspace::coverage::bound_owners(root, index).is_empty(),
+            "{padded}"
+        );
+        // The same text without its blanks is the binding that resolves.
+        let fs = owner_and(&[binding(SIGNAL)]);
+        let ws = open(&fs);
+        let consumer = ws.index().get("objective", CONSUMER).expect("the consumer");
+        assert_eq!(
+            effective_signals(consumer.root().expect("a root"), ws.index()),
+            [SIGNAL]
+        );
+    }
+}
+
+#[test]
+fn a_padded_signal_is_no_lookup_and_a_padded_definition_is_its_own_name() {
+    let fs = owner_and(&[]);
+    let ws = open(&fs);
+    let index = ws.index();
+    assert!(index.signal(SIGNAL).is_some());
+    assert!(index.signal(&SIGNAL.to_uppercase()).is_some());
+    for padded in [
+        format!(" {SIGNAL} "),
+        format!("{SIGNAL} "),
+        format!(" {SIGNAL}"),
+        format!("\t{}\n", SIGNAL.to_uppercase()),
+    ] {
+        assert!(index.signal(&padded).is_none(), "{padded:?}");
+        assert!(index.canonical(&padded).is_none(), "{padded:?}");
+    }
+    // A definition that is written with blanks is found by that text, and by no other.
+    let fs = owner_and(&[]);
+    fs.write(
+        "/ws/objects/objectives/c.yaml",
+        objective(
+            "00000000-0000-4000-8002-000000000003",
+            "objective::1.0",
+            "green",
+            &[definition(&format!("' {OTHER} '"), "Padded")],
+        ),
+    );
+    let ws = open(&fs);
+    let index = ws.index();
+    assert_eq!(
+        index.signal(&format!(" {OTHER} ")).unwrap().uuid,
+        format!(" {OTHER} ")
+    );
+    assert!(index.signal(OTHER).is_none());
+}
+
+#[test]
+fn a_padded_detection_model_does_not_resolve_to_a_signal_or_an_object() {
+    // The same rule for both families: `detection_model: ' <uuid> '` is `invalid_ref` for an
+    // objective, as it always was, and now for a signal, which used to be trimmed (#4071).
+    for target in [SIGNAL, OWNER] {
+        let fs = owner_and(&[binding(SIGNAL)]);
+        fs.write(
+            "/ws/objects/rules/r.yaml",
+            rule("00000000-0000-4000-8003-000000000001", target),
+        );
+        fs.write(
+            "/ws/objects/rules/p.yaml",
+            rule(
+                "00000000-0000-4000-8003-000000000002",
+                &format!("' {target} '"),
+            ),
+        );
+        let validation = run(&fs);
+        let dangling: Vec<&str> = validation
+            .report
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "invalid_ref")
+            .map(|issue| issue.object_uuid.as_str())
+            .collect();
+        assert_eq!(
+            dangling,
+            ["00000000-0000-4000-8003-000000000002"],
+            "{target}"
+        );
+        // And the padded rule covers nothing: only the plain one is in the coverage.
+        let ws = open(&fs);
+        let covered: Vec<String> = opentide_workspace::coverage::rule_coverage_index(ws.index())
+            .into_keys()
+            .collect();
+        assert_eq!(
+            covered,
+            ["00000000-0000-4000-8003-000000000001"],
+            "{target}"
+        );
+        let by_signal = opentide_workspace::coverage::rules_by_signal(ws.index());
+        assert_eq!(
+            by_signal.get(SIGNAL).map(Vec::as_slice),
+            Some(["00000000-0000-4000-8003-000000000001".to_owned()].as_slice()),
+            "{target}"
+        );
+    }
 }

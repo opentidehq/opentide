@@ -169,7 +169,7 @@ impl Reuse {
         use opentide_workspace::coverage::{bound_owners, bucket, rule_coverage_index};
         let mut found = Self::default();
         for (uuid, objective) in bucket(index, "objective") {
-            let uuid = uuid.to_lowercase();
+            let uuid = opentide_core::ids::fold_case(uuid).into_owned();
             for owner in bound_owners(objective, index) {
                 found
                     .related
@@ -199,9 +199,10 @@ impl Reuse {
     fn count(&self, uuid: &str, kind: Option<&str>) -> usize {
         match kind {
             Some("objective") => {
-                let lower = uuid.to_lowercase();
-                self.related.get(&lower).map_or(0, HashSet::len)
-                    + self.objective_covered.get(&lower).copied().unwrap_or(0)
+                let lower = opentide_core::ids::fold_case(uuid);
+                let lower = lower.as_ref();
+                self.related.get(lower).map_or(0, HashSet::len)
+                    + self.objective_covered.get(lower).copied().unwrap_or(0)
             }
             Some("rule") => self.rule_covered.get(uuid).copied().unwrap_or(0),
             _ => 0,

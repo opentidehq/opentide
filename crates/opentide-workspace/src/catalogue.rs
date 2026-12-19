@@ -833,7 +833,7 @@ impl RowReader<'_> {
             },
             deployment: self
                 .bindings
-                .get(fold_uuid(uuid.trim()).as_ref())
+                .get(fold_uuid(uuid).as_ref())
                 .cloned()
                 .unwrap_or_default(),
             load_error: None,

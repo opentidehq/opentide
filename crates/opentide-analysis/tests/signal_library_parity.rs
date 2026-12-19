@@ -461,6 +461,55 @@ fn malformed_signals() -> Vec<File> {
 }
 
 #[test]
+fn a_padded_reference_names_nothing_on_both_sides() {
+    // RFC 0011 (#4071): a reference matches by its exact text, ASCII case folded, and is never
+    // trimmed, in `validate` and in the editor alike. A UUID that names a signal or an object,
+    // asked with blanks around it, names neither.
+    let pair = compare(&malformed());
+    let named = [A, B, C, D, THREAT, TWIN, TOP_T];
+    for uuid in named {
+        let padded = format!(" {uuid} ");
+        let owner = pair
+            .lookups
+            .iter()
+            .find(|(asked, _, _)| asked == &padded)
+            .unwrap_or_else(|| panic!("{padded:?} was asked"));
+        assert_eq!((&owner.1, &owner.2), (&None, &None), "{padded:?}");
+    }
+    // The unpadded ones are in play: each of them names something on both sides.
+    for uuid in [A, B, C, D] {
+        let owner = pair
+            .lookups
+            .iter()
+            .find(|(asked, _, _)| asked == uuid)
+            .expect("asked");
+        assert!(owner.1.is_some() && owner.2.is_some(), "{uuid}: {owner:?}");
+    }
+    for lookup in pair
+        .objects
+        .iter()
+        .filter(|lookup| lookup.uuid != lookup.uuid.trim())
+    {
+        assert_eq!(
+            (&lookup.theirs, &lookup.ours),
+            (&None, &None),
+            "{:?} in {}",
+            lookup.uuid,
+            lookup.what
+        );
+    }
+    for uuid in [THREAT, TWIN, TOP_T] {
+        assert!(
+            pair.objects.iter().any(|lookup| lookup.uuid == uuid
+                && lookup.theirs.is_some()
+                && lookup.ours.is_some()),
+            "{uuid}"
+        );
+    }
+    assert_parity(&pair, "padded");
+}
+
+#[test]
 fn malformed_objects_that_validate_indexes_give_each_signal_to_the_same_owner() {
     let pair = compare(&malformed());
     // The cases are in play: a top-level-only objective owns A and the number, `5` is not the

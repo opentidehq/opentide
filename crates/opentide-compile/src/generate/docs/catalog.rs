@@ -460,14 +460,14 @@ impl<'i> Catalog<'i> {
     /// write. A later definition of a UUID is not it.
     pub fn signal_any_case(&self, uuid: &str) -> Option<&SignalRecord> {
         self.signal_by_lower
-            .get(&uuid.trim().to_lowercase())
+            .get(opentide_core::ids::fold_case(uuid).as_ref())
             .and_then(|position| self.signals.get(*position))
     }
 
     /// The library signals the objective `uuid` binds, lower case, in entry order.
     pub fn bound_signals(&self, uuid: &str) -> &[String] {
         self.bound
-            .get(&uuid.to_lowercase())
+            .get(opentide_core::ids::fold_case(uuid).as_ref())
             .map_or(&[], Vec::as_slice)
     }
 
@@ -475,7 +475,7 @@ impl<'i> Catalog<'i> {
     /// one reason and the signals it covers the objective through.
     pub fn indirect_rules(&self, uuid: &str) -> &[IndirectRule] {
         self.indirect
-            .get(&uuid.trim().to_lowercase())
+            .get(opentide_core::ids::fold_case(uuid).as_ref())
             .map_or(&[], Vec::as_slice)
     }
 
@@ -722,7 +722,10 @@ impl<'i> Catalog<'i> {
     /// reused ones included.
     pub fn rules_for_signal(&self, uuid: &str) -> Vec<String> {
         self.signal_any_case(uuid)
-            .and_then(|signal| self.implementing.get(&signal.uuid.to_lowercase()))
+            .and_then(|signal| {
+                self.implementing
+                    .get(opentide_core::ids::fold_case(&signal.uuid).as_ref())
+            })
             .cloned()
             .unwrap_or_default()
     }
@@ -927,21 +930,21 @@ impl<'i> Catalog<'i> {
     /// case), not a signal of it.
     pub fn names_objective(&self, rule: &str, objective: &str) -> bool {
         self.coverage.get(rule).is_some_and(|covered| {
-            covered.scope.is_none() && covered.direct == objective.to_lowercase()
+            covered.scope.is_none() && opentide_core::ids::same_case(&covered.direct, objective)
         })
     }
 
     /// The objective `uuid` names in any case, the first of its UUID.
     pub fn objective_named(&self, uuid: &str) -> Option<&Record> {
         self.objective_by_lower
-            .get(&uuid.trim().to_lowercase())
+            .get(opentide_core::ids::fold_case(uuid).as_ref())
             .and_then(|position| self.objectives.get(*position))
     }
 
     /// The label of the edge from `objective` to `signal`: `reuse` when another objective owns
     /// the signal, none when the objective defines it.
     fn owner_label(&self, objective: &str, signal: &SignalRecord) -> Option<&'static str> {
-        (signal.owner.to_lowercase() != objective.to_lowercase()).then_some("reuse")
+        (!opentide_core::ids::same_case(&signal.owner, objective)).then_some("reuse")
     }
 
     /// The threats the objective lists, each an edge into it (`covers`, or `label`).
@@ -989,7 +992,7 @@ impl<'i> Catalog<'i> {
         for bound in self.bound_signals(uuid) {
             let Some(signal) = self
                 .signal_any_case(bound)
-                .filter(|signal| signal.owner.to_lowercase() != uuid.to_lowercase())
+                .filter(|signal| !opentide_core::ids::same_case(&signal.owner, uuid))
             else {
                 continue;
             };
@@ -1232,9 +1235,11 @@ fn signals_by_lower(signals: &[SignalRecord], index: &Index) -> HashMap<String, 
     for (position, signal) in signals.iter().enumerate() {
         if index
             .signal(&signal.uuid)
-            .is_some_and(|first| first.owner.eq_ignore_ascii_case(&signal.owner))
+            .is_some_and(|first| opentide_core::ids::same_case(&first.owner, &signal.owner))
         {
-            found.entry(signal.uuid.to_lowercase()).or_insert(position);
+            found
+                .entry(opentide_core::ids::fold_case(&signal.uuid).into_owned())
+                .or_insert(position);
         }
     }
     found
@@ -1245,7 +1250,7 @@ fn objectives_by_lower(objectives: &[Record]) -> HashMap<String, usize> {
     let mut found = HashMap::new();
     for (position, objective) in objectives.iter().enumerate() {
         found
-            .entry(objective.uuid.to_lowercase())
+            .entry(opentide_core::ids::fold_case(&objective.uuid).into_owned())
             .or_insert(position);
     }
     found
@@ -1277,7 +1282,7 @@ fn reuse(index: &Index) -> Reuse {
     let mut bound: HashMap<String, Vec<String>> = HashMap::new();
     for (uuid, root) in coverage::bucket(index, "objective") {
         bound
-            .entry(uuid.to_lowercase())
+            .entry(opentide_core::ids::fold_case(uuid).into_owned())
             .or_insert_with(|| coverage::bound_signals(root, index));
     }
     (covered.into_iter().collect(), bound, implementing)

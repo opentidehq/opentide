@@ -116,12 +116,19 @@ pub struct Found<'i> {
     pub body: Option<Node<'i>>,
 }
 
-/// The object `uuid` names, across the families; UUIDs compare
-/// case-insensitively (RFC 9562), an exact key first (`get_object`).
+/// The object a tool's argument `uuid` names, across the families: the argument is typed by a
+/// caller, so the blanks around it go. UUIDs compare in any ASCII case (RFC 0011), an exact key
+/// first (`get_object`). What the index itself names is [`object_named`], which trims nothing.
 pub fn get_object<'i>(index: &'i Index, uuid: &str) -> Option<Found<'i>> {
-    let needle = uuid.trim();
+    object_named(index, uuid.trim())
+}
+
+/// The object `uuid` names exactly as written, across the families (`get_object` without the
+/// trim): a UUID read from the index (a signal's owner, a reference) is never trimmed, so a
+/// padded one names nothing (RFC 0011).
+fn object_named<'i>(index: &'i Index, uuid: &str) -> Option<Found<'i>> {
     FAMILIES.into_iter().find_map(|family| {
-        let object = index.object(family, needle)?;
+        let object = index.object(family, uuid)?;
         Some(Found {
             family,
             uuid: object.uuid.as_str(),
@@ -265,14 +272,15 @@ pub fn search(index: &Index, query: &str, filters: &Filters) -> Vec<Json> {
     results
 }
 
-/// The UUIDs a field holds: a string, or a list of strings, each trimmed.
+/// The UUIDs a field holds: a string, or a list of strings, each as written (a reference is
+/// never trimmed, RFC 0011; a blank one names nothing and is left out).
 fn string_ids(node: Option<Node<'_>>) -> Vec<String> {
     match node.map(Node::value) {
-        Some(Value::Str(text)) if !text.trim().is_empty() => vec![text.trim().to_owned()],
+        Some(Value::Str(text)) if !text.trim().is_empty() => vec![text.to_owned()],
         Some(Value::Seq(items)) => items
             .iter()
             .filter_map(|item| match item.value() {
-                Value::Str(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+                Value::Str(text) if !text.trim().is_empty() => Some(text.to_owned()),
                 _ => None,
             })
             .collect(),
@@ -349,8 +357,7 @@ fn lineage_edges(index: &Index) -> Vec<Edge> {
     for (uuid, relation) in &index.chaining {
         for vectors in relation.values() {
             for vector in vectors {
-                let vector = vector.trim();
-                if !vector.is_empty() {
+                if !vector.trim().is_empty() {
                     edges.push((uuid.clone(), "threats", own(vector), "threats"));
                 }
             }
@@ -488,10 +495,17 @@ pub const DEFAULT_CHAINING_DEPTH: usize = 1;
 /// other returned object's graph is `lineage`, which is not repeated per
 /// object.
 pub fn get_chaining(index: &Index, uuid: &str, depth: usize) -> Json {
-    let (found, resolved_from) = match get_object(index, uuid) {
+    // The tool's argument is typed by a caller, not read from a file: it is trimmed once here,
+    // the references the lineage follows are not.
+    let needle = uuid.trim();
+    let (found, resolved_from) = match object_named(index, needle) {
         Some(found) => (Some(found), None),
-        None => match index.signal(uuid) {
-            Some(signal) => (get_object(index, &signal.owner), Some(signal.uuid.as_str())),
+        None => match index.signal(needle) {
+            // The owner is indexed data, not an argument: it is looked up as written.
+            Some(signal) => (
+                object_named(index, &signal.owner),
+                Some(signal.uuid.as_str()),
+            ),
             None => (None, None),
         },
     };
@@ -508,11 +522,8 @@ pub fn get_chaining(index: &Index, uuid: &str, depth: usize) -> Json {
     // Cut when the walk could still go on: an object `depth` hops away has
     // a neighbour that was not reached.
     let truncated = within_hops(&edges, node.uuid, depth.saturating_add(1)).len() > allowed.len();
-    let own = |uuid: &str| {
-        let uuid = uuid.trim();
-        index.canonical(uuid).unwrap_or(uuid).to_owned()
-    };
-    let keeps = |uuid: &str| allowed.contains(uuid.trim());
+    let own = |uuid: &str| index.canonical(uuid).unwrap_or(uuid).to_owned();
+    let keeps = |uuid: &str| allowed.contains(uuid);
     let narrow_relation = |relation: &IndexMap<String, Vec<String>>| {
         let kept: IndexMap<String, Vec<String>> = relation
             .iter()
@@ -1154,6 +1165,79 @@ mod tests {
             lineage_ids(&chained),
             ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", objective, rule]
         );
+    }
+
+    /// RFC 0011: a reference is never trimmed. A quoted `detection_model` or `objective.threats`
+    /// entry with blanks around a UUID names no object, so the lineage follows no edge through
+    /// it; the tool's own argument, typed by a caller, is still trimmed.
+    #[test]
+    fn a_reference_with_blanks_around_it_is_no_edge_of_the_lineage() {
+        let threat = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let objective = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let rule = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        let ws = index(&[
+            (
+                "objects/threats/t.yaml",
+                &format!(
+                    "name: T\nmetadata: {{uuid: {threat}, schema: threat::1.0}}\nthreat:\n  mitre_attack: [T1003]\n"
+                ),
+            ),
+            (
+                "objects/objectives/o.yaml",
+                &format!(
+                    "name: O\nmetadata: {{uuid: {objective}, schema: objective::1.0}}\nobjective:\n  threats: [' {threat} ']\n"
+                ),
+            ),
+            (
+                "objects/rules/r.yaml",
+                &format!(
+                    "name: R\nmetadata: {{uuid: {rule}, schema: rule::1.0}}\ndetection_model: ' {objective} '\n"
+                ),
+            ),
+        ]);
+        // The padded text is a reference to nothing, listed as written like any dangling one; the
+        // objective and the threat it would have named are not in the rule's lineage.
+        let chained = get_chaining(ws.index(), rule, usize::MAX);
+        assert_eq!(
+            lineage_ids(&chained),
+            [format!(" {objective} "), rule.to_owned()],
+            "{chained:?}"
+        );
+        // And the objective is linked to neither the rule that quotes it nor the threat.
+        let chained = get_chaining(ws.index(), &format!(" {objective}\t"), usize::MAX);
+        assert_eq!(
+            lineage_ids(&chained),
+            [format!(" {threat} "), objective.to_owned()],
+            "{chained:?}"
+        );
+    }
+
+    /// A signal's owner is indexed data, looked up as written: an objective whose own UUID has
+    /// blanks around it (a name, RFC 0011) is the owner of its signals and is found, where a
+    /// trimmed lookup of it found nothing. The tool's argument is still trimmed.
+    #[test]
+    fn the_owner_of_a_signal_is_looked_up_as_the_index_holds_it() {
+        let padded = " 22222222-2222-4222-8222-222222222222 ";
+        let objective = format!(
+            "name: Goal\nmetadata: {{uuid: '{padded}', schema: objective::1.0}}\nobjective:\n  signals:\n    - {{name: S, uuid: {SIGNAL}}}\n"
+        );
+        let ws = index(&[("objects/objectives/o.yaml", &objective)]);
+        let chained = get_chaining(ws.index(), &format!(" {SIGNAL}\t"), usize::MAX);
+        assert_eq!(chained.get("found"), Some(&Json::Bool(true)), "{chained:?}");
+        assert_eq!(chained.get("uuid"), Some(&Json::str(padded)), "{chained:?}");
+        assert_eq!(
+            chained.get("type"),
+            Some(&Json::str("objective")),
+            "{chained:?}"
+        );
+        assert_eq!(
+            chained.get("resolved_from").and_then(|r| r.get("uuid")),
+            Some(&Json::str(SIGNAL)),
+            "{chained:?}"
+        );
+        // An argument is trimmed, so it never names an object whose UUID is padded.
+        assert!(get_object(ws.index(), padded).is_none());
+        assert!(get_object(ws.index(), padded.trim()).is_none());
     }
 
     const SIGNAL: &str = "44444444-4444-4444-8444-444444444444";

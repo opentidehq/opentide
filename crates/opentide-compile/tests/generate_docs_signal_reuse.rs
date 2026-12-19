@@ -564,3 +564,149 @@ fn a_reference_in_capitals_renders_the_pages_of_one_in_lower_case() {
         "{credential}"
     );
 }
+
+/// The catalogue the docs are generated from, for `workspace`.
+fn catalog_of(workspace: &Workspace) -> Catalog<'_> {
+    Catalog::build(
+        workspace.index(),
+        Statuses::from_resolved(&workspace.configuration().resolved),
+    )
+    .map_err(|error| error.detail)
+    .unwrap()
+}
+
+/// Puts blanks around the `detection_model` of the rules in `names`, which only a quoted value
+/// can have.
+fn padded(names: &'static [&'static str]) -> impl FnOnce(&Path) {
+    move |ws: &Path| {
+        for name in names {
+            let file = ws.join(format!("objects/rules/{name}.yaml"));
+            let text = std::fs::read_to_string(&file).unwrap();
+            let (head, value) = text.split_once("\ndetection_model: ").unwrap();
+            let (value, tail) = value.split_once('\n').unwrap();
+            std::fs::write(
+                &file,
+                format!("{head}\ndetection_model: ' {value} '\n{tail}"),
+            )
+            .unwrap();
+        }
+    }
+}
+
+const SHARED_SIGNAL: &str = "00000000-0000-4000-8099-000000000101";
+const CREDENTIAL: &str = "00000000-0000-4000-8002-000000000101";
+const EXFILTRATION: &str = "00000000-0000-4000-8002-000000000104";
+
+/// A reference is never trimmed (RFC 0011, #4071): a rule whose `detection_model` has blanks
+/// around the UUID of an objective or of a signal names neither, so the catalogue the docs are
+/// generated from lists it as the implementer of no signal and as covering no objective,
+/// directly or indirectly, and no lookup of a UUID with blanks around it finds a signal, an
+/// objective or the rules that cover it. (A page cannot show it: such a rule is refused by the
+/// generation, as `validate` reports it.)
+#[test]
+fn a_padded_detection_model_is_no_coverage_in_the_catalogue() {
+    let (_plain_dir, plain) = open();
+    let plain = catalog_of(&plain);
+    let (_dir, workspace) = open_with(padded(&["credential-access-rule", "suspicious-logon-rule"]));
+    let catalog = catalog_of(&workspace);
+    let rule_of = |catalog: &Catalog<'_>, name: &str| {
+        catalog
+            .rules
+            .iter()
+            .find(|rule| rule.name == name)
+            .unwrap()
+            .uuid
+            .clone()
+    };
+    let credential = rule_of(&plain, "Rule On Credential Access");
+    let logon = rule_of(&plain, "Rule On Suspicious Logon");
+    // Unpadded, the two rules implement the shared signal and cover the objectives that bind it.
+    assert!(plain.rules_for_signal(SHARED_SIGNAL).contains(&credential));
+    assert!(plain.rules_for_signal(SHARED_SIGNAL).contains(&logon));
+    let indirect = |catalog: &Catalog<'_>, objective: &str| -> Vec<String> {
+        catalog
+            .indirect_rules(objective)
+            .iter()
+            .map(|covered| covered.rule.clone())
+            .collect()
+    };
+    assert!(indirect(&plain, EXFILTRATION).contains(&credential));
+    assert!(indirect(&plain, EXFILTRATION).contains(&logon));
+    // Padded, they implement nothing and cover nothing indirectly.
+    let implemented = catalog.rules_for_signal(SHARED_SIGNAL);
+    assert!(!implemented.contains(&credential), "{implemented:?}");
+    assert!(!implemented.contains(&logon), "{implemented:?}");
+    let covered = indirect(&catalog, EXFILTRATION);
+    assert!(!covered.contains(&credential), "{covered:?}");
+    assert!(!covered.contains(&logon), "{covered:?}");
+    assert!(!catalog.names_objective(&credential, CREDENTIAL));
+    assert!(catalog.indirect_objectives(&credential).is_empty());
+    assert!(catalog.indirect_objectives(&logon).is_empty());
+    // A lookup is never trimmed either: the UUID with blanks around it is no signal, no
+    // objective and no objective's coverage, in any case.
+    for blanks in [
+        format!(" {SHARED_SIGNAL} "),
+        format!("\t{SHARED_SIGNAL}"),
+        format!("{} ", SHARED_SIGNAL.to_uppercase()),
+    ] {
+        assert!(catalog.signal_any_case(&blanks).is_none(), "{blanks:?}");
+        assert!(catalog.rules_for_signal(&blanks).is_empty(), "{blanks:?}");
+    }
+    for blanks in [format!(" {EXFILTRATION} "), format!("{EXFILTRATION}\n")] {
+        assert!(catalog.objective_named(&blanks).is_none(), "{blanks:?}");
+        assert!(catalog.indirect_rules(&blanks).is_empty(), "{blanks:?}");
+        assert!(catalog.bound_signals(&blanks).is_empty(), "{blanks:?}");
+    }
+    assert!(catalog.signal_any_case(SHARED_SIGNAL).is_some());
+    assert!(
+        catalog
+            .signal_any_case(&SHARED_SIGNAL.to_uppercase())
+            .is_some()
+    );
+    assert!(catalog.objective_named(EXFILTRATION).is_some());
+    assert!(
+        !catalog.indirect_rules(EXFILTRATION).is_empty(),
+        "the rule of Lateral Movement still covers it"
+    );
+}
+
+/// Letters beyond ASCII are their own (RFC 0011): `X-É` and `x-é` are two UUIDs, so two
+/// objectives that spell theirs so are two objects, each found by its own, and the catalogue
+/// does not take one for the other as a Unicode lower case would.
+#[test]
+fn two_uuids_that_differ_in_a_letter_beyond_ascii_are_two_objects() {
+    let (_dir, workspace) = open_with(|ws| {
+        for family in ["objectives", "rules"] {
+            for entry in std::fs::read_dir(ws.join("objects").join(family)).unwrap() {
+                let file = entry.unwrap().path();
+                let text = std::fs::read_to_string(&file).unwrap();
+                std::fs::write(
+                    &file,
+                    text.replace(CREDENTIAL, "X-\u{c9}")
+                        .replace(EXFILTRATION, "x-\u{e9}"),
+                )
+                .unwrap();
+            }
+        }
+    });
+    let catalog = catalog_of(&workspace);
+    let named = |uuid: &str| {
+        catalog
+            .objective_named(uuid)
+            .map(|record| record.name.as_str())
+    };
+    assert_eq!(named("X-\u{c9}"), Some("Credential Access"));
+    assert_eq!(named("x-\u{e9}"), Some("Exfiltration"));
+    // An ASCII capital is the small letter, a letter beyond ASCII is only itself.
+    assert_eq!(named("x-\u{c9}"), Some("Credential Access"));
+    assert_eq!(named("X-\u{e9}"), Some("Exfiltration"));
+    assert_eq!(named("x-\u{c9}x"), None);
+    // The indirect coverage of each is its own too.
+    assert!(!catalog.indirect_rules("x-\u{e9}").is_empty());
+    assert!(!catalog.indirect_rules("X-\u{e9}").is_empty());
+    assert_eq!(
+        catalog.indirect_rules("x-\u{e9}").len(),
+        catalog.indirect_rules("X-\u{e9}").len()
+    );
+    assert!(catalog.indirect_rules("x-\u{e9}x").is_empty());
+}

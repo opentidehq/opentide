@@ -295,11 +295,18 @@ pub fn document_links(source: &str, workspace: &[IndexedObject]) -> Vec<TideLink
             });
         }
     }
+    // What the buffer parses to, read once and only when a UUID names an object: a UUID inside a
+    // reference with more than the UUID in it names nothing (RFC 0011).
+    let fields = std::cell::OnceCell::new();
     for m in opentide_core::ids::finder().find_iter(source) {
         if own.as_deref() == Some(m.as_str()) {
             continue;
         }
-        if let Some(object) = crate::tide::named_object(workspace, None, m.as_str()) {
+        if let Some(object) = crate::tide::named_object(workspace, None, m.as_str()).filter(|_| {
+            fields
+                .get_or_init(|| crate::tide::ReferenceFields::of(source))
+                .is_whole(ByteSpan::new(m.start(), m.end()), m.as_str())
+        }) {
             out.push(TideLink {
                 span: ByteSpan::new(m.start(), m.end()),
                 tooltip: format!("{} {}", object.object_type, object.name),

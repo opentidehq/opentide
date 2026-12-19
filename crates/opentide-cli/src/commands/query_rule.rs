@@ -57,14 +57,15 @@ pub fn load(
 /// (RFC 9562), so one pasted from a console finds its rule.
 fn load_uuid(wanted: &str, repo: Option<&str>, env: &Env, cwd: &Path) -> Result<Rule, Refusal> {
     let (_, options) = placement(repo, env, cwd);
-    let folded = wanted.trim().to_lowercase();
+    // The argument is typed, so its blanks go; the rule's own UUID is compared as written.
+    let wanted = wanted.trim();
     let mut known: Vec<String> = Vec::new();
     let mut found: Option<Rule> = None;
     if let Ok(workspace) = open(options) {
         for object in workspace.index().rules() {
             known.push(object.uuid.clone());
             if found.is_none()
-                && object.uuid.to_lowercase() == folded
+                && opentide_core::ids::same_case(&object.uuid, wanted)
                 && let Some(root) = object.root()
             {
                 found = Some(Rule::new(

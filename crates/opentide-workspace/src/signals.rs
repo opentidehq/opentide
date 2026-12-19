@@ -128,7 +128,7 @@ pub fn effective_signals(objective: Node<'_>, index: &Index) -> Vec<String> {
             } => (uuid, bindings && index.signal(uuid).is_some()),
             _ => continue,
         };
-        let uuid = fold_uuid(uuid.trim()).into_owned();
+        let uuid = fold_uuid(uuid).into_owned();
         if included && !found.contains(&uuid) {
             found.push(uuid);
         }

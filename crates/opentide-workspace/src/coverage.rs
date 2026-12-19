@@ -100,11 +100,11 @@ pub fn rule_objective_uuid<'i>(rule: Node<'_>, index: &'i Index) -> Option<&'i s
     Some(implemented(rule, index)?.0)
 }
 
-/// A UUID as coverage reports it: without the whitespace around it, in lower
-/// case. Only what is written out is folded; an object is found by
-/// [`Index::object`], which folds on its own.
+/// A UUID as coverage reports it: in lower case, never trimmed (a padded UUID
+/// is its own name, RFC 0011). Only what is written out is folded; an object
+/// is found by [`Index::object`], which folds on its own.
 fn fold(uuid: &str) -> String {
-    fold_uuid(uuid.trim()).into_owned()
+    fold_uuid(uuid).into_owned()
 }
 
 /// The library signals an objective's bindings (`reuse`) name, in entry

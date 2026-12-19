@@ -69,7 +69,7 @@ pub use outline::{
 };
 pub use parts::InjectionPart;
 pub use placeholder::is_placeholder_query;
-pub use refs::{ObjectRef, object_refs};
+pub use refs::{ObjectRef, ReferenceFields, is_whole_reference, object_refs};
 pub use repair::repairs;
 pub use signals::{
     Claim as SignalClaim, SignalDef, SignalLibrary, SignalRefKind, SignalScope, signal_markdown,
@@ -2259,6 +2259,182 @@ mod same_uuid_tests {
             .map(|o| o.path.as_str())
             .collect();
         assert_eq!(named, ["/w/r.yaml"]);
+    }
+
+    /// RFC 0011: a reference is never trimmed, so a quoted value with blanks around a UUID names
+    /// nothing: not for the definition, not for the references of the object, not for the hover.
+    #[test]
+    fn a_padded_reference_names_nothing() {
+        let padded = format!("' {A} '");
+        let workspace = workspace(&padded, "' 0000abcd-0000-4000-8002-00000000000b '");
+        assert!(definition(&workspace, &format!(" {A} ")).is_none());
+        assert!(definition(&workspace, &format!("{A}\t")).is_none());
+        assert!(definition(&workspace, A).is_some());
+        // The objective that lists ` A ` does not name the threat `A`, and the rule does not name
+        // its objective.
+        assert!(find_refs(&workspace, A).is_empty());
+        assert!(find_refs(&workspace, "0000abcd-0000-4000-8002-00000000000b").is_empty());
+        // The hover on the UUID inside the padded value shows no object, and the same value
+        // without its blanks does.
+        let hover = |model: &str| {
+            let source = format!("name: R\ndetection_model: {model}\n");
+            let at = source
+                .to_ascii_lowercase()
+                .find("0000abcd-0000-4000-8002")
+                .unwrap()
+                + 4;
+            crate::tide::hover_tide(&source, at, &workspace).unwrap_or_default()
+        };
+        assert!(hover("0000abcd-0000-4000-8002-00000000000b").starts_with("**O**"));
+        assert!(hover("0000ABCD-0000-4000-8002-00000000000B").starts_with("**O**"));
+        let md = hover("' 0000abcd-0000-4000-8002-00000000000b '");
+        assert!(md.starts_with("**Detection Model**"), "{md}");
+        assert!(
+            hover("\"0000abcd-0000-4000-8002-00000000000b \"").starts_with("**Detection Model**")
+        );
+        // A double-quoted value spells its blanks with escapes: the source holds no blank, the
+        // value parsed does, and the hover goes by the value.
+        for model in [
+            "\"\\t0000abcd-0000-4000-8002-00000000000b\"",
+            "\"0000abcd-0000-4000-8002-00000000000b\\n\"",
+            "\"\\x200000abcd-0000-4000-8002-00000000000b\"",
+            "\"0000abcd-0000-4000-8002-00000000000b\\u0020\"",
+        ] {
+            let md = hover(model);
+            assert!(md.starts_with("**Detection Model**"), "{model}: {md}");
+        }
+        // An escape that spells a letter of the UUID leaves it whole.
+        let md = hover("\"\\x30000abcd-0000-4000-8002-00000000000b\"");
+        assert!(md.starts_with("**O**"), "{md}");
+    }
+
+    /// A UUID inside a reference is whole or not by what the reference parses to: an escaped
+    /// blank is a blank, another spelling of the same text in the file is not the reference,
+    /// and a byte-order mark or a wide character before the value moves no offset.
+    #[test]
+    fn an_escaped_or_repeated_reference_is_judged_by_its_own_value() {
+        let uuid = "0000abcd-0000-4000-8002-00000000000b";
+        let at_last = |source: &str| source.rfind(uuid).unwrap() + 4;
+        for model in [
+            format!("\"\\t{uuid}\""),
+            format!("\"{uuid}\\n\""),
+            format!("\"\\x20{uuid}\""),
+            format!("\"{uuid}\\u0020\""),
+            format!("'\u{a0}{uuid}'"),
+            format!("\" {uuid}\""),
+        ] {
+            for head in ["", "\u{feff}", "\u{feff}# \u{1f600} \u{e9}\n"] {
+                let source = format!("{head}name: R\ndetection_model: {model}\n");
+                let whole = crate::tide::is_whole_reference(&source, at_last(&source), uuid);
+                // A no-break space is no blank to the loader: the value is a name of its own.
+                assert!(!whole, "{head:?} {model}");
+            }
+        }
+        // The value is the UUID though the text spells it with an escape.
+        let spelled = format!(
+            "name: R\ndetection_model: \"{}\"\n",
+            uuid.replacen('0', "\\x30", 1)
+        );
+        let at = spelled.find("000abcd").unwrap() + 3;
+        assert!(crate::tide::is_whole_reference(&spelled, at, uuid));
+        // The same text in a description is not the reference's: the description's UUID is
+        // nobody's, and the reference's own is padded.
+        let source =
+            format!("name: R\ndescription: |\n  \t{uuid}\ndetection_model: \"\\t{uuid}\"\n");
+        let described = source.find(uuid).unwrap() + 4;
+        assert!(crate::tide::is_whole_reference(&source, described, uuid));
+        assert!(!crate::tide::is_whole_reference(
+            &source,
+            at_last(&source),
+            uuid
+        ));
+        // Whole ones stay whole behind the same prefixes.
+        for model in [uuid.to_owned(), format!("\"{uuid}\""), format!("'{uuid}'")] {
+            for head in ["", "\u{feff}", "\u{feff}# \u{1f600} \u{e9}\n"] {
+                let source = format!("{head}name: R\ndetection_model: {model}\n");
+                assert!(
+                    crate::tide::is_whole_reference(&source, at_last(&source), uuid),
+                    "{head:?} {model}"
+                );
+            }
+        }
+    }
+
+    /// Document links and inlay hints follow the same rule: a UUID inside a reference that is
+    /// more than the UUID links to nothing and shows no hint, however the blanks are written;
+    /// the same UUID in a description does, and so does the reference without its blanks.
+    #[test]
+    fn links_and_hints_skip_a_padded_reference() {
+        let uuid = "0000abcd-0000-4000-8002-00000000000b";
+        let workspace = workspace(A, uuid);
+        let rule = |model: &str| {
+            format!(
+                "name: R\nmetadata:\n  uuid: 0000abcd-0000-4000-8003-00000000000c\n  schema: rule::1.0\ndescription: see {uuid}\ndetection_model: {model}\n"
+            )
+        };
+        let held = |model: &str| {
+            let source = rule(model);
+            let named = |at: usize| (at, at + uuid.len());
+            let links = super::document_links(&source, &workspace);
+            let hints = super::inlay_hints(&source, &workspace);
+            let described = source.find(uuid).unwrap();
+            // The description's UUID names the objective in both, whatever the field holds.
+            assert!(
+                links
+                    .iter()
+                    .any(|l| (l.span.start, l.span.end) == named(described))
+            );
+            assert!(hints.iter().any(|h| h.path == "/w/o.yaml"));
+            let field = source.rfind(uuid).unwrap();
+            let linked = links
+                .iter()
+                .any(|l| (l.span.start, l.span.end) == named(field));
+            let end = opentide_core::offset_to_position(&source, field + uuid.len());
+            let hinted = hints.iter().any(|h| h.position == end);
+            assert_eq!(linked, hinted, "{model}");
+            linked
+        };
+        assert!(held(uuid));
+        assert!(held(&uuid.to_uppercase()));
+        assert!(held(&format!("'{uuid}'")));
+        for model in [
+            format!("' {uuid}'"),
+            format!("\"{uuid} \""),
+            format!("\"\\t{uuid}\""),
+            format!("\"{uuid}\\n\""),
+            format!("\"\\x20{uuid}\""),
+        ] {
+            assert!(!held(&model), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_uuid_is_a_whole_reference_or_no_reference_at_all() {
+        let uuid = "0000abcd-0000-4000-8002-00000000000b";
+        let whole = |model: &str| {
+            let source = format!("name: R\ndetection_model: {model}\n");
+            let at = source.to_ascii_lowercase().find(uuid).unwrap() + 4;
+            crate::tide::is_whole_reference(&source, at, uuid)
+        };
+        assert!(whole(uuid));
+        assert!(whole(&uuid.to_uppercase()));
+        assert!(whole(&format!("'{uuid}'")));
+        assert!(!whole(&format!("' {uuid} '")));
+        assert!(!whole(&format!("\"{uuid} \"")));
+        // A UUID in a field that is no reference is nobody's: it is not refused.
+        let source = format!("name: R\ndescription: see {uuid}\n");
+        assert!(crate::tide::is_whole_reference(
+            &source,
+            source.find(uuid).unwrap() + 4,
+            uuid
+        ));
+        // Nor is one in a buffer that does not parse.
+        let broken = format!("name: [\ndetection_model: ' {uuid} '\n");
+        assert!(crate::tide::is_whole_reference(
+            &broken,
+            broken.find(uuid).unwrap() + 4,
+            uuid
+        ));
     }
 
     /// One ASCII fold, with `validate`: `x-\u{c9}` and `x-\u{e9}` are two UUIDs, and a capital

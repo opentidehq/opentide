@@ -1860,10 +1860,9 @@ impl Index {
     /// earlier definition uses first. Its `owner` is the objective that defines it. One lookup,
     /// or two for a UUID written in another case than the library's.
     pub fn signal(&self, uuid: &str) -> Option<&Signal> {
-        let needle = uuid.trim();
-        self.signals.get(needle).or_else(|| {
+        self.signals.get(uuid).or_else(|| {
             self.folded_signals
-                .get(fold_uuid(needle).as_ref())
+                .get(fold_uuid(uuid).as_ref())
                 .and_then(|at| self.signals.get_index(*at))
                 .map(|(_, signal)| signal)
         })
