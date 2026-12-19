@@ -187,6 +187,7 @@ PARSER_CRATES = (
     "opentide-kql",
     "opentide-kuery",
     "opentide-lucene",
+    "opentide-sigma",
     "opentide-spl",
     "opentide-yara",
     "opentide-yaral",

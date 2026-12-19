@@ -1,0 +1,96 @@
+# opentide-sigma — agent guide
+
+The Sigma engine (`sigma`): a rule's YAML read the way Sigma reads it. This crate is the
+**parser**: the lossless tree of a Sigma file (a detection rule, a correlation rule, a filter,
+several documents to a file) and the typed AST over it. The checks, the highlight, hover and
+completion, the catalogues and the `Dialect`s' own log sources and fields are later layers of the
+same crate. Sigma is a language with dialects (`Standard`, `HarfangLab`), as ADR 0015 decides.
+
+| File | What |
+|------|------|
+| `src/lexer.rs` | The hand-written, context-aware YAML lexer (no logos: indentation and flow depth are state) and the second lexing (`splice`) that cuts a field key and a condition into pieces |
+| `src/resolve.rs` | What a plain scalar is in a value position: `NULL`, `BOOL`, `INT`, `FLOAT`, `TIMESTAMP`, `DURATION` (PyYAML's YAML 1.1 resolvers, the loader pySigma uses) |
+| `src/parser.rs` | The grammar on `opentide-parse`: YAML's block and flow collections by column, Sigma's structure by key path (`Ctx`), the condition grammar |
+| `src/sigma.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
+| `src/syntax.rs` | `SyntaxKind` (`kinds!`), `Lang`, the rowan aliases |
+| `src/errors.rs` | The parser's one finding, `sigma_parse_error`: the first syntax error of a file, as a diagnostic |
+| `src/lib.rs` | The API (`parse`, `Dialect`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
+
+The files are the roles of ADR 0017's layout
+([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
+and `cargo xtask check-languages` holds them there. `lexer.rs`, `resolve.rs` and `errors.rs`
+are the crate's domain modules. `check.rs`, `highlight.rs`, `assist.rs`, `catalog.rs`,
+`catalog_model.rs`, `build.rs` and `tests/keywords.rs` are the later layers'.
+
+## Place
+
+foundation, tier 2: depends on opentide-core and opentide-parse (the later layers add
+opentide-highlight and opentide-dataset). Used by opentide-analysis.
+
+## The tree
+
+YAML's subset (block and flow mappings and sequences, plain, quoted and block scalars, anchors,
+aliases, tags, directives, document markers, comments) with Sigma's structure laid on it by key
+path: a top-level `logsource`, `detection`, `correlation` or `filter` wraps its value in a node of
+that name; under `detection` and `filter` each search identifier is a `SEARCH_IDENTIFIER` whose
+keys are `FIELD_KEY`s (`FIELD_NAME`, `PIPE`, `MODIFIER`), and `condition` is a `CONDITION` with
+the condition grammar (`or` < `and` < `not` < `N of`/`all of`/`any of` < parentheses, the
+Sigma 1 `| count() by x > n` and `| near` as an `AGGREGATION`). A plain scalar in a value position
+is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one node.
+
+## Invariants
+
+- I/O-free: no `std::fs` in `src/`. Lossless: the tree's text is the source, whatever the input.
+- **The lexer lexes YAML only; the parser decides what a scalar is.** A scalar is a field key
+  (mapping key under a search identifier) or a condition (value of `condition`) only by where
+  it stands, which the lexer cannot know. So the parse runs twice when it must: pass 1 records
+  the scalars to cut (`Split`), `lexer::splice` replaces those lexemes by their pieces, pass 2 is
+  the tree. A file with neither (a filter without conditions, a plain YAML file) is one pass.
+  `debug_lex` is the first lexing.
+- A single-quoted string is scanned by a loop of its own, not by `opentide_parse::quote_end`: the
+  kernel's rules escape with a backslash or with the previous character, and YAML's single quote
+  has no escape but `''` (`'C:\'` is a whole string). The loop is linear: an unclosed quote
+  swallows the rest of the text. Double-quoted strings use `quote_end` with the `DQ` rule.
+- Typing follows PyYAML (YAML 1.1: `yes`, `on`, `0o17` is a string, `1e5` is a string, `1_000` is
+  an int), not YAML 1.2: rules are loaded by pySigma with PyYAML.
+- Errors are recorded once per piece of broken input, and recovery never nests: a line the
+  grammar cannot place is an `ERROR` node holding the rest of the line, never a deeper level (a
+  `a: b: c: …` line is one error). The file's diagnostic is the first error only.
+- Depth: `MAX_DEPTH` (1,000) nodes of nesting, past it exactly one `TooDeep` error; a long run
+  (a million dashes, a million `not`s) is flat or iterative, never recursive. Worst case four
+  nodes a level (a parenthesis in `or` in `and` in `not`).
+- An undefined alias (no anchor before it in its document) is a syntax error; an explicit key
+  (`? `) and a block collection on its parent key's line are errors; a tab in indentation is an
+  error token (YAML forbids it).
+
+## Test
+
+```bash
+cargo nextest run --profile fast -p opentide-sigma
+cargo test -p opentide-sigma --test parser_depth --test long_runs
+SIGMA_SWEEP_DIR=/path/to/sigma cargo test -p opentide-sigma --test sweep -- --ignored --nocapture
+```
+
+`src/tests.rs` (the API), `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` (every fixture of
+`crates/testdata/corpus/sigma/`: the lexemes tile it, the tree holds every byte, a valid fixture
+parses clean and has its production, an invalid one is rejected where it says),
+`tests/ast_conformance.rs` (the trees against the `.ungram`, every accessor), `tests/trees.rs`
+(snapshots of a rule, a correlation, a filter, block scalars, flow collections, multi-document
+files and broken inputs), `tests/parser_depth.rs` (a million characters of every token class on a
+1 MB stack, nesting past the limit) and `tests/long_runs.rs` (growth n against 4n, never absolute
+time). `tests/sweep.rs` is ignored: it reads the rules under `$SIGMA_SWEEP_DIR` (SigmaHQ's
+repository, which this one does not carry) and asserts that each parses without an error.
+
+## Do not
+
+- Hand-edit `src/generated/ast.rs`: regenerate it.
+- Give `yml` or `yaml` to `LanguageId::from_extension`: only `.sigma` is Sigma's. A rule in a
+  `.yml` file is Sigma where a platform or a setting says so, never by its extension.
+- Make the lexer or the parser read the `Dialect`: a dialect picks catalogues, not syntax.
+- Add a `suggests` kind to a code from here: the checks' layer owns them.
+
+## Every engine crate
+
+- Lints, tests, snapshots and the layer rule: [`crates/AGENTS.md`](../AGENTS.md); the Rust
+  conventions (errors, `OnceLock` catalogs, dependencies): the
+  [rust-engine](../../.agents/skills/rust-engine/SKILL.md) skill.

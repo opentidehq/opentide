@@ -80,6 +80,9 @@
 #   yara-x-parser, yara-x-fmt or regex-syntax) and on no other query engine.
 #   opentide-datadog (rfc-datadog-cloud-siem) joins them for the same reason:
 #   a grammar of its own, not a Lucene dialect (the RFC's section 6.2).
+#   opentide-sigma (opentide#1561) joins them as well: Sigma is a YAML document
+#   with a condition grammar no other crate has, and its HarfangLab dialect is
+#   a catalogue, not a grammar (ADR 0015).
 # - opentide-lucene (#1231) is foundation tier 3, above opentide-kuery: each
 #   Elastic query string engine tells a rule written for the other language
 #   partly by whether the other grammar accepts the text. The Lucene engine
@@ -114,7 +117,8 @@ tiers = [
     ["opentide-core", "opentide-dataset", "opentide-schema-derive"],
     ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-cassette"],
     ["opentide-kql", "opentide-spl", "opentide-kuery", "opentide-falco", "opentide-cql",
-     "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog"],
+     "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog",
+     "opentide-sigma"],
     ["opentide-lucene"],
     ["opentide-esql", "opentide-eql"],
     ["opentide-schema"],
