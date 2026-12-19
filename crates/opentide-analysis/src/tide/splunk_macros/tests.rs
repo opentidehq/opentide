@@ -170,3 +170,27 @@ fn the_engine_check_keeps_errors_and_leaves_warnings() {
     );
     assert!(engine_errors("index=a | mispsearch field=user").is_empty());
 }
+
+#[test]
+fn a_name_typed_so_far_may_hold_letters_digits_underscores_and_hyphens() {
+    let ws = workspace(vec![mac("a_b-1", "x")]);
+    with_splunk_macros(Some(ws), || {
+        for typed in ["x `a", "x `A", "x `7", "x `a_", "x `a-", "x `a_b-1"] {
+            let items = completions(typed, typed.len(), None);
+            assert!(items.is_some(), "{typed}");
+        }
+        for typed in ["x `a.", "x `a(", "x `a$"] {
+            assert!(completions(typed, typed.len(), None).is_none(), "{typed}");
+        }
+    });
+}
+
+#[test]
+fn an_expansion_that_breaks_the_search_is_reported_once_at_the_call() {
+    let ws = workspace(vec![mac("piped", "index=a |")]);
+    let tenants = vec!["prod".to_owned()];
+    let found = search_findings("`piped` | stats count", &ws, Some(&tenants));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "splunk_macro_expansion");
+    assert_eq!(found[0].span, 0..7);
+}

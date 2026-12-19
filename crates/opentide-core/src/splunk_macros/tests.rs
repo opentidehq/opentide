@@ -468,3 +468,36 @@ fn a_workspace_is_empty_only_without_entries_and_without_snapshots() {
     ws.snapshots.clear();
     assert!(ws.is_empty());
 }
+
+#[test]
+fn a_backslash_skips_exactly_the_next_character_wherever_it_stands() {
+    // The backslash is at byte 3, not 0: the escaped quote (byte 4) is skipped
+    // and the call that starts at byte 5 is found. Skipping by doubling the
+    // position (to byte 6) would step over the call's opening backtick.
+    let text = "abc\\\"`m` | head";
+    assert_eq!(text.find("`m`"), Some(5));
+    assert_eq!(only_calls(text), [("m".to_owned(), Vec::new())]);
+}
+
+#[test]
+fn a_wrong_arity_of_a_file_macro_stays_an_error_when_the_catalogue_knows_the_name() {
+    let prod = tenant("prod", "search");
+    let ws = workspace(vec![mac("m", &["a", "b"], "d")]);
+    // The catalogue knows `m` with one argument, the file with two: the
+    // file's definition is a real one, so a call of three is an error, and
+    // not the warning that the catalogue alone would give.
+    let catalogue = |name: &str| if name == "m" { vec![1] } else { Vec::new() };
+    let error = resolve(&ws, &prod, "m", 3, &catalogue).unwrap_err();
+    assert_eq!(error.code, "splunk_macro_arity");
+    assert_eq!(error.severity, Severity::Error);
+    assert!(
+        error.message.contains("takes 1 or 2 argument(s)"),
+        "{error:?}"
+    );
+    // With no macro of the file's by that name, the catalogue's arity is
+    // only a warning.
+    let bare = workspace(Vec::new());
+    let warning = resolve(&bare, &prod, "m", 3, &catalogue).unwrap_err();
+    assert_eq!(warning.code, "splunk_macro_arity");
+    assert_eq!(warning.severity, Severity::Warning);
+}
