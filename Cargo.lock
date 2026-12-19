@@ -2488,10 +2488,12 @@ dependencies = [
  "jiff-core",
  "jiff-static",
  "jiff-tzdb-platform",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -4199,6 +4201,7 @@ dependencies = [
 name = "opentide-wasm"
 version = "1.4.0"
 dependencies = [
+ "jiff",
  "js-sys",
  "opentide",
  "serde_json",
