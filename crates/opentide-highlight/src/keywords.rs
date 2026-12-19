@@ -70,6 +70,7 @@ mod falco;
 mod kql;
 mod kuery;
 mod lucene;
+mod s1ql;
 mod spl;
 mod yara;
 mod yaral;
@@ -91,6 +92,7 @@ pub const fn keywords(language: LanguageId) -> Option<Keywords> {
         LanguageId::Exabeam => exabeam::KEYWORDS,
         LanguageId::Yaral => yaral::KEYWORDS,
         LanguageId::Datadog => datadog::KEYWORDS,
+        LanguageId::S1ql => s1ql::KEYWORDS,
         // Not query languages: no keywords of their own.
         LanguageId::TideYaml | LanguageId::Config => None,
         // `LanguageId` is non-exhaustive: a language this crate does not know

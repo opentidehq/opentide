@@ -1548,6 +1548,8 @@ fn tm_comment_patterns(language: LanguageId, spec: &HighlightSpec) -> Vec<serde_
         // pattern and `docker/* foo=1` is a value and a pair (the engine's
         // lexer reads `/*` as a comment only when it is terminated).
         LanguageId::Cql => Some(concat!(token_start!(), "(?://.*$|/\\*[\\s\\S]*?\\*/)")),
+        // S1QL's comment is `//` to the end of the line; it has no block comment.
+        LanguageId::S1ql => Some("//.*$"),
         // Kibana KQL, Lucene, Falco conditions, the Exabeam Query Language
         // and the Datadog search syntax have no comment syntax.
         LanguageId::Kuery
