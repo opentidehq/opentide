@@ -694,7 +694,7 @@ fn a_quoted_key_in_a_flow_mapping_takes_its_colon_without_a_blank() {
 
 /// What the `re` modifier takes is RE2's syntax, not the `regex` crate's: a brace that is no
 /// repetition is a literal, `\Q…\E` quotes, octal and `\C` exist, and a repetition after a
-/// repetition, over 1,000 or nested past it, is refused. Each verdict is google-re2's (the oracle
+/// repetition, over 1,000 or nested past it, is refused. Each verdict is google-re2's (the library
 /// pySigma compiles with), checked against it when this table was written.
 #[test]
 fn a_regular_expression_is_read_as_re2_reads_it() {
