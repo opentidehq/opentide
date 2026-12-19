@@ -450,6 +450,43 @@ Language id `datadog` (`.datadog`). The Datadog log search syntax of Datadog Clo
 | datadog.range | `range` | `range__valid`, `range__invalid` | punctuation.bracket, keyword (`TO`) |
 | datadog.range-bound | `range_bound` | `range_bound__valid`, `range_bound__invalid` | number, string |
 
+## Sigma
+
+Language id `sigma` (`.sigma`). Sigma, the open detection-rule format, as [sigma-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md) reads it, under a dialect (`standard`, `harfanglab`): `.sigma` files, a YAML document the language server reads as Sigma, and a HarfangLab `sigma` block. `docs/engine/SIGMA.md` has the dialects, the catalogues and the codes.
+
+- **The parser** is a hand-written YAML reader on `opentide-parse` (`crates/opentide-sigma/src/lexer.rs`, `parser.rs`, `sigma.ungram`): block and flow collections by column, scalars typed as PyYAML types them, and Sigma's structure laid on it by key path (`logsource`, `detection`, `correlation`, `filter`, a search identifier's field keys cut into field name and modifiers, a condition cut into its grammar). A file holds several documents. Broken input is an `error` node in place; the file's diagnostic is its first error.
+- **No comment syntax of its own**: `#` is YAML's comment, so each fixture's tag is that comment on the first line, which the gate drops.
+- **Invalid fixtures** are rejected by the parser or, for a rule that parses and means something Sigma refuses, by the checks under the standard dialect. Where a fault falls in the node around the production (a scalar or a key is whatever its token is, and the block that cannot place a line wraps it in an error of its own), the gate lists the fixture as unlocated with its reason.
+
+| id | grammar rule | fixture ids | capture |
+| --- | --- | --- | --- |
+| sigma.document | `document` | `document__valid`, `document__invalid` | delimiter (`---`, `...`, `%` directives) |
+| sigma.block-mapping | `block_mapping` | `block_mapping__valid`, `block_mapping__invalid` | none (the tokens inside carry it) |
+| sigma.block-sequence | `block_sequence` | `block_sequence__valid`, `block_sequence__invalid` | delimiter (`-`) |
+| sigma.flow-mapping | `flow_mapping` | `flow_mapping__valid`, `flow_mapping__invalid` | punctuation.bracket, delimiter |
+| sigma.flow-sequence | `flow_sequence` | `flow_sequence__valid`, `flow_sequence__invalid` | punctuation.bracket, delimiter |
+| sigma.mapping-entry | `mapping_entry` | `mapping_entry__valid`, `mapping_entry__invalid` | delimiter (`:`) |
+| sigma.sequence-entry | `sequence_entry` | `sequence_entry__valid`, `sequence_entry__invalid` | delimiter (`-`) |
+| sigma.key | `key` | `key__valid`, `key__invalid` | property; constant (a search identifier's name) |
+| sigma.scalar | `scalar` | `scalar__valid`, `scalar__invalid` | string, number, boolean, constant (`null`) |
+| sigma.block-scalar | `block_scalar` | `block_scalar__valid`, `block_scalar__invalid` | operator (the header), string (the body) |
+| sigma.alias-ref | `alias_ref` | `alias_ref__valid`, `alias_ref__invalid` | type |
+| sigma.logsource | `logsource` | `logsource__valid`, `logsource__invalid` | property (its keys) |
+| sigma.detection | `detection` | `detection__valid`, `detection__invalid` | property (its keys) |
+| sigma.search-identifier | `search_identifier` | `search_identifier__valid`, `search_identifier__invalid` | constant (its name) |
+| sigma.field-key | `field_key` | `field_key__valid`, `field_key__invalid` | variable (the field), function (a modifier), pipe |
+| sigma.correlation | `correlation` | `correlation__valid`, `correlation__invalid` | property (its keys) |
+| sigma.correlation-condition | `correlation_condition` | `correlation_condition__valid`, `correlation_condition__invalid` | property (its keys), number |
+| sigma.filter | `filter` | `filter__valid`, `filter__invalid` | property (its keys) |
+| sigma.condition | `condition` | `condition__valid`, `condition__invalid` | constant (a name), string (its quotes) |
+| sigma.or-expr | `or_expr` | `or_expr__valid`, `or_expr__invalid` | keyword |
+| sigma.and-expr | `and_expr` | `and_expr__valid`, `and_expr__invalid` | keyword |
+| sigma.not-expr | `not_expr` | `not_expr__valid`, `not_expr__invalid` | keyword |
+| sigma.of-expr | `of_expr` | `of_expr__valid`, `of_expr__invalid` | keyword (`1 of`, `all of`), constant (the pattern) |
+| sigma.paren-expr | `paren_expr` | `paren_expr__valid`, `paren_expr__invalid` | punctuation.bracket |
+| sigma.name-ref | `name_ref` | `name_ref__valid`, `name_ref__invalid` | constant |
+| sigma.aggregation | `aggregation` | `aggregation__valid`, `aggregation__invalid` | function.builtin (`count`), keyword (`by`, `near`), operator, number |
+
 ## YARA
 
 Language id `yara` (`.yar`, `.yara`). YARA signatures as YARA-X 1.x compiles them ([yara-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/yara-1.0.md), its YARA-X revision language-yara 1.6 in [opentidehq/specifications#94](https://github.com/opentidehq/specifications/pull/94); #1225): HarfangLab and Bitdefender `yara` blocks, whose profiles refuse YARA-X-only syntax (the setting `yara_x_syntax`, the error `yara_x_only_syntax`). `docs/engine/YARA.md` has the codes.

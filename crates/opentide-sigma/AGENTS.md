@@ -65,7 +65,7 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the
   grammar cannot place is an `ERROR` node holding the rest of the line, never a deeper level (a
   `a: b: c: …` line is one error). The file's diagnostic is the first error only.
-- Depth: `MAX_DEPTH` (1,000) nodes of nesting, past it exactly one `TooDeep` error; a long run
+- Depth: `MAX_DEPTH` (1,010: the 1,000 levels the floor asks for in a rule's value, and the few the rule's own structure takes) nodes of nesting, past it exactly one `TooDeep` error; a long run
   (a million dashes, a million `not`s) is flat or iterative, never recursive. Worst case four
   nodes a level (a parenthesis in `or` in `and` in `not`).
 - An undefined alias (no anchor before it in its document) is a syntax error; an explicit key

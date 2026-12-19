@@ -23,11 +23,12 @@ use opentide_parse::{
 };
 use std::collections::HashSet;
 
-/// Nesting deeper than this is one error: the floor every new language keeps
-/// (`deep_queries`' `NESTING_CEILING`), for YAML collections and condition parentheses alike.
-/// A level opens at most four nodes (a parenthesis under `or`, `and`, `not`), so 1,000 levels
-/// stay under the toolkit's `TREE_BUDGET`.
-pub(crate) const MAX_DEPTH: u32 = 1_000;
+/// Nesting deeper than this is one error, for YAML collections and condition parentheses alike:
+/// the floor every new language keeps (`deep_queries`' `NESTING_CEILING`, 1,000 levels) *in a
+/// rule's value*, which sits a few levels down (the mapping of the document, `detection`, the
+/// search or the condition), plus ten for them. A level opens at most four nodes (a parenthesis
+/// under `or`, `and`, `not`), so these levels stay under the toolkit's `TREE_BUDGET`.
+pub(crate) const MAX_DEPTH: u32 = 1_010;
 
 /// The toolkit's kinds for Sigma.
 pub(crate) const GRAMMAR: Grammar = Grammar {
