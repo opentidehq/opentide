@@ -1,0 +1,35 @@
+//! A parenthesis glued to an alias is part of its name, so the name is a
+//! variable; a call elsewhere is a function.
+
+use opentide_spl::analyze;
+
+fn capture_of(src: &str, text: &str, nth: usize) -> Option<String> {
+    analyze(src)
+        .tokens
+        .iter()
+        .filter(|t| src.get(t.span.start..t.span.end) == Some(text))
+        .nth(nth)
+        .map(|t| t.capture.clone())
+}
+
+#[test]
+fn an_alias_after_as_is_a_variable() {
+    let src = "| stats values(x) as aceFlags(inheritance) by user";
+    assert_eq!(capture_of(src, "aceFlags", 0).as_deref(), Some("variable"));
+}
+
+#[test]
+fn a_call_that_no_as_precedes_is_a_function() {
+    // A name the catalog does not know, so only the tree decides its capture.
+    for src in [
+        "| eval x=zzcustom(a)",
+        "| stats values(x) as y zzcustom(a)",
+        "| stats values(x) as y, zzcustom(a)",
+    ] {
+        assert_eq!(
+            capture_of(src, "zzcustom", 0).as_deref(),
+            Some("function"),
+            "{src}"
+        );
+    }
+}
