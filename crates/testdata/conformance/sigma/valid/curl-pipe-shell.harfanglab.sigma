@@ -1,0 +1,15 @@
+title: Curl Piped To A Shell
+logsource:
+    category: process_creation
+    product: linux
+detection:
+    selection_curl:
+        Image|endswith: '/curl'
+    selection_pipe:
+        ParentCommandLine|contains|all:
+            - 'curl'
+            - '| sh'
+    filter_root:
+        User: root
+    condition: selection_curl and selection_pipe and not filter_root
+level: high

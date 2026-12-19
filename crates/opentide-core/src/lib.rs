@@ -4829,11 +4829,11 @@ pub mod codes {
             => "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.";
         SIGMA_ATTRIBUTE_TYPE = "sigma_attribute_type"
             => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`.";
-        SIGMA_UNKNOWN_IDENTIFIER = "sigma_unknown_identifier"
+        SIGMA_UNKNOWN_IDENTIFIER = "sigma_unknown_identifier" suggests Replacement
             => "A Sigma condition names a search identifier the detection does not define.";
         SIGMA_PATTERN_MATCHES_NONE = "sigma_pattern_matches_none"
             => "A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection.";
-        SIGMA_UNKNOWN_MODIFIER = "sigma_unknown_modifier"
+        SIGMA_UNKNOWN_MODIFIER = "sigma_unknown_modifier" suggests Replacement
             => "A Sigma field uses a value modifier the specification does not define.";
         SIGMA_MODIFIER_COMBINATION = "sigma_modifier_combination"
             => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.";
@@ -4845,15 +4845,15 @@ pub mod codes {
             => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.";
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
             => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).";
-        SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource"
+        SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
             => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).";
-        SIGMA_UNKNOWN_FIELD = "sigma_unknown_field"
+        SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement
             => "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields).";
         SIGMA_UNUSED_IDENTIFIER = "sigma_unused_identifier"
             => "A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore.";
         SIGMA_ALL_OF_THEM = "sigma_all_of_them"
             => "A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`.";
-        SIGMA_UNKNOWN_ATTRIBUTE = "sigma_unknown_attribute"
+        SIGMA_UNKNOWN_ATTRIBUTE = "sigma_unknown_attribute" suggests Replacement
             => "A Sigma rule has a top-level key the specification does not define (custom attributes are allowed).";
     }
 

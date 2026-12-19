@@ -100,7 +100,9 @@ fn one_walk_visits_each_element_once() {
         let elements = root.descendants_with_tokens().count();
         let before = crate::check::visits();
         let mut tokens = 0;
-        crate::check::walk(&root, source, Dialect::Standard, &[], |_, _| tokens += 1);
+        crate::check::walk(&root, Some((Dialect::Standard, &[false])), |_, _| {
+            tokens += 1;
+        });
         assert_eq!(crate::check::visits() - before, elements, "{source:?}");
         assert!(tokens > 0);
         let before = crate::check::visits();

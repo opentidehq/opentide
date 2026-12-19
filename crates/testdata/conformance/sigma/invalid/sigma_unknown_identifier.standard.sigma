@@ -1,0 +1,8 @@
+title: Unknown identifier
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+    condition: selection and not filter

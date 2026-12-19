@@ -1,0 +1,582 @@
+//! The search identifiers of `detection` and `filter` (sigma-1.0, "Search identifiers and field
+//! keys", "Value modifiers"): the shape of each identifier's value, each field key's modifiers
+//! against the values they apply to, the regular expressions and networks, and the field names
+//! against the log source's fields.
+//!
+//! The field entries are the ones the walk kept; the checks read each entry's key and the shape of
+//! its value, never the tree below.
+
+use crate::ast;
+use crate::attributes::{Ctx, Top, find, is_reserved, what};
+use crate::catalog::Document;
+use crate::check::Sink;
+use crate::logsource::Logsource;
+use crate::model::{self, FieldKey, Scalar, Shape, Type, key_of};
+use crate::{Dialect, SyntaxNode};
+use opentide_core::{ByteSpan, Severity, codes};
+use std::net::IpAddr;
+
+/// A search identifier of a document: its name, where it is defined, and its entry.
+pub(crate) struct Id {
+    pub(crate) name: String,
+    pub(crate) span: ByteSpan,
+    pub(crate) entry: ast::MappingEntry,
+}
+
+/// The mapping of the search section (`detection` or `filter`) of a document, and its top-level
+/// key.
+pub(crate) fn section_of(kind: Document, top: &[Top]) -> Option<(&Top, SyntaxNode)> {
+    let name = match kind {
+        Document::Detection => "detection",
+        Document::Filter => "filter",
+        Document::Correlation => return None,
+    };
+    let section = find(top, name)?;
+    match section.shape() {
+        Shape::Map(map) => Some((section, map)),
+        _ => None,
+    }
+}
+
+/// The search identifiers of the section's mapping: every key but the ones Sigma reads itself.
+pub(crate) fn identifiers(kind: Document, map: &SyntaxNode) -> Vec<Id> {
+    model::entries(map)
+        .into_iter()
+        .filter_map(|entry| {
+            let (name, span) = key_of(&entry)?;
+            (!is_reserved(kind, &name)).then_some(Id { name, span, entry })
+        })
+        .collect()
+}
+
+/// The checks of the search section: its shape, its identifiers, the field keys the walk kept.
+pub(crate) fn section(
+    ctx: &Ctx,
+    kind: Document,
+    top: &[Top],
+    ls: &Logsource,
+    doc: &model::Doc,
+    sink: &mut Sink,
+) {
+    let name = if kind == Document::Filter {
+        "filter"
+    } else {
+        "detection"
+    };
+    match find(top, name).map(|t| (t, t.shape())) {
+        Some((t, shape)) if !matches!(shape, Shape::Map(_) | Shape::Alias(_)) => {
+            if kind == Document::Detection {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    shape.span().unwrap_or(t.span),
+                    format!("`detection` must be a mapping, not {}", what(&shape)),
+                );
+            }
+        }
+        Some((t, Shape::Map(map))) if kind == Document::Detection => {
+            let ids = identifiers(kind, &map);
+            if model::get(&map, "condition").is_none() {
+                sink.error(
+                    codes::SIGMA_MISSING_ATTRIBUTE,
+                    t.span,
+                    "the rule has no `detection.condition`".to_owned(),
+                );
+            }
+            if ids.is_empty() {
+                sink.error(
+                    codes::SIGMA_MISSING_ATTRIBUTE,
+                    t.span,
+                    "`detection` has no search identifier".to_owned(),
+                );
+            }
+        }
+        _ => {}
+    }
+    if let Some((_, map)) = section_of(kind, top) {
+        for id in identifiers(kind, &map) {
+            identifier(&id, sink);
+        }
+    }
+    for entry in &doc.fields {
+        field(ctx, ls, entry, sink);
+    }
+}
+
+/// The shape of a search identifier's value: a mapping (an AND of its entries), a list of
+/// mappings (an OR), or a list of scalars (keywords); a lone scalar is a keyword list of one.
+fn identifier(id: &Id, sink: &mut Sink) {
+    let code = codes::SIGMA_ATTRIBUTE_TYPE;
+    let name = &id.name;
+    match Shape::of(id.entry.value()) {
+        Shape::Missing => sink.error(
+            code,
+            id.span,
+            format!("the search identifier `{name}` has no value"),
+        ),
+        Shape::Scalar(s) if s.ty == Type::Null => {
+            sink.error(
+                code,
+                id.span,
+                format!("the search identifier `{name}` has no value"),
+            );
+        }
+        Shape::Scalar(_) | Shape::Alias(_) | Shape::Condition(_) => {}
+        Shape::Map(map) => {
+            if model::entries(&map).is_empty() {
+                sink.error(
+                    code,
+                    id.span,
+                    format!("the search identifier `{name}` is an empty mapping"),
+                );
+            }
+        }
+        Shape::Seq(seq) => {
+            let items = model::items(&seq);
+            if items.is_empty() {
+                sink.error(
+                    code,
+                    id.span,
+                    format!("the search identifier `{name}` is an empty list"),
+                );
+                return;
+            }
+            let maps = items.iter().filter(|i| matches!(i, Shape::Map(_))).count();
+            let scalars = items
+                .iter()
+                .filter(|i| matches!(i, Shape::Scalar(_)))
+                .count();
+            for item in &items {
+                match item {
+                    Shape::Seq(_) => sink.error(
+                        code,
+                        item.span().unwrap_or(id.span),
+                        format!("the search identifier `{name}` holds a list in a list"),
+                    ),
+                    Shape::Map(m) if model::entries(m).is_empty() => sink.error(
+                        code,
+                        item.span().unwrap_or(id.span),
+                        format!("the search identifier `{name}` holds an empty mapping"),
+                    ),
+                    _ => {}
+                }
+            }
+            if maps > 0 && scalars > 0 {
+                sink.error(
+                    code,
+                    id.span,
+                    format!(
+                        "the search identifier `{name}` mixes mappings and plain values in one list"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Field keys
+// ---------------------------------------------------------------------------------------------
+
+/// A value a field key applies to.
+enum Val {
+    Scalar(Scalar),
+    /// An alias: its type is unknown and no check looks through it.
+    Alias,
+}
+
+/// The pySigma long names of the regular expression flags.
+fn canonical(modifier: &str) -> &str {
+    match modifier {
+        "ignorecase" => "i",
+        "multiline" => "m",
+        "dotall" => "s",
+        other => other,
+    }
+}
+
+/// The values of a field entry: a scalar, or the scalars of a list. A mapping, or a list in a
+/// list, is the error `sigma_attribute_type` (reported once) and has no values.
+fn values(entry_key: ByteSpan, shape: &Shape, sink: &mut Sink) -> Vec<Val> {
+    let bad = |sink: &mut Sink, span: ByteSpan, what: &str| {
+        sink.error(
+            codes::SIGMA_ATTRIBUTE_TYPE,
+            span,
+            format!("a field value is a plain value or a list of them, not {what}"),
+        );
+    };
+    match shape {
+        Shape::Missing => vec![Val::Scalar(Scalar {
+            ty: Type::Null,
+            text: String::new(),
+            span: entry_key,
+        })],
+        Shape::Scalar(s) => vec![Val::Scalar(s.clone())],
+        Shape::Alias(_) | Shape::Condition(_) => vec![Val::Alias],
+        Shape::Map(m) => {
+            bad(sink, shape.span().unwrap_or(entry_key), "a mapping");
+            let _ = m;
+            Vec::new()
+        }
+        Shape::Seq(seq) => {
+            let mut out = Vec::new();
+            for item in model::items(seq) {
+                match item {
+                    Shape::Scalar(s) => out.push(Val::Scalar(s)),
+                    Shape::Alias(_) | Shape::Condition(_) => out.push(Val::Alias),
+                    Shape::Missing => out.push(Val::Scalar(Scalar {
+                        ty: Type::Null,
+                        text: String::new(),
+                        span: entry_key,
+                    })),
+                    Shape::Map(_) => bad(sink, item.span().unwrap_or(entry_key), "a mapping"),
+                    Shape::Seq(_) => {
+                        bad(sink, item.span().unwrap_or(entry_key), "a list in a list");
+                    }
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Whether `text` has a `*` or a `?` a backslash does not escape.
+pub(crate) fn has_wildcard(text: &str) -> bool {
+    let mut escaped = false;
+    for c in text.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '*' || c == '?' {
+            return true;
+        }
+    }
+    false
+}
+
+/// One field entry of a search identifier: its modifiers, its values, its name.
+fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) {
+    let Some(ast::EntryKey::FieldKey(key)) = entry.key() else {
+        return;
+    };
+    let key = FieldKey::of(&key);
+    let shape = Shape::of(entry.value());
+    let vals = values(key.span, &shape, sink);
+    // The modifiers, each as the specification names it.
+    let mods: Vec<(&str, ByteSpan)> = key
+        .modifiers
+        .iter()
+        .map(|(m, s)| (canonical(m), *s))
+        .collect();
+    let mut unknown = false;
+    for ((written, _), (name, span)) in key.modifiers.iter().zip(&mods) {
+        if ctx.spec.modifier(name).is_none() {
+            unknown = true;
+            sink.suggest(
+                codes::SIGMA_UNKNOWN_MODIFIER,
+                Severity::Error,
+                *span,
+                format!("`{written}` is not a Sigma modifier"),
+                ctx.spec.suggest_modifier(written).map(|m| m.name.as_str()),
+            );
+        } else if ctx.dialect == Dialect::HarfangLab && !ctx.catalog.accepts_modifier(name) {
+            sink.warning(
+                codes::SIGMA_MODIFIER_UNSUPPORTED,
+                *span,
+                format!("HarfangLab's Sigma engine does not list the modifier `{written}`"),
+            );
+        }
+    }
+    if !unknown {
+        combinations(ctx, &mods, &vals, sink);
+    }
+    unknown_field(ctx, ls, &key, sink);
+}
+
+/// A field name outside the log source's fields.
+fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
+    let (Some((name, span)), Some(fields)) = (&key.name, ls.fields) else {
+        return;
+    };
+    if fields.contains(name) {
+        return;
+    }
+    let severity = match ctx.dialect {
+        Dialect::Standard => Severity::Hint,
+        Dialect::HarfangLab => Severity::Warning,
+    };
+    sink.suggest(
+        codes::SIGMA_UNKNOWN_FIELD,
+        severity,
+        *span,
+        format!("`{name}` is not a field of the {} log source", ls.name),
+        fields.suggest(name).map(|f| f.name.as_str()),
+    );
+}
+
+/// The modifiers of one key against each other and against its values.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rule per combination, in the spec's order"
+)]
+fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut Sink) {
+    let code = codes::SIGMA_MODIFIER_COMBINATION;
+    let has = |name: &str| mods.iter().any(|(m, _)| *m == name);
+    let any_of = |names: &[&str]| mods.iter().any(|(m, _)| names.contains(m));
+    let scalars = || {
+        vals.iter().filter_map(|v| match v {
+            Val::Scalar(s) => Some(s),
+            Val::Alias => None,
+        })
+    };
+    for (i, (name, span)) in mods.iter().enumerate() {
+        // `re` and `cidr` start the chain.
+        if i > 0 && matches!(*name, "re" | "cidr") {
+            sink.error(code, *span, format!("`{name}` must be the first modifier"));
+        }
+        if let Some(modifier) = ctx.spec.modifier(name) {
+            let before = mods.get(..i).unwrap_or_default();
+            for required in &modifier.requires {
+                if !before.iter().any(|(m, _)| m == required) {
+                    sink.error(
+                        code,
+                        *span,
+                        format!("`{name}` is a flag of `{required}`, which has to come before it"),
+                    );
+                }
+            }
+            let after = mods.get(i + 1..).unwrap_or_default();
+            if !modifier.requires_any.is_empty()
+                && !after
+                    .iter()
+                    .any(|(m, _)| modifier.requires_any.iter().any(|r| r == m))
+            {
+                sink.warning(
+                    code,
+                    *span,
+                    format!("`{name}` is followed by `base64` or `base64offset`: alone it encodes nothing a log holds"),
+                );
+            }
+        }
+    }
+    // Two comparisons.
+    let comparisons: Vec<&(&str, ByteSpan)> = mods
+        .iter()
+        .filter(|(m, _)| matches!(*m, "lt" | "lte" | "gt" | "gte"))
+        .collect();
+    if let Some((name, span)) = comparisons.get(1) {
+        sink.error(
+            code,
+            *span,
+            format!("`{name}` is a second comparison on one field"),
+        );
+    }
+    // A base64 after a modifier that adds wildcards.
+    for (i, (name, span)) in mods.iter().enumerate() {
+        if matches!(*name, "base64" | "base64offset")
+            && mods
+                .get(..i)
+                .unwrap_or_default()
+                .iter()
+                .any(|(m, _)| matches!(*m, "contains" | "startswith" | "endswith"))
+        {
+            sink.error(
+                code,
+                *span,
+                format!(
+                    "`{name}` after a modifier that adds wildcards matches nothing: put it first"
+                ),
+            );
+        }
+    }
+    // `all` over one value.
+    if let Some((_, span)) = mods.iter().find(|(m, _)| *m == "all")
+        && vals.len() == 1
+    {
+        sink.warning(
+            code,
+            *span,
+            "`all` joins two or more values: this field has one".to_owned(),
+        );
+    }
+    // The values.
+    let numeric = any_of(&[
+        "lt", "lte", "gt", "gte", "minute", "hour", "day", "week", "month", "year",
+    ]);
+    for s in scalars() {
+        if has("exists") && s.ty != Type::Bool {
+            sink.error(
+                code,
+                s.span,
+                format!("`exists` takes true or false, not {}", s.ty.name()),
+            );
+        }
+        if numeric && !s.ty.is_number() {
+            sink.error(
+                code,
+                s.span,
+                format!(
+                    "a comparison takes a number (unquoted), not {}",
+                    s.ty.name()
+                ),
+            );
+        }
+        if any_of(&["contains", "startswith", "endswith", "windash"]) && s.ty.is_number() {
+            sink.error(
+                code,
+                s.span,
+                "a string modifier takes text: quote the number".to_owned(),
+            );
+        }
+        if any_of(&["fieldref", "re"]) && s.ty != Type::Str {
+            sink.error(
+                code,
+                s.span,
+                format!(
+                    "`{}` takes a string, not {}",
+                    if has("re") { "re" } else { "fieldref" },
+                    s.ty.name()
+                ),
+            );
+        }
+        if any_of(&["base64", "base64offset"]) && s.ty == Type::Str && has_wildcard(&s.text) {
+            sink.error(code, s.span, "a base64 value has no wildcard".to_owned());
+        }
+        if s.ty == Type::Str {
+            if has("re") {
+                regex(s, sink);
+            }
+            if has("cidr") && !is_network(&s.text) {
+                sink.error(
+                    codes::SIGMA_INVALID_CIDR,
+                    s.span,
+                    format!("`{}` is not an IPv4 or IPv6 network", s.text),
+                );
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Regular expressions and networks
+// ---------------------------------------------------------------------------------------------
+
+/// The longest regular expression the engine compiles to check it.
+const MAX_REGEX: usize = 64 * 1024;
+
+/// A `re` value: it has to compile; an inline flag group and a lazy quantifier load but are not
+/// in the appendix's list.
+fn regex(value: &Scalar, sink: &mut Sink) {
+    let pattern = value.text.as_str();
+    if pattern.len() > MAX_REGEX {
+        return;
+    }
+    let built = regex::RegexBuilder::new(pattern)
+        .size_limit(1 << 20)
+        .nest_limit(128)
+        .build();
+    match built {
+        Err(regex::Error::Syntax(message)) => {
+            let first = message.lines().last().unwrap_or("").trim();
+            sink.error(
+                codes::SIGMA_INVALID_REGEX,
+                value.span,
+                format!("not a regular expression: {first}"),
+            );
+        }
+        // A pattern too big to build is valid, only large.
+        Err(_) => {}
+        Ok(_) => {
+            if has_inline_flags(pattern) {
+                sink.warning(
+                    codes::SIGMA_INVALID_REGEX,
+                    value.span,
+                    "an inline flag group such as `(?i)` is not in the appendix: use the `i`, `m` and `s` modifiers".to_owned(),
+                );
+            }
+            if has_lazy_quantifier(pattern) {
+                sink.warning(
+                    codes::SIGMA_INVALID_REGEX,
+                    value.span,
+                    "a lazy quantifier (`.*?`) is not in the appendix's list of regular expression constructs".to_owned(),
+                );
+            }
+        }
+    }
+}
+
+/// Whether the pattern has a group that sets flags: `(?i)`, `(?s:`, `(?-i)`.
+fn has_inline_flags(pattern: &str) -> bool {
+    let mut escaped = false;
+    let mut in_class = false;
+    let bytes = pattern.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match b {
+            b'\\' => escaped = true,
+            b'[' => in_class = true,
+            b']' => in_class = false,
+            b'(' if !in_class && bytes.get(i + 1) == Some(&b'?') => {
+                let rest = bytes.get(i + 2..).unwrap_or_default();
+                let flags = rest
+                    .iter()
+                    .take_while(|c| matches!(c, b'i' | b'm' | b's' | b'x' | b'U' | b'u' | b'-'))
+                    .count();
+                if flags > 0 && matches!(rest.get(flags), Some(b')' | b':')) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the pattern has a quantifier made lazy by a `?` after it: `*?`, `+?`, `??`, `}?`.
+fn has_lazy_quantifier(pattern: &str) -> bool {
+    let mut escaped = false;
+    let mut in_class = false;
+    let mut previous = 0u8;
+    for &b in pattern.as_bytes() {
+        if escaped {
+            escaped = false;
+            previous = b'a';
+            continue;
+        }
+        match b {
+            b'\\' => escaped = true,
+            b'[' if !in_class => in_class = true,
+            b']' if in_class => in_class = false,
+            b'?' if !in_class && matches!(previous, b'*' | b'+' | b'?' | b'}') => return true,
+            _ => {}
+        }
+        // A `(?` is a group, not a quantifier: the `?` after it changes nothing.
+        previous = if b == b'?' && previous == b'(' {
+            b'a'
+        } else {
+            b
+        };
+    }
+    false
+}
+
+/// An IPv4 or IPv6 network (`10.0.0.0/8`, `fc00::/7`) or a single address.
+pub(crate) fn is_network(text: &str) -> bool {
+    let (address, length) = match text.split_once('/') {
+        Some((a, l)) => (a, Some(l)),
+        None => (text, None),
+    };
+    let Ok(ip) = address.parse::<IpAddr>() else {
+        return false;
+    };
+    let Some(length) = length else {
+        return true;
+    };
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    !length.is_empty()
+        && length.bytes().all(|c| c.is_ascii_digit())
+        && length.parse::<u8>().is_ok_and(|n| n <= max)
+}

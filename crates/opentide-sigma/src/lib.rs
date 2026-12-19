@@ -18,14 +18,18 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
 pub mod assist;
+mod attributes;
 mod catalog_model;
 mod check;
+mod condition;
 mod errors;
 mod highlight;
 mod lexer;
+mod logsource;
 mod model;
 mod parser;
 mod resolve;
+mod search;
 mod syntax;
 
 /// The typed AST of `sigma.ungram`, written by `cargo xtask codegen`.
@@ -151,9 +155,7 @@ pub fn analyze(source: &str, dialect: Dialect) -> AnalyzeResult {
     // One walk for the checks and the highlight (ADR 0014 §5a).
     let findings = check::walk(
         &root,
-        source,
-        dialect,
-        &broken.documents,
+        Some((dialect, &broken.documents)),
         |span, capture| {
             spans.push((span, capture.name()));
         },
@@ -186,7 +188,7 @@ pub fn analyze(source: &str, dialect: Dialect) -> AnalyzeResult {
 pub fn findings(source: &str, dialect: Dialect) -> Vec<Finding> {
     let (root, parse) = parser::parse(source);
     let broken = errors::per_document(&root, &parse.errors, source);
-    check::walk(&root, source, dialect, &broken.documents, |_, _| {})
+    check::walk(&root, Some((dialect, &broken.documents)), |_, _| {})
 }
 
 /// The highlight tokens of `source`.
@@ -203,7 +205,7 @@ pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
 pub fn highlight_captures(source: &str) -> Vec<(ByteSpan, &'static str)> {
     let (root, _) = parser::parse(source);
     let mut spans: Vec<(ByteSpan, &'static str)> = Vec::new();
-    check::walk(&root, source, Dialect::Standard, &[], |span, capture| {
+    check::walk(&root, None, |span, capture| {
         spans.push((span, capture.name()));
     });
     spans

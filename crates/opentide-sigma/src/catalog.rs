@@ -67,6 +67,10 @@ pub struct Spec {
     modifiers: Vec<Modifier>,
     attribute_index: HashMap<(Document, String), usize>,
     modifier_index: HashMap<String, usize>,
+    /// Edit-distance candidates, prepared on first use (ADR 0014 §1): the modifiers' names, and
+    /// per document kind the top-level attributes' (their indices into `attributes`).
+    modifier_candidates: OnceLock<Candidates>,
+    top_candidates: [OnceLock<(Vec<usize>, Candidates)>; 3],
 }
 
 impl Spec {
@@ -93,8 +97,46 @@ impl Spec {
                 modifiers,
                 attribute_index,
                 modifier_index,
+                modifier_candidates: OnceLock::new(),
+                top_candidates: [OnceLock::new(), OnceLock::new(), OnceLock::new()],
             }
         })
+    }
+
+    /// The modifier `name` most likely means, within a third of its length in edits
+    /// ([`suggest::max_edits`]).
+    pub fn suggest_modifier(&self, name: &str) -> Option<&Modifier> {
+        let candidates = self
+            .modifier_candidates
+            .get_or_init(|| Candidates::new(self.modifiers.iter().map(|m| m.name.as_str())));
+        candidates.closest(name).and_then(|i| self.modifiers.get(i))
+    }
+
+    /// The top-level attribute of a document kind that `name` most likely means.
+    pub fn suggest_top_level(&self, document: Document, name: &str) -> Option<&Attribute> {
+        let slot = match document {
+            Document::Detection => 0,
+            Document::Correlation => 1,
+            Document::Filter => 2,
+        };
+        let (indices, candidates) = self.top_candidates.get(slot)?.get_or_init(|| {
+            let indices: Vec<usize> = self
+                .attributes
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.document == document && !a.path.contains(['.', '[']))
+                .map(|(i, _)| i)
+                .collect();
+            let candidates = Candidates::new(
+                indices
+                    .iter()
+                    .filter_map(|&i| self.attributes.get(i))
+                    .map(|a| a.path.as_str()),
+            );
+            (indices, candidates)
+        });
+        let pick = candidates.closest(name)?;
+        self.attributes.get(*indices.get(pick)?)
     }
 
     /// The attribute at `path` (`logsource.product`, `related[].type`) of a document kind.
@@ -326,6 +368,35 @@ pub struct Catalog {
     /// HarfangLab's modifiers with their descriptions; `None` for the standard dialect, which
     /// accepts every modifier of the specification.
     dialect_modifiers: Option<Vec<DialectModifier>>,
+    /// Edit-distance candidates for products, categories and services, prepared on first use.
+    names: OnceLock<Names>,
+}
+
+/// A list of names with its prepared candidates.
+#[derive(Debug)]
+struct NameSet {
+    names: Vec<String>,
+    candidates: Candidates,
+}
+
+impl NameSet {
+    fn new(names: Vec<String>) -> Self {
+        let candidates = Candidates::new(names.iter().map(String::as_str));
+        NameSet { names, candidates }
+    }
+
+    fn closest(&self, name: &str) -> Option<&str> {
+        let i = self.candidates.closest(name)?;
+        self.names.get(i).map(String::as_str)
+    }
+}
+
+/// The names a log source's product, category and service are suggested from.
+#[derive(Debug)]
+struct Names {
+    products: NameSet,
+    /// Per product (`None`: the rows with no product), its categories and its services.
+    per_product: Vec<(Option<String>, NameSet, NameSet)>,
 }
 
 impl Catalog {
@@ -388,6 +459,7 @@ impl Catalog {
             entries,
             field_summaries,
             dialect_modifiers: None,
+            names: OnceLock::new(),
         }
     }
 
@@ -426,6 +498,7 @@ impl Catalog {
             entries,
             field_summaries: HashMap::new(),
             dialect_modifiers: Some(modifiers),
+            names: OnceLock::new(),
         }
     }
 
@@ -578,6 +651,49 @@ impl Catalog {
         service: Option<&str>,
     ) -> Option<&FieldSet> {
         self.logsource(product, category, service)?.fields.as_ref()
+    }
+
+    fn names(&self) -> &Names {
+        self.names.get_or_init(|| Names {
+            products: NameSet::new(self.products.iter().map(|p| p.name.clone()).collect()),
+            per_product: self
+                .buckets
+                .iter()
+                .map(|(product, _)| {
+                    let own = |names: Vec<&str>| {
+                        NameSet::new(names.into_iter().map(str::to_owned).collect())
+                    };
+                    (
+                        product.clone(),
+                        own(self.categories(product.as_deref())),
+                        own(self.services(product.as_deref())),
+                    )
+                })
+                .collect(),
+        })
+    }
+
+    /// The product `name` most likely means.
+    pub fn suggest_product(&self, name: &str) -> Option<&str> {
+        self.names().products.closest(name)
+    }
+
+    /// The category of `product` that `name` most likely means.
+    pub fn suggest_category(&self, product: Option<&str>, name: &str) -> Option<&str> {
+        self.names()
+            .per_product
+            .iter()
+            .find(|(p, _, _)| p.as_deref() == product)
+            .and_then(|(_, categories, _)| categories.closest(name))
+    }
+
+    /// The service of `product` that `name` most likely means.
+    pub fn suggest_service(&self, product: Option<&str>, name: &str) -> Option<&str> {
+        self.names()
+            .per_product
+            .iter()
+            .find(|(p, _, _)| p.as_deref() == product)
+            .and_then(|(_, _, services)| services.closest(name))
     }
 
     /// What a product is.
