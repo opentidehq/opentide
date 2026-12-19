@@ -151,14 +151,14 @@ deploy-plan = 293931346
 deploy-plan_allocations = 1667239
 
 [sigma]
-analyze_corpus = 3068459
+analyze_corpus = 3070547
 analyze_corpus_allocations = 10567
-analyze_external = 2781149
-analyze_external_allocations = 7176
-parse_corpus = 1627403
+analyze_external = 38680652
+analyze_external_allocations = 79406
+parse_corpus = 1629811
 parse_corpus_allocations = 3858
-parse_external = 1405288
-parse_external_allocations = 1497
+parse_external = 16537695
+parse_external_allocations = 12675
 
 [spl]
 analyze_corpus = 7024806
