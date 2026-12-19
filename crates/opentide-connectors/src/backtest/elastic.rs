@@ -1878,6 +1878,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn eql_replays_only_where_the_caller_says_it_can() {
+        assert!(replayable("prod", LanguageId::Eql, true).is_ok());
+        let error = replayable("prod", LanguageId::Eql, false).unwrap_err();
+        assert!(
+            matches!(&error, ConnectorError::Unsupported { .. }),
+            "{error:?}"
+        );
+        for language in [LanguageId::Lucene, LanguageId::Esql] {
+            assert!(replayable("prod", language, false).is_ok());
+        }
+    }
+
+    #[test]
     fn a_refused_native_call_is_named_for_elastic_only() {
         let refused = |platform: &str| {
             ConnectorError::refused(

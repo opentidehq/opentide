@@ -1743,6 +1743,40 @@ async fn a_201_whose_body_cannot_be_read_still_has_its_job_found_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_cancel_while_the_create_is_unanswered_does_not_stop_the_lookup_of_its_job() {
+    let stand = Stand::new().await;
+    stand
+        .on(
+            "POST",
+            JOBS,
+            answer("error_gateway_timeout").set_delay(Duration::from_millis(2_000)),
+        )
+        .await;
+    stand.list(&[("job-1", NAME)]).await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    let cancel = stand.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancel.cancel();
+    });
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(stand.cancel.is_cancelled());
+    // The lookup runs on a token of its own: the run's cancel does not cut it.
+    assert!(
+        !matches!(&error, ConnectorError::Inconclusive { message, .. } if *message == may_remain()),
+        "{error:?}"
+    );
+    assert_eq!(
+        stand.received().await,
+        [
+            format!("POST {JOBS}"),
+            format!("GET {JOBS}"),
+            format!("DELETE {JOB}")
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_lookup_that_fails_says_a_job_named_so_may_remain() {
     for status in [500_u16, 404, 403] {
         let stand = Stand::new().await;

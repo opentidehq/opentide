@@ -319,6 +319,15 @@ fn a_falco_definition_is_read_by_its_recorded_id_and_only_read() {
     let found = found.unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].audit.state, AuditState::InSync);
+    // The report names the entry by `{kind, name, append}`.
+    assert_eq!(
+        found[0].key,
+        Json::object([
+            ("kind", Json::str("macro")),
+            ("name", Json::str("spawned_hook")),
+            ("append", Json::Bool(false)),
+        ])
+    );
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert!(
         seen[0].starts_with("GET ") && seen[0].ends_with(MACRO_URL),

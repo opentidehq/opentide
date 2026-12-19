@@ -422,6 +422,17 @@ mod tests {
             "five length bytes"
         );
         assert_eq!(der_element(&[0x1f, 0x01, 0x00]), None, "a high tag number");
+        // A length of five bytes is refused even when its value would fit; four are read.
+        assert_eq!(
+            der_element(&[0x04, 0x85, 0, 0, 0, 0, 0x01, 0xaa]),
+            None,
+            "five length bytes, the first four zero"
+        );
+        assert_eq!(
+            der_element(&[0x04, 0x84, 0, 0, 0, 0x01, 0xaa]),
+            Some((0x04, &[0xaa][..], &[][..])),
+            "four length bytes"
+        );
         assert_eq!(
             der_element(&[0x30, 0x02, 0x01]),
             None,

@@ -1,0 +1,24 @@
+{
+  "synthetic": "synthetic: shaped from Exabeam's documentation, not recorded from a tenant (issue 18 records them)",
+  "status": 200,
+  "body": {
+    "totalRows": 3,
+    "rows": [
+      {
+        "approxLogTime": "2026-12-01T09:59:59Z",
+        "user": "alice",
+        "opentide_count": 100
+      },
+      {
+        "approxLogTime": "2026-12-01T10:00:00Z",
+        "user": "alice",
+        "opentide_count": 7
+      },
+      {
+        "approxLogTime": "2026-12-01T10:08:00Z",
+        "user": "alice",
+        "opentide_count": 200
+      }
+    ]
+  }
+}

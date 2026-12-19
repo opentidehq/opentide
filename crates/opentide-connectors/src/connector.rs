@@ -1762,9 +1762,8 @@ impl AuditError {
             ConnectorError::Answer { status, .. } => match *status {
                 // An answer that could not be read is classed by its status
                 // when it is an error status (a sign-in answered `503` is an
-                // unavailable tenant).
-                Some(status) if !(200..300).contains(&status) => Self::answered(status),
-                Some(status) => Self::with_status(AuditFailure::Unreadable, status),
+                // unavailable tenant); a `2xx` stays unreadable.
+                Some(status) => Self::answered(status),
                 None => Self::new(AuditFailure::Unreadable),
             },
             ConnectorError::MissingCredential { .. } => Self::new(AuditFailure::Credentials),
