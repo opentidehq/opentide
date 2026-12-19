@@ -645,6 +645,10 @@ pub(crate) fn splice(source: &str, lexemes: &[Lexeme], splits: &[Split]) -> Vec<
                 }
                 match split.kind {
                     SplitKind::Key => split_key(&mut out, b, s_in, e_in),
+                    SplitKind::Condition if quoted => {
+                        let double = l.kind == K::DQUOTED.raw();
+                        split_quoted_condition(&mut out, source, s_in, e_in, double);
+                    }
                     SplitKind::Condition => split_condition(&mut out, b, s_in, e_in),
                 }
                 if quoted {
@@ -756,13 +760,126 @@ fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
     }
 }
 
-/// Whether a quoted scalar `kind` with this text is a whole condition (no escape: a backslash
-/// in a double-quoted one, `''` in a single-quoted one): otherwise it stays one token.
-pub(crate) fn quoted_without_escape(kind: K, text: &str) -> bool {
-    let inner = text.get(1..text.len().saturating_sub(1)).unwrap_or("");
-    match kind {
-        K::DQUOTED => !inner.contains('\\'),
-        K::SQUOTED => !inner.contains("''"),
-        _ => true,
+/// A quoted condition's inside as tokens, its escapes read first: `"sel and \x41"` is the words
+/// `sel`, `and` and `A`, the last written with four characters. YAML reads the escapes before
+/// the condition grammar reads the words, so the tokens are cut from the text as the grammar
+/// sees it and each covers the source characters it came from; the tree stays the source.
+fn split_quoted_condition(
+    out: &mut Vec<Lexeme>,
+    source: &str,
+    start: usize,
+    end: usize,
+    double: bool,
+) {
+    let body = source.get(start..end).unwrap_or_default();
+    // Without an escape the body is its own text.
+    if !(if double {
+        body.contains('\\')
+    } else {
+        body.contains("''")
+    }) {
+        split_condition(out, source.as_bytes(), start, end);
+        return;
     }
+    let mut at = Vec::with_capacity(body.len() + 1);
+    let text = if double {
+        read_escapes(body, Some(&mut at))
+    } else {
+        read_quotes(body, Some(&mut at))
+    };
+    let mut pieces = Vec::new();
+    split_condition(&mut pieces, text.as_bytes(), 0, text.len());
+    for piece in pieces {
+        let (s, e) = (
+            usize::from(piece.range.start()),
+            usize::from(piece.range.end()),
+        );
+        let (Some(&from), Some(&to)) = (at.get(s), at.get(e)) else {
+            continue;
+        };
+        out.push(Lexeme {
+            kind: piece.kind,
+            range: range(start + from, start + to),
+        });
+    }
+}
+
+/// A double-quoted scalar's body with its escapes read: `\\`, `\"`, `\n`, `\t`, `\xNN` and
+/// `\uNNNN`; any other escape is kept as written. With `at`, where each byte of the result
+/// stands in `body`, and one more entry, `body`'s length.
+pub(crate) fn read_escapes(body: &str, mut at: Option<&mut Vec<usize>>) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut put = |out: &mut String, c: char, from: usize| {
+        if let Some(at) = at.as_deref_mut() {
+            at.extend(std::iter::repeat_n(from, c.len_utf8()));
+        }
+        out.push(c);
+    };
+    let mut i = 0;
+    while let Some(rest) = body.get(i..).filter(|r| !r.is_empty()) {
+        let mut chars = rest.chars();
+        let c = chars.next().unwrap_or('\\');
+        if c != '\\' {
+            put(&mut out, c, i);
+            i += c.len_utf8();
+            continue;
+        }
+        let mut read = |decoded: char, width: usize| {
+            put(&mut out, decoded, i);
+            i += width;
+        };
+        match chars.next() {
+            Some('n') => read('\n', 2),
+            Some('t') => read('\t', 2),
+            Some('\\') => read('\\', 2),
+            Some('"') => read('"', 2),
+            Some(marker @ ('x' | 'u')) => {
+                let width = if marker == 'x' { 2 } else { 4 };
+                let hex = chars.as_str().get(..width).unwrap_or("");
+                let decoded = (hex.len() == width && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .then(|| u32::from_str_radix(hex, 16).ok().and_then(char::from_u32))
+                    .flatten();
+                match decoded {
+                    Some(decoded) => read(decoded, 2 + width),
+                    None => {
+                        read('\\', 1);
+                        read(marker, 1);
+                    }
+                }
+            }
+            Some(other) => {
+                read('\\', 1);
+                read(other, other.len_utf8());
+            }
+            None => read('\\', 1),
+        }
+    }
+    if let Some(at) = at {
+        at.push(body.len());
+    }
+    out
+}
+
+/// A single-quoted scalar's body with its `''` read as one quote; with `at` as in
+/// [`read_escapes`].
+pub(crate) fn read_quotes(body: &str, mut at: Option<&mut Vec<usize>>) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut i = 0;
+    while let Some(rest) = body.get(i..).filter(|r| !r.is_empty()) {
+        let c = rest.chars().next().unwrap_or('\'');
+        let width = if rest.starts_with("''") {
+            2
+        } else {
+            c.len_utf8()
+        };
+        if let Some(at) = at.as_deref_mut() {
+            at.extend(std::iter::repeat_n(i, c.len_utf8()));
+        }
+        out.push(c);
+        i += width;
+    }
+    if let Some(at) = at {
+        at.push(body.len());
+    }
+    out
 }

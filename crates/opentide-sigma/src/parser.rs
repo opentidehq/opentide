@@ -16,6 +16,7 @@
 //! that stays whole (a quoted condition with an escape) is one token of its node.
 
 use crate::lexer::{self, Split, SplitKind};
+use crate::model;
 use crate::resolve;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
@@ -786,9 +787,7 @@ fn is_condition_start(p: &P<'_>) -> bool {
 fn condition(p: &mut P<'_>, m: Marker) {
     match p.k(0) {
         K::PLAIN | K::SQUOTED | K::DQUOTED => {
-            if p.k(0) == K::PLAIN || lexer::quoted_without_escape(p.k(0), p.text(0)) {
-                p.record(SplitKind::Condition);
-            }
+            p.record(SplitKind::Condition);
             p.bump();
             p.complete(m, K::CONDITION);
             return;
@@ -837,7 +836,7 @@ fn condition(p: &mut P<'_>, m: Marker) {
 /// Whether the token `n` ahead is the NAME `word`, exactly: the condition's keywords are lower
 /// case and `AND` is an identifier, as pySigma's `Keyword`s are.
 fn is_word(p: &P<'_>, n: usize, word: &str) -> bool {
-    p.k(n) == K::NAME && p.text(n) == word
+    p.k(n) == K::NAME && model::word(p.text(n)) == word
 }
 
 fn or_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
@@ -896,7 +895,7 @@ fn atom(p: &mut P<'_>) -> Option<CompletedMarker> {
             // and not two operands in a row.
             let quantifier = is_word(p, 0, "all")
                 || is_word(p, 0, "any")
-                || p.text(0).bytes().all(|c| c.is_ascii_digit());
+                || model::word(p.text(0)).bytes().all(|c| c.is_ascii_digit());
             if quantifier && is_word(p, 1, "of") {
                 return Some(of_expr(p));
             }
@@ -936,7 +935,7 @@ fn of_expr(p: &mut P<'_>) -> CompletedMarker {
     } else {
         // pySigma's quantifiers are `1`, `any` and `all`: neither Sigma 2.1.0 nor pySigma has
         // `2 of`, and `01` is not `1`.
-        if p.text(0) != "1" {
+        if model::word(p.text(0)) != "1" {
             p.error("a quantifier is `1`, `any` or `all`: Sigma has no other number before `of`");
         }
         K::NUMBER

@@ -55,41 +55,18 @@ pub(crate) fn unquote(kind: K, text: &str) -> Cow<'_, str> {
 
 /// A double-quoted scalar's body with its escapes read.
 fn read_escapes(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('\\') => out.push('\\'),
-            Some('"') => out.push('"'),
-            Some(marker @ ('x' | 'u')) => {
-                let width = if marker == 'x' { 2 } else { 4 };
-                let rest = chars.as_str();
-                let hex = rest.get(..width).unwrap_or("");
-                match u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) {
-                    Some(decoded) if hex.len() == width => {
-                        out.push(decoded);
-                        chars = rest.get(width..).unwrap_or("").chars();
-                    }
-                    _ => {
-                        out.push('\\');
-                        out.push(marker);
-                    }
-                }
-            }
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
+    crate::lexer::read_escapes(body, None)
+}
+
+/// A condition word's text as the grammar reads it: a word cut out of a double-quoted condition
+/// may hold escapes (`"sel and \x41"`), and its text is the characters they stand for. A word of
+/// any other condition holds no backslash.
+pub(crate) fn word(raw: &str) -> Cow<'_, str> {
+    if raw.contains('\\') {
+        Cow::Owned(read_escapes(raw))
+    } else {
+        Cow::Borrowed(raw)
     }
-    out
 }
 
 /// A key's text with its quotes removed: what two keys are compared by.

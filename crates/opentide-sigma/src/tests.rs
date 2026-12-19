@@ -545,3 +545,87 @@ fn a_condition_word_is_ascii_alphanumerics_underscore_and_dash() {
         "{found:?}"
     );
 }
+
+/// A rule with the search identifiers `selection`, `filter` and `A`, and this condition.
+fn with_escaped(condition: &str) -> String {
+    format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    a: b\n  filter:\n    c: d\n  A:\n    e: f\n  condition: {condition}\n"
+    )
+}
+
+/// The codes of the diagnostics of a rule with this condition, hints apart.
+fn escaped_codes(condition: &str) -> Vec<String> {
+    crate::analyze(&with_escaped(condition), Dialect::Standard)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity != Severity::Hint)
+        .map(|d| d.code.clone())
+        .collect()
+}
+
+/// A quoted condition with an escape is read as the grammar reads its decoded text: YAML decodes
+/// the escapes first, so `\x41` is the identifier `A` and `\x61nd` is `and`. The tree is still the
+/// source, and a reference is checked, not a reason to call every identifier unused.
+#[test]
+fn a_quoted_condition_with_an_escape_is_read() {
+    for condition in [
+        r#""selection and \x41 and filter""#,
+        r#""selection and \u0041 and filter""#,
+        r#""selection \x61nd filter and A""#,
+        r#""selection and\x20filter and A""#,
+        r#""\nselection and not filter and A""#,
+        r#""selection\tand filter\nand A""#,
+        r#""selection and filter and A\n""#,
+        r#"'selection and filter and A'"#,
+    ] {
+        assert_eq!(
+            escaped_codes(condition),
+            Vec::<String>::new(),
+            "{condition}"
+        );
+        let source = with_escaped(condition);
+        assert_eq!(crate::debug_roundtrip(&source), (source, 0), "{condition}");
+    }
+    // The decoded name is the one that is compared, and the one the finding names.
+    let source = with_escaped(r#""selection and \x42""#);
+    let found = crate::findings(&source, Dialect::Standard);
+    let unknown: Vec<_> = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_IDENTIFIER)
+        .collect();
+    assert_eq!(unknown.len(), 1, "{found:?}");
+    assert!(unknown[0].message.contains("`B`"), "{}", unknown[0].message);
+    assert_eq!(
+        source.get(unknown[0].span.start..unknown[0].span.end),
+        Some(r"\x42")
+    );
+    // And a pattern: `\x2a` is a star.
+    assert!(
+        escaped_codes(r#""1 of sel\x65ction or filter or A""#)
+            .iter()
+            .all(|c| c != codes::SIGMA_UNUSED_IDENTIFIER)
+    );
+    assert!(escaped_codes(r#""1 of selecti\x2a and filter and A""#).is_empty());
+}
+
+/// What YAML or the grammar refuses in a quoted condition is the one `sigma_parse_error`, never
+/// an identifier called unused because the condition could not be read.
+#[test]
+fn a_quoted_condition_that_does_not_read_is_one_parse_error() {
+    for condition in [
+        "'it''s and selection'",
+        r#""selection and \q""#,
+        r#""selection and \x4""#,
+        r#""selection and \x41\x""#,
+        r#""selection and \u00e9""#,
+        r#""selection and \"""#,
+    ] {
+        assert_eq!(
+            escaped_codes(condition),
+            [codes::SIGMA_PARSE_ERROR],
+            "{condition}"
+        );
+        let source = with_escaped(condition);
+        assert_eq!(crate::debug_roundtrip(&source).0, source, "{condition}");
+    }
+}

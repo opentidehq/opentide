@@ -153,7 +153,7 @@ fn references(ids: &[Id], doc: &Doc, sink: &mut Sink) {
                 let Some(token) = r.name_token() else {
                     continue;
                 };
-                let name = token.text();
+                let name = &*model::word(token.text());
                 match by_name.get(name) {
                     Some(&i) => {
                         if let Some(u) = used.get_mut(i) {
@@ -208,7 +208,11 @@ fn references(ids: &[Id], doc: &Doc, sink: &mut Sink) {
                             .to_owned(),
                     );
                 }
-                let pattern = if them { "" } else { target.text() };
+                let pattern = if them {
+                    ""
+                } else {
+                    &*model::word(target.text())
+                };
                 let key = if them {
                     "them".to_owned()
                 } else {

@@ -383,7 +383,7 @@ fn more(n: usize) -> String {
 /// A search identifier named in a condition.
 fn hover_identifier(_ctx: &Ctx, token: &SyntaxToken) -> Option<String> {
     let (kind, top) = document_of(token)?;
-    let name = token.text();
+    let name = &*crate::model::word(token.text());
     identifiers(&top, kind)
         .into_iter()
         .rfind(|(n, _)| n == name)
@@ -393,7 +393,7 @@ fn hover_identifier(_ctx: &Ctx, token: &SyntaxToken) -> Option<String> {
 /// A pattern of `1 of selection_*`: the identifiers it selects.
 fn hover_pattern(_ctx: &Ctx, token: &SyntaxToken) -> Option<String> {
     let (kind, top) = document_of(token)?;
-    let pattern = token.text();
+    let pattern = &*crate::model::word(token.text());
     let names: Vec<String> = identifiers(&top, kind)
         .into_iter()
         .map(|(n, _)| n)
