@@ -1868,4 +1868,35 @@ mod tests {
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(labels, ["M::misfiled", "O2::new"]);
     }
+
+    #[test]
+    fn an_empty_string_or_sequence_at_the_top_is_not_written_so_metadata_uuid_is_the_identifier() {
+        for empty in ["''", "\"\"", "[]"] {
+            let object = index_object(
+                "/w/o.yaml",
+                &format!(
+                    "name: O\nuuid: {empty}\nmetadata:\n  uuid: {B}\n  schema: objective::1.1\nobjective:\n  signals:\n{}",
+                    def("bee", C)
+                ),
+            )
+            .unwrap();
+            assert_eq!(object.identifier.as_deref(), Some(B), "uuid: {empty}");
+        }
+        // A non-empty sequence is written but names nothing: no identifier.
+        let object = index_object(
+            "/w/o.yaml",
+            &format!(
+                "name: O\nuuid: [x]\nmetadata:\n  uuid: {B}\n  schema: objective::1.1\nobjective:\n  signals:\n{}",
+                def("bee", C)
+            ),
+        )
+        .unwrap();
+        assert_eq!(object.identifier, None);
+    }
+
+    #[test]
+    fn a_line_break_in_a_name_is_a_space_in_the_markdown() {
+        assert_eq!(escape("a\nb\r\nc"), "a b  c");
+        assert_eq!(escape("x_y"), "x\\_y");
+    }
 }

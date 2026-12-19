@@ -1556,4 +1556,78 @@ detection_model: 00000000-0000-4000-8002-000000000001
             refs.iter().map(|i| &i.label).collect::<Vec<_>>()
         );
     }
+
+    /// A host that holds one Splunk macro, defined as entry 3 of the file.
+    struct MacroHost(std::sync::Arc<opentide_core::splunk_macros::MacroWorkspace>);
+
+    impl WorkspaceHost for MacroHost {
+        fn document(&self, _uri: &str) -> Option<String> {
+            None
+        }
+        fn documents(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+        fn splunk_macros(
+            &self,
+        ) -> Option<std::sync::Arc<opentide_core::splunk_macros::MacroWorkspace>> {
+            Some(std::sync::Arc::clone(&self.0))
+        }
+    }
+
+    fn macro_host(origin: opentide_core::splunk_macros::Origin) -> MacroHost {
+        use opentide_core::splunk_macros::{Macro, MacroWorkspace, Sharing, Tenant};
+        MacroHost(std::sync::Arc::new(MacroWorkspace {
+            macros: vec![Macro {
+                name: "corp_m".to_owned(),
+                args: Vec::new(),
+                definition: "index=corp".to_owned(),
+                iseval: false,
+                validation: String::new(),
+                description: String::new(),
+                app: None,
+                sharing: Sharing::App,
+                tenants: vec!["prod".to_owned()],
+                origin,
+            }]
+            .into(),
+            tenants: vec![Tenant {
+                name: "prod".to_owned(),
+                app: "search".to_owned(),
+            }],
+            snapshots: std::collections::BTreeMap::new(),
+            path: "splunk.toml".to_owned(),
+        }))
+    }
+
+    /// A call in a Splunk rule's query hovers, completes and resolves to the
+    /// file's entry; the same query under another platform's block, and a
+    /// call that is not the cursor's, do not.
+    #[test]
+    fn a_splunk_rules_macro_call_hovers_completes_and_resolves_to_its_entry() {
+        use opentide_core::splunk_macros::Origin;
+        let host = macro_host(Origin::File(3));
+        let rule = "name: r\nconfigurations:\n  splunk:\n    query: '`corp_m` | head 1'\n";
+        let at = rule.find("corp_m").unwrap_or_default() + 2;
+        let md = hover(&host, LanguageId::TideYaml, rule, at).unwrap_or_default();
+        assert!(md.contains("corp_m"), "{md}");
+        assert!(md.contains("index=corp"), "{md}");
+        assert_eq!(splunk_macro_entry(&host, rule, at), Some(3));
+        // Off the call, the entry is none.
+        assert_eq!(splunk_macro_entry(&host, rule, rule.len() - 3), None);
+        // A macro the tenant's snapshot defines is no entry of the file.
+        let held = macro_host(Origin::Snapshot);
+        assert_eq!(splunk_macro_entry(&held, rule, at), None);
+        // Completion inside the call being typed.
+        let typing = "name: r\nconfigurations:\n  splunk:\n    query: '`corp_'\n";
+        let at = typing.find("`corp_").unwrap_or_default() + 6;
+        let labels: Vec<String> = completions(&host, LanguageId::TideYaml, typing, at)
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert!(labels.iter().any(|label| label == "corp_m"), "{labels:?}");
+        // Another platform's block resolves no Splunk macro.
+        let other = rule.replace("splunk:", "elastic:");
+        let at = other.find("corp_m").unwrap_or_default() + 2;
+        assert_eq!(splunk_macro_entry(&host, &other, at), None);
+    }
 }
