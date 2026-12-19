@@ -219,3 +219,393 @@ fn the_analysed_document_is_the_one_deploy_sends() {
         }
     }
 }
+
+// The scalars: deploy's serialiser decides, for each string, whether it is plain, single- or
+// double-quoted, or a block scalar (with an indentation indicator and a chomping one), and the
+// analysed document must write each the same way. The strings are the ones a review brought,
+// then every string of up to three characters from an alphabet of the characters that matter.
+
+use opentide_core::json::{Json, Object};
+
+/// `text` as a YAML double-quoted scalar, every character a YAML document may not hold written as
+/// an escape.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push('\t'),
+            '\u{0}'..='\u{1f}'
+            | '\u{7f}'..='\u{9f}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{feff}'
+            | '\u{fffe}'
+            | '\u{ffff}' => {
+                out.push_str(&format!("\\u{:04X}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// What deploy writes for a rule whose pieces are the given ones (`harfanglab::sigma_yaml` over the
+/// document `harfanglab::sigma` builds, without `status`).
+fn deployed_pieces(
+    description: &str,
+    value: &Json,
+    condition: &str,
+    false_positives: &[&str],
+    field: &str,
+    name: &str,
+) -> String {
+    let mut document = Object::new();
+    document.insert("title".into(), "T".into());
+    document.insert("id".into(), "00000000-0000-4000-8005-0000000007e1".into());
+    if !description.is_empty() {
+        document.insert("description".into(), description.into());
+    }
+    document.insert("author".into(), "Team".into());
+    let mut source = Object::new();
+    source.insert("category".into(), "process_creation".into());
+    source.insert("product".into(), "windows".into());
+    document.insert("logsource".into(), Json::Object(source));
+    let mut detection = Object::new();
+    let mut fields = Object::new();
+    fields.insert(field.into(), value.clone());
+    detection.insert(name.into(), Json::Object(fields));
+    detection.insert("condition".into(), condition.into());
+    document.insert("detection".into(), Json::Object(detection));
+    if !false_positives.is_empty() {
+        document.insert(
+            "falsepositives".into(),
+            Json::Array(false_positives.iter().map(|s| (*s).into()).collect()),
+        );
+    }
+    document.insert("level".into(), "informational".into());
+    harfanglab::sigma_yaml(&Json::Object(document)).unwrap()
+}
+
+/// The rule's text, each piece written as a double-quoted scalar.
+fn tide_pieces(
+    description: &str,
+    value: &str,
+    condition: &str,
+    false_positives: &[&str],
+    field: &str,
+    name: &str,
+) -> String {
+    let positives = if false_positives.is_empty() {
+        String::new()
+    } else {
+        let items: Vec<String> = false_positives.iter().map(|s| quoted(s)).collect();
+        format!("      false_positives: [{}]\n", items.join(", "))
+    };
+    let description = if description.is_empty() {
+        String::new()
+    } else {
+        format!("description: {}\n", quoted(description))
+    };
+    format!(
+        "name: T\nmetadata:\n  uuid: 00000000-0000-4000-8005-0000000007e1\n  schema: rule::1.0\n  \
+         author: Team\n{description}configurations:\n  harfanglab:\n    status: STAGING\n    sigma:\n      \
+         logsource:\n        category: process_creation\n        product: windows\n      selections:\n        \
+         - name: {}\n          field: {}\n          value: {value}\n      condition: {}\n{positives}",
+        quoted(name),
+        quoted(field),
+        quoted(condition),
+    )
+}
+
+/// Where a string is written: each place deploy's serialiser has a scalar.
+fn places(text: &str) -> Vec<(String, String, String)> {
+    let list = Json::Array(vec![text.into()]);
+    let list_yaml = format!("[{}]", quoted(text));
+    // (place, deployed, analysed)
+    vec![
+        (
+            "value".to_owned(),
+            deployed_pieces("", &text.into(), "s", &[], "Image", "s"),
+            tide_pieces("", &quoted(text), "s", &[], "Image", "s"),
+        ),
+        (
+            "description".to_owned(),
+            deployed_pieces(text, &"x".into(), "s", &[], "Image", "s"),
+            tide_pieces(text, &quoted("x"), "s", &[], "Image", "s"),
+        ),
+        (
+            "condition".to_owned(),
+            deployed_pieces("", &"x".into(), text, &[], "Image", "s"),
+            tide_pieces("", &quoted("x"), text, &[], "Image", "s"),
+        ),
+        (
+            "list items".to_owned(),
+            deployed_pieces("", &list, "s", &[text], "Image", "s"),
+            tide_pieces("", &list_yaml, "s", &[text], "Image", "s"),
+        ),
+        (
+            "field".to_owned(),
+            deployed_pieces("", &"x".into(), "s", &[], text, "s"),
+            tide_pieces("", &quoted("x"), "s", &[], text, "s"),
+        ),
+        (
+            "name".to_owned(),
+            deployed_pieces("", &"x".into(), "s", &[], "Image", text),
+            tide_pieces("", &quoted("x"), "s", &[], "Image", text),
+        ),
+    ]
+}
+
+/// The strings a review compared, and the ones the review's mismatches were found on.
+const TRICKY: &[&str] = &[
+    "a",
+    "",
+    " a",
+    "a ",
+    "a\nb",
+    "a\n",
+    "a\n\n",
+    "\na",
+    " a\nb",
+    "a\n b",
+    "a\tb",
+    "a\r\nb",
+    "é",
+    "a: b",
+    "a:",
+    "-",
+    "- a",
+    "-a",
+    "? a",
+    "?a",
+    "#a",
+    "a #b",
+    "a#b",
+    "*a",
+    "&a",
+    "!a",
+    "|a",
+    ">a",
+    "%a",
+    "@a",
+    "`a",
+    "'a",
+    "\"a",
+    "[a",
+    "]a",
+    "{a",
+    "}a",
+    ",a",
+    "a,b",
+    "a[b]",
+    "a{b}",
+    "yes",
+    "Yes",
+    "y",
+    "n",
+    "Y",
+    "N",
+    "NULL",
+    "~",
+    "1",
+    "1.0",
+    "1e3",
+    "1E3",
+    "1_0",
+    "0x1",
+    "0o7",
+    "0b1",
+    "1:30",
+    "10:61",
+    "1:3:5",
+    "2024-01-01",
+    "2024-1-1",
+    "2024-01-01 10:00:00",
+    "2024-01-01x",
+    ".inf",
+    ".NaN",
+    "nan",
+    "inf",
+    "+1",
+    "-1",
+    "+.5",
+    ".5",
+    "._5",
+    "5.",
+    "1.2.3",
+    "10.0.0.1",
+    "<<",
+    "=",
+    "--- a",
+    "---",
+    "...",
+    "... a",
+    "a\u{85}b",
+    "a\u{2028}b",
+    "a\u{feff}",
+    "\u{feff}a",
+    "a\u{7f}",
+    "a\u{a0}",
+    "\u{a0}a",
+    "a\u{1}",
+    "C:\\x",
+    "\\\\server",
+    "a\\b",
+    "\"",
+    "'",
+    "''",
+    "a'b",
+    "a\"b",
+    "a: ",
+    "a :b",
+    "a\n\nb",
+    "a\n  \nb",
+    "line1\nline2\n\n\n",
+    "a\t",
+    "\ta",
+    "true\nfalse",
+    "x\u{0}y",
+    "😀",
+    "a\u{2029}",
+    "\u{c}",
+    "a\u{b}b",
+    "a\u{fffe}",
+    "a\u{ffff}",
+    "0",
+    "00",
+    "08",
+    "09",
+    "0_",
+    "1__",
+    "+",
+    ".",
+    "-.",
+    "1e",
+    "1.e5",
+    "1.0e+5",
+    "1.0e5",
+    "0.",
+    "+0x1",
+    "-0b1",
+    "1:0",
+    "0:1",
+    "01:30",
+    "1:30.5",
+    "190:20:30.15",
+    "2001-12-14t21:59:43.10-05:00",
+    "2024-13-45",
+    "true ",
+    "on",
+    "OFF",
+    "oN",
+    "yES",
+    "#",
+    "\n",
+    "\n\n",
+    "\n \n",
+    "\n\na",
+    "\t\na",
+    " \n",
+    "a\n\t",
+    "a\n\n\n",
+    "2024-01-01 abc",
+    "2024-01-01 1:2:3",
+    "2024-01-01T1:2:3.5 +5",
+    "1_000",
+    "_1",
+    "1_",
+    "0x_1",
+    "0b1_0",
+    "1e_2",
+    "a,",
+    "a]",
+    "a}",
+    "a[",
+    "a{",
+    "a, b",
+    "k: [x]",
+    "- ",
+    "-\t",
+    "? ",
+    "?",
+    ":",
+    ": a",
+    ":a",
+    "a:b",
+    "a|b",
+    "a>b",
+    "a=b",
+    "@",
+    "`",
+    "!",
+    "&",
+    "*",
+    "%",
+    ",",
+    "[",
+    "]",
+    "{",
+    "}",
+    "|",
+    ">",
+    "\"a\"",
+    "'a'",
+    "a  b",
+    "a\\nb",
+];
+
+/// Every string of up to three characters over the characters that decide a scalar's style.
+fn generated() -> Vec<String> {
+    const ALPHABET: &[char] = &[
+        'a', '1', ' ', '\n', '-', '.', ':', '#', ',', '[', '?', '_', '\t', '"',
+    ];
+    let mut all = vec![String::new()];
+    let mut frontier = vec![String::new()];
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for base in &frontier {
+            for c in ALPHABET {
+                let mut text = base.clone();
+                text.push(*c);
+                next.push(text);
+            }
+        }
+        all.extend(next.iter().cloned());
+        frontier = next;
+    }
+    all
+}
+
+#[test]
+fn every_scalar_is_written_in_the_style_deploy_writes_it() {
+    let mut failures = Vec::new();
+    for text in TRICKY.iter().map(|s| (*s).to_owned()).chain(generated()) {
+        for (place, deployed, tide) in places(&text) {
+            let analysed = analysed_or_none(&tide);
+            if analysed.as_deref() != Some(deployed.as_str()) {
+                failures.push(format!(
+                    "{place} {text:?}\n--- deploy\n{deployed}--- analysed\n{}",
+                    analysed.unwrap_or_else(|| "<none>\n".to_owned())
+                ));
+            }
+        }
+    }
+    let shown = failures.len();
+    assert!(
+        failures.is_empty(),
+        "{shown} scalars differ; the first ones:\n{}",
+        failures.into_iter().take(6).collect::<Vec<_>>().join("\n")
+    );
+}
+
+/// The document the editor checks for the rule `text`, if it assembles one.
+fn analysed_or_none(text: &str) -> Option<String> {
+    extract_injections(text)
+        .into_iter()
+        .find(|query| query.language == LanguageId::Sigma)
+        .map(|query| query.inner)
+}

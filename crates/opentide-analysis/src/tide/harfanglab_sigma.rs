@@ -44,7 +44,7 @@
 use crate::tide::parts;
 use crate::tide::yaml::number_text;
 use crate::tide::yaml_scalar::{YamlKey, scalar_at};
-use crate::tide::yaml_write::{block_safe, escape_of, plain_key_safe, plain_value_safe};
+use crate::tide::yaml_write::{Style, escape_of, key_style_of, style_of};
 use crate::tide::yara::{
     Builder, Item, chomped, document, escapes_of, find, items, path, value_at,
 };
@@ -122,6 +122,9 @@ struct Assembly<'a> {
     /// The `sigma` key's byte: where text no field holds points.
     host: usize,
     b: Builder,
+    /// The source tokens a re-spelled scalar (`1.50`, written `1.5`; `True`, written `true`) stands
+    /// for as a whole: a range inside the text is the whole token in the file.
+    tokens: std::cell::RefCell<Vec<ByteSpan>>,
 }
 
 impl Assembly<'_> {
@@ -174,7 +177,8 @@ impl Assembly<'_> {
     }
 
     /// A piece of `text`, which the source writes as `at`'s scalar: byte for byte when it is
-    /// what is written, else every byte at the scalar's start.
+    /// what is written, else every byte at the scalar's start, and the scalar's whole source
+    /// token the one thing any range of it stands for.
     fn spelled(&self, p: &[&str], text: String, written: bool) -> Option<Piece> {
         let key = find(self.keys, p)?;
         let at = key.scalar?;
@@ -182,6 +186,9 @@ impl Assembly<'_> {
         let map = if source.text() == text {
             source.map().to_vec()
         } else {
+            self.tokens
+                .borrow_mut()
+                .push(ByteSpan::new(at, source.end().max(at + 1)));
             vec![at; text.len()]
         };
         Some(Piece {
@@ -269,49 +276,54 @@ impl Assembly<'_> {
         Some(entries)
     }
 
-    /// `text`, as a mapping value or key, written as deploy writes it: the pieces plain when
-    /// that reads back as the same string, else double-quoted; a value with line breaks as a
-    /// literal block when it can be. Returns whether a block scalar ended the line.
-    fn scalar_text(&mut self, pieces: &[Piece], key: bool, depth: usize, block_ok: bool) -> bool {
+    /// `pieces`, as a mapping value or key, written in the style deploy's serialiser picks for
+    /// the text they make ([`style_of`], [`key_style_of`]): plain, single- or double-quoted, or
+    /// a literal block. Returns whether a block scalar ended the line. `depth` is the level of
+    /// the key (or of the dash) that holds the scalar.
+    fn scalar_text(&mut self, pieces: &[Piece], key: bool, depth: usize) -> bool {
         let ctx = self.ctx_of(pieces);
         let full: String = pieces.iter().map(|p| p.text.as_str()).collect();
-        let safe = if key {
-            plain_key_safe(&full)
+        let style = if key {
+            key_style_of(&full)
         } else {
-            plain_value_safe(&full)
+            style_of(&full)
         };
-        if safe {
-            for p in pieces {
-                self.push(p);
-            }
-            return false;
-        }
-        let first_line = full.split('\n').next().unwrap_or_default();
-        let block = block_ok
-            && !key
-            && pieces.len() == 1
-            && full.contains('\n')
-            && block_safe(&full)
-            && !first_line.is_empty()
-            && !first_line.starts_with([' ', '\t']);
-        if block {
-            if let Some(piece) = pieces.first() {
-                self.block(piece, depth, &ctx);
-            }
-            return true;
-        }
-        self.generated("\"", &ctx);
-        for piece in pieces {
-            self.quoted(piece);
-        }
         let close = Ctx {
             host: pieces
                 .iter()
                 .rev()
                 .find_map(|p| p.map.last().copied())
                 .unwrap_or(ctx.host),
-            ..ctx
+            path: ctx.path.clone(),
         };
+        match (style, pieces) {
+            (Style::Plain, _) => {
+                for p in pieces {
+                    self.push(p);
+                }
+                return false;
+            }
+            (Style::Block { .. }, [piece]) => {
+                if let Some(header) = style.header() {
+                    self.block(piece, &header, depth, &ctx);
+                }
+                return true;
+            }
+            (Style::Single, _) => {
+                self.generated("'", &ctx);
+                for p in pieces {
+                    self.push(p);
+                }
+                self.generated("'", &close);
+                return false;
+            }
+            // A block that more than one piece make is not one deploy writes.
+            (Style::Double | Style::Block { .. }, _) => {}
+        }
+        self.generated("\"", &ctx);
+        for piece in pieces {
+            self.quoted(piece);
+        }
         self.generated("\"", &close);
         false
     }
@@ -348,16 +360,11 @@ impl Assembly<'_> {
         self.b.push(text, map, &piece.path, !piece.written);
     }
 
-    /// A literal block scalar: `|`, `|-` or `|+` by the line breaks it ends with, then its
-    /// lines, one level in. `depth` is the level of the key that holds it.
-    fn block(&mut self, piece: &Piece, depth: usize, ctx: &Ctx) {
-        let ends = piece.text.len() - piece.text.trim_end_matches('\n').len();
-        let chomp = match ends {
-            0 => "-",
-            1 => "",
-            _ => "+",
-        };
-        self.generated(&format!("|{chomp}\n"), ctx);
+    /// A literal block scalar: its `header` (`|`, then the indentation and chomping
+    /// indicators), then its lines, one level in; a line of nothing is empty, not indented.
+    /// `depth` is the level of the key that holds it.
+    fn block(&mut self, piece: &Piece, header: &str, depth: usize, ctx: &Ctx) {
+        self.generated(&format!("{header}\n"), ctx);
         let indent = INDENT.repeat(depth + 1);
         let mut at = 0;
         for line in piece.text.split_inclusive('\n') {
@@ -386,7 +393,7 @@ impl Assembly<'_> {
             self.ctx_of(value)
         };
         self.generated(&format!("{}{key}: ", INDENT.repeat(depth)), &ctx);
-        if !self.scalar_text(value, false, depth, true) {
+        if !self.scalar_text(value, false, depth) {
             self.generated("\n", &ctx);
         }
     }
@@ -407,7 +414,7 @@ impl Assembly<'_> {
         for item in items {
             let here = self.ctx_of(std::slice::from_ref(item));
             self.generated(&format!("{}- ", INDENT.repeat(depth)), &here);
-            if !self.scalar_text(std::slice::from_ref(item), false, depth, false) {
+            if !self.scalar_text(std::slice::from_ref(item), false, depth) {
                 self.generated("\n", &here);
             }
         }
@@ -428,7 +435,7 @@ impl Assembly<'_> {
         }
         let ctx = self.ctx_of(&key_pieces);
         self.generated(&INDENT.repeat(depth), &ctx);
-        self.scalar_text(&key_pieces, true, depth, false);
+        self.scalar_text(&key_pieces, true, depth);
         match &entry.value {
             Val::List(items) => {
                 self.generated(":", &ctx);
@@ -441,7 +448,7 @@ impl Assembly<'_> {
             }
             Val::Text(piece) => {
                 self.generated(": ", &ctx);
-                if !self.scalar_text(std::slice::from_ref(piece), false, depth, true) {
+                if !self.scalar_text(std::slice::from_ref(piece), false, depth) {
                     self.generated("\n", &ctx);
                 }
             }
@@ -507,7 +514,7 @@ impl Assembly<'_> {
             seen.push(&entry.name.text);
             let ctx = self.ctx_of(std::slice::from_ref(&entry.name));
             self.generated(INDENT, &ctx);
-            self.scalar_text(std::slice::from_ref(&entry.name), true, 1, false);
+            self.scalar_text(std::slice::from_ref(&entry.name), true, 1);
             self.generated(":\n", &ctx);
             for same in entries.iter().filter(|e| e.name.text == entry.name.text) {
                 self.field(2, same);
@@ -564,6 +571,7 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
             core: parts::Builder::new(),
             items: Vec::new(),
         },
+        tokens: std::cell::RefCell::new(Vec::new()),
     };
     let entries = assembly.entries()?;
     let condition = assembly.scalar(&[BLOCK[0], BLOCK[1], BLOCK[2], "condition"], true)?;
@@ -576,6 +584,7 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
         true,
     )?;
     assembly.document(&entries, &condition, [&category, &product]);
+    let tokens = assembly.tokens.into_inner();
     let Builder { core, items } = assembly.b;
     let (text, map, parts) = core.into_parts();
     let block_path = path(&BLOCK);
@@ -595,12 +604,17 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     }
     let start = real.iter().copied().min()?;
     let end = real.iter().copied().max()? + 1;
-    let decoded = escapes_of(
+    // A re-spelled scalar is plain (a number, a boolean), so no escape of its own overlaps the
+    // token that stands for it whole.
+    let mut decoded = escapes_of(
         source,
         keys.iter()
             .filter_map(|k| k.scalar)
             .chain(items.iter().copied()),
     );
+    decoded.extend(tokens);
+    decoded.sort_by_key(|e| (e.start, e.end));
+    decoded.dedup();
     Some(InjectedQuery {
         language: LanguageId::Sigma,
         platform: "harfanglab".into(),
@@ -843,6 +857,40 @@ mod tests {
         );
     }
 
+    /// A number or a boolean the file spells differently from deploy's text (`1.50`, `0x10`,
+    /// `True`) is the one token in the file: a range of any part of it, not just its first
+    /// byte.
+    #[test]
+    fn a_respelled_scalar_maps_to_its_whole_token() {
+        let block = "      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: a\n          field: Ratio\n          value: 1.50\n        - name: a\n          field: Mask\n          value: 0x10\n        - name: a\n          field: Flag\n          value: True\n        - name: a\n          field: Plain\n          value: 42\n      condition: a\n";
+        let source = rule(block);
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner.contains(
+                "        Ratio: 1.5\n        Mask: 16\n        Flag: true\n        Plain: 42\n"
+            ),
+            "{}",
+            inj.inner
+        );
+        let span_of = |at: usize, len: usize| {
+            let span = remap_span(&inj, ByteSpan::new(at, at + len));
+            &source[span.start..span.end]
+        };
+        let at = inj.inner.find("1.5").unwrap();
+        for (from, len) in [(0, 3), (0, 1), (1, 1), (2, 1), (1, 2), (0, 2)] {
+            assert_eq!(span_of(at + from, len), "1.50", "{from}+{len}");
+        }
+        let at = inj.inner.find("16").unwrap();
+        assert_eq!(span_of(at + 1, 1), "0x10");
+        assert_eq!(span_of(at, 2), "0x10");
+        let at = inj.inner.find("true").unwrap();
+        assert_eq!(span_of(at + 3, 1), "True");
+        assert_eq!(span_of(at, 4), "True");
+        // A number written as the text is: byte for byte, not the whole token.
+        let at = inj.inner.find("42").unwrap();
+        assert_eq!(span_of(at + 1, 1), "2");
+    }
+
     #[test]
     fn a_multi_line_condition_is_a_block_scalar() {
         let block = "      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: a\n          field: Image\n          value: x\n      condition: |\n        a\n        and not b\n";
@@ -855,6 +903,54 @@ mod tests {
             inj.inner
         );
         assert_eq!(source_of(&source, &inj, "and not b", 0), "and not b");
+    }
+
+    /// A list item with a line break is a literal block under its dash, as deploy writes it (an
+    /// indentation indicator when it starts with a blank), and each of its bytes maps to the
+    /// byte of the file it is.
+    #[test]
+    fn a_list_item_with_line_breaks_is_a_block_scalar_on_its_own_bytes() {
+        let block = "      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: a\n          field: CommandLine\n          modifiers: [contains, all]\n          value:\n            - |-\n              line one\n              line two\n            - \" lead\\nnext\"\n            - \"last\\n\"\n      condition: a\n      false_positives:\n        - |\n          fp one\n          fp two\n        - \"\\nfp three\"\n";
+        let source = rule(block);
+        let inj = assemble(&source).unwrap();
+        assert!(
+            inj.inner.contains(
+                "        CommandLine|contains|all:\n            - |-\n                line one\n                line two\n            - |4-\n                 lead\n                next\n            - |\n                last\n    condition: a\nfalsepositives:\n    - |\n        fp one\n        fp two\n    - |-\n\n        fp three\nlevel: high\n"
+            ),
+            "{}",
+            inj.inner
+        );
+        for (needle, nth) in [
+            ("line one", 0),
+            ("line two", 0),
+            ("lead", 0),
+            ("next", 0),
+            ("last", 0),
+            ("fp one", 0),
+            ("fp two", 0),
+            ("fp three", 0),
+        ] {
+            assert_eq!(source_of(&source, &inj, needle, nth), needle, "{needle}");
+        }
+        // A range inside a block item, off its start, is the bytes of the file it stands on.
+        let at = inj.inner.find("two\n            - |4-").unwrap();
+        let span = remap_span(&inj, ByteSpan::new(at, at + 3));
+        assert_eq!(&source[span.start..span.end], "two");
+        // The bytes the items write themselves are the file's (but a line break an escape stands
+        // for, which is a byte of the escape).
+        for part in inj.parts.iter().filter(|p| !p.synthetic) {
+            for at in part.start..part.end {
+                if inj.inner.as_bytes()[at] == b'\n' && source.as_bytes()[inj.host_map[at]] != b'\n'
+                {
+                    continue;
+                }
+                assert_eq!(
+                    inj.inner.as_bytes()[at],
+                    source.as_bytes()[inj.host_map[at]],
+                    "{at}"
+                );
+            }
+        }
     }
 
     #[test]
