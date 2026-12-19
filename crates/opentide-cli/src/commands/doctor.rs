@@ -3060,7 +3060,7 @@ mod tests {
         assert!(
             get("templates_fresh")[0]
                 .1
-                .starts_with("5 template(s) missing")
+                .starts_with("6 template(s) missing")
         );
         assert_eq!(get("schemas_fresh")[0].0, "warn");
         assert_eq!(report.outcome.status, Status::Issues);

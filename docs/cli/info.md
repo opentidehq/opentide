@@ -225,7 +225,7 @@ A file that did not load still has a row, so an editor can show it: its `load_er
 | `covers` | objective → threat | `objective.threats` |
 | `implements` | rule → objective or signal | `detection_model` |
 | `parent` | signal → parent signal | `objective.signals[].parent` |
-| `chains` | threat → threat, with `relation` as written (`preceeds`, or `sequence::preceeds`) | `threat.chaining` |
+| `chains` | threat → threat, with `relation` as written (`sequence::precedes`, or bare `precedes`) | `threat.chaining` |
 | `technique` | threat, objective or rule → ATT&CK id | `threat.mitre_attack`, `objective.mitre_attack`, `techniques` |
 | `logsource` | signal → log source name from `visibility.toml` | `objective.signals[].data.logsources` |
 
@@ -316,6 +316,14 @@ A staged vocabulary whose field is not scoped takes the bare key name; only a sc
     "pins": [
       {
         "schema": "threat::1.0",
+        "field": "threat.surface",
+        "revision": "1.0",
+        "defined": true,
+        "admitted": "...",
+        "scoped": true
+      },
+      {
+        "schema": "threat::1.1",
         "field": "threat.surface",
         "revision": "1.0",
         "defined": true,

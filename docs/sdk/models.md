@@ -25,6 +25,7 @@ issubclass(ValidationError, ValueError)    # True
 | `DetectionObjective` | `objective::1.0` | `opentide.models.objective` | [objective-1.0](/docs/specifications/specs/objects/objective-1.0/) |
 | `DetectionObjective_v1_1` | `objective::1.1` | `opentide.models.objective` | [objective-1.1](/docs/specifications/specs/objects/objective-1.1/) |
 | `ThreatVector` | `threat::1.0` | `opentide.models.threat` | [threat-1.0](/docs/specifications/specs/objects/threat-1.0/) |
+| `ThreatVector_v1_1` | `threat::1.1` | `opentide.models.threat` | [threat-1.1](/docs/specifications/specs/objects/threat-1.1/) |
 
 ```python
 from opentide.models.rule import DetectionRule

@@ -47,7 +47,7 @@ use crate::objects::objective::{ObjectiveV1_0, ObjectiveV1_1};
 use crate::objects::platform::schema::root_extras as platform_root_extras;
 use crate::objects::platform::{PLATFORM_CONFIG_MODELS, Registered};
 use crate::objects::rule::{RuleV1_0, RuleV1_1};
-use crate::objects::threat::ThreatVectorV1_0;
+use crate::objects::threat::{ThreatVectorV1_0, ThreatVectorV1_1};
 use crate::pins::{PinTable, Pins};
 use crate::tree::{Items, Node, NodeRef, Value as NodeValue};
 use crate::vocab::offer::{Offer, VocabOptions, offer_of};
@@ -82,6 +82,7 @@ pub fn revision_model_schema(identifier: &str) -> Option<Schema> {
         "rule::1.0" => model_schema::<RuleV1_0>(),
         "rule::1.1" => model_schema::<RuleV1_1>(),
         "threat::1.0" => model_schema::<ThreatVectorV1_0>(),
+        "threat::1.1" => model_schema::<ThreatVectorV1_1>(),
         "objective::1.0" => model_schema::<ObjectiveV1_0>(),
         "objective::1.1" => model_schema::<ObjectiveV1_1>(),
         _ => return None,

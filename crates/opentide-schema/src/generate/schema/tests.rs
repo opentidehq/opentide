@@ -644,7 +644,7 @@ fn what_the_build_made_is_what_is_worked_out_at_run_time() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 16);
+    assert_eq!(checked, 17);
 }
 
 /// A vocabulary the workspace brings, a data root's vocabularies, a field that

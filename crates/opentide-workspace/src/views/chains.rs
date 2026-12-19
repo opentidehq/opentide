@@ -3,13 +3,15 @@
 //!
 //! `threat.chaining` links two threats with a relation from the
 //! `chaining_relations` vocabulary. Each stage has a pair of inverse
-//! relations (`preceeds` and `succeeds` of `sequence`, `implemented` and
+//! relations (`precedes` and `succeeds` of `sequence`, `implemented` and
 //! `implements` of `atomicity`, `enabled` and `enabling` of `support`), and
 //! `synergize` goes both ways, so the same link can be written from either
-//! end. A relation is written bare (`preceeds`, #4073); with its stage
-//! (`sequence::preceeds`) it reads the same. [`chain_edges`] reads every link
-//! once, as its `from` form (`A preceeds B` for `B succeeds A`), with the
-//! description each end gives.
+//! end. A relation is written with its stage (`sequence::precedes`); bare
+//! (`precedes`, #4073) it reads the same. `preceeds`, the deprecated
+//! misspelling `threat::1.0` still accepts, is `precedes`: links written with
+//! either spelling merge. [`chain_edges`] reads every link once, as its
+//! `from` form (`A precedes B` for `B succeeds A`), with the description each
+//! end gives.
 //!
 //! [`neighbourhood`] is what the tab shows: the threats within some hops of
 //! the focused one, sequence links laid out left to right as attack flow
@@ -20,6 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use indexmap::IndexMap;
+use opentide_schema::objects::threat::DEPRECATED_CHAINING_RELATIONS;
 use opentide_schema::tree::{Node, Value};
 
 /// The relation stages, in the order the filter cycles through them.
@@ -36,7 +39,7 @@ pub struct ChainEdge {
     pub stage: String,
     /// How it reads from source to target: `then`, `enables`, `implemented by`…
     pub label: &'static str,
-    /// The relation each end wrote, as written (`preceeds`).
+    /// The relation each end wrote, as written (`sequence::precedes`).
     pub relations: Vec<String>,
     /// Each end's `description`, when it gives one, each once.
     pub descriptions: Vec<String>,
@@ -89,20 +92,32 @@ pub struct Neighbourhood {
 /// The stage a bare relation belongs to: the relations are unique across the stages.
 fn stage_of(name: &str) -> Option<&'static str> {
     match name {
-        "preceeds" | "succeeds" => Some("sequence"),
+        "precedes" | "succeeds" => Some("sequence"),
         "implemented" | "implements" => Some("atomicity"),
         "enabled" | "enabling" | "synergize" => Some("support"),
         _ => None,
     }
 }
 
-/// `(stage, name)` of a relation as written, lowercased: bare (`preceeds`) or with its stage
-/// (`sequence::preceeds`). `None` for a relation no stage has.
+/// The relation a deprecated spelling stands for (`preceeds` is `precedes`), or the name itself.
+fn canonical(name: String) -> String {
+    DEPRECATED_CHAINING_RELATIONS
+        .iter()
+        .find(|(deprecated, _)| *deprecated == name)
+        .map_or(name, |(_, current)| (*current).to_owned())
+}
+
+/// `(stage, name)` of a relation as written, lowercased: with its stage (`sequence::precedes`)
+/// or bare (`precedes`). The deprecated spelling is the relation it stands for (`preceeds` is
+/// `precedes`), so a link written either way is one. `None` for a relation no stage has.
 fn relation(raw: &str) -> Option<(String, String)> {
     let (stage, name) = match raw.split_once("::") {
-        Some((stage, name)) => (stage.trim().to_lowercase(), name.trim().to_lowercase()),
+        Some((stage, name)) => (
+            stage.trim().to_lowercase(),
+            canonical(name.trim().to_lowercase()),
+        ),
         None => {
-            let name = raw.trim().to_lowercase();
+            let name = canonical(raw.trim().to_lowercase());
             (stage_of(&name)?.to_owned(), name)
         }
     };
@@ -115,7 +130,7 @@ fn relation(raw: &str) -> Option<(String, String)> {
 /// How a relation's `from` form reads, source to target.
 fn from_label(stage: &str, name: &str) -> Option<&'static str> {
     match (stage, name) {
-        ("sequence", "preceeds") => Some("then"),
+        ("sequence", "precedes") => Some("then"),
         ("atomicity", "implemented") => Some("implemented by"),
         ("support", "enabled") => Some("enables"),
         _ => None,
@@ -125,7 +140,7 @@ fn from_label(stage: &str, name: &str) -> Option<&'static str> {
 /// The `from` form a `to` form is the inverse of.
 fn inverse(stage: &str, name: &str) -> Option<(&'static str, &'static str)> {
     match (stage, name) {
-        ("sequence", "succeeds") => Some(("sequence", "preceeds")),
+        ("sequence", "succeeds") => Some(("sequence", "precedes")),
         ("atomicity", "implements") => Some(("atomicity", "implemented")),
         ("support", "enabling") => Some(("support", "enabled")),
         _ => None,
@@ -461,8 +476,8 @@ mod tests {
     #[test]
     fn a_link_written_from_both_ends_is_read_once_with_both_descriptions() {
         let docs = threats(&[
-            ("a", &link("preceeds", "b", "A  first")),
-            ("b", &link("succeeds", "a", "then B")),
+            ("a", &link("sequence::precedes", "b", "A  first")),
+            ("b", &link("sequence::succeeds", "a", "then B")),
         ]);
         let edges = edges_of(&docs);
         assert_eq!(edges.len(), 1);
@@ -471,20 +486,68 @@ mod tests {
         assert_eq!(edge.label, "then");
         assert!(edge.merged && edge.directed && !edge.missing);
         assert_eq!(edge.descriptions, ["A first", "then B"]);
-        assert_eq!(edge.relations, ["preceeds", "succeeds"]);
+        assert_eq!(edge.relations, ["sequence::precedes", "sequence::succeeds"]);
+    }
+
+    #[test]
+    fn the_deprecated_preceeds_is_precedes_whatever_its_form() {
+        // `threat::1.0` still accepts `preceeds` (deprecated, `chaining_relations::1.0`): a link
+        // written with either spelling, scoped or bare, is one link with `succeeds`.
+        let spellings = [
+            "preceeds",
+            "sequence::preceeds",
+            "precedes",
+            "sequence::precedes",
+            "Sequence::Preceeds",
+        ];
+        for spelling in spellings {
+            let docs = threats(&[
+                ("a", &link(spelling, "b", "first")),
+                ("b", &link("sequence::succeeds", "a", "then")),
+            ]);
+            let edges = edges_of(&docs);
+            assert_eq!(edges.len(), 1, "{spelling}: {edges:?}");
+            let edge = &edges[0];
+            assert_eq!((edge.source.as_str(), edge.target.as_str()), ("a", "b"));
+            assert_eq!((edge.stage.as_str(), edge.label), ("sequence", "then"));
+            assert!(edge.merged && edge.directed, "{spelling}");
+            assert_eq!(edge.relations, [spelling, "sequence::succeeds"]);
+        }
+        // Both spellings at the two ends of one link, and the inverse written from the other end,
+        // are still one link.
+        let docs = threats(&[
+            ("a", &link("preceeds", "b", "old")),
+            ("b", &link("sequence::succeeds", "a", "inverse")),
+            ("c", &link("precedes", "d", "new")),
+            ("d", &link("preceeds", "c", "wrong end")),
+        ]);
+        let edges = edges_of(&docs);
+        let read: Vec<(&str, &str, bool)> = edges
+            .iter()
+            .map(|e| (e.source.as_str(), e.target.as_str(), e.merged))
+            .collect();
+        // `d preceeds c` is a link of its own: `c precedes d` is the other direction.
+        assert_eq!(
+            read,
+            [("a", "b", true), ("c", "d", false), ("d", "c", false)]
+        );
     }
 
     #[test]
     fn a_relation_with_its_stage_reads_as_the_bare_one() {
-        // `validate` accepts `sequence::preceeds` for `preceeds` (#4073): the two forms are one
+        // `validate` accepts `precedes` for `sequence::precedes` (#4073): the two forms are one
         // link, and a stage the relation is not in is no relation.
         let docs = threats(&[
-            ("a", &link("preceeds", "b", "bare")),
+            ("a", &link("precedes", "b", "bare")),
             ("b", &link("Sequence::Succeeds", "a", "scoped")),
             ("c", &link("support::enabled", "d", "scoped")),
             ("d", &link("enabling", "c", "bare")),
-            ("e", &link("support::preceeds", "a", "wrong stage")),
-            ("f", &link("::preceeds", "a", "no stage")),
+            ("e", &link("support::precedes", "a", "wrong stage")),
+            ("f", &link("::precedes", "a", "no stage")),
+            (
+                "g",
+                &link("support::preceeds", "a", "wrong stage, deprecated"),
+            ),
         ]);
         let edges = edges_of(&docs);
         assert_eq!(edges.len(), 2, "{edges:?}");
@@ -498,7 +561,7 @@ mod tests {
             ("sequence", "then")
         );
         assert!(sequence.merged);
-        assert_eq!(sequence.relations, ["preceeds", "Sequence::Succeeds"]);
+        assert_eq!(sequence.relations, ["precedes", "Sequence::Succeeds"]);
         assert_eq!(
             (support.source.as_str(), support.target.as_str()),
             ("c", "d")
@@ -550,7 +613,7 @@ mod tests {
             // #1614: `enabling` is read from its source, as `enabled`.
             ("a", &link("enabling", "b", "same")),
             ("b", &link("enabled", "a", "same")),
-            ("c", &link("preceeds", "d", "'  '")),
+            ("c", &link("precedes", "d", "'  '")),
         ]);
         let edges = edges_of(&docs);
         let read: Vec<(&str, &str, &str, bool, &[String])> = edges

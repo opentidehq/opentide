@@ -1552,7 +1552,7 @@ fn docs_preview_shards_refresh_signals_and_references() {
     chained["name"] = "Chained Actor".into();
     chained["metadata"]["uuid"] = "00000000-0000-4000-8001-00000000cccc".into();
     chained["threat"]["chaining"] = serde_json::json!([{
-        "relation": "preceeds",
+        "relation": "sequence::precedes",
         "vector": "00000000-0000-4000-8001-000000000001",
         "description": "Then the actor"
     }]);
@@ -1600,12 +1600,12 @@ fn docs_preview_shards_refresh_signals_and_references() {
     assert!(row("Pull request signal").contains("[Signal Rule](../rules/signal-rule.md)"));
     let threat = std::fs::read_to_string(ws.join("docs/threats/simulated-actor.md")).unwrap();
     // The pull request's threat chains into this one: the page's own threat
-    // first (thr1, outlined), the shard's second, linked the `preceeds` way.
+    // first (thr1, outlined), the shard's second, linked the `precedes` way.
     let section = &threat[threat.find("## Chaining").unwrap()..];
     for line in [
         "    thr1{{\"Simulated Actor\"}}\n",
         "    thr2{{\"Chained Actor\"}}\n",
-        "    thr2 -->|\"preceeds\"| thr1\n",
+        "    thr2 -->|\"precedes\"| thr1\n",
         "    class thr1 focus\n",
     ] {
         assert!(section.contains(line), "{line}: {threat}");

@@ -1,0 +1,5 @@
+- **`opentide deploy` reads each rule it wrote back and says whether the tenant holds it as sent** ([#4039](https://github.com/opentidehq/opentide/issues/4039), RFC 0034). A platform that accepts a write and drops a field, or applies it late, no longer passes for a deploy that worked. After the last write, every rule the run created, updated, disabled or deleted is read from its tenant and compared as `opentide drift` compares it.
+  - Rows: `verified` (`true`, `false` or `null`), `verification` (`verified`, `unverified`, `unreadable` or `unsupported`), `differences` and `verify_reason`; the summary counts them under `verification`.
+  - A rule the tenant does not hold as sent is read again after 1, 2, 4, 8 and 15 seconds (30 seconds a tenant, only that rule) and never written a second time. It ends as a `deploy_unverified` warning naming the fields; a read that fails is `verify_unreadable`, a platform without a read-back `verify_unsupported`.
+  - `--strict` fails the run (exit `1`, `failure.code` `deploy_unverified` or `verify_unreadable`) when a written rule is unverified or could not be read.
+  - `--no-verify` skips the read-back. A dry run never verifies.

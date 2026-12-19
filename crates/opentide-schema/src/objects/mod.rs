@@ -1,5 +1,5 @@
 //! The Tide object models (UC-1.3, #809): metadata, references, the rule's
-//! response, the threat vector (`threat::1.0`), the detection objective
+//! response, the threat vector (`threat::1.0`, `threat::1.1`), the detection objective
 //! (`objective::1.0`, `objective::1.1`) and the detection rule (`rule::1.0`, `rule::1.1`),
 //! with their validators.
 //!
@@ -34,7 +34,9 @@ pub use objective::{
 pub use response::{ResponseProcedure, ResponseSearch, RuleResponse};
 pub use role::FieldRole;
 pub use rule::{Rule, RuleConfigurations, RuleV1_0, RuleV1_1};
-pub use threat::{Killchain, ThreatActor, ThreatBody, ThreatVector, ThreatVectorV1_0};
+pub use threat::{
+    Killchain, ThreatActor, ThreatBody, ThreatVector, ThreatVectorV1_0, ThreatVectorV1_1,
+};
 
 #[cfg(test)]
 mod table;

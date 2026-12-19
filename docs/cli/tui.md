@@ -73,10 +73,10 @@ The raw file is redacted however its TOML writes a value (inline tables and arra
 
 The Chains tab draws `threat.chaining` around one threat: the one selected in the Catalogue, else the first with links. A whole catalogue's chaining is too much to read at once, so it starts with the threats one link away and grows by hops.
 
-- **Sequence links** (`preceeds`, `succeeds`) run left to right as attack flow: each threat is a box, `──▶` between steps.
+- **Sequence links** (`precedes`, `succeeds`) run left to right as attack flow: each threat is a box, `──▶` between steps.
 - **Each box** shows the rules under the threat's objectives, in red when there are none (an undetected step), and how many of the techniques it names some rule covers, own or inherited, as the [Coverage tab](#layout) counts them.
 - **Supporting and atomicity links** (`enabled`, `enabling`, `synergize`; `implemented`, `implements`) are listed beside the flow, labelled by how they read (`enables`, `implemented by`, `synergizes with`) and coloured by relation. Threats linked only that way are shown under the flow.
-- **One link, shown once:** a link written from both ends (`A preceeds B` in A, `B succeeds A` in B) is merged, with both descriptions. A link to a threat the catalogue does not have says so. A relation is written bare; `sequence::preceeds` reads the same.
+- **One link, shown once:** a link written from both ends (`A precedes B` in A, `B succeeds A` in B) is merged, with both descriptions. A link to a threat the catalogue does not have says so. A relation is written `<stage>::<relation>` (`sequence::precedes`); bare (`precedes`) reads the same, and so does `preceeds`, the misspelling `threat::1.0` still accepts.
 - **The list on the left** holds the threats shown. Highlighting one describes its links. `Enter` opens it in the Catalogue, `c` centres the chain on it, `+` and `-` add or remove a hop (up to 4), and `l` cycles the relations shown: all, sequence, atomicity, support (`r` stays Reload).
 
 ## The language server

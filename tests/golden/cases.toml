@@ -2753,6 +2753,11 @@ args = ["deploy", "--strategy", "PREVIEW", "--platform", "elastic", "--all"]
 fixtures = ["tide-corpus"]
 normalise = ["live-frames"]
 
+# #4039 (RFC 0034): a deploy reads each rule it wrote back and says whether the
+# tenant holds it as sent. The cassettes below hold the writes only, so their
+# cases pass `--no-verify`; the `verify-*` cases run a cassette with the
+# read-backs in it.
+#
 # UC-4.6 (#979): a deploy that sends, on the connectors, on the
 # `deploy-tenants` fixture, each platform served from a cassette recorded
 # from the oracle (tests/cassettes/golden/, the `golden/deploy-*` scenarios):
@@ -2765,7 +2770,7 @@ normalise = ["live-frames"]
 [[case]]
 command = "deploy"
 variant = "send-defender"
-args = ["deploy", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
@@ -2805,7 +2810,7 @@ fixtures = ["deploy-tenants"]
 [[case]]
 command = "deploy"
 variant = "send-sentinel-one"
-args = ["deploy", "--platform", "sentinel_one", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "sentinel_one", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { S1_API_TOKEN = "golden-stand-in-credential" }
@@ -2814,7 +2819,7 @@ cassette = "golden/deploy-sentinel-one"
 [[case]]
 command = "deploy"
 variant = "send-crowdstrike"
-args = ["deploy", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { CROWDSTRIKE_CLIENT_SECRET = "golden-stand-in-credential" }
@@ -2823,7 +2828,7 @@ cassette = "golden/deploy-crowdstrike"
 [[case]]
 command = "deploy"
 variant = "send-sysdig"
-args = ["deploy", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
@@ -2835,7 +2840,7 @@ cassette = "golden/deploy-sysdig"
 [[case]]
 command = "deploy"
 variant = "send-sysdig-progress"
-args = ["deploy", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential", OPENTIDE_PROGRESS = "json" }
@@ -2844,7 +2849,7 @@ cassette = "golden/deploy-sysdig"
 [[case]]
 command = "deploy"
 variant = "send-elastic"
-args = ["deploy", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { ELASTIC_API_KEY = "golden-stand-in-credential" }
@@ -2855,7 +2860,7 @@ cassette = "golden/deploy-elastic"
 [[case]]
 command = "deploy"
 variant = "send-elastic-unchanged"
-args = ["deploy", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { ELASTIC_API_KEY = "golden-stand-in-credential" }
@@ -2864,7 +2869,7 @@ cassette = "golden/deploy-elastic-unchanged"
 [[case]]
 command = "deploy"
 variant = "send-splunk"
-args = ["deploy", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
@@ -2875,11 +2880,33 @@ cassette = "golden/deploy-splunk"
 [[case]]
 command = "deploy"
 variant = "send-splunk-gone"
-args = ["deploy", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
 cassette = "golden/deploy-splunk-gone"
+
+# #4039: the default run reads each rule back after the writes. Elastic's
+# stand-in answers the read-backs with what it holds: the created rule and
+# the updated one as written (verified), the other two rules are not read.
+[[case]]
+command = "deploy"
+variant = "verify-elastic"
+args = ["deploy", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+normalise = ["live-frames"]
+env = { ELASTIC_API_KEY = "golden-stand-in-credential" }
+cassette = "golden/deploy-verify-elastic"
+
+# #4039: the same for Splunk, whose read-back lists the saved search by name.
+[[case]]
+command = "deploy"
+variant = "verify-splunk"
+args = ["deploy", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-tenants"]
+normalise = ["live-frames"]
+env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
+cassette = "golden/deploy-verify-splunk"
 
 # #3509: a Sysdig rule whose name differs from its binding's is replaced by
 # a deploy; the dry run's row says so, with the rule it retires (`replaces`,
@@ -2951,7 +2978,7 @@ fixtures = ["deploy-tenants"]
 [[case]]
 command = "deploy"
 variant = "send-carbon-black"
-args = ["deploy", "--platform", "carbon_black_cloud", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "carbon_black_cloud", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 normalise = ["live-frames"]
 env = { CBC_TOKEN = "golden-stand-in-credential" }
@@ -2960,7 +2987,7 @@ cassette = "golden/deploy-carbon-black"
 [[case]]
 command = "deploy"
 variant = "send-splunk-progress-json"
-args = ["deploy", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 env = { SPLUNK_TOKEN = "golden-stand-in-credential", OPENTIDE_PROGRESS = "json" }
 cassette = "golden/deploy-splunk"
@@ -2968,7 +2995,7 @@ cassette = "golden/deploy-splunk"
 [[case]]
 command = "deploy"
 variant = "send-crowdstrike-ci-github"
-args = ["deploy", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 modes = ["plain"]
 env = { CROWDSTRIKE_CLIENT_SECRET = "golden-stand-in-credential", GITHUB_ACTIONS = "true", GITHUB_WORKSPACE = "<WS>", GITHUB_STEP_SUMMARY = "<TMP>/tmp/github-step-summary.md" }
@@ -2995,7 +3022,7 @@ env = { GITHUB_ACTIONS = "true", GITHUB_WORKSPACE = "<WS>", GITHUB_STEP_SUMMARY 
 [[case]]
 command = "deploy"
 variant = "send-enabled-platforms"
-args = ["deploy", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+args = ["deploy", "--no-verify", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants-sysdig"]
 env = { SYSDIG_SECURE_API_TOKEN = "golden-stand-in-credential" }
 cassette = "golden/deploy-sysdig"

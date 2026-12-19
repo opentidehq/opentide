@@ -82,7 +82,8 @@ exit: 1
       "reason": "rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.",
       "seconds": 0.0,
       "status": "skipped",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "create",
@@ -93,7 +94,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "delete",
@@ -104,7 +106,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "update",
@@ -115,7 +118,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     }
   ],
   "schema_version": 1,

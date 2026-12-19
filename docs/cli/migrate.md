@@ -13,6 +13,8 @@ opentide migrate vocab-scope --apply           # rewrite the objects
 opentide migrate carbon-black-report --apply   # drop the Carbon Black Cloud block's report key
 ```
 
+A schema revision (`objective::1.1`, `threat::1.1`) is not a subcommand: a document on the earlier revision keeps validating against the contracts that revision pins. To move a threat to `threat::1.1`, change `metadata.schema` and write `sequence::precedes` where it says `preceeds` (`opentide validate` warns `chaining_relation_deprecated` on `threat::1.0` and names the replacement). The Rust SDK does the same in memory (`TideObject::step`). See [schema revisions](../usage/concepts/schema-revision.md).
+
 For vendor rule ids that 0.14 and earlier kept on rules, see [`deploy migrate-state`](./deploy.md#deploy-migrate-state).
 
 ## migrate vocab-scope

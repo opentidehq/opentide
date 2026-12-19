@@ -600,7 +600,7 @@ const CASES: GoldenCase[] = [
   },
   {
     fixture: "deploy-tenants",
-    argv: ["deploy", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"],
+    argv: ["deploy", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated", "--no-verify"],
     credential: "CROWDSTRIKE_CLIENT_SECRET",
     cassette: "golden/deploy-crowdstrike",
     exit: 0,

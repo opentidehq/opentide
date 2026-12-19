@@ -138,6 +138,7 @@ fn models_shared() -> Vec<Model> {
         threat::ThreatActor,
         threat::ThreatBody,
         threat::ThreatVectorV1_0,
+        threat::ThreatVectorV1_1,
         objective::SignalData,
         objective::ExternalDetector,
         objective::DetectionExample,

@@ -78,6 +78,10 @@ impl Run<'_> {
             tenants: Vec::new(),
             definitions: Vec::new(),
             splunk_macros: Vec::new(),
+            // On unless `--no-verify` (RFC 0034).
+            verify: args.verify.or(true),
+            strict: args.strict,
+            pace: crate::commands::deploy_send::Pace::default(),
         };
         let interrupt = &self.host.interrupt;
         let interrupted = || interrupt.requested();

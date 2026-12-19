@@ -9,10 +9,12 @@ from opentide._native.models import (
     ThreatActor,
     ThreatBody,
     ThreatVector,
+    ThreatVector_v1_1,
 )
 
 __all__ = [
     "ThreatActor",
     "ThreatBody",
     "ThreatVector",
+    "ThreatVector_v1_1",
 ]

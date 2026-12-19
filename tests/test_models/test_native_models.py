@@ -59,6 +59,7 @@ def test_the_classes_have_their_pydantic_names_and_identifiers():
         ("DetectionObjective", "objective::1.0"),
         ("DetectionObjective_v1_1", "objective::1.1"),
         ("ThreatVector", "threat::1.0"),
+        ("ThreatVector_v1_1", "threat::1.1"),
         ("SentinelConfig", "platform::sentinel::1.0"),
         ("SysdigConfig", "platform::sysdig::1.1"),
     ):

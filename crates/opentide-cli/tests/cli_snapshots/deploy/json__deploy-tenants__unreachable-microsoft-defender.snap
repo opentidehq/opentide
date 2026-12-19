@@ -118,7 +118,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -129,7 +130,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -140,7 +142,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "disable",
@@ -151,7 +154,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "delete",
@@ -162,7 +166,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -173,7 +178,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -184,7 +190,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     },
     {
       "action": "upsert",
@@ -195,7 +202,8 @@ exit: 1
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "lab"
+      "tenant": "lab",
+      "verified": null
     }
   ],
   "schema_version": 1,

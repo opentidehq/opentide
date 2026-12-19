@@ -11,7 +11,7 @@ use crate::objects::platform::{
     SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
 };
 use crate::objects::rule::{RuleV1_0, RuleV1_1};
-use crate::objects::threat::ThreatVectorV1_0;
+use crate::objects::threat::{ThreatVectorV1_0, ThreatVectorV1_1};
 use crate::platforms::PlatformId;
 use crate::revisions::{Kind, REVISIONS, SchemaId};
 use crate::tree::{Node, Value};
@@ -57,6 +57,7 @@ pub fn object_template(
         "rule::1.0" => render::<RuleV1_0>(options)?,
         "rule::1.1" => render::<RuleV1_1>(options)?,
         "threat::1.0" => render::<ThreatVectorV1_0>(options)?,
+        "threat::1.1" => render::<ThreatVectorV1_1>(options)?,
         "objective::1.0" => render::<ObjectiveV1_0>(options)?,
         "objective::1.1" => render::<ObjectiveV1_1>(options)?,
         _ => return Ok(None),
@@ -646,10 +647,11 @@ enabled = true
             paths(&artifacts),
             [
                 ".opentide/templates/threat.1.0.template.yaml",
+                ".opentide/templates/threat.1.1.template.yaml",
                 ".opentide/templates/rule.1.0.template.yaml",
             ]
         );
-        assert_eq!(artifacts[1].text, rendered("rule::1.0"));
+        assert_eq!(artifacts[2].text, rendered("rule::1.0"));
     }
 
     #[test]
@@ -689,7 +691,8 @@ enabled = true
                 "objective::1.1",
                 "rule::1.0",
                 "rule::1.1",
-                "threat::1.0"
+                "threat::1.0",
+                "threat::1.1"
             ]
         );
     }
@@ -773,7 +776,7 @@ enabled = true
                 .map(|(id, path)| (id.to_string(), path))
                 .collect()
         };
-        let pairs = |items: [(&str, &str); 5]| -> Vec<(String, String)> {
+        let pairs = |items: [(&str, &str); 6]| -> Vec<(String, String)> {
             items
                 .iter()
                 .map(|(id, path)| ((*id).to_owned(), (*path).to_owned()))
@@ -788,6 +791,7 @@ enabled = true
                 ("rule::1.0", "sch/r10.json"),
                 ("rule::1.1", "sch/rule.1.1.schema.json"),
                 ("threat::1.0", "sch/t10.json"),
+                ("threat::1.1", "sch/threat.1.1.schema.json"),
             ])
         );
         assert_eq!(router_artifact(tree.node()).path, "sch/r.json");
@@ -808,6 +812,7 @@ enabled = true
                 ("rule::1.0", ".opentide/schemas/rule.1.0.schema.json"),
                 ("rule::1.1", ".opentide/schemas/rule.1.1.schema.json"),
                 ("threat::1.0", ".opentide/schemas/threat.1.0.schema.json"),
+                ("threat::1.1", ".opentide/schemas/threat.1.1.schema.json"),
             ])
         );
         let written = router_artifact(tree.node());
@@ -838,11 +843,12 @@ enabled = true
                 "sch/r10.json",
                 "sch/rule.1.1.schema.json",
                 "sch/t10.json",
+                "sch/threat.1.1.schema.json",
                 "sch/v.json",
             ]
         );
         assert_eq!(
-            artifacts[5].text,
+            artifacts[6].text,
             super::super::schema::editor_text(&super::super::schema::visibility_schema())
         );
         assert_eq!(

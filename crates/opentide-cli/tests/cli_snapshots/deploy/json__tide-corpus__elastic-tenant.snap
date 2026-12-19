@@ -55,7 +55,8 @@ exit: 1
       "reason": "not attempted: tenant staging failed",
       "seconds": 0.0,
       "status": "not_attempted",
-      "tenant": "staging"
+      "tenant": "staging",
+      "verified": null
     }
   ],
   "schema_version": 1,

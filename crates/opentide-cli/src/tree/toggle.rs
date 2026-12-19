@@ -231,7 +231,7 @@ mod tests {
     use super::*;
     use crate::tree::{
         AppToken, Backtest, DriftFixPr, DriftIssue, ExplorerPages, IncludePrebuilt, Inflight,
-        Install, KeepDeprecated, LintChanged, Promotion, Prune, Publish, Sharing, Staging,
+        Install, KeepDeprecated, LintChanged, Promotion, Prune, Publish, Sharing, Staging, Verify,
     };
 
     /// Every spelling of `P` on `words` gives what the flag typed last says.
@@ -263,6 +263,7 @@ mod tests {
         check::<Publish>(&["share"]);
         check::<Publish>(&["share", "push"]);
         check::<KeepDeprecated>(&["deploy"]);
+        check::<Verify>(&["deploy"]);
         check::<IncludePrebuilt>(&["generate", "extract", "elastic"]);
     }
 

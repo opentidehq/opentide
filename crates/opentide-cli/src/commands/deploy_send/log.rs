@@ -49,6 +49,9 @@ pub(super) struct RuleResult {
     /// What a Splunk search macro's row adds (#3554): its app and arity, and
     /// the callers a retirable macro still has.
     pub(super) splunk_macro: Option<MacroRow>,
+    /// What reading the rule back from its tenant found, when the run
+    /// verified it (RFC 0034).
+    pub(super) verification: Option<super::verify::Verdict>,
     started: Instant,
 }
 
@@ -89,6 +92,7 @@ impl RuleResult {
             external_id: None,
             definition: None,
             splunk_macro: None,
+            verification: None,
             started: Instant::now(),
         }
     }
@@ -134,6 +138,8 @@ impl RuleResult {
             ("error", text(&self.error)),
             ("reason", text(&self.reason)),
         ];
+        // `verified` on every rule row, and what verification found.
+        members.extend(self.verification_members());
         // Only a rule that deleted an old copy says so (#1657).
         if !self.removed.is_empty() {
             members.push((

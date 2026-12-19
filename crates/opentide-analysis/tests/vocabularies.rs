@@ -101,7 +101,7 @@ fn vocabulary_of(reference: &str) -> &str {
 fn the_editor_scopes_the_vocabularies_the_model_scopes() {
     // The model's `tide.vocab.scoped` attributes (`opentide generate schemas`'s `vocab_scoped`)
     // are what `validate` reads; the editor's vocabulary model must write the same values
-    // (`Host::Process`, not `Process`; `preceeds`, not `sequence::preceeds`, #4073).
+    // (`Host::Process`, not `Process`).
     let mut scoped = BTreeSet::new();
     let mut unscoped = BTreeSet::new();
     for schema in ["rule::1.0", "rule::1.1", "threat::1.0", "objective::1.0"] {
@@ -131,7 +131,16 @@ fn the_editor_scopes_the_vocabularies_the_model_scopes() {
     for field in &unscoped {
         assert!(!editor[field].scoped, "{field} is not scoped in the model");
     }
-    // `threat.chaining` names its vocabulary in no field, `validate` reads it bare
-    // (`relation: preceeds`): so must the editor.
-    assert!(!editor["chaining_relations"].scoped);
+    // `threat.chaining` names its vocabulary in no field of the model (its entries are open
+    // mappings), `validate` reads it scoped (`relation: sequence::precedes`, RFC 0009, with the
+    // bare relation as a shorthand): so does the editor, which offers the scoped relation.
+    let chaining = &editor["chaining_relations"];
+    assert!(chaining.scoped && chaining.shorthand);
+    assert!(
+        chaining
+            .keys
+            .iter()
+            .any(|key| key.name == "sequence::precedes")
+    );
+    assert!(chaining.keys.iter().all(|key| key.name.contains("::")));
 }

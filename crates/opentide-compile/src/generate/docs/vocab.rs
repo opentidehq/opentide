@@ -1,5 +1,6 @@
 //! Vocabulary entries as pages show them.
 
+use opentide_schema::objects::threat::DEPRECATED_CHAINING_RELATIONS;
 use opentide_schema::vocab::{Entry, Vocabularies};
 
 /// An entry's label, description and link, the key itself when the
@@ -23,7 +24,7 @@ pub struct Enriched {
 }
 
 /// How a chaining relation is drawn (`ChainingRelation`). The vocabulary
-/// pairs each relation with its inverse in one family (`preceeds` /
+/// pairs each relation with its inverse in one family (`precedes` /
 /// `succeeds` in `sequence`): the `from` side points away from the threat
 /// that declares it, the `to` side towards it. A diagram draws every pair the
 /// `from` way, so the arrows of a chain all read one way.
@@ -283,19 +284,36 @@ impl<'v> Vocab<'v> {
         groups
     }
 
+    /// The key of the chaining relation `written` names: the relation without its stage
+    /// (`sequence::precedes` is `precedes`), with the deprecated spelling `preceeds` read as the
+    /// relation it stands for (`precedes`). A value the vocabulary does not have is returned as
+    /// written.
+    pub fn chaining_key(&self, written: &str) -> String {
+        let key = self.vocabularies.identifier("chaining_relations", written);
+        DEPRECATED_CHAINING_RELATIONS
+            .iter()
+            .find(|(deprecated, _)| deprecated.eq_ignore_ascii_case(key))
+            .map_or(key, |(_, current)| *current)
+            .to_owned()
+    }
+
     /// How a chaining relation is drawn (`chaining_relation`): its label,
     /// its family (the entry's first stage), and whether the vocabulary
     /// draws it from the target (`to`, under the family's `from` relation)
     /// or both ways. A key the vocabulary does not have is a plain forward
     /// link labelled with the key.
-    pub fn chaining_relation(&self, key: &str) -> ChainingRelation {
+    pub fn chaining_relation(&self, written: &str) -> ChainingRelation {
         let plain = ChainingRelation {
-            label: key.to_owned(),
+            label: written.to_owned(),
             ..ChainingRelation::default()
         };
         let Some(vocabulary) = self.vocabularies.get("chaining_relations") else {
             return plain;
         };
+        // The key as the vocabulary has it: without its stage (`sequence::precedes`), and the
+        // deprecated `preceeds` as the relation it stands for.
+        let key = self.chaining_key(written);
+        let key = key.as_str();
         let Some(entry) = vocabulary.entries.get(key) else {
             return plain;
         };
@@ -313,8 +331,10 @@ impl<'v> Vocab<'v> {
             vocabulary
                 .entries
                 .iter()
+                // The family's current `from` relation: not a removed spelling (`preceeds`).
                 .find(|(_, other)| {
                     kind(other) == "from"
+                        && other.removed.is_none()
                         && other.stages.first().cloned().unwrap_or_default() == family
                 })
                 .map(|(other_key, other)| {

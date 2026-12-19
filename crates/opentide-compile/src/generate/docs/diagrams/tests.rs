@@ -179,7 +179,7 @@ fn the_landscape_lanes_threats_by_phase_and_marks_gaps() {
         uuid: "a",
         name: "Alpha",
         phase: "Lateral Movement",
-        chaining: vec![("b", "preceeds".to_owned()), ("z", String::new())],
+        chaining: vec![("b", "sequence::precedes".to_owned()), ("z", String::new())],
     };
     assert!(landscape(&vocab, std::slice::from_ref(&one), &HashSet::new()).is_none());
     let two = LandscapeThreat {
@@ -205,7 +205,7 @@ fn the_landscape_lanes_threats_by_phase_and_marks_gaps() {
     assert!(diagram.lanes.iter().all(|lane| lane.caption_fallback));
     assert!(diagram.nodes["b"].gap && diagram.nodes["c"].gap && !diagram.nodes["a"].gap);
     assert_eq!(diagram.nodes["b"].caption, "not covered");
-    // `succeeds` is drawn the `preceeds` way, so the two declarations are
+    // `succeeds` is drawn the `precedes` way, so the two declarations are
     // one link; a target outside the catalogue is not drawn.
     let links: Vec<(&str, &str, &str)> = diagram
         .links
@@ -226,6 +226,34 @@ fn the_landscape_lanes_threats_by_phase_and_marks_gaps() {
         text.contains("dashed outline = no detection objective"),
         "{text}"
     );
+}
+
+#[test]
+fn a_relation_is_drawn_the_same_whichever_way_it_is_written() {
+    // `sequence::precedes`, `precedes` and the deprecated `preceeds` (still accepted on
+    // `threat::1.0`) are one relation; `succeeds` is drawn from its target under the same name.
+    let vocabularies = Vocabularies::bundled();
+    let vocab = Vocab::new(&vocabularies);
+    for written in [
+        "precedes",
+        "sequence::precedes",
+        "preceeds",
+        "sequence::preceeds",
+    ] {
+        let relation = vocab.chaining_relation(written);
+        assert_eq!(relation.label, "precedes", "{written}");
+        assert_eq!(relation.family, "sequence", "{written}");
+        assert!(!relation.reversed, "{written}");
+        assert_eq!(relation.drawn_label(), "precedes", "{written}");
+    }
+    for written in ["succeeds", "sequence::succeeds"] {
+        let relation = vocab.chaining_relation(written);
+        assert!(relation.reversed, "{written}");
+        assert_eq!(relation.drawn_label(), "precedes", "{written}");
+    }
+    assert_eq!(vocab.chaining_key("preceeds"), "precedes");
+    assert_eq!(vocab.chaining_key("sequence::Preceeds"), "precedes");
+    assert_eq!(vocab.chaining_key("support::enabled"), "enabled");
 }
 
 #[test]

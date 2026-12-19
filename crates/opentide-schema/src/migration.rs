@@ -26,7 +26,7 @@
 use crate::node::Mark;
 use crate::objects::{
     ObjectMetadata, ObjectiveBody, ObjectiveBodyV1_1, ObjectiveV1_0, ObjectiveV1_1, RuleMetadata,
-    RuleV1_0, RuleV1_1, SignalEntry,
+    RuleV1_0, RuleV1_1, SignalEntry, ThreatVectorV1_0, ThreatVectorV1_1,
 };
 use crate::revisions::{REVISIONS, Revision, SchemaId, TideObject, lookup};
 use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
@@ -202,12 +202,18 @@ fn objective_v1_1(objective: Box<ObjectiveV1_0>) -> Box<ObjectiveV1_1> {
     Box::new(ObjectiveV1_1::from(*objective))
 }
 
+/// `threat::1.0` to `threat::1.1`, by its `From` step: as [`rule_v1_1`].
+#[verifier::external_body]
+fn threat_v1_1(threat: Box<ThreatVectorV1_0>) -> Box<ThreatVectorV1_1> {
+    Box::new(ThreatVectorV1_1::from(*threat))
+}
+
 impl TideObject {
     /// The object's family: `rule`, `threat`, `objective`, one number each.
     pub open spec fn family_of(&self) -> int {
         match self {
             Self::RuleV1_0(_) | Self::RuleV1_1(_) => 0,
-            Self::ThreatV1_0(_) => 1,
+            Self::ThreatV1_0(_) | Self::ThreatV1_1(_) => 1,
             Self::ObjectiveV1_0(_) | Self::ObjectiveV1_1(_) => 2,
         }
     }
@@ -216,7 +222,9 @@ impl TideObject {
     pub open spec fn version_of(&self) -> Version {
         match self {
             Self::RuleV1_0(_) => Version { major: 1, minor: 0 },
-            Self::RuleV1_1(_) | Self::ObjectiveV1_1(_) => Version { major: 1, minor: 1 },
+            Self::RuleV1_1(_) | Self::ThreatV1_1(_) | Self::ObjectiveV1_1(_) => {
+                Version { major: 1, minor: 1 }
+            },
             Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version { major: 1, minor: 0 },
         }
     }
@@ -224,7 +232,7 @@ impl TideObject {
     /// How many steps the object's revision is from its family's newest.
     pub open spec fn steps_left(&self) -> nat {
         match self {
-            Self::RuleV1_0(_) | Self::ObjectiveV1_0(_) => 1,
+            Self::RuleV1_0(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => 1,
             _ => 0,
         }
     }
@@ -237,7 +245,7 @@ impl TideObject {
     {
         match self {
             Self::RuleV1_0(_) => Version::new(1, 0),
-            Self::RuleV1_1(_) | Self::ObjectiveV1_1(_) => Version::new(1, 1),
+            Self::RuleV1_1(_) | Self::ThreatV1_1(_) | Self::ObjectiveV1_1(_) => Version::new(1, 1),
             Self::ThreatV1_0(_) | Self::ObjectiveV1_0(_) => Version::new(1, 0),
         }
     }
@@ -261,8 +269,9 @@ impl TideObject {
     {
         match self {
             Self::RuleV1_0(rule) => Ok(Self::RuleV1_1(rule_v1_1(rule))),
+            Self::ThreatV1_0(threat) => Ok(Self::ThreatV1_1(threat_v1_1(threat))),
             Self::ObjectiveV1_0(objective) => Ok(Self::ObjectiveV1_1(objective_v1_1(objective))),
-            newest @ (Self::RuleV1_1(_) | Self::ThreatV1_0(_) | Self::ObjectiveV1_1(_)) => {
+            newest @ (Self::RuleV1_1(_) | Self::ThreatV1_1(_) | Self::ObjectiveV1_1(_)) => {
                 Err(newest)
             },
         }
