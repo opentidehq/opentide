@@ -1296,6 +1296,63 @@ pub fn lines(text: &str) -> Lines<'_> {
     Lines { text, next: 0 }
 }
 
+/// Whether YAML text names a Tide schema in its top-level `metadata` block
+/// (`  schema: rule::1.0`), read line by line so a half-typed document counts.
+#[must_use]
+pub fn names_tide_schema(text: &str) -> bool {
+    let mut in_metadata = false;
+    for line in lines(text) {
+        if !line.starts_with([' ', '\t']) {
+            in_metadata = line.trim_end() == "metadata:";
+            continue;
+        }
+        if in_metadata && let Some(value) = line.trim_start().strip_prefix("schema:") {
+            let value = value.trim().trim_matches(['"', '\'']);
+            if ["rule::", "threat::", "objective::"]
+                .iter()
+                .any(|family| value.starts_with(family))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether YAML text reads as Sigma (sigma-1.0, "Files and document kinds"):
+/// a document of the file has, at its top level, `detection` and `logsource`
+/// (a detection rule), or `correlation`, or `filter`. Read line by line, as
+/// [`names_tide_schema`] is, so a half-typed document counts; a key is a word
+/// at column 0 before its colon, in no comment and no block scalar.
+#[must_use]
+pub fn names_sigma(text: &str) -> bool {
+    let (mut detection, mut logsource) = (false, false);
+    for line in lines(text) {
+        if line.starts_with("---") || line.starts_with("...") {
+            // A new document: its keys are its own.
+            (detection, logsource) = (false, false);
+            continue;
+        }
+        // A top-level key starts at column 0 and is followed by a colon.
+        let Some((key, _)) = line.split_once(':') else {
+            continue;
+        };
+        if key.starts_with([' ', '\t', '#', '-']) {
+            continue;
+        }
+        match key.trim_end() {
+            "correlation" | "filter" => return true,
+            "detection" => detection = true,
+            "logsource" => logsource = true,
+            _ => {}
+        }
+        if detection && logsource {
+            return true;
+        }
+    }
+    false
+}
+
 /// The iterator [`lines`] gives.
 #[derive(Clone, Debug)]
 pub struct Lines<'a> {
@@ -1366,6 +1423,47 @@ pub fn shell_line<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// #3313: a lone `\r` ends the `metadata:` line, so its block is found.
+    #[test]
+    fn names_tide_schema_reads_lone_cr_lines() {
+        assert!(super::names_tide_schema("metadata:\r  schema: rule::1.0\r"));
+        assert!(super::names_tide_schema(
+            "metadata:\r\n  schema: rule::1.0\r\n"
+        ));
+        assert!(!super::names_tide_schema("other:\r  schema: rule::1.0\r"));
+    }
+
+    /// sigma-1.0: a detection rule has `detection` and `logsource` at its top
+    /// level, in one document; a correlation rule has `correlation`; a filter,
+    /// `filter`.
+    #[test]
+    fn names_sigma_reads_the_top_level_keys_of_one_document() {
+        assert!(super::names_sigma(
+            "title: t\nlogsource:\n  a: b\ndetection:\n  c: d\n"
+        ));
+        assert!(super::names_sigma(
+            "detection:\r  c: d\rlogsource:\r  a: b\r"
+        ));
+        assert!(super::names_sigma(
+            "title: t\ncorrelation:\n  type: temporal\n"
+        ));
+        assert!(super::names_sigma("title: t\nfilter:\n  rules: any\n"));
+        assert!(super::names_sigma("title: a\n---\ntitle: b\nfilter:\n"));
+        assert!(!super::names_sigma(""));
+        assert!(!super::names_sigma("detection:\n  condition: a\n"));
+        assert!(!super::names_sigma("logsource:\n  product: w\n"));
+        assert!(!super::names_sigma(
+            "detection:\n  a: 1\n---\nlogsource:\n  b: 2\n"
+        ));
+        // Indented keys, comments, sequence items and keys that merely start
+        // with the word are not top-level keys.
+        assert!(!super::names_sigma("jobs:\n  filter:\n    x: 1\n"));
+        assert!(!super::names_sigma(
+            "# correlation:\n- filter: x\nfilters:\nfilter_x: 1\n"
+        ));
+        assert!(!super::names_sigma("key: |\n  detection:\n  logsource:\n"));
+    }
+
     use std::borrow::Cow;
 
     use super::{

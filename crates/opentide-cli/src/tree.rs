@@ -2050,9 +2050,11 @@ pub fn validate_query_platform_help() -> String {
 }
 
 /// The query file suffixes in the order `validate query --file`'s help
-/// names them (0.28.1's, then the ones it lacks).
-const SUFFIX_ORDER: [&str; 12] = [
+/// names them (0.28.1's, then the ones added since, in the order they came;
+/// one that is missing here comes last, in the platform table's order).
+const SUFFIX_ORDER: [&str; 15] = [
     "kql", "spl", "esql", "eql", "kuery", "lucene", "falco", "yar", "yara", "yaral", "yl2", "cql",
+    "exabeam", "datadog", "sigma",
 ];
 
 /// `validate query --file`'s help, with every query file suffix of the

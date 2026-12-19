@@ -42,6 +42,8 @@ pub const EQL: CodeLanguage = language("EQL", "eql");
 pub const ESQL: CodeLanguage = language("ES|QL", "esql");
 /// A YARA rule.
 pub const YARA: CodeLanguage = language("YARA", "yara");
+/// A Sigma condition (`1 of selection_* and not filter`).
+pub const SIGMA_CONDITION: CodeLanguage = language("Sigma condition", "text");
 /// A Falco condition.
 pub const FALCO: CodeLanguage = language("Falco condition", "text");
 /// A Graylog search.
@@ -75,7 +77,11 @@ const fn languages(platform: PlatformId) -> &'static [(&'static str, CodeLanguag
             ("condition.correlation.sub_queries.query", S1QL),
         ],
         PlatformId::Crowdstrike => &[("query", CQL)],
-        PlatformId::Harfanglab | PlatformId::Bitdefender => &[("yara.signature", YARA)],
+        PlatformId::Harfanglab => &[
+            ("yara.signature", YARA),
+            ("sigma.condition", SIGMA_CONDITION),
+        ],
+        PlatformId::Bitdefender => &[("yara.signature", YARA)],
         PlatformId::CarbonBlackCloud => &[("query", LUCENE)],
         PlatformId::Sysdig => &[("condition", FALCO), ("macros.condition", FALCO)],
         PlatformId::Graylog => &[("query", GRAYLOG)],
