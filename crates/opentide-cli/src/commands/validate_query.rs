@@ -313,7 +313,7 @@ fn reads_as_query_file(target: &str, platform: Option<&str>, cwd: &Path) -> bool
         return true;
     }
     // Sigma by a Tide suffix: read the file, which a Tide object is not.
-    opentide_workspace::read_bounded(&cwd.join(target))
+    opentide_workspace::read_bounded(cwd.join(target))
         .ok()
         .and_then(|bytes| crate::queries::decode(&bytes).ok())
         .is_some_and(|text| {

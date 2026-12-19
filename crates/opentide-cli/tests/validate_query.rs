@@ -841,7 +841,14 @@ fn sigma_files_are_checked_offline_standard_and_under_harfanglab() {
         &[],
     );
     assert_eq!(yml.code, 1, "{}", yml.stdout);
-    // YARA and Sigma are the two languages of HarfangLab: others are refused.
+}
+
+/// YARA and Sigma are the two languages of HarfangLab, and Sigma belongs to
+/// no other platform: a file of another language is refused by name.
+#[test]
+fn a_platform_refuses_the_query_files_of_languages_it_lacks_sigma_included() {
+    let (_scratch, ws) = corpus();
+    std::fs::write(ws.join("ok.sigma"), SIGMA_RULE).unwrap();
     std::fs::write(ws.join("a.kql"), "DeviceProcessEvents | take 1\n").unwrap();
     let refused = opentide(
         &ws,
