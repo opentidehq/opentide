@@ -747,42 +747,6 @@ jobs:
           uv run pytest tests/test_cli/e2e/test_launcher_signals_e2e.py
           -m cli_smoke -q --no-cov
 
-  # opentidehq/vscode-extension pins the highlights zip, the browser build and
-  # THIRD-PARTY-LICENSES.html of an engine release (pins.json): its own grammar
-  # and engine scripts, at a pinned commit, must accept this run's assets as
-  # they would a release of this repository.
-  engine-release-consumers:
-    name: Engine release assets in vscode-extension
-    needs: packages
-    # Whatever else in `packages` failed (a smoke cell, the crates' licence
-    # scan): this needs only its engine assets, and the download fails when
-    # they were not built.
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: opentidehq/vscode-extension
-          ref: 3c12cfa24e6a1f5526c563789f1f54ece12e4b55
-          path: vscode-extension
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-assets
-          path: release-assets
-      - name: vscode-extension's grammar and engine scripts accept the assets
-        run: >-
-          node scripts/engine/check-vscode-extension.mjs
-          vscode-extension release-assets "$(python3 scripts/engine/release.py tag)"
-
   # The nightly's one issue: on a failure, open (or comment on) the issue
   # labelled `nightly-failure`, with the failing jobs (a called workflow's
   # too). A nightly that passed on the base branch closes it, with the run
@@ -808,7 +772,6 @@ jobs:
       - mutants-report
       - packages
       - cli-windows-smoke
-      - engine-release-consumers
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

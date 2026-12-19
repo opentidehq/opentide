@@ -13,13 +13,16 @@
 // its licence set: docs/internal/vscode-wasi.md), each served from the assets directory instead of
 // the release's URLs, so each file is checked against the digest pins.json names. Any refusal fails.
 // The licence set the extension requires (`WASI_LICENCES`) must be the one this script pins. It
-// prints the pins.json sections the extension's pull request would carry. ci.yml runs it on the
-// nightly, on the engine release dry run's assets (job engine-release-consumers), against the
-// extension commit that job pins.
+// prints the pins.json sections the extension's pull request would carry.
+//
+// The engine and the WASI module are prepared in the checkout's own `.cache/`, where the extension's
+// `npm run build` finds them by the digests pins.json now names: after this, the checkout builds,
+// and its tests run, on these assets with no download. release-pipeline.yml's `vscode-extension` job
+// runs it on every release build's assets, against the extension's main, then the extension's
+// browser tests (VS Code for the Web), which drive the engine the way an editor does (#4099).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -124,8 +127,8 @@ async function main() {
 
   // The engine: prepareEngine checks both files against pins.json and the zip's entries.
   const { prepareEngine, GLUE, WASM } = await import(pathToFileURL(join(ext, "scripts", "engine-lib.mjs")).href);
-  const root = mkdtempSync(join(tmpdir(), "vscode-extension-engine-"));
-  const dir = await prepareEngine(root, pins.engine, {
+  // Into the checkout's own cache: its build then takes this engine, not the release's download.
+  const dir = await prepareEngine(ext, pins.engine, {
     zipPath: join(assets, `opentide-wasm-web-v${sections.engine.version}.zip`),
     licensesPath: join(assets, "THIRD-PARTY-LICENSES.html"),
   });
@@ -146,7 +149,7 @@ async function main() {
     if (!existsSync(file)) return new Response(null, { status: 404 });
     return new Response(readFileSync(file));
   };
-  const prepared = await prepareWasi(mkdtempSync(join(tmpdir(), "vscode-extension-wasi-")), pins.wasi, {
+  const prepared = await prepareWasi(ext, pins.wasi, {
     modulePath: "",
     licencesDir: "",
     fetchImpl: local,

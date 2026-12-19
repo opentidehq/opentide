@@ -10,7 +10,8 @@
 #
 #   plan ─┬─ native (12 legs) ────┐
 #         ├─ wasm ────────────────┼─ assemble ─┬─ smoke (6 platforms)
-#         └─ sources ─────────────┘            └─ av-scan, av-defender
+#         └─ sources ─────────────┘            ├─ vscode-extension
+#               │                              └─ av-scan, av-defender
 #               └─ smoke-sources (sdist, cargo install)
 #
 #   - `plan`: the commit (a 40-hex SHA), the versions and the tag;
@@ -28,7 +29,9 @@
 #   - verify, each once: `smoke` installs each platform's wheel, binaries and
 #     npm packages on that platform (scripts/build/smoke_release.sh platform);
 #     `smoke-sources` builds from the sdist and the crate packages as soon as
-#     they exist; the antivirus gate (#1743: markers, sizes, PE imports,
+#     they exist; `vscode-extension` builds opentidehq/vscode-extension's main
+#     on this run's engine assets and runs its browser tests (VS Code for the
+#     Web), which drive the engine the way an editor does; the antivirus gate (#1743: markers, sizes, PE imports,
 #     entropy, ClamAV and YARA in `av-scan`, Microsoft Defender in
 #     `av-defender`) scans every artifact, when `av-gate` is set (the release
 #     pull request and publish.yml).
@@ -795,6 +798,63 @@ jobs:
       - name: Smoke test
         shell: bash
         run: bash scripts/build/smoke_release.sh platform
+
+  # opentidehq/vscode-extension pins this release's highlights zip, browser
+  # engine (opentide-wasm-web), WASI module and their licences (pins.json).
+  # Its main takes this run's assets as it would the release's (the
+  # extension's own scripts, scripts/engine/check-vscode-extension.mjs), then
+  # runs its browser tests: VS Code for the Web in Chromium, the engine in a
+  # Web Worker, diagnostics pulled as an editor pulls them. 1.4.0 shipped an
+  # engine that trapped on workspace/diagnostic in the browser (no system
+  # clock, #4099); only these tests, then run after the release, caught it.
+  # About a minute; it gates publish.yml like every other job here. Main, not
+  # a pinned commit: a pinned commit went stale and failed for its own
+  # reasons (docs/internal/ci-review-2026-11.md, #1786). It runs the
+  # extension's npm scripts with no token: nothing here publishes.
+  vscode-extension:
+    name: vscode-extension's browser tests
+    needs: [plan, assemble]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.revision }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: opentidehq/vscode-extension
+          ref: main
+          path: vscode-extension
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+      - name: The extension's revision
+        working-directory: vscode-extension
+        run: echo "opentidehq/vscode-extension main at $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      # The extension's dependencies, with @vscode/test-web's Playwright Chromium.
+      - name: npm ci
+        working-directory: vscode-extension
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "0"
+        run: npm ci
+      # Writes pins.json for this run's tag and prepares the engine and the
+      # WASI module in the checkout's .cache/, where its build finds them.
+      - name: The extension takes this run's assets
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node scripts/engine/check-vscode-extension.mjs vscode-extension release-assets "${TAG}"
+      - name: Browser tests (VS Code for the Web)
+        working-directory: vscode-extension
+        run: npm run test:web
 
   # The builds from source, as on a platform without a wheel or from
   # crates.io: `pip install` from the sdist with the runner's own Rust, and
