@@ -2217,9 +2217,9 @@ fn handle_signature_help(
 // ---------------------------------------------------------------------------
 // Navigation.
 
-/// The UUID under the cursor, the cursor touching either end. A column past
-/// the end of its line is on no UUID.
-pub(crate) fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
+/// The UUID under the cursor and its byte span in `text`, the cursor touching either end. A
+/// column past the end of its line is on no UUID. The cursor's offset is converted once.
+pub(crate) fn uuid_match_at(text: &str, position: lsp::Position) -> Option<(String, ByteSpan)> {
     let line = opentide_core::text::lines(text).nth(position.line as usize)?;
     if position.character as usize > line.encode_utf16().count() {
         return None;
@@ -2228,7 +2228,7 @@ pub(crate) fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
     opentide_core::ids::finder()
         .find_iter(text)
         .find(|m| m.start() <= at && at <= m.end())
-        .map(|m| m.as_str().to_string())
+        .map(|m| (m.as_str().to_string(), ByteSpan::new(m.start(), m.end())))
 }
 
 /// Where an object's UUID is in its file (the open buffer first), or its
@@ -2257,7 +2257,7 @@ fn handle_definition(
     {
         return Some(lsp::GotoDefinitionResponse::Scalar(location));
     }
-    let Some(uuid) = uuid_at(&doc.text, position.position) else {
+    let Some((uuid, found)) = uuid_match_at(&doc.text, position.position) else {
         // A YARA string or rule.
         let at = offset(&doc.text, position.position);
         let span = opentide_analysis::definition(doc.language, &doc.text, at)?;
@@ -2268,11 +2268,7 @@ fn handle_definition(
     };
     // The UUID under the caret goes nowhere when it sits in a reference with more than the UUID
     // in it (blanks around it): `validate` finds no object there (RFC 0011).
-    if !opentide_analysis::tide::is_whole_reference(
-        &doc.text,
-        offset(&doc.text, position.position),
-        &uuid,
-    ) {
+    if !opentide_analysis::tide::ReferenceFields::of(&doc.text).is_whole(found, &uuid) {
         return None;
     }
     let host = session.host(doc.root);
@@ -2341,7 +2337,7 @@ fn handle_references(
 ) -> Option<Vec<lsp::Location>> {
     let position = &params.text_document_position;
     let doc = session.docs.get(position.text_document.uri.as_str())?;
-    let Some(uuid) = uuid_at(&doc.text, position.position) else {
+    let Some((uuid, found)) = uuid_match_at(&doc.text, position.position) else {
         let uri = &position.text_document.uri;
         let lines = LineIndex::new(&doc.text);
         return Some(
@@ -2354,6 +2350,11 @@ fn handle_references(
                 .collect(),
         );
     };
+    // A UUID inside a reference with more than the UUID in it names nothing (RFC 0011), so
+    // nothing refers to it.
+    if !opentide_analysis::tide::ReferenceFields::of(&doc.text).is_whole(found, &uuid) {
+        return Some(Vec::new());
+    }
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
     let scope = host.signal_scope();
@@ -2378,9 +2379,13 @@ fn handle_references(
         opentide_analysis::tide::find_refs(&workspace, &uuid)
             .into_iter()
             .filter_map(|o| {
+                // Where the object writes the UUID as a reference, not where it first spells it
+                // (a description, a padded value).
                 let range = host
                     .with_text(&o.path, |source| {
-                        opentide_analysis::tide::uuid_span(source, &uuid)
+                        opentide_analysis::tide::ReferenceFields::of(source)
+                            .first_named(source, &uuid)
+                            .or_else(|| opentide_analysis::tide::uuid_span(source, &uuid))
                             .map(|span| span_range(source, span))
                     })
                     .flatten()?;
@@ -2399,7 +2404,7 @@ fn handle_document_highlight(
 ) -> Option<Vec<lsp::DocumentHighlight>> {
     let position = &params.text_document_position_params;
     let doc = session.docs.get(position.text_document.uri.as_str())?;
-    let Some(uuid) = uuid_at(&doc.text, position.position) else {
+    let Some((uuid, found)) = uuid_match_at(&doc.text, position.position) else {
         let lines = LineIndex::new(&doc.text);
         return Some(
             yara_references(doc, position.position, true)
@@ -2414,9 +2419,16 @@ fn handle_document_highlight(
     let lines = LineIndex::new(&doc.text);
     // Every spelling of the UUID, in any case (RFC 0011); the ASCII fold keeps the offsets.
     let folded = opentide_core::ids::fold_case(&doc.text);
+    // A spelling inside a reference with more than the UUID in it is no occurrence of it: it
+    // names nothing (RFC 0011). What the buffer parses to is read once for all of them.
+    let fields = opentide_analysis::tide::ReferenceFields::of(&doc.text);
+    if !fields.is_whole(found, &uuid) {
+        return Some(Vec::new());
+    }
     Some(
         folded
             .match_indices(opentide_core::ids::fold_case(&uuid).as_ref())
+            .filter(|(start, _)| fields.is_whole(ByteSpan::new(*start, start + uuid.len()), &uuid))
             .map(|(start, _)| lsp::DocumentHighlight {
                 range: lsp_range(lines.range(ByteSpan::new(start, start + uuid.len()))),
                 kind: Some(lsp::DocumentHighlightKind::TEXT),
@@ -3571,6 +3583,10 @@ fn handle_custom_highlight(params: custom::TextParams) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
+        uuid_match_at(text, position).map(|(uuid, _)| uuid)
+    }
 
     /// A tenant's Falco state file, and its folder, are what the Falco
     /// resolution watches; the deployment shards and the snapshots are not.

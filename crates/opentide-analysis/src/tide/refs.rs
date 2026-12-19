@@ -75,50 +75,179 @@ pub fn object_refs(source: &str, body: Node<'_>, own: &str) -> Vec<ObjectRef> {
 }
 
 /// [`object_refs`] with each value's byte span in `source` (`None` when the
-/// text does not spell it out) in place of its range: a caller that only
-/// compares a byte offset with them builds no line table.
-pub(crate) fn located_refs(
+/// text does not spell it out) in place of its range. The span only places
+/// where the UUID is for a range: whether a UUID is a whole reference is
+/// [`ReferenceFields`]'s, decided on what the buffer parses to.
+fn located_refs(
     source: &str,
     body: Node<'_>,
     own: &str,
 ) -> Vec<(String, String, Option<ByteSpan>)> {
-    let mut found: Vec<(Vec<Step>, String)> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     let mut path = Vec::new();
     collect(body, &mut path, own, &mut found);
     let mut used = BTreeSet::new();
     found
         .into_iter()
-        .map(|(steps, uuid)| {
-            let span = locate(source, &steps, &uuid, &mut used);
-            (field_path(&steps), uuid, span)
+        .map(|found| {
+            let span = locate(source, &found.steps, &found.text, &mut used);
+            (field_path(&found.steps), found.text, span)
         })
         .collect()
 }
 
-/// The reference field the buffer parses to whose value covers the byte offset `at`: its field
-/// path and its text as written (never trimmed: a value with blanks around it is not the UUID
-/// inside it, RFC 0011). `None` when the buffer does not parse or no reference is there. Byte
-/// offsets, not positions: it converts nothing and scans no text from the start.
+/// The reference fields a buffer parses to, each with the extent of its own node in the text and
+/// its value as parsed (never trimmed: a value with blanks around it is not the UUID inside it,
+/// RFC 0011). The decision whether a UUID of the text is a whole reference is made on what the
+/// buffer parses to, so an escaped value (`"\tA"`, `"A\u0020"`) is judged as `validate` reads it.
+///
+/// One parse and one walk over the text up to its last reference, whatever the number of UUIDs
+/// asked about: a caller that tests every UUID of a document builds it once.
+#[derive(Debug, Default)]
+pub struct ReferenceFields {
+    /// In document order, which is the order of their spans: the nodes of a parse never overlap.
+    placed: Vec<Placed>,
+}
+
+#[derive(Debug)]
+struct Placed {
+    field_path: String,
+    /// The parsed value.
+    text: String,
+    /// The whole node in the text, quotes included.
+    span: ByteSpan,
+}
+
+impl ReferenceFields {
+    /// The reference fields of `source`; none when it does not parse (no object, no reference).
+    #[must_use]
+    pub fn of(source: &str) -> Self {
+        let Some(body) = crate::tide::yaml::parse(source) else {
+            return Self::default();
+        };
+        let mut found = Vec::new();
+        collect(body.node(), &mut Vec::new(), "", &mut found);
+        if found.is_empty() {
+            return Self::default();
+        }
+        // A mark counts code points of the text without its byte-order mark.
+        let text = opentide_core::strip_bom(source);
+        let shift = source.len() - text.len();
+        let mut wanted: Vec<usize> = found
+            .iter()
+            .flat_map(|found| [found.chars.0, found.chars.1])
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let bytes = byte_offsets(text, &wanted);
+        let byte = |chars: usize| {
+            wanted
+                .binary_search(&chars)
+                .ok()
+                .and_then(|i| bytes.get(i))
+                .map_or(source.len(), |at| shift + at)
+        };
+        let mut placed: Vec<Placed> = found
+            .into_iter()
+            .map(|found| Placed {
+                field_path: field_path(&found.steps),
+                text: found.text,
+                span: ByteSpan::new(byte(found.chars.0), byte(found.chars.1)),
+            })
+            .collect();
+        placed.sort_by_key(|placed| placed.span.start);
+        Self { placed }
+    }
+
+    /// The reference whose node holds all of `span`.
+    fn holding(&self, span: ByteSpan) -> Option<&Placed> {
+        let after = self.placed.partition_point(|p| p.span.start <= span.start);
+        let placed = self.placed.get(after.checked_sub(1)?)?;
+        (span.end <= placed.span.end).then_some(placed)
+    }
+
+    /// The field path and the parsed text of the reference field that covers the byte offset
+    /// `at`, `None` where there is none.
+    pub(crate) fn at(&self, at: usize) -> Option<(&str, &str)> {
+        self.holding(ByteSpan::new(at, at))
+            .map(|placed| (placed.field_path.as_str(), placed.text.as_str()))
+    }
+
+    /// Whether the UUID `uuid`, written at `span`, is the whole value of the reference field it
+    /// sits in, without regard to ASCII case. True where it sits in no reference field (it is
+    /// then no reference's), false where it sits in one whose value is more than the UUID
+    /// (blanks around it, an escape that spells a blank): `validate` finds no object in it, and
+    /// the editor finds none either.
+    #[must_use]
+    pub fn is_whole(&self, span: ByteSpan, uuid: &str) -> bool {
+        self.holding(span)
+            .is_none_or(|placed| opentide_core::ids::same_case(&placed.text, uuid))
+    }
+
+    /// The span of the first reference field of `source` (the text these fields were read from)
+    /// whose whole value is `uuid` in any ASCII case, the UUID inside its quotes.
+    #[must_use]
+    pub fn first_named(&self, source: &str, uuid: &str) -> Option<ByteSpan> {
+        let placed = self
+            .placed
+            .iter()
+            .find(|placed| opentide_core::ids::same_case(&placed.text, uuid))?;
+        // The node with its quotes; the UUID is the first spelling of it inside.
+        let node = source.get(placed.span.start..placed.span.end)?;
+        let inside = opentide_core::ids::fold_case(node)
+            .find(opentide_core::ids::fold_case(uuid).as_ref())?;
+        Some(ByteSpan::new(
+            placed.span.start + inside,
+            placed.span.start + inside + uuid.len(),
+        ))
+    }
+}
+
+/// The byte offset of each code point index of `chars` (ascending, without repeats) in `text`;
+/// the length of `text` for the index just past its last character. One walk, stopping at the
+/// last index asked for.
+fn byte_offsets(text: &str, chars: &[usize]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(chars.len());
+    let mut wanted = chars.iter().copied().peekable();
+    for (n, (at, _)) in text.char_indices().enumerate() {
+        if wanted.next_if_eq(&n).is_some() {
+            out.push(at);
+        }
+        if wanted.peek().is_none() {
+            return out;
+        }
+    }
+    out.extend(wanted.map(|_| text.len()));
+    out
+}
+
+/// The reference field the buffer parses to whose node covers the byte offset `at`: its field
+/// path and its parsed text. `None` when the buffer does not parse or no reference is there.
 pub(crate) fn reference_at(source: &str, at: usize) -> Option<(String, String)> {
-    let body = crate::tide::yaml::parse(source)?;
-    located_refs(source, body.node(), "")
-        .into_iter()
-        .find(|(_, _, span)| span.is_some_and(|span| span.start <= at && at <= span.end))
-        .map(|(field_path, text, _)| (field_path, text))
+    ReferenceFields::of(source)
+        .at(at)
+        .map(|(field_path, text)| (field_path.to_owned(), text.to_owned()))
 }
 
 /// Whether the UUID `uuid` under the byte offset `at` is the whole value of the reference field
 /// there, without regard to ASCII case. True where no reference is under the offset (the UUID is
-/// then no reference's), false where one is and its text is more than the UUID (blanks around
-/// it, say): `validate` finds no object in it, and neither does the editor.
+/// then no reference's), false where one is and its parsed value is more than the UUID (blanks
+/// around it, an escape that spells one): `validate` finds no object in it, and neither does the
+/// editor. Tell several UUIDs of one text apart with one [`ReferenceFields`].
 #[must_use]
 pub fn is_whole_reference(source: &str, at: usize, uuid: &str) -> bool {
-    reference_at(source, at).is_none_or(|(_, text)| {
-        opentide_core::ids::fold_case(&text) == opentide_core::ids::fold_case(uuid)
-    })
+    ReferenceFields::of(source).is_whole(ByteSpan::new(at, at), uuid)
 }
 
-fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<Step>, String)>) {
+/// A reference field a body holds: where, its parsed text and where its node starts and ends
+/// (in code points, as the tree's marks count).
+struct Found {
+    steps: Vec<Step>,
+    text: String,
+    chars: (usize, usize),
+}
+
+fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<Found>) {
     match value.value() {
         // A string, or a number as `validate` reads it: a name
         // (`uuid: 5` defines a signal there), written as YAML prints it.
@@ -132,7 +261,11 @@ fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<
                         Step::Index(i) => Step::Index(*i),
                     })
                     .collect();
-                out.push((steps, text.into_owned()));
+                out.push(Found {
+                    steps,
+                    text: text.into_owned(),
+                    chars: (value.start().index(), value.end().index()),
+                });
             }
         }
         Value::Seq(items) => {
@@ -586,5 +719,41 @@ mod tests {
                 assert_eq!(g.range, w.range, "{break_:?}");
             }
         }
+    }
+    #[test]
+    fn a_node_is_placed_in_bytes_behind_wide_characters_and_a_byte_order_mark() {
+        let text = format!(
+            "# \u{1f600} \u{e9}\nname: \"\u{e9}\"\ndetection_model: ' {MODEL} '\nobjective: {{threats: [{MODEL}]}}\n"
+        );
+        for source in [text.clone(), format!("\u{feff}{text}")] {
+            let fields = ReferenceFields::of(&source);
+            let padded = source.find(MODEL).unwrap();
+            let flow = source.rfind(MODEL).unwrap();
+            let on = |at: usize, len: usize| ByteSpan::new(at, at + len);
+            // The padded value is more than the UUID; the flow entry is the UUID.
+            assert!(!fields.is_whole(on(padded, MODEL.len()), MODEL));
+            assert!(fields.is_whole(on(flow, MODEL.len()), MODEL));
+            // A UUID outside every reference field is nobody's, and a point past one is out.
+            assert!(fields.is_whole(on(0, 0), MODEL));
+            assert_eq!(
+                fields.at(padded).map(|(path, _)| path),
+                Some("detection_model")
+            );
+            assert_eq!(
+                fields.at(flow).map(|(path, text)| (path, text)),
+                Some(("objective.threats.0", MODEL))
+            );
+            assert_eq!(fields.at(flow + MODEL.len() + 1), None);
+            // The UUID inside the quotes of the whole value is the first reference named.
+            let named = fields.first_named(&source, MODEL).unwrap();
+            assert_eq!(named, on(flow, MODEL.len()));
+        }
+    }
+
+    #[test]
+    fn a_text_that_does_not_parse_has_no_reference_fields() {
+        let fields = ReferenceFields::of("name: [\ndetection_model: ' x '\n");
+        assert!(fields.at(30).is_none());
+        assert!(fields.is_whole(ByteSpan::new(0, 3), "x"));
     }
 }

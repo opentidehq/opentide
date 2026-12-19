@@ -834,7 +834,15 @@ fn a_reference_with_blanks_around_it_names_nothing_in_the_editor() {
         );
         let hover = ask(&mut lsp, "textDocument/hover", &plain, uuid);
         assert!(!hover["result"]["contents"]["value"].is_null(), "{uuid}");
-        for blanks in [format!("' {uuid} '"), format!("\"{uuid} \"")] {
+        // The blanks as the text spells them, and as a double-quoted value spells them with
+        // an escape: the source holds none, the value parsed does (RFC 0011).
+        for blanks in [
+            format!("' {uuid} '"),
+            format!("\"{uuid} \""),
+            format!("\"\\t{uuid}\""),
+            format!("\"{uuid}\\n\""),
+            format!("\"\\x20{uuid}\""),
+        ] {
             let text = padded(&blanks);
             let def = ask(&mut lsp, "textDocument/definition", &text, uuid);
             assert!(def["result"].is_null(), "{blanks}: {def}");
@@ -847,5 +855,143 @@ fn a_reference_with_blanks_around_it_names_nothing_in_the_editor() {
                 "{blanks}: {shown}"
             );
         }
+    }
+}
+
+/// RFC 0011 (#4071): the editor's other features follow the same rule as hover and definition.
+/// A UUID inside a reference with more than the UUID in it, blanks as the text spells them or as
+/// an escape does, is no occurrence of the object: it is not listed by the object's references,
+/// highlighted, linked or given an inlay hint, and a request made from it finds nothing. The
+/// same UUID in a description, and the reference without its blanks, are all of those.
+#[test]
+fn a_reference_with_blanks_around_it_is_no_occurrence_of_its_object() {
+    const OBJECTIVE: &str = "00000000-0000-4000-8002-00000000000a";
+    const PADDED: &str = "file:///w/objects/rules/padded.yaml";
+    let mut lsp = open_all();
+    let owner = owner();
+    let rule = |model: &str| {
+        format!(
+            "name: P\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000f\n  schema: rule::1.0\ndescription: see {OBJECTIVE}\ndetection_model: {model}\n"
+        )
+    };
+    let described = 4;
+    let field = 5;
+    let mut version = 1;
+    let mut open = |lsp: &mut Lsp, text: &str| {
+        version += 1;
+        lsp.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": PADDED, "version": version },
+                "contentChanges": [{ "text": text }]
+            }),
+        );
+    };
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": PADDED, "languageId": "opentide-yaml", "version": 1, "text": rule(OBJECTIVE) } }),
+    );
+    let lines_of = |ranges: &Value| -> Vec<u64> {
+        ranges
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["range"]["start"]["line"].as_u64().unwrap())
+            .collect()
+    };
+    let everything = |lsp: &mut Lsp, text: &str, nth: usize| {
+        let at = span(text, OBJECTIVE, nth);
+        let highlight = lsp.request("textDocument/documentHighlight", position(PADDED, at, 5));
+        let references = lsp.request(
+            "textDocument/references",
+            json!({
+                "textDocument": { "uri": PADDED },
+                "position": position(PADDED, at, 5)["position"],
+                "context": { "includeDeclaration": false }
+            }),
+        );
+        let links = lsp.request(
+            "textDocument/documentLink",
+            json!({ "textDocument": { "uri": PADDED } }),
+        );
+        let hints = lsp.request(
+            "textDocument/inlayHint",
+            json!({
+                "textDocument": { "uri": PADDED },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 20, "character": 0 } }
+            }),
+        );
+        let elsewhere = lsp.request(
+            "textDocument/references",
+            json!({
+                "textDocument": { "uri": OWNER },
+                "position": position(OWNER, span(&owner, OBJECTIVE, 0), 5)["position"],
+                "context": { "includeDeclaration": false }
+            }),
+        );
+        (highlight, references, links, hints, elsewhere)
+    };
+    // The reference as it is: both lines are occurrences, and the rule's reference is listed
+    // where the field is, not where the description first spells the UUID.
+    let text = rule(OBJECTIVE);
+    let (highlight, _, links, hints, elsewhere) = everything(&mut lsp, &text, 1);
+    assert_eq!(
+        lines_of(&highlight["result"]),
+        [described, field],
+        "{highlight}"
+    );
+    assert_eq!(lines_of(&links["result"]), [described, field], "{links}");
+    let hinted: Vec<u64> = hints["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["position"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(hinted, [described, field], "{hints}");
+    let listed = elsewhere["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|location| location["uri"] == PADDED)
+        .unwrap_or_else(|| panic!("{elsewhere}"));
+    assert_eq!(
+        listed["range"],
+        range(span(&text, OBJECTIVE, 1)),
+        "{elsewhere}"
+    );
+    for blanks in [
+        format!("' {OBJECTIVE} '"),
+        format!("\"{OBJECTIVE} \""),
+        format!("\"\\t{OBJECTIVE}\""),
+        format!("\"{OBJECTIVE}\\n\""),
+        format!("\"\\x20{OBJECTIVE}\""),
+    ] {
+        let text = rule(&blanks);
+        open(&mut lsp, &text);
+        // From the padded UUID: nothing is its occurrence or its reference.
+        let (highlight, references, _, _, elsewhere) = everything(&mut lsp, &text, 1);
+        assert_eq!(highlight["result"], json!([]), "{blanks}: {highlight}");
+        assert_eq!(references["result"], json!([]), "{blanks}: {references}");
+        // From the description's UUID, the padded one is not among them.
+        let (highlight, _, links, hints, _) = everything(&mut lsp, &text, 0);
+        assert_eq!(
+            lines_of(&highlight["result"]),
+            [described],
+            "{blanks}: {highlight}"
+        );
+        assert_eq!(lines_of(&links["result"]), [described], "{blanks}: {links}");
+        let hinted: Vec<u64> = hints["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["position"]["line"].as_u64().unwrap())
+            .collect();
+        assert_eq!(hinted, [described], "{blanks}: {hints}");
+        // And the objective's references do not list the rule that names it with blanks.
+        let named = elsewhere["result"].as_array().unwrap();
+        assert!(
+            named.iter().all(|l| l["uri"] != PADDED),
+            "{blanks}: {elsewhere}"
+        );
     }
 }
