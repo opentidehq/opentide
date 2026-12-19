@@ -78,8 +78,9 @@ module it runs.
   `WASI-LIBC-LICENSES.txt`, `LICENSE`, `NOTICE` and `THIRD-PARTY-DATA-LICENSES.txt`. It then runs the
   extension's own `prepareWasi` (`scripts/wasi-lib.mjs`) on the local assets: the pin is complete, the
   module and each licence file match their digests, and the module is WebAssembly. It fails when the
-  extension's licence set (`WASI_LICENCES`) and the script's differ. The nightly's
-  `engine-release-consumers` runs it against the extension commit it pins.
+  extension's licence set (`WASI_LICENCES`) and the script's differ. Every release build
+  runs it against the extension's main (release-pipeline.yml's `vscode-extension`), then the
+  extension's browser tests on the assets it prepared.
 - **A new release is a new pin**: the URL's tag and the digest change together, and nothing else
   about the module's name does.
 
