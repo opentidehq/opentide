@@ -315,6 +315,48 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
     );
 }
 
+/// Where each modifier of a chain first and last stands. A short chain (nearly every one) is
+/// scanned; a long one is indexed once, so a lookup is not a scan of the chain.
+enum Positions<'a> {
+    Short(&'a [(&'a str, ByteSpan)]),
+    Long {
+        first: HashMap<&'a str, usize>,
+        last: HashMap<&'a str, usize>,
+    },
+}
+
+impl<'a> Positions<'a> {
+    /// Chains up to this long are scanned.
+    const SHORT: usize = 16;
+
+    fn of(mods: &'a [(&'a str, ByteSpan)]) -> Self {
+        if mods.len() <= Self::SHORT {
+            return Self::Short(mods);
+        }
+        let mut first: HashMap<&str, usize> = HashMap::default();
+        let mut last: HashMap<&str, usize> = HashMap::default();
+        for (i, (name, _)) in mods.iter().enumerate() {
+            first.entry(*name).or_insert(i);
+            last.insert(*name, i);
+        }
+        Self::Long { first, last }
+    }
+
+    fn first(&self, name: &str) -> Option<usize> {
+        match self {
+            Self::Short(mods) => mods.iter().position(|(m, _)| *m == name),
+            Self::Long { first, .. } => first.get(name).copied(),
+        }
+    }
+
+    fn last(&self, name: &str) -> Option<usize> {
+        match self {
+            Self::Short(mods) => mods.iter().rposition(|(m, _)| *m == name),
+            Self::Long { last, .. } => last.get(name).copied(),
+        }
+    }
+}
+
 /// The modifiers of one key against each other and against its values.
 #[expect(
     clippy::too_many_lines,
@@ -324,14 +366,10 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
     let code = codes::SIGMA_MODIFIER_COMBINATION;
     // Where each modifier first and last stands, so that "before" and "after" are one lookup each
     // however long the chain is (a scan of the chain per modifier is quadratic).
-    let mut first: HashMap<&str, usize> = HashMap::default();
-    let mut last: HashMap<&str, usize> = HashMap::default();
-    for (i, (name, _)) in mods.iter().enumerate() {
-        first.entry(*name).or_insert(i);
-        last.insert(*name, i);
-    }
-    let has = |name: &str| first.contains_key(name);
-    let any_of = |names: &[&str]| names.iter().any(|n| first.contains_key(n));
+    let positions = Positions::of(mods);
+    let first = |name: &str| positions.first(name);
+    let has = |name: &str| first(name).is_some();
+    let any_of = |names: &[&str]| names.iter().any(|n| has(n));
     let scalars = || {
         vals.iter().filter_map(|v| match v {
             Val::Scalar(s) => Some(s),
@@ -345,7 +383,7 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         }
         if let Some(modifier) = ctx.spec.modifier(name) {
             for required in &modifier.requires {
-                if first.get(required.as_str()).is_none_or(|&at| at >= i) {
+                if first(required).is_none_or(|at| at >= i) {
                     sink.error(
                         code,
                         *span,
@@ -357,7 +395,7 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                 && !modifier
                     .requires_any
                     .iter()
-                    .any(|r| last.get(r.as_str()).is_some_and(|&at| at > i))
+                    .any(|r| positions.last(r).is_some_and(|at| at > i))
             {
                 sink.warning(
                     code,
@@ -382,7 +420,7 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
     // A base64 after a modifier that adds wildcards.
     let wildcards = ["contains", "startswith", "endswith"]
         .iter()
-        .filter_map(|m| first.get(m).copied())
+        .filter_map(|m| first(m))
         .min();
     if let Some(wild) = wildcards {
         for (name, span) in mods.iter().skip(wild + 1) {

@@ -836,7 +836,16 @@ fn condition(p: &mut P<'_>, m: Marker) {
 /// Whether the token `n` ahead is the NAME `word`, exactly: the condition's keywords are lower
 /// case and `AND` is an identifier, as pySigma's `Keyword`s are.
 fn is_word(p: &P<'_>, n: usize, word: &str) -> bool {
-    p.k(n) == K::NAME && model::word(p.text(n)) == word
+    p.k(n) == K::NAME
+        && {
+            let text = p.text(n);
+            // Only a word cut out of a double-quoted condition holds a backslash (an escape), and it
+            // starts with one or with the word's own first byte.
+            text == word
+                || (matches!(text.as_bytes().first(), Some(&first) if first == b'\\' || Some(&first) == word.as_bytes().first())
+                    && text.contains('\\')
+                    && model::word(text) == word)
+        }
 }
 
 fn or_expr(p: &mut P<'_>) -> Option<CompletedMarker> {

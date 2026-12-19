@@ -733,6 +733,15 @@ fn is_word(c: u8, piped: bool) -> bool {
     }
 }
 
+/// Where the run of bytes `pred` takes, from `from`, ends (at most `end`).
+fn run_of(b: &[u8], from: usize, end: usize, pred: impl Fn(u8) -> bool) -> usize {
+    let mut j = from;
+    while j < end && b.get(j).copied().is_some_and(&pred) {
+        j += 1;
+    }
+    j
+}
+
 /// A condition's text as tokens: words, `( ) | < <= > >= =`, trivia, and runs of what no
 /// token takes.
 fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
@@ -740,15 +749,8 @@ fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
     let mut piped = false;
     while i < end {
         let c = b.get(i).copied().unwrap_or(b' ');
-        let run = |pred: &dyn Fn(u8) -> bool| {
-            let mut j = i;
-            while j < end && b.get(j).copied().is_some_and(pred) {
-                j += 1;
-            }
-            j
-        };
         let (kind, j) = match c {
-            b' ' | b'\t' => (K::WHITESPACE, run(&is_blank)),
+            b' ' | b'\t' => (K::WHITESPACE, run_of(b, i, end, is_blank)),
             b'\r' if b.get(i + 1) == Some(&b'\n') && i + 1 < end => (K::NEWLINE, i + 2),
             b'\r' | b'\n' => (K::NEWLINE, i + 1),
             b'(' => (K::L_PAREN, i + 1),
@@ -767,13 +769,13 @@ fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
                 };
                 (kind, i + 1 + usize::from(eq))
             }
-            b'=' => (K::EQ, run(&|c| c == b'=')),
-            c if is_word(c, piped) => (K::NAME, run(&|c| is_word(c, piped))),
+            b'=' => (K::EQ, run_of(b, i, end, |c| c == b'=')),
+            c if is_word(c, piped) => (K::NAME, run_of(b, i, end, |c| is_word(c, piped))),
             // Whatever no token takes. Bytes of a multi-byte character are all at or past 0x80
             // and none is a word or structural byte, so a run never stops inside one.
             _ => (
                 K::COND_JUNK,
-                run(&|c| !is_word(c, piped) && !is_structural(c)),
+                run_of(b, i, end, |c| !is_word(c, piped) && !is_structural(c)),
             ),
         };
         out.push(lexeme(kind, i, j));
