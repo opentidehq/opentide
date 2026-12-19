@@ -1,0 +1,34 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(\"resources[*].name = 'x' `y` = 1 #hash a.b-c.d\")"
+---
+QUERY@0..45
+  AND_EXPR@0..45
+    COMPARISON@0..23
+      FIELD@0..17
+        IDENT@0..9 "resources"
+        ACCESSOR@9..12
+          L_BRACK@9..10 "["
+          STAR@10..11 "*"
+          R_BRACK@11..12 "]"
+        IDENT@12..17 ".name"
+      WHITESPACE@17..18 " "
+      EQ@18..19 "="
+      WHITESPACE@19..20 " "
+      LITERAL@20..23
+        STRING@20..23 "'x'"
+    WHITESPACE@23..24 " "
+    COMPARISON@24..31
+      FIELD@24..27
+        BACKTICK_NAME@24..27 "`y`"
+      WHITESPACE@27..28 " "
+      EQ@28..29 "="
+      WHITESPACE@29..30 " "
+      LITERAL@30..31
+        NUMBER@30..31 "1"
+    WHITESPACE@31..32 " "
+    SHORTCUT_FIELD@32..37
+      SHORTCUT@32..37 "#hash"
+    WHITESPACE@37..38 " "
+    FIELD@38..45
+      IDENT@38..45 "a.b-c.d"

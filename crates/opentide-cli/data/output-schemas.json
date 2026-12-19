@@ -6525,7 +6525,8 @@
             "exabeam",
             "yaral",
             "cql",
-            "datadog"
+            "datadog",
+            "s1ql"
           ],
           "title": "Language",
           "type": "string"

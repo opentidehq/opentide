@@ -147,8 +147,8 @@ async function hunt() {
   const connection = Connection.open(tenant)
   console.log(connection.capabilities.liveValidation) // true
   const [check, found] = await Promise.all([
-    connection.validateQuery("EventType = 'Process Creation'"),
-    connection.query("EventType = 'Process Creation'", { limit: 10 }),
+    connection.validateQuery("event.type = 'Process Creation'"),
+    connection.query("event.type = 'Process Creation'", { limit: 10 }),
   ])
   console.log(check.errors, found.columns, found.truncated)
   return found.rows
@@ -184,7 +184,7 @@ async function main() {
   const end = new Date()
   const start = new Date(end.getTime() - 60 * 60 * 1000)
   try {
-    const found = await connection.query("EventType = 'Process Creation'", {
+    const found = await connection.query("event.type = 'Process Creation'", {
       start,
       end,
       signal: AbortSignal.timeout(30_000),
@@ -208,7 +208,7 @@ const { Connection, Workspace } = require('@opentide/opentide')
 async function main() {
   const connection = Connection.open((await Workspace.open('.')).tenants('sentinel_one')[0])
   try {
-    await connection.query("EventType = 'Process Creation' | syntax")
+    await connection.query("event.type = 'Process Creation' | syntax")
   } catch (error) {
     console.log(error.code) // tenant_refused
     console.log(error.detail)

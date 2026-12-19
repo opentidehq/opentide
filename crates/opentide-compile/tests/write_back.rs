@@ -1977,16 +1977,16 @@ fn setup(platform: &str, lines: &str) -> (String, String) {
 fn a_correlation_sub_query_is_written_to_its_own_index_and_the_severity_to_the_shared_level() {
     let (path, config) = setup("sentinel_one", "site_id = \"123\"\n");
     let two =
-        "          - query: EventType = \"Process Create\"\n            matches_required: 1\n";
+        "          - query: event.type = 'Process Creation'\n            matches_required: 1\n";
     let (ws, _) = workspace_with(
         &[(
             "/ws/objects/rules/rule-0004-sentinel-one-s1ql.yaml",
             two,
-            "          - query: EventType = \"Process Create\"\n            matches_required: 1\n          - query: A = 1\n            matches_required: 2\n",
+            "          - query: event.type = 'Process Creation'\n            matches_required: 1\n          - query: A = 1\n            matches_required: 2\n",
         )],
         &[(&path, &config)],
     );
-    let held = r#"{"severity":"Critical","correlationParams":{"subQueries":[{"subQuery":"EventType = \"Process Create\""},{"subQuery":"B = 2"}]}}"#;
+    let held = r#"{"severity":"Critical","correlationParams":{"subQueries":[{"subQuery":"event.type = 'Process Creation'"},{"subQuery":"B = 2"}]}}"#;
     let finding = rule(
         "sentinel_one",
         S1_UUID,
@@ -2010,7 +2010,7 @@ fn a_correlation_sub_query_is_written_to_its_own_index_and_the_severity_to_the_s
         "{after}"
     );
     assert!(
-        after.contains("query: EventType = \"Process Create\"\n"),
+        after.contains("query: event.type = 'Process Creation'\n"),
         "{after}"
     );
 }

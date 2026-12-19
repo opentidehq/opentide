@@ -1,0 +1,2 @@
+// prod:or_expr invalid
+a = 1 or

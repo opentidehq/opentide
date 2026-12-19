@@ -1,0 +1,16 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/all_fields__invalid.s1ql
+---
+QUERY@0..11
+  ALL_FIELDS@0..1
+    STAR@0..1 "*"
+  WHITESPACE@1..2 " "
+  ERROR@2..11
+    PIPE@2..3 "|"
+    WHITESPACE@3..4 " "
+    IDENT@4..9 "limit"
+    WHITESPACE@9..10 " "
+    NUMBER@10..11 "1"
+1..2: a rule body is one filter expression: `|` starts a PowerQuery pipeline, which a rule does not take

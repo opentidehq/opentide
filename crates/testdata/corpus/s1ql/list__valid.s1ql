@@ -1,0 +1,2 @@
+// prod:list valid
+severity in (3, 4, 5) and a in:anycase ('x', 'y') and b in (true, false)

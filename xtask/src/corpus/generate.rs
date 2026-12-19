@@ -1000,7 +1000,7 @@ fn sentinel_one(
                 Yaml::map(vec![(
                     "query",
                     Yaml::s(format!(
-                        "EventType = \"Process Creation\" AND SrcProcName = \"{process}\""
+                        "event.type = 'Process Creation' AND src.process.name = '{process}'"
                     )),
                 )]),
             ),
@@ -1018,7 +1018,7 @@ fn sentinel_one(
                     (
                         "sub_queries",
                         Yaml::Seq(vec![Yaml::map(vec![
-                            ("query", Yaml::s("EventType = \"Process Creation\"")),
+                            ("query", Yaml::s("event.type = 'Process Creation'")),
                             ("matches_required", Yaml::raw(rng.range(1, 3))),
                         ])]),
                     ),

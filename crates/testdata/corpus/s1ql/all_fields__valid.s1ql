@@ -1,0 +1,4 @@
+// prod:all_fields valid
+* contains 'evil.com'
+// presence on the right is an all-fields node too
+and dataSource.name = *

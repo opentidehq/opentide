@@ -24,16 +24,16 @@ fn small(seed: u64, layout: Layout) -> Options {
 #[test]
 fn recorded_digests() {
     let cases = [
-        (small(1, Layout::Explicit), "df15ce83615c86fc"),
-        (small(1, Layout::Standard), "f132111b46781c2c"),
-        (Options::new(20_261_107), "f954aee9f03cc56a"),
+        (small(1, Layout::Explicit), "6cbd98e9739226bd"),
+        (small(1, Layout::Standard), "d94543e75c41f5cd"),
+        (Options::new(20_261_107), "15673a60088587e8"),
         (
             Options {
                 counts: Counts::scaled(0.1).unwrap(),
                 layout: Layout::Custom,
                 ..Options::new(20_261_107)
             },
-            "d547a34987ec974c",
+            "c6040bceb9da1fad",
         ),
         // The benchmarks' workspace: the platforms their 0.23.0 oracle knows,
         // the corpus their baselines were measured on (tests/bench/budgets.toml).
@@ -42,7 +42,7 @@ fn recorded_digests() {
                 platforms: xtask::bench::oracle::ORACLE_PLATFORMS,
                 ..Options::new(20_261_107)
             },
-            "b7273ca4bb06f8ca",
+            "14bddbc9df085d65",
         ),
     ];
     for (options, digest) in cases {

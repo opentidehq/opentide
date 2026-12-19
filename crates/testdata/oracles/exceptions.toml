@@ -272,3 +272,46 @@ paths = ["crates/testdata/corpus/datadog/not_expr__invalid.datadog"]
 id = "datadog-open-range-search"
 reason = "VRL accepts an open range bound (`[2024-01-01T00:00:00 TO *]`). The oracle reads every query under profile `search`, Logs Search, which refuses it (`Found incomplete range query`, probes range_open_upper and range_open_lower, #3418), so the engine does too; a detection rule takes it, and profile `rule` accepts it."
 paths = ["crates/testdata/corpus/datadog/range_bound__valid.datadog"]
+
+# ---------------------------------------------------------------------------
+# S1QL: SentinelOne's pq_lint.py (Sentinel-One/ai-siem at f2bad1ab5a88, 1.2.3, AGPL-3.0)
+#
+# scripts/engine/oracles/s1ql/oracle.py runs pq_lint.py (fetched at run time at that commit,
+# its SHA-256 checked, never vendored) over crates/testdata/corpus/s1ql,
+# crates/testdata/conformance/external/s1ql and crates/testdata/oracles/s1ql, and compares each
+# file's errors with the engine's, rule by rule (specs/languages/s1ql-1.0.md, "The oracle").
+# An entry names the files (`paths`), the engine's `code` in dispute, and optionally the
+# pq_lint.py `rule` it concerns. A listed pair that agrees fails as stale.
+#
+# Not listed, because they are structural and stated in the oracle's docstring and the
+# specification: a file the engine does not parse is outside the comparison (pq_lint.py has no
+# parser); a file with a pipe is compared on the pipe alone; the rules of PowerQuery pipelines
+# and scheduled rules are not a rule body's concern; s1ql_regex_too_long and
+# s1ql_subquery_too_long have no rule in pq_lint.py.
+# ---------------------------------------------------------------------------
+
+[[s1ql]]
+id = "s1ql-backtick-quoted-text"
+reason = "pq_lint.py's E_BACKTICK is a regular expression for a backtick-quoted field name: word characters and dots only, next to a comparison, comma or parenthesis. The twin's `` ` cl ` `` is backtick-quoted text with spaces, which it does not match. SentinelOne refuses every backtick outside a string (`Don't understand [`]`, live case backtick-400), and the specification's trigger for s1ql_backtick is a backtick outside a string or comment, so the engine reports it."
+code = "s1ql_backtick"
+rule = "E_BACKTICK"
+paths = ["crates/testdata/conformance/external/s1ql/endpoint-recovery-tampering-subquery-3.broken.s1ql"]
+
+[[s1ql]]
+id = "s1ql-count-presence-is-unknown-function"
+reason = "`count(field = *)` is an aggregate of a PowerQuery pipeline; pq_lint.py reports E_COUNT_PRESENCE, which is not a rule body's concern. In a rule body `count` is a call to a function the functions catalogue does not list, so the engine reports s1ql_unknown_function and does not special-case it (specification, \"The oracle\", deliberate differences)."
+code = "s1ql_unknown_function"
+rule = "E_COUNT_PRESENCE"
+paths = ["crates/testdata/oracles/s1ql/count_presence.s1ql"]
+
+[[s1ql]]
+id = "s1ql-negation-inside-parentheses"
+reason = "pq_lint.py checks an unparenthesised `!field` at depth 0 only; the engine reports it inside parentheses too, where it is the same mistake (specification, \"The oracle\": `!field` inside parentheses)."
+code = "s1ql_unparenthesised_negation"
+paths = ["crates/testdata/oracles/s1ql/negation_in_parentheses.s1ql"]
+
+[[s1ql]]
+id = "s1ql-unknown-function-catalogue"
+reason = "pq_lint.py's E_UNKNOWN_FUNCTION fires only for a fixed list of commonly mistaken names (`round`, `coalesce`, `substring`, ...), and for `count(distinct` and `sum(if(`. The engine reports a call to any name outside the functions catalogue (specification, \"The oracle\")."
+code = "s1ql_unknown_function"
+paths = ["crates/testdata/oracles/s1ql/unknown_function_unlisted.s1ql"]

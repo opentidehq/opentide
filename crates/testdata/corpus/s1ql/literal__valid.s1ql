@@ -1,0 +1,2 @@
+// prod:literal valid
+a = 'single' and b = "double" and c = """it's""" and d = r'\d+' and e = 1_000 and f = 1.5 and g = true and h = false and i != null

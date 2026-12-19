@@ -29,7 +29,7 @@ struct Template {
     config: Option<(String, String)>,
 }
 
-const SINGLE_EVENT: &str = "    condition:\n      type: Single Event\n      single_event:\n        query: EventType = \"Process Create\"\n";
+const SINGLE_EVENT: &str = "    condition:\n      type: Single Event\n      single_event:\n        query: event.type = 'Process Creation'\n";
 
 /// The template of `platform`, in the `variant` a fixture names.
 #[expect(

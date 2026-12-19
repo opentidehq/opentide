@@ -1,0 +1,49 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/prefix_expr__valid.s1ql
+---
+QUERY@0..68
+  AND_EXPR@0..68
+    PREFIX_EXPR@0..17
+      BANG@0..1 "!"
+      PAREN_EXPR@1..17
+        L_PAREN@1..2 "("
+        COMPARISON@2..16
+          FIELD@2..3
+            IDENT@2..3 "a"
+          WHITESPACE@3..4 " "
+          CONTAINS_KW@4..12 "contains"
+          WHITESPACE@12..13 " "
+          LITERAL@13..16
+            STRING@13..16 "'x'"
+        R_PAREN@16..17 ")"
+    WHITESPACE@17..18 " "
+    AND_KW@18..21 "and"
+    WHITESPACE@21..22 " "
+    PREFIX_EXPR@22..35
+      NOT_KW@22..25 "not"
+      WHITESPACE@25..26 " "
+      PAREN_EXPR@26..35
+        L_PAREN@26..27 "("
+        COMPARISON@27..34
+          FIELD@27..28
+            IDENT@27..28 "b"
+          WHITESPACE@28..29 " "
+          EQ@29..30 "="
+          WHITESPACE@30..31 " "
+          LITERAL@31..34
+            STRING@31..34 "'y'"
+        R_PAREN@34..35 ")"
+    WHITESPACE@35..36 " "
+    AND_KW@36..39 "and"
+    WHITESPACE@39..40 " "
+    PREFIX_EXPR@40..68
+      BANG@40..41 "!"
+      CALL@41..68
+        IDENT@41..52 "net_rfc1918"
+        ARG_LIST@52..68
+          L_PAREN@52..53 "("
+          FIELD@53..67
+            IDENT@53..67 "dst.ip.address"
+          R_PAREN@67..68 ")"

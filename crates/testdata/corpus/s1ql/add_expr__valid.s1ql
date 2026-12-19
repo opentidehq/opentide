@@ -1,0 +1,2 @@
+// prod:add_expr valid
+src.process.pid + 1 > tgt.process.pid - 2

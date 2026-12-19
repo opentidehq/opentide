@@ -182,6 +182,7 @@ target! {
     falco: falco_saved, falco_random;
     cql: cql_saved, cql_random;
     datadog: datadog_saved, datadog_random;
+    s1ql: s1ql_saved, s1ql_random;
     exabeam: exabeam_saved, exabeam_random;
     yara: yara_saved, yara_random;
     yaral: yaral_saved, yaral_random;

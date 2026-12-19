@@ -1,0 +1,63 @@
+# One entry per body in this directory: the fault injected into its `.broken.s1ql` twin
+# and the code the twin must report. The bodies are SentinelOne's, unmodified (MIT, see
+# SOURCES.md); the codes are the engine's, named in specs/languages/s1ql-1.0.md.
+
+[[body]]
+file = "endpoint-recovery-tampering-subquery-1.s1ql"
+fault = "unclosed-string"
+code = "s1ql_parse_error"
+
+[[body]]
+file = "endpoint-recovery-tampering-subquery-2.s1ql"
+fault = "unparenthesised-negation"
+code = "s1ql_unparenthesised_negation"
+
+[[body]]
+file = "endpoint-recovery-tampering-subquery-3.s1ql"
+fault = "backtick"
+code = "s1ql_backtick"
+
+[[body]]
+file = "full-example-correlation-rule-subquery-1.s1ql"
+fault = "legacy-operator"
+code = "s1ql_legacy_operator"
+
+[[body]]
+file = "full-example-correlation-rule-subquery-2.s1ql"
+fault = "pipe"
+code = "s1ql_pipe_in_rule"
+
+[[body]]
+file = "ip-smb-sweep-then-rdp-subquery-1.s1ql"
+fault = "not-star"
+code = "s1ql_not_star"
+
+[[body]]
+file = "ip-smb-sweep-then-rdp-subquery-2.s1ql"
+fault = "null-comparison"
+code = "s1ql_null_comparison"
+
+[[body]]
+file = "full-example-events-rule.s1ql"
+fault = "shortcut-field"
+code = "s1ql_shortcut_field"
+
+[[body]]
+file = "temporary-outbound-rdp-watch.s1ql"
+fault = "dangling-and"
+code = "s1ql_parse_error"
+
+[[body]]
+file = "adopted-legacy-rule.s1ql"
+fault = "anycase-equals"
+code = "s1ql_anycase_eq"
+
+[[body]]
+file = "rule1.s1ql"
+fault = "unknown-function"
+code = "s1ql_unknown_function"
+
+[[body]]
+file = "rule2.s1ql"
+fault = "indexed-array"
+code = "s1ql_indexed_array"

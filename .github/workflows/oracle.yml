@@ -2,7 +2,8 @@ name: Oracle
 
 # CI-only differential oracles (scripts/engine/oracles/README.md). The engine is
 # compared with Microsoft Kusto.Language, Splunk's search parser, Falco's own
-# `falco --validate`, YARA-X (the yara-x wheel), VRL's Datadog search grammar, and the Elastic and
+# `falco --validate`, YARA-X (the yara-x wheel), VRL's Datadog search grammar, SentinelOne's
+# `pq_lint.py` (S1QL), and the Elastic and
 # Lucene parsers (@elastic/esql, EqlBase.g4, Kibana's kuery grammar, Lucene's QueryParser). A disagreement not
 # listed in crates/testdata/oracles/exceptions.toml is a red build, and so is a
 # listed one that is gone. The references never ship: release-pipeline.yml's
@@ -265,6 +266,41 @@ jobs:
         with:
           name: datadog-oracle-report
           path: datadog-oracle-report.json
+
+  s1ql:
+    # The corpus, SentinelOne's public rule bodies and the probes through the engine and
+    # SentinelOne's pq_lint.py (Sentinel-One/ai-siem, AGPL-3.0), fetched from
+    # raw.githubusercontent.com at one pinned commit and run only after its SHA-256 checks:
+    # never vendored, never imported (it runs as a child process). No grammar, parser or tenant
+    # exists for S1QL, so this linter is the specification's reference
+    # (specs/languages/s1ql-1.0.md, "The oracle"). The pins are in
+    # scripts/engine/oracles/s1ql/oracle.py and scripts/engine/oracles/README.md.
+    name: pq_lint (S1QL)
+    if: inputs.feed == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: oracle
+          save-if: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/engine/oracles/s1ql/oracle.py --self-test
+      - run: cargo build -p opentide-lsp
+      - name: S1QL oracle
+        run: python3 scripts/engine/oracles/s1ql/oracle.py --report s1ql-oracle-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: s1ql-oracle-report
+          path: s1ql-oracle-report.json
+          if-no-files-found: ignore
 
   elastic:
     name: Elastic and Lucene

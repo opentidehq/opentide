@@ -1,0 +1,50 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(\"lower(a.b).len() = net_ipsubnet(c, 'x') any(d, e\\\\ f) = 'g'\")"
+---
+QUERY@0..58
+  AND_EXPR@0..58
+    COMPARISON@0..39
+      CALL@0..16
+        CALL@0..10
+          IDENT@0..5 "lower"
+          ARG_LIST@5..10
+            L_PAREN@5..6 "("
+            FIELD@6..9
+              IDENT@6..9 "a.b"
+            R_PAREN@9..10 ")"
+        IDENT@10..14 ".len"
+        ARG_LIST@14..16
+          L_PAREN@14..15 "("
+          R_PAREN@15..16 ")"
+      WHITESPACE@16..17 " "
+      EQ@17..18 "="
+      WHITESPACE@18..19 " "
+      CALL@19..39
+        IDENT@19..31 "net_ipsubnet"
+        ARG_LIST@31..39
+          L_PAREN@31..32 "("
+          FIELD@32..33
+            IDENT@32..33 "c"
+          COMMA@33..34 ","
+          WHITESPACE@34..35 " "
+          LITERAL@35..38
+            STRING@35..38 "'x'"
+          R_PAREN@38..39 ")"
+    WHITESPACE@39..40 " "
+    COMPARISON@40..58
+      FIELD_SET@40..52
+        ANY_KW@40..43 "any"
+        L_PAREN@43..44 "("
+        FIELD@44..45
+          IDENT@44..45 "d"
+        COMMA@45..46 ","
+        WHITESPACE@46..47 " "
+        FIELD@47..51
+          IDENT@47..51 "e\\ f"
+        R_PAREN@51..52 ")"
+      WHITESPACE@52..53 " "
+      EQ@53..54 "="
+      WHITESPACE@54..55 " "
+      LITERAL@55..58
+        STRING@55..58 "'g'"

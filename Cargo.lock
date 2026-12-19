@@ -3547,6 +3547,7 @@ dependencies = [
  "opentide-kuery",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-s1ql",
  "opentide-schema",
  "opentide-spl",
  "opentide-workspace",
@@ -3950,6 +3951,7 @@ dependencies = [
  "opentide-lsp",
  "opentide-lucene",
  "opentide-parse",
+ "opentide-s1ql",
  "opentide-schema",
  "opentide-spl",
  "opentide-workspace",
@@ -4130,6 +4132,22 @@ dependencies = [
  "opentide-spec",
  "rowan",
  "vstd",
+]
+
+[[package]]
+name = "opentide-s1ql"
+version = "1.4.1"
+dependencies = [
+ "insta",
+ "logos",
+ "opentide-core",
+ "opentide-dataset",
+ "opentide-highlight",
+ "opentide-parse",
+ "rowan",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

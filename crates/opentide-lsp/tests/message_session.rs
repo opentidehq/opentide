@@ -1096,6 +1096,7 @@ fn selection_range_at_the_end_of_the_text_nests_for_every_language() {
         ("exabeam", "T\n"),
         ("yaral", "T\r\n"),
         ("datadog", "\n"),
+        ("s1ql", "\n"),
     ];
     let mut session = start(json!({}));
     for (extension, text) in cases {

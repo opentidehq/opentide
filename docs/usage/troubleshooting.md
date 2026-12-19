@@ -479,7 +479,7 @@ CrowdStrike, HarfangLab, Sysdig and Bitdefender have no tenant check, so `--live
 
 ### MCP `validate_query` refuses
 
-The default checks the `query` string offline. It refuses, without scanning, an empty query and a SentinelOne query: S1QL has no offline engine, so pass `live: true` to check the catalogue rules against the tenant. A missing plan fails that check. `run_query` refuses until `live: true`, then returns rows.
+The default checks the `query` string offline. It refuses, without scanning, an empty query. A SentinelOne query is checked as S1QL 2.0, a STAR rule body; pass `live: true` to check the catalogue rules against the tenant instead. A missing plan fails that check. `run_query` refuses until `live: true`, then returns rows.
 See [Agentic setup](./workflows/agentic-setup.md).
 
 ### `opentide validate query` fails with `engine_unavailable`

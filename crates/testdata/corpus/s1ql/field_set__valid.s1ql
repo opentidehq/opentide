@@ -1,0 +1,3 @@
+// prod:field_set valid
+any(src.process.name, tgt.process.name) = 'svchost.exe'
+all(src.process.name, tgt.process.name) contains '.exe'

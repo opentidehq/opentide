@@ -173,6 +173,7 @@ pub fn platforms(language: LanguageId) -> &'static [&'static str] {
         LanguageId::Cql => &["", "crowdstrike"],
         LanguageId::Exabeam => &["", "exabeam"],
         LanguageId::Datadog => &["", "datadog"],
+        LanguageId::S1ql => &["", "sentinel_one"],
         LanguageId::Yaral => &["", "google_secops"],
         LanguageId::Falco => &["", "sysdig"],
         _ => &[""],
@@ -594,6 +595,7 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
         LanguageId::Esql => opentide_esql::syntax_tree(text).to_string(),
         LanguageId::Yaral => opentide_yaral::parse_facts::tree(text).to_string(),
         LanguageId::Datadog => opentide_datadog::debug_syntax(text).0.to_string(),
+        LanguageId::S1ql => opentide_s1ql::debug_roundtrip(text).0,
         LanguageId::Cql => opentide_cql::parser::parse(text).0.to_string(),
         LanguageId::Eql => {
             opentide_eql::syntax::SyntaxNode::new_root(opentide_eql::parser::parse(text).green)
@@ -618,7 +620,7 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
 /// - KQL, YARA-L: the lexemes, `lex_spans`.
 /// - SPL, ES|QL, EQL, CQL: the lexemes of `lex`.
 /// - Kibana KQL, Lucene (one lexer for every dialect: the dialect is the
-///   parser's), Falco, Exabeam, Datadog: `debug_lex`, the lexemes the parser
+///   parser's), Falco, Exabeam, Datadog, S1QL: `debug_lex`, the lexemes the parser
 ///   reads.
 /// - YARA: the CST's tokens (`yara-x-parser`); its own lexer is not public,
 ///   and the CST keeps whitespace and comments as tokens.
@@ -674,6 +676,7 @@ fn lexeme_spans(language: LanguageId, text: &str) -> Option<Vec<ByteSpan>> {
         LanguageId::Falco => ranges(opentide_falco::debug_lex(text)),
         LanguageId::Exabeam => ranges(opentide_exabeam::debug_lex(text)),
         LanguageId::Datadog => ranges(opentide_datadog::debug_lex(text)),
+        LanguageId::S1ql => ranges(opentide_s1ql::debug_lex(text)),
         LanguageId::Yara => yara_token_spans(text),
         _ => return None,
     })
@@ -897,6 +900,7 @@ macro_rules! language {
 
 language! {
     raw {
+        s1ql: "s1ql" => S1ql,
     }
     generated {
         kql: "kql" => Kql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kql::query(u),
@@ -922,6 +926,7 @@ mod tests {
     #[test]
     fn a_language_is_asked_on_its_platforms() {
         assert_eq!(platforms(LanguageId::Datadog), ["", "datadog"]);
+        assert_eq!(platforms(LanguageId::S1ql), ["", "sentinel_one"]);
         assert_eq!(
             platforms(LanguageId::Yara),
             ["", "harfanglab", "bitdefender"]
@@ -1107,6 +1112,10 @@ mod tests {
             "rule r { events: $e.a = \"x\" condition: $e }",
         ),
         (LanguageId::Datadog, "source:okta @usr.name:a*"),
+        (
+            LanguageId::S1ql,
+            "event.type = 'Process Creation' // c\nand src.process.name contains:anycase 'a'",
+        ),
     ];
 
     /// The text every language is also asked: an error and wide characters.

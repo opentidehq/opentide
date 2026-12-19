@@ -184,7 +184,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
               "sub_queries": [
                 {
                   "matches_required": 1,
-                  "query": "EventType = \"Process Create\""
+                  "query": "event.type = 'Process Creation'"
                 }
               ],
               "time_window": "1h"

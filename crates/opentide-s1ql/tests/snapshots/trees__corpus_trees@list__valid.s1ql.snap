@@ -1,0 +1,62 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/list__valid.s1ql
+---
+QUERY@0..72
+  AND_EXPR@0..72
+    COMPARISON@0..21
+      FIELD@0..8
+        IDENT@0..8 "severity"
+      WHITESPACE@8..9 " "
+      IN_KW@9..11 "in"
+      WHITESPACE@11..12 " "
+      LIST@12..21
+        L_PAREN@12..13 "("
+        LITERAL@13..14
+          NUMBER@13..14 "3"
+        COMMA@14..15 ","
+        WHITESPACE@15..16 " "
+        LITERAL@16..17
+          NUMBER@16..17 "4"
+        COMMA@17..18 ","
+        WHITESPACE@18..19 " "
+        LITERAL@19..20
+          NUMBER@19..20 "5"
+        R_PAREN@20..21 ")"
+    WHITESPACE@21..22 " "
+    AND_KW@22..25 "and"
+    WHITESPACE@25..26 " "
+    COMPARISON@26..49
+      FIELD@26..27
+        IDENT@26..27 "a"
+      WHITESPACE@27..28 " "
+      IN_KW@28..38 "in:anycase"
+      WHITESPACE@38..39 " "
+      LIST@39..49
+        L_PAREN@39..40 "("
+        LITERAL@40..43
+          STRING@40..43 "'x'"
+        COMMA@43..44 ","
+        WHITESPACE@44..45 " "
+        LITERAL@45..48
+          STRING@45..48 "'y'"
+        R_PAREN@48..49 ")"
+    WHITESPACE@49..50 " "
+    AND_KW@50..53 "and"
+    WHITESPACE@53..54 " "
+    COMPARISON@54..72
+      FIELD@54..55
+        IDENT@54..55 "b"
+      WHITESPACE@55..56 " "
+      IN_KW@56..58 "in"
+      WHITESPACE@58..59 " "
+      LIST@59..72
+        L_PAREN@59..60 "("
+        LITERAL@60..64
+          TRUE_KW@60..64 "true"
+        COMMA@64..65 ","
+        WHITESPACE@65..66 " "
+        LITERAL@66..71
+          FALSE_KW@66..71 "false"
+        R_PAREN@71..72 ")"

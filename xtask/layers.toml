@@ -80,6 +80,8 @@
 #   yara-x-parser, yara-x-fmt or regex-syntax) and on no other query engine.
 #   opentide-datadog (rfc-datadog-cloud-siem) joins them for the same reason:
 #   a grammar of its own, not a Lucene dialect (the RFC's section 6.2).
+#   opentide-s1ql (specs/languages/s1ql-1.0.md, opentide#1562) likewise: S1QL 2.0
+#   is a language of its own (ADR 0015), not a PowerQuery dialect.
 # - opentide-lucene (#1231) is foundation tier 3, above opentide-kuery: each
 #   Elastic query string engine tells a rule written for the other language
 #   partly by whether the other grammar accepts the text. The Lucene engine
@@ -114,7 +116,8 @@ tiers = [
     ["opentide-core", "opentide-dataset", "opentide-schema-derive"],
     ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-cassette"],
     ["opentide-kql", "opentide-spl", "opentide-kuery", "opentide-falco", "opentide-cql",
-     "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog"],
+     "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog",
+     "opentide-s1ql"],
     ["opentide-lucene"],
     ["opentide-esql", "opentide-eql"],
     ["opentide-schema"],

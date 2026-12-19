@@ -389,7 +389,7 @@ opentide validate query --platform splunk --live --strategy RELEASE --wide
 | `--platform` | The platform whose queries to check. Offline, default: every platform the engine parses. Required with `--live` (exit `2`, `failure.argument` `--platform`, without it) |
 | `--live` | Check the queries on the platform's tenants (needs credentials) |
 | `--changed` | Check only the rule files this run changed: the pull or merge request, the push, or outside CI the last commit (see [Which rules are checked](#which-rules-are-checked)) |
-| `--file` | Check only this rule file: a path or a bare file name, matched as in [object validation](#selecting-a-file). A file with a query extension (`.kql`, `.spl`, `.esql`, `.eql`, `.kuery`, `.lucene`, `.falco`, `.cql`, `.yar`, `.yara`, `.exabeam`, `.yaral`, `.yl2`, `.datadog`) is one query in that language, checked offline; with `--platform datadog --live`, `.datadog` files alone are checked on the tenants' Logs Search ([below](#datadog-live-validation)). Repeatable |
+| `--file` | Check only this rule file: a path or a bare file name, matched as in [object validation](#selecting-a-file). A file with a query extension (`.kql`, `.spl`, `.esql`, `.eql`, `.kuery`, `.lucene`, `.falco`, `.cql`, `.s1ql`, `.yar`, `.yara`, `.exabeam`, `.yaral`, `.yl2`, `.datadog`) is one query in that language, checked offline; with `--platform datadog --live`, `.datadog` files alone are checked on the tenants' Logs Search ([below](#datadog-live-validation)). Repeatable |
 | `--uuid` | Check only the rule with this UUID. Repeatable |
 | `--position` | Offline: where a `--file` query will sit. `search` (the default): as a query file or a hunt. `rule`: as the `--platform`'s rule block checks its query, so a `.cql` file is a Next-Gen SIEM correlation rule (`cql_correlate_aggregate`), a `.exabeam` file a sequence filter (`exabeam_advanced_in_rule`) and a `.datadog` file a detection rule's query; a `.yaral` file the rule a Google SecOps block assembles (its `meta` deploy's), a `.kql` file under `--platform sentinel` a scheduled analytics rule (`kql_rule_union_star`, `kql_rule_search_star`, `kql_rule_too_long`); other languages check a rule's query as a search. `rule` needs `--platform` (exit `2`, `failure.code` `usage_missing_option`, `failure.argument` `--platform`, without it). A rule block's own query is always checked as a rule, so `--position` without a query file, or with `--live`, exits `2` (`failure.argument` `--position`) |
 | `--queries` | Offline: how a rejected query is reported, `error` (the default) or `warn`, as in [`validate`](#queries). `off` exits `2`: it would check nothing. Refused with `--live` |
@@ -410,6 +410,7 @@ The engine is [opentidehq/language-server](https://github.com/opentidehq/languag
 | `microsoft_defender` | KQL, Defender tables; the block's entities, actions, custom details and alert `{{Column}}` placeholders against the columns the query returns (`microsoft_defender_column_not_in_output`, `microsoft_defender_required_columns`; `microsoft_defender_column_type` is a lint warning and `microsoft_defender_unprojected_output` a lint note), when the engine can infer them |
 | `splunk` | SPL; with the workspace's search macros (the `[[macros]]` of `platforms/splunk.toml`, or a tenant snapshot), each backtick call resolved for the tenants the rule deploys to and expanded before the check (`splunk_macro_unknown`, `splunk_macro_arity`, `splunk_macro_expansion`, ...: [Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros)), and each macro's definition parsed on its own (`splunk_macro_definition`) |
 | `elastic` | ES\|QL, EQL, Kibana KQL or Lucene, by the block's `type` and `language`; ES\|QL against the lowest `setup.version` of the block's tenants |
+| `sentinel_one` | S1QL 2.0, the `rule` profile: the single-event `query` and each correlation `sub_queries[].query` (the length cap and the leading `!` advice, `s1ql_subquery_too_long` and `s1ql_subquery_leading_not`, apply to sub-queries only); `.s1ql` files. A `system: sentinel_one` hunt is PowerQuery and is not checked |
 | `carbon_black_cloud` | Lucene, Carbon Black dialect |
 | `sysdig` | Falco: the block's `condition`, its `exceptions`, and the macros and lists of the block (and of the Falco default rules) it names; with a tenant snapshot ([`opentide sync sysdig`](./sync.md)), the names check against the block and the snapshots of the tenants it deploys to instead of the Falco defaults, and one a tenant lacks is an error ([Sysdig policies](./lsp.md#sysdig-policies)) |
 | `crowdstrike` | CQL, with the Next-Gen SIEM correlation-rule checks (`cql_correlate_aggregate`): the block's `query`; a `system: crowdstrike` hunt and a `.cql` file as plain LogScale, without them, `--platform crowdstrike` or not; a `.cql` file with `--position rule` as the block's query |
@@ -422,22 +423,7 @@ The engine is [opentidehq/language-server](https://github.com/opentidehq/languag
 
 Google SecOps's YARA-L is checked offline by the analysis engine, the block's sections as the one rule deploy assembles (yara-l-1.0's `yaral_*` codes), and a `.yaral` or `.yl2` file with `--file`. `--live` sends each rule's assembled text to `verifyRuleText`, Google's compiler, which resolves the instance's reference lists and data tables and creates nothing. An `ERROR` diagnostic fails the rule as `google_secops_compile_error`, a `WARNING` is `google_secops_compile_warning`, each placed on the section key and line it falls in (`configurations.google_secops.events line 3, column 5`), and a block `run_frequency` Google does not allow for the rule is `google_secops_run_frequency_not_allowed`.
 
-SentinelOne's S1QL has no offline parser: `--platform sentinel_one` exits `2` (`failure.code` `usage_missing_option`, `failure.argument` `--live`) and names `--live`. Sysdig, CrowdStrike, HarfangLab and Bitdefender are validated only offline: `--platform sysdig --live`, `--platform crowdstrike --live`, `--platform harfanglab --live` and `--platform bitdefender --live` report `supported: false`, because Sysdig Secure has no rule preview, opentide calls no CrowdStrike query check, HarfangLab has no YARA dry run and GravityZone has no rule check (see [Supported platforms](#supported-platforms)). `--platform harfanglab` checks YARA as YARA-X 1.x compiles it, under the HarfangLab profile, which also refuses syntax only YARA-X has (`yara_x_only_syntax`): `yara.signature`, the rule the decomposed form assembles, and a `.yar` or `.yara` file. The offline CQL check never reads the tenant: a field, saved search, lookup file or repository is never reported unknown.
-
-```bash
-opentide --json validate query --platform sentinel_one
-```
-
-```json output-of="opentide --json validate query --platform sentinel_one" exit=2
-{
-  "platform": "sentinel_one",
-  "mode": "offline",
-  "supported": true,
-  "ok": false,
-  "status": "failed",
-  "message": "sentinel_one queries are checked on the tenant only; the offline engine does not parse them. Re-run with --live."
-}
-```
+SentinelOne's S1QL 2.0, the language of a STAR rule body, is checked offline too: `--platform sentinel_one` checks each rule's `single_event.query` and `sub_queries[].query` (a hunt's `system: sentinel_one` search is PowerQuery and is not checked), and a `.s1ql` file with `--file`. `--live` still runs the query on the tenant as PowerQuery. Sysdig, CrowdStrike, HarfangLab and Bitdefender are validated only offline: `--platform sysdig --live`, `--platform crowdstrike --live`, `--platform harfanglab --live` and `--platform bitdefender --live` report `supported: false`, because Sysdig Secure has no rule preview, opentide calls no CrowdStrike query check, HarfangLab has no YARA dry run and GravityZone has no rule check (see [Supported platforms](#supported-platforms)). `--platform harfanglab` checks YARA as YARA-X 1.x compiles it, under the HarfangLab profile, which also refuses syntax only YARA-X has (`yara_x_only_syntax`): `yara.signature`, the rule the decomposed form assembles, and a `.yar` or `.yara` file. The offline CQL check never reads the tenant: a field, saved search, lookup file or repository is never reported unknown.
 
 Each finding prints as a code frame at its place in the rule file, with the query coloured as your editor colours it when you run it at a terminal, then one outcome line. On a line longer than 400 characters (a query written on one line), the frame shows 400 characters around the finding, with `…` where the line goes on and no colours, and a message longer than 500 characters is cut the same way. A rule file that is not UTF-8 or not YAML is an error (`yaml_parse`), never a file silently passed over. A finding's code (`kql_unknown_table`, `spl_parse_error`, `esql_unavailable`, ...) has an `opentide explain` page and its help line links the language's reference. The sample is illustrative, because it needs a rule with a broken query:
 
@@ -679,7 +665,7 @@ there is nothing to check.
 
 ### Supported platforms
 
-Live query validation works on **ten platforms**; the offline engine on thirteen, nine of them the same:
+Live query validation works on **ten platforms**; the offline engine on fourteen, ten of them the same:
 
 | Platform | `--live` | Offline | Backtest |
 |----------|:--------:|:-------:|:--------:|
@@ -687,7 +673,7 @@ Live query validation works on **ten platforms**; the offline engine on thirteen
 | `microsoft_defender` (KQL) | ✅ | ✅ | available (replayed) |
 | `elastic` (Kuery, Lucene, EQL, ES\|QL) | ✅ | ✅ | available (native) |
 | `splunk` (SPL) | ✅ | ✅ | available (replayed) |
-| `sentinel_one` (S1QL) | ✅ | ❌ | available (estimated) |
+| `sentinel_one` (S1QL) | ✅ | ✅ | available (estimated) |
 | `carbon_black_cloud` (Lucene) | ✅ | ✅ | available (estimated) |
 | `sysdig` (Falco) | ❌ `supported: false` | ✅ | no |
 | `crowdstrike` (CQL) | ❌ `supported: false` | ✅ | available (replayed) |

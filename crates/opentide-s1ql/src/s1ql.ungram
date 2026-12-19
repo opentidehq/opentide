@@ -1,0 +1,86 @@
+// The tree of an S1QL 2.0 rule body (specs/languages/s1ql-1.0.md, "Grammar").
+//
+// Quoted names are the lexer's tokens (src/lexer.rs): `ident` is a run of name characters that is
+// no keyword (a field path, a function name); `number` is digits with `_` separators and an
+// optional fraction; `string`, `raw_string` and `triple_string` are `'…'`/`"…"`, `r'…'` and
+// `"""…"""`; `regex_string` is `$"…"`; `shortcut` is `#hash`; `backtick` is a quoted name. `and`,
+// `or`, `not`, `in`, `contains`, `matches`, `starts_with`, `ends_with`, `true`, `false` and `null`
+// are keywords in any case, the word operators with their `:matchcase` or `:anycase` modifier in
+// the same token; `any` and `all` are names the parser re-kinds where `(` touches them;
+// `legacy_operator` is a 1.0 operator (`ContainsCIS`, `In Contains`); `bad_modifier` a keyword
+// with a modifier it does not take; `eq_anycase` is `=:anycase` or `==:anycase`.
+//
+// Precedence, tightest first: a prefix operator (`!`, `not`, unary `-`), `*` `/` `%`, `+` `-`, a
+// comparison, AND (written or implied), OR, the ternary. Every run of one operator is one flat
+// node, so a 20,000-term chain is not 20,000 levels deep.
+
+Query = Expr?
+
+Expr =
+  TernaryExpr | OrExpr | AndExpr | Comparison | AddExpr | MulExpr | PrefixExpr | ParenExpr
+| FieldSet | Call | AllFields | ShortcutField | RegexShorthand | Field | Literal
+
+// `cond ? a : b`; the `:` has spaces around it.
+TernaryExpr = condition:Expr '?' then_branch:Expr ':' else_branch:Expr
+
+// `a or b || c`: one node.
+OrExpr = Expr (('or' | '||') Expr)*
+
+// `a b and c && d`: juxtaposition is AND. One node.
+AndExpr = Expr (('and' | '&&')? Expr)*
+
+// `a = 1`, `a contains:matchcase ('x', 'y')`, `a not in ('x')`. A list stands only after a word
+// operator; `not` before a word operator is read, and the checks refuse it.
+Comparison =
+  lhs:Expr 'not'?
+  operator:(
+    '=' | '==' | 'eq_anycase' | '!=' | '<' | '<=' | '>' | '>='
+  | 'in' | 'contains' | 'matches' | 'starts_with' | 'ends_with' | 'legacy_operator' | 'bad_modifier'
+  )
+  rhs:Operand
+
+Operand = Expr | List
+
+// `a + b - c`, `a * b / c % d`: each one flat node.
+AddExpr = Expr (('+' | '-') Expr)*
+
+MulExpr = Expr (('*' | '/' | '%') Expr)*
+
+// `!a`, `not a`, `-a`.
+PrefixExpr = operator:('!' | 'not' | '-') operand:Expr
+
+ParenExpr = '(' Expr ')'
+
+// `any(a, b)` and `all(a, b)`: the comparison after it applies to each field.
+FieldSet = function:('any' | 'all') '(' FieldArg (',' FieldArg)* ')'
+
+// A string is read so that the checks can refuse it.
+FieldArg = Field | Literal
+
+// `name(args)`, `a.b.len()`, and a method chained after a call: `s.substr(1).len()`.
+Call = receiver:Call? name:'ident' ArgList
+
+// The arguments of a call: `(a, b)`.
+ArgList = '(' (Expr (',' Expr)*)? ')'
+
+// `*`: all fields, or presence on the right of `=`.
+AllFields = '*'
+
+ShortcutField = 'shortcut'
+
+RegexShorthand = 'regex_string'
+
+// `src.process.name`, `resources[*].name`, a quoted name (refused by a check).
+Field = name:('ident' | 'backtick') (Accessor tail:'ident'?)*
+
+// `[*]` reads any element; `[0]` and `['key']` are read, and refused by a check.
+Accessor = '[' key:('*' | 'number' | 'string' | 'raw_string' | 'triple_string') ']'
+
+// A list of literals, after a word operator: `('a', 'b')`, `(-1, 2)`.
+List = '(' Literal (',' Literal)* ')'
+
+Literal =
+  sign:'-'?
+  value:(
+    'string' | 'raw_string' | 'triple_string' | 'number' | 'true' | 'false' | 'null'
+  )

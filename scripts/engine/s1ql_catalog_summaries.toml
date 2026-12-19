@@ -1,0 +1,385 @@
+# The hand-written half of data/catalogs/s1ql/, merged by scripts/engine/sync_s1ql_catalog.py.
+#
+# Written for opentide, in its own words: no sentence of SentinelOne's references is copied
+# (data/catalogs/s1ql/SOURCES.md). The script reads the names, values and arities from the
+# pinned references and fails when this file lacks a summary for one of them, or holds a summary
+# for a name they no longer list.
+#
+# A field's type is not in the references: every field is `string` unless it is listed under
+# [field_types]. The type is a classification for hover and completion; no check reads it.
+
+[field_types]
+number = [
+  "src.process.pid",
+  "tgt.process.pid",
+  "src.process.childProcCount",
+  "src.process.crossProcessCount",
+  "src.process.netConnInCount",
+  "src.process.netConnOutCount",
+  "src.process.tgtFileCreationCount",
+  "src.process.tgtFileModificationCount",
+  "tgt.file.size",
+  "dst.port.number",
+  "sca:bytesToCharge",
+  "sca:ingestTime",
+  "src.port.number",
+  "severity",
+]
+boolean = ["event.login.loginIsSuccessful"]
+timestamp = [
+  "timestamp",
+  "event.time",
+  "tgt.file.modification.date",
+  "tgt.file.creation.date",
+  "tiIndicator.uploadTime",
+  "tiIndicator.modificationTime",
+  "tiIndicator.validUntil",
+]
+
+# --------------------------------------------------------------------------- fields
+
+[fields]
+"event.type" = "What kind of event this is; an exact, case-sensitive value such as `Process Creation`."
+"event.category" = "The family the event belongs to: `process`, `file`, `ip`, `dns` and so on."
+"event.id" = "The event's unique identifier."
+"event.time" = "The event time as a readable value; empty on some third-party sources, where `timestamp` carries the time."
+"timestamp" = "The event time in nanoseconds since the epoch; shown as a date in results."
+"agent.uuid" = "The SentinelOne agent's UUID, a stable identifier of one endpoint."
+"agent.version" = "The version of the agent on the endpoint."
+"endpoint.name" = "The endpoint's host name."
+"endpoint.os.name" = "The endpoint's operating system."
+"endpoint.os" = "The endpoint's operating system, as a RemoteOps script result carries it."
+"endpoint.ip.address" = "The endpoint's IP address."
+"src.endpoint.ip.address" = "The IP address of the endpoint that originated the activity, as on a network login."
+"site.name" = "The name of the site (team) the endpoint belongs to."
+"site.id" = "The identifier of the site the endpoint belongs to."
+"src.process.name" = "The acting process's executable name."
+"src.process.cmdline" = "The acting process's full command line."
+"src.process.image.path" = "The path of the acting process's image file."
+"tgt.process.image.path" = "The path of the target process's image file."
+"src.process.pid" = "The acting process's id."
+"tgt.process.pid" = "The target process's id."
+"src.process.uid" = "The acting process's SentinelOne identity, stable for the life of the process."
+"tgt.process.uid" = "The target process's SentinelOne identity, stable for the life of the process."
+"src.process.signedStatus" = "Whether the acting process is signed: `signed`, `unsigned` or `unknown`."
+"src.process.signatureStatus" = "The outcome of validating the acting process's signature."
+"src.process.signatureValidation" = "The signature validation result of the acting process."
+"src.process.publisher" = "The publisher named in the acting process's signature."
+"src.process.user" = "The user the acting process runs as."
+"src.process.sessionId" = "The session the acting process runs in."
+"src.process.childProcCount" = "How many child processes the acting process has started."
+"src.process.crossProcessCount" = "How many cross-process accesses the acting process has made."
+"src.process.netConnInCount" = "How many inbound connections the acting process has received."
+"src.process.netConnOutCount" = "How many outbound connections the acting process has made."
+"src.process.tgtFileCreationCount" = "How many files the acting process has created."
+"src.process.tgtFileModificationCount" = "How many files the acting process has modified."
+"src.process.storyline.id" = "The storyline that groups the events of one chain of activity."
+"src.process.parent.name" = "The acting process's parent's executable name."
+"src.process.parent.cmdline" = "The acting process's parent's command line."
+"tgt.file.path" = "The full path of the target file."
+"tgt.file.oldPath" = "The previous path of a file that was renamed or moved."
+"tgt.file.size" = "The target file's size in bytes."
+"tgt.file.type" = "The target file's type."
+"tgt.file.sha1" = "The target file's SHA-1 hash."
+"tgt.file.sha256" = "The target file's SHA-256 hash."
+"tgt.file.md5" = "The target file's MD5 hash."
+"tgt.file.modification.date" = "When the target file was last modified."
+"tgt.file.creation.date" = "When the target file was created."
+"src.ip.address" = "The source IP address, on the process's side of a connection."
+"dst.ip.address" = "The destination IP address."
+"dst.port.number" = "The destination port."
+"event.network.direction" = "Whether the connection is `INCOMING` or `OUTGOING`."
+"event.network.protocolName" = "The protocol of the connection: `tcp`, `udp`, `http`, `tls` and so on."
+"url.address" = "The URL of an HTTP, TLS or similar connection."
+"event.dns.request" = "The DNS name that was requested."
+"event.dns.response" = "The DNS answer; empty when the name did not resolve."
+"event.login.userName" = "The user name of a login event."
+"event.login.type" = "The kind of login, such as `NETWORK`, `INTERACTIVE` or `SERVICE`."
+"event.login.loginIsSuccessful" = "Whether the login succeeded."
+"event.login.sessionId" = "The session a login opened."
+"winEventLog.data.event.eventData.subjectUserSid" = "The subject's SID as the event's structured data holds it."
+"winEventLog.data.event.eventData.subjectUserName" = "The subject's account name as the event's structured data holds it."
+"winEventLog.data.event.eventData.subjectDomainName" = "The subject's domain as the event's structured data holds it."
+"winEventLog.description.securityId" = "The first (subject) security ID, read from the event's description text."
+"winEventLog.description.userid" = "The account name read from the event's description text."
+"winEventLog.description.accountDomain" = "The account domain read from the event's description text."
+"winEventLog.id" = "The Windows event ID, such as 4624."
+"winEventLog.data.event.system.eventID" = "The Windows event ID from the event's system data."
+"winEventLog.channel" = "The Windows event log channel, such as `Security`."
+"indicator.category" = "The category of a behavioural indicator, such as `Persistence` or `Evasion`."
+"indicator.name" = "The name of the behavioural indicator that fired."
+"indicator.description" = "A longer description of the indicator; it often cites technique ids."
+"indicator.metadata" = "Extra context an indicator carries."
+"tiIndicator.value" = "The indicator-of-compromise value that matched: a domain, IP, URL or hash."
+"tiIndicator.type" = "The kind of value that matched, such as `DNS`, `IPv4`, `URL` or `SHA256`."
+"tiIndicator.source" = "Where the indicator came from, such as a threat feed; compare it case-insensitively."
+"tiIndicator.comparisonMethod" = "How the indicator matched the event, such as `EQUALS`."
+"tiIndicator.name" = "The indicator's name, when its source gives one."
+"tiIndicator.uid" = "The indicator's id, when its source gives one."
+"tiIndicator.malwareNames" = "Malware families the source attributes the indicator to; match with `contains`."
+"tiIndicator.threatActors" = "Threat actors the source attributes the indicator to; match with `contains`."
+"tiIndicator.addedBy" = "Who added the indicator."
+"tiIndicator.uploadTime" = "When the indicator was uploaded."
+"tiIndicator.modificationTime" = "When the indicator was last changed."
+"tiIndicator.validUntil" = "When the indicator expires."
+"tiindicator.originalEvent.id" = "The id of the event that matched an indicator; the prefix is all lower case."
+"tiindicator.originalEvent.traceId" = "The trace id of the batch the matched event arrived in."
+"tiindicator.originalEvent.time" = "The time of the matched event."
+"tiindicator.originalEvent.index" = "The position of the matched event within its batch."
+"dataSource.name" = "The data source that sent the event, such as `SentinelOne`."
+"task.parentId" = "The id of the RemoteOps run a script result belongs to."
+"task.id" = "The id of the task on one endpoint."
+"task.runScript.name" = "The file name of the RemoteOps script that ran."
+"artifact.type" = "Whether a console-output event came from `stdout` or `stderr`."
+"sca:bytesToCharge" = "The billable size of the event in bytes, stamped by ingestion; cast with `number()` before arithmetic."
+"sca:ingestTime" = "When the event was ingested, in epoch seconds (not nanoseconds)."
+
+# Fields the four references name only in prose or in a sibling file. Each names the file that
+# documents it; the script fails unless that file holds the name.
+
+[[extra_field]]
+name = "message"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The raw, unparsed text of a log event from a source that follows no EDR schema."
+
+[[extra_field]]
+name = "severity"
+type = "number"
+source = "plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+summary = "A severity level held as a number, compared with bare numbers in a list."
+
+[[extra_field]]
+name = "tgt.process.name"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The target process's image file name; a renamed binary shows its new name."
+
+[[extra_field]]
+name = "tgt.process.displayName"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The target process's file description."
+
+[[extra_field]]
+name = "tgt.process.cmdline"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md"
+summary = "The target process's full command line."
+
+[[extra_field]]
+name = "tgt.process.storyline.id"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The storyline of the target process."
+
+[[extra_field]]
+name = "src.process.parent.storyline.id"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The storyline of the acting process's parent."
+
+[[extra_field]]
+name = "registry.keyPath"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The registry key and value name, rooted at `MACHINE\\` or `USER\\<SID>\\` rather than `HKLM\\`."
+
+[[extra_field]]
+name = "registry.value"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The data of a registry value."
+
+[[extra_field]]
+name = "module.path"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The path of a loaded module."
+
+[[extra_field]]
+name = "module.sha256"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "The SHA-256 hash of a loaded module."
+
+[[extra_field]]
+name = "module.signedStatus"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md"
+summary = "Whether a loaded module is signed."
+
+[[extra_field]]
+name = "src.port.number"
+type = "number"
+source = "plugins/s1-secops-skills/skills/sdl-solutions/scripts/postmortem/edr_fields.py"
+summary = "The source port, on the process's side of a connection."
+
+[[extra_field]]
+name = "detail-type"
+type = "string"
+source = "plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md"
+summary = "A hyphenated field name of some third-party sources; the hyphen is part of the name."
+
+# --------------------------------------------------------------------------- values
+
+[values."event.type"]
+"Process Creation" = "A process started."
+"Process Termination" = "A process ended."
+"Open Remote Process Handle" = "A process opened a handle to another process."
+"Duplicate Process Handle" = "A process duplicated a handle to another process."
+"File Creation" = "A file was created."
+"File Modification" = "A file was changed."
+"File Rename" = "A file was renamed or moved."
+"File Deletion" = "A file was deleted."
+"Registry Value Create" = "A registry value was created; new autostart entries appear as this."
+"Registry Value Modified" = "An existing registry value was changed."
+"Registry Value Delete" = "A registry value was deleted."
+"Registry Key Create" = "A registry key was created."
+"Registry Key Delete" = "A registry key was deleted."
+"IP Connect" = "A process opened a network connection."
+"IP Listen" = "A process started listening on a port."
+"DNS Resolved" = "A DNS name was resolved."
+"DNS Unresolved" = "A DNS name failed to resolve."
+"GET" = "An HTTP GET request; URL events carry the request method as their type."
+"POST" = "An HTTP POST request; URL events carry the request method as their type."
+"Module Load" = "A module (library) was loaded into a process."
+"Named Pipe Creation" = "A named pipe was created."
+"Named Pipe Connection" = "A process connected to a named pipe."
+"Task Register" = "A scheduled task was registered."
+"Task Update" = "A scheduled task was changed."
+"Task Start" = "A scheduled task started."
+"Task Delete" = "A scheduled task was deleted."
+"Task Trigger" = "A scheduled task's trigger fired."
+"Driver Load" = "A driver was loaded."
+"Command Script" = "A command or script was run."
+"Behavioral Indicators" = "A behavioural indicator fired."
+"Threat Intelligence Indicators" = "An event matched an indicator of compromise from an intelligence source."
+"Windows Event Log Creation" = "A Windows event log entry was written."
+"Login" = "A user logged in."
+
+[values."event.category"]
+process = "Process activity."
+file = "File activity."
+registry = "Registry activity."
+ip = "Network connections and listeners."
+dns = "DNS lookups."
+url = "HTTP and similar URL requests."
+module = "Module loads."
+named_pipe = "Named pipe activity."
+scheduled_task = "Scheduled task activity."
+cross_process = "One process acting on another."
+indicators = "Behavioural indicators."
+logins = "Login events."
+driver = "Driver loads."
+command_script = "Command and script execution."
+threat_intelligence_indicators = "Matches against indicators of compromise."
+
+[[extra_value]]
+field = "event.type"
+value = "Logout"
+source = "plugins/s1-secops-skills/skills/sdl-solutions/scripts/postmortem/edr_fields.py"
+summary = "A user logged out."
+
+# --------------------------------------------------------------------------- functions
+#
+# A function the references list but a rule body cannot use: they read the window of the query
+# that runs them, and a rule body has none.
+
+[function_exclusions]
+querystart = "Reads the start of the query's time window; a rule body has no window."
+queryend = "Reads the end of the query's time window; a rule body has no window."
+queryspan = "Reads the length of the query's time window; a rule body has no window."
+
+# `format()` has a heading and no signature in the reference: a format string and up to fifty values.
+
+[function_arity]
+format = [1, 51]
+
+[functions]
+abs = "The absolute value of a number."
+ceiling = "A number rounded up to a whole number."
+floor = "A number rounded down to a whole number."
+min = "The smaller of two numbers (the two-argument function, not the aggregate)."
+max = "The larger of two numbers (the two-argument function, not the aggregate)."
+sqrt = "The square root of a number."
+exp = "e raised to a power."
+ln = "The natural logarithm."
+log = "A logarithm: of one argument, the common one; of two, to the base the second names."
+pow = "A number raised to a power."
+len = "The number of characters in a string."
+lower = "A string in lower case."
+upper = "A string in upper case."
+ltrim = "A string without leading whitespace, or without leading characters from a set."
+rtrim = "A string without trailing whitespace, or without trailing characters from a set."
+trim = "A string without surrounding whitespace, or without surrounding characters from a set."
+substr = "Part of a string: from a start position to the end, or for a given length."
+isempty = "True when the value is null or an empty string."
+isblank = "True when the value is null, empty or only whitespace."
+bool = "A value as a boolean; zero, null and the empty string are false."
+string = "A value as a string, which keeps a large number exact."
+type = "The name of a value's type."
+number = "A value as a number; null is 0 and unparseable text is NaN."
+pad_version = "A dotted version with each part zero-padded, so versions sort as text."
+replace = "A string with every match of a regular expression replaced; `$1` refers to a capture group."
+format = "A printf-style string built from a format and its values."
+json_object_value = "One member of a JSON string, by name."
+net_ip = "True when the value is a valid IPv4 or IPv6 address."
+net_ipv4 = "True when the value is a valid IPv4 address."
+net_ipv6 = "True when the value is a valid IPv6 address."
+net_ipsubnet = "True when an address lies inside a CIDR range."
+net_private = "True when an address is private, IPv4 or IPv6."
+net_rfc1918 = "True when an address is in a private IPv4 range."
+net_rfc4193 = "True when an address is an IPv6 unique-local address."
+net_url_scheme = "The scheme of a URL."
+net_url_netloc = "The network location (host and port) of a URL."
+net_url_subdomain = "The subdomain part of a URL's host."
+net_url_domain = "The registered domain of a URL's host."
+net_url_tld = "The top-level domain of a URL's host."
+net_url_port = "The port of a URL."
+net_url_path = "The path of a URL."
+net_url_query = "The query string of a URL."
+net_url_fragment = "The fragment of a URL."
+net_url_userinfo = "The user information of a URL."
+net_url_parts = "All the parts of a URL, as an array."
+geo_ip_city = "The city an IP address is in, optionally in a given locale."
+geo_ip_state = "The state or province an IP address is in, optionally in a given locale."
+geo_ip_state_iso = "The ISO 3166-2 code of an IP address's state or province."
+geo_ip_country = "The country an IP address is in, optionally in a given locale."
+geo_ip_country_iso = "The ISO 3166-1 code of an IP address's country."
+geo_ip_continent = "The continent an IP address is in, optionally in a given locale."
+geo_ip_continent_code = "The two-letter code of an IP address's continent."
+geo_ip_location = "The latitude and longitude of an IP address, as a `lat,lon` string."
+geo_is_point = "True when a string is a valid `lat,lon` point."
+geo_distance = "The distance between two points, in kilometres or miles."
+geo_point_within_polygon = "True when a point lies inside a polygon given as well-known text."
+simpledateformat = "A nanosecond time as text, with a Java date pattern and an optional time zone."
+simpledateparse = "Text as a nanosecond time, read with a Java date pattern."
+strftime = "A nanosecond time as text, with a strftime pattern and an optional time zone."
+strptime = "Text as a nanosecond time, read with a strftime pattern."
+timebucket = "A time cut down to the start of its bucket; meant for grouping rather than filtering."
+
+# --------------------------------------------------------------------------- shortcuts
+
+[shortcuts]
+cmdline = "Searches every process command-line field at once; a rule body refuses it."
+dns = "Searches every DNS request and response field at once; a rule body refuses it."
+filepath = "Searches every file path field at once; a rule body refuses it."
+hash = "Searches every MD5, SHA-1 and SHA-256 field at once; a rule body refuses it."
+ip = "Searches every IP address field at once; a rule body refuses it."
+md5 = "Searches every MD5 field at once; a rule body refuses it."
+name = "Searches every process name field at once; a rule body refuses it."
+sha1 = "Searches every SHA-1 field at once; a rule body refuses it."
+sha256 = "Searches every SHA-256 field at once; a rule body refuses it."
+storylineid = "Searches every storyline id field at once; a rule body refuses it."
+uid = "Searches every UID field at once; a rule body refuses it."
+username = "Searches every process user field at once; a rule body refuses it."
+
+# --------------------------------------------------------------------------- operators
+
+[operators]
+contains = "Substring match; case-insensitive unless `:matchcase`, and a parenthesised list means any item."
+matches = "Regular expression search; case-insensitive and unanchored unless `:matchcase`."
+starts_with = "Prefix match; case-insensitive unless `:matchcase`."
+ends_with = "Suffix match; case-insensitive unless `:matchcase`."
+in = "Exact match against any item of a list; case-sensitive unless `:anycase`."

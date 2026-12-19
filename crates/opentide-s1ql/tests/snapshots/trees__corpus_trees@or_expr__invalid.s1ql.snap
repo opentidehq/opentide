@@ -1,0 +1,18 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/or_expr__invalid.s1ql
+---
+QUERY@0..8
+  OR_EXPR@0..8
+    COMPARISON@0..5
+      FIELD@0..1
+        IDENT@0..1 "a"
+      WHITESPACE@1..2 " "
+      EQ@2..3 "="
+      WHITESPACE@3..4 " "
+      LITERAL@4..5
+        NUMBER@4..5 "1"
+    WHITESPACE@5..6 " "
+    OR_KW@6..8 "or"
+8..8: expected a term after the operator

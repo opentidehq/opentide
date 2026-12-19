@@ -16,12 +16,16 @@
 //! | `configurations.harfanglab.yara.{strings,condition,imports}` | YARA: the one rule deploy assembles ([`crate::tide::yara`]) | `harfanglab` |
 //! | `configurations.exabeam.sequences.<n>.query` | the Exabeam Query Language, profile `rule` | `exabeam` |
 //! | `configurations.datadog.queries.<n>.query` | the Datadog search syntax, profile `rule` | `datadog` |
+//! | `configurations.sentinel_one.condition.single_event.query` | S1QL 2.0, a STAR rule body | `sentinel_one` |
+//! | `configurations.sentinel_one.condition.correlation.sub_queries.<n>.query` | S1QL 2.0, a correlation sub-query (the sub-query's two checks apply) | `sentinel_one` |
 //!
 //! A hunt's `system` is free text in opentide. It names a language only when
 //! it is a platform identifier, spelled as a `configurations` key
 //! (`sentinel`, `microsoft_defender`, `splunk`, `carbon_black_cloud`,
 //! `graylog`, `crowdstrike`, `google_secops`, `exabeam`, `datadog`, or
-//! `elastic` with the entry's `language`). Any other `system` (`Sentinel`,
+//! `elastic` with the entry's `language`). `sentinel_one` names none: its
+//! hunts are PowerQuery, which has no offline engine and stays unchecked.
+//! Any other `system` (`Sentinel`,
 //! `Splunk ES`, `MDE`) is not analysed: the language is never guessed
 //! (specifications#58).
 //!
@@ -80,6 +84,9 @@ pub fn hunt_query_language(system: &str, language: Option<&str>) -> Option<Langu
         // Datadog searches are the Datadog search syntax, profile `search`
         // (a block's queries are `queries[].query`).
         PlatformId::Datadog => Some(LanguageId::Datadog),
+        // SentinelOne's searches are PowerQuery, which `opentide query` runs:
+        // no offline engine checks them, and they are not highlighted as S1QL.
+        PlatformId::SentinelOne => None,
         platform => platform_field_language(platform, &["query"]),
     }
 }

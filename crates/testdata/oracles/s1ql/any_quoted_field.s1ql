@@ -1,0 +1,1 @@
+any(actor.email, 'Source User') = 'x'

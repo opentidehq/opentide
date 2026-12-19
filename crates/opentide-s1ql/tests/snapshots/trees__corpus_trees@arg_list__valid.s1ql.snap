@@ -1,0 +1,17 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/arg_list__valid.s1ql
+---
+QUERY@0..42
+  CALL@0..42
+    IDENT@0..12 "net_ipsubnet"
+    ARG_LIST@12..42
+      L_PAREN@12..13 "("
+      FIELD@13..27
+        IDENT@13..27 "dst.ip.address"
+      COMMA@27..28 ","
+      WHITESPACE@28..29 " "
+      LITERAL@29..41
+        STRING@29..41 "'10.0.0.0/8'"
+      R_PAREN@41..42 ")"

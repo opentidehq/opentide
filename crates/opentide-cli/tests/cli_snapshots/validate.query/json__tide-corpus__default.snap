@@ -15,7 +15,7 @@ exit: 0
   },
   "exit_code": 0,
   "failure": null,
-  "message": "8 queries valid",
+  "message": "9 queries valid",
   "mode": "offline",
   "next_actions": [],
   "ok": true,
@@ -26,6 +26,7 @@ exit: 0
     "elastic",
     "microsoft_defender",
     "sentinel",
+    "sentinel_one",
     "splunk",
     "sysdig"
   ],
@@ -68,6 +69,23 @@ exit: 0
       "line": 27,
       "path": "objects/rules/rule-0003-splunk-spl.yaml",
       "platform": "splunk"
+    },
+    {
+      "column": 20,
+      "errors": 0,
+      "field_path": [
+        "configurations",
+        "sentinel_one",
+        "condition",
+        "correlation",
+        "sub_queries",
+        "0",
+        "query"
+      ],
+      "language": "s1ql",
+      "line": 34,
+      "path": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",
+      "platform": "sentinel_one"
     },
     {
       "column": 12,
@@ -135,15 +153,15 @@ exit: 0
       "platform": "sysdig"
     }
   ],
-  "queries_validated": 8,
+  "queries_validated": 9,
   "schema_version": 1,
   "status": "passed",
   "summary": {
     "error_files": 0,
     "errors": 0,
-    "files": 8,
+    "files": 9,
     "notes": 0,
-    "queries": 8,
+    "queries": 9,
     "warning_files": 0,
     "warnings": 0
   },

@@ -47,6 +47,10 @@ export interface OpentideLanguage {
  * `datadog` is the Datadog log search syntax (Datadog Cloud SIEM detection-rule
  * queries). A `.datadog` file is a search.
  *
+ * `s1ql` is SentinelOne's S1QL 2.0 (the bodies of STAR custom rules). A `.s1ql`
+ * file is checked as a rule body. SentinelOne hunts are PowerQuery, which the
+ * server does not check.
+ *
  * `opentide-config` is configuration TOML (`.opentide/configurations/`). The
  * host that runs the server checks it (`opentide lsp start`); `opentide-lsp`
  * on its own reports nothing for it, so `analyze` and `highlight` refuse it.
@@ -66,6 +70,7 @@ export const LANGUAGES: readonly OpentideLanguage[] = [
   { id: "exabeam", name: "Exabeam Query Language", patterns: ["**/*.exabeam"] },
   { id: "yaral", name: "YARA-L", patterns: ["**/*.yaral", "**/*.yl2"] },
   { id: "datadog", name: "Datadog search syntax", patterns: ["**/*.datadog"] },
+  { id: "s1ql", name: "SentinelOne S1QL", patterns: ["**/*.s1ql"] },
   { id: "opentide-config", name: "opentide configuration", patterns: ["**/.opentide/configurations/**/*.toml"] },
 ];
 

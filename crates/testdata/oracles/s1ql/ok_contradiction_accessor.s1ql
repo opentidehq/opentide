@@ -1,0 +1,1 @@
+resources[*].name = 'a' AND resources[*].name = 'b'

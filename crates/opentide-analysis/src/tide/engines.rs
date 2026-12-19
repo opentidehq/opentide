@@ -25,6 +25,7 @@ pub static ENGINES: &[&dyn QueryEngine] = &[
     &opentide_exabeam::Engine,
     &opentide_yaral::Engine,
     &opentide_datadog::Engine,
+    &opentide_s1ql::Engine,
 ];
 
 /// The engine of `language`, or `None` for a language that is not a query
@@ -87,7 +88,7 @@ mod tests {
     #[test]
     fn every_crate_analyzes_into_the_shared_result() {
         use opentide_highlight::AnalyzeResult;
-        let _: [AnalyzeResult; 10] = [
+        let _: [AnalyzeResult; 11] = [
             opentide_cql::analyze(""),
             opentide_datadog::analyze(""),
             opentide_eql::analyze(""),
@@ -95,6 +96,7 @@ mod tests {
             opentide_kql::analyze("", opentide_kql::Dialect::Sentinel),
             opentide_kuery::analyze("", opentide_lucene::parses),
             opentide_lucene::analyze(""),
+            opentide_s1ql::analyze(""),
             opentide_spl::analyze(""),
             opentide_yara::analyze(""),
             opentide_yaral::analyze(""),
@@ -145,6 +147,24 @@ mod tests {
         esql_setting_is_mapped();
         cql_exabeam_and_datadog_setting_is_mapped();
         yaral_setting_is_mapped();
+        s1ql_setting_is_mapped();
+    }
+
+    /// S1QL has one profile, `rule`: every setting is a rule body.
+    fn s1ql_setting_is_mapped() {
+        let s1ql =
+            ["event.type = 'Process Creation' AND src.process.name contains 'é😀' | limit 1"];
+        let direct = {
+            let r = opentide_s1ql::analyze(s1ql[0]);
+            vec![(r.diagnostics, r.tokens)]
+        };
+        assert!(!direct[0].0.is_empty(), "a pipe is a finding");
+        for profile in [Profile::File, Profile::Search, Profile::Rule] {
+            for platform in ["", "sentinel_one"] {
+                let found = through(LanguageId::S1ql, &s1ql, setting(platform, profile));
+                assert_eq!(found, direct, "{platform} {profile:?}");
+            }
+        }
     }
 
     /// KQL's dialect and profile.
@@ -433,6 +453,7 @@ mod tests {
         "rule r { events: $e.principal.user.userid = \"é😀\" condition: $e }",
         "activity_type:\"é😀\" AND (",
         "@usr.name:\"é😀\" AND (service:web OR",
+        "event.type = 'é😀' AND src.process.name contains (",
     ];
 
     /// An engine's `highlight` gives the tokens its analysis gives, whether

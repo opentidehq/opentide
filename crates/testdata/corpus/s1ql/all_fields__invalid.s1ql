@@ -1,0 +1,2 @@
+// prod:all_fields invalid
+* | limit 1

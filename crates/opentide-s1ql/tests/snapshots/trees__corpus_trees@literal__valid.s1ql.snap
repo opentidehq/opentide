@@ -1,0 +1,103 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/literal__valid.s1ql
+---
+QUERY@0..130
+  AND_EXPR@0..130
+    COMPARISON@0..12
+      FIELD@0..1
+        IDENT@0..1 "a"
+      WHITESPACE@1..2 " "
+      EQ@2..3 "="
+      WHITESPACE@3..4 " "
+      LITERAL@4..12
+        STRING@4..12 "'single'"
+    WHITESPACE@12..13 " "
+    AND_KW@13..16 "and"
+    WHITESPACE@16..17 " "
+    COMPARISON@17..29
+      FIELD@17..18
+        IDENT@17..18 "b"
+      WHITESPACE@18..19 " "
+      EQ@19..20 "="
+      WHITESPACE@20..21 " "
+      LITERAL@21..29
+        STRING@21..29 "\"double\""
+    WHITESPACE@29..30 " "
+    AND_KW@30..33 "and"
+    WHITESPACE@33..34 " "
+    COMPARISON@34..48
+      FIELD@34..35
+        IDENT@34..35 "c"
+      WHITESPACE@35..36 " "
+      EQ@36..37 "="
+      WHITESPACE@37..38 " "
+      LITERAL@38..48
+        TRIPLE_STRING@38..48 "\"\"\"it's\"\"\""
+    WHITESPACE@48..49 " "
+    AND_KW@49..52 "and"
+    WHITESPACE@52..53 " "
+    COMPARISON@53..63
+      FIELD@53..54
+        IDENT@53..54 "d"
+      WHITESPACE@54..55 " "
+      EQ@55..56 "="
+      WHITESPACE@56..57 " "
+      LITERAL@57..63
+        RAW_STRING@57..63 "r'\\d+'"
+    WHITESPACE@63..64 " "
+    AND_KW@64..67 "and"
+    WHITESPACE@67..68 " "
+    COMPARISON@68..77
+      FIELD@68..69
+        IDENT@68..69 "e"
+      WHITESPACE@69..70 " "
+      EQ@70..71 "="
+      WHITESPACE@71..72 " "
+      LITERAL@72..77
+        NUMBER@72..77 "1_000"
+    WHITESPACE@77..78 " "
+    AND_KW@78..81 "and"
+    WHITESPACE@81..82 " "
+    COMPARISON@82..89
+      FIELD@82..83
+        IDENT@82..83 "f"
+      WHITESPACE@83..84 " "
+      EQ@84..85 "="
+      WHITESPACE@85..86 " "
+      LITERAL@86..89
+        NUMBER@86..89 "1.5"
+    WHITESPACE@89..90 " "
+    AND_KW@90..93 "and"
+    WHITESPACE@93..94 " "
+    COMPARISON@94..102
+      FIELD@94..95
+        IDENT@94..95 "g"
+      WHITESPACE@95..96 " "
+      EQ@96..97 "="
+      WHITESPACE@97..98 " "
+      LITERAL@98..102
+        TRUE_KW@98..102 "true"
+    WHITESPACE@102..103 " "
+    AND_KW@103..106 "and"
+    WHITESPACE@106..107 " "
+    COMPARISON@107..116
+      FIELD@107..108
+        IDENT@107..108 "h"
+      WHITESPACE@108..109 " "
+      EQ@109..110 "="
+      WHITESPACE@110..111 " "
+      LITERAL@111..116
+        FALSE_KW@111..116 "false"
+    WHITESPACE@116..117 " "
+    AND_KW@117..120 "and"
+    WHITESPACE@120..121 " "
+    COMPARISON@121..130
+      FIELD@121..122
+        IDENT@121..122 "i"
+      WHITESPACE@122..123 " "
+      BANG_EQ@123..125 "!="
+      WHITESPACE@125..126 " "
+      LITERAL@126..130
+        NULL_KW@126..130 "null"

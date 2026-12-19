@@ -1,0 +1,846 @@
+{
+  "language_id": "s1ql",
+  "tokens": [
+    {
+      "span": {
+        "start": 0,
+        "end": 43
+      },
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 0
+        },
+        "end": {
+          "line": 0,
+          "character": 43
+        }
+      },
+      "capture": "comment",
+      "token_type": 0
+    },
+    {
+      "span": {
+        "start": 44,
+        "end": 54
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 0
+        },
+        "end": {
+          "line": 1,
+          "character": 10
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 55,
+        "end": 56
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 11
+        },
+        "end": {
+          "line": 1,
+          "character": 12
+        }
+      },
+      "capture": "operator",
+      "token_type": 2
+    },
+    {
+      "span": {
+        "start": 57,
+        "end": 75
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 13
+        },
+        "end": {
+          "line": 1,
+          "character": 31
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 76,
+        "end": 79
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 32
+        },
+        "end": {
+          "line": 1,
+          "character": 35
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 80,
+        "end": 81
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 36
+        },
+        "end": {
+          "line": 1,
+          "character": 37
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 81,
+        "end": 104
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 37
+        },
+        "end": {
+          "line": 1,
+          "character": 60
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 105,
+        "end": 121
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 61
+        },
+        "end": {
+          "line": 1,
+          "character": 77
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 122,
+        "end": 123
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 78
+        },
+        "end": {
+          "line": 1,
+          "character": 79
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 123,
+        "end": 136
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 79
+        },
+        "end": {
+          "line": 1,
+          "character": 92
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 136,
+        "end": 137
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 92
+        },
+        "end": {
+          "line": 1,
+          "character": 93
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 138,
+        "end": 149
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 94
+        },
+        "end": {
+          "line": 1,
+          "character": 105
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 149,
+        "end": 150
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 105
+        },
+        "end": {
+          "line": 1,
+          "character": 106
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 151,
+        "end": 153
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 107
+        },
+        "end": {
+          "line": 1,
+          "character": 109
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 154,
+        "end": 177
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 110
+        },
+        "end": {
+          "line": 1,
+          "character": 133
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 178,
+        "end": 185
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 134
+        },
+        "end": {
+          "line": 1,
+          "character": 141
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 186,
+        "end": 202
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 142
+        },
+        "end": {
+          "line": 1,
+          "character": 158
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 202,
+        "end": 203
+      },
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 158
+        },
+        "end": {
+          "line": 1,
+          "character": 159
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 204,
+        "end": 207
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 0
+        },
+        "end": {
+          "line": 2,
+          "character": 3
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 208,
+        "end": 211
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 4
+        },
+        "end": {
+          "line": 2,
+          "character": 7
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 212,
+        "end": 213
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 8
+        },
+        "end": {
+          "line": 2,
+          "character": 9
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 213,
+        "end": 232
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 9
+        },
+        "end": {
+          "line": 2,
+          "character": 28
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 233,
+        "end": 241
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 29
+        },
+        "end": {
+          "line": 2,
+          "character": 37
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 242,
+        "end": 252
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 38
+        },
+        "end": {
+          "line": 2,
+          "character": 48
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 252,
+        "end": 253
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 48
+        },
+        "end": {
+          "line": 2,
+          "character": 49
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 254,
+        "end": 257
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 50
+        },
+        "end": {
+          "line": 2,
+          "character": 53
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 258,
+        "end": 263
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 54
+        },
+        "end": {
+          "line": 2,
+          "character": 59
+        }
+      },
+      "capture": "function.builtin",
+      "token_type": 5
+    },
+    {
+      "span": {
+        "start": 263,
+        "end": 264
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 59
+        },
+        "end": {
+          "line": 2,
+          "character": 60
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 264,
+        "end": 280
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 60
+        },
+        "end": {
+          "line": 2,
+          "character": 76
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 280,
+        "end": 281
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 76
+        },
+        "end": {
+          "line": 2,
+          "character": 77
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 282,
+        "end": 284
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 78
+        },
+        "end": {
+          "line": 2,
+          "character": 80
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 285,
+        "end": 286
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 81
+        },
+        "end": {
+          "line": 2,
+          "character": 82
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 286,
+        "end": 295
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 82
+        },
+        "end": {
+          "line": 2,
+          "character": 91
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 295,
+        "end": 296
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 91
+        },
+        "end": {
+          "line": 2,
+          "character": 92
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 297,
+        "end": 313
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 93
+        },
+        "end": {
+          "line": 2,
+          "character": 109
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    },
+    {
+      "span": {
+        "start": 313,
+        "end": 314
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 109
+        },
+        "end": {
+          "line": 2,
+          "character": 110
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 315,
+        "end": 318
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 111
+        },
+        "end": {
+          "line": 2,
+          "character": 114
+        }
+      },
+      "capture": "keyword",
+      "token_type": 1
+    },
+    {
+      "span": {
+        "start": 319,
+        "end": 322
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 115
+        },
+        "end": {
+          "line": 2,
+          "character": 118
+        }
+      },
+      "capture": "function.builtin",
+      "token_type": 5
+    },
+    {
+      "span": {
+        "start": 322,
+        "end": 323
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 118
+        },
+        "end": {
+          "line": 2,
+          "character": 119
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 323,
+        "end": 337
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 119
+        },
+        "end": {
+          "line": 2,
+          "character": 133
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 337,
+        "end": 338
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 133
+        },
+        "end": {
+          "line": 2,
+          "character": 134
+        }
+      },
+      "capture": "punctuation.delimiter",
+      "token_type": 15
+    },
+    {
+      "span": {
+        "start": 339,
+        "end": 353
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 135
+        },
+        "end": {
+          "line": 2,
+          "character": 149
+        }
+      },
+      "capture": "property",
+      "token_type": 8
+    },
+    {
+      "span": {
+        "start": 353,
+        "end": 354
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 149
+        },
+        "end": {
+          "line": 2,
+          "character": 150
+        }
+      },
+      "capture": "punctuation.bracket",
+      "token_type": 14
+    },
+    {
+      "span": {
+        "start": 355,
+        "end": 356
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 151
+        },
+        "end": {
+          "line": 2,
+          "character": 152
+        }
+      },
+      "capture": "operator",
+      "token_type": 2
+    },
+    {
+      "span": {
+        "start": 357,
+        "end": 367
+      },
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 153
+        },
+        "end": {
+          "line": 2,
+          "character": 163
+        }
+      },
+      "capture": "string",
+      "token_type": 9
+    }
+  ],
+  "legend": [
+    "comment",
+    "keyword",
+    "operator",
+    "operator.pipe",
+    "function",
+    "function.builtin",
+    "type",
+    "variable",
+    "property",
+    "string",
+    "number",
+    "boolean",
+    "constant",
+    "punctuation",
+    "punctuation.bracket",
+    "punctuation.delimiter",
+    "error",
+    "tide.keyword",
+    "tide.property",
+    "tide.uuid",
+    "tide.schema",
+    "markdown.heading",
+    "markdown.emphasis",
+    "markdown.strong",
+    "markdown.code",
+    "markdown.link",
+    "markdown.list",
+    "markdown.quote",
+    "macro"
+  ]
+}

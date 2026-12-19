@@ -1,0 +1,2 @@
+// prod:mul_expr valid
+a.b * 2 > c.d / 3 % 4

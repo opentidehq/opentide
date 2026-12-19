@@ -1,0 +1,40 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/field_set__valid.s1ql
+---
+QUERY@0..111
+  AND_EXPR@0..111
+    COMPARISON@0..55
+      FIELD_SET@0..39
+        ANY_KW@0..3 "any"
+        L_PAREN@3..4 "("
+        FIELD@4..20
+          IDENT@4..20 "src.process.name"
+        COMMA@20..21 ","
+        WHITESPACE@21..22 " "
+        FIELD@22..38
+          IDENT@22..38 "tgt.process.name"
+        R_PAREN@38..39 ")"
+      WHITESPACE@39..40 " "
+      EQ@40..41 "="
+      WHITESPACE@41..42 " "
+      LITERAL@42..55
+        STRING@42..55 "'svchost.exe'"
+    WHITESPACE@55..56 "\n"
+    COMPARISON@56..111
+      FIELD_SET@56..95
+        ALL_KW@56..59 "all"
+        L_PAREN@59..60 "("
+        FIELD@60..76
+          IDENT@60..76 "src.process.name"
+        COMMA@76..77 ","
+        WHITESPACE@77..78 " "
+        FIELD@78..94
+          IDENT@78..94 "tgt.process.name"
+        R_PAREN@94..95 ")"
+      WHITESPACE@95..96 " "
+      CONTAINS_KW@96..104 "contains"
+      WHITESPACE@104..105 " "
+      LITERAL@105..111
+        STRING@105..111 "'.exe'"
