@@ -465,27 +465,7 @@ fn object_digest(object: &IndexedObject) -> u64 {
     hasher.finish()
 }
 
-/// Whether YAML text names a Tide schema in its top-level `metadata` block
-/// (`  schema: rule::1.0`), read line by line so a half-typed document counts.
-pub(crate) fn names_tide_schema(text: &str) -> bool {
-    let mut in_metadata = false;
-    for line in opentide_core::text::lines(text) {
-        if !line.starts_with([' ', '\t']) {
-            in_metadata = line.trim_end() == "metadata:";
-            continue;
-        }
-        if in_metadata && let Some(value) = line.trim_start().strip_prefix("schema:") {
-            let value = value.trim().trim_matches(['"', '\'']);
-            if ["rule::", "threat::", "objective::"]
-                .iter()
-                .any(|family| value.starts_with(family))
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
+pub(crate) use opentide_core::text::{names_sigma, names_tide_schema};
 
 /// The key a file is cached under: `/` separators and a lower-case drive
 /// letter, so the directory walk (`C:\\w\\x.yaml`) and a URI
@@ -3339,6 +3319,28 @@ impl Session {
             return true;
         }
         names_tide_schema(text)
+    }
+
+    /// The language an opened document is analysed in, or `None` for one this
+    /// server does not read: [`language_for`](Self::language_for)'s, except
+    /// that a YAML document that does not read as Tide
+    /// ([`reads_as_tide`](Self::reads_as_tide)) and reads as Sigma
+    /// ([`names_sigma`]) is Sigma, under the standard dialect (sigma-1.0). An
+    /// editor id of `sigma`, or a `.sigma` file, is Sigma already, and a Tide
+    /// object is never taken for one: it is read as Tide first.
+    pub(crate) fn document_language(
+        &self,
+        uri: &str,
+        reported: Option<&str>,
+        text: &str,
+    ) -> Option<LanguageId> {
+        let language = self.language_for(uri, reported)?;
+        if language != LanguageId::TideYaml || self.reads_as_tide(uri, reported, text) {
+            return Some(language);
+        }
+        // Some other YAML (`.github/workflows/ci.yml`) is not read, unless it
+        // is a Sigma document.
+        names_sigma(text).then_some(LanguageId::Sigma)
     }
 
     /// The document's diagnostics changed: publish them with the batch.
