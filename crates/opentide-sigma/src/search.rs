@@ -13,6 +13,7 @@ use crate::check::Sink;
 use crate::logsource::Logsource;
 use crate::model::{self, FieldKey, Scalar, Shape, Type, key_of};
 use crate::{Dialect, SyntaxNode};
+use foldhash::HashMap;
 use opentide_core::{ByteSpan, Severity, codes};
 use std::net::IpAddr;
 
@@ -321,8 +322,16 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
 )]
 fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut Sink) {
     let code = codes::SIGMA_MODIFIER_COMBINATION;
-    let has = |name: &str| mods.iter().any(|(m, _)| *m == name);
-    let any_of = |names: &[&str]| mods.iter().any(|(m, _)| names.contains(m));
+    // Where each modifier first and last stands, so that "before" and "after" are one lookup each
+    // however long the chain is (a scan of the chain per modifier is quadratic).
+    let mut first: HashMap<&str, usize> = HashMap::default();
+    let mut last: HashMap<&str, usize> = HashMap::default();
+    for (i, (name, _)) in mods.iter().enumerate() {
+        first.entry(*name).or_insert(i);
+        last.insert(*name, i);
+    }
+    let has = |name: &str| first.contains_key(name);
+    let any_of = |names: &[&str]| names.iter().any(|n| first.contains_key(n));
     let scalars = || {
         vals.iter().filter_map(|v| match v {
             Val::Scalar(s) => Some(s),
@@ -335,9 +344,8 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
             sink.error(code, *span, format!("`{name}` must be the first modifier"));
         }
         if let Some(modifier) = ctx.spec.modifier(name) {
-            let before = mods.get(..i).unwrap_or_default();
             for required in &modifier.requires {
-                if !before.iter().any(|(m, _)| m == required) {
+                if first.get(required.as_str()).is_none_or(|&at| at >= i) {
                     sink.error(
                         code,
                         *span,
@@ -345,11 +353,11 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
                     );
                 }
             }
-            let after = mods.get(i + 1..).unwrap_or_default();
             if !modifier.requires_any.is_empty()
-                && !after
+                && !modifier
+                    .requires_any
                     .iter()
-                    .any(|(m, _)| modifier.requires_any.iter().any(|r| r == m))
+                    .any(|r| last.get(r.as_str()).is_some_and(|&at| at > i))
             {
                 sink.warning(
                     code,
@@ -372,21 +380,21 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         );
     }
     // A base64 after a modifier that adds wildcards.
-    for (i, (name, span)) in mods.iter().enumerate() {
-        if matches!(*name, "base64" | "base64offset")
-            && mods
-                .get(..i)
-                .unwrap_or_default()
-                .iter()
-                .any(|(m, _)| matches!(*m, "contains" | "startswith" | "endswith"))
-        {
-            sink.error(
-                code,
-                *span,
-                format!(
-                    "`{name}` after a modifier that adds wildcards matches nothing: put it first"
-                ),
-            );
+    let wildcards = ["contains", "startswith", "endswith"]
+        .iter()
+        .filter_map(|m| first.get(m).copied())
+        .min();
+    if let Some(wild) = wildcards {
+        for (name, span) in mods.iter().skip(wild + 1) {
+            if matches!(*name, "base64" | "base64offset") {
+                sink.error(
+                    code,
+                    *span,
+                    format!(
+                        "`{name}` after a modifier that adds wildcards matches nothing: put it first"
+                    ),
+                );
+            }
         }
     }
     // `all` over one value.

@@ -402,3 +402,38 @@ fn suggestions_for_unknown_identifiers_are_memoised_and_bounded() {
         .count();
     assert_eq!(unknown, 4000, "each is reported, with or without advice");
 }
+
+/// The messages of the `sigma_modifier_combination` findings of a rule with this one field key.
+fn combination(key: &str) -> Vec<String> {
+    let source = format!("detection:\n  s:\n    {key}: a\n  condition: s\n");
+    crate::findings(&source, Dialect::Standard)
+        .into_iter()
+        .filter(|f| f.code == codes::SIGMA_MODIFIER_COMBINATION)
+        .map(|f| f.message)
+        .collect()
+}
+
+/// What a modifier needs before it or after it is read from where each modifier first and last
+/// stands, in a chain of any length.
+#[test]
+fn a_modifier_chain_is_read_by_position() {
+    // `utf16le` is followed by a base64 modifier, anywhere after it.
+    assert!(combination("Image|utf16le|base64").is_empty());
+    assert!(combination("Image|wide|base64offset").is_empty());
+    assert!(combination("Image|utf16le|wide|base64").is_empty());
+    assert_eq!(combination("Image|utf16le").len(), 1);
+    assert_eq!(combination("Image|base64|utf16le").len(), 1);
+    // `i`, `m` and `s` are flags of a `re` that comes before them.
+    assert!(combination("Image|re|i|m").is_empty());
+    assert_eq!(
+        combination("Image|i|re").len(),
+        2,
+        "`i` before `re`, and `re` not first"
+    );
+    assert_eq!(combination("Image|i").len(), 1);
+    // A base64 modifier after a modifier that adds wildcards matches nothing.
+    assert!(combination("Image|base64|contains").is_empty());
+    assert_eq!(combination("Image|contains|base64").len(), 1);
+    assert_eq!(combination("Image|startswith|base64offset").len(), 1);
+    assert_eq!(combination("Image|endswith|base64|base64offset").len(), 2);
+}

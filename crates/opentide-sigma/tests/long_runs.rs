@@ -189,3 +189,34 @@ fn the_checks_of_a_long_condition_are_linear() {
         grows_linearly_by(time_checks, name, build);
     }
 }
+
+#[test]
+fn the_checks_of_a_long_modifier_chain_are_linear() {
+    let cases: [Case; 3] = [
+        // Each `utf16le` asks whether a `base64` follows it.
+        ("a chain of flags before a base64", |n| {
+            format!(
+                "detection:\n  s:\n    Image{}|base64: a\n  condition: s\n",
+                "|utf16le".repeat(n)
+            )
+        }),
+        // Each `base64` asks whether a wildcard modifier came before it.
+        ("a chain of base64 after a wildcard", |n| {
+            format!(
+                "detection:\n  s:\n    Image|contains{}: a\n  condition: s\n",
+                "|base64".repeat(n)
+            )
+        }),
+        // Each value is read against the whole chain.
+        ("a long list of values on a long chain", |n| {
+            let values = "      - a\n".repeat(n);
+            format!(
+                "detection:\n  s:\n    Image{}:\n{values}  condition: s\n",
+                "|contains".repeat(n)
+            )
+        }),
+    ];
+    for (name, build) in cases {
+        grows_linearly_by(time_checks, name, build);
+    }
+}
