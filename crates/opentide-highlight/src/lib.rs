@@ -1556,6 +1556,8 @@ fn tm_comment_patterns(language: LanguageId, spec: &HighlightSpec) -> Vec<serde_
         | LanguageId::Exabeam
         | LanguageId::Datadog => None,
         LanguageId::Config => Some("(?m)^\\s*#.*$"),
+        // YAML's comment: a `#` that starts a line or follows a space (`a#b` is a plain scalar).
+        LanguageId::Sigma => Some("(?<![^\\s])#.*$"),
         // `LanguageId` is non-exhaustive: a language added later gets no
         // comment pattern until it is given one here.
         _ => None,

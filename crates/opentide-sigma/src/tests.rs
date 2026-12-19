@@ -85,3 +85,43 @@ fn a_key_is_a_field_key_only_in_a_search() {
     assert_eq!(fields, ["a|b"]);
     assert!(parsed.errors.is_empty());
 }
+
+// ---- The single walk -----------------------------------------------------------------------
+
+/// The walk visits each element of the tree once (ADR 0014 §5a): the checks and the highlight
+/// share it, and so do `analyze` and `highlight`.
+#[test]
+fn one_walk_visits_each_element_once() {
+    let multi = format!(
+        "{RULE}---\ntitle: b\nlogsource:\n  product: linux\ndetection:\n  s:\n    - a\n  condition: 1 of s*\n"
+    );
+    for source in [RULE, multi.as_str(), "title: [", "a: 'b"] {
+        let (root, _) = crate::parser::parse(source);
+        let elements = root.descendants_with_tokens().count();
+        let before = crate::check::visits();
+        let mut tokens = 0;
+        crate::check::walk(&root, source, Dialect::Standard, &[], |_, _| tokens += 1);
+        assert_eq!(crate::check::visits() - before, elements, "{source:?}");
+        assert!(tokens > 0);
+        let before = crate::check::visits();
+        let result = crate::analyze(source, Dialect::HarfangLab);
+        assert_eq!(crate::check::visits() - before, elements, "{source:?}");
+        assert!(!result.tokens.is_empty());
+        let before = crate::check::visits();
+        let _ = crate::highlight_captures(source);
+        assert_eq!(crate::check::visits() - before, elements, "{source:?}");
+    }
+}
+
+/// A syntax error is its document's one diagnostic: the documents after it are checked.
+#[test]
+fn each_broken_document_has_one_syntax_diagnostic() {
+    let source = "title: a\ndetection:\n  s:\n    a: b\n  condition: s and\n---\ntitle: b\ndetection:\n  s:\n    a: b\n  condition: (s\n---\ntitle: c\n";
+    let found = crate::analyze(source, Dialect::Standard).diagnostics;
+    let errors: Vec<_> = found
+        .iter()
+        .filter(|d| d.code == codes::SIGMA_PARSE_ERROR)
+        .map(|d| d.range.start.line)
+        .collect();
+    assert_eq!(errors, [4, 10], "{found:?}");
+}
