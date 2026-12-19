@@ -76,13 +76,23 @@ primary     = "(" expr ")" | any(...) | all(...) | call | "*" | "#shortcut" | $"
   token each, and are `s1ql_legacy_operator`.
 - A string is `'…'`, `"…"` or `"""…"""`: `\\`, `\'` and `\"` are the character and any other
   backslash is dropped. A raw string (`r'…'`) has no escapes. `$"…"` is the regular-expression
-  shorthand for `message matches "…"`, whose backslashes the checks leave alone.
+  shorthand for `message matches "…"`: its backslashes are single-escaped, so the checks read
+  the text as written, apply the 1,000-byte ceiling and the unescaped-dot warning to it, and
+  never report a dropped backslash.
 - A run of one operator is one flat node, so a chain of 20,000 terms is not 20,000 levels deep.
   Only a group, a prefix, a call, a method link and a ternary are levels of `MAX_DEPTH` (1,000),
-  held on a 1 MB stack by `tests/parser_depth.rs`.
+  held on a 1 MB stack by `tests/parser_depth.rs`. The binary levels are one loop on an explicit
+  stack, so a level costs the machine's stack the same wherever the group stands. A level that
+  opens more than four tree nodes (`a or b c = d + e * lower(`: seven) stops earlier, at the
+  toolkit's budget of 4,032 open nodes (ADR 0012), with the same one error.
 - A query that does not parse gets its first syntax error only (`s1ql_parse_error`), and no other
-  check runs on it. A single `|` is the one syntax error with a code of its own,
-  `s1ql_pipe_in_rule`; the tree holds the rest of the text as an error node.
+  check runs on it. A `|` is the one syntax error with a code of its own, `s1ql_pipe_in_rule`,
+  and counts as a syntax error at its own offset: whichever of the pipe and another syntax error
+  comes first in the text is the one reported. The tree holds the rest of the text after a pipe as
+  an error node.
+- After an operand, `*` is a multiplication, except before `contains` or `matches` (with a
+  modifier or not): `dataSource.name = 'x' * contains 'evil.com'`, as SentinelOne documents it, is
+  an all-fields search that follows another term.
 
 ## Diagnostics
 

@@ -12,9 +12,11 @@
 //! them, and reads the layout the kinds do not carry: a call's `(` touches its name, an accessor
 //! continues a field.
 
+use std::ops::ControlFlow;
+
 use crate::lexer;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{CompletedMarker, Grammar, Parse, Parser, TokenSet, build};
+use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
 
 /// Nesting deeper than this is one error: the floor every new language keeps
 /// (`deep_queries`' `NESTING_CEILING`).
@@ -24,6 +26,10 @@ pub(crate) const UNEXPECTED: &str = "unexpected";
 pub(crate) const PIPE: &str = "a rule body is one filter expression: `|` starts a PowerQuery pipeline, which a rule does not take";
 pub(crate) const LAMBDA: &str = "a lambda (`->`) is not part of a rule body";
 pub(crate) const UNTERMINATED: &str = "the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote";
+pub(crate) const UNTERMINATED_TRIPLE: &str = "the triple-quoted string is never closed: it ends at the next three quotes of the same kind, and has no escapes";
+pub(crate) const UNTERMINATED_RAW: &str = "the raw string is never closed: it has no escapes, so it ends at the next quote of the same kind";
+pub(crate) const UNTERMINATED_REGEX: &str =
+    "the regex shorthand `$\"…\"` is never closed: it ends at the next `\"`";
 pub(crate) const BAD_CHARACTER: &str = "a character no S1QL token holds";
 pub(crate) const BAD_NUMBER: &str = "a word that starts with a digit must be a number: digits, `_` separators, an optional fraction";
 pub(crate) const BAD_MODIFIER: &str = "this operator does not take that modifier: `contains` takes `:matchcase` and `:anycase`; `matches`, `starts_with` and `ends_with` take `:matchcase`; `in` takes `:anycase`";
@@ -100,15 +106,17 @@ pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
     let input = lexer::input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     let root = p.start();
+    // The calls of one binary level hold six at most: room for them, in one allocation.
+    let mut stack = Stack::with_capacity(8);
     if starts_operand(&p) {
-        expr(&mut p);
+        expr(&mut p, &mut stack);
     }
     // What no term takes (`)`, `,`, a stray operator, `|`): an error, and the terms after it
     // parse again for the highlight. Only the first error is reported.
     while !p.at_eof() {
         unexpected(&mut p);
         if starts_operand(&p) {
-            expr(&mut p);
+            expr(&mut p, &mut stack);
         }
     }
     root.complete(&mut p, K::QUERY.raw());
@@ -177,12 +185,24 @@ fn describe(p: &Parser<'_>) -> &'static str {
         K::ARROW => LAMBDA,
         K::BAD_NUMBER => BAD_NUMBER,
         K::BAD_MODIFIER => BAD_MODIFIER,
+        K::ERROR_TOKEN if opens_triple(p) => UNTERMINATED_TRIPLE,
         K::ERROR_TOKEN if p.current_text().starts_with(['\'', '"']) => UNTERMINATED,
-        K::ERROR_TOKEN if p.current_text().starts_with(['r', 'R', '$']) => UNTERMINATED,
+        K::ERROR_TOKEN if p.current_text().starts_with(['r', 'R']) => UNTERMINATED_RAW,
+        K::ERROR_TOKEN if p.current_text().starts_with('$') => UNTERMINATED_REGEX,
         K::ERROR_TOKEN if p.current_text() == "\\" => UNTERMINATED,
         K::ERROR_TOKEN => BAD_CHARACTER,
         _ => UNEXPECTED,
     }
+}
+
+/// Whether the error token the parser is at is the first quote of a `"""` that was never
+/// closed (the lexer cuts the opener into single quotes).
+fn opens_triple(p: &Parser<'_>) -> bool {
+    p.current_range().is_some_and(|range| {
+        p.source()
+            .get(usize::from(range.start())..)
+            .is_some_and(|rest| rest.starts_with("\"\"\""))
+    }) && p.current_text() == "\""
 }
 
 /// A token no term, operator or closer takes: one error, the token in an error node (a pipe takes
@@ -216,8 +236,8 @@ const ADD: u8 = 4;
 const MUL: u8 = 5;
 
 /// `binary(OR) [ "?" expr ":" expr ]`.
-fn expr(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    let cond = binary(p, OR)?;
+fn expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
+    let cond = binary(p, stack, OR)?;
     if kind(p, 0) != K::QUESTION {
         return Some(cond);
     }
@@ -227,14 +247,14 @@ fn expr(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = cond.precede(p);
     p.bump();
     if starts_operand(p) {
-        expr(p);
+        expr(p, stack);
     } else {
         fail(p, EXPECTED_EXPRESSION);
     }
     if kind(p, 0) == K::COLON {
         p.bump();
         if starts_operand(p) {
-            expr(p);
+            expr(p, stack);
         } else {
             fail(p, EXPECTED_EXPRESSION);
         }
@@ -252,6 +272,7 @@ fn level(p: &Parser<'_>) -> u8 {
         K::OR_KW | K::PIPE_PIPE => OR,
         K::AND_KW | K::AMP_AMP => AND,
         K::PLUS | K::MINUS => ADD,
+        K::STAR if starts_search(p) => AND,
         K::STAR | K::SLASH | K::PERCENT => MUL,
         _ if comparison_operator(p) => CMP,
         _ if starts_term(p) => AND,
@@ -259,62 +280,180 @@ fn level(p: &Parser<'_>) -> u8 {
     }
 }
 
-/// An operand and the operators of level `min` and above after it, as one tree. Each level is
-/// a loop, not a call: a group nests through `prefix`, `primary` and `expr` alone, which keeps
-/// the stack of a deeply nested query small.
-fn binary(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
-    let mut lhs = prefix(p)?;
-    let mut compared = false;
-    loop {
-        let at = level(p);
-        if at == 0 || at < min {
-            break;
-        }
-        if at == CMP {
-            if compared {
-                break;
-            }
-            compared = true;
-            lhs = comparison_tail(p, lhs);
-            continue;
-        }
-        let m = lhs.precede(p);
-        chain(p, at);
-        let node = match at {
-            OR => K::OR_EXPR,
-            AND => K::AND_EXPR,
-            ADD => K::ADD_EXPR,
-            _ => K::MUL_EXPR,
-        };
-        lhs = m.complete(p, node.raw());
-    }
-    Some(lhs)
+/// A binary call that is waiting: its left side so far, and what it is waiting for.
+struct Level {
+    min: u8,
+    /// Whether this call has parsed its (one) comparison.
+    compared: bool,
+    lhs: CompletedMarker,
+    pending: Option<Pending>,
 }
 
-/// The run of one level's operators and their operands, at the first operator (or, for AND, the
-/// first juxtaposed term).
-fn chain(p: &mut Parser<'_>, at: u8) {
+/// The operand a [`Level`] has asked for, and the node it is in.
+enum Pending {
+    /// The right side of a comparison.
+    Comparison(Marker),
+    /// The operand of a chain of operators of level `at`.
+    Chain(u8, Marker),
+}
+
+/// What the loop of [`binary`] does next.
+enum Next {
+    /// Call `binary` at this level.
+    Call(u8),
+    /// A call returned this.
+    Return(Option<CompletedMarker>),
+    /// The top level looks at the operator after its left side.
+    Operators,
+}
+
+/// The calls of every [`binary`] of one parse that are waiting, in one stack: a call is entered
+/// at a higher `min` than the one below it, so one holds at most OR, AND, a comparison's right
+/// side, ADD, MUL and the operand of MUL (six) of them, and nesting stacks them. It is passed
+/// down the rules that recurse instead of living in a frame of `binary`, so a group costs the
+/// machine's stack the same few small frames wherever it stands (`a or b c = d + e * (` is no
+/// deeper than `(`).
+type Stack = Vec<Level>;
+
+/// Whether the `*` the parser is at starts an all-fields search (`* contains 'x'`, `* matches 'x'`,
+/// with or without a modifier): after an operand it is a term of its own, never a multiplication
+/// (`dataSource.name = 'a' * contains 'evil.com'`, a form SentinelOne documents).
+fn starts_search(p: &Parser<'_>) -> bool {
+    match kind(p, 1) {
+        K::CONTAINS_KW | K::MATCHES_KW => true,
+        K::BAD_MODIFIER => {
+            let word = p.nth_text(1);
+            let word = word.split(':').next().unwrap_or(word);
+            word.eq_ignore_ascii_case("contains") || word.eq_ignore_ascii_case("matches")
+        }
+        _ => false,
+    }
+}
+
+/// An operand and the operators of level `min` and above after it, as one tree.
+///
+/// This is one loop with its calls on `stack` (above where it found it): the recursion the
+/// grammar of the binary levels would be does not touch the machine's stack.
+fn binary(p: &mut Parser<'_>, stack: &mut Stack, min: u8) -> Option<CompletedMarker> {
+    let base = stack.len();
+    let mut next = Next::Call(min);
+    // Only the call of an operand recurses, and this frame is the one that waits: everything else
+    // is `advance`, which has returned before the operand is parsed (a frame of a group is a few
+    // hundred bytes, on a debug build's 1 MB).
     loop {
-        // AND by juxtaposition has no token to take.
-        if at != AND || at_and(p) {
-            p.bump();
-            if !starts_operand(p) {
-                fail(
-                    p,
-                    if at <= AND {
-                        EXPECTED_TERM
-                    } else {
-                        EXPECTED_OPERAND
-                    },
-                );
-                break;
+        next = if let Next::Call(min) = next {
+            match prefix(p, stack) {
+                Some(lhs) => {
+                    stack.push(Level {
+                        min,
+                        compared: false,
+                        lhs,
+                        pending: None,
+                    });
+                    Next::Operators
+                }
+                None => Next::Return(None),
+            }
+        } else {
+            match advance(p, stack, base, next) {
+                ControlFlow::Continue(next) => next,
+                ControlFlow::Break(done) => return done,
+            }
+        };
+    }
+}
+
+/// One step of [`binary`] that is not an operand's parse: the finished call's value delivered to
+/// the one waiting for it, or the operator after the top call's left side.
+fn advance(
+    p: &mut Parser<'_>,
+    stack: &mut Stack,
+    base: usize,
+    next: Next,
+) -> ControlFlow<Option<CompletedMarker>, Next> {
+    let live = stack.len() > base;
+    let top = stack.last_mut().filter(|_| live);
+    match next {
+        Next::Call(_) => ControlFlow::Continue(next),
+        Next::Return(value) => {
+            let Some(top) = top else {
+                return ControlFlow::Break(value);
+            };
+            match top.pending.take() {
+                Some(Pending::Comparison(m)) => {
+                    top.lhs = m.complete(p, K::COMPARISON.raw());
+                }
+                Some(Pending::Chain(at, m)) => {
+                    if level(p) == at && chain_head(p, at) {
+                        top.pending = Some(Pending::Chain(at, m));
+                        return ControlFlow::Continue(Next::Call(at + 1));
+                    }
+                    top.lhs = m.complete(p, chain_node(at).raw());
+                }
+                None => {}
+            }
+            ControlFlow::Continue(Next::Operators)
+        }
+        Next::Operators => {
+            let Some(top) = top else {
+                return ControlFlow::Break(None);
+            };
+            let at = level(p);
+            if at == 0 || at < top.min || (at == CMP && top.compared) {
+                let done = stack.pop().map(|level| level.lhs);
+                ControlFlow::Continue(Next::Return(done))
+            } else if at == CMP {
+                top.compared = true;
+                let m = top.lhs.precede(p);
+                if comparison_head(p) {
+                    top.pending = Some(Pending::Comparison(m));
+                    ControlFlow::Continue(Next::Call(ADD))
+                } else {
+                    top.lhs = m.complete(p, K::COMPARISON.raw());
+                    ControlFlow::Continue(Next::Operators)
+                }
+            } else {
+                let m = top.lhs.precede(p);
+                if chain_head(p, at) {
+                    top.pending = Some(Pending::Chain(at, m));
+                    ControlFlow::Continue(Next::Call(at + 1))
+                } else {
+                    top.lhs = m.complete(p, chain_node(at).raw());
+                    ControlFlow::Continue(Next::Operators)
+                }
             }
         }
-        binary(p, at + 1);
-        if level(p) != at {
-            break;
+    }
+}
+
+/// The node of a chain of level `at`.
+fn chain_node(at: u8) -> K {
+    match at {
+        OR => K::OR_EXPR,
+        AND => K::AND_EXPR,
+        ADD => K::ADD_EXPR,
+        _ => K::MUL_EXPR,
+    }
+}
+
+/// The start of one step of a chain of level `at`: its operator, at the operator (or, for AND, at
+/// the juxtaposed term, which has none to take). Whether an operand follows, to parse.
+fn chain_head(p: &mut Parser<'_>, at: u8) -> bool {
+    if at != AND || at_and(p) {
+        p.bump();
+        if !starts_operand(p) {
+            fail(
+                p,
+                if at <= AND {
+                    EXPECTED_TERM
+                } else {
+                    EXPECTED_OPERAND
+                },
+            );
+            return false;
         }
     }
+    true
 }
 
 /// Whether the current token is a comparison operator, a negated word operator (`not in`)
@@ -327,9 +466,9 @@ fn comparison_operator(p: &Parser<'_>) -> bool {
         || (k == K::NOT_KW && kind(p, 1).is_word_operator())
 }
 
-/// The operator and the right side of a comparison whose left side is `lhs`.
-fn comparison_tail(p: &mut Parser<'_>, lhs: CompletedMarker) -> CompletedMarker {
-    let m = lhs.precede(p);
+/// The operator of a comparison, and its right side when that is a list. Whether an operand is
+/// still to be parsed (a value, by `binary` at ADD); where none is, the error is recorded.
+fn comparison_head(p: &mut Parser<'_>) -> bool {
     if kind(p, 0) == K::NOT_KW {
         p.bump();
     }
@@ -342,11 +481,11 @@ fn comparison_tail(p: &mut Parser<'_>, lhs: CompletedMarker) -> CompletedMarker 
     if list && kind(p, 0) == K::L_PAREN {
         list_operand(p);
     } else if starts_operand(p) {
-        binary(p, ADD);
+        return true;
     } else {
         fail(p, EXPECTED_OPERAND);
     }
-    m.complete(p, K::COMPARISON.raw())
+    false
 }
 
 /// `( literal { , literal } )`, the operand of a word operator.
@@ -391,9 +530,9 @@ fn signed_literal(p: &mut Parser<'_>) {
 }
 
 /// `("!" | "not" | "-") prefix | primary`. Called only where an operand starts.
-fn prefix(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+fn prefix(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     if !matches!(kind(p, 0), K::BANG | K::NOT_KW | K::MINUS) {
-        return primary(p);
+        return primary(p, stack);
     }
     if !p.enter() {
         return None;
@@ -401,7 +540,7 @@ fn prefix(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     p.bump();
     if starts_operand(p) {
-        prefix(p);
+        prefix(p, stack);
     } else {
         fail(p, EXPECTED_OPERAND);
     }
@@ -410,14 +549,14 @@ fn prefix(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 }
 
 /// A group, a field set, a call, `*`, a shortcut, a regex shorthand, a field or a literal.
-fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     match kind(p, 0) {
-        K::L_PAREN => paren_expr(p),
+        K::L_PAREN => paren_expr(p, stack),
         K::IDENT if touches(p, 0) && kind(p, 1) == K::L_PAREN => {
             if is_field_set_name(p.current_text()) {
                 field_set(p)
             } else {
-                call(p)
+                call(p, stack)
             }
         }
         K::IDENT | K::BACKTICK_NAME => Some(field(p)),
@@ -452,7 +591,7 @@ fn is_field_set_name(name: &str) -> bool {
 }
 
 /// `( expr )`.
-fn paren_expr(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+fn paren_expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     if !p.enter() {
         return None;
     }
@@ -461,7 +600,7 @@ fn paren_expr(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if kind(p, 0) == K::R_PAREN {
         p.error(EMPTY_GROUP);
     } else if starts_operand(p) {
-        expr(p);
+        expr(p, stack);
     } else {
         fail(p, EXPECTED_EXPRESSION);
     }
@@ -561,13 +700,13 @@ fn field_set(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 }
 
 /// `name ( [ expr { , expr } ] )`, and the method calls chained after it (`s.substr(1).len()`).
-fn call(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+fn call(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     if !p.enter() {
         return None;
     }
     let m = p.start();
     p.bump();
-    arguments(p);
+    arguments(p, stack);
     p.exit();
     let mut done = m.complete(p, K::CALL.raw());
     // Each link of a chain is a level: a chain past the limit is one error, not a deep tree.
@@ -579,12 +718,12 @@ fn call(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         && kind(p, 1) == K::L_PAREN
     {
         if !p.enter() {
-            return Some(done);
+            break;
         }
         links += 1;
         let m = done.precede(p);
         p.bump();
-        arguments(p);
+        arguments(p, stack);
         done = m.complete(p, K::CALL.raw());
     }
     for _ in 0..links {
@@ -594,13 +733,13 @@ fn call(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 }
 
 /// `( [ expr { , expr } ] )`, at the `(`.
-fn arguments(p: &mut Parser<'_>) {
+fn arguments(p: &mut Parser<'_>, stack: &mut Stack) {
     let m = p.start();
     p.bump();
     if kind(p, 0) != K::R_PAREN {
         loop {
             if starts_operand(p) {
-                expr(p);
+                expr(p, stack);
             } else {
                 fail(p, EXPECTED_ARGUMENT);
                 break;

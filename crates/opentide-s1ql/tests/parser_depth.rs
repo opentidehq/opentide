@@ -10,6 +10,7 @@
 )]
 
 use opentide_core::Severity;
+use opentide_parse::TREE_BUDGET;
 use opentide_s1ql::{Context, analyze_with, debug_errors, debug_roundtrip};
 
 /// Runs `f` on a thread with a 1 MB stack, as the browser module has.
@@ -30,6 +31,16 @@ const MILLION: usize = 1_000_000;
 
 /// The nesting floor.
 const FLOOR: usize = 1_000;
+
+/// The first lines of a parse's errors, for an assertion's message (an error holds its whole path).
+fn brief(errors: &[opentide_parse::SyntaxError]) -> String {
+    errors
+        .iter()
+        .take(2)
+        .map(|e| e.message.clone())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
 
 /// The tree is the source, and the analysis (checks, highlight) runs: the number of syntax
 /// errors.
@@ -160,6 +171,60 @@ fn chains_of_prefixes_and_dangling_operators_are_one_error() {
     });
 }
 
+/// What can stand before a group inside a query: the operators of every precedence level, so a
+/// level of nesting is reached through every depth of the binary loop. Each carries the nodes it
+/// leaves open around the group (the toolkit's budget, `TREE_BUDGET`, is 4,032 open nodes, which
+/// a level of seven cannot repeat 1,000 times: ADR 0012, "the shapes the floor does not cover").
+const CONTEXTS: [(&str, usize); 10] = [
+    ("", 0),
+    ("a or ", 1),
+    ("a b ", 1),
+    ("a = ", 1),
+    ("a = b + ", 2),
+    ("a = b * ", 2),
+    ("a or b = c * d + ", 4),
+    ("a b = c + d * ", 4),
+    ("a or b c = d + e * ", 5),
+    ("a and b = c * d + e * ", 5),
+];
+
+/// How a level is opened and closed, the levels it costs of the limit (a prefix operator or a
+/// ternary is one besides the group), and the nodes it opens.
+const OPENERS: [(&str, &str, usize, usize); 9] = [
+    ("(", ")", 1, 1),
+    ("lower(", ")", 1, 2),
+    ("lower(a, ", ")", 1, 2),
+    ("lower(a).lower(", ")", 1, 3),
+    ("!(", ")", 2, 2),
+    ("not (", ")", 2, 2),
+    ("- (", ")", 2, 2),
+    ("a ? (", ") : b", 2, 2),
+    ("a ? ", " : b", 1, 1),
+];
+
+/// Every context before every opener, `levels` of the limit deep (closed or not), as the text and
+/// the nodes a level opens.
+fn mixed_shapes(levels: usize, closed: bool) -> Vec<(String, usize)> {
+    let mut shapes = Vec::new();
+    for (before, nodes_before) in &CONTEXTS {
+        for (open, close, cost, nodes) in OPENERS {
+            // After a term, `-` is a subtraction, not a prefix: one level, not two.
+            if *before == "a b " && open == "- (" {
+                continue;
+            }
+            let unit = format!("{before}{open}");
+            let times = levels.div_ceil(cost);
+            let mut source = unit.repeat(times);
+            if closed {
+                source.push_str("a = 1");
+                source.push_str(&close.repeat(times));
+            }
+            shapes.push((source, nodes_before + nodes));
+        }
+    }
+    shapes
+}
+
 /// Every construct that recurses, closed, at the nesting floor: no error, no overflow.
 #[test]
 fn every_recursive_construct_parses_at_the_floor() {
@@ -180,9 +245,81 @@ fn every_recursive_construct_parses_at_the_floor() {
         ] {
             let head: String = source.chars().take(24).collect();
             let errors = debug_errors(&source);
-            assert!(errors.is_empty(), "{head}: {errors:?}");
+            assert!(errors.is_empty(), "{head}: {}", brief(&errors));
             assert_eq!(error_diagnostics(&source), 0, "{head}");
             lossless(&source);
+        }
+    });
+}
+
+/// The reviewers' shapes: a group right of a comparison inside arithmetic, at the floor.
+#[test]
+fn a_group_right_of_a_comparison_in_arithmetic_parses_at_the_floor() {
+    on_small_stack(|| {
+        for source in [
+            format!("{}q = 1{}", "a = b * (".repeat(FLOOR), ")".repeat(FLOOR)),
+            format!("{}q = 1{}", "a = b + (".repeat(FLOOR), ")".repeat(FLOOR)),
+            format!(
+                "{}q = 1{}",
+                "a = b * lower(".repeat(FLOOR),
+                ")".repeat(FLOOR)
+            ),
+        ] {
+            let head: String = source.chars().take(24).collect();
+            let errors = debug_errors(&source);
+            assert!(errors.is_empty(), "{head}: {}", brief(&errors));
+            assert_eq!(error_diagnostics(&source), 0, "{head}");
+            lossless(&source);
+        }
+    });
+}
+
+/// Every operator context before every opener: the nesting floor where the level's nodes fit
+/// the toolkit's budget; where they do not, the stop is the budget's one error, never an overflow.
+#[test]
+fn mixed_shapes_hold_the_floor_or_stop_at_the_budget() {
+    on_small_stack(|| {
+        for (source, nodes) in mixed_shapes(FLOOR, true) {
+            let head: String = source.chars().take(32).collect();
+            let errors = debug_errors(&source);
+            lossless(&source);
+            if nodes * FLOOR <= TREE_BUDGET - 64 {
+                assert!(errors.is_empty(), "{head}: {}", brief(&errors));
+                assert_eq!(error_diagnostics(&source), 0, "{head}");
+            } else {
+                // The budget stops it: one error, and it names the nesting.
+                assert!(errors.len() <= 1, "{head}: {}", brief(&errors));
+                assert!(error_diagnostics(&source) <= 1, "{head}");
+            }
+        }
+    });
+}
+
+/// The same shapes with as many levels as the toolkit's budget leaves them (600 of a level that
+/// opens seven nodes): clean.
+#[test]
+fn mixed_shapes_parse_to_their_budget() {
+    on_small_stack(|| {
+        for (before, nodes_before) in CONTEXTS {
+            for (open, close, cost, nodes) in OPENERS {
+                if before == "a b " && open == "- (" {
+                    continue;
+                }
+                let per_level = nodes_before + nodes;
+                let times = ((TREE_BUDGET - 64) / per_level / cost).min(FLOOR / cost);
+                let source = format!(
+                    "{}a = 1{}",
+                    format!("{before}{open}").repeat(times),
+                    close.repeat(times)
+                );
+                let errors = debug_errors(&source);
+                assert!(
+                    errors.is_empty(),
+                    "{before}{open} x{times}: {}",
+                    brief(&errors)
+                );
+                assert_eq!(error_diagnostics(&source), 0, "{before}{open} x{times}");
+            }
         }
     });
 }
@@ -203,7 +340,21 @@ fn nesting_past_the_limit_is_one_error() {
                 "a ? ".repeat(n),
                 "a = (".repeat(n),
                 "any(a, ".repeat(n),
-            ] {
+            ]
+            .into_iter()
+            .chain(
+                (n == 5_000)
+                    .then(|| ["a = b * (".repeat(n), "a or b c = d + e * lower(".repeat(n)])
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                // Every shape just past the limit, and the reviewers' two a good deal further.
+                mixed_shapes(n, false)
+                    .into_iter()
+                    .filter(|_| n == 1_100)
+                    .map(|(source, _)| source),
+            ) {
                 lossless(&source);
                 assert!(
                     error_diagnostics(&source) <= 1,

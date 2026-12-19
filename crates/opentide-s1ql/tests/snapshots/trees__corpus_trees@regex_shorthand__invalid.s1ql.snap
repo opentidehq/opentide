@@ -11,5 +11,5 @@ QUERY@0..12
       ERROR_TOKEN@1..2 "\""
     FIELD@2..12
       IDENT@2..12 "powershell"
-0..0: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote
+0..0: the regex shorthand `$"…"` is never closed: it ends at the next `"`
 1..1: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote

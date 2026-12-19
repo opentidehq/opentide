@@ -350,8 +350,75 @@ fn s1ql_nest_floor() {
             "lower(".repeat(S1QL_NEST_FLOOR),
             ")".repeat(S1QL_NEST_FLOOR)
         ),
+        // A group right of a comparison inside arithmetic: nine frames a level, once.
+        format!(
+            "{}q = 1{}",
+            "a = b * (".repeat(S1QL_NEST_FLOOR),
+            ")".repeat(S1QL_NEST_FLOOR)
+        ),
+        format!(
+            "{}q = 1{}",
+            "a = b + lower(".repeat(S1QL_NEST_FLOOR),
+            ")".repeat(S1QL_NEST_FLOOR)
+        ),
     ] {
         analyzes_cleanly("s1ql nest", q, |q| opentide_s1ql::analyze(q).diagnostics);
+    }
+}
+
+/// What can stand before a group, each with the tree nodes it leaves open around a level (the
+/// toolkit's budget is 4,032 open nodes: ADR 0012, "the shapes the floor does not cover").
+const S1QL_CONTEXTS: [(&str, usize); 6] = [
+    ("", 0),
+    ("a or ", 1),
+    ("a = b * ", 2),
+    ("a or b = c * d + ", 4),
+    ("a or b c = d + e * ", 5),
+    ("a and b = c * d + e * ", 5),
+];
+
+/// How a level is opened and closed: levels of the limit it costs, nodes it opens.
+const S1QL_OPENERS: [(&str, &str, usize, usize); 5] = [
+    ("(", ")", 1, 1),
+    ("lower(", ")", 1, 2),
+    ("lower(a, ", ")", 1, 2),
+    ("not (", ")", 2, 2),
+    ("a ? (", ") : b", 2, 2),
+];
+
+/// Every context before every opener, at the floor and far past the limit, on 1 MB: no overflow,
+/// the floor where the nodes of a level fit the budget, one error otherwise. The stack a level
+/// of the parser costs does not depend on the operators around the group.
+#[test]
+fn s1ql_mixed_nest_shapes_hold_the_floor_or_stop_with_one_error() {
+    for (before, nodes_before) in S1QL_CONTEXTS {
+        for (open, close, cost, nodes) in S1QL_OPENERS {
+            let at_floor = format!(
+                "{}a = 1{}",
+                format!("{before}{open}").repeat(S1QL_NEST_FLOOR / cost),
+                close.repeat(S1QL_NEST_FLOOR / cost)
+            );
+            let fits = (nodes_before + nodes) * S1QL_NEST_FLOOR <= 4_000;
+            let unclosed = format!("{before}{open}").repeat(5_000);
+            let name = format!("s1ql {before}{open}");
+            let (floor, past) = on_small_stack(&name, move || {
+                (
+                    opentide_s1ql::analyze(&at_floor).diagnostics,
+                    opentide_s1ql::analyze(&unclosed).diagnostics,
+                )
+            });
+            let errors = |d: &[Diagnostic]| {
+                d.iter()
+                    .filter(|d| d.code.ends_with("_parse_error"))
+                    .count()
+            };
+            if fits {
+                assert_eq!(errors(&floor), 0, "{name} at the floor");
+            } else {
+                assert!(errors(&floor) <= 1, "{name} at the floor");
+            }
+            assert_eq!(errors(&past), 1, "{name} past the limit");
+        }
     }
 }
 
@@ -363,6 +430,8 @@ fn s1ql_nest_past_its_limit_is_one_error() {
         "(".repeat(200_000),
         "lower(".repeat(50_000),
         "!(".repeat(100_000),
+        "a = b * (".repeat(20_000),
+        "a or b c = d + e * lower(".repeat(5_000),
     ] {
         let diagnostics = on_small_stack("s1ql nest past the limit", move || {
             opentide_s1ql::analyze(&q).diagnostics

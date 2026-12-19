@@ -178,17 +178,18 @@ pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
     tokens_in(spec, &LineIndex::new(source), &spans).unwrap_or_default()
 }
 
-/// The code, message and span of the diagnostic a query that does not parse gets: a pipe
-/// anywhere before the first character the lexer refuses is `s1ql_pipe_in_rule`, reported at
-/// the first one; otherwise the first syntax error is `s1ql_parse_error`. `None` when the query
-/// parses.
+/// The code, message and span of the diagnostic a query that does not parse gets: the first
+/// syntax error is `s1ql_parse_error`, unless a `|` stands at or before it (a pipe counts as a
+/// syntax error at its own offset), which is `s1ql_pipe_in_rule`, reported at the first pipe.
+/// `None` when the query parses.
 fn first_error(
     root: &SyntaxNode,
     errors: &[SyntaxError],
     source: &str,
 ) -> Option<(&'static str, String, ByteSpan)> {
     let error = errors.first()?;
-    if let Some(pipe) = check::first_pipe(root) {
+    let (code, message, span) = parse_error(root, error, source);
+    if let Some(pipe) = check::first_pipe(root).filter(|pipe| pipe.start <= span.start) {
         return Some((
             codes::S1QL_PIPE_IN_RULE,
             "a rule body is one filter expression: SentinelOne refuses a `|` and the stages after it \
@@ -197,7 +198,18 @@ fn first_error(
             pipe,
         ));
     }
-    Some(parse_error(root, error, source))
+    Some((code, message, span))
+}
+
+/// The longest stretch of the query a syntax error's message quotes, in characters.
+const QUOTE_MAX: usize = 40;
+
+/// `text` cut to [`QUOTE_MAX`] characters, with an ellipsis where it was cut.
+fn quote(text: &str) -> String {
+    match text.char_indices().nth(QUOTE_MAX) {
+        Some((end, _)) => format!("{}…", text.get(..end).unwrap_or(text)),
+        None => text.to_owned(),
+    }
 }
 
 /// The code, message and span of a syntax error.
@@ -219,10 +231,10 @@ fn parse_error(
         if here.is_empty() {
             "S1QL syntax error at the end of the query".to_owned()
         } else {
-            format!("S1QL syntax error near `{here}`")
+            format!("S1QL syntax error near `{}`", quote(here))
         }
     } else if matches!(error.kind, ErrorKind::Syntax) && !here.is_empty() {
-        format!("S1QL syntax error near `{here}`: {message}")
+        format!("S1QL syntax error near `{}`: {message}", quote(here))
     } else {
         format!("S1QL syntax error: {message}")
     };

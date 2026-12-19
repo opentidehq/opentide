@@ -18,7 +18,7 @@ use opentide_highlight::Capture;
 use opentide_parse::ast::AstNode;
 use opentide_parse::{Ancestors, walk_once};
 use rowan::{NodeOrToken, TextRange};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A correlation sub-query's longest text, in characters (`sub_query exceeds maximum length of
 /// 8192 characters`).
@@ -184,6 +184,7 @@ impl Walker<'_> {
             K::FIELD => with_ast(node, |n: ast::Field| self.field(&n)),
             K::CALL => with_ast(node, |n: ast::Call| self.call(&n)),
             K::LITERAL => with_ast(node, |n: ast::Literal| self.literal(&n, above)),
+            K::REGEX_SHORTHAND => with_ast(node, |n: ast::RegexShorthand| self.shorthand(&n)),
             _ => {}
         }
     }
@@ -192,15 +193,7 @@ impl Walker<'_> {
     fn token(&mut self, token: &SyntaxToken) {
         match token.kind() {
             K::OR_KW | K::PIPE_PIPE => self.saw_or = true,
-            K::BACKTICK_NAME => self.error(
-                codes::S1QL_BACKTICK,
-                format!(
-                    "a backtick-quoted name is refused by SentinelOne (`Don't understand [`]`): \
-                     write {} bare",
-                    token.text().trim_matches('`')
-                ),
-                span(token.text_range()),
-            ),
+            K::BACKTICK_NAME => self.backtick(token),
             K::LEGACY_OPERATOR => self.error(
                 codes::S1QL_LEGACY_OPERATOR,
                 format!(
@@ -211,6 +204,30 @@ impl Walker<'_> {
             ),
             _ => {}
         }
+    }
+
+    /// `s1ql_backtick`: the name to write bare, when the backticks hold one.
+    fn backtick(&mut self, token: &SyntaxToken) {
+        let name = token.text().trim_matches('`');
+        let advice = if name.is_empty() || name.contains(char::is_whitespace) {
+            "name the field without backticks".to_owned()
+        } else {
+            format!("write {name} bare")
+        };
+        let closed = token.text().len() > 1 && token.text().ends_with('`');
+        self.error(
+            codes::S1QL_BACKTICK,
+            format!(
+                "a backtick-quoted name is refused by SentinelOne (`Don't understand [`]`): \
+                 {advice}{}",
+                if closed {
+                    ""
+                } else {
+                    " (the closing backtick is missing)"
+                }
+            ),
+            span(token.text_range()),
+        );
     }
 
     fn text(&self, range: TextRange) -> &str {
@@ -284,6 +301,11 @@ impl Walker<'_> {
         else {
             return;
         };
+        // `resources[*].name = 'a' AND resources[*].name = 'b'`: `[*]` is any element, and two
+        // elements can carry one value each.
+        if field.accessors().next().is_some() {
+            return;
+        }
         let key = match rhs {
             ast::Expr::Literal(lit) => literal_key(&lit, false),
             // A negative number is a prefix `-` and a number outside a list.
@@ -311,15 +333,14 @@ impl Walker<'_> {
             return;
         }
         let mut first: HashMap<&str, &Key> = HashMap::new();
-        let mut reported: Vec<&str> = Vec::new();
+        let mut reported: HashSet<&str> = HashSet::new();
         let mut found = Vec::new();
         for (path, key, at) in &self.equalities {
             match first.get(path.as_str()) {
                 None => {
                     first.insert(path, key);
                 }
-                Some(seen) if *seen != key && !reported.contains(&path.as_str()) => {
-                    reported.push(path);
+                Some(seen) if *seen != key && reported.insert(path.as_str()) => {
                     found.push((path.clone(), *at));
                 }
                 Some(_) => {}
@@ -608,9 +629,12 @@ impl Walker<'_> {
                     at,
                 );
             }
-            // A string where a field stands: a whole term of the top level.
+            // A string where a field stands: a whole term of the top level, or the left side of
+            // a comparison outside any group.
             let top = parent.is_some_and(|p| {
-                matches!(p.kind, K::QUERY | K::AND_EXPR | K::OR_EXPR) && !p.grouped
+                (matches!(p.kind, K::QUERY | K::AND_EXPR | K::OR_EXPR)
+                    || (p.kind == K::COMPARISON && is_left_side(lit)))
+                    && !p.grouped
             });
             if top && indexed_name(inner) {
                 self.error(
@@ -622,6 +646,18 @@ impl Walker<'_> {
                 );
             }
         }
+    }
+
+    /// The checks of a `$"…"` shorthand, a pattern whose backslashes are single-escaped: its
+    /// length and its dots, on the text as written. No backslash check: nothing drops one.
+    fn shorthand(&mut self, n: &ast::RegexShorthand) {
+        let Some(token) = n.regex_string_token() else {
+            return;
+        };
+        let Some(inner) = string_inner(&token) else {
+            return;
+        };
+        self.pattern(&token, inner, span(token.text_range()));
     }
 
     /// The checks of the pattern of a `matches`.
@@ -666,6 +702,15 @@ impl Walker<'_> {
             );
         }
     }
+}
+
+/// Whether `lit` is the left side of its comparison.
+fn is_left_side(lit: &ast::Literal) -> bool {
+    lit.syntax()
+        .parent()
+        .and_then(ast::Comparison::cast)
+        .and_then(|c| c.lhs())
+        .is_some_and(|lhs| lhs.syntax() == lit.syntax())
 }
 
 /// The typed node `N` of `node`, if it is one, handed to `check`.
@@ -716,6 +761,7 @@ fn string_inner(token: &SyntaxToken) -> Option<&str> {
         K::STRING => (1, 1),
         K::RAW_STRING => (2, 1),
         K::TRIPLE_STRING => (3, 3),
+        K::REGEX_STRING => (2, 1),
         _ => return None,
     };
     text.get(open..text.len().checked_sub(close)?)
@@ -756,12 +802,17 @@ fn has_literal_backslash(inner: &str) -> bool {
 fn dropped_backslash(inner: &str) -> Option<(Severity, String)> {
     let mut found: Option<(Severity, String)> = None;
     let mut in_class = false;
+    // The regex reads the next character as escaped: a `\\` the string keeps is a backslash
+    // for it, and `\\[` is a bracket, not the start of a class.
+    let mut escaped = false;
     let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
+        let was_escaped = std::mem::take(&mut escaped);
         match c {
             '\\' => match chars.next() {
                 // The string keeps these: they are the character, not an escape for the regex.
-                Some('\\' | '\'' | '"') => {}
+                Some('\\') => escaped = !was_escaped,
+                Some('\'' | '"') => {}
                 None => return Some((Severity::Error, "end of the pattern".to_owned())),
                 Some(next) => {
                     let severity = if next.is_alphanumeric()
@@ -782,8 +833,8 @@ fn dropped_backslash(inner: &str) -> Option<(Severity, String)> {
                     }
                 }
             },
-            '[' => in_class = true,
-            ']' => in_class = false,
+            '[' if !was_escaped => in_class = true,
+            ']' if !was_escaped => in_class = false,
             _ => {}
         }
     }
@@ -842,21 +893,29 @@ fn hyphenated(path: &str) -> bool {
     })
 }
 
-/// Whether a string is an indexed array field name: `name[digits]` somewhere in a dotted path.
+/// Whether a string is, as a whole, an indexed array field name: `name[digits]` in a dotted
+/// path, `[A-Za-z_][\w.]*\[\d+\][\w.]*` (`pq_lint.py`'s full match). Text that only holds one
+/// (`failed for user list[1] now`) is not.
 fn indexed_name(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while let Some(open) = text.get(i..).and_then(|t| t.find('[')) {
-        let at = i + open;
-        let digits = bytes
-            .get(at + 1..)
-            .map_or(0, |t| t.iter().take_while(|b| b.is_ascii_digit()).count());
-        if at > 0 && digits > 0 && bytes.get(at + 1 + digits) == Some(&b']') {
-            return true;
-        }
-        i = at + 1;
-    }
-    false
+    let path = |s: &str| {
+        s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    };
+    let Some((head, tail)) = text.split_once('[') else {
+        return false;
+    };
+    let mut head = head.chars();
+    let Some(first) = head.next() else {
+        return false;
+    };
+    let Some((digits, after)) = tail.split_once(']') else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && path(head.as_str())
+        && !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+        && path(after)
 }
 
 /// The key a literal compares by: a string by its text, a number by its value; a string that

@@ -114,6 +114,70 @@ fn a_syntax_error_is_at_the_token_where_the_parser_stopped() {
     assert!(d.message.contains("S1QL syntax error"), "{}", d.message);
 }
 
+/// The message names the kind of string that never closed: a backslash is no part of a raw or a
+/// triple-quoted string.
+#[test]
+fn an_unclosed_string_says_what_kind_it_is() {
+    let message = |source: &str| analyze(source).diagnostics[0].message.clone();
+    for source in ["a = 'x", "a = \"x", "a = 'x\\'"] {
+        assert!(
+            message(source).contains("a backslash escapes"),
+            "{source:?}"
+        );
+    }
+    for source in ["a = \"\"\"x", "a = \"\"\"\"", "\"\"\"\"", "a = \"\"\"x\"\""] {
+        let text = message(source);
+        assert!(
+            text.contains("triple-quoted string is never closed"),
+            "{source:?}: {text}"
+        );
+        assert!(!text.contains("backslash"), "{source:?}: {text}");
+    }
+    for source in ["a = r'x", "a = R\"x"] {
+        let text = message(source);
+        assert!(
+            text.contains("raw string is never closed"),
+            "{source:?}: {text}"
+        );
+        assert!(!text.contains("backslash escapes"), "{source:?}: {text}");
+    }
+    let text = message("a = $\"x");
+    assert!(text.contains("regex shorthand"), "{text}");
+}
+
+/// A message quotes at most 40 characters of the query, cut on a character boundary.
+#[test]
+fn a_syntax_error_quotes_a_bounded_stretch() {
+    let long = "x".repeat(500);
+    let d = &analyze(&format!("a = 1 {long} ] ")).diagnostics[0];
+    assert!(d.message.len() < 200, "{}", d.message.len());
+    // The offending token is `]` here; make the token long: a name.
+    let d = &analyze(&format!("a = ) {long}")).diagnostics[0];
+    assert!(d.message.len() < 200, "{}", d.message.len());
+    let d = &analyze(&format!("a = 1 7{long}")).diagnostics[0];
+    assert!(
+        d.message
+            .contains(&format!("{}…", "7".to_owned() + &"x".repeat(39))),
+        "{}",
+        d.message
+    );
+    assert!(d.message.len() < 200, "{}", d.message.len());
+    // 41 two-byte characters: 40 of them and the ellipsis, never a split character.
+    let d = &analyze(&format!("a = 1 7{}", "é".repeat(60))).diagnostics[0];
+    assert!(
+        d.message.contains(&format!("7{}…", "é".repeat(39))),
+        "{}",
+        d.message
+    );
+    // A token of exactly 40 characters is quoted whole.
+    let d = &analyze(&format!("a = 1 7{}", "x".repeat(39))).diagnostics[0];
+    assert!(
+        d.message.contains(&format!("`7{}`", "x".repeat(39))),
+        "{}",
+        d.message
+    );
+}
+
 #[test]
 fn a_digit_led_word_that_is_no_number_is_a_syntax_error() {
     assert_error("7zip = 1", codes::S1QL_PARSE_ERROR);
@@ -145,9 +209,30 @@ fn a_pipe_is_the_pipe_code_at_the_pipe() {
     assert_eq!(first_span("a = 1 | limit 1"), "|");
     assert_error("(a = 1 | group by x)", codes::S1QL_PIPE_IN_RULE);
     assert_error("| limit 1", codes::S1QL_PIPE_IN_RULE);
-    // The first pipe, though a syntax error comes before it.
-    assert_error("(a = ] | b", codes::S1QL_PIPE_IN_RULE);
-    assert_eq!(first_span("(a = ] | b | c"), "|");
+    assert_eq!(first_span("(a = 1 | b | c"), "|");
+}
+
+/// A pipe is a syntax error at its own offset: the first of the two by offset gets the one
+/// diagnostic, which is the pipe's only when the pipe comes first.
+#[test]
+fn an_earlier_syntax_error_wins_over_a_pipe_and_a_pipe_wins_over_a_later_one() {
+    for source in [
+        "(a = ] | b",
+        "a = ) | limit 1",
+        "a = 7zip | limit 1",
+        "a = 1 b = ] | c",
+        "a @ b | c",
+        "a = 1.2.3 | limit 1",
+    ] {
+        assert_error(source, codes::S1QL_PARSE_ERROR);
+        let near = first_span(source);
+        assert_ne!(near, "|", "{source:?}");
+    }
+    assert_eq!(first_span("(a = ] | b | c"), "]");
+    assert_error("a = 1 | b = ]", codes::S1QL_PIPE_IN_RULE);
+    assert_error("a = | limit 1", codes::S1QL_PIPE_IN_RULE);
+    assert_error("a = 1 | b @ c", codes::S1QL_PIPE_IN_RULE);
+    assert_error("a = (1 | b", codes::S1QL_PIPE_IN_RULE);
 }
 
 #[test]
@@ -186,6 +271,39 @@ fn a_star_that_is_presence_or_a_search_is_not() {
     assert_warning("* contains 'x'", codes::S1QL_ALL_FIELD_SEARCH);
     assert_warning("* matches 'x'", codes::S1QL_ALL_FIELD_SEARCH);
     assert_warning("* contains:matchcase 'x'", codes::S1QL_ALL_FIELD_SEARCH);
+}
+
+/// SentinelOne documents `field = 'x' * contains 'y'` (the PowerQuery references' pitfalls and
+/// the long-running-query API page): a `*` whose next token is `contains` or `matches` starts a
+/// term of its own, after an operand too.
+#[test]
+fn a_star_before_a_text_operator_after_a_term_is_a_search_not_a_product() {
+    for source in [
+        "dataSource.name='MySource' * contains 'evil.com'",
+        "dataSource.name = 'MySource' * matches 'evil[.]com'",
+        "a = 1 * contains:matchcase 'x'",
+        "a = 1 * CONTAINS:ANYCASE 'x'",
+        "a = 1 * matches:matchcase 'x'",
+        "a = (1) * contains 'x'",
+        "lower(a) * contains 'x'",
+    ] {
+        assert!(crate::debug_errors(source).is_empty(), "{source:?}");
+        assert_warning(source, codes::S1QL_ALL_FIELD_SEARCH);
+    }
+    // A bad modifier is the operator's error, not a multiplication's.
+    assert_error("a = 1 * matches:anycase 'x'", codes::S1QL_PARSE_ERROR);
+    // Every other `*` after an operand is a multiplication.
+    for source in [
+        "a * 2 > 3",
+        "a = b * c",
+        "a * in ('x')",
+        "a * starts_with 'x'",
+    ] {
+        assert!(
+            !found(source).contains(&codes::S1QL_ALL_FIELD_SEARCH.to_owned()),
+            "{source:?}"
+        );
+    }
 }
 
 // ---- s1ql_not_star -------------------------------------------------------------------------
@@ -347,6 +465,53 @@ fn a_quoted_indexed_name_is_refused_where_a_field_stands() {
     assert_clean("'[0]'");
 }
 
+/// A quoted name is the left side of a comparison too, outside any group; free text that holds
+/// `name[1]` is no name (`pq_lint.py` matches the whole string against
+/// `[A-Za-z_][\w.]*\[\d+\][\w.]*`).
+#[test]
+fn a_quoted_indexed_name_on_the_left_of_a_comparison_is_refused() {
+    assert_error("'a[0].b' = 'x'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("'a[0].b' == 'x'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("'a[0].b' contains 'x'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("'a[0].b' matches 'x'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("'a[0].b' in ('x', 'y')", codes::S1QL_INDEXED_ARRAY);
+    assert_error("x = 1 and 'a[0].b' = 'x'", codes::S1QL_INDEXED_ARRAY);
+    assert_error("x = 1 or 'a[0].b' contains 'x'", codes::S1QL_INDEXED_ARRAY);
+    assert_eq!(first_span("x = 1 and 'a[0].b' = 'x'"), "'a[0].b'");
+    // On the right, in a group, or as a call's argument it is a value.
+    assert_clean("x = 'a[0].b'");
+    assert_clean("x contains 'a[0].b'");
+    assert_clean("('a[0].b' = 'x')");
+    assert_clean("x = 1 and ('a[0].b' contains 'x')");
+    assert_clean("lower('a[0].b') = 'x'");
+    assert_clean("'a[*].b' = 'x'");
+}
+
+#[test]
+fn free_text_that_holds_an_index_is_not_a_field_name() {
+    for text in [
+        "failed for user list[1] now",
+        "list[1] now",
+        "see list[1]",
+        "a[0] b",
+        "a[0].b[1]",
+        "a[0",
+        "a[]",
+        "a[x]",
+        "1a[0]",
+        "[0]",
+        ".a[0]",
+        "a-b[0]",
+    ] {
+        assert_clean(&format!("'{text}'"));
+        assert_clean(&format!("'{text}' = 'x'"));
+    }
+    for name in ["a[0]", "a[12].b", "_a.b[3].c.d", "a.b[0]", "a[0].b"] {
+        assert_error(&format!("'{name}'"), codes::S1QL_INDEXED_ARRAY);
+        assert_error(&format!("'{name}' = 'x'"), codes::S1QL_INDEXED_ARRAY);
+    }
+}
+
 #[test]
 fn a_bracketed_key_is_refused() {
     assert_error("a.b['key'] = 'x'", codes::S1QL_BRACKET_KEY);
@@ -357,6 +522,23 @@ fn a_bracketed_key_is_refused() {
 }
 
 // ---- s1ql_backtick -------------------------------------------------------------------------
+
+#[test]
+fn the_backtick_message_names_what_to_write() {
+    let message = |source: &str| analyze(source).diagnostics[0].message.clone();
+    assert!(message("`src.process.name` = 'x'").contains("write src.process.name bare"));
+    assert!(!message("`a`").contains("(the closing"));
+    // No name between the backticks, or a name with a space: no `write  bare`.
+    for source in ["`", "a = `", "`` = 1", "`a b` = 1", "`abc def"] {
+        let text = message(source);
+        assert!(
+            text.contains("name the field without backticks"),
+            "{source:?}: {text}"
+        );
+        assert!(!text.contains("write  bare"), "{source:?}: {text}");
+    }
+    assert!(message("`abc").contains("the closing backtick is missing"));
+}
 
 #[test]
 fn a_backtick_name_is_refused() {
@@ -484,6 +666,18 @@ fn a_dash_is_a_class_range_only_inside_brackets() {
     assert_clean(r"a matches '[a]\-b'");
 }
 
+/// A `[` after a backslash the string keeps (`\\[`) is the regex's escaped bracket, not a class.
+#[test]
+fn a_bracket_after_a_kept_backslash_opens_no_class() {
+    assert_clean(r"a matches '\\[\-\\]'");
+    assert_clean(r"a matches '\\[a\-z\\]'");
+    // Two kept backslashes are an escaped backslash: the bracket after them opens a class.
+    assert_error(r"a matches '\\\\[a\-z]'", codes::S1QL_REGEX_BACKSLASH);
+    assert_error(r"a matches '[a\-z]'", codes::S1QL_REGEX_BACKSLASH);
+    // And a `]` after one does not close the class it is in.
+    assert_error(r"a matches '[\\]\-]'", codes::S1QL_REGEX_BACKSLASH);
+}
+
 // ---- s1ql_literal_backslash ----------------------------------------------------------------
 
 #[test]
@@ -547,7 +741,37 @@ fn an_escaped_dot_and_the_dots_that_mean_any_character_are_not() {
     assert_clean("a matches '[a.b]'");
     assert_clean("a = 'a.b'");
     assert_clean("a contains 'a.b'");
-    assert_clean(r#"$"a.b""#);
+}
+
+/// The `$"…"` shorthand is a `matches` pattern with single backslashes: the dot and the length
+/// checks read the text as written, and no backslash check applies.
+#[test]
+fn the_regex_shorthand_gets_the_dot_and_the_length_checks() {
+    assert_warning(r#"$"a.b""#, codes::S1QL_REGEX_DOT);
+    assert_warning(r#"$"evil.com""#, codes::S1QL_REGEX_DOT);
+    assert_clean(r#"$"a\.b""#);
+    assert_clean(r#"$"a.*b""#);
+    assert_clean(r#"$"[a.b]""#);
+    assert_clean(r#"$"powershell\s+-enc""#);
+    // 1,000 bytes as written fit, 1,001 do not; a backslash counts as the byte it is.
+    assert_clean(&format!("$\"{}\"", "x".repeat(1000)));
+    assert_error(
+        &format!("$\"{}\"", "x".repeat(1001)),
+        codes::S1QL_REGEX_TOO_LONG,
+    );
+    assert_clean(&format!("$\"{}\"", "\\d".repeat(500)));
+    assert_error(
+        &format!("$\"{}\"", "\\d".repeat(501)),
+        codes::S1QL_REGEX_TOO_LONG,
+    );
+    // A dot finding and a length finding are each reported; a single backslash is no finding.
+    assert_report(
+        &format!("$\"a.b{}\"", "x".repeat(1000)),
+        &[
+            (codes::S1QL_REGEX_TOO_LONG, Severity::Error),
+            (codes::S1QL_REGEX_DOT, Severity::Warning),
+        ],
+    );
 }
 
 #[test]
@@ -602,7 +826,6 @@ fn the_length_counts_the_bytes_after_the_escapes_are_read() {
     // Only a `matches` pattern is held to the ceiling.
     assert_clean(&format!("a = '{}'", "x".repeat(2000)));
     assert_clean(&format!("a contains '{}'", "x".repeat(2000)));
-    assert_clean(&format!("$\"{}\"", "x".repeat(2000)));
 }
 
 // ---- s1ql_contradiction --------------------------------------------------------------------
@@ -626,6 +849,19 @@ fn one_contradiction_is_reported_once_per_field() {
     assert_eq!(
         found("x = 1 and x = 2 and x = 3 and y = 'a' and y = 'b'"),
         [codes::S1QL_CONTRADICTION, codes::S1QL_CONTRADICTION]
+    );
+}
+
+/// `[*]` is any element: two elements can each carry one of the values.
+#[test]
+fn a_field_with_an_accessor_is_no_contradiction() {
+    assert_clean("resources[*].name = 'a' and resources[*].name = 'b'");
+    assert_clean("resources[*].name = 'a' resources[*].name = 'b'");
+    assert_clean("a.b[*].c = 1 and a.b[*].c = 2");
+    // The field next to it, without one, still is.
+    assert_error(
+        "resources[*].name = 'a' and resources[*].name = 'b' and x = 1 and x = 2",
+        codes::S1QL_CONTRADICTION,
     );
 }
 

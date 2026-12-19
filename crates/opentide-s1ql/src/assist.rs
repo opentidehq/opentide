@@ -184,13 +184,11 @@ fn string_at(source: &str, toks: &[Tok<'_>], offset: usize) -> Option<usize> {
     if kind == K::STRING && start < offset && offset < start + text.len() {
         return Some(k);
     }
+    // The line's start, found once: a token starts on the cursor's line if it starts after it.
+    let line = source.get(..offset)?.rfind('\n').map_or(0, |at| at + 1);
     (0..=k)
         .rev()
-        .take_while(|&i| {
-            source
-                .get(toks[i].2..offset)
-                .is_some_and(|typed| !typed.contains('\n'))
-        })
+        .take_while(|&i| toks[i].2 >= line)
         .find(|&i| toks[i].0 == K::ERROR_TOKEN && matches!(toks[i].1, "'" | "\""))
 }
 

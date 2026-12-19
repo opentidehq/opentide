@@ -81,7 +81,7 @@ s1ql_unparenthesised_negation error 0:73-0:96 `NOT src.process.cmdline` negates 
 93..101 keyword
 102..122 string
 == conformance/external/s1ql/endpoint-recovery-tampering-subquery-3.broken.s1ql
-s1ql_backtick error 0:103-0:109 a backtick-quoted name is refused by SentinelOne (`Don't understand [`]`): write  cl  bare
+s1ql_backtick error 0:103-0:109 a backtick-quoted name is refused by SentinelOne (`Don't understand [`]`): name the field without backticks
 0..10 property
 11..12 operator
 13..31 string
@@ -646,7 +646,7 @@ s1ql_parse_error error 0:1-0:1 S1QL syntax error: expected a value after the ope
 53..67 property
 67..68 punctuation.bracket
 == corpus/s1ql/regex_shorthand__invalid.s1ql
-s1ql_parse_error error 0:0-0:1 S1QL syntax error near `$`: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote
+s1ql_parse_error error 0:0-0:1 S1QL syntax error near `$`: the regex shorthand `$"…"` is never closed: it ends at the next `"`
 0..1 error
 1..2 error
 2..12 property
