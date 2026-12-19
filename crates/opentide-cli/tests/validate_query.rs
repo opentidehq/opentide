@@ -762,6 +762,184 @@ fn lint_reports_a_datadog_search_files_warnings() {
     );
 }
 
+const SIGMA_RULE: &str = "title: Run key\nid: 6e0b4d40-c1d7-4a0e-9a8b-0d8e1f4d2a11\nstatus: test\n\
+    logsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    \
+    Image|endswith: '\\cmd.exe'\n  condition: selection\nlevel: low\n";
+const SIGMA_BROKEN: &str = "title: Run key\nlogsource:\n  product: windows\n  category: \
+    process_creation\ndetection:\n  selection:\n    Image|endswith: '\\cmd.exe'\n  condition: \
+    selection and missing\n";
+
+/// sigma-1.0: a `.sigma` file is Sigma under the standard dialect, with or
+/// without a platform that reads Sigma; `.yml` and `.yaml` are Sigma on
+/// `--platform harfanglab` alone.
+#[test]
+fn sigma_files_are_checked_offline_standard_and_under_harfanglab() {
+    let (_scratch, ws) = corpus();
+    std::fs::write(ws.join("ok.sigma"), SIGMA_RULE).unwrap();
+    std::fs::write(ws.join("broken.sigma"), SIGMA_BROKEN).unwrap();
+    let ran = opentide(
+        &ws,
+        &["--json", "validate", "query", "--file", "ok.sigma"],
+        &[],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.stdout);
+    let document = ran.json();
+    assert_eq!(document["queries"][0]["language"], "sigma");
+    assert_eq!(document["queries"][0]["platform"], Value::Null);
+    let broken = opentide(
+        &ws,
+        &["--json", "validate", "query", "--file", "broken.sigma"],
+        &[],
+    );
+    assert_eq!(broken.code, 1, "{}", broken.stdout);
+    let document = broken.json();
+    let codes: Vec<&str> = document["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"sigma_unknown_identifier"), "{codes:?}");
+    // Under HarfangLab, a `.sigma` file and `.yml` and `.yaml` files.
+    for name in ["ok.sigma", "ok.yml", "ok.yaml"] {
+        std::fs::write(ws.join(name), SIGMA_RULE).unwrap();
+        let ran = opentide(
+            &ws,
+            &[
+                "--json",
+                "validate",
+                "query",
+                "--platform",
+                "harfanglab",
+                "--file",
+                name,
+            ],
+            &[],
+        );
+        let document = ran.json();
+        assert_eq!(
+            document["queries"][0]["language"], "sigma",
+            "{name}: {}",
+            ran.stdout
+        );
+        assert_eq!(document["queries"][0]["platform"], "harfanglab", "{name}");
+        assert_eq!(document["queries"][0]["path"], name);
+        assert_eq!(document["platforms"], serde_json::json!(["harfanglab"]));
+    }
+    std::fs::write(ws.join("broken.yml"), SIGMA_BROKEN).unwrap();
+    let yml = opentide(
+        &ws,
+        &[
+            "--json",
+            "validate",
+            "query",
+            "--platform",
+            "harfanglab",
+            "--file",
+            "broken.yml",
+        ],
+        &[],
+    );
+    assert_eq!(yml.code, 1, "{}", yml.stdout);
+}
+
+/// YARA and Sigma are the two languages of HarfangLab, and Sigma belongs to
+/// no other platform: a file of another language is refused by name.
+#[test]
+fn a_platform_refuses_the_query_files_of_languages_it_lacks_sigma_included() {
+    let (_scratch, ws) = corpus();
+    std::fs::write(ws.join("ok.sigma"), SIGMA_RULE).unwrap();
+    std::fs::write(ws.join("a.kql"), "DeviceProcessEvents | take 1\n").unwrap();
+    let refused = opentide(
+        &ws,
+        &[
+            "--json",
+            "validate",
+            "query",
+            "--platform",
+            "harfanglab",
+            "--file",
+            "a.kql",
+        ],
+        &[],
+    );
+    assert_eq!(refused.code, 2);
+    assert_eq!(
+        refused.json()["message"],
+        "--platform harfanglab checks yara, sigma: not a.kql (kql)"
+    );
+    // Any other platform refuses a Sigma file by name.
+    let other = opentide(
+        &ws,
+        &[
+            "--json",
+            "validate",
+            "query",
+            "--platform",
+            "sentinel",
+            "--file",
+            "ok.sigma",
+        ],
+        &[],
+    );
+    assert_eq!(other.code, 2);
+    assert_eq!(
+        other.json()["message"],
+        "--platform sentinel checks kql: not ok.sigma (sigma)"
+    );
+}
+
+/// `.yml` and `.yaml` are Tide's: no platform and no other platform reads
+/// them as queries, and on HarfangLab a Tide object stays a rule.
+#[test]
+fn yml_and_yaml_are_sigma_on_harfanglab_alone() {
+    let (_scratch, ws) = corpus();
+    std::fs::write(ws.join("ok.yml"), SIGMA_RULE).unwrap();
+    // Without `--platform harfanglab`, `ok.yml` names a rule file, as always:
+    // none is there.
+    for platform in [None, Some("sentinel")] {
+        let mut words = vec!["--json", "validate", "query"];
+        if let Some(platform) = platform {
+            words.extend(["--platform", platform]);
+        }
+        words.extend(["--file", "ok.yml"]);
+        let ran = opentide(&ws, &words, &[]);
+        let document = ran.json();
+        assert_eq!(ran.code, 1, "{}", ran.stdout);
+        assert_eq!(document["unmatched"], serde_json::json!(["ok.yml"]));
+    }
+    // On HarfangLab, a Tide rule file is still a rule's, even by a path that
+    // a Sigma file could take; a file that is not there is a rule's too.
+    let ran = opentide(
+        &ws,
+        &[
+            "--json",
+            "validate",
+            "query",
+            "--platform",
+            "harfanglab",
+            "--file",
+            SENTINEL_RULE,
+        ],
+        &[],
+    );
+    assert_eq!(ran.json()["status"], "skipped", "{}", ran.stdout);
+    let ran = opentide(
+        &ws,
+        &[
+            "--json",
+            "validate",
+            "query",
+            "--platform",
+            "harfanglab",
+            "--file",
+            "gone.yml",
+        ],
+        &[],
+    );
+    assert_eq!(ran.json()["unmatched"], serde_json::json!(["gone.yml"]));
+}
+
 #[test]
 fn bitdefender_signatures_and_yar_files_are_checked_offline_as_yara() {
     let (_scratch, ws) = corpus();

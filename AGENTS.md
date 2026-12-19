@@ -203,7 +203,7 @@ capability there, not in a list of names.
 | `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) |
 | `sentinel_one` | SentinelOne | ✅ | — | ✅ | — (`--live` required) | PowerQuery | available (estimated) |
 | `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) |
-| `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`) | telemetry search | no |
+| `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no |
 | `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | available (estimated) |
 | `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | available (native) |
 | `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — | no |

@@ -82,6 +82,7 @@ fn main() {
         ("exabeam", LanguageId::Exabeam),
         ("yaral", LanguageId::Yaral),
         ("datadog", LanguageId::Datadog),
+        ("sigma", LanguageId::Sigma),
     ] {
         let texts = corpus(name);
         if texts.is_empty() {

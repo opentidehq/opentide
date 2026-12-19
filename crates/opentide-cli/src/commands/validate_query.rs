@@ -290,9 +290,41 @@ pub fn is_query_file(target: &str) -> bool {
     query_file_language(target).is_some()
 }
 
+/// [`is_query_file`] under `--platform`: `.yml` and `.yaml` are query files
+/// (Sigma) on HarfangLab alone.
+pub fn is_query_file_on(target: &str, platform: Option<&str>) -> bool {
+    query_file_language_on(target, platform).is_some()
+}
+
 /// The language a query file's extension names (`.KQL` as `.kql`).
 pub fn query_file_language(target: &str) -> Option<LanguageId> {
-    opentide_analysis::queries::query_file_language(Path::new(target))
+    query_file_language_on(target, None)
+}
+
+/// Whether `--file` `target` is a query file of this run: [`is_query_file_on`],
+/// except that a `.yml` or `.yaml` file (a Tide rule's suffix) is Sigma only when
+/// it exists, reads as Sigma and does not name a Tide schema, which keeps
+/// `validate query --platform harfanglab --file rules/r.yaml` a rule's.
+fn reads_as_query_file(target: &str, platform: Option<&str>, cwd: &Path) -> bool {
+    if !is_query_file_on(target, platform) {
+        return false;
+    }
+    if is_query_file(target) {
+        return true;
+    }
+    // Sigma by a Tide suffix: read the file, which a Tide object is not.
+    opentide_workspace::read_bounded(cwd.join(target))
+        .ok()
+        .and_then(|bytes| crate::queries::decode(&bytes).ok())
+        .is_some_and(|text| {
+            !opentide_core::text::names_tide_schema(&text)
+                && opentide_core::text::names_sigma(&text)
+        })
+}
+
+/// [`query_file_language`] under `--platform`.
+pub fn query_file_language_on(target: &str, platform: Option<&str>) -> Option<LanguageId> {
+    opentide_analysis::queries::query_file_language_on(Path::new(target), platform)
 }
 
 /// A failed result with the keys every refusal carries: `platform`, `mode`,
@@ -860,7 +892,7 @@ fn refuse_query_files(
     let other: Vec<String> = query_files
         .iter()
         .filter_map(|target| {
-            let language = query_file_language(target)?.as_str();
+            let language = query_file_language_on(target, platform)?.as_str();
             (!languages.contains(&language)).then(|| format!("{target} ({language})"))
         })
         .collect();
@@ -1064,7 +1096,7 @@ fn check_query_files(
                 }
                 Ok(text) if text.trim().is_empty() => Some("it holds no query".to_owned()),
                 Ok(text) => {
-                    let Some(language) = query_file_language(target) else {
+                    let Some(language) = query_file_language_on(target, platform) else {
                         continue;
                     };
                     let platform = platform.filter(|name| {
@@ -1391,12 +1423,12 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     let query_files: Vec<&String> = args
         .files
         .iter()
-        .filter(|target| is_query_file(target))
+        .filter(|target| reads_as_query_file(target, platform, cx.cwd))
         .collect();
     let rule_targets: Vec<String> = args
         .files
         .iter()
-        .filter(|target| !is_query_file(target))
+        .filter(|target| !reads_as_query_file(target, platform, cx.cwd))
         .cloned()
         .collect();
     if let Some(report) = refuse_query_files(args, cx, platform, &query_files) {

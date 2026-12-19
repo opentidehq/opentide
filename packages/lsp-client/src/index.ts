@@ -47,6 +47,12 @@ export interface OpentideLanguage {
  * `datadog` is the Datadog log search syntax (Datadog Cloud SIEM detection-rule
  * queries). A `.datadog` file is a search.
  *
+ * `sigma` is Sigma, the detection rule format (specification 2.1.0). A
+ * `.sigma` file is Sigma under the standard dialect. A `.yml` or `.yaml` rule
+ * is YAML to the editor: the server reads it as Sigma when it is no Tide
+ * object and has a top-level `detection` and `logsource`, `correlation`, or
+ * `filter`, so no file pattern claims those suffixes.
+ *
  * `opentide-config` is configuration TOML (`.opentide/configurations/`). The
  * host that runs the server checks it (`opentide lsp start`); `opentide-lsp`
  * on its own reports nothing for it, so `analyze` and `highlight` refuse it.
@@ -66,6 +72,7 @@ export const LANGUAGES: readonly OpentideLanguage[] = [
   { id: "exabeam", name: "Exabeam Query Language", patterns: ["**/*.exabeam"] },
   { id: "yaral", name: "YARA-L", patterns: ["**/*.yaral", "**/*.yl2"] },
   { id: "datadog", name: "Datadog search syntax", patterns: ["**/*.datadog"] },
+  { id: "sigma", name: "Sigma", patterns: ["**/*.sigma"] },
   { id: "opentide-config", name: "opentide configuration", patterns: ["**/.opentide/configurations/**/*.toml"] },
 ];
 

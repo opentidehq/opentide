@@ -6170,7 +6170,8 @@ exit: 0
             "exabeam",
             "yaral",
             "cql",
-            "datadog"
+            "datadog",
+            "sigma"
           ],
           "title": "Language",
           "type": "string"
@@ -12721,7 +12722,7 @@ exit: 0
           "flags": [
             "--file"
           ],
-          "help": "Check only this rule file, or this query file (.kql, .spl, .esql, .eql, .kuery, .lucene, .falco, .yar, .yara, .yaral, .yl2, .cql, .exabeam, .datadog) offline (repeatable)",
+          "help": "Check only this rule file, or this query file (.kql, .spl, .esql, .eql, .kuery, .lucene, .falco, .yar, .yara, .yaral, .yl2, .cql, .exabeam, .datadog, .sigma) offline (repeatable)",
           "is_flag": false,
           "multiple": true,
           "name": "file",
