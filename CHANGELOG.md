@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+## [1.4.1] — 2026-12-19
+
+Browser language server answers `workspace/diagnostic` again: the VS Code extension's web host no longer stops on a workspace check.
+
+### Fixed
+
+- **The browser build of the language server answers a workspace pull again** ([#4099](https://github.com/opentidehq/opentide/issues/4099)). In 1.4.0 its first `workspace/diagnostic` in a workspace crashed it (`RuntimeError: unreachable`) and every request after failed with "recursive use of an object", which stopped the VS Code extension's web host: the check of `backtest.toml`'s exception dates read a clock the browser build had no access to. It reads the browser's clock now.
+
 ## [1.4.0] — 2026-12-19
 
 Drift detection on every platform that can read its rules back, Splunk search macros, objectives that reuse signals, backtesting, and deploys that verify what they wrote.
@@ -3509,7 +3517,8 @@ export OPENTIDE_REPO_ROOT=/path/to/detection-repo
 opentide validate --strict
 ```
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/opentidehq/opentide/releases/tag/v1.4.1
 [1.4.0]: https://github.com/opentidehq/opentide/releases/tag/v1.4.0
 [1.3.1]: https://github.com/opentidehq/opentide/releases/tag/v1.3.1
 [1.3.0]: https://github.com/opentidehq/opentide/releases/tag/v1.3.0

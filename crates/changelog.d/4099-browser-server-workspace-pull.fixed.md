@@ -1,2 +1,0 @@
-#### Across crates
-- **The browser build (`opentide-wasm-web`) answers `workspace/diagnostic` again** ([#4099](https://github.com/opentidehq/opentide/issues/4099)). In 1.4.0 the workspace check's `backtest.toml` date check called `jiff::Timestamp::now()`, which panics on `wasm32-unknown-unknown` without jiff's `js` feature; the module (panic=abort) trapped, and every later `LanguageServer.handle` call threw "recursive use of an object". The browser build turns on jiff's `js` feature and reads JavaScript's `Date`.

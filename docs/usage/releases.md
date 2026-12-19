@@ -7,6 +7,32 @@ description: Public package versions of opentide on PyPI.
 
 Every version of the [`opentide`](https://pypi.org/project/opentide/) package, newest first. Each opens with what it does for you, then the steps to take after upgrading, then what changed, under the same headings every time: Breaking, Added, Changed, Deprecated, Removed, Fixed and Security. Pin a version in CI. [`CHANGELOG.md`](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md) records every change in full; GitHub Releases are tagged `v*` and publish to PyPI.
 
+## 1.4.1 — 19 December 2026
+
+Browser language server answers `workspace/diagnostic` again: the VS Code extension's web host no longer stops on a workspace check.
+
+**Install**
+
+```bash
+pip install opentide==1.4.1
+export OPENTIDE_REPO_ROOT=/path/to/detection-repo
+opentide validate --strict
+```
+
+**Fixed**
+
+- **The browser build of the language server answers a workspace pull again** ([#4099](https://github.com/opentidehq/opentide/issues/4099)). In 1.4.0 its first `workspace/diagnostic` in a workspace crashed it (`RuntimeError: unreachable`) and every request after failed with "recursive use of an object", which stopped the VS Code extension's web host: the check of `backtest.toml`'s exception dates read a clock the browser build had no access to. It reads the browser's clock now.
+
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#141--2026-12-19) for every change.
+
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.4.1/)
+- [crates.io](https://crates.io/crates/opentide/1.4.1)
+- [npm](https://www.npmjs.com/package/@opentide/opentide/v/1.4.1)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.4.1)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.4.0 — 19 December 2026
 
 Drift detection on every platform that can read its rules back, Splunk search macros, objectives that reuse signals, backtesting, and deploys that verify what they wrote.
