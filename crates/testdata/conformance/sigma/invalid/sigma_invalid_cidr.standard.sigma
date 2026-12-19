@@ -1,0 +1,8 @@
+title: Invalid CIDR
+logsource:
+    category: network_connection
+    product: windows
+detection:
+    selection:
+        DestinationIp|cidr: '10.0.0.300/8'
+    condition: selection

@@ -25,6 +25,7 @@ const SAMPLES: &[&str] = &[
     "rule r { events: $e.principal.user.userid = \"é😀\" condition: $e }",
     "activity_type:\"é😀\" AND (",
     "@usr.name:\"é😀\" AND (service:web OR",
+    "title: é😀\nlogsource:\n    product: windows\ndetection:\n    selection:\n        Image|end",
 ];
 
 /// Every platform whose name changes a dialect or the ECS fallback, and
@@ -37,6 +38,7 @@ const PLATFORMS: &[&str] = &[
     "carbon_black_cloud",
     "graylog",
     "splunk",
+    "harfanglab",
 ];
 
 fn boundaries(source: &str) -> impl Iterator<Item = usize> + use<'_> {
@@ -79,6 +81,11 @@ fn old_query_hover(
         LanguageId::Yara => opentide_yara::editor::hover(text, offset),
         LanguageId::Exabeam => opentide_exabeam::hover(text, offset),
         LanguageId::Datadog => opentide_datadog::hover(text, offset),
+        LanguageId::Sigma => opentide_sigma::hover(
+            text,
+            offset,
+            opentide_sigma::Dialect::for_platform(platform),
+        ),
         LanguageId::Yaral => opentide_yaral::editor::hover(text, offset),
         _ => None,
     }
@@ -122,6 +129,11 @@ fn old_query_completions(
         LanguageId::Yara => opentide_yara::editor::completions(text, offset),
         LanguageId::Exabeam => opentide_exabeam::completions(text, offset),
         LanguageId::Datadog => opentide_datadog::completions(text, offset),
+        LanguageId::Sigma => opentide_sigma::completions(
+            text,
+            offset,
+            opentide_sigma::Dialect::for_platform(platform),
+        ),
         LanguageId::Yaral => opentide_yaral::editor::completions(text, offset),
         _ => Vec::new(),
     }
@@ -149,12 +161,12 @@ fn old_query_signature_help(
     }
 }
 
-/// A raw query file in each of the 12 languages, through `hover`,
+/// A raw query file in each of the 13 languages, through `hover`,
 /// `completions` and `signature_help`.
 #[test]
 fn raw_query_files_answer_as_before() {
     let host = MemoryWorkspace::default();
-    assert_eq!(LanguageId::QUERY_LANGUAGES.len(), 12);
+    assert_eq!(LanguageId::QUERY_LANGUAGES.len(), 13);
     for &language in LanguageId::QUERY_LANGUAGES {
         for source in SAMPLES {
             for offset in boundaries(source) {

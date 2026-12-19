@@ -25,6 +25,7 @@ pub static ENGINES: &[&dyn QueryEngine] = &[
     &opentide_exabeam::Engine,
     &opentide_yaral::Engine,
     &opentide_datadog::Engine,
+    &opentide_sigma::Engine,
 ];
 
 /// The engine of `language`, or `None` for a language that is not a query

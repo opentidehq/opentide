@@ -1,0 +1,20 @@
+title: Encoded PowerShell From An Office Process
+id: 6f3a1c9e-3b1d-4f5e-9b1c-2a1d6e6a7b10
+status: test
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_parent:
+        ParentImage|endswith:
+            - '\winword.exe'
+            - '\excel.exe'
+    selection_cli:
+        CommandLine|contains|all:
+            - 'powershell'
+            - '-enc'
+        CommandLine|re|i: '[a-z0-9+/]{40,}'
+    filter_main:
+        User|startswith: 'adm_'
+    condition: all of selection_* and not 1 of filter_*
+level: high

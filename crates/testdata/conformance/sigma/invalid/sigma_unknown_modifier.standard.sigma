@@ -1,0 +1,8 @@
+title: Unknown modifier
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|bogus: '\cmd.exe'
+    condition: selection

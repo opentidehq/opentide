@@ -1,0 +1,10 @@
+title: All of them
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_image:
+        Image|endswith: '\cmd.exe'
+    selection_user:
+        User|startswith: 'adm_'
+    condition: all of them

@@ -1,0 +1,332 @@
+//! What the conditions of a document refer to (sigma-1.0, "Condition grammar"): the search
+//! identifiers they name and the patterns they select, the identifiers no condition reaches, the
+//! Sigma 1 aggregation, and `all of them`.
+//!
+//! The walk kept the references of the conditions (a name or a selector each), outside any
+//! aggregation: this reads those and the identifiers of the section, never the conditions' trees.
+
+use crate::Dialect;
+use crate::ast;
+use crate::attributes::{Ctx, Top};
+use crate::catalog::Document;
+use crate::check::Sink;
+use crate::model::{self, Doc, Shape};
+use crate::search::{Id, identifiers, section_of};
+use crate::syntax::SyntaxKind as K;
+use foldhash::HashMap;
+use opentide_core::suggest::Candidates;
+use opentide_core::{ByteSpan, Severity, codes};
+use opentide_parse::ast::AstNode as _;
+
+/// The steps a document's pattern matching may take before it gives up: past it a pattern is
+/// taken to match something, so that no finding rests on work the check did not do. Bounds a
+/// document of many identifiers and many patterns with a wildcard inside.
+const MATCH_BUDGET: usize = 4_000_000;
+
+/// The condition checks of a detection rule or a filter.
+pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mut Sink) {
+    // Sigma 1's aggregation: parsed so the tree is whole, and nothing after the pipe is read.
+    for aggregation in &doc.aggregations {
+        let span = model::span(aggregation.syntax().text_range());
+        let (severity, why) = match ctx.dialect {
+            Dialect::Standard => (
+                Severity::Error,
+                "Sigma 2 removed it: use a correlation rule",
+            ),
+            Dialect::HarfangLab => (
+                Severity::Warning,
+                "Sigma 2 removed it, and HarfangLab does not publish its support",
+            ),
+        };
+        sink.add(
+            codes::SIGMA_AGGREGATION,
+            severity,
+            span,
+            format!("an aggregation after a condition is Sigma 1 syntax: {why}"),
+        );
+    }
+    let Some((_, map)) = section_of(kind, top) else {
+        return;
+    };
+    // The condition's own type: a string, or a list of strings.
+    if let Some(entry) = model::get(&map, "condition") {
+        match Shape::of(entry.value()) {
+            Shape::Condition(_) | Shape::Alias(_) => {}
+            Shape::Seq(seq) => {
+                for item in model::items(&seq) {
+                    if !matches!(item, Shape::Condition(_) | Shape::Alias(_)) {
+                        sink.error(
+                            codes::SIGMA_ATTRIBUTE_TYPE,
+                            item.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
+                            "a condition is a string".to_owned(),
+                        );
+                    }
+                }
+            }
+            Shape::Missing => {}
+            Shape::Scalar(s) if s.ty == crate::model::Type::Null => {}
+            other => sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                other.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
+                "`condition` is a string, or a list of strings".to_owned(),
+            ),
+        }
+    }
+    if doc.conditions.is_empty() {
+        return;
+    }
+    let ids = identifiers(kind, &map);
+    references(&ids, doc, sink);
+}
+
+/// The identifiers the conditions name and select.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the references, each report beside its test"
+)]
+fn references(ids: &[Id], doc: &Doc, sink: &mut Sink) {
+    let mut by_name: HashMap<&str, usize> = HashMap::default();
+    for (i, id) in ids.iter().enumerate() {
+        // The last of a repeated key, as PyYAML keeps it.
+        by_name.insert(id.name.as_str(), i);
+    }
+    // The identifiers in order of name, for the prefix of a pattern (`selection_*`).
+    let mut sorted: Vec<usize> = (0..ids.len()).collect();
+    sorted.sort_by(|&a, &b| ids[a].name.cmp(&ids[b].name));
+    let names: Vec<&str> = sorted.iter().map(|&i| ids[i].name.as_str()).collect();
+    let plain = sorted
+        .iter()
+        .filter(|&&i| !ids[i].name.starts_with('_'))
+        .count();
+    // Marks over `sorted`: a difference array, so a prefix pattern costs two searches.
+    let mut marks: Vec<i64> = vec![0; sorted.len() + 1];
+    let mut used = vec![false; ids.len()];
+    let mut patterns: HashMap<String, bool> = HashMap::default();
+    let mut budget = MATCH_BUDGET;
+    let mut gave_up = false;
+    let mut suggestions: Option<Candidates> = None;
+    for reference in &doc.refs {
+        match reference {
+            ast::CondExpr::NameRef(r) => {
+                let Some(token) = r.name_token() else {
+                    continue;
+                };
+                let name = token.text();
+                match by_name.get(name) {
+                    Some(&i) => {
+                        if let Some(u) = used.get_mut(i) {
+                            *u = true;
+                        }
+                    }
+                    None => {
+                        let candidates = suggestions.get_or_insert_with(|| {
+                            Candidates::new(ids.iter().map(|id| id.name.as_str()))
+                        });
+                        let near = candidates
+                            .closest(name)
+                            .and_then(|i| ids.get(i))
+                            .map(|id| id.name.as_str());
+                        sink.suggest(
+                            codes::SIGMA_UNKNOWN_IDENTIFIER,
+                            Severity::Error,
+                            model::span(token.text_range()),
+                            format!(
+                                "the condition names `{name}`, which `detection` does not define"
+                            ),
+                            near,
+                        );
+                    }
+                }
+            }
+            ast::CondExpr::OfExpr(of) => {
+                let Some(target) = of.target() else {
+                    continue;
+                };
+                let target_span = model::span(target.text_range());
+                let them = target.kind() == K::THEM_KW;
+                if them && of.quantifier().is_some_and(|q| q.kind() == K::ALL_KW) {
+                    sink.hint(
+                        codes::SIGMA_ALL_OF_THEM,
+                        model::span(of.syntax().text_range()),
+                        "`all of them` stops anyone adding a filter downstream: name a pattern, `all of selection*`"
+                            .to_owned(),
+                    );
+                }
+                let pattern = if them { "" } else { target.text() };
+                let key = if them {
+                    "them".to_owned()
+                } else {
+                    pattern.to_owned()
+                };
+                let matched = match patterns.get(&key) {
+                    Some(&known) => known,
+                    None => {
+                        let found = if them {
+                            if plain > 0 {
+                                marks[0] += 1;
+                                marks[sorted.len()] -= 1;
+                            }
+                            plain > 0
+                        } else {
+                            select(
+                                pattern,
+                                ids,
+                                &sorted,
+                                &names,
+                                plain,
+                                &mut marks,
+                                &mut used,
+                                &mut budget,
+                                &mut gave_up,
+                            )
+                        };
+                        patterns.insert(key, found);
+                        found
+                    }
+                };
+                if !matched {
+                    let shown = if them { "them" } else { pattern };
+                    sink.error(
+                        codes::SIGMA_PATTERN_MATCHES_NONE,
+                        target_span,
+                        format!("`{shown}` matches no search identifier of the detection"),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    // The marks of the prefix patterns, in sorted order.
+    let mut running = 0;
+    for (pos, &i) in sorted.iter().enumerate() {
+        running += marks.get(pos).copied().unwrap_or(0);
+        if running > 0
+            && let Some(u) = used.get_mut(i)
+        {
+            *u = true;
+        }
+    }
+    if gave_up {
+        return;
+    }
+    for (i, id) in ids.iter().enumerate() {
+        // Only the last of a repeated key is the detection's (the repeat is reported).
+        if by_name.get(id.name.as_str()) == Some(&i)
+            && !id.name.starts_with('_')
+            && !used.get(i).copied().unwrap_or(true)
+        {
+            sink.warning(
+                codes::SIGMA_UNUSED_IDENTIFIER,
+                id.span,
+                format!("no condition uses the search identifier `{}`", id.name),
+            );
+        }
+    }
+}
+
+/// Whether `pattern` matches an identifier, and marks the ones it matches. A pattern with its one
+/// `*` last is a range of the sorted names; any other is a scan, within the budget.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the state of one document's matching, passed down rather than kept in a type of its own"
+)]
+fn select(
+    pattern: &str,
+    ids: &[Id],
+    sorted: &[usize],
+    names: &[&str],
+    plain: usize,
+    marks: &mut [i64],
+    used: &mut [bool],
+    budget: &mut usize,
+    gave_up: &mut bool,
+) -> bool {
+    let stars = pattern.matches('*').count();
+    if stars == 0 {
+        return match ids.iter().rposition(|id| id.name == pattern) {
+            Some(i) => {
+                if let Some(u) = used.get_mut(i) {
+                    *u = true;
+                }
+                true
+            }
+            None => false,
+        };
+    }
+    if stars == 1
+        && let Some(prefix) = pattern.strip_suffix('*')
+    {
+        let first = names.partition_point(|&n| n < prefix);
+        // The names that start with the prefix are adjacent in order: find where they stop.
+        let (mut lo, mut hi) = (first, sorted.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if names.get(mid).is_some_and(|n| n.starts_with(prefix)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let end = lo;
+        if end <= first {
+            return false;
+        }
+        // `_` names are matched only by a pattern that starts with `_`: a bare `*` leaves them.
+        if prefix.is_empty() && plain == 0 {
+            return false;
+        }
+        if let Some(m) = marks.get_mut(first) {
+            *m += 1;
+        }
+        if let Some(m) = marks.get_mut(end) {
+            *m -= 1;
+        }
+        return true;
+    }
+    // A wildcard inside: scan the names.
+    let mut any = false;
+    for (i, id) in ids.iter().enumerate() {
+        if *budget < pattern.len() + id.name.len() {
+            *gave_up = true;
+            return true;
+        }
+        *budget -= pattern.len() + id.name.len();
+        if id.name.starts_with('_') && !pattern.starts_with('_') {
+            continue;
+        }
+        if glob(pattern, &id.name) {
+            any = true;
+            if let Some(u) = used.get_mut(i) {
+                *u = true;
+            }
+        }
+    }
+    any
+}
+
+/// Whether `name` matches `pattern`, `*` standing for any run of characters.
+fn glob(pattern: &str, name: &str) -> bool {
+    let p = pattern.as_bytes();
+    let n = name.as_bytes();
+    let (mut pi, mut ni) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while ni < n.len() {
+        if p.get(pi) == Some(&b'*') {
+            star = Some((pi, ni));
+            pi += 1;
+        } else if p.get(pi) == n.get(ni) {
+            pi += 1;
+            ni += 1;
+        } else if let Some((sp, sn)) = star {
+            pi = sp + 1;
+            ni = sn + 1;
+            star = Some((sp, sn + 1));
+        } else {
+            return false;
+        }
+    }
+    while p.get(pi) == Some(&b'*') {
+        pi += 1;
+    }
+    pi == p.len()
+}

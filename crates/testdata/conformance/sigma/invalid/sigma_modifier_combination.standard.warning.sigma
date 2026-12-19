@@ -1,0 +1,8 @@
+title: All on one value
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        CommandLine|contains|all: 'whoami'
+    condition: selection
