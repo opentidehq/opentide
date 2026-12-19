@@ -18,8 +18,8 @@ taxonomy.toml
     content of the SigmaHQ repository is released under the Detection Rule License (DRL)
     1.1 (https://github.com/SigmaHQ/Detection-Rule-License). Copyright the Sigma
     contributors. Changes: the JSON lists were converted to TOML and merged with the
-    appendix's rows; nothing else was changed in the names. The licence text is at the
-    URL above.
+    appendix's rows; nothing else was changed in the names. The licence text is
+    LICENSE-DRL-1.1.md, beside this file (the repository's text, unchanged, at the URL above).
   - The summaries of log sources and fields are written for this repository.
 
 harfanglab.toml
