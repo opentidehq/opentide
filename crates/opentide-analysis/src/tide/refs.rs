@@ -95,6 +95,29 @@ pub(crate) fn located_refs(
         .collect()
 }
 
+/// The reference field the buffer parses to whose value covers the byte offset `at`: its field
+/// path and its text as written (never trimmed: a value with blanks around it is not the UUID
+/// inside it, RFC 0011). `None` when the buffer does not parse or no reference is there. Byte
+/// offsets, not positions: it converts nothing and scans no text from the start.
+pub(crate) fn reference_at(source: &str, at: usize) -> Option<(String, String)> {
+    let body = crate::tide::yaml::parse(source)?;
+    located_refs(source, body.node(), "")
+        .into_iter()
+        .find(|(_, _, span)| span.is_some_and(|span| span.start <= at && at <= span.end))
+        .map(|(field_path, text, _)| (field_path, text))
+}
+
+/// Whether the UUID `uuid` under the byte offset `at` is the whole value of the reference field
+/// there, without regard to ASCII case. True where no reference is under the offset (the UUID is
+/// then no reference's), false where one is and its text is more than the UUID (blanks around
+/// it, say): `validate` finds no object in it, and neither does the editor.
+#[must_use]
+pub fn is_whole_reference(source: &str, at: usize, uuid: &str) -> bool {
+    reference_at(source, at).is_none_or(|(_, text)| {
+        opentide_core::ids::fold_case(&text) == opentide_core::ids::fold_case(uuid)
+    })
+}
+
 fn collect(value: Node<'_>, path: &mut Vec<Step>, own: &str, out: &mut Vec<(Vec<Step>, String)>) {
     match value.value() {
         // A string, or a number as `validate` reads it: a name

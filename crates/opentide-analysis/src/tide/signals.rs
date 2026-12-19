@@ -471,16 +471,15 @@ impl<'a> SignalLibrary<'a> {
     }
 
     /// The library definition of `uuid`, as `validate`'s `Index::signal`
-    /// finds it: the needle without the blanks around it, the UUID as
-    /// written first, else folded. None when an object has the UUID
-    /// first, or nothing does.
+    /// finds it: the UUID as written first, else with its ASCII letters
+    /// folded, never trimmed (a value with blanks around it names nothing,
+    /// RFC 0011). None when an object has the UUID first, or nothing does.
     #[must_use]
     pub fn signal(&self, uuid: &str) -> Option<&SignalDef<'a>> {
-        let needle = uuid.trim();
         let at = self
             .exact
-            .get(needle)
-            .or_else(|| self.folded.get(fold(needle).as_ref()))?;
+            .get(uuid)
+            .or_else(|| self.folded.get(fold(uuid).as_ref()))?;
         self.signals.get(*at)
     }
 
@@ -505,11 +504,11 @@ impl<'a> SignalLibrary<'a> {
         let Some(def) = self.signal(uuid) else {
             return Vec::new();
         };
-        let uuid = fold(uuid.trim());
+        let uuid = fold(uuid);
         self.workspace
             .iter()
             .flat_map(|object| object.refs.iter().map(move |found| (object, found)))
-            .filter(|(_, found)| fold(found.uuid.trim()) == uuid)
+            .filter(|(_, found)| fold(&found.uuid) == uuid)
             .filter(|(object, found)| {
                 let Some(kind) = SignalRefKind::of(&found.field_path) else {
                     return false;
@@ -607,23 +606,17 @@ pub fn signal_hover(
     buffer: (&str, usize),
 ) -> Option<String> {
     let def = library.signal(uuid)?;
-    (on_signal_field(cursor) || names_signal_at(buffer.0, buffer.1)).then(|| signal_markdown(def))
-}
-
-/// Whether a reference field the buffer parses to, that names a signal,
-/// covers the byte offset `at`.
-fn names_signal_at(source: &str, at: usize) -> bool {
-    let Some(body) = crate::tide::yaml::parse(source) else {
-        return false;
+    // A reference the buffer parses to under the cursor must be the UUID and no more: a value
+    // with blanks around it names nothing (RFC 0011), as in `validate`. A value the cursor
+    // path places but the buffer does not (it does not parse) is the cursor's.
+    let named = match crate::tide::refs::reference_at(buffer.0, buffer.1) {
+        Some((field_path, text)) => {
+            (SignalRefKind::of(&field_path).is_some() || on_signal_field(cursor))
+                && fold(&text) == fold(uuid)
+        }
+        None => on_signal_field(cursor),
     };
-    // Byte offsets, not positions: a hover converts nothing, so it scans no
-    // text from its start and builds no line table.
-    crate::tide::refs::located_refs(source, body.node(), "")
-        .iter()
-        .any(|(field_path, _, span)| {
-            SignalRefKind::of(field_path).is_some()
-                && span.is_some_and(|span| span.start <= at && at <= span.end)
-        })
+    named.then(|| signal_markdown(def))
 }
 
 /// The value typed in a flow mapping entry `- {…, reuse: <value>` that ends at
@@ -1327,6 +1320,38 @@ mod tests {
         assert!(!hover(&source, at).unwrap_or_default().contains("(signal)"));
     }
 
+    #[test]
+    fn a_value_with_blanks_around_it_is_no_signal_in_the_hover() {
+        // RFC 0011: a reference is never trimmed, so `validate` finds no signal in a padded
+        // value and the hover shows none (the unpadded one does, in any case).
+        let owner = objective("/w/a.yaml", 1, "objective::1.0", "", &def("alpha", A));
+        let consumer = objective("/w/c.yaml", 2, "objective::1.1", "", "");
+        let workspace = [owner, consumer];
+        let hover = |source: &str| {
+            let at = source.to_ascii_lowercase().find(A).unwrap() + 4;
+            crate::tide::hover_tide(source, at, &workspace).unwrap_or_default()
+        };
+        let head = "name: n\nobjective:\n  signals:\n";
+        for line in [
+            format!("    - reuse: {A}\n"),
+            format!("    - reuse: '{}'\n", A.to_uppercase()),
+            format!("    - {{reuse: \"{A}\"}}\n"),
+        ] {
+            let md = hover(&format!("{head}{line}"));
+            assert!(md.starts_with("**alpha** (signal)"), "{line}: {md}");
+        }
+        for line in [
+            format!("    - reuse: ' {A} '\n"),
+            format!("    - reuse: \"{A} \"\n"),
+            format!("    - {{reuse: ' {A}'}}\n"),
+        ] {
+            let md = hover(&format!("{head}{line}"));
+            assert!(!md.contains("(signal)"), "{line}: {md}");
+        }
+        let rule = format!("name: r\ndetection_model: ' {A} '\n");
+        assert!(!hover(&rule).contains("(signal)"));
+    }
+
     /// A hover the buffer's references place (a flow mapping) compares byte
     /// offsets: it scans no text from its start (the fuzz targets' linear
     /// work budget), and covers the value from its first byte to its end.
@@ -1389,7 +1414,7 @@ mod tests {
     }
 
     #[test]
-    fn a_padded_uuid_is_a_name_and_the_needle_is_trimmed() {
+    fn a_padded_uuid_is_a_name_and_no_needle_is_trimmed() {
         let signals = format!(
             "    - name: blank\n      uuid: '  '\n    - name: padded\n      uuid: ' {A} '\n    - name: plain\n      uuid: {B}\n"
         );
@@ -1398,19 +1423,27 @@ mod tests {
         let library = SignalLibrary::new(&workspace);
         // `holds_name`: any non-empty string is a UUID, and none is trimmed.
         assert_eq!(library.signals().len(), 3);
-        // `Index::signal` trims the needle, never the keys: a padded
-        // definition is found by no needle, a plain one by a padded needle.
-        assert!(library.signal(&format!(" {A} ")).is_none());
-        assert!(library.signal(A).is_none());
-        assert!(library.signal("  ").is_none());
-        assert_eq!(library.signal(&format!(" {B}\t")).unwrap().name, "plain");
+        // RFC 0011, as `Index::signal`: neither a key nor a needle is trimmed. A padded
+        // definition is found by its exact text (in any ASCII case) and by no other, and a
+        // plain one by itself, never by a needle with blanks around it.
+        assert_eq!(library.signal(&format!(" {A} ")).unwrap().name, "padded");
         assert_eq!(
             library
-                .signal(&format!(" {} ", B.to_uppercase()))
+                .signal(&format!(" {} ", A.to_uppercase()))
                 .unwrap()
                 .name,
-            "plain"
+            "padded"
         );
+        assert!(library.signal(A).is_none());
+        assert!(library.signal(&format!("{A} ")).is_none());
+        assert_eq!(library.signal(B).unwrap().name, "plain");
+        assert!(library.signal(&format!(" {B}\t")).is_none());
+        assert!(library.signal(&format!(" {B} ")).is_none());
+        assert!(library.signal(&format!(" {} ", B.to_uppercase())).is_none());
+        // A blank is a name of its own, found by itself and by no other blank.
+        assert_eq!(library.signal("  ").unwrap().name, "blank");
+        assert!(library.signal(" ").is_none());
+        assert!(library.signal("").is_none());
         // A blank `uuid` is no reference: it has no place of its own.
         assert!(library.signals()[0].uuid_range().is_none());
     }

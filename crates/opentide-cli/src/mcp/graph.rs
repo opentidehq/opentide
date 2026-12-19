@@ -142,7 +142,7 @@ fn indirectly_covered<'i>(
         .flat_map(|coverage| coverage.indirect)
         .map(|covered| covered.objective)
         .collect();
-    let is_indirect = |uuid: &str| indirect.contains(&uuid.trim().to_lowercase());
+    let is_indirect = |uuid: &str| indirect.contains(&uuid.to_lowercase());
     let objectives: Vec<_> = idle
         .iter()
         .copied()
@@ -176,7 +176,7 @@ fn objectives_by_threat(index: &Index) -> HashMap<&str, Vec<&str>> {
     let mut objectives_of: HashMap<&str, Vec<&str>> = HashMap::new();
     for reference in &index.references {
         if reference.kind == ReferenceKind::Threat {
-            let target = reference.target.trim();
+            let target = reference.target.as_str();
             objectives_of
                 .entry(index.canonical(target).unwrap_or(target))
                 .or_default()
@@ -238,7 +238,6 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     let mut chained: HashSet<&str> = HashSet::new();
     for (uuid, relation) in &index.chaining {
         for vector in relation.values().flatten() {
-            let vector = vector.trim();
             let vector = index.canonical(vector).unwrap_or(vector);
             if known.contains(uuid.as_str()) && known.contains(vector) {
                 chained.insert(uuid);

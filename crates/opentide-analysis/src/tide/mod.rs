@@ -69,7 +69,7 @@ pub use outline::{
 };
 pub use parts::InjectionPart;
 pub use placeholder::is_placeholder_query;
-pub use refs::{ObjectRef, object_refs};
+pub use refs::{ObjectRef, is_whole_reference, object_refs};
 pub use repair::repairs;
 pub use signals::{
     Claim as SignalClaim, SignalDef, SignalLibrary, SignalRefKind, SignalScope, signal_markdown,
@@ -2259,6 +2259,68 @@ mod same_uuid_tests {
             .map(|o| o.path.as_str())
             .collect();
         assert_eq!(named, ["/w/r.yaml"]);
+    }
+
+    /// RFC 0011: a reference is never trimmed, so a quoted value with blanks around a UUID names
+    /// nothing: not for the definition, not for the references of the object, not for the hover.
+    #[test]
+    fn a_padded_reference_names_nothing() {
+        let padded = format!("' {A} '");
+        let workspace = workspace(&padded, "' 0000abcd-0000-4000-8002-00000000000b '");
+        assert!(definition(&workspace, &format!(" {A} ")).is_none());
+        assert!(definition(&workspace, &format!("{A}\t")).is_none());
+        assert!(definition(&workspace, A).is_some());
+        // The objective that lists ` A ` does not name the threat `A`, and the rule does not name
+        // its objective.
+        assert!(find_refs(&workspace, A).is_empty());
+        assert!(find_refs(&workspace, "0000abcd-0000-4000-8002-00000000000b").is_empty());
+        // The hover on the UUID inside the padded value shows no object, and the same value
+        // without its blanks does.
+        let hover = |model: &str| {
+            let source = format!("name: R\ndetection_model: {model}\n");
+            let at = source
+                .to_ascii_lowercase()
+                .find("0000abcd-0000-4000-8002")
+                .unwrap()
+                + 4;
+            crate::tide::hover_tide(&source, at, &workspace).unwrap_or_default()
+        };
+        assert!(hover("0000abcd-0000-4000-8002-00000000000b").starts_with("**O**"));
+        assert!(hover("0000ABCD-0000-4000-8002-00000000000B").starts_with("**O**"));
+        let md = hover("' 0000abcd-0000-4000-8002-00000000000b '");
+        assert!(md.starts_with("**Detection Model**"), "{md}");
+        assert!(
+            hover("\"0000abcd-0000-4000-8002-00000000000b \"").starts_with("**Detection Model**")
+        );
+    }
+
+    #[test]
+    fn a_uuid_is_a_whole_reference_or_no_reference_at_all() {
+        let uuid = "0000abcd-0000-4000-8002-00000000000b";
+        let whole = |model: &str| {
+            let source = format!("name: R\ndetection_model: {model}\n");
+            let at = source.to_ascii_lowercase().find(uuid).unwrap() + 4;
+            crate::tide::is_whole_reference(&source, at, uuid)
+        };
+        assert!(whole(uuid));
+        assert!(whole(&uuid.to_uppercase()));
+        assert!(whole(&format!("'{uuid}'")));
+        assert!(!whole(&format!("' {uuid} '")));
+        assert!(!whole(&format!("\"{uuid} \"")));
+        // A UUID in a field that is no reference is nobody's: it is not refused.
+        let source = format!("name: R\ndescription: see {uuid}\n");
+        assert!(crate::tide::is_whole_reference(
+            &source,
+            source.find(uuid).unwrap() + 4,
+            uuid
+        ));
+        // Nor is one in a buffer that does not parse.
+        let broken = format!("name: [\ndetection_model: ' {uuid} '\n");
+        assert!(crate::tide::is_whole_reference(
+            &broken,
+            broken.find(uuid).unwrap() + 4,
+            uuid
+        ));
     }
 
     /// One ASCII fold, with `validate`: `x-\u{c9}` and `x-\u{e9}` are two UUIDs, and a capital

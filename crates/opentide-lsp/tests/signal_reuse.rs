@@ -790,3 +790,62 @@ fn a_reference_goes_to_the_identifier_validate_indexes_an_object_under() {
         .unwrap_or_default();
     assert!(!value.contains(META) && !value.contains("**T**"), "{hover}");
 }
+
+/// RFC 0011 (#4071): a reference is never trimmed, so a quoted value with blanks around a UUID
+/// names nothing, as `validate` has it: no hover of the signal or the object, and no jump to
+/// its definition from the UUID inside it. The same value without its blanks does.
+#[test]
+fn a_reference_with_blanks_around_it_names_nothing_in_the_editor() {
+    const OBJECTIVE: &str = "00000000-0000-4000-8002-00000000000a";
+    const PADDED: &str = "file:///w/objects/rules/padded.yaml";
+    let mut lsp = open_all();
+    let padded = |model: &str| {
+        format!(
+            "name: P\nmetadata:\n  uuid: 00000000-0000-4000-8003-00000000000f\n  schema: rule::1.0\ndetection_model: {model}\n"
+        )
+    };
+    let mut version = 1;
+    let mut ask = |lsp: &mut Lsp, method: &str, text: &str, uuid: &str| {
+        version += 1;
+        lsp.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": PADDED, "version": version },
+                "contentChanges": [{ "text": text }]
+            }),
+        );
+        lsp.request(method, position(PADDED, span(text, uuid, 0), 5))
+    };
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": PADDED, "languageId": "opentide-yaml", "version": 1, "text": padded(S2) } }),
+    );
+    let owner = owner();
+    for (uuid, target) in [
+        (S2, span(&owner, S2, 0)),
+        (OBJECTIVE, span(&owner, OBJECTIVE, 0)),
+    ] {
+        let plain = padded(uuid);
+        let def = ask(&mut lsp, "textDocument/definition", &plain, uuid);
+        assert_eq!(
+            def["result"],
+            json!({ "uri": OWNER, "range": range(target) }),
+            "{uuid}"
+        );
+        let hover = ask(&mut lsp, "textDocument/hover", &plain, uuid);
+        assert!(!hover["result"]["contents"]["value"].is_null(), "{uuid}");
+        for blanks in [format!("' {uuid} '"), format!("\"{uuid} \"")] {
+            let text = padded(&blanks);
+            let def = ask(&mut lsp, "textDocument/definition", &text, uuid);
+            assert!(def["result"].is_null(), "{blanks}: {def}");
+            let hover = ask(&mut lsp, "textDocument/hover", &text, uuid);
+            let shown = hover["result"]["contents"]["value"].as_str().unwrap_or("");
+            assert!(!shown.contains("(signal)"), "{blanks}: {shown}");
+            assert!(!shown.contains(OWNER), "{blanks}: {shown}");
+            assert!(
+                shown.starts_with("**Detection Model**"),
+                "{blanks}: {shown}"
+            );
+        }
+    }
+}

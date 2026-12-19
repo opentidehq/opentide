@@ -460,7 +460,7 @@ impl<'i> Catalog<'i> {
     /// write. A later definition of a UUID is not it.
     pub fn signal_any_case(&self, uuid: &str) -> Option<&SignalRecord> {
         self.signal_by_lower
-            .get(&uuid.trim().to_lowercase())
+            .get(&uuid.to_lowercase())
             .and_then(|position| self.signals.get(*position))
     }
 
@@ -475,7 +475,7 @@ impl<'i> Catalog<'i> {
     /// one reason and the signals it covers the objective through.
     pub fn indirect_rules(&self, uuid: &str) -> &[IndirectRule] {
         self.indirect
-            .get(&uuid.trim().to_lowercase())
+            .get(&uuid.to_lowercase())
             .map_or(&[], Vec::as_slice)
     }
 
@@ -934,7 +934,7 @@ impl<'i> Catalog<'i> {
     /// The objective `uuid` names in any case, the first of its UUID.
     pub fn objective_named(&self, uuid: &str) -> Option<&Record> {
         self.objective_by_lower
-            .get(&uuid.trim().to_lowercase())
+            .get(&uuid.to_lowercase())
             .and_then(|position| self.objectives.get(*position))
     }
 

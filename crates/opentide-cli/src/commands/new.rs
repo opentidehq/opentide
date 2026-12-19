@@ -459,7 +459,7 @@ fn catalogue_spellings(folder: &Path) -> HashMap<String, String> {
     object_files(folder)
         .iter()
         .filter_map(|path| metadata_of(path))
-        .filter_map(|metadata| text_of(metadata.node(), "uuid").map(|uuid| uuid.trim().to_owned()))
+        .filter_map(|metadata| text_of(metadata.node(), "uuid").map(str::to_owned))
         .map(|uuid| (uuid.to_lowercase(), uuid))
         .collect()
 }
@@ -489,7 +489,7 @@ fn signal_spellings(folder: &Path) -> HashMap<String, String> {
                 signals
                     .iter()
                     .filter_map(|signal| text_of(signal, "uuid"))
-                    .map(|uuid| (uuid.trim().to_lowercase(), uuid.trim().to_owned())),
+                    .map(|uuid| (uuid.to_lowercase(), uuid.to_owned())),
             );
         }
     }

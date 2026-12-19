@@ -138,7 +138,11 @@ pub fn hover_tide_scoped(
                 {
                     return Some(md);
                 }
-            } else if let Some(o) = library.object(&uuid) {
+            } else if let Some(o) = library
+                .object(&uuid)
+                // A reference with blanks around it names nothing (RFC 0011), as in `validate`.
+                .filter(|_| crate::tide::is_whole_reference(source, offset, &uuid))
+            {
                 return Some(format!(
                     "**{}** (`{}::1.0`)\n\n`{}`\n\n{}",
                     o.name,

@@ -2266,6 +2266,15 @@ fn handle_definition(
             range: span_range(&doc.text, span),
         }));
     };
+    // The UUID under the caret goes nowhere when it sits in a reference with more than the UUID
+    // in it (blanks around it): `validate` finds no object there (RFC 0011).
+    if !opentide_analysis::tide::is_whole_reference(
+        &doc.text,
+        offset(&doc.text, position.position),
+        &uuid,
+    ) {
+        return None;
+    }
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
     // The UUID goes to its first claim: an object, else a signal definition.
