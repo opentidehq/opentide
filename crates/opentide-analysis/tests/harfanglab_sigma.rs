@@ -386,3 +386,64 @@ fn a_block_deploy_cannot_read_is_left_to_the_schema_check() {
     );
     assert_eq!(sigma(&source), []);
 }
+
+#[test]
+fn a_condition_that_does_not_parse_is_reported_on_the_condition() {
+    let source = rule(&block(
+        PROCESS,
+        &[["selection", "Image", "", "a.exe"]],
+        "selection and",
+    ));
+    let findings = sigma(&source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].code, "sigma_parse_error");
+    assert_eq!(findings[0].severity, "error");
+    assert_eq!(findings[0].path, format!("{BLOCK}.condition"));
+    // On the condition's own bytes, never on text deploy writes.
+    assert!(
+        "selection and".contains(findings[0].text.as_str()),
+        "{findings:?}"
+    );
+    assert_eq!(findings[0].at.0, at(&source, "selection and", 0).0);
+}
+
+/// The engine's tokens colour the block's own text, and the rule's own fields stay Tide's.
+#[test]
+fn the_blocks_text_is_coloured_by_the_sigma_engine() {
+    let source = rule(&block(
+        PROCESS,
+        &[["selection", "Image", "[endswith]", "'\\whoami.exe'"]],
+        "selection and not 1 of filter*",
+    ));
+    let tokens = analyze(AnalyzeInput {
+        path: "objects/rules/whoami.yaml",
+        source: &source,
+        elastic_tenants: &[],
+    })
+    .tokens;
+    let capture = |needle: &str, nth: usize| -> Vec<String> {
+        let start = source.match_indices(needle).nth(nth).unwrap().0;
+        tokens
+            .iter()
+            .filter(|t| t.span.start == start && t.span.end == start + needle.len())
+            .map(|t| t.capture.clone())
+            .collect()
+    };
+    // The condition's words, and a modifier, as Sigma's captures.
+    assert_eq!(capture("not", 0), ["keyword"]);
+    assert_eq!(capture("endswith", 0), ["function"]);
+    // No token overlaps another: the YAML highlighter leaves the block's text to the engine.
+    let mut sorted: Vec<_> = tokens.iter().map(|t| (t.span.start, t.span.end)).collect();
+    sorted.sort_unstable();
+    for pair in sorted.windows(2) {
+        assert!(pair[0].1 <= pair[1].0, "{pair:?}");
+    }
+    // The rule's `name` is the YAML highlighter's alone: one token, a string.
+    let name = source.find("Whoami").unwrap();
+    let on_name: Vec<_> = tokens
+        .iter()
+        .filter(|t| t.span.start <= name && name < t.span.end)
+        .collect();
+    assert_eq!(on_name.len(), 1, "{on_name:?}");
+    assert_eq!(on_name[0].capture, "string");
+}

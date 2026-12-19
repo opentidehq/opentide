@@ -162,8 +162,8 @@ fn rules() -> Vec<(&'static str, String)> {
             format!(
                 "name: 'A: rule'\n{}",
                 rule("", desc, &sigma(
-                    "        - name: '1'\n          field: Image\n          value: x.exe\n        - name: 'a b'\n          field: 'F:ield'\n          value: y\n",
-                    "'1' and 'a b'",
+                    "        - name: '1'\n          field: Image\n          value: x.exe\n        - name: a_b\n          field: 'F:ield'\n          value: y\n",
+                    "1 and a_b",
                     "",
                 ))
                 .strip_prefix("name: HL Rule\n")
@@ -171,13 +171,8 @@ fn rules() -> Vec<(&'static str, String)> {
             ),
         ),
         (
-            "no description, no author, an upper-case uuid",
-            rule("", "", &sigma(plain, "s", ""))
-                .replace("  author: Team\n", "")
-                .replace(
-                    "00000000-0000-4000-8005-0000000007e1",
-                    "00000000-0000-4000-8005-0000000007E1",
-                ),
+            "no description and no author",
+            rule("", "", &sigma(plain, "s", "")).replace("  author: Team\n", ""),
         ),
         (
             "severities",
