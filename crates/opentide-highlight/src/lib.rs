@@ -1732,6 +1732,16 @@ pub const EMBEDDED_QUERIES: &[(&[&str], &[&str], LanguageId)] = &[
 pub const EMBEDDED_LIST_QUERIES: &[(&[&str], &str, &str, LanguageId)] = &[
     (&["exabeam"], "sequences", "query", LanguageId::Exabeam),
     (&["datadog"], "queries", "query", LanguageId::Datadog),
+    // A STAR rule's two S1QL bodies: `condition.single_event.query` (a mapping's key)
+    // and `condition.correlation.sub_queries[].query`. The "list" is read as a regular
+    // expression, so one row holds both; a hunt's PowerQuery is not under `configurations`
+    // and stays YAML (#1562).
+    (
+        &["sentinel_one"],
+        "single_event|sub_queries",
+        "query",
+        LanguageId::S1ql,
+    ),
 ];
 
 /// The embedded region a query of `language` gets: `meta.embedded.block.<id>`.
@@ -2834,16 +2844,19 @@ mod tm_language_stub_bug {
             [
                 ("exabeam", "sequences", "query", "exabeam"),
                 ("datadog", "queries", "query", "datadog"),
+                ("sentinel_one", "single_event|sub_queries", "query", "s1ql"),
             ]
         );
         // The language's grammar is included, once for a block scalar and once inline.
         let text = tm.to_string();
         assert!(text.contains(r#""include":"source.exabeam""#));
         assert!(text.contains(r#""include":"source.datadog""#));
+        assert!(text.contains(r#""include":"source.s1ql""#));
         let contributions = super::generate_package_contributions();
         let embedded = &contributions["contributes"]["grammars"][0]["embeddedLanguages"];
         assert_eq!(embedded["meta.embedded.block.exabeam"], "exabeam");
         assert_eq!(embedded["meta.embedded.block.datadog"], "datadog");
+        assert_eq!(embedded["meta.embedded.block.s1ql"], "s1ql");
     }
 
     /// CQL's grammar must not take Cassandra's `source.cql` scope, and its
