@@ -6,6 +6,16 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-19
+
+The browser build of the language server answers `workspace/diagnostic` again.
+
+### Fixed
+
+#### Across crates
+
+- **The browser build (`opentide-wasm-web`) answers `workspace/diagnostic` again** ([#4099](https://github.com/opentidehq/opentide/issues/4099)). In 1.4.0 the workspace check's `backtest.toml` date check called `jiff::Timestamp::now()`, which panics on `wasm32-unknown-unknown` without jiff's `js` feature; the module (panic=abort) trapped, and every later `LanguageServer.handle` call threw "recursive use of an object". The browser build turns on jiff's `js` feature and reads JavaScript's `Date`.
+
 ## [1.4.0] - 2026-12-19
 
 The engine and language server follow opentide 1.4.0: signal reuse in the editor, UUID references matched exactly, and parser fixes.
@@ -1990,7 +2000,8 @@ The first working server serves KQL, SPL and Tide YAML over stdio and WASM, with
 - **A frozen HighlightSpec with generated editor maps.** Semantic tokens use the standard LSP legend.
 - **Stdio and WASM hosts, with Zed, Helix and Neovim samples.**
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/opentidehq/opentide/releases/tag/v1.4.1
 [1.4.0]: https://github.com/opentidehq/opentide/releases/tag/v1.4.0
 [1.3.1]: https://github.com/opentidehq/opentide/releases/tag/v1.3.1
 [1.3.0]: https://github.com/opentidehq/opentide/releases/tag/v1.3.0
