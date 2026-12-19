@@ -501,6 +501,23 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
+| [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented. |
+| [`sigma_all_of_them`](#sigma_all_of_them) | A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`. |
+| [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`. |
+| [`sigma_duplicate_key`](#sigma_duplicate_key) | A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test. |
+| [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block. |
+| [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
+| [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
+| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict. |
+| [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers). |
+| [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported. |
+| [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
+| [`sigma_unknown_attribute`](#sigma_unknown_attribute) | A Sigma rule has a top-level key the specification does not define (custom attributes are allowed). |
+| [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields). |
+| [`sigma_unknown_identifier`](#sigma_unknown_identifier) | A Sigma condition names a search identifier the detection does not define. |
+| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy). |
+| [`sigma_unknown_modifier`](#sigma_unknown_modifier) | A Sigma field uses a value modifier the specification does not define. |
+| [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
 | [`signal_tlp`](#signal_tlp) | An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
@@ -9531,6 +9548,278 @@ Severity: error. Reported by `opentide validate --check sharing-config` and `ope
 ### How to fix
 
 Move the blocks into `.opentide/configurations/sharing.toml` and remove the directory.
+
+## sigma_aggregation
+
+A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_all_of_them
+
+A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_attribute_type
+
+A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_duplicate_key
+
+A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_invalid_cidr
+
+A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_invalid_regex
+
+A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_missing_attribute
+
+A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_modifier_combination
+
+A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_modifier_unsupported
+
+A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_parse_error
+
+The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_pattern_matches_none
+
+A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_unknown_attribute
+
+A Sigma rule has a top-level key the specification does not define (custom attributes are allowed).
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_unknown_field
+
+A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields).
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_unknown_identifier
+
+A Sigma condition names a search identifier the detection does not define.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_unknown_logsource
+
+A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_unknown_modifier
+
+A Sigma field uses a value modifier the specification does not define.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## sigma_unused_identifier
+
+A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
 
 ## signal_entry_mixed
 
