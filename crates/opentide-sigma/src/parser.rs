@@ -388,7 +388,8 @@ fn key_ahead(p: &P<'_>, fields: bool, block: bool) -> bool {
         K::PLAIN | K::SQUOTED | K::DQUOTED | K::ALIAS => {
             p.k(j + 1) == K::COLON && (!block || (p.same_line(j, j + 1) && p.same_line(0, j)))
         }
-        K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE => fields,
+        // Properties on the line above are the mapping's, not this key's.
+        K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE => fields && (j == 0 || p.same_line(0, j)),
         K::COLON => true,
         _ => false,
     }
@@ -425,7 +426,9 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
     }
     match p.k(0) {
         K::DASH => {
-            if how == How::AfterKey {
+            // On the key's line: `a: - b`. Properties on that line and the dash on the next
+            // (`a: &x` and then `- b`) are a sequence in its own place.
+            if how == How::AfterKey && p.line(0) == props_line {
                 m.abandon(&mut p.p);
                 p.error_line(INLINE_SEQUENCE);
                 return;

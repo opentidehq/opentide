@@ -302,3 +302,34 @@ fn a_long_mapping_reports_its_one_duplicate() {
         .count();
     assert_eq!(duplicates, 1);
 }
+
+/// An anchor or a tag on a key's line is the properties of the collection on the next lines
+/// (YAML, and PyYAML): the block mapping or sequence is in its place, not on the key's line,
+/// in a search identifier as anywhere. Found by the tree a highlight golden showed (`s: &f`
+/// and a mapping under it was an error); the same collection on the key's line stays one.
+#[test]
+fn properties_on_a_key_line_leave_the_collection_to_the_next_lines() {
+    for source in [
+        "detection:\n  s: &f\n    User: SYSTEM\n  condition: s\n",
+        "detection:\n  s: &f\n    - User: SYSTEM\n  condition: s\n",
+        "detection:\n  s: !!map\n    User: SYSTEM\n  condition: s\n",
+        "detection:\n  s:\n    User: &f\n      - a\n  condition: s\n",
+        "a: &f\n  - c\n",
+        "a: !!seq\n  - c\n",
+        "a: &f # note\n  b: c\n",
+    ] {
+        assert!(
+            parses(source),
+            "{source:?}: {:?}",
+            syntax_diagnostics(source)
+        );
+    }
+    for source in [
+        "a: &f - c\n",
+        "a: !!seq - c\n",
+        "a: &f b: c\n",
+        "detection:\n  s: &f User: SYSTEM\n",
+    ] {
+        assert!(!parses(source), "{source:?}");
+    }
+}
