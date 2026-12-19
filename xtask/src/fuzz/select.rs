@@ -154,6 +154,7 @@ const LANGUAGE_CRATES: &[(&str, &str)] = &[
     ("exabeam", "opentide-exabeam"),
     ("falco", "opentide-falco"),
     ("kql", "opentide-kql"),
+    ("s1ql", "opentide-s1ql"),
     ("spl", "opentide-spl"),
     ("yara", "opentide-yara"),
     ("yaral", "opentide-yaral"),
@@ -1501,7 +1502,7 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
                 "{lang}"
             );
         }
-        assert_eq!(LANGUAGE_CRATES.len(), 10);
+        assert_eq!(LANGUAGE_CRATES.len(), 11);
     }
 
     #[test]
