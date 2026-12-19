@@ -369,3 +369,36 @@ fn a_glob_matches_as_the_recursive_definition_does() {
         }
     }
 }
+
+/// A name the conditions write often is suggested once, and the suggestions of a document are
+/// bounded by a budget of candidate visits (ADR 0014 §3): thousands of unknown names over
+/// thousands of identifiers are not quadratic, and each is still reported.
+#[test]
+fn suggestions_for_unknown_identifiers_are_memoised_and_bounded() {
+    let repeated = vec!["selectionn"; 3000].join(" or ");
+    let before = crate::condition::suggested();
+    let found = crate::findings(&many(50, &format!("s1 or {repeated}")), Dialect::Standard);
+    assert_eq!(crate::condition::suggested() - before, 1);
+    let unknown: Vec<_> = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_IDENTIFIER)
+        .collect();
+    assert_eq!(unknown.len(), 3000);
+
+    let names = (0..4000)
+        .map(|i| format!("u{i}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let before = crate::condition::suggested();
+    let found = crate::findings(&many(4000, &names), Dialect::Standard);
+    let computed = crate::condition::suggested() - before;
+    assert!(
+        computed > 0 && computed <= crate::condition::SUGGEST_BUDGET / 4000,
+        "{computed}"
+    );
+    let unknown = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_IDENTIFIER)
+        .count();
+    assert_eq!(unknown, 4000, "each is reported, with or without advice");
+}

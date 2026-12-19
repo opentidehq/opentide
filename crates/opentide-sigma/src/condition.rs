@@ -23,9 +23,16 @@ use opentide_parse::ast::AstNode as _;
 /// document of many identifiers and many patterns with a wildcard inside.
 pub(crate) const MATCH_BUDGET: usize = 4_000_000;
 
+/// The candidate visits a document's suggestions for unknown identifiers may make (ADR 0014 §3:
+/// one suggestion visits every identifier): past it a reference is reported without one, so a
+/// condition of thousands of unknown names over thousands of identifiers is not quadratic.
+pub(crate) const SUGGEST_BUDGET: usize = 200_000;
+
 thread_local! {
     /// The identifiers a pattern with a wildcard inside was scanned against: [`scanned`].
     static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The suggestions computed for an unknown identifier: [`suggested`].
+    static SUGGESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts one identifier scanned against a pattern, in tests (ADR 0014 §7).
@@ -33,6 +40,19 @@ thread_local! {
 fn count_scan() {
     #[cfg(test)]
     SCANNED.set(SCANNED.get() + 1);
+}
+
+/// Counts one suggestion computed for an unknown identifier, in tests.
+#[inline]
+fn count_suggestion() {
+    #[cfg(test)]
+    SUGGESTED.set(SUGGESTED.get() + 1);
+}
+
+/// How many suggestions this thread computed for an unknown identifier.
+#[cfg(test)]
+pub(crate) fn suggested() -> usize {
+    SUGGESTED.get()
 }
 
 /// How many identifiers this thread scanned against a pattern.
@@ -123,6 +143,10 @@ fn references(ids: &[Id], doc: &Doc, sink: &mut Sink) {
     let mut budget = MATCH_BUDGET;
     let mut gave_up = false;
     let mut suggestions: Option<Candidates> = None;
+    // What each unknown name was suggested, once however often the conditions write it, within a
+    // budget of candidate visits.
+    let mut near: HashMap<String, Option<usize>> = HashMap::default();
+    let mut suggest_budget = SUGGEST_BUDGET;
     for reference in &doc.refs {
         match reference {
             ast::CondExpr::NameRef(r) => {
@@ -137,13 +161,27 @@ fn references(ids: &[Id], doc: &Doc, sink: &mut Sink) {
                         }
                     }
                     None => {
-                        let candidates = suggestions.get_or_insert_with(|| {
-                            Candidates::new(ids.iter().map(|id| id.name.as_str()))
-                        });
-                        let near = candidates
-                            .closest(name)
-                            .and_then(|i| ids.get(i))
-                            .map(|id| id.name.as_str());
+                        let nearest = match near.get(name) {
+                            Some(&known) => known,
+                            None => {
+                                // A suggestion visits every identifier and reads the name.
+                                let cost = ids.len() + name.len();
+                                let found = if suggest_budget < cost {
+                                    None
+                                } else {
+                                    suggest_budget -= cost;
+                                    count_suggestion();
+                                    suggestions
+                                        .get_or_insert_with(|| {
+                                            Candidates::new(ids.iter().map(|id| id.name.as_str()))
+                                        })
+                                        .closest(name)
+                                };
+                                near.insert(name.to_owned(), found);
+                                found
+                            }
+                        };
+                        let near = nearest.and_then(|i| ids.get(i)).map(|id| id.name.as_str());
                         sink.suggest(
                             codes::SIGMA_UNKNOWN_IDENTIFIER,
                             Severity::Error,

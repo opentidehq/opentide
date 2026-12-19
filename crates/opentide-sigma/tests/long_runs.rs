@@ -169,13 +169,20 @@ fn detection_of(names: &[String], condition: &str) -> String {
 
 #[test]
 fn the_checks_of_a_long_condition_are_linear() {
-    let cases: [Case; 1] = [
+    let cases: [Case; 2] = [
         // One long identifier against a pattern with a wildcard inside whose tail almost matches
         // it everywhere: a backtracking glob is quadratic in the two lengths.
         ("a pattern against a long identifier", |n| {
             let name = "a".repeat(n);
             let pattern = format!("a*{}b", "a".repeat(n / 2));
             detection_of(&[name], &format!("1 of {pattern}"))
+        }),
+        // Distinct unknown names over as many identifiers: a suggestion for each visits every
+        // identifier.
+        ("unknown identifiers over many identifiers", |n| {
+            let names: Vec<String> = (0..n / 4).map(|i| format!("s{i}")).collect();
+            let unknown: Vec<String> = (0..n / 4).map(|i| format!("u{i}")).collect();
+            detection_of(&names, &unknown.join(" or "))
         }),
     ];
     for (name, build) in cases {
