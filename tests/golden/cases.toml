@@ -118,7 +118,7 @@ edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "      tit
 [fixtures.tide-corpus-harfanglab-sigma]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus whose HarfangLab Sigma rule has a condition that names a selection the block does not define (`and not filter`: `harfanglab_sigma_condition`, an error at `condition`) and a misspelt modifier (`contians`: `harfanglab_sigma_modifier`, a warning at the entry) (#1703)"
+about = "tide-corpus whose HarfangLab Sigma rule has a condition that names a selection the block does not define (`and not filter`: `sigma_unknown_identifier`, an error at `condition`) and a misspelt modifier (`contians`: `sigma_unknown_modifier`, an error at the entry's `modifiers[0]`), both found by the Sigma engine on the document the block assembles into (#1703, #1561)"
 edits = [{ path = "objects/rules/rule-0007-harfanglab-deploy-only.yaml", find = "          value: cmd.exe\n      condition: selection\n", replace = "          value: cmd.exe\n          modifiers:\n            - contians\n      condition: selection and not filter\n" }]
 
 [fixtures.tide-corpus-splunk-advanced]
@@ -4009,10 +4009,11 @@ variant = "defender-limits"
 args = ["validate", "--strict"]
 fixtures = ["tide-corpus-defender-limits"]
 
-# #1703: a HarfangLab Sigma condition that names a selection the block does
-# not define is `harfanglab_sigma_condition`, an error `validate` fails on
+# #1703, #1561: a HarfangLab Sigma condition that names a selection the block
+# does not define is `sigma_unknown_identifier`, an error `validate` fails on
 # (HarfangLab refuses it at deploy); a modifier outside the Sigma
-# specification is `harfanglab_sigma_modifier`, a warning beside it.
+# specification is `sigma_unknown_modifier`, an error beside it. Both are the
+# `queries` check's: the Sigma engine on the document the block assembles into.
 [[case]]
 command = "validate"
 variant = "harfanglab-sigma"

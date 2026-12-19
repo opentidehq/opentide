@@ -102,7 +102,7 @@ fn deployed_text(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
 /// with the final line breaks [`scalar_at`] leaves out of a block scalar:
 /// chomping decides them: clip (`|`) keeps one, strip (`|-`) none, keep
 /// (`|+`) every one, including the empty lines after the text.
-fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
+pub(crate) fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
     let last_mapped = scalar.map().last().copied();
     let mut text = scalar.into_text();
     // `scalar_at` read a scalar at `at`: a char boundary.
@@ -475,7 +475,7 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
 /// at `starts` (`\…` in double quotes, `''` in single quotes; a block or
 /// plain scalar decodes none), sorted by start: what a span's end needs to
 /// cover a whole escape.
-fn escapes_of(source: &str, starts: impl Iterator<Item = usize>) -> Vec<ByteSpan> {
+pub(crate) fn escapes_of(source: &str, starts: impl Iterator<Item = usize>) -> Vec<ByteSpan> {
     let mut escapes: Vec<ByteSpan> = starts
         .filter(|&at| matches!(source.as_bytes().get(at), Some(b'"' | b'\'')))
         .filter_map(|at| scalar_at(source, at, 0))
