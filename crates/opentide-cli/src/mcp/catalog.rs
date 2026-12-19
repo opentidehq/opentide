@@ -116,12 +116,19 @@ pub struct Found<'i> {
     pub body: Option<Node<'i>>,
 }
 
-/// The object `uuid` names, across the families; UUIDs compare
-/// case-insensitively (RFC 9562), an exact key first (`get_object`).
+/// The object a tool's argument `uuid` names, across the families: the argument is typed by a
+/// caller, so the blanks around it go. UUIDs compare in any ASCII case (RFC 0011), an exact key
+/// first (`get_object`). What the index itself names is [`object_named`], which trims nothing.
 pub fn get_object<'i>(index: &'i Index, uuid: &str) -> Option<Found<'i>> {
-    let needle = uuid.trim();
+    object_named(index, uuid.trim())
+}
+
+/// The object `uuid` names exactly as written, across the families (`get_object` without the
+/// trim): a UUID read from the index (a signal's owner, a reference) is never trimmed, so a
+/// padded one names nothing (RFC 0011).
+fn object_named<'i>(index: &'i Index, uuid: &str) -> Option<Found<'i>> {
     FAMILIES.into_iter().find_map(|family| {
-        let object = index.object(family, needle)?;
+        let object = index.object(family, uuid)?;
         Some(Found {
             family,
             uuid: object.uuid.as_str(),
@@ -488,13 +495,17 @@ pub const DEFAULT_CHAINING_DEPTH: usize = 1;
 /// other returned object's graph is `lineage`, which is not repeated per
 /// object.
 pub fn get_chaining(index: &Index, uuid: &str, depth: usize) -> Json {
-    // The tool's argument is typed by a caller, not read from a file: it is trimmed (as
-    // `get_object` does), the references the lineage follows are not.
+    // The tool's argument is typed by a caller, not read from a file: it is trimmed once here,
+    // the references the lineage follows are not.
     let needle = uuid.trim();
-    let (found, resolved_from) = match get_object(index, needle) {
+    let (found, resolved_from) = match object_named(index, needle) {
         Some(found) => (Some(found), None),
         None => match index.signal(needle) {
-            Some(signal) => (get_object(index, &signal.owner), Some(signal.uuid.as_str())),
+            // The owner is indexed data, not an argument: it is looked up as written.
+            Some(signal) => (
+                object_named(index, &signal.owner),
+                Some(signal.uuid.as_str()),
+            ),
             None => (None, None),
         },
     };
@@ -1199,6 +1210,34 @@ mod tests {
             [format!(" {threat} "), objective.to_owned()],
             "{chained:?}"
         );
+    }
+
+    /// A signal's owner is indexed data, looked up as written: an objective whose own UUID has
+    /// blanks around it (a name, RFC 0011) is the owner of its signals and is found, where a
+    /// trimmed lookup of it found nothing. The tool's argument is still trimmed.
+    #[test]
+    fn the_owner_of_a_signal_is_looked_up_as_the_index_holds_it() {
+        let padded = " 22222222-2222-4222-8222-222222222222 ";
+        let objective = format!(
+            "name: Goal\nmetadata: {{uuid: '{padded}', schema: objective::1.0}}\nobjective:\n  signals:\n    - {{name: S, uuid: {SIGNAL}}}\n"
+        );
+        let ws = index(&[("objects/objectives/o.yaml", &objective)]);
+        let chained = get_chaining(ws.index(), &format!(" {SIGNAL}\t"), usize::MAX);
+        assert_eq!(chained.get("found"), Some(&Json::Bool(true)), "{chained:?}");
+        assert_eq!(chained.get("uuid"), Some(&Json::str(padded)), "{chained:?}");
+        assert_eq!(
+            chained.get("type"),
+            Some(&Json::str("objective")),
+            "{chained:?}"
+        );
+        assert_eq!(
+            chained.get("resolved_from").and_then(|r| r.get("uuid")),
+            Some(&Json::str(SIGNAL)),
+            "{chained:?}"
+        );
+        // An argument is trimmed, so it never names an object whose UUID is padded.
+        assert!(get_object(ws.index(), padded).is_none());
+        assert!(get_object(ws.index(), padded.trim()).is_none());
     }
 
     const SIGNAL: &str = "44444444-4444-4444-8444-444444444444";

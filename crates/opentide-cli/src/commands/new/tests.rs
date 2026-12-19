@@ -117,6 +117,37 @@ fn a_catalogue_uuid_with_blanks_around_it_is_kept_as_written() {
     );
 }
 
+/// RFC 0011: only the letters of ASCII fold, so `X-\u{c9}` and `x-\u{e9}` are two UUIDs of a
+/// catalogue and each is kept as it is written; a reference finds the one it spells.
+#[test]
+fn catalogue_uuids_that_differ_beyond_ascii_are_two_spellings() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("a.yaml"),
+        "metadata:\n  uuid: X-\u{c9}\nobjective:\n  signals:\n    - {name: S, uuid: S-\u{c9}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("b.yaml"),
+        "metadata:\n  uuid: x-\u{e9}\nobjective:\n  signals:\n    - {name: S, uuid: s-\u{e9}}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        catalogue_spellings(dir.path()),
+        HashMap::from([
+            ("x-\u{c9}".to_owned(), "X-\u{c9}".to_owned()),
+            ("x-\u{e9}".to_owned(), "x-\u{e9}".to_owned()),
+        ])
+    );
+    assert_eq!(
+        signal_spellings(dir.path()),
+        HashMap::from([
+            ("s-\u{c9}".to_owned(), "S-\u{c9}".to_owned()),
+            ("s-\u{e9}".to_owned(), "s-\u{e9}".to_owned()),
+        ])
+    );
+}
+
 const CONFIGURED_UUID: &str = "11111111-2222-4333-8444-555555555555";
 
 /// `organisation.toml` as the resolved configuration holds it.

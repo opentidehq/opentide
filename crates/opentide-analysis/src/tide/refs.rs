@@ -739,10 +739,7 @@ mod tests {
                 fields.at(padded).map(|(path, _)| path),
                 Some("detection_model")
             );
-            assert_eq!(
-                fields.at(flow).map(|(path, text)| (path, text)),
-                Some(("objective.threats.0", MODEL))
-            );
+            assert_eq!(fields.at(flow), Some(("objective.threats.0", MODEL)));
             assert_eq!(fields.at(flow + MODEL.len() + 1), None);
             // The UUID inside the quotes of the whole value is the first reference named.
             let named = fields.first_named(&source, MODEL).unwrap();

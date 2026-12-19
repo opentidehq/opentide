@@ -323,7 +323,13 @@ pub fn selected_scope(
     let wanted: IndexMap<String, String> = request
         .uuids
         .iter()
-        .map(|uuid| (uuid.trim().to_lowercase(), uuid.clone()))
+        // A `--uuid` is typed, so its blanks go; ASCII letters fold, as in `validate`'s scope.
+        .map(|uuid| {
+            (
+                opentide_core::ids::fold_case(uuid.trim()).into_owned(),
+                uuid.clone(),
+            )
+        })
         .collect();
     let file_names: Vec<&str> = targets
         .iter()
@@ -351,7 +357,9 @@ pub fn selected_scope(
                         .filter(|value| value.is_name())
                         .or_else(|| data.get("metadata").and_then(|m| m.get("uuid")))
                         .and_then(Json::as_str)
-                        .map(|uuid| uuid.trim().to_lowercase())
+                        // The file's own UUID is compared as written: blanks around it are part
+                        // of it (RFC 0011).
+                        .map(|uuid| opentide_core::ids::fold_case(uuid).into_owned())
                 })
                 .unwrap_or_default();
             if wanted.contains_key(&uuid) {

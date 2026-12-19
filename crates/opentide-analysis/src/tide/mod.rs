@@ -2331,7 +2331,10 @@ mod same_uuid_tests {
             }
         }
         // The value is the UUID though the text spells it with an escape.
-        let spelled = format!("name: R\ndetection_model: \"\\x30{}\"\n", &uuid[1..]);
+        let spelled = format!(
+            "name: R\ndetection_model: \"{}\"\n",
+            uuid.replacen('0', "\\x30", 1)
+        );
         let at = spelled.find("000abcd").unwrap() + 3;
         assert!(crate::tide::is_whole_reference(&spelled, at, uuid));
         // The same text in a description is not the reference's: the description's UUID is

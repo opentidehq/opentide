@@ -363,6 +363,42 @@ mod catalogue {
         );
     }
 
+    /// A rule's bindings are found by its UUID in any ASCII case and never by one with blanks
+    /// around it (RFC 0011, #4071): a quoted `uuid` that pads a canonical one is a name of its
+    /// own, and no deployment state belongs to it.
+    #[test]
+    fn a_binding_belongs_to_the_uuid_in_any_case_and_not_to_a_padded_one() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.write(
+            format!("/ws/.opentide/states/deployment/{RULE}.json"),
+            format!(
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{RULE}", "platforms": {{"sentinel_one": {{"prod": "17"}}}}}}"#
+            ),
+        );
+        let upper = RULE.to_uppercase();
+        let padded = format!(" {RULE} ");
+        fs.write(
+            "/ws/objects/rules/upper.yaml",
+            format!("metadata:\n  uuid: {upper}\nname: Upper\n"),
+        );
+        fs.write(
+            "/ws/objects/rules/padded.yaml",
+            format!("metadata:\n  uuid: '{padded}'\nname: Padded\n"),
+        );
+        let workspace = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let catalogue = build(&workspace);
+        let bound = |uuid: &str| {
+            object(&catalogue, uuid)
+                .deployment
+                .iter()
+                .map(|b| b.rule_id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bound(&upper), ["17"]);
+        assert!(bound(&padded).is_empty());
+    }
+
     #[test]
     fn a_threat_lists_its_own_actors() {
         // #1614: a threat is its own parent threat.

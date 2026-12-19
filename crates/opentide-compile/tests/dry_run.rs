@@ -395,6 +395,49 @@ fn a_selection_that_matches_nothing_fails() {
     );
 }
 
+/// What a `--uuid` selects (RFC 0011, #4071): the argument is typed, so the blanks around it go
+/// and ASCII letters compare without regard to case; the file's own UUID is compared as written,
+/// so a padded one is matched by no argument, and a letter beyond ASCII is its own.
+#[test]
+fn a_uuid_argument_matches_the_files_own_uuid_by_ascii_fold_without_trimming_the_file() {
+    let plain = "00000000-0000-4000-8000-00000000000a";
+    let selected = |files: &[(&str, &str)], uuid: &str| {
+        let ws = workspace(files);
+        let outcome = run(
+            &ws,
+            Request {
+                all: false,
+                uuids: vec![uuid.to_owned()],
+                ..all(&["PREVIEW"])
+            },
+            &[],
+        );
+        // A selection that matches nothing is the one that fails with this message.
+        !text(&outcome, "message").contains("matched:")
+    };
+    let file = rule(plain, "sentinel", "STAGING", "");
+    let files = [("objects/rules/a.yaml", file.as_str())];
+    assert!(selected(&files, plain));
+    assert!(selected(&files, &plain.to_uppercase()));
+    assert!(selected(&files, &format!(" {plain}\t")));
+    assert!(!selected(&files, "00000000-0000-4000-8000-00000000000b"));
+    // A UUID the file writes with blanks around it is the file's own name for itself.
+    let padded = rule(&format!("'  {plain} '"), "sentinel", "STAGING", "");
+    let files = [("objects/rules/a.yaml", padded.as_str())];
+    assert!(
+        !selected(&files, plain),
+        "the argument names the unpadded UUID"
+    );
+    assert!(!selected(&files, &format!(" {plain} ")));
+    // `X-\u{c9}` and `x-\u{e9}` are two UUIDs.
+    let accented = rule("X-\u{c9}", "sentinel", "STAGING", "");
+    let files = [("objects/rules/a.yaml", accented.as_str())];
+    assert!(selected(&files, "X-\u{c9}"));
+    assert!(selected(&files, "x-\u{c9}"));
+    assert!(!selected(&files, "x-\u{e9}"));
+    assert!(!selected(&files, "X-\u{e9}"));
+}
+
 #[test]
 fn a_selected_rule_without_a_status_fails_the_plan_and_keeps_the_scope() {
     let ws = workspace(&[(
