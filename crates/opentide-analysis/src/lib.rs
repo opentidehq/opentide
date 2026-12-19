@@ -1285,6 +1285,10 @@ mod tests {
                 "rule demo { events: ( }",
             ),
             LanguageId::Datadog => ("source:okta @evt.outcome:FAILURE", "source:(okta"),
+            LanguageId::S1ql => (
+                "event.type = 'Process Creation' AND src.process.name contains:anycase 'cmd.exe'",
+                "event.type = 'Process Creation' AND (",
+            ),
             other => panic!("give {other} samples in samples()"),
         }
     }

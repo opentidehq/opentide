@@ -75,7 +75,7 @@ pub const DECLARED_DATASET_CODES: [&str; 3] = [
 
 /// Code prefix, then the language and the reference a finding without a
 /// suggestion points at.
-pub const ENGINE_REFERENCES: [(&str, &str, &str); 14] = [
+pub const ENGINE_REFERENCES: [(&str, &str, &str); 15] = [
     ("kql_", "KQL", "https://learn.microsoft.com/kusto/query/"),
     (
         "spl_",
@@ -137,6 +137,11 @@ pub const ENGINE_REFERENCES: [(&str, &str, &str); 14] = [
         "datadog_",
         "Datadog log search syntax",
         "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+    ),
+    (
+        "s1ql_",
+        "S1QL 2.0",
+        "https://github.com/Sentinel-One/ai-siem/blob/main/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
     ),
 ];
 

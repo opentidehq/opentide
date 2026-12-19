@@ -64,6 +64,8 @@ const KUERY_CHAIN_FLOOR: usize = CHAIN_CAP;
 const LUCENE_CHAIN_FLOOR: usize = CHAIN_CAP;
 /// datadog: a new pure-Rust parser (rfc-datadog-cloud-siem), held at the cap.
 const DATADOG_CHAIN_FLOOR: usize = CHAIN_CAP;
+/// s1ql: a new pure-Rust parser (#1562), whose binary levels are flat loops; held at the cap.
+const S1QL_CHAIN_FLOOR: usize = CHAIN_CAP;
 
 // Nesting floors: the largest depth with no stack overflow and no parse error,
 // capped at NESTING_CEILING.
@@ -105,6 +107,8 @@ const KUERY_NEST_FLOOR: usize = NESTING_CEILING;
 const LUCENE_NEST_FLOOR: usize = NESTING_CEILING;
 /// datadog: a new language keeps the ceiling (`opentide-datadog` `MAX_DEPTH`, 1,000).
 const DATADOG_NEST_FLOOR: usize = NESTING_CEILING;
+/// s1ql: a new language keeps the ceiling (`opentide-s1ql`'s `MAX_DEPTH`, 1,000).
+const S1QL_NEST_FLOOR: usize = NESTING_CEILING;
 
 /// The stack the floors are measured against: the browser WASM module's 1 MB.
 #[cfg(not(any(coverage, windows)))]
@@ -319,6 +323,59 @@ fn yara_nest_floor() {
 }
 
 #[test]
+fn s1ql_chain_floor() {
+    // An implied AND chain, an OR chain and an arithmetic chain: each one flat node.
+    for (term, op) in [
+        ("src.process.name = 'a'", " or "),
+        ("src.process.name = 'a'", " "),
+        ("src.process.name = 'a'", " && "),
+        ("a", " + "),
+    ] {
+        let q = chain(term, op, S1QL_CHAIN_FLOOR);
+        analyzes_cleanly("s1ql chain", q, |q| opentide_s1ql::analyze(q).diagnostics);
+    }
+}
+
+#[test]
+fn s1ql_nest_floor() {
+    for q in [
+        nest("src.process.name = 'a'", S1QL_NEST_FLOOR),
+        format!(
+            "{}src.process.name = 'a'{}",
+            "!(".repeat(S1QL_NEST_FLOOR / 2),
+            ")".repeat(S1QL_NEST_FLOOR / 2)
+        ),
+        format!(
+            "{}a{}",
+            "lower(".repeat(S1QL_NEST_FLOOR),
+            ")".repeat(S1QL_NEST_FLOOR)
+        ),
+    ] {
+        analyzes_cleanly("s1ql nest", q, |q| opentide_s1ql::analyze(q).diagnostics);
+    }
+}
+
+/// Far past the limit: one parse error, no overflow, no quadratic time.
+#[test]
+fn s1ql_nest_past_its_limit_is_one_error() {
+    for q in [
+        nest("a", 100_000),
+        "(".repeat(200_000),
+        "lower(".repeat(50_000),
+        "!(".repeat(100_000),
+    ] {
+        let diagnostics = on_small_stack("s1ql nest past the limit", move || {
+            opentide_s1ql::analyze(&q).diagnostics
+        });
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code.ends_with("_parse_error"))
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+}
+
+#[test]
 fn datadog_chain_floor() {
     // An implied AND chain and an OR chain: each one flat node.
     for (term, op) in [("@evt.outcome:FAILURE", " OR "), ("source:okta", " ")] {
@@ -517,7 +574,7 @@ fn stopped(diagnostics: &[Diagnostic]) -> Vec<&str> {
 }
 
 /// The precedence ladder of each pure-Rust parser.
-fn ladders() -> [Ladder; 11] {
+fn ladders() -> [Ladder; 12] {
     [
         Ladder {
             name: "kql",
@@ -571,6 +628,15 @@ fn ladders() -> [Ladder; 11] {
             atom: "c:3",
             clean: DATADOG_NEST_FLOOR,
             analyze: |q| opentide_datadog::analyze(q).diagnostics,
+        },
+        // `not` and the parenthesis are each a level of S1QL's `max_depth` (1,000): two a step.
+        Ladder {
+            name: "s1ql",
+            wrap: str::to_string,
+            prefix: "a = 1 or b = 2 and not (",
+            atom: "c = 3",
+            clean: S1QL_NEST_FLOOR / 2 - 1,
+            analyze: |q| opentide_s1ql::analyze(q).diagnostics,
         },
         Ladder {
             name: "falco",

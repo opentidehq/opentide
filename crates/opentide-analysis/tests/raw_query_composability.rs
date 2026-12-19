@@ -274,3 +274,110 @@ fn a_yaral_hunt_is_checked_as_a_search() {
         "avg is a search aggregation: {raw:?}"
     );
 }
+
+/// A SentinelOne STAR rule with `single_event` and `correlation` bodies, the first sub-query
+/// being `sub_query`.
+fn sentinel_one_rule(single_event: &str, sub_query: &str) -> String {
+    format!(
+        "\
+name: Composability
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000098
+  schema: rule::1.0
+configurations:
+  sentinel_one:
+    condition:
+      type: Single Event
+      single_event:
+        query: |
+          {single_event}
+      correlation:
+        entity: host
+        match_in_order: false
+        time_window: 1h
+        sub_queries:
+          - query: |
+              {sub_query}
+            matches_required: 1
+response:
+  procedure:
+    searches:
+      - system: sentinel_one
+        query: |
+          event.type = 'Process Creation' | limit 10
+"
+    )
+}
+
+fn sentinel_one_findings(yaml: &str) -> Vec<(Vec<String>, Diagnostic)> {
+    let host = MemoryWorkspace {
+        files: vec![("objects/rules/composability-s1ql.yaml".into(), yaml.into())],
+    };
+    analyze_doc(
+        "objects/rules/composability-s1ql.yaml",
+        LanguageId::TideYaml,
+        yaml,
+        &host,
+    )
+    .diagnostics
+    .into_iter()
+    .filter(|d| d.code.starts_with("s1ql_"))
+    .map(|d| (d.field_path.clone().unwrap_or_default(), d))
+    .collect()
+}
+
+#[test]
+fn standalone_s1ql_matches_tide_sentinel_one_condition() {
+    let query = "event.type = 'Process Creation' AND src.process.name = null";
+    let raw = analyze_raw("queries/broken.s1ql", LanguageId::S1ql, query);
+    let raw_op = operator(&raw.diagnostics, codes::S1QL_NULL_COMPARISON);
+    assert!(raw.diagnostics.iter().all(|d| d.code.starts_with("s1ql_")));
+
+    let yaml = sentinel_one_rule(query, "event.type = 'Login'");
+    let found = sentinel_one_findings(&yaml);
+    let [(path, embedded_op)] = found.as_slice() else {
+        panic!("one finding of the single-event body: {found:?}");
+    };
+    assert_same_operator(raw_op, embedded_op);
+    assert_eq!(
+        path.as_slice(),
+        [
+            "configurations",
+            "sentinel_one",
+            "condition",
+            "single_event",
+            "query"
+        ]
+    );
+}
+
+/// The two checks of a correlation sub-query apply there and only there, and a hunt's
+/// PowerQuery (here with a pipe, which S1QL refuses) is no S1QL.
+#[test]
+fn a_sub_query_has_its_two_checks_and_a_hunt_is_not_s1ql() {
+    let leading_not = "!(event.type = 'Login')";
+    let found = sentinel_one_findings(&sentinel_one_rule(leading_not, leading_not));
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (path, diagnostic) = &found[0];
+    assert_eq!(diagnostic.code, codes::S1QL_SUBQUERY_LEADING_NOT);
+    assert_eq!(
+        path.as_slice(),
+        [
+            "configurations",
+            "sentinel_one",
+            "condition",
+            "correlation",
+            "sub_queries",
+            "0",
+            "query"
+        ]
+    );
+    // Nothing about the hunt: its pipe is PowerQuery's.
+    assert!(
+        found.iter().all(|(path, _)| path[0] == "configurations"),
+        "{found:?}"
+    );
+    // The same text as a single-event body or a file has no such advice.
+    let alone = analyze_raw("queries/not.s1ql", LanguageId::S1ql, leading_not);
+    assert!(alone.diagnostics.is_empty(), "{:?}", alone.diagnostics);
+}

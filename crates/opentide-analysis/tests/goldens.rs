@@ -180,6 +180,16 @@ fn datadog_golden() {
 }
 
 #[test]
+fn s1ql_golden() {
+    exact_golden(
+        "s1ql",
+        "rule",
+        LanguageId::S1ql,
+        "// A shell spawned by an Office application\nevent.type = 'Process Creation' AND (src.process.parent.name contains:anycase ('winword.exe', 'excel.exe') OR src.process.parent.name matches $\"outlook\\.exe$\")\nAND NOT (tgt.process.cmdline contains 'harmless') AND lower(tgt.process.name) in ('cmd.exe', 'powershell.exe') AND any(src.ip.address, dst.ip.address) = '10.0.0.1'",
+    );
+}
+
+#[test]
 fn exabeam_golden() {
     exact_golden(
         "exabeam",

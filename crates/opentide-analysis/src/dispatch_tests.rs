@@ -79,6 +79,7 @@ fn old_query_hover(
         LanguageId::Yara => opentide_yara::editor::hover(text, offset),
         LanguageId::Exabeam => opentide_exabeam::hover(text, offset),
         LanguageId::Datadog => opentide_datadog::hover(text, offset),
+        LanguageId::S1ql => opentide_s1ql::hover(text, offset),
         LanguageId::Yaral => opentide_yaral::editor::hover(text, offset),
         _ => None,
     }
@@ -122,6 +123,7 @@ fn old_query_completions(
         LanguageId::Yara => opentide_yara::editor::completions(text, offset),
         LanguageId::Exabeam => opentide_exabeam::completions(text, offset),
         LanguageId::Datadog => opentide_datadog::completions(text, offset),
+        LanguageId::S1ql => opentide_s1ql::completions(text, offset),
         LanguageId::Yaral => opentide_yaral::editor::completions(text, offset),
         _ => Vec::new(),
     }
@@ -145,16 +147,17 @@ fn old_query_signature_help(
         LanguageId::Cql => opentide_cql::signature_help(text, offset),
         LanguageId::Yara => opentide_yara::editor::signature_help(text, offset),
         LanguageId::Yaral => opentide_yaral::editor::signature_help(text, offset),
+        LanguageId::S1ql => opentide_s1ql::signature_help(text, offset),
         _ => None,
     }
 }
 
-/// A raw query file in each of the 12 languages, through `hover`,
+/// A raw query file in each of the 13 languages, through `hover`,
 /// `completions` and `signature_help`.
 #[test]
 fn raw_query_files_answer_as_before() {
     let host = MemoryWorkspace::default();
-    assert_eq!(LanguageId::QUERY_LANGUAGES.len(), 12);
+    assert_eq!(LanguageId::QUERY_LANGUAGES.len(), 13);
     for &language in LanguageId::QUERY_LANGUAGES {
         for source in SAMPLES {
             for offset in boundaries(source) {
