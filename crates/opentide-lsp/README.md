@@ -100,6 +100,7 @@ With none of these, it says so on stderr and exits `2`. `opentide lsp start`, in
 | `opentide-exabeam` | Exabeam Query Language (New-Scale SIEM): a port of the specification's reference checker with the `rule` and `search` profiles, RE2 pattern checks, the Common Information Model catalogue, `exabeam_*` diagnostics |
 | `opentide-yaral` | YARA-L 2.0 (Google Security Operations): rule and search profiles, UDM and function catalogs, `yaral_*` diagnostics |
 | `opentide-datadog` | Datadog log search syntax (Datadog Cloud SIEM): a Pratt grammar in which AND binds tighter than OR, the `rule` and `search` profiles, the reserved and standard attribute catalogue, `datadog_*` diagnostics |
+| `opentide-sigma` | Sigma (the SigmaHQ detection rule format, specification 2.1.0): a YAML reader with the condition grammar, detection, correlation and filter documents, the `standard` and `harfanglab` dialects with their log source and field catalogues, `sigma_*` diagnostics |
 | `opentide-ecs` | Elastic Common Schema field catalog (completion, hover) and the ECS checks for queries on ECS indices (`ecs_type_mismatch`, near-miss `ecs_unknown_field`; never a closed list) |
 | `opentide-analysis` | `WorkspaceHost` orchestrator; schemas, vocabs, UUID graph and YAML injection remap (its `tide` module) |
 | `opentide-lsp` | stdio LSP + CLI |

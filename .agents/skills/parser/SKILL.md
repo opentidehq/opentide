@@ -1,6 +1,6 @@
 ---
 name: parser
-description: Write and change opentide's pure-Rust query parsers (KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, Exabeam, YARA-L, Datadog) on crates/opentide-parse - a logos lexer, a hand-written recursive-descent or Pratt grammar into a lossless rowan tree, the .ungram and its typed AST (cargo xtask codegen), the KEYWORDS table the TextMate generator reads, the depth and stack limits, recovery, the corpus gate and the parser tests. YARA reads yara-x-parser's CST. Use when editing a language crate's lexer, parser, syntax kinds, .ungram, highlight captures or keyword table, crates/opentide-parse, or crates/opentide-highlight/src/keywords/.
+description: Write and change opentide's pure-Rust query parsers (KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, Falco, CQL, Exabeam, YARA-L, Datadog, Sigma) on crates/opentide-parse - a logos lexer, a hand-written recursive-descent or Pratt grammar into a lossless rowan tree, the .ungram and its typed AST (cargo xtask codegen), the KEYWORDS table the TextMate generator reads, the depth and stack limits, recovery, the corpus gate and the parser tests. YARA reads yara-x-parser's CST. Use when editing a language crate's lexer, parser, syntax kinds, .ungram, highlight captures or keyword table, crates/opentide-parse, or crates/opentide-highlight/src/keywords/.
 license: EUPL-1.2
 metadata:
   author: opentidehq
