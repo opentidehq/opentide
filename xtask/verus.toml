@@ -51,6 +51,9 @@ verified = [
   # `template`: a message's tokens are sorted, disjoint, non-empty and on
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
+  # `lexer`: `lex` ensures `tiled`, so `lexer::input` builds the parser's
+  # `Input` at a verified `Input::new`, as the other lexers' do (#4118).
+  "opentide-s1ql",
   # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
   # character it takes (#2647); datetimes and epochs: Hinnant's day count
   # is the plain one, the instant is increasing, the zone taken off once,
