@@ -270,11 +270,6 @@ fn what_the_tool_cannot_write_stays_and_is_reported() {
         "{why:?}"
     );
     assert!(why.iter().any(|(w, _)| *w == "struct WithGhost"), "{why:?}");
-    assert!(
-        why.iter()
-            .any(|(w, _)| w.starts_with("impl ") && w.contains("WithGhost")),
-        "{why:?}"
-    );
     assert!(migrated.findings.iter().all(|f| !f.by_design), "{why:?}");
     let text = &migrated.text;
     // What stays is untouched, in the contract block; what moved is outside it.
@@ -282,7 +277,8 @@ fn what_the_tool_cannot_write_stays_and_is_reported() {
     assert!(text[block..].contains("fn ghost_arg(x: u8, g: Ghost<int>) -> u8 {"));
     assert!(text[block..].contains("let n = v@.len();"));
     assert!(text[..block].contains("#[verus_verify]\nfn fine() -> u8 {"));
-    assert_eq!(migrated.moved, 1);
+    // `fine`, and the `Display` impl: a trait impl moves like any other.
+    assert_eq!(migrated.moved, 2);
     assert_plain_outside(text);
 }
 
@@ -534,15 +530,123 @@ fn a_call_in_the_world_keeps_the_function_it_passes_ghosts_to() {
 }
 
 #[test]
-fn a_ghost_counter_parameter_stays_and_says_why() {
-    let migrated = run("fn count(x: u8, reads: &mut Ghost<int>) -> u8 {\n    x\n}\n");
+fn a_ghost_counter_parameter_is_a_tracked_reference_in_the_with_clause() {
+    let text = out(concat!(
+        "fn count(x: u8, reads: &mut Ghost<int>) -> (r: u8)\n    ensures\n        final(reads)@ == old(reads)@ + 1,\n{\n    *reads = Ghost(reads@ + 1);\n    x\n}\n\n",
+        "fn twice(x: u8, reads: &mut Ghost<int>) -> (r: u8)\n    ensures\n        final(reads)@ == old(reads)@ + 2,\n{\n    let a = count(x, reads);\n    count(a, reads)\n}\n\n",
+        "fn top(x: u8) -> u8 {\n    let mut reads: Ghost<int> = Ghost(0);\n    let r = twice(x, &mut reads);\n    reads = Ghost(reads@ + 1);\n    r\n}\n",
+    ));
     assert!(
-        migrated
-            .findings
-            .iter()
-            .any(|f| f.why.contains("ghost counter")),
-        "{:?}",
-        migrated.findings
+        text.contains("#[verus_spec(r =>\n    with\n        Tracked(reads): Tracked<&mut Ghost<int>>\n    ensures\n        final(reads)@ == old(reads)@ + 1,\n)]\nfn count(x: u8) -> u8 {"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof! { *reads = Ghost(reads@ + 1); }\n    x"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { Tracked(reads) }\n    let a = count(x);"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { Tracked(&mut reads) }\n    let r = twice(x);"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof! { reads = Ghost(reads@ + 1); }"),
+        "{text}"
+    );
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn a_ghost_result_is_an_output_of_the_with_clause() {
+    let text = out(concat!(
+        "fn word(b: &[u8], i: usize) -> (r: (usize, Ghost<int>))\n    ensures\n        r.0 <= b@.len(),\n        r.1@ <= 1,\n{\n    if i > 3 {\n        return (i, Ghost(1));\n    }\n    (i + 1, Ghost(0))\n}\n\n",
+        "fn caller(b: &[u8]) -> usize {\n    let (end, Ghost(cost)) = word(b, 0);\n    let (end2, _) = word(b, end);\n    end2\n}\n",
+    ));
+    assert!(
+        text.contains("#[verus_spec(r =>\n    with\n        -> r_ghost: Ghost<int>\n    ensures\n        r <= b@.len(),\n        r_ghost@ <= 1,\n)]\nfn word(b: &[u8], i: usize) -> usize {"),
+        "{text}"
+    );
+    assert!(
+        text.contains("return { proof_with! { |= Ghost(1) } i };"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { |= Ghost(0) }\n    i + 1\n}"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { => Ghost(cost) }\n    let end = word(b, 0);"),
+        "{text}"
+    );
+    assert!(text.contains("    let end2 = word(b, end);"), "{text}");
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn a_ghost_result_with_several_values_keeps_the_exec_ones() {
+    let text = out(concat!(
+        "fn phrase(b: &[u8]) -> (r: (bool, usize, Ghost<int>))\n    ensures\n        r.0 == (r.1 == 0),\n        r.2@ == 1,\n{\n    (true, 0, Ghost(1))\n}\n",
+    ));
+    assert!(text.contains("fn phrase(b: &[u8]) -> (bool, usize) {"), "{text}");
+    assert!(
+        text.contains("r.0 == (r.1 == 0),\n        r_ghost@ == 1,"),
+        "{text}"
+    );
+    assert!(text.contains("proof_with! { |= Ghost(1) }\n    (true, 0)\n}"), "{text}");
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn a_trait_impl_moves_whole_or_stays_whole() {
+    let text = out(concat!(
+        "struct V { m: u32 }\n\n",
+        "impl PartialOrd for V {\n    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)\n        ensures\n            r == Some(Ordering::Less),\n    {\n        None\n    }\n}\n\n",
+        "impl Spec for V {\n    open spec fn s(&self) -> bool { true }\n    fn e(&self) -> u8 { 0 }\n}\n",
+    ));
+    assert!(
+        text.contains("#[verus_verify]\nimpl PartialOrd for V {\n    #[verus_spec(r => ensures r == Some(Ordering::Less))]\n    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {"),
+        "{text}"
+    );
+    let block = text.find("verus! {").unwrap();
+    assert!(text[block..].contains("impl Spec for V {"), "{text}");
+    assert!(text[block..].contains("fn e(&self) -> u8 { 0 }"), "{text}");
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn the_expect_a_ghost_counter_needed_goes_with_it() {
+    let text = out(concat!(
+        "#[cfg_attr(\n    not(verus_keep_ghost),\n    expect(unused_variables, reason = \"ghost: only the proof reads the count\")\n)]\n",
+        "fn count(x: u8, reads: &mut Ghost<int>) -> u8 {\n    x\n}\n",
+    ));
+    assert!(!text.contains("unused_variables"), "{text}");
+}
+
+#[test]
+fn a_call_to_a_function_with_ghost_parameters_that_stays_keeps_its_caller() {
+    let own = format!(
+        "{PRELUDE}verus! {{\n\nfn caller(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    callee(x, reads)\n}}\n\n}}\n"
+    );
+    let world = format!(
+        "{PRELUDE}verus! {{\n\nfn callee(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    x\n}}\n\n}}\n"
+    );
+    let alone = migrate_files(&[&own], &[]).unwrap();
+    assert_eq!(alone[0].moved, 1);
+    let with_world = migrate_files(&[&own], &[&world]).unwrap();
+    assert_eq!(with_world[0].moved, 0);
+    assert!(
+        with_world[0]
+            .text
+            .contains("fn caller(x: u8, reads: &mut Ghost<int>) -> u8 {"),
+        "{}",
+        with_world[0].text
     );
 }
 

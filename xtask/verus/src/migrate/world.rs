@@ -21,8 +21,18 @@ pub struct Ctx {
     /// A struct with ghost fields (`Ghost<..>` or `Tracked<..>`), and the
     /// names of those fields.
     pub structs: BTreeMap<String, BTreeSet<String>>,
-    /// A function or method with ghost parameters.
-    pub with_fns: BTreeSet<String>,
+    /// A function or method with ghost parameters, by name: which of its
+    /// parameters are ghost references (`reads: &mut Ghost<int>`), whose
+    /// arguments carry no `Ghost(..)` mark at a call.
+    pub with_fns: BTreeMap<String, Vec<FnShape>>,
+    /// Names defined twice with different ghost parameters: a name cannot
+    /// tell the definitions apart, so none of them moves and no call to them
+    /// is rewritten.
+    pub conflicts: BTreeSet<String>,
+    /// Functions with ghost parameters that stay in `verus!`, or are defined
+    /// in files that are read but never changed: a call to one cannot be
+    /// written in plain Rust.
+    pub stuck: BTreeMap<String, Vec<FnShape>>,
     /// The names of the exec fields of every struct read: a name that is a
     /// ghost field of one struct and an exec field of another cannot be told
     /// apart by name.
@@ -48,21 +58,81 @@ impl Ctx {
                     }
                 }
                 Item::Fn(function) if is_exec(&function.sig) => {
-                    if has_ghost_params(&function.sig) {
-                        self.with_fns.insert(function.sig.ident.to_string());
-                    }
+                    self.index_fn(&function.sig);
                 }
                 Item::Impl(block) if block.trait_.is_none() => {
                     for member in &block.items {
                         if let verus_syn::ImplItem::Fn(function) = member
                             && is_exec(&function.sig)
-                            && has_ghost_params(&function.sig)
                         {
-                            self.with_fns.insert(function.sig.ident.to_string());
+                            self.index_fn(&function.sig);
                         }
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn index_fn(&mut self, sig: &verus_syn::Signature) {
+        if !has_ghost_params(sig) {
+            return;
+        }
+        let name = sig.ident.to_string();
+        let shape = FnShape::of(sig);
+        let shapes = self.with_fns.entry(name.clone()).or_default();
+        if let Some(same) = shapes.iter().find(|known| known.arity == shape.arity) {
+            if *same != shape {
+                self.conflicts.insert(name);
+            }
+        } else {
+            shapes.push(shape);
+        }
+    }
+
+    /// Moves `name` from the functions that may move to the ones that
+    /// stay.
+    pub fn stick(&mut self, name: &str) {
+        if let Some(shapes) = self.with_fns.remove(name) {
+            let stuck = self.stuck.entry(name.to_string()).or_default();
+            for shape in shapes {
+                if !stuck.contains(&shape) {
+                    stuck.push(shape);
+                }
+            }
+        }
+    }
+
+    /// The shape of the function `name` that a call with `args` arguments
+    /// can mean, in the functions that may move.
+    pub fn shape_of(&self, name: &str, args: usize, method: bool) -> Option<&FnShape> {
+        self.with_fns
+            .get(name)?
+            .iter()
+            .find(|shape| shape.takes(args, method))
+    }
+
+    /// Whether a call with `args` arguments can mean a function with ghost
+    /// parameters that stays in `verus!`.
+    pub fn is_stuck(&self, name: &str, args: usize, method: bool) -> bool {
+        self.conflicts.contains(name)
+            || self
+                .stuck
+                .get(name)
+                .is_some_and(|shapes| shapes.iter().any(|shape| shape.takes(args, method)))
+    }
+
+    /// Adds the functions with ghost parameters of files that stay as they
+    /// are.
+    pub fn index_world(&mut self, items: &[Item]) {
+        let mut other = Self::default();
+        other.index(items);
+        for (name, shapes) in other.with_fns {
+            let stuck = self.stuck.entry(name).or_default();
+            for shape in shapes {
+                if !stuck.contains(&shape) {
+                    stuck.push(shape);
+                }
             }
         }
     }
@@ -86,7 +156,91 @@ fn is_exec(sig: &verus_syn::Signature) -> bool {
 }
 
 fn has_ghost_params(sig: &verus_syn::Signature) -> bool {
-    sig.inputs.iter().any(|arg| ghost_param(arg).is_some())
+    ghost_result_tuple(sig).is_some()
+        || sig
+            .inputs
+            .iter()
+            .any(|arg| ghost_param(arg).is_some() || ghost_ref_param(arg).is_some())
+}
+
+/// The result type `(A, .., Ghost<T>)`: the exec values, then one ghost
+/// value, which a `with` clause returns as `-> out: Ghost<T>`.
+pub fn ghost_result_tuple(sig: &verus_syn::Signature) -> Option<&verus_syn::TypeTuple> {
+    let verus_syn::ReturnType::Type(_, tracked, _, ty) = &sig.output else {
+        return None;
+    };
+    if tracked.is_some() {
+        return None;
+    }
+    let Type::Tuple(tuple) = &**ty else {
+        return None;
+    };
+    (tuple.elems.len() >= 2 && wrapper_of(tuple.elems.last()?) == Some("Ghost")).then_some(tuple)
+}
+
+/// Which parameters of a function are ghost references.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FnShape {
+    /// Whether the first parameter is `self`.
+    pub receiver: bool,
+    /// How many parameters it has, `self` included.
+    pub arity: usize,
+    /// Whether it returns `(A, .., Ghost<T>)`.
+    pub result: bool,
+    /// The positions (among all the parameters, `self` first) of the
+    /// parameters written `name: &mut Ghost<T>`.
+    pub refs: BTreeSet<usize>,
+}
+
+impl FnShape {
+    /// The shape of one signature.
+    pub fn of(sig: &verus_syn::Signature) -> Self {
+        Self {
+            receiver: sig.inputs.first().is_some_and(|arg| matches!(arg.kind, FnArgKind::Receiver(_))),
+            arity: sig.inputs.len(),
+            result: ghost_result_tuple(sig).is_some(),
+            refs: sig
+                .inputs
+                .iter()
+                .enumerate()
+                .filter(|(_, arg)| ghost_ref_param(arg).is_some())
+                .map(|(at, _)| at)
+                .collect(),
+        }
+    }
+
+    /// Whether a call with `args` arguments can be a call to it.
+    pub fn takes(&self, args: usize, method: bool) -> bool {
+        self.arity == if method && self.receiver { args + 1 } else { args }
+    }
+
+    /// Whether the argument at `at` of a call is a ghost reference: `method`
+    /// says the call is `x.f(..)`, which leaves the receiver out of the
+    /// arguments.
+    pub fn is_ref_arg(&self, at: usize, method: bool) -> bool {
+        let at = if method && self.receiver { at + 1 } else { at };
+        self.refs.contains(&at)
+    }
+}
+
+/// A parameter written `name: &mut Ghost<T>`: a ghost counter, passed on and
+/// assigned through, which a `with` clause takes as `Tracked(name):
+/// Tracked<&mut Ghost<T>>`. The name.
+pub fn ghost_ref_param(arg: &verus_syn::FnArg) -> Option<String> {
+    if arg.tracked.is_some() {
+        return None;
+    }
+    let FnArgKind::Typed(typed) = &arg.kind else {
+        return None;
+    };
+    let Pat::Ident(name) = &*typed.pat else {
+        return None;
+    };
+    let Type::Reference(reference) = &*typed.ty else {
+        return None;
+    };
+    (reference.mutability.is_some() && wrapper_of(&reference.elem) == Some("Ghost"))
+        .then(|| name.ident.to_string())
 }
 
 /// The names of a struct's ghost fields, when it has some and all of them

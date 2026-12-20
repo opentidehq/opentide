@@ -15,7 +15,8 @@
 
 use super::attr;
 use super::source::{Edit, Source, remove_list_items};
-use super::world::Ctx;
+use super::world::{Ctx, FnShape};
+use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::Span;
 use std::ops::Range;
 use verus_syn::visit::{self, Visit};
@@ -52,6 +53,16 @@ pub struct Body<'a> {
     /// Whether a loop attribute was written (the crate then needs
     /// `proc_macro_hygiene` under Verus).
     pub loops: bool,
+    /// The ghost references and ghost locals in scope (`reads: &mut
+    /// Ghost<int>`, `let mut taken: Ghost<int>`): an assignment to one is a
+    /// ghost statement.
+    pub ghost_names: BTreeSet<String>,
+    /// How many elements the function's result tuple has, when its last is
+    /// a `Ghost<..>`.
+    pub ghost_result: Option<usize>,
+    /// The result tuples at the function's exits (where each starts), and
+    /// whether each is the last expression of a block.
+    result_tuples: BTreeMap<usize, bool>,
 }
 
 impl<'a> Body<'a> {
@@ -65,12 +76,145 @@ impl<'a> Body<'a> {
             edits: Vec::new(),
             blockers: Vec::new(),
             loops: false,
+            ghost_names: BTreeSet::new(),
+            ghost_result: None,
+            result_tuples: BTreeMap::new(),
         }
     }
 
     /// Rewrites the statements of `block`.
     pub fn rewrite(&mut self, block: &Block) {
+        if self.ghost_result.is_some() {
+            self.result_tail_block(block);
+            ResultExits::find(self, block);
+        }
         self.visit_block(block);
+    }
+
+    /// Notes the tuple an exit returns, or says why it cannot be written.
+    fn result_exit(&mut self, expr: &Expr, in_block: bool) {
+        let Some(n) = self.ghost_result else {
+            return;
+        };
+        let Expr::Tuple(tuple) = expr else {
+            self.block_at(
+                expr,
+                "a function with a ghost result returns something that is not a tuple ending in `Ghost(..)`",
+            );
+            return;
+        };
+        let ends_in_ghost = tuple.elems.len() == n
+            && tuple
+                .elems
+                .last()
+                .is_some_and(|last| Self::wrapper_name(last) == Some("Ghost"));
+        let Some(range) = self.src.range(tuple) else {
+            self.block("a result tuple with no position");
+            return;
+        };
+        if !ends_in_ghost {
+            self.block_at(
+                expr,
+                "a function with a ghost result returns a tuple that does not end in `Ghost(..)`",
+            );
+            return;
+        }
+        self.result_tuples.insert(range.start, in_block);
+    }
+
+    /// The exits at the end of a block: its last expression, and the ends of
+    /// the `if`, `match` and blocks it is.
+    fn result_tail_block(&mut self, block: &Block) {
+        if let Some(Stmt::Expr(expr, None)) = block.stmts.last() {
+            self.result_tail(expr, true);
+        }
+    }
+
+    fn result_tail(&mut self, expr: &Expr, in_block: bool) {
+        match expr {
+            Expr::If(node) => {
+                self.result_tail_block(&node.then_branch);
+                if let Some((_, other)) = &node.else_branch {
+                    self.result_tail(other, false);
+                }
+            }
+            Expr::Block(node) => self.result_tail_block(&node.block),
+            Expr::Match(node) => {
+                for arm in &node.arms {
+                    self.result_tail(&arm.body, false);
+                }
+            }
+            other => self.result_exit(other, in_block),
+        }
+    }
+
+    /// `Ghost` or `Tracked` for a call of that name.
+    fn wrapper_name(expr: &Expr) -> Option<&'static str> {
+        let Expr::Call(call) = expr else {
+            return None;
+        };
+        let Expr::Path(path) = &*call.func else {
+            return None;
+        };
+        let name = path.path.get_ident()?;
+        if name == "Ghost" {
+            Some("Ghost")
+        } else if name == "Tracked" {
+            Some("Tracked")
+        } else {
+            None
+        }
+    }
+
+    /// A result tuple `(a, b, Ghost(g))` at an exit: `proof_with! { |=
+    /// Ghost(g) }` before `(a, b)`.
+    fn emit_result(&mut self, tuple: &verus_syn::ExprTuple, in_block: bool) {
+        let n = tuple.elems.len();
+        let elems: Vec<&Expr> = tuple.elems.iter().collect();
+        let (Some(whole), Some(last), Some(open)) = (
+            self.src.range(tuple),
+            self.src.range(elems[n - 1]),
+            self.src.range(elems[0]),
+        ) else {
+            self.block("a result tuple with no position");
+            return;
+        };
+        let ghost = self.src.slice(&last).to_string();
+        let (prefix, suffix) = if in_block && self.src.starts_line(whole.start) {
+            let indent = self.src.indent_of(whole.start);
+            (format!("proof_with! {{ |= {ghost} }}\n{indent}"), String::new())
+        } else {
+            (format!("{{ proof_with! {{ |= {ghost} }} "), " }".to_string())
+        };
+        let cut = if n == 2 {
+            // `(a, Ghost(g))` is `a`.
+            self.edits.push(Edit::replace(whole.start..open.start, prefix));
+            whole.end
+        } else {
+            // `(a, b, Ghost(g))` is `(a, b)`.
+            self.edits.push(Edit::insert(whole.start, prefix));
+            let Some(before) = self.src.range(elems[n - 2]) else {
+                self.block("a result tuple with no position");
+                return;
+            };
+            let close = self.src.text[..whole.end].rfind(')').unwrap_or(whole.end);
+            self.edits.push(Edit::replace(before.end..close, ""));
+            if !self.src.text[before.end..close].trim().starts_with(',')
+                || self.src.text[before.end..close].contains("//")
+            {
+                self.block("a comment in a result tuple");
+            }
+            self.edits.push(Edit::insert(whole.end, suffix));
+            for elem in &elems[..n - 1] {
+                self.visit_expr(elem);
+            }
+            return;
+        };
+        if self.src.text[open.end..cut].contains("//") {
+            self.block("a comment in a result tuple");
+        }
+        self.edits.push(Edit::replace(open.end..cut, suffix));
+        self.visit_expr(elems[0]);
     }
 
     fn block_at(&mut self, node: &impl quote::ToTokens, why: impl Into<String>) {
@@ -164,7 +308,12 @@ impl<'a> Body<'a> {
 
     /// A statement that is ghost, in `macro_name! { .. }`.
     fn wrap(&mut self, macro_name: &str, range: std::ops::Range<usize>) {
-        let text = self.src.slice(&range);
+        let text = self.src.slice(&range).to_string();
+        self.wrap_text(macro_name, range, &text);
+    }
+
+    /// `text`, which replaces the statement at `range`, in `macro_name! { .. }`.
+    fn wrap_text(&mut self, macro_name: &str, range: std::ops::Range<usize>, text: &str) {
         let replacement = if text.contains('\n') && self.src.starts_line(range.start) {
             let indent = self.src.indent_of(range.start);
             let inner: Vec<String> = text
@@ -196,6 +345,7 @@ impl<'a> Body<'a> {
                     None => self.block("a ghost `let` with no position"),
                 }
             }
+            Stmt::Local(local) if self.ghost_local(local) => {}
             Stmt::Local(local) if self.local_site(local) => {}
             Stmt::Expr(expr, semi) => match expr {
                 Expr::Unary(ExprUnary {
@@ -217,7 +367,9 @@ impl<'a> Body<'a> {
                     }
                     self.wrap("proof", range);
                 }
-                Expr::Assign(assign) if self.assigns_ghost_field(assign) => {
+                Expr::Assign(assign)
+                    if self.assigns_ghost_name(assign) || self.assigns_ghost_field(assign) =>
+                {
                     let Some(mut range) = self.src.range(expr) else {
                         self.block("a ghost field assignment with no position");
                         return;
@@ -274,6 +426,10 @@ struct Site {
     edits: Vec<Edit>,
     /// The parts of the expression that stay, to be rewritten themselves.
     keep: Vec<usize>,
+    /// Whether the callee returns `(A, .., Ghost<T>)`.
+    result: bool,
+    /// The ghost value a `let` binds from it, as written: `Ghost(x)`.
+    outputs: Option<String>,
 }
 
 impl Body<'_> {
@@ -296,10 +452,24 @@ impl Body<'_> {
         args: &[&Expr],
         open_end: usize,
         close_start: usize,
+        shape: &FnShape,
+        method: bool,
     ) -> Option<Site> {
-        let flags: Vec<bool> = args.iter().map(|arg| Self::is_wrapper_call(arg)).collect();
+        let flags: Vec<bool> = args
+            .iter()
+            .enumerate()
+            .map(|(at, arg)| Self::is_wrapper_call(arg) || shape.is_ref_arg(at, method))
+            .collect();
         if !flags.contains(&true) {
-            return None;
+            return shape.result.then(|| Site {
+                start: node_range.start,
+                end: node_range.end,
+                inputs: Vec::new(),
+                edits: Vec::new(),
+                keep: (0..args.len()).collect(),
+                result: true,
+                outputs: None,
+            });
         }
         let mut ranges = Vec::new();
         for arg in args {
@@ -312,9 +482,17 @@ impl Body<'_> {
         };
         let inputs = ranges
             .iter()
+            .zip(args)
             .zip(&flags)
             .filter(|(_, ghost)| **ghost)
-            .map(|(range, _)| self.src.slice(range).to_string())
+            .map(|((range, arg), _)| {
+                let text = self.src.slice(range).to_string();
+                if Self::is_wrapper_call(arg) {
+                    text
+                } else {
+                    format!("Tracked({text})")
+                }
+            })
             .collect();
         let keep = flags
             .iter()
@@ -328,6 +506,8 @@ impl Body<'_> {
             inputs,
             edits,
             keep,
+            result: shape.result,
+            outputs: None,
         })
     }
 
@@ -336,25 +516,42 @@ impl Body<'_> {
             return None;
         };
         let name = path.path.segments.last()?.ident.to_string();
-        if !self.ctx.with_fns.contains(&name) {
-            return None;
-        }
+        let shape = self.shape_for(node, &name, node.args.len(), false)?;
         let range = self.src.range(node)?;
         let open = self.src.span(node.paren_token.span.open())?.end;
         let close = self.src.span(node.paren_token.span.close())?.start;
         let args: Vec<&Expr> = node.args.iter().collect();
-        self.list_site(&range, &args, open, close)
+        self.list_site(&range, &args, open, close, &shape, false)
+    }
+
+    /// The shape of the function a call names, when it is one that moves;
+    /// a call to one that takes ghost parameters and stays blocks the caller.
+    fn shape_for(
+        &mut self,
+        node: &impl quote::ToTokens,
+        name: &str,
+        args: usize,
+        method: bool,
+    ) -> Option<FnShape> {
+        if let Some(shape) = self.ctx.shape_of(name, args, method) {
+            return Some(shape.clone());
+        }
+        if self.ctx.is_stuck(name, args, method) {
+            self.block_at(
+                node,
+                format!("a call to `{name}`, which takes ghost parameters and stays in `verus!`"),
+            );
+        }
+        None
     }
 
     fn method_site(&mut self, node: &ExprMethodCall) -> Option<Site> {
-        if !self.ctx.with_fns.contains(&node.method.to_string()) {
-            return None;
-        }
+        let shape = self.shape_for(node, &node.method.to_string(), node.args.len(), true)?;
         let range = self.src.range(node)?;
         let open = self.src.span(node.paren_token.span.open())?.end;
         let close = self.src.span(node.paren_token.span.close())?.start;
         let args: Vec<&Expr> = node.args.iter().collect();
-        self.list_site(&range, &args, open, close)
+        self.list_site(&range, &args, open, close, &shape, true)
     }
 
     fn struct_site(&mut self, node: &ExprStruct) -> Option<Site> {
@@ -408,6 +605,8 @@ impl Body<'_> {
             inputs,
             edits,
             keep,
+            result: false,
+            outputs: None,
         })
     }
 
@@ -456,11 +655,19 @@ impl Body<'_> {
     fn emit(&mut self, site: &Site, statement: Option<usize>) {
         self.edits.extend(site.edits.iter().cloned());
         let inputs = site.inputs.join(", ");
+        if site.inputs.is_empty() && site.outputs.is_none() {
+            return;
+        }
         if let Some(at) = statement {
             let indent = self.src.indent_of(at);
+            let clause = match &site.outputs {
+                Some(outputs) if inputs.is_empty() => format!("=> {outputs}"),
+                Some(outputs) => format!("{inputs} => {outputs}"),
+                None => inputs,
+            };
             self.edits.push(Edit::insert(
                 at,
-                format!("proof_with! {{ {inputs} }}\n{indent}"),
+                format!("proof_with! {{ {clause} }}\n{indent}"),
             ));
         } else {
             let wrap = self.paren_at.take() == Some(site.start);
@@ -490,12 +697,68 @@ impl Body<'_> {
         if !self.src.starts_line(range.start) {
             return false;
         }
-        let Some(site) = self.site_of(&init.expr) else {
+        let Some(mut site) = self.site_of(&init.expr) else {
             return false;
         };
+        if site.result {
+            self.result_pattern(&local.pat, &mut site);
+        }
         self.emit(&site, Some(range.start));
         self.walk_site(&init.expr, &site.keep);
         true
+    }
+
+    /// `let (a, Ghost(g)) = f(..)` is `let a = f(..)` under
+    /// `proof_with! { => Ghost(g) }`; `let (a, _) = ..` just drops the
+    /// ghost value.
+    fn result_pattern(&mut self, pat: &verus_syn::Pat, site: &mut Site) {
+        let verus_syn::Pat::Tuple(tuple) = pat else {
+            self.block_at(
+                pat,
+                "a call that returns a ghost value, bound by a pattern that is not a tuple",
+            );
+            return;
+        };
+        let elems: Vec<&verus_syn::Pat> = tuple.elems.iter().collect();
+        let Some(&last) = elems.last() else {
+            return;
+        };
+        let (Some(whole), Some(last_range)) = (self.src.range(tuple), self.src.range(last)) else {
+            self.block("a pattern with no position");
+            return;
+        };
+        match last {
+            verus_syn::Pat::Wild(_) => {}
+            verus_syn::Pat::TupleStruct(inner)
+                if inner.path.is_ident("Ghost") && inner.elems.len() == 1 => {
+                site.outputs = Some(self.src.slice(&last_range).to_string());
+            }
+            _ => {
+                self.block_at(
+                    pat,
+                    "a call that returns a ghost value, bound by a pattern whose last part is neither `Ghost(..)` nor `_`",
+                );
+                return;
+            }
+        }
+        let mut kept = Vec::new();
+        for elem in &elems[..elems.len() - 1] {
+            let Some(range) = self.src.range(*elem) else {
+                self.block("a pattern with no position");
+                return;
+            };
+            kept.push(self.src.slice(&range).to_string());
+        }
+        if self.src.slice(&whole).contains("//") {
+            self.block("a comment in a pattern that binds a ghost result");
+            return;
+        }
+        let text = if kept.len() == 1 {
+            kept.remove(0)
+        } else {
+            format!("({})", kept.join(", "))
+        };
+        site.edits.push(Edit::replace(whole, text));
     }
 
     /// An expression statement that is a site: `proof_with!` before it.
@@ -509,9 +772,65 @@ impl Body<'_> {
         let Some(site) = self.site_of(expr) else {
             return false;
         };
+        if site.result {
+            self.block_at(
+                expr,
+                "a call that returns a ghost value, outside a `let` of a tuple",
+            );
+        }
         self.emit(&site, Some(range.start));
         self.walk_site(expr, &site.keep);
         true
+    }
+
+    /// `let x = Ghost(..)` or `let x: Ghost<T> = ..`: a ghost local of exec
+    /// code, which is `let tracked x` in `proof_decl!` (a tracked place can be
+    /// borrowed mutably and passed to a function's `with` clause).
+    fn ghost_local(&mut self, local: &Local) -> bool {
+        let (pat, ty) = match &local.pat {
+            verus_syn::Pat::Type(typed) => (&*typed.pat, Some(&*typed.ty)),
+            other => (other, None),
+        };
+        let verus_syn::Pat::Ident(ident) = pat else {
+            return false;
+        };
+        let by_type = ty.is_some_and(|ty| super::world::wrapper_of(ty) == Some("Ghost"));
+        let by_init = local.init.as_ref().is_some_and(|init| {
+            matches!(&*init.expr, Expr::Call(call)
+                if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Ghost")))
+        });
+        if !by_type && !by_init {
+            return false;
+        }
+        let Some(range) = self.src.range(local) else {
+            return false;
+        };
+        let text = self.src.slice(&range).to_string();
+        let Some(rest) = text.strip_prefix("let ") else {
+            return false;
+        };
+        self.ghost_names.insert(ident.ident.to_string());
+        self.wrap_text("proof_decl", range, &format!("let tracked {rest}"));
+        true
+    }
+
+    /// An assignment to a ghost reference or a ghost local: `*reads = ..`.
+    fn assigns_ghost_name(&self, assign: &ExprAssign) -> bool {
+        let mut left = &*assign.left;
+        if let Expr::Unary(ExprUnary {
+            op: UnOp::Deref(_),
+            expr,
+            ..
+        }) = left
+        {
+            left = expr;
+        }
+        let Expr::Path(path) = left else {
+            return false;
+        };
+        path.path
+            .get_ident()
+            .is_some_and(|name| self.ghost_names.contains(&name.to_string()))
     }
 
     /// An assignment to a ghost field of a struct that moves.
@@ -542,6 +861,12 @@ impl Body<'_> {
         let Some(site) = self.site_of(expr) else {
             return false;
         };
+        if site.result {
+            self.block_at(
+                expr,
+                "a call that returns a ghost value, outside a `let` of a tuple",
+            );
+        }
         self.emit(&site, None);
         self.walk_site(expr, &site.keep);
         true
@@ -652,6 +977,16 @@ impl<'ast> Visit<'ast> for Body<'_> {
 
     fn visit_expr(&mut self, node: &'ast Expr) {
         match node {
+            Expr::Tuple(tuple)
+                if self
+                    .src
+                    .range(tuple)
+                    .is_some_and(|r| self.result_tuples.contains_key(&r.start)) =>
+            {
+                let at = self.src.range(tuple).map_or(0, |r| r.start);
+                let in_block = self.result_tuples.get(&at).copied().unwrap_or(false);
+                self.emit_result(tuple, in_block);
+            }
             Expr::Call(_) | Expr::MethodCall(_) | Expr::Struct(_) => {
                 if !self.nested_site(node) {
                     if let Expr::MethodCall(call) = node {
@@ -789,6 +1124,32 @@ impl Body<'_> {
             }
         }
     }
+}
+
+/// The `return`s of a function body, outside its closures.
+struct ResultExits<'b, 'a> {
+    body: &'b mut Body<'a>,
+}
+
+impl<'b, 'a> ResultExits<'b, 'a> {
+    fn find(body: &'b mut Body<'a>, block: &Block) {
+        let mut finder = Self { body };
+        finder.visit_block(block);
+    }
+}
+
+impl<'ast> Visit<'ast> for ResultExits<'_, '_> {
+    fn visit_expr_return(&mut self, node: &'ast verus_syn::ExprReturn) {
+        match &node.expr {
+            Some(expr) => self.body.result_exit(expr, false),
+            None => self
+                .body
+                .block("a `return` with no value in a function with a ghost result"),
+        }
+        visit::visit_expr_return(self, node);
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
 }
 
 /// Where a clause starts.

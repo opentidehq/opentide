@@ -14,7 +14,9 @@ use super::attr::{self, Kind};
 use super::body::Body;
 use super::source::{Edit, Source, apply, remove_list_items};
 use super::validate::{Shape, plain_rust};
-use super::world::{Ctx, Refs, ghost_param, is_ghost_type, type_name};
+use super::world::{
+    Ctx, Refs, ghost_param, ghost_ref_param, ghost_result_tuple, is_ghost_type, type_name,
+};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use verus_syn::{
@@ -63,6 +65,8 @@ struct FnParts<'a> {
     item: Range<usize>,
     /// The type of the impl the function is in.
     self_name: Option<String>,
+    /// Whether the impl is of a trait, whose methods take no `with` clause.
+    in_trait: bool,
 }
 
 /// The converter of one file's items.
@@ -239,6 +243,7 @@ impl<'a> Converter<'a> {
         attrs: &[Attribute],
         edits: &mut Vec<Edit>,
         drop_dead_code: bool,
+        drop_unused: bool,
     ) -> Result<Attrs, Stay> {
         let mut verify: Vec<(String, Range<usize>)> = Vec::new();
         let mut first_other = None;
@@ -256,6 +261,12 @@ impl<'a> Converter<'a> {
                         && text.contains("verus_keep_ghost")
                         && text.contains("dead_code")
                     {
+                        edits.push(self.remove(&range));
+                    } else if drop_unused
+                        && text.contains("not(verus_keep_ghost)")
+                        && text.contains("unused_")
+                    {
+                        // The ghost parameter it excused is gone from a normal build.
                         edits.push(self.remove(&range));
                     } else {
                         first_other.get_or_insert(range.start);
@@ -335,7 +346,7 @@ impl<'a> Converter<'a> {
         if has_ghost_field() {
             return unhandled("a type with a ghost or tracked field");
         }
-        let read = self.attributes(attrs, &mut edits, matches!(shape, Shape::Data))?;
+        let read = self.attributes(attrs, &mut edits, matches!(shape, Shape::Data), false)?;
         if !read.placed {
             let at = read
                 .first_other
@@ -478,6 +489,7 @@ impl<'a> Converter<'a> {
             block: &function.block,
             item: range.clone(),
             self_name: None,
+            in_trait: false,
         };
         self.function(&parts, false)
     }
@@ -503,7 +515,20 @@ impl<'a> Converter<'a> {
             return unhandled("a tracked parameter or result");
         }
         let ghost_params = ghost_params_of(sig)?;
-        if !ghost_params.is_empty() && !self.ctx.with_fns.contains(&sig.ident.to_string()) {
+        let mut ghost_names: Vec<String> = Vec::new();
+        let result_tuple = ghost_result_tuple(sig);
+        if parts.in_trait && (!ghost_params.is_empty() || result_tuple.is_some()) {
+            return unhandled(
+                "a trait method with ghost parameters or a ghost result (`with` does not support traits)",
+            );
+        }
+        if (!ghost_params.is_empty() || result_tuple.is_some())
+            && (self.ctx.conflicts.contains(&sig.ident.to_string())
+                || self
+                    .ctx
+                    .shape_of(&sig.ident.to_string(), sig.inputs.len(), false)
+                    .is_none())
+        {
             return unhandled(
                 "ghost parameters, and a caller that stays in `verus!` (or elsewhere) passes them",
             );
@@ -511,7 +536,7 @@ impl<'a> Converter<'a> {
         let src = self.src;
         let range = &parts.item;
         let mut edits = Vec::new();
-        let read = self.attributes(parts.attrs, &mut edits, false)?;
+        let read = self.attributes(parts.attrs, &mut edits, false, !ghost_params.is_empty())?;
         let indent = src.indent_of(range.start);
 
         // The signature's last token before the contract.
@@ -528,6 +553,41 @@ impl<'a> Converter<'a> {
 
         // The return value's name goes into the attribute.
         let mut ret_name = None;
+        let mut result_line = None;
+        let mut result_names = None;
+        if let Some(tuple) = result_tuple {
+            // `(A, .., Ghost<T>)` is `A` and `-> out: Ghost<T>`.
+            let elems: Vec<&verus_syn::Type> = tuple.elems.iter().collect();
+            let count = elems.len();
+            let mut exec = Vec::new();
+            for elem in &elems[..count - 1] {
+                let Some(range) = src.range(*elem) else {
+                    return unhandled("a result type with no position");
+                };
+                exec.push(src.slice(&range).to_string());
+            }
+            let (Some(whole), Some(ghost)) = (src.range(tuple), src.range(elems[count - 1]))
+            else {
+                return unhandled("a result type with no position");
+            };
+            let name = match &sig.output {
+                ReturnType::Type(_, _, Some(named), _) => {
+                    src.range(&named.1).map(|r| src.slice(&r).to_string())
+                }
+                _ => None,
+            };
+            let out = name
+                .as_ref()
+                .map_or("ghost_out".to_string(), |n| format!("{n}_ghost"));
+            result_line = Some(format!("-> {out}: {}", src.slice(&ghost)));
+            result_names = Some((name, out, count));
+            let text = if exec.len() == 1 {
+                exec.remove(0)
+            } else {
+                format!("({})", exec.join(", "))
+            };
+            edits.push(Edit::replace(whole, text));
+        }
         if let ReturnType::Type(_, _, Some(named), ty) = &sig.output {
             let (paren, pat, _) = &**named;
             let (Some(open), Some(close), Some(ty_range), Some(pat_range)) = (
@@ -567,7 +627,7 @@ impl<'a> Converter<'a> {
                 items.push(src.range(arg));
             }
             if ghost_params.is_empty() {
-                None
+                result_line.as_ref().map(|_| Vec::new())
             } else {
                 let Some(open) = src.span(sig.paren_token.span.open()).map(|r| r.end) else {
                     return unhandled("a signature with no position");
@@ -588,10 +648,22 @@ impl<'a> Converter<'a> {
                     );
                 };
                 edits.extend(removals);
-                let texts: Vec<String> = ghost_params
-                    .iter()
-                    .map(|&at| src.slice(&ranges[at]).to_string())
-                    .collect();
+                let mut texts = Vec::new();
+                for &at in &ghost_params {
+                    let arg = &sig.inputs[at];
+                    if let Some(name) = ghost_ref_param(arg) {
+                        let verus_syn::FnArgKind::Typed(typed) = &arg.kind else {
+                            return unhandled("a ghost reference that is not a typed parameter");
+                        };
+                        let Some(ty) = src.range(&*typed.ty) else {
+                            return unhandled("a ghost reference with no position");
+                        };
+                        texts.push(format!("Tracked({name}): Tracked<{}>", src.slice(&ty)));
+                        ghost_names.push(name);
+                    } else {
+                        texts.push(src.slice(&ranges[at]).to_string());
+                    }
+                }
                 Some(texts)
             }
         };
@@ -611,22 +683,30 @@ impl<'a> Converter<'a> {
             {
                 return unhandled("a doc comment inside the contract");
             }
-            let region = if src.starts_line(clause_start) {
+            let mut region = if src.starts_line(clause_start) {
                 src.text[src.line_start(clause_start)..end].to_string()
             } else {
                 format!("{indent}    {}", &src.text[clause_start..end])
             };
+            if let Some((name, out, count)) = &result_names {
+                region = result_refs(&region, name.as_deref(), out, *count)?;
+            }
             edits.push(Edit::replace(sig_end..body_open, " "));
             contract = Some(match &with_clause {
-                Some(texts) => format!("{}\n{region}", with_lines(texts, indent)),
+                Some(texts) => format!(
+                    "{}\n{region}",
+                    with_lines(texts, result_line.as_deref(), indent)
+                ),
                 None => region,
             });
         } else if let Some(texts) = &with_clause {
-            contract = Some(with_lines(texts, indent));
+            contract = Some(with_lines(texts, result_line.as_deref(), indent));
         }
 
         // The body.
         let mut body = Body::new(src, self.ctx, parts.self_name.clone());
+        body.ghost_names.extend(ghost_names);
+        body.ghost_result = result_tuple.map(|tuple| tuple.elems.len());
         body.rewrite(parts.block);
         if let Some(why) = body.blockers.first() {
             return unhandled(why.clone());
@@ -677,10 +757,6 @@ impl<'a> Converter<'a> {
     fn impl_block(&mut self, block: &ItemImpl, range: &Range<usize>) -> Vec<Piece> {
         let src = self.src;
         let what = format!("impl {}", impl_name(block));
-        if block.trait_.is_some() {
-            self.stay_refs.merge(Refs::of_impl(block));
-            return self.stay(range, what, ("a trait impl stays whole".into(), false));
-        }
         if block.defaultness.is_some() || block.unsafety.is_some() || block.constness.is_some() {
             self.stay_refs.merge(Refs::of_impl(block));
             return self.stay(range, what, ("an unusual impl".into(), false));
@@ -700,6 +776,7 @@ impl<'a> Converter<'a> {
             return self.stay(range, what, ("an impl with no position".into(), false));
         };
 
+        let findings_before = self.findings.len();
         let mut main = Vec::new();
         let mut stay = Vec::new();
         let mut cursor = open.end;
@@ -720,6 +797,7 @@ impl<'a> Converter<'a> {
                             block: &function.block,
                             item: item_range.clone(),
                             self_name: type_name(&block.self_ty),
+                            in_trait: block.trait_.is_some(),
                         };
                         if function.defaultness.is_some() {
                             return unhandled("a `default` fn");
@@ -761,6 +839,19 @@ impl<'a> Converter<'a> {
             }
         }
         let tail = src.text[cursor..close.start].to_string();
+        if block.trait_.is_some() && !stay.is_empty() && !main.is_empty() {
+            // An impl of a trait cannot be written as two impls.
+            self.findings.truncate(findings_before);
+            self.stay_refs.merge(Refs::of_impl(block));
+            return self.stay(
+                range,
+                what,
+                (
+                    "a trait impl with an item that stays: it stays whole".into(),
+                    false,
+                ),
+            );
+        }
         if main.is_empty() {
             // Each item's finding says why; the block stays as it was.
             return vec![Piece {
@@ -864,7 +955,7 @@ fn ghost_params_of(sig: &Signature) -> Result<Vec<usize>, Stay> {
     use quote::ToTokens;
     let mut found = Vec::new();
     for (at, arg) in sig.inputs.iter().enumerate() {
-        if ghost_param(arg).is_some() {
+        if ghost_param(arg).is_some() || ghost_ref_param(arg).is_some() {
             found.push(at);
             continue;
         }
@@ -884,7 +975,14 @@ fn ghost_params_of(sig: &Signature) -> Result<Vec<usize>, Stay> {
             _ => "`Ghost` or `Tracked` inside a parameter's type",
         });
     }
-    if find_ghost(sig.output.to_token_stream()).is_some() {
+    let clean_result = ghost_result_tuple(sig).is_some_and(|tuple| {
+        tuple
+            .elems
+            .iter()
+            .take(tuple.elems.len() - 1)
+            .all(|elem| find_ghost(elem.to_token_stream()).is_none())
+    });
+    if !clean_result && find_ghost(sig.output.to_token_stream()).is_some() {
         return unhandled(
             "a ghost result (`Ghost` or `Tracked` in the return type): no `with` form yet",
         );
@@ -896,15 +994,71 @@ fn ghost_params_of(sig: &Signature) -> Result<Vec<usize>, Stay> {
 }
 
 /// A `with` clause's lines, as the first lines of a contract.
-fn with_lines(texts: &[String], indent: &str) -> String {
+fn with_lines(texts: &[String], result: Option<&str>, indent: &str) -> String {
     let mut out = format!("{indent}    with");
     for (at, text) in texts.iter().enumerate() {
         out.push_str(&format!(
             "\n{indent}        {text}{}",
-            if at + 1 < texts.len() { "," } else { "" }
+            if at + 1 < texts.len() || result.is_some() {
+                ","
+            } else {
+                ""
+            }
         ));
     }
+    if let Some(result) = result {
+        out.push_str(&format!("\n{indent}        {result}"));
+    }
     out
+}
+
+/// A contract over a result `r: (A, Ghost<T>)` says `r.0` and `r.1`; with the
+/// ghost value split off it says `r` and `r_ghost`. `count` is the number of
+/// elements the tuple had, `name` the result's name.
+fn result_refs(
+    region: &str,
+    name: Option<&str>,
+    ghost: &str,
+    count: usize,
+) -> Result<String, Stay> {
+    let Some(name) = name else {
+        return Ok(region.to_string());
+    };
+    let bytes = region.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = String::new();
+    let mut at = 0;
+    while at < region.len() {
+        let rest = &region[at..];
+        let starts_name = rest.starts_with(name)
+            && (at == 0 || (!word(bytes[at - 1]) && bytes[at - 1] != b'.'))
+            && rest.as_bytes().get(name.len()).is_none_or(|c| !word(*c));
+        if !starts_name {
+            let ch = rest.chars().next().map_or(1, char::len_utf8);
+            out.push_str(&rest[..ch]);
+            at += ch;
+            continue;
+        }
+        let after = &rest[name.len()..];
+        let digits: String = after
+            .strip_prefix('.')
+            .map(|tail| tail.chars().take_while(char::is_ascii_digit).collect())
+            .unwrap_or_default();
+        let Ok(field) = digits.parse::<usize>() else {
+            return unhandled(
+                "a contract that names a ghost-result function's whole result, not a part of it",
+            );
+        };
+        if field == count - 1 {
+            out.push_str(ghost);
+        } else if count == 2 {
+            out.push_str(name);
+        } else {
+            out.push_str(&format!("{name}.{field}"));
+        }
+        at += name.len() + 1 + digits.len();
+    }
+    Ok(out)
 }
 
 fn find_ghost(tokens: proc_macro2::TokenStream) -> Option<&'static str> {

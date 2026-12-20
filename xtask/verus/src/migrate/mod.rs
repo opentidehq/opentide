@@ -112,6 +112,7 @@ pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
     let mut world_refs = Refs::default();
     for text in world {
         for items in block_items(text)? {
+            ctx.index_world(&items);
             for item in &items {
                 world_refs.merge(Refs::of_item(item));
             }
@@ -133,8 +134,15 @@ pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
             refs.merge(std::mem::take(&mut outcome.refs));
         }
         let mut next = ctx.clone();
-        next.with_fns
-            .retain(|name| !failed.contains(name) && !refs.calls.contains(name));
+        let gone: Vec<String> = next
+            .with_fns
+            .keys()
+            .filter(|name| failed.contains(*name) || refs.calls.contains(*name))
+            .cloned()
+            .collect();
+        for name in gone {
+            next.stick(&name);
+        }
         next.structs
             .retain(|name, _| !failed.contains(name) && !refs.literals.contains(name));
         if next == ctx {
