@@ -61,8 +61,8 @@ verified = [
   # are no wildcard, a `*` or `?` after an even run of backslashes is one, and
   # the highlight's pieces and the check read the same positions (#4120).
   "opentide-sigma",
-  # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
-  # character it takes (#2647); datetimes and epochs: Hinnant's day count
+  # `check`: the RE2 rewrite of a pattern is `opentide_core::re2`'s (#4121,
+  # proved there; was proved here, #2647); datetimes and epochs: Hinnant's day count
   # is the plain one, the instant is increasing, the zone taken off once,
   # no overflow (#2646); `lexer`: the quote scan's memo answers as the scan
   # without it does, within one read per byte per delimiter (#2639).
@@ -79,8 +79,8 @@ verified = [
   "opentide-kuery",
   # `check::support`: windows and counts saturate at u64::MAX, never a
   # fallback; `format_minutes` reads back through `duration` (#2642); the
-  # RE2 rewrite of a pattern panics on none, and keeps every character it
-  # takes (#2647); `lexer`: the string, regular expression and block comment
+  # RE2 rewrite of a pattern is `opentide_core::re2`'s (#4121, proved there;
+  # was proved here, #2647); `lexer`: the string, regular expression and block comment
   # scans' memo answers as the scans without it do, within one read per
   # byte per scanner (#2639).
   "opentide-yaral",
@@ -122,6 +122,10 @@ verified = [
   # size budgets whatever the macros, the expanded text maps back into the
   # search (`source_offset`, `piece_at`), and `file_cycle`'s walk returns only
   # cycles and ends (#4119).
+  # `re2`: the one reader of RE2 syntax (Exabeam, YARA-L, Sigma): a rewrite
+  # that panics on none and keeps every literal character, and a strict
+  # reader that refuses a counted repetition over 1000, alone or nested
+  # (#4121).
   "opentide-core",
   # The dataset container: the header `header` reads is the one the build
   # writes, from any input, and a decode is the header's length (#2610).
