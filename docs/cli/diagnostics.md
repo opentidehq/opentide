@@ -358,7 +358,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_regex_unsupported`](#graylog_regex_unsupported) | A Graylog regex uses syntax Lucene's regex engine does not have. |
 | [`graylog_request_failed`](#graylog_request_failed) | A Graylog request failed for a reason the failure table does not name. |
 | [`graylog_schedule`](#graylog_schedule) | A Graylog block's schedule is invalid. |
-| [`graylog_schema_field`](#graylog_schema_field) | A field in a Graylog query is one or two letters away from a field of the Graylog Schema, and is not that field. |
+| [`graylog_schema_field`](#graylog_schema_field) | A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field. |
 | [`graylog_tenant_unauthorized`](#graylog_tenant_unauthorized) | A Graylog tenant refused the access token. |
 | [`graylog_tenant_unreachable`](#graylog_tenant_unreachable) | A Graylog tenant did not answer. |
 | [`graylog_title_duplicate`](#graylog_title_duplicate) | Two enabled Graylog blocks resolve to one event definition title. |
@@ -6382,7 +6382,7 @@ Set `streams` on the block, or default `streams` on the tenant's `[tenants.setup
 
 A regex, wildcard or range applies to Graylog's analysed message field.
 
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. `message` and `full_message` are tokenised and lower-cased, so a regex or wildcard matches single tokens, never the whole value.
+Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. `message`, `full_message` and the Graylog Schema's `text/standard` fields (`http_url_analyzed`, `http_user_agent_analyzed`) are tokenised and lower-cased, so a regex or wildcard matches single tokens, never the whole value.
 
 ### Example
 
@@ -6884,9 +6884,9 @@ Fix the key the finding names: with `cron`, also set `window` (`schedule: {cron:
 
 ## graylog_schema_field
 
-A field in a Graylog query is one or two letters away from a field of the Graylog Schema, and is not that field.
+A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field.
 
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`, at the field name, with the schema field it is close to as the suggestion. Graylog Illuminate normalises log sources to the Graylog Schema, so a misspelt schema field matches nothing. The schema is open: a name far from every schema field is a custom field and is not reported, and neither are Graylog's built-in message fields, `_exists_` or a name with a wildcard. A name is a near miss within one edit, or two edits from 16 characters, ignoring case. This is the offline counterpart of `graylog_unknown_field`, which the tenant reports when no index maps the field.
+Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`, at the field name, with the schema field it is close to as the suggestion. Graylog Illuminate normalises log sources to the Graylog Schema, so a misspelt schema field matches nothing. The schema is open: a name far from every schema field is a custom field and is not reported, and neither are Graylog's built-in message fields, `_exists_` or a name with a wildcard. A name is a near miss when it is the schema field in another case, or one edit from it (a swapped pair is one edit), and is not likely a field of its own: a plural or singular of the field (`source_ips`), the field without or with an underscore (`username`), the HTTP header's spelling `http_referer`, a digit added or changed, and a letter added, removed or replaced in a word of four letters or fewer (`event_id` beside `event_uid`) are not reported. This is the offline counterpart of `graylog_unknown_field`, which the tenant reports when no index maps the field.
 
 ### Example
 

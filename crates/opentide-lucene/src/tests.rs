@@ -597,7 +597,7 @@ fn graylog_schema_field_suggests_the_schema_field() {
     assert!(d[0].message.contains("`soruce_ip`") && d[0].message.contains("`source_ip`"));
     // Each misspelt name is reported where it stands.
     let d = only(
-        "user_nmae:a AND (destination_ipp:1.1.1.1 OR NOT user_name:b)",
+        "user_nmae:a AND (destinaton_ip:1.1.1.1 OR NOT user_name:b)",
         codes::GRAYLOG_SCHEMA_FIELD,
     );
     assert_eq!(
@@ -618,6 +618,9 @@ fn graylog_schema_field_leaves_valid_and_custom_fields_alone() {
         "_exists_:soruce_ip AND timestamp:[2024-01-01 TO 2024-02-01]",
         // Custom fields, far from every schema field.
         "my_custom_field:a AND EventID:4624 AND winlogbeat_winlog_event_id:1",
+        // Custom fields one edit from a schema field that name something else.
+        "event_id:4624 AND username:admin AND source_ips:1.1.1.1 AND http_referer:x",
+        "user_sid:S-1-5-18 AND process_guid:x AND destination_ipv6:1 AND gl2_event_category:x",
         // A wildcard in the name is a pattern, not a misspelling.
         "source_i*:1 AND soruce_?p:1",
         // Bare terms and phrases have no field.

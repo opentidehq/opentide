@@ -112,11 +112,12 @@ fn entity_summary(entity: &str) -> &'static str {
         .map_or("a field of the schema", |(_, summary)| summary)
 }
 
-/// The field a name is a near miss of: one edit away, two from 16
-/// characters (strsim's optimal string alignment distance, a swapped pair one
-/// edit, ignoring case), chosen among those by the shared rule
-/// ([`opentide_core::suggest::best`]). A name far from every field is a
-/// custom field, and is left alone.
+/// The field a name is a near miss of: the same name in another case, or one
+/// edit away (strsim's optimal string alignment distance, a swapped pair one
+/// edit), chosen among those by the shared rule
+/// ([`opentide_core::suggest::best`]). A message may hold any field, so a name
+/// one edit away that is likely another field of its own is not a near miss
+/// ([`another_name`]), and a name further from every field is custom.
 pub fn near_miss(name: &str) -> Option<&'static Field> {
     if name.is_empty()
         || name == "_exists_"
@@ -127,13 +128,82 @@ pub fn near_miss(name: &str) -> Option<&'static Field> {
         return None;
     }
     let lower = name.to_lowercase();
-    let limit = if lower.len() >= 16 { 2 } else { 1 };
     let near = fields()
         .iter()
-        .filter(|f| f.name.len().abs_diff(lower.len()) <= limit)
-        .filter(|f| strsim::osa_distance(&lower, &f.name) <= limit)
+        .filter(|f| f.name.len().abs_diff(lower.len()) <= 1)
+        .filter(|f| match strsim::osa_distance(&lower, &f.name) {
+            0 => true,
+            1 => !another_name(&lower, &f.name),
+            _ => false,
+        })
         .map(|f| f.name.as_str());
     field(opentide_core::suggest::best(name, near)?)
+}
+
+/// Whether `name`, one edit from the schema field `field` (both lower case),
+/// is likely a field of its own rather than a typo: Graylog fields are open,
+/// and pipelines, extractors and Beats name theirs freely.
+///
+/// - an inflection either way: a plural (`source_ips`, `associated_hashes`)
+///   or a singular (`pan_flag` of `pan_flags`), a participle (`-d`);
+/// - the field without or with an underscore (`username`, `sourceip`);
+/// - the HTTP header's spelling (`http_referer` of `http_referrer`);
+/// - a digit added, removed or replaced (`user_sid_authority` of
+///   `user_sid_authority1`);
+/// - a letter added, removed or replaced in a word of four letters or fewer
+///   (`event_id` of `event_uid`, `user_sid` of `user_id`, `user_mail` of
+///   `user_email`): short words make other words too often. A swapped pair
+///   there is still a typo (`user_nmae`).
+fn another_name(name: &str, field: &str) -> bool {
+    let squeezed = |s: &str| s.replace('_', "");
+    inflected(name, field)
+        || inflected(field, name)
+        || squeezed(name) == squeezed(field)
+        || name.replace("referer", "referrer") == field
+        || short_or_digit_edit(name.as_bytes(), field.as_bytes())
+}
+
+/// Whether `long` is `short` inflected: a plural (`-s`, `-es`) or a past
+/// participle (`-d` after `e`).
+fn inflected(long: &str, short: &str) -> bool {
+    long.strip_suffix('s') == Some(short)
+        || long.strip_suffix("es") == Some(short)
+        || (short.ends_with('e') && long.strip_suffix('d') == Some(short))
+}
+
+/// Whether the one edit between `a` and `b` touches a digit, or adds,
+/// removes or replaces a letter in a word (between underscores) of four
+/// letters or fewer, measured in the shorter name. A swapped pair is
+/// neither.
+fn short_or_digit_edit(a: &[u8], b: &[u8]) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let prefix = short.iter().zip(long).take_while(|(x, y)| x == y).count();
+    let suffix = short[prefix..]
+        .iter()
+        .rev()
+        .zip(long[prefix..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (cut, kept) = (
+        &short[prefix..short.len() - suffix],
+        &long[prefix..long.len() - suffix],
+    );
+    if cut.len() > 1 || kept.len() > 1 {
+        // A swapped pair (or more than one edit): a typo.
+        return false;
+    }
+    if cut.iter().chain(kept).any(u8::is_ascii_digit) {
+        return true;
+    }
+    let start = short[..prefix]
+        .iter()
+        .rposition(|&c| c == b'_')
+        .map_or(0, |p| p + 1);
+    let end = short[prefix..]
+        .iter()
+        .position(|&c| c == b'_')
+        .map_or(short.len(), |p| prefix + p);
+    end - start <= 4
 }
 
 /// `graylog_schema_field` on a `field_name` node that misspells a schema field.
@@ -233,6 +303,7 @@ mod tests {
         assert_eq!(field("source_as_number").unwrap().entity, "source");
         assert_eq!(field("pan_dev_group_level_4").unwrap().origin, "vendor");
         assert_eq!(field("gim_event_type_code").unwrap().origin, "gim");
+        assert_eq!(field("gim_tags").unwrap().entity, "gim");
         assert_eq!(field("file_company").unwrap().kind, "unspecified");
     }
 
@@ -257,30 +328,108 @@ mod tests {
     #[test]
     fn near_misses_suggest_the_field() {
         assert_eq!(near_miss("soruce_ip").unwrap().name, "source_ip");
-        assert_eq!(near_miss("source_ipp").unwrap().name, "source_ip");
-        assert_eq!(near_miss("user_nme").unwrap().name, "user_name");
+        assert_eq!(near_miss("sorce_ip").unwrap().name, "source_ip");
+        assert_eq!(
+            near_miss("netwrk_protocol").unwrap().name,
+            "network_protocol"
+        );
+        assert_eq!(
+            near_miss("destinaton_port").unwrap().name,
+            "destination_port"
+        );
+        // A swapped pair in a short word is still a typo.
+        assert_eq!(near_miss("user_nmae").unwrap().name, "user_name");
+        assert_eq!(near_miss("source_pi").unwrap().name, "source_ip");
         // Case alone is a near miss: Graylog's field names are case-sensitive.
         assert_eq!(near_miss("Source_IP").unwrap().name, "source_ip");
     }
 
     #[test]
-    fn the_threshold_is_one_edit_and_two_from_sixteen_characters() {
-        // One edit, a 9-character name.
-        assert!(near_miss("user_nmae").is_some());
-        // Two edits in a short name: a custom field.
-        assert!(near_miss("usr_nme").is_none());
-        // `network_forwarded_ip` is 20 characters: two edits.
-        assert_eq!(
-            near_miss("netwrk_forwardd_ip").unwrap().name,
-            "network_forwarded_ip"
-        );
-        // 15 characters (`http_user_agent`) allow one edit only.
-        assert!(near_miss("http_usr_agnt").is_none());
-        assert!(near_miss("http_user_agnt").is_some());
-        // Exactly 16 characters allow two (`http_user_agent_os` is 18).
-        assert!(near_miss("http_usr_agent_s").is_some());
-        // Three edits in a long name.
-        assert!(near_miss("netwrk_forwardd_i").is_none());
+    fn the_threshold_is_one_edit() {
+        assert!(near_miss("http_user_agnet").is_some());
+        // Two edits, however long the name.
+        assert!(near_miss("netwrk_forwardd_ip").is_none());
+        assert!(near_miss("destination_ipv6").is_none());
+        assert!(near_miss("destination_host").is_none());
+        assert!(near_miss("gl2_event_category").is_none());
+        assert!(near_miss("network_bytes_in").is_none());
+    }
+
+    /// Names pipelines, extractors, Beats and GELF senders use, one edit from a
+    /// schema field: each is a field of its own (#4134's review).
+    #[test]
+    fn a_name_that_is_another_word_is_not_a_near_miss() {
+        for name in [
+            // Plurals and singulars.
+            "source_ips",
+            "destination_ports",
+            "user_names",
+            "event_codes",
+            "http_methods",
+            "file_names",
+            "associated_hashes",
+            "http_header",
+            "network_packet",
+            "pan_flag",
+            "http_user_agents",
+            // Without the underscore, or in another case without it.
+            "username",
+            "userid",
+            "sourceip",
+            "ProcessName",
+            // The HTTP header's spelling.
+            "http_referer",
+            // A digit.
+            "user_sid_authority",
+            "pan_dev_group_level_5",
+            // A letter more, less or other in a short word.
+            "event_id",
+            "user_sid",
+            "process_guid",
+            "user_mail",
+            "host_os",
+            "source_ipp",
+            "user_nme",
+        ] {
+            assert!(
+                near_miss(name).is_none(),
+                "{name}: {:?}",
+                near_miss(name).map(|f| &f.name)
+            );
+        }
+    }
+
+    #[test]
+    fn inflections_go_both_ways() {
+        assert!(inflected("source_ips", "source_ip"));
+        assert!(inflected("associated_hashes", "associated_hash"));
+        assert!(inflected("event_created", "event_create"));
+        assert!(!inflected("event_create", "event_created"));
+        assert!(!inflected("event_createx", "event_create"));
+        assert!(!inflected("event_creatnd", "event_creatn"));
+    }
+
+    #[test]
+    fn a_short_word_or_a_digit_edit_is_another_name() {
+        // Inserted, removed or replaced in a word of four letters or fewer.
+        assert!(short_or_digit_edit(b"event_id", b"event_uid"));
+        assert!(short_or_digit_edit(b"event_uid", b"event_id"));
+        assert!(short_or_digit_edit(b"user_type", b"user_typo"));
+        // Five letters: a typo.
+        assert!(!short_or_digit_edit(b"user_email", b"user_emial"));
+        assert!(!short_or_digit_edit(b"user_emaill", b"user_email"));
+        // The word is measured in the shorter name: `emal` has four letters.
+        assert!(short_or_digit_edit(b"user_emal", b"user_email"));
+        assert!(!short_or_digit_edit(b"sorce_ip", b"source_ip"));
+        // A swapped pair is a typo, in a short word too.
+        assert!(!short_or_digit_edit(b"user_nmae", b"user_name"));
+        // A digit, in a long word.
+        assert!(short_or_digit_edit(b"authority", b"authority1"));
+        assert!(short_or_digit_edit(b"authority2", b"authority1"));
+        // A word at the start and at the end.
+        assert!(short_or_digit_edit(b"usr_category", b"user_category"));
+        assert!(!short_or_digit_edit(b"sorce_category", b"source_category"));
+        assert!(short_or_digit_edit(b"category_usr", b"category_user"));
     }
 
     #[test]
