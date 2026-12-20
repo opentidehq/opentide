@@ -17,7 +17,8 @@
 //!    erased, so what is compiled is what shipped before. Read as the same,
 //!    because they change what the compiler says and not what it builds:
 //!    doc comments and `expect`/`allow` attributes; the empty blocks a normal
-//!    build leaves where a proof block stood (and a `;` after a loop); and the
+//!    build leaves where a proof block stood (and a `;` after a loop, and a
+//!    `;` alone where a `proof! { .. }` statement stood); and the
 //!    braces `rustfmt` puts round a closure's or a match arm's body. Anything
 //!    else, an attribute included, is a difference.
 
@@ -221,6 +222,11 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
                     if inner.label.is_none()
                         && inner.attrs.is_empty()
                         && inner.block.stmts.is_empty()
+            ) && !matches!(
+                // A `;` alone: where a `proof! { .. }` statement stood.
+                stmt,
+                verus_syn::Stmt::Expr(verus_syn::Expr::Verbatim(tokens), Some(_))
+                    if tokens.is_empty()
             )
         });
     }
@@ -259,7 +265,9 @@ pub fn items_of(expanded: &str) -> Result<BTreeMap<String, usize>> {
                         );
                         *out.entry(key).or_default() += 1;
                     }
-                    if block.items.is_empty() {
+                    // An inherent impl of nothing (the ghost items it held are
+                    // erased) defines nothing.
+                    if block.items.is_empty() && block.trait_.is_some() {
                         *out.entry(format!("{path}impl {header} => ")).or_default() += 1;
                     }
                 }

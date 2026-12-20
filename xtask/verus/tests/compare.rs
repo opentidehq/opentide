@@ -181,3 +181,15 @@ fn braces_rustfmt_puts_round_a_closure_or_an_arm_body_are_not_differences() {
     .unwrap();
     assert!(!item_differences(&work, &after).is_empty());
 }
+
+#[test]
+fn a_semicolon_where_a_proof_statement_stood_and_an_empty_inherent_impl_are_not_differences() {
+    let before = items_of("struct S;\nimpl S { fn g(&self) -> u8 { let x = 1; x } }\n").unwrap();
+    let after = items_of("struct S;\nimpl S { fn g(&self) -> u8 { let x = 1; ; x } }\nimpl S {}\n")
+        .unwrap();
+    assert!(item_differences(&before, &after).is_empty());
+    // An empty trait impl is a statement about the type: it is kept.
+    let marker = items_of("struct S;\nimpl Copy for S {}\n").unwrap();
+    let none = items_of("struct S;\n").unwrap();
+    assert!(!item_differences(&none, &marker).is_empty());
+}

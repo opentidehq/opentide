@@ -159,7 +159,7 @@ pub fn loop_clauses_in_order(region: &str) -> String {
         return region.to_string();
     }
     let mut out: Vec<String> = Vec::new();
-    for word in 0..WORDS.len() {
+    for (word, keyword_text) in WORDS.iter().enumerate() {
         let mut first_of_kind = true;
         for (_, body) in clauses.iter().filter(|(w, _)| *w == word) {
             let mut body: Vec<String> = body.iter().map(|l| (*l).to_string()).collect();
@@ -167,7 +167,7 @@ pub fn loop_clauses_in_order(region: &str) -> String {
                 first_of_kind = false;
             } else if let Some(head) = body.first_mut() {
                 // The keyword is already written: this clause continues it.
-                let rest = head.trim_start()[WORDS[word].len()..]
+                let rest = head.trim_start()[keyword_text.len()..]
                     .trim_start()
                     .to_string();
                 if rest.is_empty() {
