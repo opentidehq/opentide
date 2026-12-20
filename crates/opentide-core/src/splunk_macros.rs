@@ -2889,5 +2889,28 @@ proof fn lemma_walk_end(ps: Seq<Piece>, len: int, n: int, at: int, ain: usize, a
     lemma_shift_upto(ps, ps.len() as int, at);
 }
 
+/// A piece that holds `at`, whatever its depth, is in an outermost piece that
+/// holds it, of the same call: `piece_at` and `source_offset` agree, the
+/// offset being that call's start.
+proof fn lemma_piece_in_outer(ps: Seq<Piece>, len: int, n: int, i: int, at: int)
+    requires
+        map_wf(ps, len, n),
+        0 <= i < ps.len(),
+        held(ps[i], at),
+    ensures
+        exists|k: int|
+            0 <= k < ps.len() && is_outer(#[trigger] ps[k]) && held(ps[k], at)
+                && ps[k].call == ps[i].call,
+{
+    if is_outer(ps[i]) {
+        assert(is_outer(ps[i]) && held(ps[i], at) && ps[i].call == ps[i].call);
+    } else {
+        let k = choose|k: int|
+            0 <= k < i && is_outer(#[trigger] ps[k]) && ps[k].range.start <= ps[i].range.start
+                && ps[i].range.end <= ps[k].range.end && ps[k].call == ps[i].call;
+        assert(0 <= k < ps.len() && is_outer(ps[k]) && held(ps[k], at) && ps[k].call == ps[i].call);
+    }
+}
+
 } // verus!
 
