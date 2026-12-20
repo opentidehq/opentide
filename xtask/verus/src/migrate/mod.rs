@@ -258,7 +258,7 @@ pub fn migrate_scoped(
                 }
                 ctx.structs.retain(|name, fields| {
                     (!refs.literals.contains(name)
-                        && !fields.iter().any(|field| refs.borrowed.contains(field)))
+                        && !fields.iter().any(|field| refs.fields.contains(field)))
                         || own.is_some_and(|o| shadowed(o, name))
                 });
             }

@@ -358,9 +358,10 @@ pub struct Refs {
     pub calls: BTreeSet<String>,
     /// The structs built by a literal.
     pub literals: BTreeSet<String>,
-    /// The fields borrowed as `&x.f` or `&mut x.f`: a ghost field among them
-    /// is read in exec code that a normal build still compiles.
-    pub borrowed: BTreeSet<String>,
+    /// The fields named in the exec code (not in a proof block, an assert, a
+    /// contract or an invariant): a ghost field among them is named in code
+    /// that a normal build still compiles.
+    pub fields: BTreeSet<String>,
 }
 
 impl Refs {
@@ -368,7 +369,7 @@ impl Refs {
     pub fn merge(&mut self, other: Self) {
         self.calls.extend(other.calls);
         self.literals.extend(other.literals);
-        self.borrowed.extend(other.borrowed);
+        self.fields.extend(other.fields);
     }
 
     /// The names an item defines: its functions and methods in `calls`, its
@@ -491,13 +492,41 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         visit::visit_expr_method_call(self, node);
     }
 
-    fn visit_expr_reference(&mut self, node: &'ast verus_syn::ExprReference) {
-        if let Expr::Field(field) = &*node.expr
-            && let verus_syn::Member::Named(name) = &field.member
-        {
-            self.refs.borrowed.insert(name.to_string());
+    fn visit_expr_field(&mut self, node: &'ast verus_syn::ExprField) {
+        if let verus_syn::Member::Named(name) = &node.member {
+            self.refs.fields.insert(name.to_string());
         }
-        visit::visit_expr_reference(self, node);
+        visit::visit_expr_field(self, node);
+    }
+
+    // What a normal build does not compile.
+    fn visit_signature_spec(&mut self, _: &'ast verus_syn::SignatureSpec) {}
+
+    fn visit_assert(&mut self, _: &'ast verus_syn::Assert) {}
+
+    fn visit_assert_forall(&mut self, _: &'ast verus_syn::AssertForall) {}
+
+    fn visit_assume(&mut self, _: &'ast verus_syn::Assume) {}
+
+    fn visit_local(&mut self, node: &'ast verus_syn::Local) {
+        if node.ghost.is_none() && node.tracked.is_none() {
+            visit::visit_local(self, node);
+        }
+    }
+
+    fn visit_expr_unary(&mut self, node: &'ast verus_syn::ExprUnary) {
+        if !matches!(node.op, verus_syn::UnOp::Proof(_)) {
+            visit::visit_expr_unary(self, node);
+        }
+    }
+
+    fn visit_expr_while(&mut self, node: &'ast verus_syn::ExprWhile) {
+        self.visit_expr(&node.cond);
+        self.visit_block(&node.body);
+    }
+
+    fn visit_expr_loop(&mut self, node: &'ast verus_syn::ExprLoop) {
+        self.visit_block(&node.body);
     }
 
     fn visit_expr_struct(&mut self, node: &'ast ExprStruct) {

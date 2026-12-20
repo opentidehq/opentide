@@ -785,3 +785,25 @@ fn a_ghost_field_borrowed_by_code_that_stays_keeps_its_struct() {
     assert!(text[block..].contains("struct S {"), "{text}");
     assert!(!text.contains("verus_keep_ghost_body"), "{text}");
 }
+
+#[test]
+fn a_ghost_field_assigned_outside_a_proof_by_code_that_stays_keeps_its_struct() {
+    let text = out(concat!(
+        "struct S {\n    n: u8,\n    reads: Ghost<int>,\n}\n\n",
+        "fn probe(x: u8, Ghost(t): Ghost<int>) -> u8 {\n    x\n}\n\n",
+        "fn bad(s: &mut S) -> u8 {\n    if probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    s.reads = Ghost(1);\n    s.n\n}\n",
+    ));
+    let block = text.find("verus! {").unwrap();
+    assert!(text[block..].contains("struct S {"), "{text}");
+}
+
+#[test]
+fn a_ghost_field_named_only_in_a_proof_or_a_contract_does_not_keep_its_struct() {
+    let text = out(concat!(
+        "struct S {\n    n: u8,\n    reads: Ghost<int>,\n}\n\n",
+        "fn probe(x: u8, Ghost(t): Ghost<int>) -> u8 {\n    x\n}\n\n",
+        "fn bad(s: &mut S) -> (r: u8)\n    ensures s.reads@ == 1,\n{\n    if probe(1, Ghost(0)) == 1 {\n        return 1;\n    }\n    proof {\n        assert(s.reads@ >= 0);\n    }\n    s.n\n}\n",
+    ));
+    let block = text.find("verus! {").unwrap();
+    assert!(!text[block..].contains("struct S {"), "{text}");
+}
