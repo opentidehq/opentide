@@ -1265,7 +1265,6 @@ impl Encoder {
     }
 }
 
-
 /// The starts of `tokens`, in order.
 pub open spec fn tok_starts(tokens: Seq<HighlightToken>) -> Seq<(int, int)> {
     tokens.map_values(|t: HighlightToken| tok_start(t))
@@ -1359,10 +1358,10 @@ fn order_tokens(tokens: &mut Vec<HighlightToken>)
     ensures
         final(tokens)@.to_multiset() == old(tokens)@.to_multiset(),
         forall|i: int, j: int|
-            0 <= i < j < final(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span.start
-                <= (#[trigger] final(tokens)@[j]).span.start,
-        forall|text: Seq<char>|
-            #[trigger] all_placed(text, old(tokens)@) ==> sorted_starts(tok_starts(final(tokens)@)),
+            0 <= i < j < final(tokens)@.len() ==> (#[trigger] final(tokens)@[i]).span.start <= (
+            #[trigger] final(tokens)@[j]).span.start,
+        forall|text: Seq<char>| #[trigger]
+            all_placed(text, old(tokens)@) ==> sorted_starts(tok_starts(final(tokens)@)),
 {
     broadcast use vstd::laws_cmp::group_laws_cmp;
     broadcast use vstd::seq_lib::to_multiset_contains;
@@ -1374,8 +1373,8 @@ fn order_tokens(tokens: &mut Vec<HighlightToken>)
         { (t.span.start as u128) * 4294967296 + t.token_type as u128 };
     tokens.as_mut_slice().sort_by_key(key);
     proof {
-        assert forall|i: int, j: int| 0 <= i < j < tokens@.len() implies (#[trigger] tokens@[i]).span.start
-            <= (#[trigger] tokens@[j]).span.start by {
+        assert forall|i: int, j: int| 0 <= i < j < tokens@.len() implies (
+        #[trigger] tokens@[i]).span.start <= (#[trigger] tokens@[j]).span.start by {
             let (x, y) = (tokens@[i], tokens@[j]);
             assert(key.ensures((&x,), sort_key(x.span.start, x.token_type)));
             assert(key.ensures((&y,), sort_key(y.span.start, y.token_type)));
