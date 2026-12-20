@@ -1416,8 +1416,9 @@ fn engine_findings(
                 *extra = elastic::maxspan_advisories(source, configurations, inj);
             }
             if let Some(indices) = elastic::ecs_indices(configurations, &inj.field_path) {
+                let category_field = elastic::eql_category_field(configurations, &inj.field_path);
                 let ecs = opentide_ecs::with_declared_fields(&indices, || {
-                    opentide_eql::ecs_diagnostics(&inj.inner)
+                    opentide_eql::ecs_diagnostics_for(&inj.inner, category_field)
                 });
                 opentide_ecs::merge(&mut r.diagnostics, ecs);
             }

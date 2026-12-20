@@ -8,6 +8,7 @@
 )]
 
 use super::*;
+use crate::catalog::Catalog;
 use crate::check;
 use opentide_core::{Severity, codes};
 
@@ -963,8 +964,335 @@ fn an_exact_value_an_unknown_one_and_the_other_operators_are_not() {
     assert_clean("event.type = 5");
     assert_clean("event.type = event.category");
     assert_clean("other.type = 'process creation'");
-    assert_clean("event.types = 'process creation'");
+    assert_clean("event.kind = 'process creation'");
     assert_clean("event.type[*] = 'process creation'");
+}
+
+// ---- s1ql_field_near_miss ------------------------------------------------------------------
+
+/// The diagnostics of `source`: (code, severity, suggestion, the text of the range).
+fn hints(source: &str) -> Vec<(String, Severity, Option<String>, String)> {
+    let lines = LineIndex::new(source);
+    analyze(source)
+        .diagnostics
+        .into_iter()
+        .map(|d| {
+            let text = source[lines.offset(d.range.start)..lines.offset(d.range.end)].to_owned();
+            (d.code, d.severity, d.suggestion, text)
+        })
+        .collect()
+}
+
+/// Asserts that `source` has exactly one finding, the hint for `written`, suggesting `meant`.
+#[track_caller]
+fn assert_near_miss(source: &str, written: &str, meant: &str) {
+    assert_eq!(
+        hints(source),
+        [(
+            codes::S1QL_FIELD_NEAR_MISS.to_owned(),
+            Severity::Hint,
+            Some(meant.to_owned()),
+            written.to_owned()
+        )],
+        "{source:?}"
+    );
+}
+
+#[test]
+fn a_field_one_edit_from_a_catalogued_one_is_a_hint_with_the_suggestion() {
+    // A transposition, a deletion, an insertion, a substitution, a case slip: one edit each.
+    assert_near_miss(
+        "src.process.nmae = 'cmd.exe'",
+        "src.process.nmae",
+        "src.process.name",
+    );
+    assert_near_miss(
+        "src.process.nam = 'cmd.exe'",
+        "src.process.nam",
+        "src.process.name",
+    );
+    assert_near_miss(
+        "src.process.namee = 'cmd.exe'",
+        "src.process.namee",
+        "src.process.name",
+    );
+    assert_near_miss(
+        "src.process.namx = 'cmd.exe'",
+        "src.process.namx",
+        "src.process.name",
+    );
+    assert_near_miss(
+        "src.process.Name = 'cmd.exe'",
+        "src.process.Name",
+        "src.process.name",
+    );
+    assert_near_miss(
+        "endpoint.nam contains 'dc'",
+        "endpoint.nam",
+        "endpoint.name",
+    );
+    // `suggests Replacement`: the suggestion is the name to write in its place.
+    assert_eq!(
+        codes::suggestion_kind(codes::S1QL_FIELD_NEAR_MISS),
+        Some(codes::SuggestionKind::Replacement)
+    );
+}
+
+#[test]
+fn the_hint_is_never_an_error_or_a_warning_and_follows_the_nearest_field() {
+    let report = report("src.process.nmae = 'x'");
+    assert_eq!(
+        report,
+        [(codes::S1QL_FIELD_NEAR_MISS.to_owned(), Severity::Hint)]
+    );
+    // `src.process.pid` and `src.process.uid` are both one edit from `src.process.pxd`'s
+    // neighbours; of the catalogued fields within the bound the shared rule picks the
+    // nearest start: a name one edit from two fields suggests the better-matching one.
+    let result = hints("tgt.process.pid2 = 1");
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].2.as_deref(), Some("tgt.process.pid"));
+}
+
+#[test]
+fn the_bound_is_one_edit_and_two_from_sixteen_characters() {
+    // 15 characters: one edit is a hint, two are not.
+    assert_eq!("src.process.pid".len(), 15);
+    assert_near_miss("src.process.pix = 1", "src.process.pix", "src.process.pid");
+    assert_clean("src.process.pxx = 1");
+    // The written name's length decides: 15 characters, two edits from a 16-character field.
+    assert_eq!("tgt.process.nam".len(), 15);
+    assert_near_miss("tgt.process.nam = 1", "tgt.process.nam", "tgt.process.name");
+    assert_eq!("tgt.process.na".len(), 14);
+    assert_clean("tgt.process.na = 1");
+    // 16 characters, two edits (a swap and a substitution): a hint.
+    assert_eq!("tgt.process.nmaa".len(), 16);
+    assert_near_miss(
+        "tgt.process.nmaa = 1",
+        "tgt.process.nmaa",
+        "tgt.process.name",
+    );
+    // 17 characters, two insertions: a hint; three are not.
+    assert_near_miss(
+        "src.process.pidxx = 1",
+        "src.process.pidxx",
+        "src.process.pid",
+    );
+    assert_clean("src.process.pidxxx = 1");
+    // Two edits and the lengths differ by two: the length screen keeps it.
+    assert_near_miss(
+        "src.process.cmdlinexx = 1",
+        "src.process.cmdlinexx",
+        "src.process.cmdline",
+    );
+}
+
+#[test]
+fn a_catalogued_field_and_a_name_that_is_not_near_one_have_no_hint() {
+    for field in &Catalog::cached().fields {
+        let source = format!("{} = 1", field.name);
+        assert_eq!(hints(&source), [], "{source}");
+    }
+    // Third-party and custom fields: far from every catalogued name.
+    assert_clean("vendor.custom.field = 'x'");
+    assert_clean("EventType = 'Process Creation' AND TgtProcName contains 'cmd.exe'");
+    assert_clean("a.b = 1");
+}
+
+#[test]
+fn a_name_under_a_catalogued_prefix_is_not_a_near_miss_of_it() {
+    // Objects the catalogue lists fields under: a child it does not list is a field of its own.
+    assert_clean("src.process.integrityLevel = 'x'");
+    assert_clean("tgt.process.parent.name = 'x'");
+    assert_clean("event.network.sourcePort = 1");
+    assert_clean("endpoint.vendor.custom = 1");
+    assert_clean("winEventLog.data.event.eventData.targetUserName = 'x'");
+    assert_clean("indicator.metadata.tactics = 'x'");
+    // Only a near miss of a sibling is reported.
+    assert_near_miss(
+        "event.network.directon = 'x'",
+        "event.network.directon",
+        "event.network.direction",
+    );
+}
+
+#[test]
+fn a_one_segment_name_is_a_field_only_where_a_comparison_or_a_field_set_says_so() {
+    // A bare word is a text search, and `message` is a word.
+    assert_clean("messages");
+    assert_clean("timestamps severty");
+    assert_clean("messages and severities");
+    // The left side of a comparison, and an argument of `any()` and `all()`, are fields.
+    assert_near_miss("messagee = 'x'", "messagee", "message");
+    assert_near_miss("severty in (3, 4)", "severty", "severity");
+    assert_near_miss(
+        "any(messagee, src.process.name) = 'x'",
+        "messagee",
+        "message",
+    );
+    assert_near_miss(
+        "all(src.process.name, messagee) contains 'x'",
+        "messagee",
+        "message",
+    );
+    // The right side is not the left: one hint, for the left.
+    assert_near_miss("messagee = messages", "messagee", "message");
+    // A dotted or colon name is a field wherever it stands.
+    assert_near_miss("src.process.nmae", "src.process.nmae", "src.process.name");
+    assert_near_miss(
+        "a = src.process.nmae",
+        "src.process.nmae",
+        "src.process.name",
+    );
+    assert_near_miss("sca:ingestTim > 1", "sca:ingestTim", "sca:ingestTime");
+    assert_near_miss(
+        "lower(src.process.nmae) = 'x'",
+        "src.process.nmae",
+        "src.process.name",
+    );
+}
+
+#[test]
+fn an_accessor_an_escape_a_hyphen_or_a_parse_error_have_no_hint() {
+    assert_clean("src.process.nmae[*].x = 1");
+    assert_clean("resources[*].name = 1");
+    assert_clean("src.process.nmae\\ = 1");
+    assert_eq!(
+        found("src.process.pid-tgt.process.pid > 3"),
+        [codes::S1QL_HYPHEN_FIELD]
+    );
+    // No other check runs on a query that does not parse.
+    assert_error("src.process.nmae = ", codes::S1QL_PARSE_ERROR);
+}
+
+#[test]
+fn the_hint_sits_beside_the_other_findings_and_hover_is_unchanged() {
+    assert_eq!(
+        found("src.process.nmae = null"),
+        [codes::S1QL_NULL_COMPARISON, codes::S1QL_FIELD_NEAR_MISS]
+    );
+    let findings = findings("src.process.nmae = 'x'", &Context::RULE);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].suggestion.as_deref(), Some("src.process.name"));
+    // Hover tells a catalogued field and says nothing of one that is not.
+    assert!(hover("src.process.name = 1", 5).is_some());
+    assert!(hover("src.process.nmae = 1", 5).is_none());
+}
+
+/// What the near-miss lookup was before its index: every field measured, the fields under the
+/// name's first segment kept when there are any.
+fn nearest_by_scanning(name: &str) -> Option<&'static str> {
+    let first = |path: &str| path.split_once('.').map_or(path.len(), |(f, _)| f.len());
+    let root = &name[..first(name)];
+    let len = name.chars().count();
+    let limit = if len >= 16 { 2 } else { 1 };
+    let fields = &Catalog::cached().fields;
+    let rooted = fields.iter().any(|f| &f.name[..first(&f.name)] == root);
+    let near = fields
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|c| !rooted || &c[..first(c)] == root)
+        .filter(|c| c.chars().count().abs_diff(len) <= limit)
+        .filter(|c| strsim::osa_distance(c, name) <= limit);
+    opentide_core::suggest::best(name, near)
+}
+
+/// Every catalogued name, and spellings of it one and two edits away of each kind, a name under an
+/// uncatalogued root, and a few with characters beyond ASCII; each with the name it came from (empty
+/// for those that came from none).
+fn misspellings() -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = [
+        "zzz.process.name",
+        "src.process",
+        "naïve.field",
+        "src.prócess.pid",
+        "src.process.pid.",
+        "",
+        "x",
+    ]
+    .map(|name| (String::new(), name.to_owned()))
+    .into();
+    for field in &Catalog::cached().fields {
+        let chars: Vec<char> = field.name.chars().collect();
+        let mut push = |spelling: Vec<char>| {
+            names.push((field.name.clone(), spelling.into_iter().collect()));
+        };
+        push(chars.clone());
+        for at in 0..chars.len() {
+            let mut deleted = chars.clone();
+            deleted.remove(at);
+            let mut inserted = chars.clone();
+            inserted.insert(at, 'q');
+            let mut substituted = chars.clone();
+            substituted[at] = if chars[at] == 'q' { 'w' } else { 'q' };
+            let mut swapped = chars.clone();
+            if at + 1 < chars.len() {
+                swapped.swap(at, at + 1);
+            }
+            let mut twice = deleted.clone();
+            twice.insert(0, 'z');
+            let mut apart = substituted.clone();
+            apart.swap(0, 1);
+            apart.pop();
+            for spelling in [deleted, inserted, substituted, swapped, twice, apart] {
+                push(spelling);
+            }
+        }
+    }
+    names
+}
+
+#[test]
+fn the_field_index_finds_what_scanning_every_field_finds() {
+    let mut hits = 0;
+    for (_, name) in misspellings() {
+        let fast = check::nearest(&name);
+        assert_eq!(fast, nearest_by_scanning(&name), "{name:?}");
+        hits += usize::from(fast.is_some());
+    }
+    assert!(hits > 1000, "the sample must reach the suggestions: {hits}");
+}
+
+#[test]
+fn within_is_the_distance_at_most_the_limit() {
+    let fields: Vec<&str> = Catalog::cached()
+        .fields
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    for (i, (parent, name)) in misspellings().iter().enumerate() {
+        // The name it came from, and a stride of the fields: all of them would be quadratic.
+        let others = fields.iter().skip(i % 7).step_by(7).copied();
+        for field in std::iter::once(parent.as_str()).chain(others) {
+            for limit in [1, 2] {
+                assert_eq!(
+                    check::within(field, name, limit),
+                    strsim::osa_distance(field, name) <= limit,
+                    "{field:?} {name:?} {limit}"
+                );
+            }
+        }
+    }
+    // Remainders too long for the stack's table are measured by `strsim`, with the same answer.
+    let long = format!("{}{}", "a".repeat(30), "b".repeat(30));
+    for (other, limit) in [
+        (format!("x{}y", &long[1..long.len() - 1]), 2),
+        (format!("x{}y", &long[1..long.len() - 1]), 1),
+        (format!("{}c{}", &long[..20], &long[21..]), 2),
+        (format!("{}cc{}", &long[..20], &long[22..]), 2),
+        (format!("{}ccc{}", &long[..20], &long[23..]), 2),
+    ] {
+        assert_eq!(
+            check::within(&long, &other, limit),
+            strsim::osa_distance(&long, &other) <= limit,
+            "{other:?} {limit}"
+        );
+    }
+    // The edges of the screen: a transposition is one edit, two a pair apart.
+    assert!(check::within("abcd", "abdc", 1));
+    assert!(!check::within("abcd", "badc", 1));
+    assert!(check::within("abcd", "badc", 2));
+    assert!(!check::within("abcdef", "badcfe", 2));
+    assert!(check::within("ab", "ab", 1));
 }
 
 // ---- Tide-only checks ----------------------------------------------------------------------
@@ -1160,4 +1488,38 @@ fn the_debug_hooks_describe_the_tree() {
     );
     assert!(debug_tree("a = 1").starts_with("QUERY@0..5"));
     assert!(!debug_lex("a = 1").is_empty());
+}
+
+#[test]
+fn sentinelones_real_fields_beyond_the_tables_are_not_near_misses() {
+    // The OS-source process role (`osSrc.process.*`) is two edits from `src.process.*`: a role of
+    // its own, catalogued, and never a typo of the other (#4133 review).
+    for name in [
+        "osSrc.process.name",
+        "osSrc.process.cmdline",
+        "osSrc.process.storyline.id",
+        "osSrc.process.parent.image.sha256",
+        "src.process.netConnCount",
+    ] {
+        assert!(Catalog::cached().field(name).is_some(), "{name}");
+        assert_clean(&format!("{name} = 'x'"));
+    }
+    // A field of one root is compared with the fields of that root only: neither an uncatalogued
+    // `osSrc` field nor an uncatalogued `src` twin of a catalogued `osSrc` field is a near miss.
+    assert_clean("osSrc.process.pid = 1");
+    assert_clean("osSrc.process.integrityLevel = 'x'");
+    assert_clean("src.process.image.md5 = 'x'");
+    assert_clean("src.process.parent.image.sha1 = 'x'");
+    // Within a root, a typo is still a hint; under an unknown root, every field is a candidate.
+    assert_near_miss(
+        "osSrc.process.nmae = 'x'",
+        "osSrc.process.nmae",
+        "osSrc.process.name",
+    );
+    assert_near_miss(
+        "scr.process.name = 'x'",
+        "scr.process.name",
+        "src.process.name",
+    );
+    assert_near_miss("Endpoint.name = 'x'", "Endpoint.name", "endpoint.name");
 }

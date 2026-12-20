@@ -100,8 +100,12 @@ The codes, with their severities, are in [`docs/cli/diagnostics.md`](../cli/diag
 `opentide explain <code>` prints one. An unknown field, an unknown `event.type` value, a bare
 field, a quoted number against a numeric field, the arity of a call and `field."key"` are not
 diagnostics: third-party sources carry fields of their own, and the catalogues make a finding only
-for the three the specification names (`s1ql_hyphen_field`, `s1ql_event_type_case`,
-`s1ql_unknown_function`).
+for the four the specification names (`s1ql_hyphen_field`, `s1ql_event_type_case`,
+`s1ql_unknown_function` and the hint `s1ql_field_near_miss`). A field that is not catalogued and
+is one edit (two from 16 characters) from a catalogued one gets that hint, with the catalogued
+name as its suggestion; any other unknown field gets no finding. A name whose first segment
+(`osSrc`, `src`) begins a catalogued field is compared only with the fields under it, so one
+process role is never a near miss of another.
 
 | Group | Codes |
 |-------|-------|
@@ -109,6 +113,7 @@ for the three the specification names (`s1ql_hyphen_field`, `s1ql_event_type_cas
 | Accepted and never matching | `s1ql_legacy_operator`, `s1ql_unparenthesised_negation`, `s1ql_anycase_eq`, `s1ql_contradiction`, `s1ql_regex_backslash` |
 | Warnings (the reading depends on the data) | `s1ql_literal_backslash`, `s1ql_regex_dot`, `s1ql_hyphen_field`, `s1ql_all_field_search`, `s1ql_event_type_case`, `s1ql_subquery_leading_not` |
 | Syntax | `s1ql_parse_error` |
+| Hints (advice, never fails a run) | `s1ql_field_near_miss` |
 
 `s1ql_legacy_operator` is a warning for `In (` (the 1.0 spelling of `in (`) and an error for the
 operators, and `s1ql_regex_backslash` is a warning before a dot or other punctuation.
@@ -120,7 +125,7 @@ references pinned in its `SOURCES.md` (facts only: no text of the references is 
 
 | File | Holds | Makes a finding |
 |------|-------|-----------------|
-| `fields.toml` | Field paths with a type and a summary written here | only to clear `s1ql_hyphen_field` for a name it lists |
+| `fields.toml` | Field paths with a type and a summary written here | `s1ql_field_near_miss`, for a name one edit (two from 16 characters) from a field it lists; and to clear `s1ql_hyphen_field` for a name it lists |
 | `values.toml` | The documented `event.type` and `event.category` values | `s1ql_event_type_case` |
 | `functions.toml` | The functions and methods with their arity | `s1ql_unknown_function` |
 | `operators.toml` | The text operators and their modifiers | no |

@@ -152,11 +152,28 @@ pub struct ColumnRow {
     /// (`data/catalogs/kql/azure-monitor/tables.toml`), not the hand-written catalog.
     #[serde(skip)]
     pub from_reference: bool,
+    /// Added from the generated advanced hunting schema (`data/catalogs/kql/defender/schema.toml`):
+    /// no other source lists the column. The reference pages' names differ in case from the
+    /// service's for about 0.85% of them (`LogonID` for `LogonId`), so a name that differs from
+    /// one only in case is not reported as unknown (`kql_unknown_column`, #4136). Stored in the
+    /// pre-parsed rows, where the build script merges the schema (unlike `from_reference`, which
+    /// the crate sets when it reads the reference).
+    #[serde(default)]
+    pub from_schema: bool,
     /// Listed in `visibility.toml` (`[[logsources.columns]]`): a column the
     /// catalog lacks, or one whose type and description the workspace
     /// replaces ([`Catalog::for_workspace`](super::Catalog::for_workspace)).
     #[serde(skip)]
     pub declared: bool,
+}
+
+/// A table of the generated advanced hunting schema
+/// (`data/catalogs/kql/defender/schema.toml`): the reference page its columns were read from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SchemaTableRow {
+    pub name: String,
+    /// The table's advanced hunting reference page.
+    pub page: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +213,18 @@ pub struct OperatorOption {
 /// or a column it does not have. Settled here, once, because it reads the reference's columns of
 /// every table that has a hand-written one, which a catalog no longer reads in full (#1767). A
 /// column written twice settles its last row, the one a lookup by `(table, name)` finds.
+///
+/// `schema` is the generated advanced hunting schema (`schema.toml`: every Defender table's
+/// column names and types, no descriptions), merged under the Defender dialect only (`sentinel`
+/// false): it supplies the columns neither the hand-written file nor the reference has, so that a
+/// table with neither (`EntraIdSignInEvents`, `ExposureGraphNodes`) is documented too. A column
+/// the hand-written file has keeps its row and its docs, one the reference has keeps the
+/// reference's (its docs and its type, which the reference's generator reads from the service
+/// where the pages sometimes name a JSON column `string`): the schema's row is dropped, and so
+/// is one that differs from such a column only in case (`LogonID` beside the service's
+/// `LogonId`). `reference_has` says whether the reference lists a column of a table, ignoring
+/// case. Every table the schema lists is documented. Only the types [`trusted_page_type`] keeps
+/// stay on the schema's rows.
 #[allow(
     dead_code,
     reason = "the crate's build script calls it and the crate's tests; the crate itself reads the rows it wrote"
@@ -204,7 +233,9 @@ pub fn profile_rows(
     sentinel: bool,
     sentinel_rows: (Vec<TableRow>, Vec<ColumnRow>),
     defender_rows: (Vec<TableRow>, Vec<ColumnRow>),
+    schema: (Vec<SchemaTableRow>, Vec<ColumnRow>),
     reference_type: impl Fn(&str, &str) -> Option<Arc<str>>,
+    reference_has: impl Fn(&str, &str) -> bool,
 ) -> (Vec<TableRow>, Vec<ColumnRow>) {
     let mut tables = Vec::new();
     let mut columns = Vec::new();
@@ -232,5 +263,61 @@ pub fn profile_rows(
             column.type_name = None;
         }
     }
+    if !sentinel {
+        merge_schema(&mut tables, &mut columns, schema, &reference_has);
+    }
     (tables, columns)
+}
+
+/// The type a column of the generated schema keeps: `datetime` and `bool`, the types the pages
+/// never gave wrongly where the curated file or the Azure Monitor reference (read from the
+/// service) also types the column (64 and 37 columns at #4136). The pages' other types are wrong
+/// often enough to make `kql_type_mismatch`, an error, report valid queries: a JSON column
+/// typed `string` (`AdditionalFields`, `IPAddresses`), a number typed `string`
+/// (`DeviceTvmSoftwareVulnerabilitiesKB.CvssScore`), a string typed `int` or `long` (`Port`,
+/// `AccountTenantId`), 29 of the 1,121 both type (no `guid` column was in both). Such a column
+/// is known by name, its type unchecked.
+#[allow(
+    dead_code,
+    reason = "the crate's build script calls it and the crate's tests; the crate itself reads the rows it wrote"
+)]
+pub fn trusted_page_type(type_name: Option<Arc<str>>) -> Option<Arc<str>> {
+    type_name.filter(|t| matches!(&**t, "datetime" | "bool"))
+}
+
+/// The generated schema's columns that `columns` lacks and the reference does not have (in any
+/// case), added with the table's page as citation, no docs and only a [`trusted_page_type`];
+/// every table the schema lists is documented.
+fn merge_schema(
+    tables: &mut [TableRow],
+    columns: &mut Vec<ColumnRow>,
+    (schema_tables, schema_columns): (Vec<SchemaTableRow>, Vec<ColumnRow>),
+    reference_has: &impl Fn(&str, &str) -> bool,
+) {
+    let profile: Arc<str> = Arc::from("defender");
+    let pages: std::collections::HashMap<&str, Arc<str>> = schema_tables
+        .iter()
+        .map(|table| (table.name.as_str(), Arc::from(table.page.as_str())))
+        .collect();
+    let mut have: std::collections::HashSet<(Arc<str>, String)> = columns
+        .iter()
+        .map(|column| (Arc::clone(&column.table), column.name.to_lowercase()))
+        .collect();
+    for mut column in schema_columns {
+        let key = (Arc::clone(&column.table), column.name.to_lowercase());
+        if have.contains(&key) || reference_has(&column.table, &column.name) {
+            continue;
+        }
+        have.insert(key);
+        column.profile = Some(Arc::clone(&profile));
+        column.from_schema = true;
+        column.citation = pages.get(&*column.table).cloned();
+        column.type_name = trusted_page_type(column.type_name.take());
+        columns.push(column);
+    }
+    for table in tables {
+        if pages.contains_key(table.name.as_str()) {
+            table.documented = true;
+        }
+    }
 }

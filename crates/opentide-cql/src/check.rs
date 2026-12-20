@@ -7,6 +7,7 @@
 
 use crate::ast;
 use crate::catalog::{Catalog, Function, Parameter};
+use crate::cps::Schema;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{Profile, range, text};
 use opentide_core::{Diagnostic, codes};
@@ -184,6 +185,7 @@ pub(crate) fn diagnostics_with(
     let broken = Broken::new(errors);
     let mut out = Vec::new();
     let mut correlation = Correlation::default();
+    let mut schema = Schema::new(source);
     // Checks that look upward read `ancestors` and `above`: a scan of
     // `ancestors` at every node makes a deeply nested query quadratic.
     let checks = |node: &SyntaxNode, ancestors: &[SyntaxNode], above: Above| {
@@ -202,8 +204,14 @@ pub(crate) fn diagnostics_with(
         // finding, not what the guess looks like. An `ERROR` node's checked
         // descendants are inside a broken node, so `Broken` finds them too
         // (`a_checked_node_under_an_error_node_is_broken`).
-        if CHECKED.contains(&node.kind()) && broken.contains(node) {
+        let reads = schema.reads(node.kind());
+        if (CHECKED.contains(&node.kind()) || reads) && broken.contains(node) {
             return;
+        }
+        if reads {
+            schema.see(node, above.negated, source, catalog);
+        } else {
+            schema.see_name(node, source, |n| broken.contains(n));
         }
         match node.kind() {
             K::FUNCTION_CALL => with_ast(node, |call| {
@@ -226,6 +234,7 @@ pub(crate) fn diagnostics_with(
     if ctx.correlation_rule {
         correlation.report(source, &mut out);
     }
+    schema.report(source, catalog, &mut out);
     out
 }
 
@@ -283,6 +292,8 @@ struct Above {
     correlate: Option<usize>,
     /// An ancestor is a `correlate()` call or a call to an aggregate.
     correlate_or_aggregate: bool,
+    /// An ancestor is a `not` filter or a negated call (`!f()`).
+    negated: bool,
 }
 
 /// Every node in pre-order with its ancestors (root first) and [`Above`] for
@@ -318,6 +329,8 @@ fn walk_with_above(
                     call: if call.is_some() { Some(i) } else { prev.call },
                     correlate: if correlate { Some(i) } else { prev.correlate },
                     correlate_or_aggregate: prev.correlate_or_aggregate || correlate || aggregate,
+                    negated: prev.negated
+                        || matches!(node.kind(), K::NOT_FILTER | K::NEGATED_FUNCTION_CALL),
                 });
                 ancestors.push(node);
             }

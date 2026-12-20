@@ -144,8 +144,13 @@ pub fn analyze_with(source: &str, ctx: &Context) -> AnalyzeResult {
             .map(|f| {
                 let start = f.span.start.min(source.len());
                 let end = f.span.end.min(source.len()).max(start);
-                Diagnostic::error(f.code, f.message, lines.range(ByteSpan::new(start, end)))
-                    .with_severity(f.severity)
+                let diagnostic =
+                    Diagnostic::error(f.code, f.message, lines.range(ByteSpan::new(start, end)))
+                        .with_severity(f.severity);
+                match f.suggestion {
+                    Some(suggestion) => diagnostic.with_suggestion(suggestion),
+                    None => diagnostic,
+                }
             })
             .collect(),
     };
@@ -166,6 +171,7 @@ pub fn findings(source: &str, ctx: &Context) -> Vec<Finding> {
             severity: Severity::Error,
             message,
             span,
+            suggestion: None,
         }];
     }
     check::walk(&root, source, *ctx, |_, _| {})

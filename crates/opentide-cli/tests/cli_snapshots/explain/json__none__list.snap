@@ -285,6 +285,10 @@ exit: 0
       "meaning": "A CQL function parameter is given more than once."
     },
     {
+      "code": "cql_event_field_near_miss",
+      "meaning": "A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName."
+    },
+    {
       "code": "cql_event_function_after_aggregate",
       "meaning": "A CQL eventSize(), eventInternals() or eventFieldCount() call comes after the first aggregate function, which LogScale refuses since 1.190."
     },
@@ -331,6 +335,10 @@ exit: 0
     {
       "code": "cql_unknown_event",
       "meaning": "The #event_simpleName value is not a Falcon sensor event the engine knows."
+    },
+    {
+      "code": "cql_unknown_field",
+      "meaning": "A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard."
     },
     {
       "code": "cql_unknown_function",
@@ -451,6 +459,14 @@ exit: 0
     {
       "code": "datadog_notification_alias",
       "meaning": "A case's `notify` names an alias the tenant does not define."
+    },
+    {
+      "code": "datadog_ocsf_attribute",
+      "meaning": "An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event."
+    },
+    {
+      "code": "datadog_ocsf_value",
+      "meaning": "A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event."
     },
     {
       "code": "datadog_or_free_text",
@@ -621,8 +637,16 @@ exit: 0
       "meaning": "The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index."
     },
     {
+      "code": "ecs_unexpected_event_type",
+      "meaning": "The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects."
+    },
+    {
       "code": "ecs_unknown_field",
       "meaning": "The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields."
+    },
+    {
+      "code": "ecs_unknown_value",
+      "meaning": "The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it."
     },
     {
       "code": "elastic_dataset_not_declared",
@@ -1369,6 +1393,10 @@ exit: 0
       "meaning": "A Graylog block's schedule is invalid."
     },
     {
+      "code": "graylog_schema_field",
+      "meaning": "A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field."
+    },
+    {
       "code": "graylog_tenant_unauthorized",
       "meaning": "A Graylog tenant refused the access token."
     },
@@ -1449,6 +1477,10 @@ exit: 0
       "meaning": "The command ran and failed on what it found."
     },
     {
+      "code": "kql_asim_parameter",
+      "meaning": "An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type."
+    },
+    {
       "code": "kql_control_command_unsupported",
       "meaning": "A KQL control command (.show, .create, ...) is not a detection query; rules cannot run it."
     },
@@ -1515,6 +1547,10 @@ exit: 0
     {
       "code": "kql_unknown_table",
       "meaning": "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known."
+    },
+    {
+      "code": "kql_unknown_value",
+      "meaning": "A string compared with an ASIM column that has enumerated values is not one of them."
     },
     {
       "code": "kql_unscoped_search",
@@ -1941,6 +1977,10 @@ exit: 0
       "meaning": "An S1QL `event.type` or `event.category` compared to a value that equals a documented one only without regard to case: `event.type` is matched exactly, so the rule matches nothing."
     },
     {
+      "code": "s1ql_field_near_miss",
+      "meaning": "A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own."
+    },
+    {
       "code": "s1ql_hyphen_field",
       "meaning": "A hyphen without spaces joins two dotted field names into one name in an S1QL query (`a.b-c.d`), which is null when no such field exists: write `a.b - c.d` to subtract."
     },
@@ -2131,6 +2171,10 @@ exit: 0
     {
       "code": "spl_command_without_pipe",
       "meaning": "The query starts with a command name but no |, so Splunk searches for the word instead of running the command."
+    },
+    {
+      "code": "spl_datamodel_value",
+      "meaning": "The value is not one the CIM data model lists for the field (a hint: add-ons emit others)."
     },
     {
       "code": "spl_dataset_not_declared",
@@ -2817,13 +2861,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "701 diagnostic codes",
+  "message": "712 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 701
+    "codes": 712
   }
 }
 

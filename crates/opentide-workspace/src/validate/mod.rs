@@ -3890,6 +3890,7 @@ mod tests {
         ("graylog_open_range", "engine"),
         ("graylog_double_backslash", "engine"),
         ("graylog_analyzed_field", "engine"),
+        ("graylog_schema_field", "engine"),
         ("bitdefender_yara_ascii", "engine"),
         ("bitdefender_yara_size", "engine"),
         ("exabeam_parse_error", "engine"),
@@ -3948,6 +3949,8 @@ mod tests {
         ("datadog_cidr_as_value", "engine"),
         ("datadog_slash_regex", "engine"),
         ("datadog_or_free_text", "engine"),
+        ("datadog_ocsf_attribute", "engine"),
+        ("datadog_ocsf_value", "engine"),
         // Named checks that report their codes inside one
         // `schema_validation` finding (`<Model> validation failed with
         // code(s): ...`), which the `schema` check fails on.

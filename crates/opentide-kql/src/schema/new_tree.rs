@@ -16,18 +16,19 @@
 //! reads direct children only.
 
 use super::{
-    AggArg, Analysis, Column, Ctx, Definition, Item, Known, LITERAL_FUNCTIONS, MadeBy, Pipeline,
-    Primary, Reference, Schema, Source, Stage, aggregate_columns_for, asim_schema, glob_matches,
+    AggArg, Analysis, ArgLiteral, Column, Ctx, Definition, Item, Known, LITERAL_FUNCTIONS, MadeBy,
+    Pipeline, Primary, Reference, Schema, Source, Stage, aggregate_columns_for,
+    asim_argument_conflict, asim_schema, equality_operator, extra_asim_argument, glob_matches,
     merge_union, mismatch_message, primary_type, reshaped, resolve_column, source_schema,
-    type_mismatch, unknown_column, unquote_name,
+    type_mismatch, unknown_asim_parameter, unknown_column, unknown_value, unquote_name,
 };
-use crate::ast;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{
     legacy_kind, literal_kind, name, simple_call, simple_ident, simple_primary, span, string_value,
     text, token_span,
 };
 use crate::{Catalog, ColumnName};
+use crate::{ast, catalog};
 use foldhash::{HashMap, HashMapExt, HashSet};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use opentide_parse::ast::{AstChildren, AstNode};
@@ -682,9 +683,70 @@ impl<'a> Pass<'a> {
         if !scope.binds(&name)
             && let Some(schema) = asim_schema(self.catalog, &name)
         {
+            if self.diagnose
+                && let Some(parser) = self.catalog.asim_parser(&name)
+            {
+                self.check_asim_arguments(parser, &args);
+            }
             return schema;
         }
         Schema::open()
+    }
+
+    /// `kql_asim_parameter`: the arguments of a call of an ASIM parser. A
+    /// named argument must be one of the parser's parameters, a positional
+    /// one needs a parameter at its place, and a literal must not be of a
+    /// kind its parameter's type has no conversion from. A call with no
+    /// arguments, and a parser whose parameters the catalog does not list,
+    /// are not checked.
+    fn check_asim_arguments(&mut self, parser: &catalog::AsimParser, args: &[Slot<ast::Argument>]) {
+        let literal_kind_of = |node: &SyntaxNode| -> Option<ArgLiteral> {
+            match literal_kind(&simple_primary(node)?)? {
+                K::STRING => Some(ArgLiteral::String),
+                K::NUMBER => Some(ArgLiteral::Number),
+                K::BOOLEAN => Some(ArgLiteral::Boolean),
+                _ => None,
+            }
+        };
+        for (index, arg) in args.iter().enumerate() {
+            let Slot::Typed(typed) = arg else {
+                continue;
+            };
+            let (param, value) = match typed {
+                ast::Argument::NamedArgument(named) => {
+                    let Some(name) = named.name() else {
+                        continue;
+                    };
+                    let found = parser.params.iter().find(|p| p.name == name.text());
+                    if found.is_none() {
+                        let range = self.lines.range(token_span(&name));
+                        self.out.diagnostics.extend(unknown_asim_parameter(
+                            parser,
+                            name.text(),
+                            range,
+                        ));
+                    }
+                    (found, last_node(named.syntax()))
+                }
+                ast::Argument::Expr(_) => {
+                    // Positional: the parameter at its place.
+                    let range = self.lines.range(span(typed.syntax()));
+                    if let Some(d) = extra_asim_argument(parser, index + 1, range) {
+                        self.out.diagnostics.push(d);
+                    }
+                    (parser.params.get(index), Some(typed.syntax().clone()))
+                }
+                _ => continue,
+            };
+            if let Some(value) = value
+                && let Some(kind) = literal_kind_of(&value)
+            {
+                let range = self.lines.range(span(&value));
+                self.out
+                    .diagnostics
+                    .extend(asim_argument_conflict(parser, param, kind, range));
+            }
+        }
     }
 
     fn datatable(&self, columns: AstChildren<ast::DatatableColumn>) -> Schema {
@@ -2164,6 +2226,9 @@ impl<'a> Pass<'a> {
             }
         };
         let op = operator.as_str();
+        if equality_operator(op).is_some() {
+            self.check_values(&left, right.as_ref(), op, schema, scope);
+        }
         let found = type_mismatch(
             op,
             column_of(self, &left),
@@ -2179,6 +2244,64 @@ impl<'a> Pass<'a> {
             mismatch_message(op, &column, &kind),
             self.lines.range(op_span),
         ));
+    }
+}
+
+impl Pass<'_> {
+    /// `kql_unknown_value`: a string literal compared by `op` with a column that
+    /// comes unchanged from an ASIM parser and has enumerated values. The
+    /// column is one side of `==`, `=~`, `!=` or `!~`, the string the other; or
+    /// the left of `in`, `in~`, `!in` or `!in~` and the strings in its list.
+    fn check_values(
+        &mut self,
+        left: &SyntaxNode,
+        right: Option<&SyntaxNode>,
+        op: &str,
+        schema: &Schema,
+        scope: &Scope,
+    ) {
+        let column_of = |pass: &Self, n: &SyntaxNode| -> Option<Column> {
+            let ident = simple_ident(n)?;
+            let name = pass.text(&ident);
+            if scope.binds(name) {
+                return None;
+            }
+            schema.column(name).cloned()
+        };
+        let literals = |n: &SyntaxNode| -> Vec<(String, ByteSpan)> {
+            let mut out = Vec::new();
+            let mut one = |node: &SyntaxNode| {
+                if let Some(node) = simple_primary(node)
+                    && let Some(value) = string_value(&node)
+                {
+                    out.push((value, span(&node)));
+                }
+            };
+            match ast::ExpressionList::cast(n.clone()) {
+                Some(list) => list.exprs().for_each(|e| one(e.syntax())),
+                None => one(n),
+            }
+            out
+        };
+        let Some(right) = right else {
+            return;
+        };
+        let in_set = matches!(op, "in" | "in~" | "!in" | "!in~");
+        let (column, strings) = if in_set {
+            (column_of(self, left), literals(right))
+        } else if let Some(column) = column_of(self, left) {
+            (Some(column), literals(right))
+        } else {
+            (column_of(self, right), literals(left))
+        };
+        let Some(column) = column else {
+            return;
+        };
+        for (value, at) in strings {
+            if let Some(d) = unknown_value(op, &column, &value, self.lines.range(at)) {
+                self.out.diagnostics.push(d);
+            }
+        }
     }
 }
 

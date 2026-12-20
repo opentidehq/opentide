@@ -5,9 +5,18 @@ Microsoft Sentinel's Advanced Security Information Model (ASIM) normalizes
 sources to schemas (Network Session, DNS, Authentication, ...). Two files in
 Azure-Sentinel (MIT) describe it in machine-readable form:
 
-- ASIM/dev/ASimTester/ASimTester.csv: every schema field with its type and
-  class (Mandatory, Recommended, Optional, Conditional, Alias). Rows of the
-  `Common` schema are the common fields every schema has.
+- ASIM/dev/ASimTester/ASimTester.csv: every schema field with its type,
+  class (Mandatory, Recommended, Optional, Conditional, Alias) and, for a field
+  whose logical type is `Enumerated`, the values the schema allows
+  (`ListOfValues`, `|`-separated). Rows of the `Common` schema are the common
+  fields every schema has; a schema's own row of a field replaces the common
+  one whole, values included, as ASimSchemaTester does.
+  A list of one value is kept only for `EventSchema` and `EventType` (a schema
+  with one event type is legitimate); elsewhere it is a CSV artefact, the one
+  example value of a column the schema leaves open, and is dropped. Today that
+  drops `AlertEvent.RegistryValueType` (`Reg_Expand_Sz`) and
+  `AuditEvent.ValueType` (`Other`): a query that tests either against another
+  value is not wrong. Any new such column is dropped the same way.
 - Parsers/ASim*/Parsers/*.yaml: every ASIM parser: its workspace name
   (`ASimNetworkSession`, `imNetworkSession`, `vimNetworkSessionAzureFirewall`),
   its built-in name (`_ASim_NetworkSession`, `_Im_NetworkSession`,
@@ -15,8 +24,8 @@ Azure-Sentinel (MIT) describe it in machine-readable form:
   filtering parameters (`starttime`, `srcipaddr_has_any_prefix`, ...) and
   the source parsers a unifying parser calls.
 
-The catalog keeps the facts: names, types, classes, parameters with their
-type and default, and each schema's documentation link from its parser. Each
+The catalog keeps the facts: names, types, classes, enumerated values,
+parameters with their type and default, and each schema's documentation link from its parser. Each
 column is a `[[schemas.columns]]` sub-table, one key per line.
 
 The columns carry no description: the checkout has no machine-readable one.
@@ -63,6 +72,24 @@ TYPES = {
     "timespan": "timespan",
 }
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The `Common` rows of a field every schema describes by the same placeholder.
+PLACEHOLDER = "Placeholder"
+# The only columns whose list of one value is a real enumeration.
+SINGLE_VALUE_ENUMS = frozenset({"EventSchema", "EventType"})
+
+
+def enumerated_values(row: dict[str, str]) -> list[str]:
+    """The values ASimTester allows a column: only an `Enumerated` logical type has them."""
+    if row["LogicalType"].strip() != "Enumerated":
+        return []
+    values: list[str] = []
+    for token in row["ListOfValues"].split("|"):
+        token = token.strip()
+        if token and token != PLACEHOLDER and token not in values:
+            values.append(token)
+    if len(values) == 1 and row["ColumnName"].strip() not in SINGLE_VALUE_ENUMS:
+        return []
+    return values
 
 
 def kusto_type(raw: str, where: str) -> str:
@@ -86,6 +113,9 @@ def read_schemas(sentinel: Path) -> dict[str, dict]:
                 "type": kusto_type(row["ColumnType"], f"{schema}.{column}"),
                 "class": row["Class"].strip(),
             }
+            values = enumerated_values(row)
+            if values:
+                entry["values"] = values
             target = common if schema == "Common" else rows.setdefault(schema, {})
             target[column] = entry
     schemas = {}
@@ -184,6 +214,9 @@ def dump(payload: dict) -> str:
             lines.append("[[schemas.columns]]")
             for key in ("name", "type", "class"):
                 lines.append(f"{key} = {toml_string(column[key])}")
+            if column.get("values"):
+                values = ", ".join(toml_string(v) for v in column["values"])
+                lines.append(f"values = [{values}]")
     for parser in payload["parsers"]:
         lines += ["", "[[parsers]]", f"name = {toml_string(parser['name'])}"]
         lines.append(f"schema = {toml_string(parser['schema'])}")

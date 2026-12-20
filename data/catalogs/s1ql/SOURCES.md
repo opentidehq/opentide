@@ -51,4 +51,8 @@ and nothing of them is listed in `pyproject.toml`'s `license-files`.
   examples for URL events (`GET`, `POST`) are listed; the set is open, and an unknown value is never
   an error.
 - **Fields** are a vocabulary for hover and completion. Third-party sources carry fields of their
-  own, so the engine never reports an unknown field.
+  own, so the engine never reports an unknown field as an error or a warning: only a hint,
+  `s1ql_field_near_miss`, for a near miss of a listed one. The OS-source process role
+  (`osSrc.process.*`, from `threat-hunter/assets/roles.json` and `mgmt-console-api/references/WORKFLOWS.md`)
+  and `src.process.netConnCount` (a sample event of `pipelines/community/transform_ocsf/`) are listed
+  so that a real field is never a near miss of its `src` twin or of `netConnInCount`.

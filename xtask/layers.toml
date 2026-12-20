@@ -95,6 +95,13 @@
 #   container and its pure-Rust decoder depend on no workspace crate; every
 #   crate that compiles a dataset in uses it (at run time, and its encoder in
 #   build.rs), and none of them may be below it.
+# - opentide-ocsf (#4132, epic #4128) is foundation tier 1, beside opentide-ecs: the
+#   Open Cybersecurity Schema Framework's catalog (categories, classes, objects,
+#   attributes, enums) that the query engines of the platforms storing OCSF events
+#   (Datadog's `@ocsf.*` now, SentinelOne's datasets next) read, as the language
+#   crates read opentide-ecs for ECS. It depends on opentide-core (the near-miss
+#   rule) and opentide-dataset (the compiled-in catalog) only, so every language
+#   crate above (tier 2) may use it and none of them depends on another for it.
 # - opentide-parse (ADR 0012, #1221) is foundation tier 1, where
 #   opentide-syntax (tree-sitter, deleted in #1231) stood: the pure-Rust
 #   parsers' toolkit (logos, rowan) depends on no workspace crate but
@@ -117,7 +124,7 @@ tiers = [
 name = "foundation"
 tiers = [
     ["opentide-core", "opentide-dataset", "opentide-schema-derive"],
-    ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-cassette"],
+    ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-ocsf", "opentide-cassette"],
     ["opentide-kql", "opentide-spl", "opentide-kuery", "opentide-falco", "opentide-cql",
      "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog",
      "opentide-s1ql", "opentide-sigma"],

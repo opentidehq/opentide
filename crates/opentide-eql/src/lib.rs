@@ -52,7 +52,7 @@ pub mod syntax;
 pub use assist::{completions, hover, signature_help};
 pub use catalog::Catalog;
 pub use catalog_model::{FunctionRow, ParamRow, PipeRow};
-pub use ecs::ecs_diagnostics;
+pub use ecs::{ecs_diagnostics, ecs_diagnostics_for};
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;

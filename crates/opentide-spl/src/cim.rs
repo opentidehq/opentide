@@ -20,14 +20,17 @@
 //! checked.
 
 use super::scan::{
-    HiddenRule, Order, command_word, end_of_brackets, skip_ws_and_comments, split_segments,
-    walk_pipelines,
+    HiddenRule, Order, base_search, command_word, end_of_brackets, skip_ws_and_comments,
+    split_segments, walk_pipelines,
 };
 use super::{Catalog, DatamodelRow};
 use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
+
+mod tags;
+mod values;
 
 /// Fields every dataset has: the CIM base event's, and the default fields a
 /// search can read on any event.
@@ -60,6 +63,10 @@ pub(crate) struct Model {
     /// checks each prefixed field against it, and it depends on the catalog
     /// alone (ADR 0014, rule 2).
     trees: OnceLock<Trees>,
+    /// The datasets' object names, sorted, built on first use: each prefixed
+    /// field of a stage asks [`Model::has_object`], whose scan of the rows
+    /// (each cut from its lineage) cost more than the check it served.
+    objects: OnceLock<Vec<&'static str>>,
 }
 
 /// The field sets of a model's dataset trees.
@@ -84,8 +91,23 @@ impl Model {
             .find(|d| d.object().eq_ignore_ascii_case(object))
     }
 
+    /// Whether any dataset of the model lists values for a field.
+    fn lists_values(&self) -> bool {
+        self.datasets.iter().any(|d| !d.values.is_empty())
+    }
+
     fn has_object(&self, object: &str) -> bool {
-        self.datasets.iter().any(|d| d.object() == object)
+        let objects = self.objects.get_or_init(|| {
+            let mut names: Vec<&'static str> = self
+                .datasets
+                .iter()
+                .copied()
+                .map(DatamodelRow::object)
+                .collect();
+            names.sort_unstable();
+            names
+        });
+        objects.binary_search(&object).is_ok()
     }
 
     fn roots(&self) -> impl Iterator<Item = &'static DatamodelRow> + '_ {
@@ -146,6 +168,7 @@ impl Cim {
                     complete: row.complete,
                     datasets: vec![row],
                     trees: OnceLock::new(),
+                    objects: OnceLock::new(),
                 }),
             }
         }
@@ -156,6 +179,7 @@ impl Cim {
                     complete: false,
                     datasets: Vec::new(),
                     trees: OnceLock::new(),
+                    objects: OnceLock::new(),
                 });
             }
         }
@@ -200,19 +224,49 @@ struct Prefix<'a> {
     model: &'a Model,
 }
 
-pub(crate) fn collect(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+/// What one pipeline's walk carries from stage to stage.
+struct Scope<'c> {
+    /// The prefixes the stages before activated.
+    prefixes: Vec<Prefix<'c>>,
+    /// The stage that reads the index, for [`tags`].
+    base: Option<(usize, usize)>,
+    /// The dataset a tag-scoped raw search reads, while its fields are known.
+    tagged: tags::TagScope<'c>,
+}
+
+pub(crate) fn collect(
+    source: &str,
+    catalog: &Catalog,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
     if source.is_empty() {
         return;
     }
     let cim = Cim::cached();
+    // A search that never writes `tag=` has no tag scope: skip the base
+    // search's lookup and scan, which every pipeline would pay for nothing.
+    let tagged = tags::mentions_tags(source);
     walk_pipelines(
         source,
         (0, source.len()),
         HiddenRule::Scan,
         Order::SubsearchesFirst,
-        |_| Vec::new(),
-        |prefixes, _, (seg_start, seg_end)| {
-            stage(source, (seg_start, seg_end), cim, lines, prefixes, out);
+        |segments| Scope {
+            prefixes: Vec::new(),
+            base: if tagged {
+                base_search(source, segments, catalog)
+            } else {
+                None
+            },
+            tagged: if tagged {
+                tags::TagScope::Unset
+            } else {
+                tags::TagScope::Closed
+            },
+        },
+        |scope, _, (seg_start, seg_end)| {
+            stage(source, (seg_start, seg_end), cim, lines, scope, out);
         },
     );
 }
@@ -224,10 +278,22 @@ fn stage<'c>(
     (seg_start, seg_end): (usize, usize),
     cim: &'c Cim,
     lines: &LineIndex<'_>,
-    prefixes: &mut Vec<Prefix<'c>>,
+    scope: &mut Scope<'c>,
     out: &mut Vec<Diagnostic>,
 ) {
     let word = command(source, seg_start, seg_end);
+    let is_base = scope.base == Some((seg_start, seg_end));
+    tags::stage(
+        source,
+        (seg_start, seg_end),
+        &word,
+        is_base,
+        cim,
+        &mut scope.tagged,
+        lines,
+        out,
+    );
+    let prefixes = &mut scope.prefixes;
     let refs = refs_in_segment(source, seg_start, seg_end, &word);
     for r in &refs {
         if let Some(diag) = check_ref(r, cim, lines) {
@@ -243,14 +309,15 @@ fn stage<'c>(
     if prefixes.is_empty() {
         return;
     }
-    for (tok_start, tok_end) in field_tokens(source, seg_start, seg_end, &word) {
-        if refs.iter().any(|r| tok_start < r.end && r.start < tok_end) {
-            continue;
-        }
-        if let Some(diag) = check_field(source, (tok_start, tok_end), prefixes, lines) {
+    // The tokens that are not a data model reference, read by both checks.
+    let mut tokens = field_tokens(source, seg_start, seg_end, &word);
+    tokens.retain(|&(s, e)| !refs.iter().any(|r| s < r.end && r.start < e));
+    for &token in &tokens {
+        if let Some(diag) = check_field(source, token, prefixes, lines) {
             out.push(diag);
         }
     }
+    values::collect(source, seg_end, &tokens, prefixes, lines, out);
     if word == "rename" {
         let text = cut(source, seg_start, seg_end);
         prefixes.retain(|p| !text.contains(&format!("{}.*", p.alias)));
@@ -670,6 +737,53 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
     out
 }
 
+/// A dotted name read against the prefixes in scope. The segments between the
+/// prefix and the field are child dataset names
+/// (`All_Changes.Account_Management.src_user`).
+struct Split<'t, 'p, 'c> {
+    prefix: &'p Prefix<'c>,
+    /// The name's text before the field, with the dot (`All_Changes.`).
+    before_field: &'t str,
+    field: &'t str,
+    /// The segment before the field: the last child dataset it names, or the
+    /// prefix.
+    parent: &'t str,
+}
+
+/// `Prefix.[Dataset.]*field`: the prefix, the child datasets and the field,
+/// or `None` for a name that is not that (a dataset path such as
+/// `nodename=All_Traffic.Traffic_By_Action`, a dotted name the model does not
+/// define, a prefix not in scope). Allocates nothing, and reads the prefix
+/// first: most field tokens of a stage are not under one.
+fn split_field<'t, 'p, 'c>(
+    token: &'t str,
+    prefixes: &'p [Prefix<'c>],
+) -> Option<Split<'t, 'p, 'c>> {
+    let (alias, rest) = token.split_once('.')?;
+    let prefix = prefixes.iter().find(|p| p.alias == alias)?;
+    // Every segment but the last is a child dataset; the last is the field,
+    // which is not empty and not a dataset.
+    let mut parent = alias;
+    let mut segments = rest.split('.');
+    let mut field = segments.next()?;
+    for next in segments {
+        if !prefix.model.has_object(field) {
+            return None;
+        }
+        parent = field;
+        field = next;
+    }
+    if field.is_empty() || prefix.model.has_object(field) {
+        return None;
+    }
+    Some(Split {
+        prefix,
+        before_field: token.get(..token.len() - field.len()).unwrap_or_default(),
+        field,
+        parent,
+    })
+}
+
 /// An error when `Prefix.field` names a near miss of a field the dataset has.
 fn check_field(
     source: &str,
@@ -678,31 +792,15 @@ fn check_field(
     lines: &LineIndex<'_>,
 ) -> Option<Diagnostic> {
     let token = cut(source, start, end);
-    let segments: Vec<&str> = token.split('.').collect();
-    let prefix = prefixes.iter().find(|p| p.alias == segments[0])?;
+    let split = split_field(token, prefixes)?;
+    let (prefix, field) = (split.prefix, split.field);
     let model = prefix.model;
-    // Child dataset names between the prefix and the field
-    // (`All_Changes.Account_Management.src_user`).
-    let mut i = 1;
-    while i < segments.len() && model.has_object(segments[i]) {
-        i += 1;
-    }
-    if i != segments.len() - 1 {
-        // A dataset path (`nodename=All_Traffic.Traffic_By_Action`), or a
-        // dotted name the model does not define.
-        return None;
-    }
-    let field = segments[i];
-    if field.is_empty() {
-        return None;
-    }
     let known = model.tree_fields(&prefix.root);
     if known.contains(field) {
         return None;
     }
     let best = near_miss(field, known.iter().copied(), false)?;
-    let mut fixed = segments[..i].join(".");
-    fixed.push('.');
+    let mut fixed = split.before_field.to_owned();
     fixed.push_str(best);
     let dataset = model
         .datasets
@@ -1186,5 +1284,533 @@ mod tests {
         let s = "ab c.d";
         let got = field_tokens(s, 3, s.len(), "by");
         assert_eq!(got, [(3, 6)]);
+    }
+
+    /// `(text under the range, suggestion)` of the `code` findings of `src`
+    /// at `severity`.
+    fn found(src: &str, code: &str, severity: Severity) -> Vec<(String, Option<String>)> {
+        diags(src, code)
+            .into_iter()
+            .map(|d| {
+                assert_eq!(d.severity, severity, "{d:?}");
+                assert_eq!(d.range.start.line, d.range.end.line);
+                let line = src.lines().nth(d.range.start.line as usize).unwrap();
+                let text = line
+                    .get(d.range.start.character as usize..d.range.end.character as usize)
+                    .unwrap()
+                    .to_string();
+                (text, d.suggestion)
+            })
+            .collect()
+    }
+
+    fn hints(src: &str) -> Vec<(String, Option<String>)> {
+        found(src, codes::SPL_DATAMODEL_VALUE, Severity::Hint)
+    }
+
+    fn tagged(src: &str) -> Vec<(String, Option<String>)> {
+        found(src, codes::SPL_UNKNOWN_DATAMODEL_FIELD, Severity::Warning)
+    }
+
+    fn some(text: &str, fix: &str) -> Vec<(String, Option<String>)> {
+        vec![(text.to_string(), Some(fix.to_string()))]
+    }
+
+    #[test]
+    fn a_near_miss_of_an_expected_value_is_a_hint_with_the_value() {
+        let src = "| tstats count from datamodel=Authentication where Authentication.action=sucess by Authentication.user";
+        assert_eq!(hints(src), some("sucess", "success"));
+        // Quoted: the range is the text inside the quotes.
+        let src =
+            "| tstats count from datamodel=Authentication where Authentication.action=\"failur\"";
+        assert_eq!(hints(src), some("failur", "failure"));
+        // Not narrow, but one edit from a listed value.
+        let src = "| tstats count from datamodel=Email where All_Email.protocol=smpt";
+        assert_eq!(hints(src), some("smpt", "smtp"));
+        // `!=` is a comparison too; `search` and `where` stages after tstats.
+        let src =
+            "| tstats count from datamodel=Authentication where Authentication.action!=sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
+        let src = "| tstats count from datamodel=Authentication by Authentication.action | search Authentication.action=sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
+        // A comment, a line break or no space between the field and `=`.
+        let src = "| tstats count from datamodel=Authentication where Authentication.action ```c``` = sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
+        let src =
+            "| tstats count from datamodel=Authentication where Authentication.action\n=sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
+        // The message names the field, the dataset and the values.
+        let d = &diags(
+            "| tstats count from datamodel=Authentication where Authentication.action=sucess",
+            codes::SPL_DATAMODEL_VALUE,
+        )[0];
+        assert!(d.message.contains("Authentication.Authentication"), "{d:?}");
+        assert!(
+            d.message.contains("success, failure, pending, error"),
+            "{d:?}"
+        );
+        // `datamodel` and `from datamodel:` read the same.
+        let src =
+            "| from datamodel:Authentication.Authentication | search Authentication.action=sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
+    }
+
+    #[test]
+    fn a_narrow_enumeration_hints_at_any_other_value_without_a_suggestion() {
+        let src = "| tstats count from datamodel=Authentication where Authentication.action=denied";
+        assert_eq!(hints(src), vec![("denied".to_string(), None)]);
+        let src = "| tstats count from datamodel=Network_Traffic where All_Traffic.action=dropped";
+        assert_eq!(hints(src), vec![("dropped".to_string(), None)]);
+        let src = "| tstats count from datamodel=Alerts where Alerts.severity=urgent";
+        assert_eq!(hints(src), vec![("urgent".to_string(), None)]);
+        let src =
+            "| tstats count from datamodel=Intrusion_Detection where IDS_Attacks.severity=bad";
+        assert_eq!(hints(src), vec![("bad".to_string(), None)]);
+        // A field that is not one of the narrow ones needs a near miss.
+        let src = "| tstats count from datamodel=Email where All_Email.protocol=gopher";
+        assert!(hints(src).is_empty());
+        let src = "| tstats count from datamodel=Web where Web.http_method=FETCH";
+        assert!(hints(src).is_empty());
+    }
+
+    #[test]
+    fn listed_values_wildcards_and_other_forms_are_not_hinted() {
+        for src in [
+            "| tstats count from datamodel=Authentication where Authentication.action=success",
+            // Case apart.
+            "| tstats count from datamodel=Authentication where Authentication.action=SUCCESS",
+            "| tstats count from datamodel=Authentication where Authentication.action=\"Failure\"",
+            // A wildcard, a token, a macro, a list, an operator that is not `=`.
+            "| tstats count from datamodel=Authentication where Authentication.action=suc*",
+            "| tstats count from datamodel=Authentication where Authentication.action=$act$",
+            "| tstats count from datamodel=Authentication where Authentication.action=`act`",
+            "| tstats count from datamodel=Authentication where Authentication.action IN (\"sucess\")",
+            "| tstats count from datamodel=Authentication where Authentication.action==sucess",
+            "| tstats count from datamodel=Authentication where Authentication.action>sucess",
+            // A field with no values; a name that is not a field.
+            "| tstats count from datamodel=Authentication where Authentication.user=sucess",
+            "| tstats count from datamodel=Authentication where Authentication.nothing=sucess",
+            // No prefix in scope: another model's prefix, the prefix dropped.
+            "| tstats count from datamodel=Web where Authentication.action=sucess",
+            "| tstats count from datamodel=Authentication | `drop_dm_object_name(Authentication)` | search action=sucess",
+            // An empty and an unterminated value.
+            "| tstats count from datamodel=Authentication where Authentication.action=",
+            "| tstats count from datamodel=Authentication where Authentication.action=\"sucess",
+            // Not the left side of a comparison.
+            "| tstats count from datamodel=Authentication where x=Authentication.action",
+        ] {
+            assert!(hints(src).is_empty(), "{src}");
+        }
+        // The same literal is not a hint in a plain search either.
+        assert!(hints("index=x action=sucess").is_empty());
+    }
+
+    #[test]
+    fn a_child_dataset_reads_the_values_of_its_ancestors() {
+        // `Failed_Authentication` has no values of its own: the root's apply.
+        let src = "| tstats count from datamodel=Authentication.Failed_Authentication where Authentication.action=sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
+        // A field a child dataset defines is read in that dataset.
+        let src = "| tstats count from datamodel=Email.Filtering where All_Email.Filtering.filter_action=x";
+        assert!(hints(src).is_empty());
+    }
+
+    #[test]
+    fn values_are_a_hint_never_a_warning() {
+        let src = "| tstats count from datamodel=Authentication where Authentication.action=denied";
+        for d in diags(src, codes::SPL_DATAMODEL_VALUE) {
+            assert_eq!(d.severity, Severity::Hint);
+        }
+        // And it is no error or warning of the field check.
+        assert!(field_errors(src).is_empty());
+    }
+
+    #[test]
+    fn a_tag_selects_the_dataset_whose_fields_a_near_miss_names() {
+        let src = "index=main tag=authentication reason_idd=alice";
+        assert_eq!(tagged(src), some("reason_idd", "reason_id"));
+        let d = &diags(src, codes::SPL_UNKNOWN_DATAMODEL_FIELD)[0];
+        assert!(d.message.contains("Authentication.Authentication"), "{d:?}");
+        assert!(d.message.contains("tag=authentication"), "{d:?}");
+        // Two tags select Endpoint.Processes; quoting and case do not matter.
+        let src = "tag=process tag=\"Report\" process_nam=cmd.exe";
+        assert_eq!(tagged(src), some("process_nam", "process_name"));
+        let src = "tag=network tag=resolution tag=dns query_typ=x";
+        assert_eq!(tagged(src), some("query_typ", "query_type"));
+        // A leading `search`, a comparison other than `=`, `IN`, a group.
+        assert_eq!(
+            tagged("| search tag=authentication reason_idd=alice"),
+            some("reason_idd", "reason_id")
+        );
+        assert_eq!(
+            tagged("tag=authentication reason_idd!=alice"),
+            some("reason_idd", "reason_id")
+        );
+        assert_eq!(
+            tagged("tag=authentication reason_idd IN (a, b)"),
+            some("reason_idd", "reason_id")
+        );
+        assert_eq!(
+            tagged("tag=authentication (action=success OR reason_idd=alice)"),
+            some("reason_idd", "reason_id")
+        );
+    }
+
+    #[test]
+    fn fields_of_the_dataset_and_default_fields_are_not_misses() {
+        for src in [
+            "tag=authentication user=alice action=success src=1.2.3.4 dest=x app=y",
+            "tag=authentication index=main sourcetype=x source=y host=z earliest=-1d latest=now",
+            "tag=authentication eventtype=x splunk_server=y date_hour=1 _time>1",
+            // A miss of no field of the dataset is a field of the sourcetype.
+            "tag=authentication TargetUserName=x EventCode=4624 reason_code=x",
+            // Short names are never misses; neither is a different case.
+            "tag=authentication usr=x User=y USER=z",
+            // A raw sourcetype's own field, a near miss of another dataset's.
+            "tag=authentication process_name=x",
+        ] {
+            assert!(tagged(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_raw_name_is_a_miss_only_one_edit_from_a_field() {
+        // Six letters is the shortest: `users` and `reasen` are both one edit away.
+        assert!(tagged("tag=authentication users=alice").is_empty());
+        assert_eq!(
+            tagged("tag=authentication reasen=x"),
+            some("reasen", "reason")
+        );
+        // Two edits are one too many for a raw search (a prefixed name gets two).
+        assert!(tagged("tag=authentication reasenn_i=x").is_empty());
+        assert_eq!(
+            tagged("tag=authentication reason_idd=x"),
+            some("reason_idd", "reason_id")
+        );
+        // A plural, a field spelt without its underscore, a field every event
+        // has, a field in another case: other names, not typos.
+        for src in [
+            "tag=authentication reasons=x",
+            "tag=authentication reasonid=x",
+            "tag=authentication useragent=x",
+            "tag=authentication eventtyp=x",
+            "tag=authentication sourcetyp=x",
+            "tag=authentication Reasen=x",
+            "tag=authentication reasen-x=x",
+            "tag=authentication reasen.x=x",
+        ] {
+            assert!(tagged(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_raw_field_that_is_another_word_is_not_a_miss() {
+        // Real raw fields one edit from a CIM field, each its own name: the
+        // singular of a plural field, a setting beside its state, the HTTP
+        // header's own spelling, a word one letter from another.
+        for src in [
+            "tag=ticketing comment=x",
+            "tag=inventory enable=true",
+            "tag=web http_referer=x",
+            "tag=web | stats count by http_referer_domain",
+            "tag=network tag=communicate role_id=x",
+        ] {
+            assert!(tagged(src).is_empty(), "{src}");
+        }
+        // The same rules leave the typos around them.
+        assert_eq!(
+            tagged("tag=web http_referer=x http_refferrer=y"),
+            some("http_refferrer", "http_referrer")
+        );
+        assert_eq!(
+            tagged("tag=ticketing comments=x commments=y"),
+            some("commments", "comments")
+        );
+        // A dropped `d` that is no participle (`reason_id` does not end in `e`).
+        assert_eq!(
+            tagged("tag=authentication reason_i=x"),
+            some("reason_i", "reason_id")
+        );
+        // A swapped pair inside a short word is a typo, a replaced letter is not.
+        assert_eq!(
+            tagged("tag=authentication src_user_tpye=x"),
+            some("src_user_tpye", "src_user_type")
+        );
+        assert!(tagged("tag=authentication src_user_tape=x").is_empty());
+        // A replaced letter in a word of five letters is a typo.
+        assert_eq!(
+            tagged("tag=network tag=resolution tag=dns quary_count=x"),
+            some("quary_count", "query_count")
+        );
+    }
+
+    #[test]
+    fn every_narrow_enumeration_has_values_in_the_catalog() {
+        let cim = Cim::cached();
+        for &(dataset, field) in values::NARROW {
+            let row = cim
+                .models
+                .iter()
+                .flat_map(|m| m.datasets.iter())
+                .find(|d| d.name == dataset)
+                .unwrap_or_else(|| panic!("{dataset}"));
+            assert!(
+                row.values.get(field).is_some_and(|v| !v.is_empty()),
+                "{dataset} {field}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_tags_that_are_anded_select_a_dataset() {
+        for src in [
+            // No tag; a tag that selects nothing alone.
+            "reason_idd=alice",
+            "tag=network reason_idd=alice",
+            // OR, NOT, `!=`, a group, a wildcard, an indexed tag.
+            "tag=authentication OR tag=web reason_idd=alice",
+            "tag=web OR tag=authentication reason_idd=alice",
+            "NOT tag=authentication reason_idd=alice",
+            "tag!=authentication reason_idd=alice",
+            "(tag=authentication) reason_idd=alice",
+            "tag=auth* reason_idd=alice",
+            "tag::host=authentication reason_idd=alice",
+            // Two datasets fit.
+            "tag=change tag=ticketing reason_idd=alice",
+            "tag=malware tag=attack tag=operations quarantine=x",
+            // Not the search that reads the index.
+            "| tstats count from datamodel=Web | search tag=authentication reason_idd=alice",
+            // A tag inside a string, a macro or a comment.
+            "\"tag=authentication\" reason_idd=alice",
+            "`tag=authentication` reason_idd=alice",
+        ] {
+            assert!(tagged(src).is_empty(), "{src}");
+        }
+        // The same query with the tags ANDed reports.
+        assert_eq!(
+            tagged("tag=change tag=ticketing reason_idd=alice tag=authentication"),
+            Vec::new()
+        );
+        assert_eq!(
+            tagged("tag=authentication tag=web reason_idd=alice"),
+            Vec::new()
+        );
+        assert_eq!(
+            tagged("tag=authentication tag=privileged reason_idd=alice"),
+            some("reason_idd", "reason_id")
+        );
+    }
+
+    #[test]
+    fn the_scope_lasts_until_a_stage_could_make_a_field() {
+        assert_eq!(
+            tagged("tag=authentication | search reason_idd=alice"),
+            some("reason_idd", "reason_id")
+        );
+        assert_eq!(
+            tagged("tag=authentication | head 5 | where reason_idd=\"alice\""),
+            some("reason_idd", "reason_id")
+        );
+        assert_eq!(
+            tagged("tag=authentication | where like(reason_idd, \"a%\")"),
+            some("reason_idd", "reason_id")
+        );
+        assert_eq!(
+            tagged("tag=authentication | stats count by reason_idd"),
+            some("reason_idd", "reason_id")
+        );
+        assert_eq!(
+            tagged("tag=authentication | timechart span=1h count by reason_idd limit=5"),
+            some("reason_idd", "reason_id")
+        );
+        // Functions, strings and operators of an expression are not names.
+        assert!(
+            tagged(
+                "tag=authentication | where isnull(user) AND action=\"reason_idd\" OR user IN (\"x\")"
+            )
+            .is_empty()
+        );
+        assert!(tagged("tag=authentication | where match(user, \"^reason_idd$\")").is_empty());
+        // After a stage that makes or renames fields, nothing is checked.
+        for src in [
+            "tag=authentication | eval reason_idd=1 | search reason_idd=alice",
+            "tag=authentication | rename user as reason_idd | where reason_idd=1",
+            "tag=authentication | rex field=_raw \"(?<reason_idd>x)\" | search reason_idd=alice",
+            "tag=authentication | lookup l x OUTPUT reason_idd | search reason_idd=alice",
+            "tag=authentication | `macro` | search reason_idd=alice",
+            "tag=authentication | stats count by user | search reason_idd=alice",
+            "tag=authentication | stats count by user | stats count by reason_idd",
+            "tag=authentication | foo | search reason_idd=alice",
+        ] {
+            assert!(tagged(src).is_empty(), "{src}");
+        }
+        // `table`, `fields`, `sort` and `dedup` keep the scope but are not read.
+        assert_eq!(
+            tagged("tag=authentication | table reason_idd | search reason_idd=alice"),
+            some("reason_idd", "reason_id")
+        );
+    }
+
+    #[test]
+    fn a_subsearch_is_its_own_search() {
+        let src =
+            "index=x [ search tag=authentication reason_idd=alice | fields user ] reason_idd=bob";
+        assert_eq!(tagged(src), some("reason_idd", "reason_id"));
+        // The outer search has no tag: its fields are not checked.
+        let src = "index=x reason_idd=bob [ search tag=web | fields user ]";
+        assert!(tagged(src).is_empty());
+        // A tag inside a subsearch does not scope the outer search.
+        let src = "[ search tag=authentication | fields user ] reason_idd=bob";
+        assert!(tagged(src).is_empty());
+    }
+
+    #[test]
+    fn a_declared_column_is_never_a_miss() {
+        let visibility = "[[logsources]]\nname = \"x:y\"\nsystem = \"splunk\"\n\n[logsources.columns]\nreason_idd = { type = \"string\" }\n";
+        let src = "tag=authentication reason_idd=alice";
+        assert_eq!(tagged(src), some("reason_idd", "reason_id"));
+        let datasets =
+            opentide_core::datasets::DeclaredDatasets::from_visibility(visibility).unwrap();
+        let _scope = opentide_core::datasets::scope_thread(Some(datasets));
+        assert!(tagged(src).is_empty());
+        // Another near miss is still one.
+        assert_eq!(
+            tagged("tag=authentication reason_ide=alice"),
+            some("reason_ide", "reason_id")
+        );
+    }
+
+    #[test]
+    fn tags_of_the_catalog_select_one_root_each() {
+        let cim = Cim::cached();
+        let mut seen = 0;
+        for model in &cim.models {
+            for root in model.roots() {
+                // Every root of a model with a field list has tags, but the
+                // CIM 4.x `Signatures` root the catalogue keeps for old searches.
+                assert!(
+                    !root.tags().is_empty()
+                        || !root.complete
+                        || root.name == "Event_Signatures.Signatures",
+                    "{}",
+                    root.name
+                );
+                if root.tags().is_empty() {
+                    continue;
+                }
+                seen += 1;
+                let named: BTreeSet<String> = root.tags().iter().cloned().collect();
+                let (m, r) = cim
+                    .dataset_of_tags(&named)
+                    .unwrap_or_else(|| panic!("{}", root.name));
+                assert_eq!(
+                    (m.name.as_str(), r.name.as_str()),
+                    (model.name.as_str(), root.name.as_str())
+                );
+                // A child dataset has no tags.
+            }
+            for d in &model.datasets {
+                if d.lineage().contains('.') {
+                    assert!(d.tags().is_empty(), "{}", d.name);
+                }
+            }
+        }
+        assert!(seen >= 25, "{seen}");
+        assert!(cim.dataset_of_tags(&BTreeSet::new()).is_none());
+    }
+
+    #[test]
+    fn a_root_dataset_reads_its_tags_from_the_catalog() {
+        let cim = Cim::cached();
+        let tags = |name: &str| {
+            cim.dataset(name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .tags()
+                .to_vec()
+        };
+        assert_eq!(tags("Endpoint.Processes"), ["process", "report"]);
+        assert_eq!(tags("Authentication"), ["authentication"]);
+        // A child dataset has none of its own, nor a model by name only.
+        assert!(tags("Authentication.Failed_Authentication").is_empty());
+    }
+
+    #[test]
+    fn a_dotted_name_splits_into_prefix_datasets_and_field() {
+        let cim = Cim::cached();
+        let model = cim.model("Change").unwrap();
+        let prefixes = [Prefix {
+            alias: "All_Changes".to_owned(),
+            root: "All_Changes".to_owned(),
+            model,
+        }];
+        let split = |t| split_field(t, &prefixes);
+        let s = split("All_Changes.user").unwrap();
+        assert_eq!(
+            (s.field, s.before_field, s.parent),
+            ("user", "All_Changes.", "All_Changes")
+        );
+        let s = split("All_Changes.Account_Management.src_user").unwrap();
+        assert_eq!(s.field, "src_user");
+        assert_eq!(s.before_field, "All_Changes.Account_Management.");
+        assert_eq!(s.parent, "Account_Management");
+        for none in [
+            "All_Changes",
+            "All_Changes.",
+            "All_Changes.Account_Management",
+            "All_Changes.nothing.user",
+            "Other.user",
+            "All_Changes.Account_Management.",
+        ] {
+            assert!(split(none).is_none(), "{none}");
+        }
+    }
+
+    #[test]
+    fn a_search_without_the_text_tag_equals_has_no_tag_scope() {
+        assert!(tags::mentions_tags("tag=a"));
+        assert!(tags::mentions_tags("index=x TAG=a"));
+        assert!(tags::mentions_tags("index=x | search tag=a"));
+        for src in [
+            "", "index=x", "tag a", "tag =a", "tag", "ta=g", "tg=a", "=", "ag=",
+        ] {
+            assert!(!tags::mentions_tags(src), "{src}");
+        }
+        // The `=` is the first byte after a short text, and the last of the source.
+        assert!(tags::mentions_tags("tag="));
+        assert!(tags::mentions_tags("a=b tag=c"));
+        // After any length of text, and not in other cases of the three letters.
+        for pad in 0..20 {
+            let spaces = " ".repeat(pad);
+            assert!(tags::mentions_tags(&format!("{spaces}tag=x")), "{pad}");
+            assert!(tags::mentions_tags(&format!("{spaces}TAG=")), "{pad}");
+            assert!(!tags::mentions_tags(&format!("{spaces}tab=x")), "{pad}");
+            assert!(!tags::mentions_tags(&format!("{spaces}TaG=")), "{pad}");
+            assert!(!tags::mentions_tags(&format!("{spaces}=")), "{pad}");
+        }
+        // Every search `named_tags` reads a tag from mentions one.
+        for src in ["tag=a x=y", "TAG=a", "[search tag=a] tag=b"] {
+            assert!(tags::mentions_tags(src), "{src}");
+            assert!(!tags::named_tags(src, 0, src.len()).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn named_tags_reads_the_top_level_terms() {
+        let named = |s: &str| {
+            tags::named_tags(s, 0, s.len())
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(named("tag=a tag=\"B\" x=y"), ["a", "b"]);
+        assert_eq!(named("tag=a OR tag=b"), Vec::<String>::new());
+        assert_eq!(named("tag=a or tag=b"), Vec::<String>::new());
+        assert_eq!(named("NOT tag=a tag=b"), ["b"]);
+        assert_eq!(named("(tag=a) tag=b"), ["b"]);
+        assert_eq!(named("tag=a (x OR y) tag=b"), ["a", "b"]);
+        assert_eq!(named("tag=a* tag=b"), ["b"]);
+        assert_eq!(named("tag= tag=b"), ["b"]);
+        assert_eq!(named("[search tag=a] tag=b"), ["b"]);
+        assert_eq!(named("`m` tag=b"), ["b"]);
+        assert_eq!(named("x tag=b y"), ["b"]);
     }
 }

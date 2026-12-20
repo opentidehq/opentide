@@ -158,6 +158,11 @@ pub struct AsimColumn {
     pub type_name: Arc<str>,
     /// `Mandatory`, `Recommended`, `Optional`, `Conditional` or `Alias`.
     pub class: String,
+    /// The values the schema allows the column, where ASIM enumerates them
+    /// (`EventResult`: `Success`, `Partial`, `Failure`, `NA`); empty where it
+    /// does not.
+    #[serde(default)]
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
