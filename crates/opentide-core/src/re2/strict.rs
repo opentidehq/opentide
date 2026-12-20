@@ -17,9 +17,12 @@
 //! call stack): any nesting depth is the heap's.
 
 use super::{
-    done, find_char, flag_char, find_posix_end, flag_text, is_alnum, is_posix_class, lemma_flush, lemma_rewrites_empty,
-    lemma_piece, lit_code, no_posix_end_from,
-    octal_digits, octal_value, push_chars, push_hex, rep_op_char, rewrites, syntax_piece, lemma_piece_syntax, MAX_REPEAT,
+    find_char, find_posix_end, is_posix_class, octal_digits, octal_value, push_chars, push_hex, MAX_REPEAT,
+};
+#[cfg(verus_keep_ghost)]
+use super::{
+    done, flag_char, flag_text, is_alnum, lemma_flush, lemma_piece, lemma_piece_syntax, lemma_rewrites_empty,
+    lit_code, no_posix_end_from, rep_op_char, rewrites, syntax_piece,
 };
 use vstd::prelude::*;
 
@@ -181,6 +184,7 @@ fn push_lit(out: &mut String, c: char) {
         done(chars@, i as int, final(out)@),
         final(pending)@.len() == 0,
 )]
+#[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "ghost: only the contract reads chars, i"))]
 fn flush(chars: &[char], i: usize, pending: &mut Vec<char>, out: &mut String) {
     let mut k = 0;
     proof_decl! { let ghost post = pending@; }
@@ -247,6 +251,7 @@ fn push_raw(chars: &[char], i: usize, out: &mut String) {
     ensures
         done(chars@, j as int, final(out)@),
 )]
+#[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "ghost: only the contract reads chars, i, j"))]
 fn push_lit_piece(chars: &[char], i: usize, j: usize, c: char, out: &mut String) {
     proof_decl! { let ghost before = out@; }
     push_lit(out, c);
@@ -267,6 +272,7 @@ fn push_lit_piece(chars: &[char], i: usize, j: usize, c: char, out: &mut String)
     ensures
         done(chars@, i as int + 1, final(out)@),
 )]
+#[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "ghost: only the contract reads chars, i"))]
 fn push_lit_at(chars: &[char], i: usize, c: char, out: &mut String) {
     proof_decl! { let ghost before = out@; }
     push_lit(out, c);
@@ -1504,6 +1510,7 @@ pub trait Scripts {
     fn known(&mut self, chars: &[char], from: usize, to: usize) -> (r: bool);
 }
 
+#[cfg(verus_keep_ghost)]
 use super::{ctrl_escape_char, is_octal, is_octal_escape, lit_escape};
 
 /// A frame whose products are within RE2's bound.
