@@ -552,6 +552,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
 | [`signal_tlp`](#signal_tlp) | An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
+| [`spl_datamodel_value`](#spl_datamodel_value) | The value is not one the CIM data model lists for the field (a hint: add-ons emit others). |
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
 | [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
 | [`spl_empty_stage`](#spl_empty_stage) | A trailing | with no command; Splunk ignores it. |
@@ -10358,6 +10359,22 @@ Raise the consumer's `metadata.tlp` to the owner's or above, lower the owner's i
 ## spl_command_without_pipe
 
 The query starts with a command name but no |, so Splunk searches for the word instead of running the command.
+
+Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
+
+## spl_datamodel_value
+
+The value is not one the CIM data model lists for the field (a hint: add-ons emit others).
 
 Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

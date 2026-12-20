@@ -1,0 +1,506 @@
+//! Raw searches scoped by a CIM tag: `tag=authentication`.
+//!
+//! CIM selects the events of a dataset by tags (its search constraint:
+//! `tag=process tag=report` for Endpoint.Processes, `tag=network tag=resolution
+//! tag=dns` for Network_Resolution), recorded as `tags` on the root datasets of
+//! `datamodels.toml`. A base search that names the tags of exactly one root
+//! reads that dataset's events, and the fields of its terms are the dataset's
+//! (field aliases and calculated fields make CIM-tagged events carry them).
+//!
+//! `usr=alice` in `tag=authentication usr=alice` is then a near miss of
+//! `user`: `spl_unknown_datamodel_field`, as a **warning**, with the field as
+//! the suggestion. Precision over recall:
+//!
+//! - Only the tags that are ANDed at the top of the base search select a
+//!   dataset: not an `OR` operand, not `NOT`, not inside parentheses, not a
+//!   comparison other than `=`. Tags that fit more than one root select none.
+//! - The names checked are the base search's terms (`field=value`,
+//!   `field IN (...)`), then the `search` and `where` stages that follow, and the
+//!   `by` fields of a `stats`-family stage, for as long as no stage could have
+//!   created or renamed a field (`eval`, `rex`, `rename`, `lookup`, a macro, ...
+//!   anything outside [`PASS`]). A `stats`-family stage ends the scope. `table`,
+//!   `fields`, `sort` and `dedup` keep it but are not read.
+//! - A name is a miss only when it is lower case (CIM's fields are; a raw
+//!   sourcetype's `User`, `CommandLine` are its own), not a Splunk default
+//!   field, not a column `visibility.toml` declares, and a near miss of a field
+//!   of the dataset's tree (`super::near_miss`).
+
+use super::{Cim, Diagnostic, LineIndex, Model, cut, range};
+use crate::scan::{end_of_brackets, skip_ws_and_comments};
+use opentide_core::codes;
+use std::collections::BTreeSet;
+
+/// Fields every event has, or a search keyword that looks like one.
+const DEFAULT_FIELDS: &[&str] = &[
+    "_bkt",
+    "_cd",
+    "_indextime",
+    "_kv",
+    "_raw",
+    "_serial",
+    "_si",
+    "_sourcetype",
+    "_subsecond",
+    "_time",
+    "date_hour",
+    "date_mday",
+    "date_minute",
+    "date_month",
+    "date_second",
+    "date_wday",
+    "date_year",
+    "date_zone",
+    "earliest",
+    "eventtype",
+    "host",
+    "index",
+    "latest",
+    "linecount",
+    "punct",
+    "source",
+    "sourcetype",
+    "splunk_server",
+    "splunk_server_group",
+    "tag",
+    "timeendpos",
+    "timestartpos",
+];
+
+/// Commands that read fields but create and rename none: the scope stays open
+/// after them.
+const PASS: &[&str] = &[
+    "search", "where", "head", "tail", "reverse", "dedup", "sort", "table", "fields", "regex",
+    "uniq",
+];
+
+/// Commands whose `by` clause names input fields and whose output is new.
+const BY_COMMANDS: &[&str] = &[
+    "stats",
+    "eventstats",
+    "streamstats",
+    "chart",
+    "timechart",
+    "sistats",
+    "sichart",
+    "sitimechart",
+];
+
+/// Operators of an `eval` expression, and its literals.
+const EXPRESSION_WORDS: &[&str] = &[
+    "and", "or", "not", "xor", "like", "in", "true", "false", "null",
+];
+
+/// The dataset a pipeline's base search reads, and whether it is still known.
+pub(super) enum TagScope<'c> {
+    /// The base search has not been reached.
+    Unset,
+    /// A dataset is read, and no stage since could have made new fields.
+    Open(Scoped<'c>),
+    /// No dataset, or a stage made fields.
+    Closed,
+}
+
+pub(super) struct Scoped<'c> {
+    /// `Endpoint.Processes`.
+    dataset: &'c str,
+    /// The tags that selected it, as `tag=process tag=report`.
+    tags: String,
+    /// The fields of its tree.
+    known: &'c BTreeSet<&'static str>,
+}
+
+impl Cim {
+    /// The one root dataset whose tags the search names, or `None` for none
+    /// or several (`tag=change tag=ticketing` fits Change and Ticket_Management).
+    pub(super) fn dataset_of_tags(
+        &self,
+        named: &BTreeSet<String>,
+    ) -> Option<(&Model, &'static crate::DatamodelRow)> {
+        let mut found = None;
+        for model in self.models.iter().filter(|m| m.complete) {
+            for root in model.roots() {
+                if !root.tags.is_empty() && root.tags.iter().all(|t| named.contains(t)) {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some((model, root));
+                }
+            }
+        }
+        found
+    }
+}
+
+/// One stage: the base search sets the scope, the stages after it use it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the stage's text, its command and its scope, with the sinks"
+)]
+pub(super) fn stage<'c>(
+    source: &str,
+    (start, end): (usize, usize),
+    word: &str,
+    is_base: bool,
+    cim: &'c Cim,
+    state: &mut TagScope<'c>,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    if is_base && matches!(state, TagScope::Unset) {
+        let named = named_tags(source, start, end);
+        *state = match cim.dataset_of_tags(&named) {
+            Some((model, root)) => TagScope::Open(Scoped {
+                dataset: root.name.as_str(),
+                tags: root
+                    .tags
+                    .iter()
+                    .map(|t| format!("tag={t}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                known: model.tree_fields(&root.prefix),
+            }),
+            None => TagScope::Closed,
+        };
+        if let TagScope::Open(scoped) = state {
+            check_names(source, search_terms(source, start, end), scoped, lines, out);
+        }
+        return;
+    }
+    let TagScope::Open(scoped) = state else {
+        return;
+    };
+    if word == "search" {
+        check_names(source, search_terms(source, start, end), scoped, lines, out);
+    } else if word == "where" {
+        check_names(source, where_names(source, start, end), scoped, lines, out);
+    } else if BY_COMMANDS.contains(&word) {
+        check_names(source, by_names(source, start, end), scoped, lines, out);
+    }
+    if !PASS.contains(&word) {
+        *state = TagScope::Closed;
+    }
+}
+
+/// The warnings for the names of one stage.
+fn check_names(
+    source: &str,
+    names: Vec<(usize, usize)>,
+    scoped: &Scoped<'_>,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    for (start, end) in names {
+        let name = cut(source, start, end);
+        if !is_plain(name) || scoped.known.contains(name) || DEFAULT_FIELDS.contains(&name) {
+            continue;
+        }
+        let Some(best) = one_edit_away(name, scoped.known) else {
+            continue;
+        };
+        if crate::declared::declares_column(name) {
+            continue;
+        }
+        out.push(
+            Diagnostic::warning(
+                codes::SPL_UNKNOWN_DATAMODEL_FIELD,
+                format!(
+                    "`{name}` is not a field of the CIM {} dataset that `{}` selects; did you mean `{best}`?",
+                    scoped.dataset, scoped.tags
+                ),
+                range(lines, start, end),
+            )
+            .with_suggestion(best),
+        );
+    }
+}
+
+/// Names shorter than this are never misses in a raw search: four and five
+/// letters are one edit from a CIM field too often (`count` and `mount`,
+/// `rest` and `dest`).
+const MIN_NAME: usize = 6;
+
+/// The field of the dataset `name` is one edit away from (a swapped pair counts
+/// as one), when it has no other reading. Stricter than the near miss the
+/// prefixed names get (two edits from six characters): a raw sourcetype's own
+/// field is never a prefixed one, so `username` or `querytype` is not
+/// `user_name` or `query_type` misspelt, nor `time` `_time`, and the fields
+/// every event has are never the suggestion.
+fn one_edit_away(name: &str, known: &BTreeSet<&'static str>) -> Option<&'static str> {
+    if name.chars().count() < MIN_NAME {
+        return None;
+    }
+    let squeezed = |s: &str| s.replace('_', "");
+    let near: Vec<&'static str> = known
+        .iter()
+        .copied()
+        .filter(|c| {
+            c.chars().count() >= 4
+                && !c.starts_with('_')
+                && !DEFAULT_FIELDS.contains(c)
+                && strsim::osa_distance(name, c) == 1
+                && squeezed(name) != squeezed(c)
+                // A plural is another thing (`actions` lists what `action` is).
+                && name.strip_suffix('s') != Some(*c)
+        })
+        .collect();
+    opentide_core::suggest::best(name, near)
+}
+
+/// A lower-case field name: letters, digits and `_`, not starting with a digit.
+fn is_plain(name: &str) -> bool {
+    name.bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The `tag=value` terms ANDed at the top of a base search, lower-cased.
+pub(super) fn named_tags(source: &str, start: usize, end: usize) -> BTreeSet<String> {
+    let bytes = source.as_bytes();
+    // The top-level words, by span; a parenthesised group is a word of its own.
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut depth = 0usize;
+    let mut i = start;
+    let mut word_start: Option<usize> = None;
+    let close = |words: &mut Vec<(usize, usize)>, at: usize, from: &mut Option<usize>| {
+        if let Some(s) = from.take() {
+            words.push((s, at));
+        }
+    };
+    while i < end {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
+            if depth == 0 {
+                if bytes[i] == b'`' {
+                    // A macro or a comment between words is neither.
+                    close(&mut words, i, &mut word_start);
+                } else {
+                    // A quoted value continues its word (`tag="x"`).
+                    word_start.get_or_insert(i);
+                }
+            }
+            i = next;
+            continue;
+        }
+        let b = bytes[i];
+        match b {
+            b'[' => {
+                i = end_of_brackets(source, i, end);
+                close(&mut words, i, &mut word_start);
+                continue;
+            }
+            b'(' => {
+                if depth == 0 {
+                    close(&mut words, i, &mut word_start);
+                    // The group is a word of its own, which no tag matches.
+                    words.push((i, i + 1));
+                }
+                depth += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+            }
+            _ if b.is_ascii_whitespace() => {
+                if depth == 0 {
+                    close(&mut words, i, &mut word_start);
+                }
+            }
+            _ => {
+                if depth == 0 {
+                    word_start.get_or_insert(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    close(&mut words, end, &mut word_start);
+    let operator =
+        |w: &(usize, usize), name: &str| cut(source, w.0, w.1).eq_ignore_ascii_case(name);
+    let mut named = BTreeSet::new();
+    for (n, &(s, e)) in words.iter().enumerate() {
+        let text = cut(source, s, e);
+        let Some(value) = text
+            .strip_prefix("tag=")
+            .or_else(|| text.strip_prefix("TAG="))
+        else {
+            continue;
+        };
+        let value = value.trim_matches('"');
+        if value.is_empty() || value.contains(['*', '"', '=', '\'', '$']) {
+            continue;
+        }
+        let before = n.checked_sub(1).and_then(|p| words.get(p));
+        let after = words.get(n + 1);
+        if before.is_some_and(|w| operator(w, "OR") || operator(w, "NOT"))
+            || after.is_some_and(|w| operator(w, "OR"))
+        {
+            continue;
+        }
+        named.insert(value.to_ascii_lowercase());
+    }
+    named
+}
+
+/// The field names of the `name=value`, `name!=value`, `name<value` and
+/// `name IN (...)` terms of a search, at any depth outside strings, macros and
+/// subsearches.
+fn search_terms(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let mut i = start;
+    let is_stop = |b: u8| {
+        b.is_ascii_whitespace()
+            || matches!(
+                b,
+                b'(' | b')'
+                    | b'['
+                    | b']'
+                    | b'='
+                    | b'<'
+                    | b'>'
+                    | b'!'
+                    | b','
+                    | b'"'
+                    | b'\''
+                    | b'`'
+                    | b'|'
+            )
+    };
+    while i < end {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
+            i = next;
+            continue;
+        }
+        if bytes[i] == b'[' {
+            i = end_of_brackets(source, i, end);
+            continue;
+        }
+        if is_stop(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let name_start = i;
+        while i < end && !is_stop(bytes[i]) {
+            i += 1;
+        }
+        let after = skip_ws_and_comments(source, i, end);
+        let op = bytes.get(after).copied().filter(|_| after < end);
+        let comparison = match op {
+            Some(b'=' | b'<' | b'>') => true,
+            Some(b'!') => bytes.get(after + 1) == Some(&b'='),
+            _ => false,
+        };
+        let in_list = !comparison
+            && cut(source, after, end.min(after + 2)) == "IN"
+            && bytes
+                .get(after + 2)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'(');
+        if comparison || in_list {
+            out.push((name_start, i));
+        }
+        if comparison {
+            // Skip the value, so a literal is not read as a name.
+            let mut j = after;
+            while j < end && matches!(bytes[j], b'=' | b'<' | b'>' | b'!') {
+                j += 1;
+            }
+            let j = skip_ws_and_comments(source, j, end);
+            if j < end && (bytes[j] == b'"' || bytes[j] == b'\'') {
+                i = crate::hidden::quote_end_at(source, j, end);
+            } else {
+                let mut k = j;
+                while k < end
+                    && !(bytes[k].is_ascii_whitespace() || matches!(bytes[k], b')' | b'|'))
+                {
+                    k += 1;
+                }
+                i = k.max(i);
+            }
+        }
+    }
+    out
+}
+
+/// The bare names of a `where` expression: not a function, a keyword, a string
+/// or a quoted name, a number or a dotted name.
+fn where_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.');
+    // After the command word.
+    let mut i = skip_ws_and_comments(source, start, end);
+    while i < end && word(bytes[i]) {
+        i += 1;
+    }
+    while i < end {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
+            i = next;
+            continue;
+        }
+        if bytes[i] == b'[' {
+            i = end_of_brackets(source, i, end);
+            continue;
+        }
+        if !word(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        while i < end && word(bytes[i]) {
+            i += 1;
+        }
+        let name = cut(source, from, i);
+        let after = skip_ws_and_comments(source, i, end);
+        let call = bytes.get(after) == Some(&b'(') && after < end;
+        if !call && !EXPRESSION_WORDS.contains(&name.to_ascii_lowercase().as_str()) {
+            out.push((from, i));
+        }
+    }
+    out
+}
+
+/// The fields after `by` in a `stats`-family stage.
+fn by_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'*' | b':');
+    let mut i = start;
+    let mut after_by = false;
+    while i < end {
+        if let Some(next) = crate::hidden::skip_hidden_at(source, i, end) {
+            i = next;
+            continue;
+        }
+        if bytes[i] == b'[' {
+            i = end_of_brackets(source, i, end);
+            continue;
+        }
+        if !word(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        while i < end && word(bytes[i]) {
+            i += 1;
+        }
+        let name = cut(source, from, i);
+        if !after_by {
+            after_by = name.eq_ignore_ascii_case("by");
+            continue;
+        }
+        let next = skip_ws_and_comments(source, i, end);
+        // `limit=10` and the like: an option, and its value is not a name.
+        if bytes.get(next) == Some(&b'=') && next < end {
+            i = next + 1;
+            while i < end && word(bytes[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if !name.eq_ignore_ascii_case("where") {
+            out.push((from, i));
+        }
+    }
+    out
+}

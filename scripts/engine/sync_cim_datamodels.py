@@ -31,6 +31,11 @@ What the files leave out, and this script adds (each with its reason):
   list carry `complete = false`: the engine knows their names and never
   checks their fields.
 
+Root datasets also record the `tags` that select them: the `tag=` terms of the
+file's `search_constraints` (CIM's own definition of "this event belongs to the
+dataset", `tag=process tag=report` for Endpoint.Processes). A raw search that
+names those tags is scoped to the dataset, and the engine checks its fields.
+
 The engine reports `spl_unknown_datamodel_field` only for a field that is
 missing from a `complete` dataset *and* is a near miss of one it has, so a
 field a site adds to its CIM models is never an error.
@@ -44,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -182,6 +188,20 @@ def object_name(model: str, name: str) -> str:
     return OBJECT_NAMES.get((model, name), name.replace(" ", "_"))
 
 
+def constraint_tags(model: str, obj: dict) -> list[str]:
+    """The tags that select a root dataset, checked against its search constraint."""
+    groups = obj.get("tags") or [[]]
+    tags: list[str] = []
+    for tag in groups[0]:
+        if tag not in tags:
+            tags.append(tag)
+    constraint = obj.get("search_constraints", "")
+    for tag in tags:
+        if not re.search(rf'\btag="?{re.escape(tag)}"?(?![\w])', constraint):
+            raise SystemExit(f"{model}.{obj['name']}: tag {tag!r} is not in {constraint!r}")
+    return tags
+
+
 def walk(model: str, objects: list[dict], parent: str, out: dict[str, dict]) -> None:
     for obj in objects:
         lineage = (
@@ -195,7 +215,12 @@ def walk(model: str, objects: list[dict], parent: str, out: dict[str, dict]) -> 
             for f in obj.get("fields", [])
             if f.get("expected_values")
         }
-        out[MOVES.get((model, lineage), lineage)] = {"fields": fields, "values": values}
+        tags = constraint_tags(model, obj) if not parent else []
+        out[MOVES.get((model, lineage), lineage)] = {
+            "fields": fields,
+            "values": values,
+            "tags": tags,
+        }
         walk(model, obj.get("child_dataset", []), lineage, out)
 
 
@@ -246,6 +271,7 @@ def load(source: Path) -> list[dict]:
                 "complete": True,
                 "fields": enrich(data["fields"], "." not in lineage),
                 "values": data["values"],
+                "tags": data.get("tags", []),
                 "citation": CIM_DOCS + PAGES.get(model, model),
             }
             rows.append(row)
@@ -286,6 +312,8 @@ def render(rows: list[dict], source: str) -> str:
         "#          `drop_dm_object_name(<prefix>)` runs",
         "# lineage  root to dataset; a field a child dataset defines is",
         "#          `<lineage>.<field>` (All_Email.Filtering.filter_action)",
+        "# tags     roots only: the tags a search names to select the dataset (CIM's",
+        "#          search constraint, `tag=process tag=report` for Endpoint.Processes)",
         "# fields   the fields the dataset defines (children inherit their parents')",
         "# values   values CIM expects for a field (completion and hover only)",
         "# complete false: the fields are not a complete list and are never checked",
@@ -298,6 +326,8 @@ def render(rows: list[dict], source: str) -> str:
         for key in ("name", "model", "prefix", "lineage", "docs"):
             lines.append(f"{key} = {toml_str(row[key])}")
         lines.append(f"complete = {'true' if row['complete'] else 'false'}")
+        if row.get("tags"):
+            lines.append(f"tags = {toml_list(row['tags'])}")
         lines.append(f"fields = {toml_list(row['fields'])}")
         if row["values"]:
             inner = ", ".join(f"{k} = {toml_list(v)}" for k, v in sorted(row["values"].items()))

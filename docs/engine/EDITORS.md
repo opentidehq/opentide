@@ -135,7 +135,8 @@ Suggestions the KQL, SPL, YARA-L, Exabeam and Tide engines attach (and the comma
 | `spl_unknown_command` | the pipe stage: the command and its arguments (the quick fix replaces the command alone, [#887](https://github.com/opentidehq/opentide/issues/887)) | catalog command. The finding is an error when the name is one typo from a command (one edit, or one or two swapped neighbours), and then suggests the best of those commands by the shared rule's order (`tsast` suggests `stats`); a warning otherwise, with a command by the shared rule |
 | `spl_search_operator` | the operator | `=`, `!=`, `>=` or `<=` ([spl/search-syntax.md](spl/search-syntax.md)) |
 | `spl_command_without_pipe` | the command word | `\| {command}` |
-| `spl_unknown_datamodel`, `spl_unknown_datamodel_field` | the data model reference | the corrected name ([spl/cim-fields.md](spl/cim-fields.md)) |
+| `spl_unknown_datamodel`, `spl_unknown_datamodel_field` | the data model reference, or the field of a tag-scoped base search | the corrected name ([spl/cim-fields.md](spl/cim-fields.md)) |
+| `spl_datamodel_value` | the value (a hint) | the listed value it is a near miss of, none for a narrow enumeration ([spl/cim-fields.md](spl/cim-fields.md)) |
 | A `validate` finding whose fix is one edit (`vocab_unknown`, `invalid_ref`, the other value typos) | the value | the replacement `validate --fix` would write ([OBJECTS.md](OBJECTS.md)) |
 | `filename_mismatch` (lint's, #926) | the start of the file | a file name: the quick fix renames the file (`RenameFile`, for a client with `workspaceEdit.documentChanges` and `resourceOperations: ["rename"]`) beside it, only for a `file:` document and when no other file, open document or supplied document has that name (the same file under another case is renamed), and is never a text edit nor part of `source.fixAll.opentide` |
 

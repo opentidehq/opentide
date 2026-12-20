@@ -53,6 +53,11 @@ pub struct DatamodelRow {
     #[serde(default)]
     pub lineage: Option<String>,
     pub docs: Option<String>,
+    /// A root dataset's tags: a raw search that names them (`tag=process
+    /// tag=report`) reads this dataset, CIM's own search constraint. Empty
+    /// for a child dataset and for a model with no field list.
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// The fields this dataset defines; children inherit their parents'.
     #[serde(default)]
     pub fields: Vec<String>,

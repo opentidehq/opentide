@@ -22,7 +22,9 @@ After `| tstats … from datamodel=Model.Dataset`, fields are prefixed (`Process
 - `_time`, `host`, `source`, `sourcetype` (the CIM base event) on every dataset;
 - `tag` and the Enterprise Security asset and identity fields (`dest_bunit`, `dest_category`, `dest_priority`, the same for `src`, `user`, `src_user`, `dvc`, and `dest_requires_av`, `dest_should_timesync`, `dest_should_update`, `dest_is_expected`) on every root dataset;
 - fields CIM 4.x defines that CIM 5 dropped (`Authentication.src_nt_domain`, `DNS.src_port`, ...), since searches written for a CIM 4.x install still read them;
-- the deprecated CIM models (Application_State, Change_Analysis) and the data models Enterprise Security adds (Risk, Threat_Intelligence, Identity_Management, Assets_And_Identities, ...) by name only: their fields are never checked.
+- the deprecated CIM models (Application_State, Change_Analysis) and the data models Enterprise Security adds (Risk, Threat_Intelligence, Identity_Management, Assets_And_Identities, ...) by name only: their fields are never checked. The eight Enterprise Security models (Assets_And_Identities, Domain_Analysis, Identity_Management, Incident_Management, Splunk_Audit, Splunk_CIM_Validation, Threat_Intelligence, UEBA) stay incomplete: no redistributable source of their fields was found. `pytest-splunk-addon` carries the 23 CIM models only, `splunk/security_content` no data model definitions, and the Enterprise Security app's own `datamodels.conf` ships with the proprietary app (public copies of it are third-party).
+
+Root datasets also carry `tags`, the tags that select them (see [Tag-scoped searches](#tag-scoped-searches)).
 
 Completion offers a dataset's fields with their prefix (`Processes.process_name`, `All_Email.Filtering.filter_action`) and, after `Prefix.field=`, the values CIM expects for the field (`Authentication.action=` → `success`, `failure`, ...). Hover shows the data model.
 
@@ -32,6 +34,8 @@ Completion offers a dataset's fields with their prefix (`Processes.process_name`
 | --- | --- | --- |
 | `spl_unknown_datamodel` | error | `datamodel=`, `| datamodel M D`, `| from datamodel:M.D` or `| pivot M D` names a data model or dataset the catalog lacks that is a near miss of a CIM one (`Endpont.Processes`, `Endpoint.Process`). The suggestion is the corrected name. |
 | `spl_unknown_datamodel_field` | error | `Prefix.field` names a field the dataset's root lacks that is a near miss of one it has (`Processes.proces_name` → `Processes.process_name`). |
+| `spl_unknown_datamodel_field` | warning | A raw search scoped by a CIM tag names a field that is one edit from a field of the tagged dataset (`tag=authentication reason_idd=x` → `reason_id`; [Tag-scoped searches](#tag-scoped-searches)). |
+| `spl_datamodel_value` | hint | After a data model reference, a literal compared with `Prefix.field` that CIM does not list for the field, when it is a near miss of a listed value (`Authentication.action=sucess` → `success`) or the field is one of a few narrow enumerations ([Expected values](#expected-values)). |
 
 Precision over recall: sites add fields and datasets to their CIM models, and apps add data models, so a name the catalog lacks is **not** an error by itself. A near miss is one edit away for a name of up to five characters and two for a longer one (a swapped pair of letters counts as one); names shorter than four characters are never misses. Field names are case-sensitive; data model and dataset names are not.
 
@@ -41,9 +45,30 @@ Where the check applies:
 - A field a child dataset defines is named by its lineage (`All_Changes.Account_Management.src_user`, `All_Email.Filtering.filter_action`).
 - The prefix stops applying after `` `drop_dm_object_name(Processes)` `` (quoted or not) or `| rename Processes.* as *`. `process_name` without a prefix is never checked.
 - Not checked: names in strings, macros and comments, values (`x=Processes.y`), `nodename=` dataset paths, the target of `as`, an `eval` assignment target, wildcards (`Processes.*`), and a prefix of a data model the search does not read. A subsearch has its own data model.
-- Expected values are not checked: CIM lists them as recommendations, and real add-ons emit others (`DNS.reply_code=NXDOMAIN`).
+- Expected values are never a warning or an error: CIM lists them as recommendations, and real add-ons emit others (`DNS.reply_code=NXDOMAIN`). They are a hint ([Expected values](#expected-values)).
 
 `splunk/security_content`'s detections are the false-positive corpus: at commit `70e15c6`, its 2,207 detections (about 21,000 `Prefix.field` references in the 1,100 that read a data model) and 404 removed detections and baselines give no `spl_unknown_datamodel` or `spl_unknown_datamodel_field` error. Dropping one letter from one CIM field in each of the 1,084 data model searches is caught in 1,081; the three it misses are rename targets (`as Processes.original_file_name`).
+
+## Expected values
+
+`spl_datamodel_value` is a **hint** (`Severity::Hint`), never a warning, because add-ons emit values CIM does not list. It reads `Prefix.field=value` and `Prefix.field!=value` in the stages that carry a prefix (`tstats`, `search`, `where`), for a field whose values the catalog lists, and reports the literal when it is not one of them (case apart) and either:
+
+- it is a near miss of a listed value (the shared rule, `sucess` for `success`): the suggestion is that value; or
+- the field is a narrow enumeration, where any other value is worth a second look and the hint has no suggestion: `action` of `Authentication.Authentication`, `Change.All_Changes`, `Network_Traffic.All_Traffic`, `Endpoint.Processes`, `Endpoint.Filesystem` and `Endpoint.Registry`, and `severity` of `Alerts.Alerts` and `Intrusion_Detection.IDS_Attacks`. A pair the catalog lists no values for (at the pinned `pytest-splunk-addon` commit: `Change.All_Changes` and `Endpoint.Processes` `action`) reports nothing until the generator learns them.
+
+A wildcard, a token (`$x$`), a macro, a list (`IN (...)`), `==`, `<` and `>` are not checked. A prefix `drop_dm_object_name` dropped, and a plain search (`action=x`), are not checked either.
+
+## Tag-scoped searches
+
+CIM selects the events of a dataset by tags: `tag=process tag=report` is Endpoint.Processes, `tag=network tag=resolution tag=dns` Network_Resolution. The catalog records them as `tags` on each root dataset (`scripts/engine/sync_cim_datamodels.py`, from the search constraints of `pytest-splunk-addon`'s data model files), 28 roots of the 23 models.
+
+A base search (before the first pipe, or a leading `| search`; each subsearch has its own) that names the tags of **exactly one** root dataset reads that dataset. The tags count only when ANDed at the top of the search: a tag that is an `OR` operand, follows `NOT`, is compared with `!=`, holds a wildcard, sits inside parentheses, a string, a macro or a subsearch selects nothing, and tags that fit two roots (`tag=change tag=ticketing`) select nothing.
+
+The names then checked are `field=value`, `field!=value`, `field<value` and `field IN (...)` in the base search, the same in a `search` stage, the bare names of a `where` expression, and the `by` fields of `stats`, `eventstats`, `streamstats`, `chart` and `timechart`. They are checked while no stage could have made or renamed a field: `search`, `where`, `head`, `tail`, `reverse`, `dedup`, `sort`, `table`, `fields`, `regex` and `uniq` keep the scope (the last five are not read); a `stats`-family stage ends it after its `by` clause, and every other stage (`eval`, `rex`, `rename`, `lookup`, a macro, ...) ends it before.
+
+A name is `spl_unknown_datamodel_field`, a **warning** with the field as the suggestion, when it is not a field of the dataset's tree, not a default field of an event (`_time`, `host`, `index`, `eventtype`, ...), not a column a Splunk log source of `visibility.toml` declares, and one edit (a swapped pair counts as one) from a field of the tree. A raw sourcetype has fields of its own, so the rule is stricter than the one for prefixed names: the name is lower case and six letters or more, is not the plural of a field (`actions`), nor a field spelt without its underscores (`useragent`), and the suggestion is never a field every event has (`time` is not `_time`).
+
+`splunk/security_content` writes no raw tag searches (3 of its 2,248 searches name a tag, none is a miss), so its false-positive figure for this check is a proxy: the 1,108 distinct lower-case field names its searches compare or group by, each tried as `tag=<tags> <name>=x` against every one of the 28 datasets, give four names with any near miss (`comment`, `enable`, `http_referer`, `role_id`), of which `http_referer`, the standard header spelling, is the one that is wrong to report. The warning is the reason these are not errors.
 
 ## Indexes, sourcetypes and macros
 

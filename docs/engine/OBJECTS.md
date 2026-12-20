@@ -70,7 +70,8 @@ Query extras (the engines add these inside an injected query, and on a raw query
 - `spl_leading_not`
 - `spl_subsearch_truncation`
 - `spl_unknown_datamodel` (error: a near miss of a CIM data model or dataset, with a suggestion)
-- `spl_unknown_datamodel_field` (error: a near miss of a CIM dataset field, `Processes.proces_name`, with a suggestion)
+- `spl_unknown_datamodel_field` (error: a near miss of a CIM dataset field, `Processes.proces_name`, with a suggestion; warning: a near miss of a field of the dataset a base search's CIM tags select, `tag=authentication reason_idd=x`)
+- `spl_datamodel_value` (hint: a literal CIM does not list for a field of a data model the search reads, `Authentication.action=sucess`, with the near-miss value as the suggestion)
 - `spl_dataset_not_declared` (warning: an index, sourcetype or base-search macro the workspace's Splunk log sources do not declare, when they declare that kind)
 - `ecs_type_mismatch`, `ecs_unknown_field` (Elastic queries whose indices all hold ECS documents; `docs/engine/LANGUAGE.md`, Elastic indices and ECS)
 - `elastic_dataset_not_declared` (`configurations.elastic.index`, `threat.index`, `data_view_id`, and ES|QL `FROM`, when the workspace declares Elastic datasets)
@@ -89,7 +90,8 @@ Severity of the KQL and SPL extras:
 | --- | --- |
 | warning | `kql_where_not_first`, `kql_unscoped_search`, `kql_unscoped_union`, `kql_wildcard_table`, `kql_join_summarize_before_project`, `kql_render_not_valid`, `kql_deprecated_function`, `kql_deprecated_operator`, `kql_table_not_declared`, `kql_unknown_value`, `spl_wildcard`, `spl_leading_not`, `spl_subsearch_truncation`, `spl_dataset_not_declared`, `spl_empty_stage` |
 | error | `kql_control_command_unsupported`, `kql_unknown_operator`, `kql_unknown_function`, `kql_parse_error`, `kql_unknown_column`, `kql_type_mismatch`, `kql_asim_parameter`, `kql_table_misspelt`, `spl_parse_error`, `spl_unknown_datamodel`, `spl_unknown_datamodel_field`, `spl_command_without_pipe` |
-| either | `kql_unknown_table`: warning under `sentinel` (a near miss of a known or declared table, not `_CL`, is the error `kql_table_misspelt` instead), error under `microsoft_defender`. `spl_unknown_command`: warning, error within one edit of a known command ([spl/commands.md](spl/commands.md)). `spl_search_operator`: error, `=~` warning. `spl_empty_command`: by form ([spl/search-syntax.md](spl/search-syntax.md)) |
+| hint | `spl_datamodel_value` |
+| either | `kql_unknown_table`: warning under `sentinel` (a near miss of a known or declared table, not `_CL`, is the error `kql_table_misspelt` instead), error under `microsoft_defender`. `spl_unknown_command`: warning, error within one edit of a known command ([spl/commands.md](spl/commands.md)). `spl_search_operator`: error, `=~` warning. `spl_empty_command`: by form ([spl/search-syntax.md](spl/search-syntax.md)). `spl_unknown_datamodel_field`: error after a data model reference, warning in a tag-scoped base search ([spl/cim-fields.md](spl/cim-fields.md)) |
 
 Slow-query rules: [kql/DESIGN.md](kql/DESIGN.md#slow-query-warnings), [spl/search-syntax.md](spl/search-syntax.md#wildcards), [spl/DESIGN.md](spl/DESIGN.md#truncated-shapes). Columns and declared tables: [kql/columns.md](kql/columns.md).
 

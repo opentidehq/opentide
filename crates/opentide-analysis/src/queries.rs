@@ -1951,6 +1951,7 @@ mod tests {
                 opentide_core::codes::SPL_UNKNOWN_DATAMODEL_FIELD,
                 "Endpoint.Processes.process_name",
             ),
+            (opentide_core::codes::SPL_DATAMODEL_VALUE, "success"),
             (opentide_core::codes::ECS_UNKNOWN_FIELD, "process.name"),
             (opentide_core::codes::CBC_UNKNOWN_FIELD, "process_name"),
             (opentide_core::codes::KQL_UNKNOWN_COLUMN, "FileName"),

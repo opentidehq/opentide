@@ -4076,6 +4076,8 @@ pub mod codes {
             => "The CIM data model or dataset is not one Splunk CIM defines.";
         SPL_UNKNOWN_DATAMODEL_FIELD = "spl_unknown_datamodel_field" suggests Replacement
             => "The field is not in the CIM data model the search reads.";
+        SPL_DATAMODEL_VALUE = "spl_datamodel_value" suggests Replacement
+            => "The value is not one the CIM data model lists for the field (a hint: add-ons emit others).";
         SPL_DATASET_NOT_DECLARED = "spl_dataset_not_declared"
             => "The sourcetype is not one the workspace's Splunk log sources name in visibility.toml.";
 

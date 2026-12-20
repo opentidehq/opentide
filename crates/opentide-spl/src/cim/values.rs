@@ -1,0 +1,199 @@
+//! `spl_datamodel_value`: a literal compared with a CIM field whose values the
+//! catalogue lists, and is not one of them (a hint).
+//!
+//! `Authentication.action=sucess` after `tstats ... from
+//! datamodel=Authentication`: CIM lists `success`, `failure`, `pending` and
+//! `error`. The values are recommendations (`reply_code=NXDOMAIN`), so the
+//! finding is a **hint**, and only where a reader would want it:
+//!
+//! - the literal is a near miss of a listed value (`sucess`), or
+//! - the field is one of [`NARROW`], a short enumeration CIM states as the
+//!   whole set (`action` of the datasets that block or allow, `severity`),
+//!   where a different value is worth a second look.
+//!
+//! A value that matches a listed one, case apart, is fine. A wildcard, a
+//! token (`$x$`), a macro and a list (`IN (...)`) are never checked, nor a
+//! field with no values in the catalogue.
+
+use super::{
+    DatamodelRef, Diagnostic, LineIndex, Model, Prefix, cut, field_tokens, near_miss, range,
+    split_field,
+};
+use crate::scan::skip_ws_and_comments;
+use opentide_core::{Severity, codes};
+
+/// `(dataset, field)` pairs whose catalogue values are CIM's whole
+/// enumeration: any other literal is worth a hint, not only a near miss.
+const NARROW: &[(&str, &str)] = &[
+    ("Authentication.Authentication", "action"),
+    ("Change.All_Changes", "action"),
+    ("Network_Traffic.All_Traffic", "action"),
+    ("Endpoint.Processes", "action"),
+    ("Endpoint.Filesystem", "action"),
+    ("Endpoint.Registry", "action"),
+    ("Alerts.Alerts", "severity"),
+    ("Intrusion_Detection.IDS_Attacks", "severity"),
+];
+
+/// The hints for the `Prefix.field=literal` comparisons of one stage.
+pub(super) fn collect(
+    source: &str,
+    (start, end): (usize, usize),
+    word: &str,
+    refs: &[DatamodelRef],
+    prefixes: &[Prefix],
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    if prefixes.is_empty() {
+        return;
+    }
+    for (tok_start, tok_end) in field_tokens(source, start, end, word) {
+        if refs.iter().any(|r| tok_start < r.end && r.start < tok_end) {
+            continue;
+        }
+        let Some((value_start, value_end)) = literal_after(source, tok_end, end) else {
+            continue;
+        };
+        if let Some(diag) = check(
+            source,
+            (tok_start, tok_end),
+            (value_start, value_end),
+            prefixes,
+            lines,
+        ) {
+            out.push(diag);
+        }
+    }
+}
+
+/// The literal of `= value` or `!= value` after `at`: its span, without the
+/// quotes, or `None` for any other operator or a value that is not a plain
+/// literal (a wildcard, a token, a macro, a list).
+fn literal_after(source: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let mut i = skip_ws_and_comments(source, at, end);
+    if bytes.get(i) == Some(&b'!') {
+        i += 1;
+    }
+    if i >= end || bytes[i] != b'=' || bytes.get(i + 1) == Some(&b'=') {
+        return None;
+    }
+    let i = skip_ws_and_comments(source, i + 1, end);
+    let first = *bytes.get(i).filter(|_| i < end)?;
+    let (from, to) = if first == b'"' || first == b'\'' {
+        let close = crate::hidden::quote_end_at(source, i, end);
+        // An unterminated quote has no closing quote to cut.
+        if close <= i + 1 || bytes.get(close - 1) != Some(&first) {
+            return None;
+        }
+        (i + 1, close - 1)
+    } else {
+        let mut j = i;
+        while j < end
+            && !matches!(
+                bytes[j],
+                b' ' | b'\t'
+                    | b'\r'
+                    | b'\n'
+                    | b')'
+                    | b','
+                    | b'|'
+                    | b'"'
+                    | b'\''
+                    | b'`'
+                    | b'('
+                    | b'['
+            )
+        {
+            j += 1;
+        }
+        (i, j)
+    };
+    let literal = cut(source, from, to);
+    if literal.is_empty() || literal.contains(['*', '$', '`', '\\']) || literal != literal.trim() {
+        return None;
+    }
+    Some((from, to))
+}
+
+/// The hint for one comparison, when the field has values and the literal is
+/// one of the cases above.
+fn check(
+    source: &str,
+    (start, end): (usize, usize),
+    (value_start, value_end): (usize, usize),
+    prefixes: &[Prefix],
+    lines: &LineIndex<'_>,
+) -> Option<Diagnostic> {
+    let token = cut(source, start, end);
+    let split = split_field(token, prefixes)?;
+    let field = split.field();
+    // The dataset the name reads: the last child dataset it names, else the
+    // alias when that is a dataset (`Filtering.filter_action`), else the root.
+    let target = if split.field_at > 1 {
+        split.segments[split.field_at - 1]
+    } else {
+        split.segments[0]
+    };
+    let (row, listed) = listed_values(split.prefix.model, target, &split.prefix.root, field)?;
+    let literal = cut(source, value_start, value_end);
+    if listed.iter().any(|v| v.eq_ignore_ascii_case(literal)) {
+        return None;
+    }
+    let near = near_miss(literal, listed.iter().map(String::as_str), true);
+    let narrow = NARROW.iter().any(|&(d, f)| d == row.name && f == field);
+    if near.is_none() && !narrow {
+        return None;
+    }
+    let expected = listed.join(", ");
+    let message = match near {
+        Some(best) => format!(
+            "`{literal}` is not a value CIM expects for `{field}` of {} ({expected}); did you mean `{best}`?",
+            row.name
+        ),
+        None => format!(
+            "`{literal}` is not a value CIM expects for `{field}` of {} ({expected}); add-ons may emit others",
+            row.name
+        ),
+    };
+    let diag = Diagnostic::information(
+        codes::SPL_DATAMODEL_VALUE,
+        message,
+        range(lines, value_start, value_end),
+    )
+    .with_severity(Severity::Hint);
+    Some(match near {
+        Some(best) => diag.with_suggestion(best),
+        None => diag,
+    })
+}
+
+/// The values the catalogue lists for `field`, from the dataset `target` or
+/// the nearest ancestor of it that lists some, in the tree of `root`.
+fn listed_values<'m>(
+    model: &'m Model,
+    target: &str,
+    root: &str,
+    field: &str,
+) -> Option<(&'m crate::DatamodelRow, &'m [String])> {
+    let target = model
+        .dataset(target)
+        .filter(|d| d.prefix == root)
+        .or_else(|| model.roots().find(|d| d.prefix == root))?;
+    let lineage = target.lineage();
+    let mut best: Option<(&crate::DatamodelRow, &[String])> = None;
+    for d in &model.datasets {
+        let l = d.lineage();
+        let ancestor = lineage == l || lineage.strip_prefix(l).is_some_and(|r| r.starts_with('.'));
+        if !ancestor {
+            continue;
+        }
+        if let Some(values) = d.values.get(field)
+            && best.is_none_or(|(b, _)| b.lineage().len() < l.len())
+        {
+            best = Some((d, values.as_slice()));
+        }
+    }
+    best
+}
