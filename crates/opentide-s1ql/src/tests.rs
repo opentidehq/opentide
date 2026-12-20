@@ -1178,6 +1178,123 @@ fn the_hint_sits_beside_the_other_findings_and_hover_is_unchanged() {
     assert!(hover("src.process.nmae = 1", 5).is_none());
 }
 
+/// What the near-miss lookup was before its index: every field measured, the fields under the
+/// name's first segment kept when there are any.
+fn nearest_by_scanning(name: &str) -> Option<&'static str> {
+    let first = |path: &str| path.split_once('.').map_or(path.len(), |(f, _)| f.len());
+    let root = &name[..first(name)];
+    let len = name.chars().count();
+    let limit = if len >= 16 { 2 } else { 1 };
+    let fields = &Catalog::cached().fields;
+    let rooted = fields.iter().any(|f| &f.name[..first(&f.name)] == root);
+    let near = fields
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|c| !rooted || &c[..first(c)] == root)
+        .filter(|c| c.chars().count().abs_diff(len) <= limit)
+        .filter(|c| strsim::osa_distance(c, name) <= limit);
+    opentide_core::suggest::best(name, near)
+}
+
+/// Every catalogued name, and spellings of it one and two edits away of each kind, a name under an
+/// uncatalogued root, and a few with characters beyond ASCII; each with the name it came from (empty
+/// for those that came from none).
+fn misspellings() -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = [
+        "zzz.process.name",
+        "src.process",
+        "naïve.field",
+        "src.prócess.pid",
+        "src.process.pid.",
+        "",
+        "x",
+    ]
+    .map(|name| (String::new(), name.to_owned()))
+    .into();
+    for field in &Catalog::cached().fields {
+        let chars: Vec<char> = field.name.chars().collect();
+        let mut push = |spelling: Vec<char>| {
+            names.push((field.name.clone(), spelling.into_iter().collect()));
+        };
+        push(chars.clone());
+        for at in 0..chars.len() {
+            let mut deleted = chars.clone();
+            deleted.remove(at);
+            let mut inserted = chars.clone();
+            inserted.insert(at, 'q');
+            let mut substituted = chars.clone();
+            substituted[at] = if chars[at] == 'q' { 'w' } else { 'q' };
+            let mut swapped = chars.clone();
+            if at + 1 < chars.len() {
+                swapped.swap(at, at + 1);
+            }
+            let mut twice = deleted.clone();
+            twice.insert(0, 'z');
+            let mut apart = substituted.clone();
+            apart.swap(0, 1);
+            apart.pop();
+            for spelling in [deleted, inserted, substituted, swapped, twice, apart] {
+                push(spelling);
+            }
+        }
+    }
+    names
+}
+
+#[test]
+fn the_field_index_finds_what_scanning_every_field_finds() {
+    let mut hits = 0;
+    for (_, name) in misspellings() {
+        let fast = check::nearest(&name);
+        assert_eq!(fast, nearest_by_scanning(&name), "{name:?}");
+        hits += usize::from(fast.is_some());
+    }
+    assert!(hits > 1000, "the sample must reach the suggestions: {hits}");
+}
+
+#[test]
+fn within_is_the_distance_at_most_the_limit() {
+    let fields: Vec<&str> = Catalog::cached()
+        .fields
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    for (i, (parent, name)) in misspellings().iter().enumerate() {
+        // The name it came from, and a stride of the fields: all of them would be quadratic.
+        let others = fields.iter().skip(i % 7).step_by(7).copied();
+        for field in std::iter::once(parent.as_str()).chain(others) {
+            for limit in [1, 2] {
+                assert_eq!(
+                    check::within(field, name, limit),
+                    strsim::osa_distance(field, name) <= limit,
+                    "{field:?} {name:?} {limit}"
+                );
+            }
+        }
+    }
+    // Remainders too long for the stack's table are measured by `strsim`, with the same answer.
+    let long = format!("{}{}", "a".repeat(30), "b".repeat(30));
+    for (other, limit) in [
+        (format!("x{}y", &long[1..long.len() - 1]), 2),
+        (format!("x{}y", &long[1..long.len() - 1]), 1),
+        (format!("{}c{}", &long[..20], &long[21..]), 2),
+        (format!("{}cc{}", &long[..20], &long[22..]), 2),
+        (format!("{}ccc{}", &long[..20], &long[23..]), 2),
+    ] {
+        assert_eq!(
+            check::within(&long, &other, limit),
+            strsim::osa_distance(&long, &other) <= limit,
+            "{other:?} {limit}"
+        );
+    }
+    // The edges of the screen: a transposition is one edit, two a pair apart.
+    assert!(check::within("abcd", "abdc", 1));
+    assert!(!check::within("abcd", "badc", 1));
+    assert!(check::within("abcd", "badc", 2));
+    assert!(!check::within("abcdef", "badcfe", 2));
+    assert!(check::within("ab", "ab", 1));
+}
+
 // ---- Tide-only checks ----------------------------------------------------------------------
 
 fn sub_query(source: &str) -> Vec<(String, Severity)> {
