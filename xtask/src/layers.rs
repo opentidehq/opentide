@@ -981,6 +981,11 @@ mod tests {
         ("opentide-parse", &[("opentide-spec", None), ("vstd", None)]),
         ("opentide-highlight", &[("opentide-core", None)]),
         ("opentide-ecs", &[("opentide-core", None), ("vstd", None)]),
+        // The OCSF catalog (#4132): beside opentide-ecs, read by the Datadog engine.
+        (
+            "opentide-ocsf",
+            &[("opentide-core", None), ("opentide-dataset", None)],
+        ),
         (
             "opentide-kql",
             &[
@@ -1077,6 +1082,7 @@ mod tests {
             "opentide-datadog",
             &[
                 ("opentide-core", None),
+                ("opentide-ocsf", None),
                 ("opentide-parse", None),
                 ("opentide-highlight", None),
                 ("opentide-spec", None),
@@ -1244,7 +1250,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 37);
+        assert_eq!(report.crates, 38);
     }
 
     #[test]
