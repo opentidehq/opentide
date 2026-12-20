@@ -187,7 +187,9 @@ fn header(blob: &[u8]) -> Result<(Kind, usize), DatasetError> {
     let Some(kind) = Kind::from_byte(blob[4]) else {
         return Err(DatasetError::UnknownKind(blob[4]));
     };
-    let len = u32::from(blob[5]) + 256 * u32::from(blob[6]) + 65536 * u32::from(blob[7])
+    let len = u32::from(blob[5])
+        + 256 * u32::from(blob[6])
+        + 65536 * u32::from(blob[7])
         + 16_777_216 * u32::from(blob[8]);
     Ok((kind, len as usize))
 }
@@ -238,11 +240,17 @@ pub fn decode(blob: &[u8], kind: Kind) -> Result<Vec<u8>, DatasetError> {
     let (found, len) = header(blob)?;
     // `Kind`'s bytes are distinct: the comparison the proof reads.
     if found.byte() != kind.byte() {
-        return Err(DatasetError::WrongKind { wanted: kind, found });
+        return Err(DatasetError::WrongKind {
+            wanted: kind,
+            found,
+        });
     }
     let out = inflate(&blob[HEADER_LEN..], len)?;
     if out.len() != len {
-        return Err(DatasetError::Length { expected: len, actual: out.len() });
+        return Err(DatasetError::Length {
+            expected: len,
+            actual: out.len(),
+        });
     }
     Ok(out)
 }
