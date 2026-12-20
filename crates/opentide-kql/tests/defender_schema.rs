@@ -148,8 +148,9 @@ fn a_generated_column_has_its_type_checked() {
 
 #[test]
 fn a_column_without_a_page_type_is_known_but_unchecked() {
-    // `DataSecurityEvents.AadDeviceId` is a guid, `IrmActionCategory` an `enum` the page names
-    // without a Kusto type: known by name, its type unchecked.
+    // `DataSecurityEvents.AadDeviceId` is a guid on its page (a type the engine does not take
+    // from the pages), `IrmActionCategory` an `enum` the page names without a Kusto type: both
+    // known by name, their types unchecked.
     let catalog = Catalog::cached(Dialect::Defender);
     let column = |name: &str| {
         catalog
@@ -158,7 +159,7 @@ fn a_column_without_a_page_type_is_known_but_unchecked() {
             .find(|c| &*c.name == name)
             .unwrap_or_else(|| panic!("{name}"))
     };
-    assert_eq!(column("AadDeviceId").type_name.as_deref(), Some("guid"));
+    assert!(column("AadDeviceId").type_name.is_none());
     assert_eq!(column("IrmActionCategory").type_name, None);
     assert!(unknown_columns("DataSecurityEvents | where IrmActionCategory == 'x'").is_empty());
 }
@@ -207,4 +208,75 @@ fn the_sentinel_dialect_keeps_the_open_world_for_tables_it_has_no_reference_of()
         .iter()
         .all(|d| d.code != codes::KQL_UNKNOWN_COLUMN)
     );
+}
+
+fn type_mismatches(source: &str) -> usize {
+    analyze(source, Dialect::Defender)
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == codes::KQL_TYPE_MISMATCH)
+        .count()
+}
+
+#[test]
+fn only_the_page_types_that_never_disagreed_are_checked() {
+    // `datetime` and `bool` agree with the service wherever both type a column: kept.
+    let catalog = Catalog::cached(Dialect::Defender);
+    let column = |table: &str, name: &str| {
+        catalog
+            .columns_for_table(table)
+            .into_iter()
+            .find(|c| &*c.table == table && &*c.name == name)
+            .unwrap_or_else(|| panic!("{table}.{name}"))
+            .type_name
+            .clone()
+    };
+    assert_eq!(
+        column("EntraIdSignInEvents", "LastPasswordChangeTimestamp").as_deref(),
+        Some("datetime")
+    );
+    assert_eq!(
+        type_mismatches("EntraIdSignInEvents | where LastPasswordChangeTimestamp has 'x'"),
+        1
+    );
+    // The pages' `string`, `int`, `long` and `dynamic` are wrong for 29 of the columns
+    // the service also types (a JSON column `string`, a port `int`): not checked, so a valid
+    // query is never an error by them.
+    for (table, name) in [
+        ("ExposureGraphNodes", "NodeLabel"),
+        ("ExposureGraphNodes", "NodeProperties"),
+        ("EntraIdSignInEvents", "ErrorCode"),
+    ] {
+        assert_eq!(column(table, name), None, "{table}.{name}");
+    }
+    assert_eq!(
+        type_mismatches("ExposureGraphNodes | where NodeLabel > 5"),
+        0
+    );
+    assert_eq!(
+        type_mismatches("EntraIdSignInEvents | where ErrorCode has '500'"),
+        0
+    );
+}
+
+#[test]
+fn a_page_spelling_in_another_case_does_not_add_a_column() {
+    // The page spells `LogonID` what the service (the Azure Monitor reference) calls `LogonId`:
+    // one column, the service's.
+    let catalog = Catalog::cached(Dialect::Defender);
+    let names: Vec<_> = catalog
+        .columns_for_table("DeviceProcessEvents")
+        .into_iter()
+        .filter(|c| &*c.table == "DeviceProcessEvents" && c.name.eq_ignore_ascii_case("LogonId"))
+        .map(|c| c.name.to_string())
+        .collect();
+    assert_eq!(names, ["LogonId"]);
+    // And against the curated file: `CampaignInfo.CampaignSubtype` beside `CampaignSubType`.
+    let names: Vec<_> = catalog
+        .columns_for_table("CampaignInfo")
+        .into_iter()
+        .filter(|c| &*c.table == "CampaignInfo" && c.name.eq_ignore_ascii_case("CampaignSubType"))
+        .map(|c| c.name.to_string())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
 }

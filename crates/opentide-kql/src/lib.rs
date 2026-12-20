@@ -2083,15 +2083,25 @@ mod tests {
                 .into_iter()
                 .map(|t| (t.name, t.page))
                 .collect();
+        let mut have: HashSet<(Arc<str>, String)> = hand
+            .keys()
+            .map(|(table, name)| (Arc::clone(table), name.to_lowercase()))
+            .collect();
         for mut column in rows::<ColumnRow>("", defender_schema(), "columns") {
             let in_reference = reference
                 .get(&*column.table)
                 .and_then(|t| t.columns.as_ref())
-                .is_some_and(|listed| listed.iter().any(|c| c.name == column.name));
+                .is_some_and(|listed| {
+                    listed
+                        .iter()
+                        .any(|c| c.name.eq_ignore_ascii_case(&column.name))
+                });
             let key = (Arc::clone(&column.table), Arc::clone(&column.name));
-            if in_reference || hand.contains_key(&key) {
+            if in_reference || !have.insert((Arc::clone(&column.table), column.name.to_lowercase()))
+            {
                 continue;
             }
+            column.type_name = rows_model::trusted_page_type(column.type_name.take());
             column.profile = Some("defender".into());
             column.citation = pages
                 .get(&*column.table)
@@ -2789,6 +2799,14 @@ mod tests {
                         .iter()
                         .find(|c| &*c.name == column)
                         .map(|c| Arc::clone(&c.type_name))
+                },
+                |table, column| {
+                    reference
+                        .get(table)
+                        .and_then(|t| t.columns.as_ref())
+                        .is_some_and(|listed| {
+                            listed.iter().any(|c| c.name.eq_ignore_ascii_case(column))
+                        })
                 },
             );
             let (pre_tables, pre_columns) = hand_written_rows(profile);

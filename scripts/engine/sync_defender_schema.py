@@ -26,10 +26,21 @@ A page's Log Analytics standard columns (`TenantId`, `TimeGenerated`, ...) are l
 belong to the workspace's copy of the table, not to advanced hunting.
 
 The engine merges the file under the Defender dialect only (`rows_model::profile_rows`): a
-column the curated file or the Azure Monitor reference already has keeps their row (and their
-description), and the file adds the rest. Where the curated file, the Azure Monitor reference and
-this file name different types for one column, the engine trusts none of them; `--report`
-prints each such disagreement.
+column the curated file or the Azure Monitor reference already has, in any case, keeps their row
+(their description and their type), and the file adds the rest. The file records every type the
+page gives; the engine keeps only `datetime` and `bool` on the columns it adds
+(`rows_model::trusted_page_type`), the two types the pages never gave wrongly where the service
+also types the column. `--report` prints each disagreement with the curated file and the
+reference: rerun it after a regeneration before widening that rule.
+
+Regenerating. Learn serves each page's latest revision, so the source is not one pinned commit:
+each table records the `revision` (MicrosoftDocs/defender-docs commit) its page was published
+from, and that commit's `defender-xdr/advanced-hunting-<table>-table.md` is the source of the
+row. A run against the network is repeatable only while no page changes: `--check` without
+`--pages` fails as soon as Microsoft edits a table's page, which means "regenerate", not a bug.
+To regenerate, run the script (add `--save-pages DIR` to keep what it read), review the diff and
+`--report`, and commit `schema.toml`; `--pages DIR --check` then checks the file against exactly
+the pages it was written from. The saved pages are not committed (they are Learn's whole HTML).
 
 Usage:
     python scripts/engine/sync_defender_schema.py [--pages DIR] [--save-pages DIR]

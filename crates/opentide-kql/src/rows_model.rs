@@ -212,8 +212,11 @@ pub struct OperatorOption {
 /// table with neither (`EntraIdSignInEvents`, `ExposureGraphNodes`) is documented too. A column
 /// the hand-written file has keeps its row and its docs, one the reference has keeps the
 /// reference's (its docs and its type, which the reference's generator reads from the service
-/// where the pages sometimes name a JSON column `string`): the schema's row is dropped. Every
-/// table the schema lists is documented.
+/// where the pages sometimes name a JSON column `string`): the schema's row is dropped, and so
+/// is one that differs from such a column only in case (`LogonID` beside the service's
+/// `LogonId`). `reference_has` says whether the reference lists a column of a table, ignoring
+/// case. Every table the schema lists is documented. Only the types [`trusted_page_type`] keeps
+/// stay on the schema's rows.
 #[allow(
     dead_code,
     reason = "the crate's build script calls it and the crate's tests; the crate itself reads the rows it wrote"
@@ -224,6 +227,7 @@ pub fn profile_rows(
     defender_rows: (Vec<TableRow>, Vec<ColumnRow>),
     schema: (Vec<SchemaTableRow>, Vec<ColumnRow>),
     reference_type: impl Fn(&str, &str) -> Option<Arc<str>>,
+    reference_has: impl Fn(&str, &str) -> bool,
 ) -> (Vec<TableRow>, Vec<ColumnRow>) {
     let mut tables = Vec::new();
     let mut columns = Vec::new();
@@ -252,37 +256,54 @@ pub fn profile_rows(
         }
     }
     if !sentinel {
-        merge_schema(&mut tables, &mut columns, schema, &reference_type);
+        merge_schema(&mut tables, &mut columns, schema, &reference_has);
     }
     (tables, columns)
 }
 
-/// The generated schema's columns that `columns` lacks and the reference does not have, added
-/// with the table's page as citation and no docs; every table the schema lists is documented.
+/// The type a column of the generated schema keeps: `datetime` and `bool`, the types the pages
+/// never gave wrongly where the curated file or the Azure Monitor reference (read from the
+/// service) also types the column (64 and 37 columns at #4136). The pages' other types are wrong
+/// often enough to make `kql_type_mismatch`, an error, report valid queries: a JSON column
+/// typed `string` (`AdditionalFields`, `IPAddresses`), a number typed `string`
+/// (`DeviceTvmSoftwareVulnerabilitiesKB.CvssScore`), a string typed `int` or `long` (`Port`,
+/// `AccountTenantId`), 29 of the 1,121 both type (no `guid` column was in both). Such a column
+/// is known by name, its type unchecked.
+#[allow(
+    dead_code,
+    reason = "the crate's build script calls it and the crate's tests; the crate itself reads the rows it wrote"
+)]
+pub fn trusted_page_type(type_name: Option<Arc<str>>) -> Option<Arc<str>> {
+    type_name.filter(|t| matches!(&**t, "datetime" | "bool"))
+}
+
+/// The generated schema's columns that `columns` lacks and the reference does not have (in any
+/// case), added with the table's page as citation, no docs and only a [`trusted_page_type`];
+/// every table the schema lists is documented.
 fn merge_schema(
     tables: &mut [TableRow],
     columns: &mut Vec<ColumnRow>,
     (schema_tables, schema_columns): (Vec<SchemaTableRow>, Vec<ColumnRow>),
-    reference_type: &impl Fn(&str, &str) -> Option<Arc<str>>,
+    reference_has: &impl Fn(&str, &str) -> bool,
 ) {
     let profile: Arc<str> = Arc::from("defender");
     let pages: std::collections::HashMap<&str, Arc<str>> = schema_tables
         .iter()
         .map(|table| (table.name.as_str(), Arc::from(table.page.as_str())))
         .collect();
-    let mut have: std::collections::HashSet<(Arc<str>, Arc<str>)> = columns
+    let mut have: std::collections::HashSet<(Arc<str>, String)> = columns
         .iter()
-        .map(|column| (Arc::clone(&column.table), Arc::clone(&column.name)))
+        .map(|column| (Arc::clone(&column.table), column.name.to_lowercase()))
         .collect();
     for mut column in schema_columns {
-        if have.contains(&(Arc::clone(&column.table), Arc::clone(&column.name)))
-            || reference_type(&column.table, &column.name).is_some()
-        {
+        let key = (Arc::clone(&column.table), column.name.to_lowercase());
+        if have.contains(&key) || reference_has(&column.table, &column.name) {
             continue;
         }
-        have.insert((Arc::clone(&column.table), Arc::clone(&column.name)));
+        have.insert(key);
         column.profile = Some(Arc::clone(&profile));
         column.citation = pages.get(&*column.table).cloned();
+        column.type_name = trusted_page_type(column.type_name.take());
         columns.push(column);
     }
     for table in tables {

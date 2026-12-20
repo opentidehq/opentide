@@ -122,6 +122,7 @@ fn profile_blobs(
     schema: &(Vec<SchemaTableRow>, Vec<ColumnRow>),
     hand: impl Fn(&str) -> Result<(Vec<TableRow>, Vec<ColumnRow>), Box<dyn std::error::Error>>,
     reference_type: impl Fn(&str, &str) -> Option<std::sync::Arc<str>> + Copy,
+    reference_has: impl Fn(&str, &str) -> bool + Copy,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for (name, sentinel) in [("sentinel", true), ("defender", false)] {
         let rows = rows_model::profile_rows(
@@ -130,6 +131,7 @@ fn profile_blobs(
             hand(DEFENDER)?,
             schema.clone(),
             reference_type,
+            reference_has,
         );
         let mut sources: Vec<String> = [SENTINEL, DEFENDER]
             .iter()
@@ -235,11 +237,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .find(|c| &*c.name == column)
             .map(|c| std::sync::Arc::clone(&c.type_name))
     };
+    let reference_has = |table: &str, column: &str| {
+        reference
+            .get(table)
+            .is_some_and(|listed| listed.iter().any(|c| c.name.eq_ignore_ascii_case(column)))
+    };
     profile_blobs(
         &datasets,
         &defender_schema(&read(DEFENDER_SCHEMA)?)?,
         hand,
         reference_type,
+        reference_has,
     )?;
     Ok(())
 }
