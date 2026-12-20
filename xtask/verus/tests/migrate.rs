@@ -748,11 +748,27 @@ fn invariant_except_break_follows_invariant_in_a_loop_attribute() {
 
 #[test]
 fn an_enum_read_with_arrow_accessors_stays() {
-    let text = out("pub enum Plan {\n    Whole,\n    Cut { kept: usize },\n}\n\n\
-        pub fn f(p: Plan) -> (r: usize)\n    ensures p is Cut ==> r == p->Cut_kept,\n{\n    0\n}\n");
+    let text = out(
+        "pub enum Plan {\n    Whole,\n    Cut { kept: usize },\n}\n\n\
+        pub fn f(p: Plan) -> (r: usize)\n    ensures p is Cut ==> r == p->Cut_kept,\n{\n    0\n}\n",
+    );
     assert!(text.contains("pub enum Plan"), "{text}");
     assert!(
         !text.contains("#[verus_verify]\npub enum Plan"),
         "an enum read with `->` stays in verus!: {text}"
     );
+}
+
+#[test]
+fn the_semicolon_expect_for_a_proof_block_goes_with_the_move() {
+    let text = out(concat!(
+        "#[expect(\n    clippy::semicolon_if_nothing_returned,\n    reason = \"Verus expands a proof block to a statement\"\n)]\n",
+        "fn f(x: u8) {\n    proof {\n        assert(true);\n    }\n}\n",
+    ));
+    assert!(!text.contains("semicolon_if_nothing_returned"), "{text}");
+    let kept = out(concat!(
+        "#[expect(clippy::semicolon_if_nothing_returned, reason = \"another reason\")]\n",
+        "fn f(x: u8) {\n    x;\n}\n",
+    ));
+    assert!(kept.contains("semicolon_if_nothing_returned"), "{kept}");
 }

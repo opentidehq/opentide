@@ -205,8 +205,7 @@ impl<'a> Converter<'a> {
                 // of `verus!`: a file that reads a variant's field with `->`
                 // keeps the enum.
                 let arrows = data.variants.iter().any(|v| {
-                    !v.fields.is_empty()
-                        && self.src.text.contains(&format!("->{}_", v.ident))
+                    !v.fields.is_empty() && self.src.text.contains(&format!("->{}_", v.ident))
                 });
                 match self.data(
                     &data.attrs,
@@ -251,6 +250,7 @@ impl<'a> Converter<'a> {
         edits: &mut Vec<Edit>,
         drop_dead_code: bool,
         drop_unused: bool,
+        is_fn: bool,
     ) -> Result<Attrs, Stay> {
         let mut verify: Vec<(String, Range<usize>)> = Vec::new();
         let mut first_other = None;
@@ -274,6 +274,13 @@ impl<'a> Converter<'a> {
                         && text.contains("unused_")
                     {
                         // The ghost parameter it excused is gone from a normal build.
+                        edits.push(self.remove(&range));
+                    } else if is_fn
+                        && text.matches("clippy::").count() == 1
+                        && text.contains("clippy::semicolon_if_nothing_returned")
+                        && text.contains("Verus expands a proof block to a statement")
+                    {
+                        // `proof!` is not the statement `proof { .. }` was.
                         edits.push(self.remove(&range));
                     } else {
                         first_other.get_or_insert(range.start);
@@ -356,7 +363,13 @@ impl<'a> Converter<'a> {
         if has_ghost_field() {
             return unhandled("a type with a ghost or tracked field");
         }
-        let read = self.attributes(attrs, &mut edits, matches!(shape, Shape::Data), false)?;
+        let read = self.attributes(
+            attrs,
+            &mut edits,
+            matches!(shape, Shape::Data),
+            false,
+            false,
+        )?;
         if !read.placed {
             let at = read
                 .first_other
@@ -551,7 +564,13 @@ impl<'a> Converter<'a> {
         let src = self.src;
         let range = &parts.item;
         let mut edits = Vec::new();
-        let read = self.attributes(parts.attrs, &mut edits, false, !ghost_params.is_empty())?;
+        let read = self.attributes(
+            parts.attrs,
+            &mut edits,
+            false,
+            !ghost_params.is_empty(),
+            true,
+        )?;
         let indent = src.indent_of(range.start);
 
         // The signature's last token before the contract.
