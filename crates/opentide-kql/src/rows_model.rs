@@ -159,6 +159,15 @@ pub struct ColumnRow {
     pub declared: bool,
 }
 
+/// A table of the generated advanced hunting schema
+/// (`data/catalogs/kql/defender/schema.toml`): the reference page its columns were read from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SchemaTableRow {
+    pub name: String,
+    /// The table's advanced hunting reference page.
+    pub page: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OperatorOption {
     pub operator: String,
@@ -196,6 +205,15 @@ pub struct OperatorOption {
 /// or a column it does not have. Settled here, once, because it reads the reference's columns of
 /// every table that has a hand-written one, which a catalog no longer reads in full (#1767). A
 /// column written twice settles its last row, the one a lookup by `(table, name)` finds.
+///
+/// `schema` is the generated advanced hunting schema (`schema.toml`: every Defender table's
+/// column names and types, no descriptions), merged under the Defender dialect only (`sentinel`
+/// false): it supplies the columns neither the hand-written file nor the reference has, so that a
+/// table with neither (`EntraIdSignInEvents`, `ExposureGraphNodes`) is documented too. A column
+/// the hand-written file has keeps its row and its docs, one the reference has keeps the
+/// reference's (its docs and its type, which the reference's generator reads from the service
+/// where the pages sometimes name a JSON column `string`): the schema's row is dropped. Every
+/// table the schema lists is documented.
 #[allow(
     dead_code,
     reason = "the crate's build script calls it and the crate's tests; the crate itself reads the rows it wrote"
@@ -204,6 +222,7 @@ pub fn profile_rows(
     sentinel: bool,
     sentinel_rows: (Vec<TableRow>, Vec<ColumnRow>),
     defender_rows: (Vec<TableRow>, Vec<ColumnRow>),
+    schema: (Vec<SchemaTableRow>, Vec<ColumnRow>),
     reference_type: impl Fn(&str, &str) -> Option<Arc<str>>,
 ) -> (Vec<TableRow>, Vec<ColumnRow>) {
     let mut tables = Vec::new();
@@ -232,5 +251,43 @@ pub fn profile_rows(
             column.type_name = None;
         }
     }
+    if !sentinel {
+        merge_schema(&mut tables, &mut columns, schema, &reference_type);
+    }
     (tables, columns)
+}
+
+/// The generated schema's columns that `columns` lacks and the reference does not have, added
+/// with the table's page as citation and no docs; every table the schema lists is documented.
+fn merge_schema(
+    tables: &mut [TableRow],
+    columns: &mut Vec<ColumnRow>,
+    (schema_tables, schema_columns): (Vec<SchemaTableRow>, Vec<ColumnRow>),
+    reference_type: &impl Fn(&str, &str) -> Option<Arc<str>>,
+) {
+    let profile: Arc<str> = Arc::from("defender");
+    let pages: std::collections::HashMap<&str, Arc<str>> = schema_tables
+        .iter()
+        .map(|table| (table.name.as_str(), Arc::from(table.page.as_str())))
+        .collect();
+    let mut have: std::collections::HashSet<(Arc<str>, Arc<str>)> = columns
+        .iter()
+        .map(|column| (Arc::clone(&column.table), Arc::clone(&column.name)))
+        .collect();
+    for mut column in schema_columns {
+        if have.contains(&(Arc::clone(&column.table), Arc::clone(&column.name)))
+            || reference_type(&column.table, &column.name).is_some()
+        {
+            continue;
+        }
+        have.insert((Arc::clone(&column.table), Arc::clone(&column.name)));
+        column.profile = Some(Arc::clone(&profile));
+        column.citation = pages.get(&*column.table).cloned();
+        columns.push(column);
+    }
+    for table in tables {
+        if pages.contains_key(table.name.as_str()) {
+            table.documented = true;
+        }
+    }
 }

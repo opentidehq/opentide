@@ -143,6 +143,7 @@ Every dataset compiled in is redistributed in every binary, wheel, crate, npm pa
 | KQL core (`kql/core/`) | MicrosoftDocs/dataexplorer-docs | CC BY 4.0 (`LICENSE`; code samples MIT) | Credit, licence link, changes indicated | In `NOTICE` (added by #1753) |
 | ASIM (`kql/asim/`) | Azure/Azure-Sentinel | MIT | Copyright and licence | In `NOTICE` |
 | Defender and Sentinel tables (`kql/defender/`, `kql/sentinel/`) | Microsoft Learn pages, cited per entry | Not confirmed (names and types are facts) | — | Named in `NOTICE`; descriptions to be confirmed as written here |
+| Defender advanced hunting schema (`kql/defender/schema.toml`) | Microsoft Learn's advanced hunting table pages (MicrosoftDocs/defender-docs) | CC BY 4.0 | Credit, licence link, changes indicated; names and types only, no descriptions | In `NOTICE` |
 | SPL (`spl/`) | Splunk documentation, cited per entry; CIM data models from splunk/pytest-splunk-addon (Apache-2.0) | Splunk docs: not confirmed (names are facts); CIM: Apache-2.0 | CIM: licence text | Named in `NOTICE`; descriptions to be confirmed as written here |
 | ES\|QL, EQL (`esql/`, `eql/`) | elastic/elasticsearch documentation | AGPL-3.0, SSPL or Elastic License 2.0 (the repository's `LICENSE.txt`) | — (facts only; ES\|QL descriptions written here) | Named in `NOTICE`; EQL descriptions to be confirmed as written here |
 | CQL (`cql/`) | CrowdStrike reference (facts), logscale-community-content (Unlicense), others | Unlicense, MIT, Apache-2.0, LGPL-2.1 (names only) | Licence texts | Shipped |
