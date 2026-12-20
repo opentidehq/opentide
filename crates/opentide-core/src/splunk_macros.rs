@@ -1072,40 +1072,163 @@ pub struct Expanded {
     pub findings: Vec<CallFinding>,
 }
 
+#[verus_verify]
 impl Expanded {
-    /// The innermost piece that holds the byte `at` of [`Self::text`].
+    /// The innermost piece that holds the byte `at` of [`Self::text`]: the
+    /// first of the shortest ones.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is None ==> forall|j: int|
+                0 <= j < self.pieces@.len() ==> !held(#[trigger] self.pieces@[j], at as int),
+            r is Some ==> exists|i: int|
+                0 <= i < self.pieces@.len() && #[trigger] self.pieces@[i] == *r.unwrap()
+                    && held(self.pieces@[i], at as int)
+                    && (forall|j: int|
+                        0 <= j < self.pieces@.len() && held(#[trigger] self.pieces@[j], at as int)
+                            ==> piece_len(self.pieces@[i]) <= piece_len(self.pieces@[j]))
+                    && (forall|j: int|
+                        0 <= j < i && held(#[trigger] self.pieces@[j], at as int)
+                            ==> piece_len(self.pieces@[i]) < piece_len(self.pieces@[j])),
+    )]
     pub fn piece_at(&self, at: usize) -> Option<&Piece> {
-        self.pieces
-            .iter()
-            .filter(|piece| piece.range.contains(&at))
-            .min_by_key(|piece| piece.range.len())
+        let mut best: Option<usize> = None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.pieces@.len(),
+                best is None ==> forall|j: int|
+                    0 <= j < i ==> !held(#[trigger] self.pieces@[j], at as int),
+                best is Some ==> {
+                    let b = best.unwrap() as int;
+                    &&& 0 <= b < i
+                    &&& held(self.pieces@[b], at as int)
+                    &&& forall|j: int|
+                        0 <= j < i && held(#[trigger] self.pieces@[j], at as int)
+                            ==> piece_len(self.pieces@[b]) <= piece_len(self.pieces@[j])
+                    &&& forall|j: int|
+                        0 <= j < b && held(#[trigger] self.pieces@[j], at as int)
+                            ==> piece_len(self.pieces@[b]) < piece_len(self.pieces@[j])
+                },
+            decreases self.pieces@.len() - i,
+        ))]
+        while i < self.pieces.len() {
+            let piece = &self.pieces[i];
+            if piece.range.start <= at && at < piece.range.end {
+                let better = match best {
+                    None => true,
+                    Some(b) => {
+                        let held = &self.pieces[b];
+                        piece.range.end - piece.range.start < held.range.end - held.range.start
+                    }
+                };
+                if better {
+                    best = Some(i);
+                }
+            }
+            i += 1;
+        }
+        match best {
+            Some(b) => Some(&self.pieces[b]),
+            None => None,
+        }
     }
 
     /// The outermost pieces, in order.
+    #[verus_verify(external)]
     pub fn outermost(&self) -> impl Iterator<Item = &Piece> {
         self.pieces.iter().filter(|piece| piece.chain.len() == 1)
     }
 
     /// The offset of the search that the byte `at` of [`Self::text`] comes
     /// from, outside every piece (inside one, the call's start).
+    ///
+    /// Proved for the pieces [`expand`] writes (`map_wf`, a search of `n`
+    /// bytes): `at` up to the text's end maps into `0..=n`; the byte inside
+    /// an outermost piece maps to its call's start; outside every piece, to
+    /// its own place less the growth of the pieces before it. Where a piece
+    /// would lie outside the text it does not panic, and returns what the
+    /// walk reached.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            forall|n: int|
+                n <= usize::MAX && #[trigger] map_wf(self.pieces@, tl(*self), n)
+                    && at <= tl(*self) ==> r <= n,
+            forall|n: int, k: int|
+                #![trigger map_wf(self.pieces@, tl(*self), n), self.pieces@[k]]
+                n <= usize::MAX && map_wf(self.pieces@, tl(*self), n) && 0 <= k
+                    < self.pieces@.len() && is_outer(self.pieces@[k])
+                    && held(self.pieces@[k], at as int) ==> r == self.pieces@[k].call.start,
+            forall|n: int|
+                n <= usize::MAX && #[trigger] map_wf(self.pieces@, tl(*self), n)
+                    && at <= tl(*self) && (forall|k: int|
+                    0 <= k < self.pieces@.len() && is_outer(#[trigger] self.pieces@[k])
+                        ==> !held(self.pieces@[k], at as int)) ==> r == at
+                    - shift_upto(self.pieces@, at as int),
+    )]
     pub fn source_offset(&self, at: usize) -> usize {
-        let mut shift: isize = 0;
-        for piece in self.outermost() {
-            if at < piece.range.start {
-                break;
-            }
-            if at < piece.range.end {
-                return piece.call.start;
-            }
-            shift += piece.range.len().cast_signed() - piece.call.len().cast_signed();
+        proof_decl! {
+            let ghost n = tl(*self) - shift_of(self.pieces@);
+            let ghost wf = n <= usize::MAX && map_wf(self.pieces@, tl(*self), n);
         }
-        at.cast_signed()
-            .saturating_sub(shift)
-            .max(0)
-            .cast_unsigned()
+        let mut ain: usize = 0;
+        let mut aout: usize = 0;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.pieces@.len(),
+                ain <= at,
+                n == tl(*self) - shift_of(self.pieces@),
+                wf == (n <= usize::MAX && map_wf(self.pieces@, tl(*self), n)),
+                wf ==> ain as int - aout as int == shift_of(self.pieces@.take(i as int)),
+                forall|j: int|
+                    0 <= j < i && is_outer(#[trigger] self.pieces@[j])
+                        ==> self.pieces@[j].range.end <= at,
+            decreases self.pieces@.len() - i,
+        ))]
+        while i < self.pieces.len() {
+            let piece = &self.pieces[i];
+            proof! {
+                assert forall|n2: int| #[trigger] map_wf(self.pieces@, tl(*self), n2) implies n2 == n by {
+                    lemma_map_n(self.pieces@, tl(*self), n2);
+                }
+            }
+            if piece.chain.len() == 1 {
+                if at < piece.range.start {
+                    proof! { if wf { lemma_walk_before(self.pieces@, tl(*self), n, i as int, at as int, ain, aout); } }
+                    return step_from(aout, at - ain);
+                }
+                if at < piece.range.end {
+                    proof! { if wf { lemma_walk_inside(self.pieces@, tl(*self), n, i as int, at as int); } }
+                    return piece.call.start;
+                }
+                proof! { if wf { lemma_walk_past(self.pieces@, tl(*self), n, i as int, ain, aout); } }
+                ain = piece.range.end;
+                aout = piece.call.end;
+            } else {
+                proof! { lemma_walk_inner(self.pieces@, i as int); }
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|n2: int| #[trigger] map_wf(self.pieces@, tl(*self), n2) implies n2 == n by {
+                lemma_map_n(self.pieces@, tl(*self), n2);
+            }
+        }
+        proof! { if wf { lemma_walk_end(self.pieces@, tl(*self), n, at as int, ain, aout); } }
+        step_from(aout, at - ain)
     }
+}
+
+/// `from` and then `by` more bytes, or the end of the offsets if there are no
+/// more.
+#[verus_spec(r =>
+    ensures
+        from as int + by as int <= usize::MAX ==> r == from + by,
+)]
+fn step_from(from: usize, by: usize) -> usize {
+    if by > usize::MAX - from { usize::MAX } else { from + by }
 }
 
 /// The identity of a macro being expanded: (name, arity, app).
@@ -2602,6 +2725,168 @@ proof fn lemma_map_expand(
     lemma_step_aligned(ps, ps2, len, len2, start, end);
     lemma_step_ordered(ps, ps2, len, len2, start, end);
     lemma_step_nested(ps, ps2, len, len2, start, end);
+}
+
+/// The search's length is the text's less the growth.
+proof fn lemma_map_n(ps: Seq<Piece>, len: int, n: int)
+    requires
+        map_wf(ps, len, n),
+    ensures
+        n == len - shift_of(ps),
+{
+}
+
+/// The piece `p` holds the byte `at` of the text.
+pub open spec fn held(p: Piece, at: int) -> bool {
+    p.range.start <= at && at < p.range.end
+}
+
+/// The bytes of the text a piece holds.
+pub open spec fn piece_len(p: Piece) -> int {
+    p.range.end - p.range.start
+}
+
+/// The growth of the outermost pieces of `ps` that end by `at`.
+pub open spec fn shift_upto(ps: Seq<Piece>, at: int) -> int
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        0
+    } else {
+        shift_upto(ps.drop_last(), at) + if is_outer(ps.last()) && ps.last().range.end <= at {
+            growth(ps.last())
+        } else {
+            0
+        }
+    }
+}
+
+/// The outermost pieces of `ps` before `k` end by `at` and those from `k`
+/// on end after it: the growth up to `at` is that of the first `k`.
+proof fn lemma_shift_upto(ps: Seq<Piece>, k: int, at: int)
+    requires
+        0 <= k <= ps.len(),
+        forall|j: int| 0 <= j < k && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+        forall|j: int| k <= j < ps.len() && is_outer(#[trigger] ps[j]) ==> ps[j].range.end > at,
+    ensures
+        shift_upto(ps, at) == shift_of(ps.take(k)),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let rest = ps.drop_last();
+        let l = ps.len() - 1;
+        assert(ps.last() == ps[l]);
+        if k == ps.len() {
+            assert(ps.take(k) =~= ps);
+            assert forall|j: int| 0 <= j < l && is_outer(#[trigger] rest[j]) implies rest[j].range.end <= at by {
+                assert(rest[j] == ps[j]);
+            }
+            lemma_shift_upto(rest, l, at);
+            assert(rest.take(l) =~= rest);
+        } else {
+            assert forall|j: int| 0 <= j < k && is_outer(#[trigger] rest[j]) implies rest[j].range.end <= at by {
+                assert(rest[j] == ps[j]);
+            }
+            assert forall|j: int| k <= j < rest.len() && is_outer(#[trigger] rest[j]) implies rest[j].range.end > at by {
+                assert(rest[j] == ps[j]);
+            }
+            lemma_shift_upto(rest, k, at);
+            assert(rest.take(k) =~= ps.take(k));
+        }
+    }
+}
+
+/// The walk of `source_offset` is at the outermost piece `i`, which starts
+/// after `at`: what it returns is `at` less the growth before it.
+proof fn lemma_walk_before(ps: Seq<Piece>, len: int, n: int, i: int, at: int, ain: usize, aout: usize)
+    requires
+        0 <= i < ps.len(),
+        n <= usize::MAX && map_wf(ps, len, n),
+        is_outer(ps[i]),
+        at < ps[i].range.start,
+        ain <= at,
+        ain as int - aout as int == shift_of(ps.take(i)),
+        forall|j: int| 0 <= j < i && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+    ensures
+        at - ain + aout < ps[i].call.start <= n,
+        (at - ain) as int + aout as int == at - shift_upto(ps, at),
+        forall|k: int| 0 <= k < ps.len() && is_outer(#[trigger] ps[k]) ==> !held(ps[k], at),
+{
+    assert(ps[i].range.start == ps[i].call.start + shift_of(ps.take(i)));
+    assert forall|j: int| i <= j < ps.len() && is_outer(#[trigger] ps[j]) implies ps[j].range.end > at by {
+        if j > i {
+            assert(ps[i].range.end <= ps[j].range.start);
+        }
+    }
+    lemma_shift_upto(ps, i, at);
+    assert forall|k: int| 0 <= k < ps.len() && is_outer(#[trigger] ps[k]) implies !held(ps[k], at) by {
+        if k > i {
+            assert(ps[i].range.end <= ps[k].range.start);
+        }
+    }
+}
+
+/// The walk is at the outermost piece `i`, which holds `at`.
+proof fn lemma_walk_inside(ps: Seq<Piece>, len: int, n: int, i: int, at: int)
+    requires
+        0 <= i < ps.len(),
+        n <= usize::MAX && map_wf(ps, len, n),
+        is_outer(ps[i]),
+        held(ps[i], at),
+        forall|j: int| 0 <= j < i && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+    ensures
+        ps[i].call.start <= n,
+        forall|k: int|
+            0 <= k < ps.len() && is_outer(#[trigger] ps[k]) && held(ps[k], at) ==> k == i,
+        forall|j: int| 0 <= j < i && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+{
+    assert forall|k: int|
+        0 <= k < ps.len() && is_outer(#[trigger] ps[k]) && held(ps[k], at) implies k == i by {
+        if k > i {
+            assert(ps[i].range.end <= ps[k].range.start);
+        }
+    }
+}
+
+/// The walk passes the outermost piece `i`, which ends by `at`.
+proof fn lemma_walk_past(ps: Seq<Piece>, len: int, n: int, i: int, ain: usize, aout: usize)
+    requires
+        0 <= i < ps.len(),
+        n <= usize::MAX && map_wf(ps, len, n),
+        is_outer(ps[i]),
+        ain as int - aout as int == shift_of(ps.take(i)),
+    ensures
+        ps[i].range.end as int - ps[i].call.end as int == shift_of(ps.take(i + 1)),
+{
+    assert(ps[i].range.start == ps[i].call.start + shift_of(ps.take(i)));
+    assert(ps.take(i + 1) =~= ps.take(i).push(ps[i]));
+    lemma_shift_push(ps.take(i), ps[i]);
+}
+
+/// The walk passes a piece that is not outermost: no growth.
+proof fn lemma_walk_inner(ps: Seq<Piece>, i: int)
+    requires
+        0 <= i < ps.len(),
+        !is_outer(ps[i]),
+    ensures
+        shift_of(ps.take(i + 1)) == shift_of(ps.take(i)),
+{
+    assert(ps.take(i + 1) =~= ps.take(i).push(ps[i]));
+    lemma_shift_push(ps.take(i), ps[i]);
+}
+
+/// The walk passed every outermost piece, and each ends by `at`.
+proof fn lemma_walk_end(ps: Seq<Piece>, len: int, n: int, at: int, ain: usize, aout: usize)
+    requires
+        n <= usize::MAX && map_wf(ps, len, n),
+        ain as int - aout as int == shift_of(ps.take(ps.len() as int)),
+        forall|j: int| 0 <= j < ps.len() && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+    ensures
+        (at - ain) as int + aout as int == at - shift_upto(ps, at),
+        at <= len ==> at - ain + aout <= n,
+{
+    assert(ps.take(ps.len() as int) =~= ps);
+    lemma_shift_upto(ps, ps.len() as int, at);
 }
 
 } // verus!
