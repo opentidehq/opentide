@@ -376,7 +376,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4. |
 | [`invalid_value`](#invalid_value) | A `sharing.toml` value has the wrong type. |
 | [`issues_found`](#issues_found) | The command ran and failed on what it found. |
-| [`kql_asim_parameter`](#kql_asim_parameter) | An ASIM parser is called with a parameter it does not have, or with a value of the wrong type. |
+| [`kql_asim_parameter`](#kql_asim_parameter) | An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type. |
 | [`kql_control_command_unsupported`](#kql_control_command_unsupported) | A KQL control command (.show, .create, ...) is not a detection query; rules cannot run it. |
 | [`kql_deprecated_function`](#kql_deprecated_function) | The KQL function is a deprecated alias; Microsoft Learn names its replacement. |
 | [`kql_deprecated_operator`](#kql_deprecated_operator) | The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs). |
@@ -7194,7 +7194,7 @@ Fix the findings the command printed. Each one names its code: `opentide explain
 
 ## kql_asim_parameter
 
-An ASIM parser is called with a parameter it does not have, or with a value of the wrong type.
+An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type.
 
 Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

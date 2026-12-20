@@ -63,7 +63,7 @@ Query extras (the engines add these inside an injected query, and on a raw query
 - `kql_unknown_column`
 - `kql_type_mismatch`
 - `kql_unknown_value` (warning: a string compared with an ASIM column that has enumerated values is not one of them, with the near value)
-- `kql_asim_parameter` (error: an ASIM parser called with a parameter it does not have, or a literal of the wrong type, with the near parameter)
+- `kql_asim_parameter` (error: an ASIM parser called with a misspelling of one of its parameters, or a literal of the wrong type, with the near parameter)
 - `spl_unknown_command`
 - `spl_parse_error`
 - `spl_wildcard`

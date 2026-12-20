@@ -1391,8 +1391,14 @@ fn literal_conflicts(param_type: &str, kind: ArgLiteral) -> bool {
 }
 
 /// `kql_asim_parameter` for a named argument `name` of a call of `parser`
-/// that the parser has no parameter of; `None` where the parser's parameters
-/// are not known (the catalog lists none) or it has one of that name.
+/// that is a near miss of one of its parameters; `None` where the parser's
+/// parameters are not known (the catalog lists none), it has one of that
+/// name, or none is near. The parameters are those of the catalog's pinned
+/// Azure-Sentinel commit: Microsoft adds parameters to its parsers (`pack`,
+/// `disabled` came later), so a name the catalog does not know is reported
+/// only as a misspelling of one it does, with the threshold of
+/// `kql_unknown_column` (within two edits, ignoring case, and less than half
+/// the name).
 pub(crate) fn unknown_asim_parameter(
     parser: &catalog::AsimParser,
     name: &str,
@@ -1401,24 +1407,27 @@ pub(crate) fn unknown_asim_parameter(
     if parser.params.is_empty() || parser.params.iter().any(|p| p.name == name) {
         return None;
     }
-    let names: Vec<&str> = parser.params.iter().map(|p| p.name.as_str()).collect();
-    let near = opentide_core::suggest::closest(name, names.iter().copied());
+    let lower = name.to_ascii_lowercase();
+    let chars = lower.chars().count();
+    let near = opentide_core::suggest::best(
+        name,
+        parser.params.iter().map(|p| p.name.as_str()).filter(|p| {
+            p.chars().count().abs_diff(chars) <= 2 && {
+                let d = strsim::levenshtein(&p.to_ascii_lowercase(), &lower);
+                d <= 2 && d * 2 < name.len()
+            }
+        }),
+    )?;
     let mut message = format!(
         "`{name}` is not a parameter of the ASIM parser `{}`",
         parser.name
     );
-    match near {
-        Some(near) if near.eq_ignore_ascii_case(name) => {
-            message.push_str(&format!("; parameter names are case-sensitive: `{near}`"));
-        }
-        Some(near) => message.push_str(&format!("; did you mean `{near}`?")),
-        None => message.push_str(&format!("; it takes {}", names.join(", "))),
+    if near.eq_ignore_ascii_case(name) {
+        message.push_str(&format!("; parameter names are case-sensitive: `{near}`"));
+    } else {
+        message.push_str(&format!("; did you mean `{near}`?"));
     }
-    let mut d = Diagnostic::error(codes::KQL_ASIM_PARAMETER, message, range);
-    if let Some(near) = near {
-        d = d.with_suggestion(near);
-    }
-    Some(d)
+    Some(Diagnostic::error(codes::KQL_ASIM_PARAMETER, message, range).with_suggestion(near))
 }
 
 /// `kql_asim_parameter` for an argument of `parser` that is a literal of

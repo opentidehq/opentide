@@ -370,11 +370,24 @@ fn parameter_names_are_case_sensitive() {
 }
 
 #[test]
-fn a_parameter_no_name_is_near_lists_the_parameters() {
-    let d = parameters("_Im_Dns(zzzzzzzz=1)");
+fn a_parameter_no_name_is_near_is_not_reported() {
+    // The catalog is pinned and Microsoft adds parameters to its parsers: a
+    // name that misspells none of the known ones may be a newer one.
+    for src in [
+        "_Im_Dns(zzzzzzzz=1)",
+        "_Im_Dns(nope=1)",
+        "_Im_Dns(some_new_parameter=dynamic([]))",
+        // Three edits from `starttime`: past the threshold.
+        "_Im_Dns(stxxxtime=ago(1d))",
+        // Two edits, but not less than half the name.
+        "_Im_Dns(pxcx=true)",
+    ] {
+        assert!(parameters(src).is_empty(), "{src}: {:?}", parameters(src));
+    }
+    // The boundary: two edits on a long name is a near miss.
+    let d = parameters("_Im_Dns(stxxttime=ago(1d))");
     assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!(d[0].suggestion, None);
-    assert!(d[0].message.contains("starttime"), "{}", d[0].message);
+    assert_eq!(d[0].suggestion.as_deref(), Some("starttime"));
 }
 
 #[test]
@@ -452,13 +465,16 @@ fn positional_arguments_have_the_parameter_at_their_place() {
 
 #[test]
 fn each_call_is_read_once_wherever_it_is() {
-    assert_eq!(parameters("union _Im_Dns(nope=1), imDns").len(), 1);
-    assert_eq!(parameters("let t = _Im_Dns(nope=1); t | take 1").len(), 1);
+    assert_eq!(parameters("union _Im_Dns(packk=true), imDns").len(), 1);
     assert_eq!(
-        parameters("_Im_Dns(nope=1) | join (imDns(nope2=1)) on EventType").len(),
+        parameters("let t = _Im_Dns(packk=true); t | take 1").len(),
+        1
+    );
+    assert_eq!(
+        parameters("_Im_Dns(packk=true) | join (imDns(endtimee=now())) on EventType").len(),
         2
     );
-    assert_eq!(parameters("_Im_Dns(nope=1, nope2=2)").len(), 2);
+    assert_eq!(parameters("_Im_Dns(packk=true, endtimee=now())").len(), 2);
 }
 
 #[test]
@@ -466,17 +482,17 @@ fn a_parser_that_lists_no_parameters_or_is_not_one_is_not_checked() {
     // The catalog has no parameters for these (an empty parser, a source parser
     // only a unifying parser names), so none is unknown.
     for src in [
-        "_Im_Dns_Empty(anything=1)",
-        "_Im_ProcessEvent_Empty(anything=1, 2)",
-        "SomeWorkspaceFunction(anything=1)",
+        "_Im_Dns_Empty(packk=1)",
+        "_Im_ProcessEvent_Empty(packk=1, 2)",
+        "SomeWorkspaceFunction(packk=1)",
         // The name is a `let`: its parameters are the query's own.
-        "let _Im_Dns = (x: string) { print x }; _Im_Dns(nope=1)",
+        "let _Im_Dns = (x: string) { print x }; _Im_Dns(packk=true)",
         "let _Im_Dns = (x: string) { print x }; _Im_Dns(\"a\", \"b\")",
         // Not Sentinel's: no ASIM.
     ] {
         assert!(parameters(src).is_empty(), "{src}: {:?}", parameters(src));
     }
-    let defender = analyze("_Im_Dns(nope=1)", Dialect::Defender)
+    let defender = analyze("_Im_Dns(packk=true)", Dialect::Defender)
         .diagnostics
         .into_iter()
         .filter(|d| d.code == codes::KQL_ASIM_PARAMETER)
@@ -486,5 +502,5 @@ fn a_parser_that_lists_no_parameters_or_is_not_one_is_not_checked() {
 
 #[test]
 fn a_call_in_a_query_that_does_not_parse_is_not_checked() {
-    assert!(parameters("_Im_Dns(nope=1) |").is_empty());
+    assert!(parameters("_Im_Dns(packk=true) |").is_empty());
 }
