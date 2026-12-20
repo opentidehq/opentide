@@ -265,7 +265,10 @@ fn check_event_query(
         };
         match value {
             Some(value) => {
-                values.check(category_field, &value, false, || at(&name));
+                // An upper-case header is `eql_case_sensitive`'s finding
+                // (`check_category_case`): here only a misspelling counts.
+                let case_reported = value.chars().any(|c| c.is_ascii_uppercase());
+                values.check(category_field, &value, case_reported, || at(&name));
                 if category_field == DEFAULT_CATEGORY_FIELD {
                     pins.push(value);
                 }
@@ -558,7 +561,6 @@ mod tests {
             // The event category the query is written for, bare or quoted;
             // the category is matched exactly.
             "proces where true",
-            "PROCESS where true",
             "\"proces\" where true",
             "sequence by host.id [proces where true] [file where true]",
             "process where event.outcome != \"sucess\"",
@@ -701,6 +703,18 @@ system = "elastic"
         let nested =
             values_of("process where descendant of [network where event.type == \"connection\"]");
         assert!(nested.is_empty(), "{nested:?}");
+    }
+
+    #[test]
+    fn an_upper_case_header_is_left_to_eql_case_sensitive() {
+        let codes =
+            |q: &str| -> Vec<String> { ecs_diagnostics(q).into_iter().map(|d| d.code).collect() };
+        assert!(codes("PROCESS where true").is_empty());
+        // A misspelling in any case is still a value finding.
+        assert_eq!(
+            codes("PROCES where true"),
+            vec!["ecs_unknown_value".to_string()]
+        );
     }
 
     #[test]
