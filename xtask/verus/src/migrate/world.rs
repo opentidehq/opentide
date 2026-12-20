@@ -187,6 +187,8 @@ pub struct FnShape {
     pub arity: usize,
     /// Whether it returns `(A, .., Ghost<T>)`.
     pub result: bool,
+    /// How many exec values that result holds before its ghost one.
+    pub exec_len: usize,
     /// The positions (among all the parameters, `self` first) of the
     /// parameters written `name: &mut Ghost<T>`.
     pub refs: BTreeSet<usize>,
@@ -202,6 +204,7 @@ impl FnShape {
                 .is_some_and(|arg| matches!(arg.kind, FnArgKind::Receiver(_))),
             arity: sig.inputs.len(),
             result: ghost_result_tuple(sig).is_some(),
+            exec_len: ghost_result_tuple(sig).map_or(0, |tuple| tuple.elems.len() - 1),
             refs: sig
                 .inputs
                 .iter()
@@ -318,6 +321,32 @@ impl Refs {
     pub fn merge(&mut self, other: Self) {
         self.calls.extend(other.calls);
         self.literals.extend(other.literals);
+    }
+
+    /// The names an item defines: its functions and methods in `calls`, its
+    /// structs and enums in `literals`.
+    pub fn defined_by(item: &Item) -> Self {
+        let mut refs = Self::default();
+        match item {
+            Item::Fn(function) => {
+                refs.calls.insert(function.sig.ident.to_string());
+            }
+            Item::Struct(data) => {
+                refs.literals.insert(data.ident.to_string());
+            }
+            Item::Enum(data) => {
+                refs.literals.insert(data.ident.to_string());
+            }
+            Item::Impl(block) => {
+                for member in &block.items {
+                    if let verus_syn::ImplItem::Fn(function) = member {
+                        refs.calls.insert(function.sig.ident.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+        refs
     }
 
     /// What the exec members of an impl read.

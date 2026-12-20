@@ -103,19 +103,14 @@ impl<'a> Body<'a> {
             );
             return;
         };
-        let ends_in_ghost = tuple.elems.len() == n
-            && tuple
-                .elems
-                .last()
-                .is_some_and(|last| Self::wrapper_name(last) == Some("Ghost"));
         let Some(range) = self.src.range(tuple) else {
             self.block("a result tuple with no position");
             return;
         };
-        if !ends_in_ghost {
+        if tuple.elems.len() != n {
             self.block_at(
                 expr,
-                "a function with a ghost result returns a tuple that does not end in `Ghost(..)`",
+                "a function with a ghost result returns a tuple of another length",
             );
             return;
         }
@@ -148,22 +143,56 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// `Ghost` or `Tracked` for a call of that name.
-    fn wrapper_name(expr: &Expr) -> Option<&'static str> {
-        let Expr::Call(call) = expr else {
-            return None;
+    /// `f(..).0` on a call that returns `(A, Ghost<T>)`: the exec value, so
+    /// `f(..)`. Whether `field` was one (and so is handled).
+    fn result_field(&mut self, field: &ExprField) -> bool {
+        let shape = match &*field.base {
+            Expr::Call(node) => {
+                let Expr::Path(path) = &*node.func else {
+                    return false;
+                };
+                let Some(last) = path.path.segments.last() else {
+                    return false;
+                };
+                self.ctx
+                    .shape_of(&last.ident.to_string(), node.args.len(), false)
+                    .cloned()
+            }
+            Expr::MethodCall(node) => self
+                .ctx
+                .shape_of(&node.method.to_string(), node.args.len(), true)
+                .cloned(),
+            _ => return false,
         };
-        let Expr::Path(path) = &*call.func else {
-            return None;
+        let Some(shape) = shape.filter(|shape| shape.result) else {
+            return false;
         };
-        let name = path.path.get_ident()?;
-        if name == "Ghost" {
-            Some("Ghost")
-        } else if name == "Tracked" {
-            Some("Tracked")
-        } else {
-            None
+        let Member::Unnamed(index) = &field.member else {
+            return false;
+        };
+        let index = index.index as usize;
+        if index >= shape.exec_len {
+            self.block_at(field, "the ghost value of a call, read in exec code");
+            return true;
         }
+        if let (Some(base), Some(whole)) = (self.src.range(&*field.base), self.src.range(field)) {
+            if shape.exec_len == 1 {
+                // `f(..).0` of `(A, Ghost<T>)` is `f(..)`.
+                self.edits.push(Edit::replace(base.end..whole.end, ""));
+            }
+            self.visit_expr_no_result(&field.base);
+        }
+        true
+    }
+
+    /// Visits a call whose ghost result has already been dealt with.
+    fn visit_expr_no_result(&mut self, expr: &Expr) {
+        let Some(site) = self.site_of(expr) else {
+            self.visit_expr(expr);
+            return;
+        };
+        self.emit(&site, None);
+        self.walk_site(expr, &site.keep);
     }
 
     /// A result tuple `(a, b, Ghost(g))` at an exit: `proof_with! { |=
@@ -1003,6 +1032,8 @@ impl<'ast> Visit<'ast> for Body<'_> {
                     visit::visit_expr(self, node);
                 }
             }
+            Expr::Field(field)
+                if matches!(field.member, Member::Unnamed(_)) && self.result_field(field) => {}
             Expr::Field(field) => {
                 if let Member::Named(name) = &field.member
                     && self.ctx.is_only_ghost_field(&name.to_string())

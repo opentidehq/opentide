@@ -627,6 +627,23 @@ fn a_trait_impl_moves_whole_or_stays_whole() {
 }
 
 #[test]
+fn the_exec_part_of_a_ghost_result_is_its_field_zero() {
+    let text = out(concat!(
+        "fn word(i: usize) -> (r: (usize, Ghost<int>))\n    ensures\n        r.0 == i,\n{\n    let reads: Ghost<int> = Ghost(0);\n    (i, reads)\n}\n\n",
+        "fn plain(i: usize) -> usize {\n    word(i).0\n}\n",
+    ));
+    assert!(
+        text.contains("proof_with! { |= reads }\n    i\n}"),
+        "{text}"
+    );
+    assert!(
+        text.contains("fn plain(i: usize) -> usize {\n    word(i)\n}"),
+        "{text}"
+    );
+    assert_plain_outside(&text);
+}
+
+#[test]
 fn the_expect_a_ghost_counter_needed_goes_with_it() {
     let text = out(concat!(
         "#[cfg_attr(\n    not(verus_keep_ghost),\n    expect(unused_variables, reason = \"ghost: only the proof reads the count\")\n)]\n",

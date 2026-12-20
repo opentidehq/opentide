@@ -111,17 +111,43 @@ pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
     }
     let mut world_refs = Refs::default();
     for text in world {
-        for items in block_items(text)? {
-            ctx.index_world(&items);
-            for item in &items {
-                world_refs.merge(Refs::of_item(item));
+        let blocks = block_items(text)?;
+        // What the file defines itself is its own: a `Memo { .. }` there is
+        // not ours, and nor is a call of its own `word_end`.
+        let mut own = Refs::default();
+        let mut file_refs = Refs::default();
+        for items in &blocks {
+            ctx.index_world(items);
+            for item in items {
+                own.merge(Refs::defined_by(item));
+                file_refs.merge(Refs::of_item(item));
             }
         }
+        file_refs.calls.retain(|name| !own.calls.contains(name));
+        file_refs
+            .literals
+            .retain(|name| !own.literals.contains(name));
+        world_refs.merge(file_refs);
     }
     loop {
         let mut outcomes = Vec::new();
         for text in texts {
             outcomes.push(migrate_one(text, &ctx)?);
+        }
+        if std::env::var_os("VERUS_MIGRATE_TRACE").is_some() {
+            for outcome in &outcomes {
+                for finding in &outcome.migrated.findings {
+                    if !finding.by_design
+                        && !finding.why.starts_with("ghost parameters, and a caller")
+                    {
+                        eprintln!(
+                            "trace: line {}: {}: {}",
+                            finding.line, finding.what, finding.why
+                        );
+                    }
+                }
+            }
+            eprintln!("trace: ---");
         }
         let mut failed = BTreeSet::new();
         let mut refs = Refs::default();
