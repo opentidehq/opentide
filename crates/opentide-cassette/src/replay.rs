@@ -314,7 +314,12 @@ fn optional_at(interactions: &[Interaction], k: usize) -> bool {
 
 /// What differs between interaction `k` and request `i`, for a report: it claims nothing.
 #[verus_verify(external_body)]
-fn differs(interactions: &[Interaction], actual: &[cassette::Request], k: usize, i: usize) -> String {
+fn differs(
+    interactions: &[Interaction],
+    actual: &[cassette::Request],
+    k: usize,
+    i: usize,
+) -> String {
     match (interactions.get(k), actual.get(i)) {
         (Some(want), Some(got)) => differences(&want.request, got).unwrap_or_default(),
         _ => String::new(),
@@ -324,19 +329,23 @@ fn differs(interactions: &[Interaction], actual: &[cassette::Request], k: usize,
 /// The report of request `i`, which no interaction can be: it claims nothing.
 #[verus_verify(external_body)]
 fn unexpected(actual: &[cassette::Request], i: usize) -> String {
-    actual.get(i).map_or_else(
-        String::new,
-        |got| format!("{} {} was sent and is not in the cassette", got.method, got.url),
-    )
+    actual.get(i).map_or_else(String::new, |got| {
+        format!(
+            "{} {} was sent and is not in the cassette",
+            got.method, got.url
+        )
+    })
 }
 
 /// The report of interaction `k`, recorded and never sent: it claims nothing.
 #[verus_verify(external_body)]
 fn never_sent(interactions: &[Interaction], k: usize) -> String {
-    interactions.get(k).map_or_else(
-        String::new,
-        |want| format!("{} {} was recorded and never sent", want.request.method, want.request.url),
-    )
+    interactions.get(k).map_or_else(String::new, |want| {
+        format!(
+            "{} {} was recorded and never sent",
+            want.request.method, want.request.url
+        )
+    })
 }
 
 /// What a request was compared with, when it differed.
@@ -422,11 +431,7 @@ fn same_row(interactions: &[Interaction], actual: &[cassette::Request], i: usize
         pred(len as int, r as int) == c,
 )]
 fn next_class(c: usize, len: usize) -> usize {
-    if c + 1 == len {
-        0
-    } else {
-        c + 1
-    }
+    if c + 1 == len { 0 } else { c + 1 }
 }
 
 /// Position `k + t` of the cycle, for `k` and `t` below `len`, as an interaction.
@@ -582,11 +587,7 @@ fn advance(opt: &[bool], row: &[bool], last: &[bool], fresh: bool) -> Vec<bool> 
         let from = if fresh {
             k == 0
         } else {
-            last[if k == 0 {
-                len - 1
-            } else {
-                k - 1
-            }]
+            last[if k == 0 { len - 1 } else { k - 1 }]
         };
         proof! { assert(from == source(last@, fresh, k as int)); }
         proof_decl! { let ghost before = hits@; }
@@ -829,7 +830,11 @@ impl Turn {
     /// No request served yet, on a cassette of `len` interactions.
     #[verus_spec(r => ensures r.last.len() == len, r.fresh, r.from == 0)]
     pub(crate) fn new(len: usize) -> Turn {
-        Turn { last: falses(len), fresh: true, from: 0 }
+        Turn {
+            last: falses(len),
+            fresh: true,
+            from: 0,
+        }
     }
 
     /// The interaction that answers a request, which is the interactions `row` flags (`opt`:
@@ -900,7 +905,7 @@ impl Turn {
                 self.fresh = false;
                 self.from = next_class(c, len);
                 Some(c)
-            },
+            }
             None => None,
         }
     }
@@ -942,7 +947,10 @@ pub fn verify(interactions: &[Interaction], actual: &[cassette::Request]) -> Vec
             decreases n - i,
         ))]
         while i < n {
-            mismatches.push(Mismatch { index: i, detail: unexpected(actual, i) });
+            mismatches.push(Mismatch {
+                index: i,
+                detail: unexpected(actual, i),
+            });
             i += 1;
         }
         proof! {
@@ -998,7 +1006,7 @@ pub fn verify(interactions: &[Interaction], actual: &[cassette::Request]) -> Vec
                 last = hits;
                 fresh = false;
                 from = next_class(c, len);
-            },
+            }
             None => {
                 proof! {
                     if passes(l, n as int, m, o) {
@@ -1018,19 +1026,23 @@ pub fn verify(interactions: &[Interaction], actual: &[cassette::Request]) -> Vec
                 }
                 match first_due(&opt, from) {
                     Some(c) => {
-                        mismatches.push(
-                            Mismatch { index: i, detail: differs(interactions, actual, c, i) },
-                        );
+                        mismatches.push(Mismatch {
+                            index: i,
+                            detail: differs(interactions, actual, c, i),
+                        });
                         last = falses(len);
                         last.set(c, true);
                         fresh = false;
                         from = next_class(c, len);
-                    },
+                    }
                     None => {
-                        mismatches.push(Mismatch { index: i, detail: unexpected(actual, i) });
-                    },
+                        mismatches.push(Mismatch {
+                            index: i,
+                            detail: unexpected(actual, i),
+                        });
+                    }
                 }
-            },
+            }
         }
         i += 1;
     }
@@ -1060,12 +1072,10 @@ pub fn verify(interactions: &[Interaction], actual: &[cassette::Request]) -> Vec
         ))]
         while j < len {
             if !opt[j] {
-                mismatches.push(
-                    Mismatch {
-                        index: n.saturating_add(j - start),
-                        detail: never_sent(interactions, j),
-                    },
-                );
+                mismatches.push(Mismatch {
+                    index: n.saturating_add(j - start),
+                    detail: never_sent(interactions, j),
+                });
             }
             j += 1;
         }
