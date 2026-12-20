@@ -968,3 +968,207 @@ def test_a_flaky_baseline_is_listed_and_filed_once(night: dict[str, Any]) -> Non
 def test_no_flaky_section_when_no_baseline_flaked(night: dict[str, Any]) -> None:
     report(night)
     assert "Flaky baseline" not in night["summary"].read_text(encoding="utf-8")
+
+
+# --- Proved code ----------------------------------------------------------------
+
+PROVED = """\
+use vstd::prelude::*;
+
+/// Trusted: its body is not proved.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == 1)]
+fn inflate() -> u8 {
+    1
+}
+
+#[verus_spec(r =>
+    requires
+        a < 10,
+    ensures
+        r == a,
+)]
+pub fn proved(a: u8) -> u8 {
+    // fn in_a_comment() {} and "fn in_a_string() {}"
+    a
+}
+
+#[verus_verify]
+fn proved_without_a_contract() {}
+
+fn plain(a: u8) -> u8 {
+    a
+}
+
+#[verus_verify]
+struct Kind(u8);
+
+#[verus_verify]
+impl<T> Wrapper<T> {
+    #[must_use]
+    #[verus_spec(r => ensures r == 2)]
+    pub const fn two(&self) -> u8 {
+        2
+    }
+
+    fn inherited(&self) {}
+
+    #[verus_verify(external_body)]
+    fn trusted(&self) {}
+}
+
+impl Kind {
+    fn unproved(&self) {}
+
+    #[verus_spec(r => ensures r == 3)]
+    fn three(&self) -> u8 {
+        3
+    }
+}
+
+#[verus_verify]
+impl Display for Kind {
+    fn fmt(&self) {}
+}
+
+mod inner {
+    #[verus_spec(ensures true)]
+    pub fn nested() {}
+}
+
+verus! {
+
+fn inside_the_macro() {}
+
+} // verus!
+"""
+
+
+def test_the_proved_functions_are_read_from_their_attributes() -> None:
+    assert nm.proved_functions(PROVED) == [
+        (None, "nested"),
+        (None, "proved"),
+        (None, "proved_without_a_contract"),
+        ("Kind", "fmt"),
+        ("Kind", "three"),
+        ("Wrapper", "inherited"),
+        ("Wrapper", "two"),
+    ]
+
+
+def exclusions_of(tmp_path: Path, source: str, crates: str = '"c"') -> list[str]:
+    (tmp_path / "xtask").mkdir()
+    (tmp_path / "xtask" / "verus.toml").write_text(
+        f"[crates]\nverified = [{crates}]\n", encoding="utf-8"
+    )
+    (tmp_path / "crates" / "c" / "src").mkdir(parents=True)
+    (tmp_path / "crates" / "c" / "src" / "lib.rs").write_text(source, encoding="utf-8")
+    return nm.proved_exclusions(tmp_path)
+
+
+def test_the_exclusions_match_the_names_cargo_mutants_gives_the_mutants_of_proved_code(
+    tmp_path: Path,
+) -> None:
+    import re
+
+    (pattern,) = exclusions_of(tmp_path, PROVED)
+
+    def excluded(name: str) -> bool:
+        return re.search(pattern, name) is not None
+
+    here = "crates/c/src/lib.rs"
+    for name in (
+        f"{here}:20:5: replace proved -> u8 with 0",
+        f"{here}:20:5: replace proved -> u8 with 1",
+        f"{here}:22:7: replace < with <= in proved",
+        f"{here}:22:7: delete match arm Some(_) in proved",
+        f"{here}:30:7: replace proved_without_a_contract with ()",
+        f"{here}:40:9: replace Wrapper<T>::inherited with ()",
+        f"{here}:40:9: replace Wrapper<T>::two -> u8 with 0",
+        f"{here}:40:9: replace - with + in Wrapper<T>::inherited",
+        f"{here}:40:9: replace Kind::three -> u8 with 0",
+        f"{here}:41:9: replace == with != in <impl Display for Kind>::fmt",
+        f"{here}:90:5: delete field x from struct S expression in proved",
+    ):
+        assert excluded(name), name
+    for name in (
+        f"{here}:5:5: replace inflate -> u8 with 0",  # trusted: its tests are its check
+        f"{here}:5:5: replace + with - in inflate",
+        f"{here}:60:5: replace plain -> u8 with 0",
+        f"{here}:60:5: replace + with - in plain",
+        f"{here}:70:5: replace Kind::unproved with ()",
+        f"{here}:70:5: replace Wrapper<T>::trusted with ()",
+        "crates/c/src/other.rs:20:5: replace proved -> u8 with 0",
+        f"{here}:20:5: replace not_proved -> u8 with 0",
+        f"{here}:20:5: replace + with - in not_proved",
+        f"{here}:20:5: replace + with - in Other::proved",
+    ):
+        assert not excluded(name), name
+
+
+def test_a_function_that_returns_unit_is_excluded_too(tmp_path: Path) -> None:
+    import re
+
+    (pattern,) = exclusions_of(tmp_path, "#[verus_verify]\nfn f() {}\n")
+    # cargo-mutants names a unit function's mutant "replace f with ()", with no arrow.
+    assert re.search(pattern, "crates/c/src/lib.rs:1:5: replace f with ()")
+
+
+def test_an_unproved_crate_or_a_workspace_without_proofs_excludes_nothing(tmp_path: Path) -> None:
+    assert nm.proved_exclusions(tmp_path) == []
+    assert exclusions_of(tmp_path, "fn plain() {}\n") == []
+
+
+def test_a_listed_crate_without_a_directory_fails_loudly(tmp_path: Path) -> None:
+    (tmp_path / "xtask").mkdir()
+    (tmp_path / "xtask" / "verus.toml").write_text(
+        '[crates]\nverified = ["gone"]\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="gone"):
+        nm.proved_exclusions(tmp_path)
+
+
+def test_the_workspaces_proved_functions_are_read_and_none_of_them_trusted() -> None:
+    patterns = nm.proved_exclusions(ROOT)
+    # Every crate the pin lists is scanned without error; a file with a `#[verus_spec]`
+    # outside `external_body` has a pattern.
+    assert all(pattern.startswith("^crates/") for pattern in patterns)
+    assert nm.exclusion_args(ROOT)[::2] == ["--exclude-re"] * len(patterns)
+
+
+def test_the_plan_lists_the_mutants_without_the_proved_ones(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_000 + DAY + 1)
+    workspace = tmp_path / "workspace"
+    (workspace / "xtask").mkdir(parents=True)
+    (workspace / "xtask" / "verus.toml").write_text(
+        '[crates]\nverified = ["c"]\n', encoding="utf-8"
+    )
+    (workspace / "crates" / "c" / "src").mkdir(parents=True)
+    (workspace / "crates" / "c" / "src" / "lib.rs").write_text(
+        "#[verus_spec(ensures true)]\nfn proved() {}\n", encoding="utf-8"
+    )
+    seen: list[tuple[str, ...]] = []
+
+    def cargo(*argv: str) -> str:
+        seen.append(argv)
+        return "[]"
+
+    plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=True)
+    assert nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=cargo, root=workspace) == 0
+    (argv,) = seen
+    assert argv[:5] == ("cargo", "mutants", "--list", "--json", "--exclude-re")
+    assert argv[5].startswith("^crates/c/src/lib\\.rs:")
+    assert argv[6] == "--in-diff"
+
+
+def test_exclude_args_are_one_a_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    exclusions_of(tmp_path, "#[verus_verify]\nfn f() -> u8 { 1 }\n")
+    assert nm.main(["exclude-args", "--root", str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2 and lines[0] == "--exclude-re"
+    assert nm.main(["exclude-args", "--root", str(tmp_path / "nowhere")]) == 0
+    assert capsys.readouterr().out == ""

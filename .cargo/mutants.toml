@@ -45,6 +45,13 @@ exclude_globs = [
     "crates/opentide-fuzz/src/targets/**",
     "crates/opentide-fuzz/src/oracles.rs",
 ]
+# Proved functions are excluded too, but not here: a function carrying `#[verus_spec]` in a
+# verified crate (xtask/verus.toml) is read from the source and excluded by name, by
+# `scripts/ci/nightly_mutants.py exclude-args` (the nightly's plan and shards pass its
+# `--exclude-re`s), so the list never drifts. Its contract is checked by Verus, which a
+# surviving mutant of its body would only repeat (the unit tests are not its oracle);
+# #4122 makes Verus that oracle. Code inside `verus!` is not mutated either (a macro).
+#
 # `paths::prefix_of` reads a Windows prefix, which std parses only on Windows (a Unix build has
 # none to read: `C:\a` is a file name there), so its mutants are unobservable on the Linux
 # nightly; `a_windows_path_has_its_prefix_read_by_std` holds it on Windows.
