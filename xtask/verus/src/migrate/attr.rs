@@ -26,7 +26,18 @@ pub fn classify(source: &Source<'_>, attr: &Attribute) -> Kind {
     match names.first().map(String::as_str) {
         Some("doc") if names.len() == 1 => Kind::Doc,
         Some("verifier") if names.len() == 2 => match names[1].as_str() {
-            "external_body" | "spinoff_prover" => Kind::Verify(names[1].clone()),
+            "external_body" | "external" | "external_derive" | "ext_equal" | "spinoff_prover" => {
+                Kind::Verify(names[1].clone())
+            }
+            "reject_recursive_types"
+            | "reject_recursive_types_in_ground_variants"
+            | "accept_recursive_types" => match &attr.meta {
+                Meta::List(list) => {
+                    let args = list.tokens.to_string().replace(' ', "");
+                    Kind::Verify(format!("{}({args})", names[1]))
+                }
+                _ => Kind::Verify(names[1].clone()),
+            },
             "rlimit" => match &attr.meta {
                 Meta::List(list) => {
                     let args = list.tokens.to_string().replace(' ', "");
@@ -92,4 +103,16 @@ fn compact(region: &str) -> Option<String> {
     }
     let joined = lines.join(" ");
     Some(joined.strip_suffix(',').unwrap_or(&joined).to_string())
+}
+
+/// Whether a `verus_verify` argument says the item is not verified
+/// (`external`, `external_body`).
+pub fn is_external(arg: &str) -> bool {
+    arg == "external" || arg == "external_body"
+}
+
+/// Whether an argument only shapes how a verified item is checked, and is
+/// compatible with both kinds (the recursive-type modifiers).
+pub fn is_modifier(arg: &str) -> bool {
+    arg.starts_with("reject_recursive_types") || arg.starts_with("accept_recursive_types")
 }

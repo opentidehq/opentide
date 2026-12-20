@@ -14,14 +14,17 @@
 )]
 
 use super::attr;
-use super::source::{Edit, Source};
+use super::source::{Edit, Source, remove_list_items};
+use super::world::Ctx;
 use proc_macro2::Span;
+use std::ops::Range;
 use verus_syn::visit::{self, Visit};
 use verus_syn::{
     Assert, AssertForall, Assume, BigAnd, BigOr, Block, Expr, ExprClosure, ExprFinal, ExprForLoop,
     ExprGetField, ExprHas, ExprHasNot, ExprIs, ExprIsNot, ExprLoop, ExprMatches, ExprUnary,
     ExprWhile, Local, RevealHide, Stmt, UnOp, View,
 };
+use verus_syn::{ExprAssign, ExprCall, ExprField, ExprMethodCall, ExprStruct, Member, PatStruct};
 
 /// The macros that are ghost wherever they stand in exec code.
 const GHOST_MACROS: [&str; 6] = [
@@ -36,6 +39,12 @@ const GHOST_MACROS: [&str; 6] = [
 /// Rewrites one body, collecting its edits.
 pub struct Body<'a> {
     src: &'a Source<'a>,
+    ctx: &'a Ctx,
+    /// The type of the `impl` the function is in, for `Self { .. }`.
+    self_name: Option<String>,
+    /// The start of the expression that a parent needs in parentheses if it
+    /// is rewritten into an attribute form.
+    paren_at: Option<usize>,
     /// What to change, in the coordinates of the whole source.
     pub edits: Vec<Edit>,
     /// Why the function cannot move, when it cannot.
@@ -47,9 +56,12 @@ pub struct Body<'a> {
 
 impl<'a> Body<'a> {
     /// A rewriter over `src`.
-    pub fn new(src: &'a Source<'a>) -> Self {
+    pub fn new(src: &'a Source<'a>, ctx: &'a Ctx, self_name: Option<String>) -> Self {
         Self {
             src,
+            ctx,
+            self_name,
+            paren_at: None,
             edits: Vec::new(),
             blockers: Vec::new(),
             loops: false,
@@ -59,6 +71,14 @@ impl<'a> Body<'a> {
     /// Rewrites the statements of `block`.
     pub fn rewrite(&mut self, block: &Block) {
         self.visit_block(block);
+    }
+
+    fn block_at(&mut self, node: &impl quote::ToTokens, why: impl Into<String>) {
+        let line = self
+            .src
+            .range(node)
+            .map_or(0, |range| self.src.line_of(range.start));
+        self.block(format!("{} (line {line})", why.into()));
     }
 
     fn block(&mut self, why: impl Into<String>) {
@@ -175,6 +195,7 @@ impl<'a> Body<'a> {
                     None => self.block("a ghost `let` with no position"),
                 }
             }
+            Stmt::Local(local) if self.local_site(local) => {}
             Stmt::Expr(expr, semi) => match expr {
                 Expr::Unary(ExprUnary {
                     op: UnOp::Proof(token),
@@ -195,7 +216,23 @@ impl<'a> Body<'a> {
                     }
                     self.wrap("proof", range);
                 }
-                other => self.visit_expr(other),
+                Expr::Assign(assign) if self.assigns_ghost_field(assign) => {
+                    let Some(mut range) = self.src.range(expr) else {
+                        self.block("a ghost field assignment with no position");
+                        return;
+                    };
+                    if let Some(semi) = semi
+                        && let Some(end) = self.src.span(semi.span).map(|r| r.end)
+                    {
+                        range.end = end;
+                    }
+                    self.wrap("proof", range);
+                }
+                other => {
+                    if !self.stmt_site(other) {
+                        self.visit_expr(other);
+                    }
+                }
             },
             Stmt::Macro(mac) => {
                 let name = mac
@@ -214,15 +251,299 @@ impl<'a> Body<'a> {
                     self.visit_stmt_macro(mac);
                 }
             }
-            Stmt::Item(item) => {
-                let what = match item {
-                    verus_syn::Item::BroadcastUse(_) => "`broadcast use` in a body",
-                    _ => "an item inside the body",
-                };
-                self.block(what);
-            }
+            Stmt::Item(item @ verus_syn::Item::BroadcastUse(_)) => match self.src.range(item) {
+                Some(range) => self.wrap("proof", range),
+                None => self.block("a `broadcast use` with no position"),
+            },
+            Stmt::Item(_) => self.block("an item inside the body"),
             other @ Stmt::Local(_) => visit::visit_stmt(self, other),
         }
+    }
+}
+
+/// A call or literal whose ghost parts move into a `with` clause.
+struct Site {
+    /// Where the expression starts.
+    start: usize,
+    /// Where it ends.
+    end: usize,
+    /// The ghost inputs, as written, comma separated.
+    inputs: Vec<String>,
+    /// What takes them out of the expression.
+    edits: Vec<Edit>,
+    /// The parts of the expression that stay, to be rewritten themselves.
+    keep: Vec<usize>,
+}
+
+impl Body<'_> {
+    /// Whether `expr` is `Ghost(..)` or `Tracked(..)`.
+    fn is_wrapper_call(expr: &Expr) -> bool {
+        let Expr::Call(call) = expr else {
+            return false;
+        };
+        let Expr::Path(path) = &*call.func else {
+            return false;
+        };
+        path.path
+            .get_ident()
+            .is_some_and(|name| name == "Ghost" || name == "Tracked")
+    }
+
+    fn list_site(
+        &mut self,
+        node_range: &Range<usize>,
+        args: &[&Expr],
+        open_end: usize,
+        close_start: usize,
+    ) -> Option<Site> {
+        let flags: Vec<bool> = args.iter().map(|arg| Self::is_wrapper_call(arg)).collect();
+        if !flags.contains(&true) {
+            return None;
+        }
+        let mut ranges = Vec::new();
+        for arg in args {
+            ranges.push(self.src.range(*arg)?);
+        }
+        let Some(edits) = remove_list_items(self.src, &ranges, &flags, open_end, close_start)
+        else {
+            self.block("a comment among the arguments of a call with ghost arguments");
+            return None;
+        };
+        let inputs = ranges
+            .iter()
+            .zip(&flags)
+            .filter(|(_, ghost)| **ghost)
+            .map(|(range, _)| self.src.slice(range).to_string())
+            .collect();
+        let keep = flags
+            .iter()
+            .enumerate()
+            .filter(|(_, ghost)| !**ghost)
+            .map(|(at, _)| at)
+            .collect();
+        Some(Site {
+            start: node_range.start,
+            end: node_range.end,
+            inputs,
+            edits,
+            keep,
+        })
+    }
+
+    fn call_site(&mut self, node: &ExprCall) -> Option<Site> {
+        let Expr::Path(path) = &*node.func else {
+            return None;
+        };
+        let name = path.path.segments.last()?.ident.to_string();
+        if !self.ctx.with_fns.contains(&name) {
+            return None;
+        }
+        let range = self.src.range(node)?;
+        let open = self.src.span(node.paren_token.span.open())?.end;
+        let close = self.src.span(node.paren_token.span.close())?.start;
+        let args: Vec<&Expr> = node.args.iter().collect();
+        self.list_site(&range, &args, open, close)
+    }
+
+    fn method_site(&mut self, node: &ExprMethodCall) -> Option<Site> {
+        if !self.ctx.with_fns.contains(&node.method.to_string()) {
+            return None;
+        }
+        let range = self.src.range(node)?;
+        let open = self.src.span(node.paren_token.span.open())?.end;
+        let close = self.src.span(node.paren_token.span.close())?.start;
+        let args: Vec<&Expr> = node.args.iter().collect();
+        self.list_site(&range, &args, open, close)
+    }
+
+    fn struct_site(&mut self, node: &ExprStruct) -> Option<Site> {
+        let last = node.path.segments.last()?.ident.to_string();
+        let name = if last == "Self" {
+            self.self_name.clone()?
+        } else {
+            last
+        };
+        let ghosts = self.ctx.structs.get(&name)?;
+        let flags: Vec<bool> = node
+            .fields
+            .iter()
+            .map(|field| matches!(&field.member, Member::Named(id) if ghosts.contains(&id.to_string())))
+            .collect();
+        if !flags.contains(&true) {
+            return None;
+        }
+        if node.rest.is_some() {
+            self.block(format!("a `{name}` literal with `..` and ghost fields"));
+            return None;
+        }
+        let range = self.src.range(node)?;
+        let open = self.src.span(node.brace_token.span.open())?.end;
+        let close = self.src.span(node.brace_token.span.close())?.start;
+        let mut ranges = Vec::new();
+        let mut inputs = Vec::new();
+        let mut keep = Vec::new();
+        for (at, (field, ghost)) in node.fields.iter().zip(&flags).enumerate() {
+            let range = self.src.range(field)?;
+            if *ghost {
+                if field.colon_token.is_none() || !Self::is_wrapper_call(&field.expr) {
+                    self.block(format!(
+                        "a ghost field of `{name}` that is not `Ghost(..)` or `Tracked(..)` in a literal"
+                    ));
+                    return None;
+                }
+                inputs.push(self.src.slice(&range).to_string());
+            } else {
+                keep.push(at);
+            }
+            ranges.push(range);
+        }
+        let Some(edits) = remove_list_items(self.src, &ranges, &flags, open, close) else {
+            self.block("a comment among the fields of a literal with ghost fields");
+            return None;
+        };
+        Some(Site {
+            start: range.start,
+            end: range.end,
+            inputs,
+            edits,
+            keep,
+        })
+    }
+
+    fn site_of(&mut self, expr: &Expr) -> Option<Site> {
+        match expr {
+            Expr::Call(node) => self.call_site(node),
+            Expr::MethodCall(node) => self.method_site(node),
+            Expr::Struct(node) => self.struct_site(node),
+            _ => None,
+        }
+    }
+
+    /// Visits what stays of a site's expression.
+    fn walk_site(&mut self, expr: &Expr, keep: &[usize]) {
+        match expr {
+            Expr::Call(node) => {
+                self.visit_expr(&node.func);
+                for (at, arg) in node.args.iter().enumerate() {
+                    if keep.contains(&at) {
+                        self.visit_expr(arg);
+                    }
+                }
+            }
+            Expr::MethodCall(node) => {
+                self.paren_at = self.src.range(&*node.receiver).map(|r| r.start);
+                self.visit_expr(&node.receiver);
+                for (at, arg) in node.args.iter().enumerate() {
+                    if keep.contains(&at) {
+                        self.visit_expr(arg);
+                    }
+                }
+            }
+            Expr::Struct(node) => {
+                for (at, field) in node.fields.iter().enumerate() {
+                    if keep.contains(&at) {
+                        self.visit_expr(&field.expr);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Writes a site at the front of its statement (`proof_with!`), or on
+    /// the expression itself.
+    fn emit(&mut self, site: &Site, statement: Option<usize>) {
+        self.edits.extend(site.edits.iter().cloned());
+        let inputs = site.inputs.join(", ");
+        if let Some(at) = statement {
+            let indent = self.src.indent_of(at);
+            self.edits.push(Edit::insert(
+                at,
+                format!("proof_with! {{ {inputs} }}\n{indent}"),
+            ));
+        } else {
+            let wrap = self.paren_at.take() == Some(site.start);
+            let open = if wrap { "(" } else { "" };
+            self.edits.push(Edit::insert(
+                site.start,
+                format!("{open}#[cfg_attr(verus_keep_ghost, verus_spec(with {inputs}))] "),
+            ));
+            if wrap {
+                self.edits.push(Edit::insert(site.end, ")"));
+            }
+        }
+        self.loops = true;
+    }
+
+    /// A `let` whose initialiser is a site: `proof_with!` before it.
+    fn local_site(&mut self, local: &Local) -> bool {
+        let Some(init) = &local.init else {
+            return false;
+        };
+        if init.diverge.is_some() {
+            return false;
+        }
+        let Some(range) = self.src.range(local) else {
+            return false;
+        };
+        if !self.src.starts_line(range.start) {
+            return false;
+        }
+        let Some(site) = self.site_of(&init.expr) else {
+            return false;
+        };
+        self.emit(&site, Some(range.start));
+        self.walk_site(&init.expr, &site.keep);
+        true
+    }
+
+    /// An expression statement that is a site: `proof_with!` before it.
+    fn stmt_site(&mut self, expr: &Expr) -> bool {
+        let Some(range) = self.src.range(expr) else {
+            return false;
+        };
+        if !self.src.starts_line(range.start) {
+            return false;
+        }
+        let Some(site) = self.site_of(expr) else {
+            return false;
+        };
+        self.emit(&site, Some(range.start));
+        self.walk_site(expr, &site.keep);
+        true
+    }
+
+    /// An assignment to a ghost field of a struct that moves.
+    fn assigns_ghost_field(&mut self, assign: &ExprAssign) -> bool {
+        let Expr::Field(ExprField {
+            member: Member::Named(name),
+            ..
+        }) = &*assign.left
+        else {
+            return false;
+        };
+        let name = name.to_string();
+        if !self.ctx.is_ghost_field(&name) {
+            return false;
+        }
+        if self.ctx.is_only_ghost_field(&name) {
+            return true;
+        }
+        self.block_at(
+            assign,
+            format!("an assignment to `{name}`, a ghost field of one struct and an exec field of another"),
+        );
+        false
+    }
+
+    /// The node `expr` is a site, in a position that is not a statement.
+    fn nested_site(&mut self, expr: &Expr) -> bool {
+        let Some(site) = self.site_of(expr) else {
+            return false;
+        };
+        self.emit(&site, None);
+        self.walk_site(expr, &site.keep);
+        true
     }
 }
 
@@ -328,6 +649,58 @@ impl<'ast> Visit<'ast> for Body<'_> {
         self.visit_block(&node.body);
     }
 
+    fn visit_expr(&mut self, node: &'ast Expr) {
+        match node {
+            Expr::Call(_) | Expr::MethodCall(_) | Expr::Struct(_) => {
+                if !self.nested_site(node) {
+                    if let Expr::MethodCall(call) = node {
+                        self.paren_at = self.src.range(&*call.receiver).map(|r| r.start);
+                    }
+                    visit::visit_expr(self, node);
+                }
+            }
+            Expr::Field(field) => {
+                if let Member::Named(name) = &field.member
+                    && self.ctx.is_only_ghost_field(&name.to_string())
+                {
+                    self.block_at(node, format!("the ghost field `{name}` read in exec code"));
+                    return;
+                }
+                self.paren_at = self.src.range(&*field.base).map(|r| r.start);
+                visit::visit_expr(self, node);
+            }
+            Expr::Index(index) => {
+                self.paren_at = self.src.range(&*index.expr).map(|r| r.start);
+                visit::visit_expr(self, node);
+            }
+            Expr::Try(inner) => {
+                self.paren_at = self.src.range(&*inner.expr).map(|r| r.start);
+                visit::visit_expr(self, node);
+            }
+            Expr::Reference(inner) => {
+                self.paren_at = self.src.range(&*inner.expr).map(|r| r.start);
+                visit::visit_expr(self, node);
+            }
+            Expr::Unary(inner) => {
+                self.paren_at = self.src.range(&*inner.expr).map(|r| r.start);
+                visit::visit_expr(self, node);
+            }
+            _ => visit::visit_expr(self, node),
+        }
+    }
+
+    fn visit_pat_struct(&mut self, node: &'ast PatStruct) {
+        if let Some(last) = node.path.segments.last()
+            && let Some(ghosts) = self.ctx.structs.get(&last.ident.to_string())
+            && node.fields.iter().any(
+                |field| matches!(&field.member, Member::Named(id) if ghosts.contains(&id.to_string())),
+            )
+        {
+            self.block_at(node, "a pattern that names a ghost field");
+        }
+        visit::visit_pat_struct(self, node);
+    }
+
     fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
         if node.requires.is_some()
             || node.ensures.is_some()
@@ -375,35 +748,35 @@ impl<'ast> Visit<'ast> for Body<'_> {
     fn visit_reveal_hide(&mut self, _: &'ast RevealHide) {
         self.block("a `reveal` outside a statement");
     }
-    fn visit_view(&mut self, _: &'ast View) {
-        self.block("a view `@` in exec code");
+    fn visit_view(&mut self, node: &'ast View) {
+        self.block_at(node, "a view `@` in exec code");
     }
-    fn visit_big_and(&mut self, _: &'ast BigAnd) {
-        self.block("`&&&` in exec code");
+    fn visit_big_and(&mut self, node: &'ast BigAnd) {
+        self.block_at(node, "`&&&` in exec code");
     }
-    fn visit_big_or(&mut self, _: &'ast BigOr) {
-        self.block("`|||` in exec code");
+    fn visit_big_or(&mut self, node: &'ast BigOr) {
+        self.block_at(node, "`|||` in exec code");
     }
-    fn visit_expr_is(&mut self, _: &'ast ExprIs) {
-        self.block("`is` in exec code");
+    fn visit_expr_is(&mut self, node: &'ast ExprIs) {
+        self.block_at(node, "`is` in exec code");
     }
-    fn visit_expr_is_not(&mut self, _: &'ast ExprIsNot) {
-        self.block("`!is` in exec code");
+    fn visit_expr_is_not(&mut self, node: &'ast ExprIsNot) {
+        self.block_at(node, "`!is` in exec code");
     }
-    fn visit_expr_has(&mut self, _: &'ast ExprHas) {
-        self.block("`has` in exec code");
+    fn visit_expr_has(&mut self, node: &'ast ExprHas) {
+        self.block_at(node, "`has` in exec code");
     }
-    fn visit_expr_has_not(&mut self, _: &'ast ExprHasNot) {
-        self.block("`!has` in exec code");
+    fn visit_expr_has_not(&mut self, node: &'ast ExprHasNot) {
+        self.block_at(node, "`!has` in exec code");
     }
-    fn visit_expr_matches(&mut self, _: &'ast ExprMatches) {
-        self.block("`matches` in exec code");
+    fn visit_expr_matches(&mut self, node: &'ast ExprMatches) {
+        self.block_at(node, "`matches` in exec code");
     }
-    fn visit_expr_get_field(&mut self, _: &'ast ExprGetField) {
-        self.block("`->` in exec code");
+    fn visit_expr_get_field(&mut self, node: &'ast ExprGetField) {
+        self.block_at(node, "`->` in exec code");
     }
-    fn visit_expr_final(&mut self, _: &'ast ExprFinal) {
-        self.block("`final` in exec code");
+    fn visit_expr_final(&mut self, node: &'ast ExprFinal) {
+        self.block_at(node, "`final` in exec code");
     }
 }
 

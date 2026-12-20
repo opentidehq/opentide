@@ -12,8 +12,10 @@
 
 use super::attr::{self, Kind};
 use super::body::Body;
-use super::source::{Edit, Source, apply};
+use super::source::{Edit, Source, apply, remove_list_items};
 use super::validate::{Shape, plain_rust};
+use super::world::{Ctx, Refs, ghost_param, is_ghost_type, type_name};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use verus_syn::{
     Attribute, Block, FnMode, ImplItem, Item, ItemConst, ItemFn, ItemImpl, Publish, ReturnType,
@@ -59,15 +61,24 @@ struct FnParts<'a> {
     sig: &'a Signature,
     block: &'a Block,
     item: Range<usize>,
+    /// The type of the impl the function is in.
+    self_name: Option<String>,
 }
 
 /// The converter of one file's items.
 pub struct Converter<'a> {
     src: &'a Source<'a>,
+    ctx: &'a Ctx,
     /// What stayed and why.
     pub findings: Vec<Finding>,
-    /// Whether a loop attribute was written.
+    /// Whether an attribute on an expression or a loop was written, which
+    /// needs `proc_macro_hygiene` under Verus.
     pub loops: bool,
+    /// The functions and structs that could not move, though they could
+    /// have: whatever needed them moved must stay too.
+    pub failed: BTreeSet<String>,
+    /// What the functions that stayed call and build.
+    pub stay_refs: Refs,
 }
 
 /// What `attributes` read.
@@ -93,11 +104,21 @@ fn ghost<T>(why: impl Into<String>) -> Result<T, Stay> {
 
 impl<'a> Converter<'a> {
     /// A converter over `src`.
-    pub fn new(src: &'a Source<'a>) -> Self {
+    pub fn new(src: &'a Source<'a>, ctx: &'a Ctx) -> Self {
         Self {
             src,
+            ctx,
             findings: Vec::new(),
             loops: false,
+            failed: BTreeSet::new(),
+            stay_refs: Refs::default(),
+        }
+    }
+
+    /// Notes that `name` stayed for a reason of its own.
+    fn failure(&mut self, name: &str, why: &Stay) {
+        if !why.1 {
+            self.failed.insert(name.to_string());
         }
     }
 
@@ -132,21 +153,45 @@ impl<'a> Converter<'a> {
                 let what = format!("fn {}", function.sig.ident);
                 match self.free_fn(function, range) {
                     Ok(text) => Self::moved(text),
-                    Err(why) => self.stay(range, what, why),
+                    Err(why) => {
+                        self.failure(&function.sig.ident.to_string(), &why);
+                        self.stay_refs.merge(Refs::of_item(item));
+                        self.stay(range, what, why)
+                    }
                 }
             }
             Item::Struct(data) => {
                 let what = format!("struct {}", data.ident);
                 let head = self.head(&data.vis, &data.struct_token);
-                match self.data(
-                    &data.attrs,
-                    range,
-                    head,
-                    matches!(data.mode, verus_syn::DataMode::Default),
-                    || fields_have_ghost(&data.fields),
-                ) {
+                let ghosts = self.ctx.structs.get(&data.ident.to_string());
+                let field_edits = match (&data.fields, ghosts) {
+                    (verus_syn::Fields::Named(named), Some(ghosts)) => {
+                        self.ghost_field_edits(named, ghosts)
+                    }
+                    _ => Ok(Vec::new()),
+                };
+                let shape = if ghosts.is_some() {
+                    Shape::Data
+                } else {
+                    Shape::Item
+                };
+                let result = field_edits.and_then(|field_edits| {
+                    self.data(
+                        &data.attrs,
+                        range,
+                        head,
+                        matches!(data.mode, verus_syn::DataMode::Default),
+                        || ghosts.is_none() && fields_have_ghost(&data.fields),
+                        field_edits,
+                        shape,
+                    )
+                });
+                match result {
                     Ok(text) => Self::moved(text),
-                    Err(why) => self.stay(range, what, why),
+                    Err(why) => {
+                        self.failure(&data.ident.to_string(), &why);
+                        self.stay(range, what, why)
+                    }
                 }
             }
             Item::Enum(data) => {
@@ -158,6 +203,8 @@ impl<'a> Converter<'a> {
                     head,
                     matches!(data.mode, verus_syn::DataMode::Default),
                     || data.variants.iter().any(|v| fields_have_ghost(&v.fields)),
+                    Vec::new(),
+                    Shape::Item,
                 ) {
                     Ok(text) => Self::moved(text),
                     Err(why) => self.stay(range, what, why),
@@ -187,7 +234,12 @@ impl<'a> Converter<'a> {
 
     /// Reads the attributes of an item: the `#[verifier::..]` ones are
     /// written as one `#[verus_verify(..)]`, in place of the first of them.
-    fn attributes(&self, attrs: &[Attribute], edits: &mut Vec<Edit>) -> Result<Attrs, Stay> {
+    fn attributes(
+        &self,
+        attrs: &[Attribute],
+        edits: &mut Vec<Edit>,
+        drop_dead_code: bool,
+    ) -> Result<Attrs, Stay> {
         let mut verify: Vec<(String, Range<usize>)> = Vec::new();
         let mut first_other = None;
         for attribute in attrs {
@@ -197,7 +249,17 @@ impl<'a> Converter<'a> {
             match attr::classify(self.src, attribute) {
                 Kind::Doc => {}
                 Kind::Keep => {
-                    first_other.get_or_insert(range.start);
+                    let text = self.src.slice(&range);
+                    // The expectation that a ghost field is read by the
+                    // proof only: the field is gone from a normal build.
+                    if drop_dead_code
+                        && text.contains("verus_keep_ghost")
+                        && text.contains("dead_code")
+                    {
+                        edits.push(self.remove(&range));
+                    } else {
+                        first_other.get_or_insert(range.start);
+                    }
                 }
                 Kind::Verify(arg) => verify.push((arg, range)),
                 Kind::Blocked(what) => {
@@ -206,8 +268,14 @@ impl<'a> Converter<'a> {
             }
         }
         let args: Vec<String> = verify.iter().map(|(arg, _)| arg.clone()).collect();
-        if args.iter().any(|v| v == "external_body") && args.iter().any(|v| v != "external_body") {
-            return unhandled("`external_body` with `rlimit` or `spinoff_prover`");
+        if args.iter().any(|v| attr::is_external(v))
+            && args
+                .iter()
+                .any(|v| !attr::is_external(v) && !attr::is_modifier(v))
+        {
+            return unhandled(
+                "`external_body` with `rlimit`, `spinoff_prover` or `external_derive` (verus_verify refuses the pair)",
+            );
         }
         let placed = !verify.is_empty();
         for (at, (_, range)) in verify.iter().enumerate() {
@@ -250,6 +318,8 @@ impl<'a> Converter<'a> {
         head: Option<Range<usize>>,
         exec: bool,
         has_ghost_field: impl FnOnce() -> bool,
+        mut edits: Vec<Edit>,
+        shape: Shape,
     ) -> Result<String, Stay> {
         if !exec {
             return ghost("a ghost or tracked type");
@@ -265,8 +335,7 @@ impl<'a> Converter<'a> {
         if has_ghost_field() {
             return unhandled("a type with a ghost or tracked field");
         }
-        let mut edits = Vec::new();
-        let read = self.attributes(attrs, &mut edits)?;
+        let read = self.attributes(attrs, &mut edits, matches!(shape, Shape::Data))?;
         if !read.placed {
             let at = read
                 .first_other
@@ -275,7 +344,7 @@ impl<'a> Converter<'a> {
             let indent = self.src.indent_of(range.start);
             edits.push(Edit::insert(at, format!("#[verus_verify]\n{indent}")));
         }
-        self.finish(range, &edits, Shape::Item)
+        self.finish(range, &edits, shape)
     }
 
     fn constant(&mut self, constant: &ItemConst, range: &Range<usize>) -> Result<String, Stay> {
@@ -288,7 +357,69 @@ impl<'a> Converter<'a> {
             return unhandled("a const with an `ensures`");
         }
         let head = self.head(&constant.vis, &constant.const_token);
-        self.data(&constant.attrs, range, head, true, || false)
+        self.data(
+            &constant.attrs,
+            range,
+            head,
+            true,
+            || false,
+            Vec::new(),
+            Shape::Item,
+        )
+    }
+
+    /// The `#[cfg(verus_keep_ghost_body)]` of each ghost field: a normal
+    /// build has no such field, so a literal that leaves it out is plain Rust.
+    fn ghost_field_edits(
+        &self,
+        fields: &verus_syn::FieldsNamed,
+        ghosts: &BTreeSet<String>,
+    ) -> Result<Vec<Edit>, Stay> {
+        let src = self.src;
+        let cfg = "#[cfg(verus_keep_ghost_body)]";
+        let mut edits = Vec::new();
+        for field in &fields.named {
+            let Some(name) = field.ident.as_ref().map(ToString::to_string) else {
+                continue;
+            };
+            if !ghosts.contains(&name) {
+                continue;
+            }
+            let Some(range) = src.range(field) else {
+                return unhandled("a ghost field with no position");
+            };
+            let mut dead = None;
+            let mut first = None;
+            for attribute in &field.attrs {
+                let Some(at) = src.range(attribute) else {
+                    return unhandled("a field attribute with no position");
+                };
+                if matches!(attr::classify(src, attribute), Kind::Doc) {
+                    continue;
+                }
+                let text = src.slice(&at);
+                if text.contains("verus_keep_ghost") && text.contains("dead_code") {
+                    dead = Some(at.clone());
+                }
+                first.get_or_insert(at.start);
+            }
+            if let Some(at) = dead {
+                edits.push(Edit::replace(at, cfg));
+            } else {
+                let at = first.unwrap_or_else(|| {
+                    let ident = field.ident.as_ref().and_then(|id| src.range(id));
+                    let start = if matches!(field.vis, Visibility::Inherited) {
+                        ident
+                    } else {
+                        src.range(&field.vis)
+                    };
+                    start.map_or(range.start, |r| r.start)
+                });
+                let indent = src.indent_of(range.start);
+                edits.push(Edit::insert(at, format!("{cfg}\n{indent}")));
+            }
+        }
+        Ok(edits)
     }
 
     /// Where an item's own tokens start: its visibility, or else `keyword`.
@@ -297,6 +428,31 @@ impl<'a> Converter<'a> {
             self.src.range(keyword)
         } else {
             self.src.range(vis)
+        }
+    }
+
+    /// An associated constant that is plain Rust as it stands.
+    fn assoc_const(
+        &self,
+        c: &verus_syn::ImplItemConst,
+        range: &Range<usize>,
+    ) -> Result<String, Stay> {
+        if !matches!(c.mode, FnMode::Default) || !matches!(c.publish, Publish::Default) {
+            return ghost("a spec const");
+        }
+        if c.ensures.is_some() || c.block.is_some() || c.expr.is_none() || c.defaultness.is_some() {
+            return unhandled("an associated const with an `ensures` or no value");
+        }
+        if c.attrs
+            .iter()
+            .any(|a| !matches!(attr::classify(self.src, a), Kind::Doc | Kind::Keep))
+        {
+            return unhandled("an associated const with a verifier attribute");
+        }
+        let text = self.src.slice(range).to_string();
+        match plain_rust(&text, Shape::ImplItem) {
+            None => Ok(text),
+            Some(why) => unhandled(why),
         }
     }
 
@@ -321,6 +477,7 @@ impl<'a> Converter<'a> {
             sig: &function.sig,
             block: &function.block,
             item: range.clone(),
+            self_name: None,
         };
         self.function(&parts, false)
     }
@@ -345,15 +502,16 @@ impl<'a> Converter<'a> {
         {
             return unhandled("a tracked parameter or result");
         }
-        if let Some(name) = ghost_in_signature(sig) {
-            return unhandled(format!(
-                "`{name}` in the signature (a `with` clause is not written yet)"
-            ));
+        let ghost_params = ghost_params_of(sig)?;
+        if !ghost_params.is_empty() && !self.ctx.with_fns.contains(&sig.ident.to_string()) {
+            return unhandled(
+                "ghost parameters, and a caller that stays in `verus!` (or elsewhere) passes them",
+            );
         }
         let src = self.src;
         let range = &parts.item;
         let mut edits = Vec::new();
-        let read = self.attributes(parts.attrs, &mut edits)?;
+        let read = self.attributes(parts.attrs, &mut edits, false)?;
         let indent = src.indent_of(range.start);
 
         // The signature's last token before the contract.
@@ -403,7 +561,41 @@ impl<'a> Converter<'a> {
         .map(|r| r.start)
         .collect();
         let mut contract = None;
-        if let Some(&clause_start) = starts.iter().min() {
+        let with_clause = {
+            let mut items = Vec::new();
+            for arg in &sig.inputs {
+                items.push(src.range(arg));
+            }
+            if ghost_params.is_empty() {
+                None
+            } else {
+                let Some(open) = src.span(sig.paren_token.span.open()).map(|r| r.end) else {
+                    return unhandled("a signature with no position");
+                };
+                let Some(close) = src.span(sig.paren_token.span.close()).map(|r| r.start) else {
+                    return unhandled("a signature with no position");
+                };
+                let ranges: Option<Vec<Range<usize>>> = items.into_iter().collect();
+                let Some(ranges) = ranges else {
+                    return unhandled("a parameter with no position");
+                };
+                let flags: Vec<bool> = (0..ranges.len())
+                    .map(|at| ghost_params.contains(&at))
+                    .collect();
+                let Some(removals) = remove_list_items(src, &ranges, &flags, open, close) else {
+                    return unhandled(
+                        "a comment among the parameters of a function with ghost parameters",
+                    );
+                };
+                edits.extend(removals);
+                let texts: Vec<String> = ghost_params
+                    .iter()
+                    .map(|&at| src.slice(&ranges[at]).to_string())
+                    .collect();
+                Some(texts)
+            }
+        };
+        if let Some(clause_start) = starts.iter().min().copied() {
             let Some(body_open) = src
                 .span(parts.block.brace_token.span.open())
                 .map(|r| r.start)
@@ -425,11 +617,16 @@ impl<'a> Converter<'a> {
                 format!("{indent}    {}", &src.text[clause_start..end])
             };
             edits.push(Edit::replace(sig_end..body_open, " "));
-            contract = Some(region);
+            contract = Some(match &with_clause {
+                Some(texts) => format!("{}\n{region}", with_lines(texts, indent)),
+                None => region,
+            });
+        } else if let Some(texts) = &with_clause {
+            contract = Some(with_lines(texts, indent));
         }
 
         // The body.
-        let mut body = Body::new(src);
+        let mut body = Body::new(src, self.ctx, parts.self_name.clone());
         body.rewrite(parts.block);
         if let Some(why) = body.blockers.first() {
             return unhandled(why.clone());
@@ -481,9 +678,11 @@ impl<'a> Converter<'a> {
         let src = self.src;
         let what = format!("impl {}", impl_name(block));
         if block.trait_.is_some() {
+            self.stay_refs.merge(Refs::of_impl(block));
             return self.stay(range, what, ("a trait impl stays whole".into(), false));
         }
         if block.defaultness.is_some() || block.unsafety.is_some() || block.constness.is_some() {
+            self.stay_refs.merge(Refs::of_impl(block));
             return self.stay(range, what, ("an unusual impl".into(), false));
         }
         if block
@@ -491,6 +690,7 @@ impl<'a> Converter<'a> {
             .iter()
             .any(|a| !matches!(attr::classify(src, a), Kind::Doc))
         {
+            self.stay_refs.merge(Refs::of_impl(block));
             return self.stay(range, what, ("an impl with attributes".into(), false));
         }
         let Some(open) = src.span(block.brace_token.span.open()) else {
@@ -512,30 +712,41 @@ impl<'a> Converter<'a> {
             let converted = match item {
                 ImplItem::Fn(function) => {
                     let name = format!("fn {}::{}", impl_name(block), function.sig.ident);
-                    match require_exec(&function.sig).and_then(|()| {
+                    let outcome = require_exec(&function.sig).and_then(|()| {
                         let parts = FnParts {
                             attrs: &function.attrs,
                             vis: &function.vis,
                             sig: &function.sig,
                             block: &function.block,
                             item: item_range.clone(),
+                            self_name: type_name(&block.self_ty),
                         };
                         if function.defaultness.is_some() {
                             return unhandled("a `default` fn");
                         }
                         self.function(&parts, true)
-                    }) {
+                    });
+                    match outcome {
+                        Ok(text) => Ok(text),
+                        Err(why) => {
+                            self.failure(&function.sig.ident.to_string(), &why);
+                            if why.1 {
+                                // A spec or proof fn calls nothing that runs.
+                            } else {
+                                self.stay_refs
+                                    .merge(Refs::of_impl_fn(function, type_name(&block.self_ty)));
+                            }
+                            Err((name, why))
+                        }
+                    }
+                }
+                ImplItem::Const(c) => {
+                    let name = format!("const {}::{}", impl_name(block), c.ident);
+                    match self.assoc_const(c, &item_range) {
                         Ok(text) => Ok(text),
                         Err(why) => Err((name, why)),
                     }
                 }
-                ImplItem::Const(c) => Err((
-                    format!("const {}::{}", impl_name(block), c.ident),
-                    (
-                        "an associated const stays beside its type's contract".to_string(),
-                        false,
-                    ),
-                )),
                 _ => Err((
                     format!("an item of impl {}", impl_name(block)),
                     ("an associated type or macro".to_string(), true),
@@ -646,13 +857,54 @@ fn require_exec(sig: &Signature) -> Result<(), Stay> {
     Ok(())
 }
 
-fn ghost_in_signature(sig: &Signature) -> Option<&'static str> {
+/// The indices of the parameters that are `Ghost(x): Ghost<T>` (or
+/// `Tracked`), the form a `with` clause takes; an error when the signature
+/// holds any other ghost part.
+fn ghost_params_of(sig: &Signature) -> Result<Vec<usize>, Stay> {
     use quote::ToTokens;
-    let mut tokens = proc_macro2::TokenStream::new();
-    sig.inputs.to_tokens(&mut tokens);
-    sig.output.to_tokens(&mut tokens);
-    sig.generics.to_tokens(&mut tokens);
-    find_ghost(tokens)
+    let mut found = Vec::new();
+    for (at, arg) in sig.inputs.iter().enumerate() {
+        if ghost_param(arg).is_some() {
+            found.push(at);
+            continue;
+        }
+        let verus_syn::FnArgKind::Typed(typed) = &arg.kind else {
+            continue;
+        };
+        if find_ghost(typed.ty.to_token_stream()).is_none()
+            && find_ghost(typed.pat.to_token_stream()).is_none()
+        {
+            continue;
+        }
+        return unhandled(match &*typed.ty {
+            verus_syn::Type::Reference(reference) if is_ghost_type(&reference.elem) => {
+                "a `&mut Ghost<..>` parameter (a ghost counter): no `with` form yet"
+            }
+            ty if is_ghost_type(ty) => "a `Ghost<..>` parameter bound by name, not as `Ghost(x)`",
+            _ => "`Ghost` or `Tracked` inside a parameter's type",
+        });
+    }
+    if find_ghost(sig.output.to_token_stream()).is_some() {
+        return unhandled(
+            "a ghost result (`Ghost` or `Tracked` in the return type): no `with` form yet",
+        );
+    }
+    if find_ghost(sig.generics.to_token_stream()).is_some() {
+        return unhandled("`Ghost` or `Tracked` in the generics");
+    }
+    Ok(found)
+}
+
+/// A `with` clause's lines, as the first lines of a contract.
+fn with_lines(texts: &[String], indent: &str) -> String {
+    let mut out = format!("{indent}    with");
+    for (at, text) in texts.iter().enumerate() {
+        out.push_str(&format!(
+            "\n{indent}        {text}{}",
+            if at + 1 < texts.len() { "," } else { "" }
+        ));
+    }
+    out
 }
 
 fn find_ghost(tokens: proc_macro2::TokenStream) -> Option<&'static str> {

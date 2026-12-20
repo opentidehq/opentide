@@ -27,13 +27,16 @@ mod body;
 mod convert;
 mod source;
 mod validate;
+mod world;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use convert::{Converter, Dest, Finding, first_trivia};
 use source::Source;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use verus_syn::{Item, ItemMacro, MacroDelimiter};
+use world::{Ctx, Refs};
 
 /// The line above the contract block.
 pub const CONTRACT_COMMENT: &str = "// The contract: what the code above is proved against. Ghost only, erased from a normal build.";
@@ -47,6 +50,11 @@ pub struct MigrateArgs {
     /// The Rust files whose `verus!` blocks to migrate
     #[arg(required = true, value_name = "FILE")]
     pub files: Vec<PathBuf>,
+    /// Files that are read but never changed: the code that calls what moves.
+    /// A function with ghost parameters moves only when no caller there needs
+    /// it where it is
+    #[arg(long, value_name = "FILE")]
+    pub world: Vec<PathBuf>,
     /// Print what would change and why items stay; write nothing
     #[arg(long)]
     pub dry_run: bool,
@@ -78,24 +86,84 @@ impl Migrated {
 
 /// Migrates the `verus!` blocks of one file's text.
 pub fn migrate_source(text: &str) -> Result<Migrated> {
-    if text.contains('\r') {
-        bail!("the file has CR characters: only LF line ends are read");
-    }
-    let file = verus_syn::parse_file(text).context("parse the file")?;
-    let source = Source::new(text);
-    let mut macros = Vec::new();
-    collect(&file.items, &mut macros);
+    let mut all = migrate_files(&[text], &[])?;
+    all.pop().context("no result")
+}
 
-    let mut converter = Converter::new(&source);
-    let mut plans = Vec::new();
-    let mut refused = Vec::new();
-    for item in macros {
-        match plan_block(&source, &mut converter, item) {
-            Ok(Some(plan)) => plans.push(plan),
-            Ok(None) => {}
-            Err(why) => refused.push((item, why)),
+/// What one pass over a file found, besides its new text.
+struct Outcome {
+    migrated: Migrated,
+    failed: BTreeSet<String>,
+    refs: Refs,
+}
+
+/// Migrates several files together: what a function or struct needs of its
+/// callers is read from all of them, and from `world`, which is never
+/// changed. A name that cannot move (its function or struct stays, or code
+/// that stays uses it) is taken out of the set and every file is converted
+/// again, until the set holds still.
+pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
+    let mut ctx = Ctx::default();
+    for text in texts {
+        for items in block_items(text)? {
+            ctx.index(&items);
         }
     }
+    let mut world_refs = Refs::default();
+    for text in world {
+        for items in block_items(text)? {
+            for item in &items {
+                world_refs.merge(Refs::of_item(item));
+            }
+        }
+    }
+    loop {
+        let mut outcomes = Vec::new();
+        for text in texts {
+            outcomes.push(migrate_one(text, &ctx)?);
+        }
+        let mut failed = BTreeSet::new();
+        let mut refs = Refs::default();
+        refs.merge(Refs {
+            calls: world_refs.calls.clone(),
+            literals: world_refs.literals.clone(),
+        });
+        for outcome in &mut outcomes {
+            failed.extend(std::mem::take(&mut outcome.failed));
+            refs.merge(std::mem::take(&mut outcome.refs));
+        }
+        let mut next = ctx.clone();
+        next.with_fns
+            .retain(|name| !failed.contains(name) && !refs.calls.contains(name));
+        next.structs
+            .retain(|name, _| !failed.contains(name) && !refs.literals.contains(name));
+        if next == ctx {
+            return Ok(outcomes.into_iter().map(|o| o.migrated).collect());
+        }
+        ctx = next;
+    }
+}
+
+/// The items of each `verus!` block of a file's text.
+fn block_items(text: &str) -> Result<Vec<Vec<Item>>> {
+    let file = verus_syn::parse_file(text).context("parse the file")?;
+    let mut macros = Vec::new();
+    collect(&file.items, &mut macros);
+    let mut blocks = Vec::new();
+    for mac in macros {
+        if let Ok(parsed) = verus_syn::parse2::<verus_syn::File>(mac.mac.tokens.clone()) {
+            blocks.push(parsed.items);
+        }
+    }
+    Ok(blocks)
+}
+
+/// A block that could not be read: it stays, and so does everything in it.
+fn report_refused(
+    source: &Source<'_>,
+    converter: &mut Converter<'_>,
+    refused: Vec<(&ItemMacro, String)>,
+) {
     for (item, why) in refused {
         let line = source.range(item).map_or(1, |r| source.line_of(r.start));
         converter.findings.push(Finding {
@@ -104,54 +172,113 @@ pub fn migrate_source(text: &str) -> Result<Migrated> {
             why,
             by_design: false,
         });
+        if let Ok(parsed) = verus_syn::parse2::<verus_syn::File>(item.mac.tokens.clone()) {
+            for inner in &parsed.items {
+                converter.stay_refs.merge(Refs::of_item(inner));
+                if let Item::Fn(function) = inner {
+                    converter.failed.insert(function.sig.ident.to_string());
+                }
+                if let Item::Struct(data) = inner {
+                    converter.failed.insert(data.ident.to_string());
+                }
+            }
+        }
     }
+}
+
+fn migrate_one(text: &str, ctx: &Ctx) -> Result<Outcome> {
+    if text.contains('\r') {
+        bail!("the file has CR characters: only LF line ends are read");
+    }
+    let file = verus_syn::parse_file(text).context("parse the file")?;
+    let source = Source::new(text);
+    let mut macros = Vec::new();
+    let mut containers = Vec::new();
+    collect_in(&file.items, &mut Vec::new(), &mut macros, &mut containers);
+
+    let mut converter = Converter::new(&source, ctx);
+    let mut plans = Vec::new();
+    let mut refused = Vec::new();
+    for (item, container) in macros.into_iter().zip(containers) {
+        match plan_block(&source, &mut converter, item) {
+            Ok(Some(mut plan)) => {
+                plan.container = container;
+                plans.push(plan);
+            }
+            Ok(None) => {}
+            Err(why) => refused.push((item, why)),
+        }
+    }
+    report_refused(&source, &mut converter, refused);
 
     // Only a block that moved something is rewritten; the ghost items of all
     // of them go to the last one.
     let moved: usize = plans.iter().map(|p| p.moved).sum();
     let mut out = String::new();
     let mut at = 0;
-    let last = plans.len().saturating_sub(1);
-    let stays: Vec<&str> = plans
-        .iter()
-        .map(|p| p.stay.as_str())
-        .filter(|s| !s.is_empty())
-        .collect();
     for (index, plan) in plans.iter().enumerate() {
+        // The ghost items of a module's blocks go to the last of them.
+        let same: Vec<&Plan> = plans
+            .iter()
+            .filter(|other| other.container == plan.container)
+            .collect();
+        let is_last = plans
+            .iter()
+            .rposition(|other| other.container == plan.container)
+            == Some(index);
+        let stays: Vec<&str> = same
+            .iter()
+            .map(|p| p.stay.as_str())
+            .filter(|s| !s.is_empty())
+            .collect();
         let mut head = &text[at..plan.range.start];
-        if index == last && !stays.is_empty() {
+        let indent = plan.indent.as_str();
+        if is_last && !stays.is_empty() {
             // Run again on a file already migrated: the comment is written anew.
             head = head
-                .strip_suffix(&format!("{CONTRACT_COMMENT}\n"))
+                .strip_suffix(&format!("{indent}{CONTRACT_COMMENT}\n{indent}"))
+                .or_else(|| head.strip_suffix(&format!("{CONTRACT_COMMENT}\n")))
                 .unwrap_or(head);
         }
-        out.push_str(head);
+        // What follows starts with its own indentation.
+        out.push_str(head.trim_end_matches([' ', '\t']));
         out.push_str(&plan.main);
-        if index == last && !stays.is_empty() {
+        if is_last && !stays.is_empty() {
             if !plan.main.is_empty() {
                 out.push_str("\n\n");
             }
-            out.push_str(CONTRACT_COMMENT);
-            out.push_str("\nverus! {\n\n");
+            out.push_str(&format!(
+                "{indent}{CONTRACT_COMMENT}\n{indent}verus! {{\n\n"
+            ));
             out.push_str(&stays.join("\n\n"));
-            out.push_str("\n\n} // verus!");
+            out.push_str(&format!("\n\n{indent}}} // verus!"));
         }
         at = plan.range.end;
     }
+    let failed = converter.failed;
+    let refs = converter.stay_refs;
     if plans.is_empty() {
-        return Ok(Migrated {
-            text: text.to_string(),
-            findings: converter.findings,
-            moved: 0,
-            loops: false,
+        return Ok(Outcome {
+            migrated: Migrated {
+                text: text.to_string(),
+                findings: converter.findings,
+                moved: 0,
+                loops: false,
+            },
+            failed,
+            refs,
         });
     }
     out.push_str(&text[at..]);
-    Ok(Migrated {
-        text: out,
-        findings: converter.findings,
-        moved,
-        loops: converter.loops,
+    Ok(Outcome {
+        migrated: Migrated {
+            text: out,
+            findings: converter.findings,
+            moved,
+            loops: converter.loops,
+        },
+        failed,
+        refs,
     })
 }
 
@@ -165,16 +292,37 @@ struct Plan {
     stay: String,
     /// How many items moved.
     moved: usize,
+    /// The blanks before `verus!`, when the block is inside a module.
+    indent: String,
+    /// The module the block is in (the positions of the modules from the
+    /// file's root).
+    container: Vec<usize>,
 }
 
 /// Every `verus!` invocation among the items of a module, however deep.
 fn collect<'a>(items: &'a [Item], found: &mut Vec<&'a ItemMacro>) {
-    for item in items {
+    collect_in(items, &mut Vec::new(), found, &mut Vec::new());
+}
+
+/// Like [`collect`], with the module each block is in: the path of the
+/// positions of its modules.
+fn collect_in<'a>(
+    items: &'a [Item],
+    path: &mut Vec<usize>,
+    found: &mut Vec<&'a ItemMacro>,
+    containers: &mut Vec<Vec<usize>>,
+) {
+    for (at, item) in items.iter().enumerate() {
         match item {
-            Item::Macro(mac) if mac.mac.path.is_ident("verus") => found.push(mac),
+            Item::Macro(mac) if mac.mac.path.is_ident("verus") => {
+                found.push(mac);
+                containers.push(path.clone());
+            }
             Item::Mod(module) => {
                 if let Some((_, inner)) = &module.content {
-                    collect(inner, found);
+                    path.push(at);
+                    collect_in(inner, path, found, containers);
+                    path.pop();
                 }
             }
             _ => {}
@@ -201,9 +349,10 @@ fn plan_block(
     ) else {
         return Err("a `verus!` block with no position".into());
     };
-    if !source.starts_line(whole.start) || !source.indent_of(whole.start).is_empty() {
-        return Err("a `verus!` block that is indented".into());
+    if !source.starts_line(whole.start) {
+        return Err("a `verus!` block that does not start its line".into());
     }
+    let indent = source.indent_of(whole.start).to_string();
     let parsed = verus_syn::parse2::<verus_syn::File>(mac.mac.tokens.clone())
         .map_err(|error| format!("the block does not parse: {error}"))?;
 
@@ -235,7 +384,7 @@ fn plan_block(
             } else if target.is_empty() {
                 String::new()
             } else {
-                "\n\n".to_string()
+                format!("\n\n{indent}")
             };
             target.push_str(&lead);
             target.push_str(&piece.text);
@@ -266,6 +415,8 @@ fn plan_block(
         main,
         stay,
         moved,
+        indent,
+        container: Vec::new(),
     }))
 }
 
@@ -320,13 +471,38 @@ fn crate_root(file: &Path) -> Option<PathBuf> {
 /// Runs `cargo xtask verus-migrate`: whether every item moved.
 pub fn run(args: &MigrateArgs) -> Result<bool> {
     let mut all_moved = true;
-    let mut results: Vec<(PathBuf, String, Migrated)> = Vec::new();
+    let mut texts = Vec::new();
     for file in &args.files {
-        let text =
-            std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
-        let migrated = migrate_source(&text).with_context(|| file.display().to_string())?;
-        results.push((file.clone(), text, migrated));
+        texts.push(
+            std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?,
+        );
     }
+    let mut world = Vec::new();
+    for file in &args.world {
+        let canonical = file.canonicalize().ok();
+        // A file of the run is not also its own world.
+        if args
+            .files
+            .iter()
+            .any(|own| own.canonicalize().ok() == canonical)
+        {
+            continue;
+        }
+        world.push(
+            std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?,
+        );
+    }
+    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let world_refs: Vec<&str> = world.iter().map(String::as_str).collect();
+    let migrated = migrate_files(&text_refs, &world_refs)?;
+    let mut results: Vec<(PathBuf, String, Migrated)> = args
+        .files
+        .iter()
+        .cloned()
+        .zip(texts)
+        .zip(migrated)
+        .map(|((file, text), migrated)| (file, text, migrated))
+        .collect();
 
     // Crates whose loops now carry a contract need the hygiene attribute.
     let mut roots: Vec<PathBuf> = Vec::new();

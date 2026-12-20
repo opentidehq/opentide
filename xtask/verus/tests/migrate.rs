@@ -7,7 +7,7 @@
     reason = "a test: a panic is a failed test"
 )]
 
-use xtask_verus::migrate::{Migrated, migrate_source, with_hygiene};
+use xtask_verus::migrate::{Migrated, migrate_files, migrate_source, with_hygiene};
 
 const PRELUDE: &str = "use vstd::prelude::*;\n\n";
 
@@ -240,7 +240,7 @@ fn what_the_tool_cannot_write_stays_and_is_reported() {
         "fn view(v: &Vec<u8>) -> usize {\n    let n = v@.len();\n    v.len()\n}\n\n",
         "fn quantified(v: &Vec<u8>) {\n    let k = forall|i: int| i == i;\n}\n\n",
         "#[verifier::nonlinear]\nfn odd(x: u8) -> u8 {\n    x\n}\n\n",
-        "struct WithGhost {\n    n: u8,\n    g: Ghost<int>,\n}\n\n",
+        "struct WithGhost(u8, Ghost<int>);\n\n",
         "impl core::fmt::Display for WithGhost {\n    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {\n        Ok(())\n    }\n}\n\n",
         "fn fine() -> u8 {\n    1\n}\n",
     ));
@@ -372,10 +372,176 @@ fn the_crate_root_gets_the_loop_attribute_once() {
 }
 
 #[test]
-fn an_indented_block_is_refused_and_reported() {
-    let text = "mod m {\n    verus! {\n        fn f() -> u8 { 1 }\n    }\n}\n";
+fn an_indented_block_moves_inside_its_module() {
+    let text = "mod m {\n    verus! {\n\n        fn f() -> u8 { 1 }\n\n        spec fn s() -> int { 1 }\n    }\n}\n";
     let migrated = migrate_source(text).unwrap();
-    assert_eq!(migrated.text, text);
-    assert_eq!(migrated.findings.len(), 1);
-    assert!(migrated.findings[0].why.contains("indented"));
+    assert_eq!(
+        migrated.text,
+        "mod m {\n        #[verus_verify]\n        fn f() -> u8 { 1 }\n\n    // The contract: what the code above is proved against. Ghost only, erased from a normal build.\n    verus! {\n\n        spec fn s() -> int { 1 }\n\n    } // verus!\n}\n"
+    );
+    assert_plain_outside(&migrated.text);
+    // Run again, nothing changes.
+    let again = migrate_source(&migrated.text).unwrap();
+    assert_eq!(again.text, migrated.text);
+}
+
+#[test]
+fn blocks_of_two_modules_keep_their_ghost_items_in_their_own_module() {
+    let text = "verus! {\nfn a() -> u8 { 1 }\nspec fn sa() -> int { 1 }\n}\nmod m {\n    verus! {\n        fn b() -> u8 { 2 }\n        spec fn sb() -> int { 2 }\n    }\n}\n";
+    let migrated = migrate_source(text).unwrap();
+    let outer = migrated.text.find("spec fn sa").unwrap();
+    let inner = migrated.text.find("spec fn sb").unwrap();
+    let module = migrated.text.find("mod m {").unwrap();
+    assert!(outer < module && module < inner, "{}", migrated.text);
+}
+
+#[test]
+fn verifier_attributes_external_derive_and_recursive_types() {
+    let text = out(concat!(
+        "#[verifier::external_derive]\n#[derive(Clone)]\nenum E {\n    A,\n}\n\n",
+        "#[verifier::reject_recursive_types(T)]\nstruct S<T> {\n    t: T,\n}\n\n",
+        "#[verifier::external_body]\n#[verifier::external_derive]\n#[derive(Clone)]\nstruct Opaque(u8);\n",
+    ));
+    assert!(
+        text.contains("#[verus_verify(external_derive)]\n#[derive(Clone)]\nenum E"),
+        "{text}"
+    );
+    assert!(
+        text.contains("#[verus_verify(reject_recursive_types(T))]\nstruct S<T>"),
+        "{text}"
+    );
+    // `verus_verify` refuses the pair: it stays, reported.
+    let block = text.find("verus! {").unwrap();
+    assert!(text[block..].contains("struct Opaque(u8);"), "{text}");
+}
+
+#[test]
+fn broadcast_use_in_a_body_is_a_proof_statement() {
+    let text =
+        out("fn f(x: u8) -> u8 {\n    broadcast use vstd::seq::group_seq_axioms;\n    x\n}\n");
+    assert!(
+        text.contains("proof! { broadcast use vstd::seq::group_seq_axioms; }"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_associated_const_moves_with_its_impl() {
+    let text = out(
+        "struct S(u8);\n\nimpl S {\n    const CAP: usize = 512;\n\n    spec fn s(&self) -> int { 1 }\n}\n",
+    );
+    assert!(
+        text.contains("#[verus_verify]\nimpl S {\n    const CAP: usize = 512;\n}"),
+        "{text}"
+    );
+    assert!(
+        text[text.find("verus! {").unwrap()..].contains("spec fn s"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_ghost_field_is_cfg_and_its_literal_goes_in_proof_with() {
+    let text = out(concat!(
+        "struct Members {\n    n: u8,\n    /// The pushes (ghost).\n    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = \"ghost\"))]\n    entries: Ghost<Seq<u8>>,\n}\n\n",
+        "impl Members {\n    spec fn wf(&self) -> bool { true }\n\n",
+        "    fn new() -> (r: Members)\n        ensures r.wf(),\n    {\n        Members { n: 0, entries: Ghost(Seq::empty()) }\n    }\n\n",
+        "    fn some() -> Option<Members> {\n        Some(Members { n: 1, entries: Ghost(Seq::empty()) })\n    }\n\n",
+        "    fn push(&mut self, v: u8) {\n        self.n = v;\n        self.entries = Ghost(self.entries@.push(v));\n    }\n}\n",
+    ));
+    assert!(
+        text.contains("/// The pushes (ghost).\n    #[cfg(verus_keep_ghost_body)]\n    entries: Ghost<Seq<u8>>,"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { entries: Ghost(Seq::empty()) }\n        Members { n: 0 }"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Some(#[cfg_attr(verus_keep_ghost, verus_spec(with entries: Ghost(Seq::empty())))] Members { n: 1 })"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof! { self.entries = Ghost(self.entries@.push(v)); }"),
+        "{text}"
+    );
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn ghost_parameters_become_a_with_clause_and_their_calls_proof_with() {
+    let text = out(concat!(
+        "fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>, y: u8, Ghost(k): Ghost<int>) -> (r: u8)\n    requires t.len() == 0,\n    ensures r == x,\n{\n    x\n}\n\n",
+        "fn call(x: u8) -> u8 {\n    let ghost t = Seq::<u8>::empty();\n    let a = scan(x, Ghost(t), 1, Ghost(0));\n    if scan(a, Ghost(t), 2, Ghost(1)) == 1 {\n        return 1;\n    }\n    scan(a, Ghost(t), 3, Ghost(2))\n}\n",
+    ));
+    assert!(
+        text.contains("#[verus_spec(r =>\n    with\n        Ghost(t): Ghost<Seq<u8>>,\n        Ghost(k): Ghost<int>\n    requires t.len() == 0,\n    ensures r == x,\n)]\nfn scan(x: u8, y: u8) -> u8 {"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { Ghost(t), Ghost(0) }\n    let a = scan(x, 1);"),
+        "{text}"
+    );
+    assert!(
+        text.contains("if #[cfg_attr(verus_keep_ghost, verus_spec(with Ghost(t), Ghost(1)))] scan(a, 2) == 1 {"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { Ghost(t), Ghost(2) }\n    scan(a, 3)"),
+        "{text}"
+    );
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn a_caller_that_stays_keeps_the_function_it_passes_ghosts_to() {
+    let migrated = run(concat!(
+        "fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>) -> u8 {\n    x\n}\n\n",
+        "#[verifier::nonlinear]\nfn caller(x: u8) -> u8 {\n    scan(x, Ghost(Seq::empty()))\n}\n",
+    ));
+    let text = &migrated.text;
+    let block = text.find("verus! {").unwrap();
+    assert!(
+        text[block..].contains("fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>) -> u8 {"),
+        "{text}"
+    );
+    assert!(
+        text[block..].contains("scan(x, Ghost(Seq::empty()))"),
+        "{text}"
+    );
+    assert_eq!(migrated.moved, 0);
+}
+
+#[test]
+fn a_call_in_the_world_keeps_the_function_it_passes_ghosts_to() {
+    let own = format!(
+        "{PRELUDE}verus! {{\n\nfn scan(x: u8, Ghost(t): Ghost<Seq<u8>>) -> u8 {{\n    x\n}}\n\n}}\n"
+    );
+    let world = format!(
+        "{PRELUDE}verus! {{\n\nfn other(x: u8) -> u8 {{\n    scan(x, Ghost(Seq::empty()))\n}}\n\n}}\n"
+    );
+    let alone = migrate_files(&[&own], &[]).unwrap();
+    assert_eq!(alone[0].moved, 1);
+    let with_world = migrate_files(&[&own], &[&world]).unwrap();
+    assert_eq!(with_world[0].moved, 0);
+    assert!(
+        with_world[0]
+            .text
+            .contains("fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>) -> u8 {")
+    );
+}
+
+#[test]
+fn a_ghost_counter_parameter_stays_and_says_why() {
+    let migrated = run("fn count(x: u8, reads: &mut Ghost<int>) -> u8 {\n    x\n}\n");
+    assert!(
+        migrated
+            .findings
+            .iter()
+            .any(|f| f.why.contains("ghost counter")),
+        "{:?}",
+        migrated.findings
+    );
 }

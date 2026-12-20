@@ -19,6 +19,9 @@ pub enum Shape {
     Item,
     /// An item of an `impl` block.
     ImplItem,
+    /// A struct whose ghost fields are `#[cfg(verus_keep_ghost_body)]`: only
+    /// read as Rust, its `Ghost<..>` types stay.
+    Data,
 }
 
 /// Why `text` is not plain Rust, or `None` when it is.
@@ -26,9 +29,13 @@ pub fn plain_rust(text: &str, shape: Shape) -> Option<String> {
     let parsed = match shape {
         Shape::Item => syn::parse_str::<syn::Item>(text).map(drop),
         Shape::ImplItem => syn::parse_str::<syn::ImplItem>(text).map(drop),
+        Shape::Data => syn::parse_str::<syn::Item>(text).map(drop),
     };
     if let Err(error) = parsed {
         return Some(format!("not plain Rust after the rewrite ({error})"));
+    }
+    if matches!(shape, Shape::Data) {
+        return None;
     }
     let Ok(tokens) = TokenStream::from_str(text) else {
         return Some("not tokens after the rewrite".into());
@@ -52,7 +59,7 @@ fn ghost_name(tokens: TokenStream) -> Option<String> {
                 continue;
             }
             TokenTree::Ident(name)
-                if (name == "proof" || name == "proof_decl")
+                if (name == "proof" || name == "proof_decl" || name == "proof_with")
                     && matches!(trees.get(at + 1), Some(TokenTree::Punct(bang)) if bang.as_char() == '!') =>
             {
                 at += 3;
