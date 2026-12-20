@@ -117,7 +117,7 @@ fn entity_summary(entity: &str) -> &'static str {
 /// edit), chosen among those by the shared rule
 /// ([`opentide_core::suggest::best`]). A message may hold any field, so a name
 /// one edit away that is likely another field of its own is not a near miss
-/// ([`another_name`]), and a name further from every field is custom.
+/// (`another_name`), and a name further from every field is custom.
 pub fn near_miss(name: &str) -> Option<&'static Field> {
     if name.is_empty()
         || name == "_exists_"
