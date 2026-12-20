@@ -436,7 +436,11 @@ fn event_finding(
     catalog: &Catalog,
 ) -> Option<Diagnostic> {
     let name = reference.name.as_str();
-    if name.chars().count() < MIN_EVENT_FIELD_LEN
+    // Falcon sensor fields are flat; a dotted name (`parent.FileName`,
+    // `RemoteAddressIP4.org`) is one a function made: `correlate()`'s query
+    // names, `ipLocation()`, a `prefix=`.
+    if name.contains('.')
+        || name.chars().count() < MIN_EVENT_FIELD_LEN
         || seen.contains(&name)
         || catalog.field(name).is_some()
         || event_field_names().contains(name)

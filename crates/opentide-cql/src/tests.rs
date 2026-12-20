@@ -1203,3 +1203,12 @@ fn a_pin_under_a_not_far_above_is_no_pin() {
         "process.name",
     );
 }
+
+#[test]
+fn event_a_dotted_name_is_one_a_function_made() {
+    // `correlate()` names its queries' fields `parent.FileName`; `ipLocation()`
+    // writes `RemoteAddressIP4.org`. Falcon sensor fields are flat.
+    no_field_finding("#event_simpleName=ProcessRollup2 | parent.FileName=x");
+    no_field_finding("#event_simpleName=NetworkConnectIP4 | RemoteAddressIP4.org=x");
+    no_field_finding("#event_simpleName=ProcessRollup2 | child.TargetProcessId=1");
+}

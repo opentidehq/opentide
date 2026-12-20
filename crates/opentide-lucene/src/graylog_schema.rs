@@ -146,7 +146,8 @@ pub fn near_miss(name: &str) -> Option<&'static Field> {
 ///
 /// - an inflection either way: a plural (`source_ips`, `associated_hashes`)
 ///   or a singular (`pan_flag` of `pan_flags`), a participle (`-d`);
-/// - the field without or with an underscore (`username`, `sourceip`);
+/// - the field without or with an underscore, or with a dot for it
+///   (`username`, `sourceip`, `process.name`);
 /// - the HTTP header's spelling (`http_referer` of `http_referrer`);
 /// - a digit added, removed or replaced (`user_sid_authority` of
 ///   `user_sid_authority1`);
@@ -155,7 +156,8 @@ pub fn near_miss(name: &str) -> Option<&'static Field> {
 ///   `user_email`): short words make other words too often. A swapped pair
 ///   there is still a typo (`user_nmae`).
 fn another_name(name: &str, field: &str) -> bool {
-    let squeezed = |s: &str| s.replace('_', "");
+    // Beats and ECS-style pipelines write `process.name` for `process_name`.
+    let squeezed = |s: &str| s.replace(['_', '.'], "");
     inflected(name, field)
         || inflected(field, name)
         || squeezed(name) == squeezed(field)
@@ -371,6 +373,9 @@ mod tests {
             "http_header",
             "network_packet",
             "pan_flag",
+            // A dot for the underscore (Beats, ECS-style pipelines).
+            "process.name",
+            "source.ip",
             "http_user_agents",
             // Without the underscore, or in another case without it.
             "username",
