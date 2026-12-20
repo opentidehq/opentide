@@ -120,6 +120,17 @@ const WARNINGS: [(&str, &str); 4] = [
     ),
 ];
 
+/// The field near misses, each in a query of its own: one reads CrowdStrike
+/// Parsing Standard data, which pinning a Falcon event rules out, and the
+/// other pins an event.
+const FIELD_NEAR_MISSES: [(&str, &str); 2] = [
+    ("cql_unknown_field", "#Vendor=okta process.nmae=x"),
+    (
+        "cql_event_field_near_miss",
+        "#event_simpleName=ProcessRollup2 CommandLin=x",
+    ),
+];
+
 /// The correlation rule's own code: `correlate()` with another aggregate,
 /// which plain LogScale (a `.cql` file) allows.
 const CORRELATE_AGGREGATE: (&str, &str) = (
@@ -164,6 +175,7 @@ fn every_cql_code_is_held_here() {
         .iter()
         .chain(WARNINGS.iter())
         .map(|(code, _)| *code)
+        .chain(FIELD_NEAR_MISSES.iter().map(|(code, _)| *code))
         .chain([CORRELATE_AGGREGATE.0])
         .collect();
     let declared: std::collections::BTreeSet<&str> = opentide_core::codes::ALL
@@ -232,6 +244,22 @@ fn lint_reports_the_cql_warnings_of_a_crowdstrike_rule() {
         "{}",
         ran.stdout
     );
+}
+
+#[test]
+fn lint_reports_the_cql_field_near_misses_of_a_crowdstrike_rule() {
+    for (code, query) in FIELD_NEAR_MISSES {
+        let (_scratch, ws) = corpus();
+        crowdstrike_query(&ws, &[query]);
+        let ran = opentide(&ws, &["--json", "lint"], &[]);
+        let document = ran.json();
+        let path = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml";
+        let cql: Vec<&str> = codes_on(&document["findings"], path)
+            .into_iter()
+            .filter(|code| code.starts_with("cql_"))
+            .collect();
+        assert_eq!(cql, vec![code], "{}", ran.stdout);
+    }
 }
 
 #[test]
