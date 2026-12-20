@@ -925,9 +925,12 @@ fn a_call_with_ghost_arguments_that_may_not_run_or_follows_an_effect_stays_put()
 }
 
 #[test]
-fn a_hide_statement_keeps_its_keyword_in_the_proof_block() {
+fn a_hide_statement_keeps_its_function_in_verus() {
+    // `hide(f)` is a header Verus wants at the head of a function body, which
+    // `proof!` does not give it.
     let text = out(
         "closed spec fn f(x: u8) -> bool {\n    x == 0\n}\n\nfn g(x: u8) -> u8 {\n    hide(f);\n    x\n}\n",
     );
-    assert!(text.contains("proof! { hide(f); }"), "{text}");
+    assert!(!text.contains("proof! { hide"), "{text}");
+    assert!(text.contains("fn g(x: u8) -> u8 {\n    hide(f);"), "{text}");
 }
