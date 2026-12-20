@@ -8,12 +8,21 @@
 //! I/O-free: `opentide-workspace` reads the file and the snapshots into a
 //! [`MacroWorkspace`], and `opentide-analysis` runs the SPL engine over what
 //! [`expand`] writes.
-//!
-//! Verus: pending #4119
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
+
+#[cfg(verus_keep_ghost)]
+use opentide_spec::lemma_ascii_char;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{is_char_boundary, valid_utf8};
+
+#[cfg(verus_keep_ghost)]
+use crate::datasets::occurs_at;
 
 use crate::Severity;
 
@@ -210,6 +219,7 @@ impl MacroWorkspace {
 // ------------------------------------------------------------------ calls
 
 /// One backtick call of a search.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     /// Its bytes, both backticks included.
@@ -222,15 +232,18 @@ pub struct Call {
     pub args: Vec<String>,
 }
 
+#[verus_verify]
 impl Call {
     /// The number of arguments.
     #[must_use]
+    #[verus_spec(r => ensures r == self.args@.len())]
     pub fn arity(&self) -> usize {
         self.args.len()
     }
 }
 
 /// What a backtick of a search starts.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scanned {
     /// A well-formed call.
@@ -245,13 +258,21 @@ pub enum Scanned {
     },
 }
 
+#[verus_verify]
 impl Scanned {
     /// Its bytes.
     #[must_use]
+    #[verus_spec(r => ensures r.start == scan_start(*self), r.end == scan_end(*self))]
     pub fn span(&self) -> Range<usize> {
         match self {
-            Self::Call(call) => call.span.clone(),
-            Self::Malformed { span, .. } => span.clone(),
+            Self::Call(call) => Range {
+                start: call.span.start,
+                end: call.span.end,
+            },
+            Self::Malformed { span, .. } => Range {
+                start: span.start,
+                end: span.end,
+            },
         }
     }
 }
@@ -259,117 +280,247 @@ impl Scanned {
 /// The calls of `text`, in order: text between two backticks, outside a
 /// double-quoted value and a comment (three backticks), where a backslash
 /// escapes the next character.
+///
+/// Proved (`scans_ok`): every scan starts on a backtick, is non-empty and
+/// ends inside the text, both ends on char boundaries, and each starts at or
+/// after the end of the one before; a call ends on a backtick too and its
+/// name lies between its backticks.
 #[must_use]
+#[verus_spec(out =>
+    ensures
+        scans_ok(text.spec_bytes(), out@),
+)]
 pub fn calls(text: &str) -> Vec<Scanned> {
     let bytes = text.as_bytes();
-    let mut out = Vec::new();
+    proof! { vstd::utf8::encode_utf8_valid_utf8(text@); }
+    let mut out: Vec<Scanned> = Vec::new();
     let mut quoted = false;
     let mut at = 0;
+    let tick = [b'`'];
+    proof! { assert(tick@ =~= seq![96u8]); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= bytes@.len(),
+            tick@ == seq![96u8],
+            valid_utf8(bytes@),
+            bytes@ == text.spec_bytes(),
+            scans_ok(bytes@, out@),
+            ends_by(out@, at as int),
+        decreases bytes@.len() - at,
+    ))]
     while at < bytes.len() {
-        match bytes[at] {
-            b'\\' => at += 2,
-            b'"' => {
-                quoted = !quoted;
-                at += 1;
-            }
-            b'`' if !quoted && bytes[at..].starts_with(b"```") => {
+        let byte = bytes[at];
+        if byte == b'\\' {
+            // Two bytes on, or to the end.
+            at = if bytes.len() - at > 1 {
+                at + 2
+            } else {
+                bytes.len()
+            };
+        } else if byte == b'"' {
+            quoted = !quoted;
+            at += 1;
+        } else if byte == b'`' && !quoted {
+            if bytes.len() - at > 2 && bytes[at + 1] == b'`' && bytes[at + 2] == b'`' {
                 // A comment, to the next three backticks (or the end).
-                at = find(bytes, at + 3, b"```").map_or(bytes.len(), |end| end + 3);
-            }
-            b'`' if !quoted => {
-                let Some(close) = closing_backtick(bytes, at + 1) else {
-                    // A quote in the call that is never closed hides its
-                    // closing backtick.
-                    if let Some(close) = find(bytes, at + 1, b"`") {
-                        out.push(Scanned::Malformed {
-                            span: at..close + 1,
-                            message: "the call's quotes are not balanced".to_owned(),
-                        });
-                        at = close + 1;
-                        continue;
-                    }
-                    out.push(Scanned::Malformed {
-                        span: at..bytes.len(),
-                        message: "this backtick is never closed".to_owned(),
-                    });
-                    break;
+                let ticks = [b'`', b'`', b'`'];
+                at = match find_from(bytes, at + 3, ticks.as_slice()) {
+                    Some(end) => end + 3,
+                    None => bytes.len(),
                 };
+            } else if let Some(close) = closing_backtick(bytes, at + 1) {
+                proof! { lemma_backticks(bytes@, at as int, close as int); }
                 out.push(call_at(text, at, close));
                 at = close + 1;
+            } else if let Some(close) = find_from(bytes, at + 1, tick.as_slice()) {
+                // A quote in the call that is never closed hides its closing
+                // backtick.
+                proof! {
+                    assert(bytes@.subrange(close as int, close + 1)[0] == bytes@[close as int]);
+                    lemma_backticks(bytes@, at as int, close as int);
+                }
+                out.push(Scanned::Malformed {
+                    span: Range {
+                        start: at,
+                        end: close + 1,
+                    },
+                    message: "the call's quotes are not balanced".to_owned(),
+                });
+                at = close + 1;
+            } else {
+                proof! {
+                    vstd::utf8::is_char_boundary_start_end_of_seq(bytes@);
+                    lemma_ascii_char(bytes@, at as int);
+                }
+                out.push(Scanned::Malformed {
+                    span: Range {
+                        start: at,
+                        end: bytes.len(),
+                    },
+                    message: "this backtick is never closed".to_owned(),
+                });
+                at = bytes.len();
             }
-            _ => at += 1,
+        } else {
+            at += 1;
         }
     }
     out
 }
 
-fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|at| at + from)
+/// The first occurrence of `needle` in `bytes` at or after `from`: the
+/// trusted memchr search (`datasets::find`) over the rest.
+#[verus_spec(r =>
+    requires
+        from <= bytes@.len(),
+    ensures
+        r is Some ==> from <= r->Some_0 && occurs_at(bytes@, needle@, r->Some_0 as int),
+)]
+fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    let rest = vstd::slice::slice_subrange(bytes, from, bytes.len());
+    match crate::datasets::find(rest, needle) {
+        Some(k) => {
+            proof! {
+                assert(rest@ == bytes@.subrange(from as int, bytes@.len() as int));
+                assert(bytes@.subrange(from + k, from + k + needle@.len()) =~= rest@.subrange(k as int, k + needle@.len()));
+            }
+            Some(from + k)
+        }
+        None => None,
+    }
 }
 
 /// The backtick that closes a call whose content starts at `from`: the next
 /// one outside a double-quoted argument, a backslash escaping the next byte.
+#[verus_spec(r =>
+    requires
+        from <= bytes@.len(),
+    ensures
+        r is Some ==> from <= r->Some_0 < bytes@.len() && bytes@[r->Some_0 as int] == 96u8,
+)]
 fn closing_backtick(bytes: &[u8], from: usize) -> Option<usize> {
     let mut quoted = false;
     let mut at = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= at <= bytes@.len(),
+        decreases bytes@.len() - at,
+    ))]
     while at < bytes.len() {
-        match bytes[at] {
-            b'\\' => at += 1,
-            b'"' => quoted = !quoted,
-            b'`' if !quoted => return Some(at),
-            _ => {}
+        let byte = bytes[at];
+        if byte == b'\\' {
+            // Two bytes on, or to the end.
+            at = if bytes.len() - at > 1 {
+                at + 2
+            } else {
+                bytes.len()
+            };
+        } else if byte == b'"' {
+            quoted = !quoted;
+            at += 1;
+        } else if byte == b'`' && !quoted {
+            return Some(at);
+        } else {
+            at += 1;
         }
-        at += 1;
     }
     None
 }
 
-/// The call between the backticks at `open` and `close`.
-fn call_at(text: &str, open: usize, close: usize) -> Scanned {
-    let span = open..close + 1;
-    let malformed = |message: &str| Scanned::Malformed {
-        span: span.clone(),
-        message: message.to_owned(),
-    };
-    let inner = text.get(open + 1..close).unwrap_or_default();
+/// What [`read_call`] finds in the text between a call's backticks.
+#[verus_verify]
+struct Read {
+    /// The white space before the name, in bytes.
+    lead: usize,
+    /// The macro's name.
+    name: String,
+    /// The arguments, each trimmed.
+    args: Vec<String>,
+}
+
+/// The name and arguments of the call whose backticks hold `inner`, or what
+/// is wrong with it. Trusted (docs/internal/proofs.md): the trimming, the
+/// name's end and the argument split read characters, which Verus has no
+/// reading of. Its one claim is that the name lies in `inner`, after `lead`
+/// bytes.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r is Ok ==> r->Ok_0.lead + vstd::utf8::encode_utf8(r->Ok_0.name@).len()
+            <= inner.spec_bytes().len(),
+)]
+fn read_call(inner: &str) -> Result<Read, &'static str> {
     let lead = inner.len() - inner.trim_start().len();
     let content = inner.trim();
     if content.is_empty() {
-        return malformed("an empty call names no macro");
+        return Err("an empty call names no macro");
     }
     let name_end = content
         .find(|c: char| c == '(' || c.is_whitespace() || c == '"')
         .unwrap_or(content.len());
     let name = content.get(..name_end).unwrap_or_default();
     if name.is_empty() {
-        return malformed("a call starts with the macro's name");
+        return Err("a call starts with the macro's name");
     }
-    let name_start = open + 1 + lead;
     let rest = content.get(name_end..).unwrap_or_default();
     let args = if rest.is_empty() {
         Vec::new()
     } else {
         let Some(list) = rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) else {
             if rest.starts_with('(') && !rest.ends_with(')') {
-                return malformed("the call's parentheses are not balanced");
+                return Err("the call's parentheses are not balanced");
             }
-            return malformed("a call is `name` or `name(arguments)`");
+            return Err("a call is `name` or `name(arguments)`");
         };
-        match split_arguments(list) {
-            Ok(args) => args,
-            Err(message) => return malformed(message),
-        }
+        split_arguments(list)?
     };
-    Scanned::Call(Call {
-        span,
+    Ok(Read {
+        lead,
         name: name.to_owned(),
-        name_span: name_start..name_start + name.len(),
         args,
     })
+}
+
+/// The call between the backticks at `open` and `close`.
+#[verus_spec(r =>
+    requires
+        open < close < text.len(),
+        text.spec_bytes()[open as int] == 96u8,
+        text.spec_bytes()[close as int] == 96u8,
+    ensures
+        scan_start(r) == open,
+        scan_end(r) == close + 1,
+        scan_ok(text.spec_bytes(), r),
+)]
+fn call_at(text: &str, open: usize, close: usize) -> Scanned {
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(text@);
+        lemma_backticks(text.spec_bytes(), open as int, close as int);
+    }
+    let inner = crate::text::cut(text, open + 1, close);
+    let span = Range {
+        start: open,
+        end: close + 1,
+    };
+    match read_call(inner) {
+        Err(message) => Scanned::Malformed {
+            span,
+            message: message.to_owned(),
+        },
+        Ok(read) => {
+            let name_start = open + 1 + read.lead;
+            let name_end = name_start + read.name.as_str().len();
+            Scanned::Call(Call {
+                span,
+                name_span: Range {
+                    start: name_start,
+                    end: name_end,
+                },
+                name: read.name,
+                args: read.args,
+            })
+        }
+    }
 }
 
 /// The arguments of `list`, the text between a call's parentheses, split at
@@ -984,3 +1135,72 @@ fn walk(
 
 #[cfg(test)]
 mod tests;
+
+verus! {
+
+/// The first byte a scan covers.
+pub open spec fn scan_start(s: Scanned) -> int {
+    match s {
+        Scanned::Call(call) => call.span.start as int,
+        Scanned::Malformed { span, .. } => span.start as int,
+    }
+}
+
+/// One past the last byte a scan covers.
+pub open spec fn scan_end(s: Scanned) -> int {
+    match s {
+        Scanned::Call(call) => call.span.end as int,
+        Scanned::Malformed { span, .. } => span.end as int,
+    }
+}
+
+/// A scan lies in `bytes` as `calls` places it: non-empty, inside the text,
+/// both ends on char boundaries, starting on a backtick; a call ends on one
+/// too and its name lies between them.
+pub open spec fn scan_ok(bytes: Seq<u8>, s: Scanned) -> bool {
+    &&& 0 <= scan_start(s) < scan_end(s) <= bytes.len()
+    &&& is_char_boundary(bytes, scan_start(s))
+    &&& is_char_boundary(bytes, scan_end(s))
+    &&& bytes[scan_start(s)] == 96u8
+    &&& match s {
+        Scanned::Call(call) => {
+            &&& scan_start(s) + 1 < scan_end(s)
+            &&& bytes[scan_end(s) - 1] == 96u8
+            &&& scan_start(s) < call.name_span.start <= call.name_span.end <= scan_end(s) - 1
+        },
+        Scanned::Malformed { .. } => true,
+    }
+}
+
+/// The scans of `calls`: each well placed, each starting at or after the end
+/// of the one before.
+pub open spec fn scans_ok(bytes: Seq<u8>, v: Seq<Scanned>) -> bool {
+    &&& forall|i: int| 0 <= i < v.len() ==> #[trigger] scan_ok(bytes, v[i])
+    &&& forall|i: int| 0 <= i && i + 1 < v.len() ==> scan_end(#[trigger] v[i]) <= scan_start(v[i + 1])
+}
+
+/// Every scan ends at or before `at`.
+pub open spec fn ends_by(v: Seq<Scanned>, at: int) -> bool {
+    forall|i: int| 0 <= i < v.len() ==> scan_end(#[trigger] v[i]) <= at
+}
+
+/// Two backticks of a text of valid UTF-8 are char boundaries, and so are the
+/// bytes after them.
+proof fn lemma_backticks(bytes: Seq<u8>, open: int, close: int)
+    requires
+        valid_utf8(bytes),
+        0 <= open < bytes.len(),
+        0 <= close < bytes.len(),
+        bytes[open] == 96u8,
+        bytes[close] == 96u8,
+    ensures
+        is_char_boundary(bytes, open),
+        is_char_boundary(bytes, open + 1),
+        is_char_boundary(bytes, close),
+        is_char_boundary(bytes, close + 1),
+{
+    lemma_ascii_char(bytes, open);
+    lemma_ascii_char(bytes, close);
+}
+
+} // verus!
