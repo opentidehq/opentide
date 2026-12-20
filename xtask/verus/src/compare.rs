@@ -475,18 +475,19 @@ fn expand(tree: &Path, target: &Path, krate: &str) -> Result<String> {
     // What `verus_syn` cannot read in rustc's expansion of std and clap
     // macros, the same text in both trees, is rewritten to what it can:
     // `pin!`'s `super let`, clap's `(&&&&&&auto)`.
-    Ok(String::from_utf8(output.stdout)
-        .context("the expansion is not UTF-8")?
-        .replace("super let ", "let ")
-        // clap's autoref specialisation, `(&&&&&&auto)`: `verus_syn` reads
-        // `&&&` as Verus's leading conjunction.
-        .replace("(&&&&&&auto)", "(&auto)")
-        // A variable named `tracked` or `ghost` (`let tracked = ..`), which
-        // `verus_syn` reads as Verus's `let tracked x`.
-        .replace("let tracked =", "let tracked_ =")
-        .replace("let tracked:", "let tracked_:")
-        .replace("let ghost =", "let ghost_ =")
-        .replace("let ghost:", "let ghost_:"))
+    Ok(callsite_lines_erased(
+        &String::from_utf8(output.stdout).context("the expansion is not UTF-8")?,
+    )
+    .replace("super let ", "let ")
+    // clap's autoref specialisation, `(&&&&&&auto)`: `verus_syn` reads
+    // `&&&` as Verus's leading conjunction.
+    .replace("(&&&&&&auto)", "(&auto)")
+    // A variable named `tracked` or `ghost` (`let tracked = ..`), which
+    // `verus_syn` reads as Verus's `let tracked x`.
+    .replace("let tracked =", "let tracked_ =")
+    .replace("let tracked:", "let tracked_:")
+    .replace("let ghost =", "let ghost_ =")
+    .replace("let ghost:", "let ghost_:"))
 }
 
 /// Extracts `rev` of the repository at `root` into a new directory under
@@ -613,4 +614,56 @@ fn compare_trees(plan: &Plan<'_>, tree: &Path, sha: &str) -> Result<bool> {
         );
     }
     Ok(problems.is_empty())
+}
+
+/// `text` with the line a `tracing` event is on taken out of its metadata
+/// (`"event path.rs:477"` and the `Some(477u32)` after it): a move shifts
+/// the line, and nothing else of the event.
+pub fn callsite_lines_erased(text: &str) -> String {
+    const EVENT: &str = "Metadata::new(\"event ";
+    const LINE: &str = "Option::Some(";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(EVENT) {
+        let (head, tail) = rest.split_at(at + EVENT.len());
+        out.push_str(head);
+        let Some(quote) = tail.find('"') else {
+            rest = tail;
+            break;
+        };
+        let name = &tail[..quote];
+        let Some(colon) = name.rfind(':').filter(|colon| {
+            name[colon + 1..].bytes().all(|b| b.is_ascii_digit()) && colon + 1 < name.len()
+        }) else {
+            rest = tail;
+            continue;
+        };
+        out.push_str(&name[..=colon]);
+        out.push('0');
+        let after = &tail[quote..];
+        // The `Some(<line>u32)` that follows the file's `Some("path")`.
+        let mut cursor = after;
+        let mut written = String::new();
+        let mut skipped = 0;
+        while let Some(found) = cursor.find(LINE) {
+            let value = &cursor[found + LINE.len()..];
+            let digits = value.bytes().take_while(u8::is_ascii_digit).count();
+            written.push_str(&cursor[..found + LINE.len()]);
+            if digits > 0 && value[digits..].starts_with("u32)") {
+                written.push('0');
+                cursor = &value[digits..];
+                skipped = 1;
+                break;
+            }
+            cursor = value;
+        }
+        if skipped == 0 {
+            written.clear();
+            cursor = after;
+        }
+        out.push_str(&written);
+        rest = cursor;
+    }
+    out.push_str(rest);
+    out
 }

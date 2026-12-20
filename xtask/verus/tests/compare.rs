@@ -1,7 +1,9 @@
 //! `cargo xtask verify --compare`'s reading of a run and its comparisons (#4116).
 
 use std::collections::BTreeMap;
-use xtask_verus::compare::{Counts, disagreements, item_differences, items_of, parse_results};
+use xtask_verus::compare::{
+    Counts, callsite_lines_erased, disagreements, item_differences, items_of, parse_results,
+};
 
 fn counts(verified: u64, errors: u64) -> Counts {
     Counts { verified, errors }
@@ -231,4 +233,23 @@ fn an_arm_comma_after_a_block_and_a_unit_valued_tail_if_are_not_differences() {
     let tail = items_of("fn f(a: u8) { if a > 1 { g(); } else { h(); } }\n").unwrap();
     let semi = items_of("fn f(a: u8) { if a > 1 { g(); } else { h(); }; }\n").unwrap();
     assert!(item_differences(&tail, &semi).is_empty());
+}
+
+#[test]
+fn the_line_of_a_tracing_event_is_not_part_of_what_a_move_must_keep() {
+    let event = |line: u32| {
+        format!(
+            "::tracing_core::metadata::Metadata::new(\"event crates/a/src/plan.rs:{line}\",\n    \"a::plan\", ::tracing::Level::ERROR,\n    ::tracing_core::__macro_support::Option::Some(\"crates/a/src/plan.rs\"),\n    ::tracing_core::__macro_support::Option::Some({line}u32),\n    ::tracing_core::__macro_support::Option::Some(\"a::plan\"),\n    Option::Some(7u32))"
+        )
+    };
+    assert_eq!(
+        callsite_lines_erased(&event(477)),
+        callsite_lines_erased(&event(1253))
+    );
+    // Anything else in the event is still compared.
+    assert_ne!(
+        callsite_lines_erased(&event(477)),
+        callsite_lines_erased(&event(477).replace("ERROR", "WARN"))
+    );
+    assert_eq!(callsite_lines_erased("let x = 1;"), "let x = 1;");
 }
