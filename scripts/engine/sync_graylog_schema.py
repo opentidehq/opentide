@@ -30,10 +30,11 @@ Expansions, each one the schema's own statement:
 A name two CSVs hold (``host_mac``, ``windows_logon_type``) keeps its first row
 (core before derived before vendor). A row with no type (``file_company``) is
 ``unspecified``; ``Keyword``, ``Long``, ``Byte`` are lower-cased and ``int`` is
-``integer``. The three GIM fields (``gim_event_category``, ``gim_event_type``,
-``gim_event_type_code``) are not in this repository; their names are
-documented by Graylog Illuminate and are listed here with origin ``gim`` and
-no type.
+``integer``. The GIM fields (``gim_event_class``, ``gim_event_category``,
+``gim_event_type``, ``gim_event_type_code``, ``gim_tags``, ``gim_version``) are
+not in this repository; their names are the constants of Graylog's
+``GraylogSchemaFields`` (``GIM_SOURCE``, pinned below) and are listed here with
+origin ``gim`` and no type.
 
 Usage::
 
@@ -63,8 +64,21 @@ UPSTREAM = "https://github.com/Graylog2/graylog-schema"
 LICENCE = "CC BY-SA 4.0"
 ENTITIES = Path("source") / "schema" / "entities"
 
-# The names of Graylog Illuminate's information model, outside the schema repository.
-GIM_FIELDS = ["gim_event_category", "gim_event_type", "gim_event_type_code"]
+# The names of Graylog Illuminate's information model, outside the schema repository: the
+# `FIELD_ILLUMINATE_GIM_*` constants of GraylogSchemaFields.java in Graylog2/graylog2-server
+# (SSPL; names only), at GIM_SOURCE.
+GIM_SOURCE = (
+    "https://github.com/Graylog2/graylog2-server/blob/068979009a3a7f43ae0b5b8e77f0e30568a42d52/"
+    "graylog2-server/src/main/java/org/graylog/schema/GraylogSchemaFields.java"
+)
+GIM_FIELDS = [
+    "gim_event_class",
+    "gim_event_category",
+    "gim_event_type",
+    "gim_event_type_code",
+    "gim_tags",
+    "gim_version",
+]
 
 TYPES = {
     "keyword": "keyword",
@@ -185,7 +199,8 @@ def render(fields: list[dict[str, object]], commit: str) -> str:
 #   origin     core: the entity's own table; derived: values derived or
 #              enriched from other sources; vendor: a vendor entity (`palo`,
 #              `windows`); gim: a name of Illuminate's information model
-#              outside the schema repository
+#              outside the schema repository (Graylog2/graylog2-server's
+#              GraylogSchemaFields, see NOTICE)
 #   lowercase  the `loweronly` analyser: the value is lower-cased when indexed
 #              and the query string when searched
 #   analyzed   `text/standard`: the standard analyser tokenises the value
@@ -208,6 +223,7 @@ def render(fields: list[dict[str, object]], commit: str) -> str:
 
 
 def render_notice(commit: str) -> str:
+    gim = "\n".join(f"  {name}" for name in GIM_FIELDS)
     return f"""\
 data/catalogs/graylog/fields.toml lists the field names, field types and
 analyser markers (`loweronly`, `text/standard`) of the Graylog Schema. They are
@@ -220,9 +236,11 @@ facts, read from:
 No example value, note or description of the schema is copied: the "Example
 Values" and "Notes" columns are never read, and the summaries opentide shows are
 written in this repository. Only facts are used, so the catalogue is not an
-adaptation of the schema's text. The three Graylog Illuminate information model
-names (gim_event_category, gim_event_type, gim_event_type_code) are listed by
-name only.
+adaptation of the schema's text. The names of Graylog Illuminate's information
+model are listed by name only, as the FIELD_ILLUMINATE_GIM_* constants of
+Graylog2/graylog2-server (Graylog, Inc., SSPL) name them, at
+  {GIM_SOURCE}:
+{gim}
 
 Regenerate with scripts/engine/sync_graylog_schema.py.
 """

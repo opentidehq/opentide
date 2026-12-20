@@ -17,7 +17,8 @@
 #   origin     core: the entity's own table; derived: values derived or
 #              enriched from other sources; vendor: a vendor entity (`palo`,
 #              `windows`); gim: a name of Illuminate's information model
-#              outside the schema repository
+#              outside the schema repository (Graylog2/graylog2-server's
+#              GraylogSchemaFields, see NOTICE)
 #   lowercase  the `loweronly` analyser: the value is lower-cased when indexed
 #              and the query string when searched
 #   analyzed   `text/standard`: the standard analyser tokenises the value
@@ -1757,6 +1758,12 @@ entity = "windows"
 origin = "vendor"
 
 [[field]]
+name = "gim_event_class"
+type = "unspecified"
+entity = "gim"
+origin = "gim"
+
+[[field]]
 name = "gim_event_category"
 type = "unspecified"
 entity = "gim"
@@ -1770,6 +1777,18 @@ origin = "gim"
 
 [[field]]
 name = "gim_event_type_code"
+type = "unspecified"
+entity = "gim"
+origin = "gim"
+
+[[field]]
+name = "gim_tags"
+type = "unspecified"
+entity = "gim"
+origin = "gim"
+
+[[field]]
+name = "gim_version"
 type = "unspecified"
 entity = "gim"
 origin = "gim"
