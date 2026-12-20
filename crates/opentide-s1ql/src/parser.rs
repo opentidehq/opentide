@@ -11,6 +11,8 @@
 //! The lexer cuts a name as one token; the parser re-kinds `any` and `all` where `(` touches
 //! them, and reads the layout the kinds do not carry: a call's `(` touches its name, an accessor
 //! continues a field.
+//!
+//! Verus: out of scope (rule 5): grammar productions of the vendor's language
 
 use std::ops::ControlFlow;
 
