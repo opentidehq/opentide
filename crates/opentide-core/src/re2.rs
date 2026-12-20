@@ -40,12 +40,16 @@
 use vstd::prelude::*;
 
 mod strict;
-pub use strict::{read, Fault, Scripts};
+pub use strict::{Fault, Scripts, read};
 
 /// What a pattern's reader does, field by field (the table above). `Dialect::EXABEAM` and
 /// `Dialect::YARAL` are the two the engine's crates use.
 #[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a dialect is a set of independent switches"
+)]
 pub struct Dialect {
     /// Refuse what RE2 refuses before `regex-syntax` reads the pattern (see [`Refusal`]).
     pub refuse: bool,
@@ -535,7 +539,10 @@ fn octal_digits(chars: &[char], at: usize) -> usize {
 fn octal_value(chars: &[char], at: usize, count: usize) -> u32 {
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: the proof reads `len`, a build erases it")
+        expect(
+            unused_variables,
+            reason = "ghost: the proof reads `len`, a build erases it"
+        )
     )]
     let len = chars.len();
     let mut v: u32 = 0;
@@ -577,6 +584,10 @@ fn octal_value(chars: &[char], at: usize, count: usize) -> u32 {
         done(chars@, i as int, old(out)@),
     ensures
         r matches Ok(j) ==> i < j && done(chars@, j as int, final(out)@),
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch per kind of escape, as RE2 reads them"
 )]
 fn escape(
     chars: &[char],
@@ -761,7 +772,11 @@ fn class_item(
     proof_decl! { let ghost before = out@; }
     if c == '[' && i + 1 < len && chars[i + 1] == ':' {
         // A POSIX class `[:alpha:]` inside a class.
-        let found = if *gone { None } else { find_posix_end(chars, i + 2) };
+        let found = if *gone {
+            None
+        } else {
+            find_posix_end(chars, i + 2)
+        };
         if let Some(end) = found {
             let from = if end > i + 2 && chars[i + 2] == '^' {
                 i + 3
@@ -816,7 +831,6 @@ fn class_item(
         names_within(final(names)@, chars@.len() as int),
 )]
 #[expect(
-    clippy::too_many_lines,
     clippy::collapsible_if,
     reason = "one branch per kind of group, as RE2 reads them"
 )]

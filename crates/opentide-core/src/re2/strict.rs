@@ -17,12 +17,13 @@
 //! call stack): any nesting depth is the heap's.
 
 use super::{
-    find_char, find_posix_end, is_posix_class, octal_digits, octal_value, push_chars, push_hex, MAX_REPEAT,
+    MAX_REPEAT, find_char, find_posix_end, is_posix_class, octal_digits, octal_value, push_chars,
+    push_hex,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
-    done, flag_char, flag_text, is_alnum, lemma_flush, lemma_piece, lemma_piece_syntax, lemma_rewrites_empty,
-    lit_code, no_posix_end_from, rep_op_char, rewrites, syntax_piece,
+    done, flag_char, flag_text, is_alnum, lemma_flush, lemma_piece, lemma_piece_syntax,
+    lemma_rewrites_empty, lit_code, no_posix_end_from, rep_op_char, rewrites, syntax_piece,
 };
 use vstd::prelude::*;
 
@@ -96,7 +97,13 @@ impl Frame {
             frame_ok(r),
     )]
     fn new() -> Frame {
-        Frame { operand: false, repeated: false, from: 0, last: 1, widest: 1 }
+        Frame {
+            operand: false,
+            repeated: false,
+            from: 0,
+            last: 1,
+            widest: 1,
+        }
     }
 }
 
@@ -125,9 +132,11 @@ fn is_category(chars: &[char], from: usize, to: usize) -> bool {
         "Nd", "Nl", "No", "P", "Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps", "S", "Sc", "Sk", "Sm",
         "So", "Z", "Zl", "Zp", "Zs",
     ];
-    chars
-        .get(from..to)
-        .is_some_and(|name| CATEGORIES.iter().any(|c| c.chars().eq(name.iter().copied())))
+    chars.get(from..to).is_some_and(|name| {
+        CATEGORIES
+            .iter()
+            .any(|c| c.chars().eq(name.iter().copied()))
+    })
 }
 
 /// Writes `v`'s decimal digits.
@@ -184,7 +193,10 @@ fn push_lit(out: &mut String, c: char) {
         done(chars@, i as int, final(out)@),
         final(pending)@.len() == 0,
 )]
-#[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "ghost: only the contract reads chars, i"))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the contract reads chars, i")
+)]
 fn flush(chars: &[char], i: usize, pending: &mut Vec<char>, out: &mut String) {
     let mut k = 0;
     proof_decl! { let ghost post = pending@; }
@@ -251,7 +263,13 @@ fn push_raw(chars: &[char], i: usize, out: &mut String) {
     ensures
         done(chars@, j as int, final(out)@),
 )]
-#[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "ghost: only the contract reads chars, i, j"))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        unused_variables,
+        reason = "ghost: only the contract reads chars, i, j"
+    )
+)]
 fn push_lit_piece(chars: &[char], i: usize, j: usize, c: char, out: &mut String) {
     proof_decl! { let ghost before = out@; }
     push_lit(out, c);
@@ -272,7 +290,10 @@ fn push_lit_piece(chars: &[char], i: usize, j: usize, c: char, out: &mut String)
     ensures
         done(chars@, i as int + 1, final(out)@),
 )]
-#[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "ghost: only the contract reads chars, i"))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "ghost: only the contract reads chars, i")
+)]
 fn push_lit_at(chars: &[char], i: usize, c: char, out: &mut String) {
     proof_decl! { let ghost before = out@; }
     push_lit(out, c);
@@ -281,7 +302,6 @@ fn push_lit_at(chars: &[char], i: usize, c: char, out: &mut String) {
         lemma_piece(chars@, i as int, i + 1, before, lit_code(c as u32 as nat));
     }
 }
-
 
 /// RE2's `ParseInteger`: the digits at `from` (no leading zero before another digit, and not
 /// past nine of them), their value and where they end.
@@ -393,6 +413,10 @@ fn control(c: char) -> (bool, char) {
 #[verus_spec(r =>
     ensures
         r matches Some(d) ==> d < 16,
+)]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `RangeInclusive::contains`"
 )]
 fn hex_value(c: char) -> Option<u32> {
     if '0' <= c && c <= '9' {
@@ -629,6 +653,10 @@ fn property<S: Scripts>(
             Esc::Written => done(chars@, found.0 as int, final(out)@),
         }),
 )]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads comparisons, not `RangeInclusive::contains`"
+)]
 fn escape<S: Scripts>(
     chars: &[char],
     i: usize,
@@ -756,7 +784,7 @@ fn push_flag(v: &mut Vec<char>, c: char) {
     ensures
         final(out)@ == old(out)@ + v@,
 )]
-fn push_all(out: &mut String, v: &Vec<char>) {
+fn push_all(out: &mut String, v: &[char]) {
     let mut k = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -784,7 +812,7 @@ fn push_all(out: &mut String, v: &Vec<char>) {
     ensures
         flag_text(final(pending)@),
 )]
-fn set_aside(pending: &mut Vec<char>, from: &Vec<char>) {
+fn set_aside(pending: &mut Vec<char>, from: &[char]) {
     let mut k = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -892,6 +920,7 @@ fn put_count(out: &mut String, low: u32, high: Option<u32>, lazy: bool) {
     push_dec(out, low);
     proof! { lemma_ext_trans(b0, b1, out@); }
     proof_decl! { let ghost b2 = out@; }
+    proof! { lemma_ext_refl(b2); }
     if let Some(h) = high {
         if h != low {
             out.push(',');
@@ -899,8 +928,6 @@ fn put_count(out: &mut String, low: u32, high: Option<u32>, lazy: bool) {
             proof_decl! { let ghost b3 = out@; }
             push_dec(out, h);
             proof! { lemma_ext_trans(b2, b3, out@); }
-        } else {
-            proof! { lemma_ext_refl(b2); }
         }
     } else {
         out.push(',');
@@ -1011,6 +1038,10 @@ fn counted(
         frame_ok(*final(cur)),
         stack_ok(final(stack)@),
         flag_text(final(pending)@),
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch per kind of flag group, as RE2 reads them"
 )]
 fn flag_group(
     chars: &[char],
@@ -1173,7 +1204,10 @@ fn open(
     let b = if has3 { chars[i + 3] } else { ' ' };
     // Look-arounds: RE2 has none.
     if has2 && (a == '=' || a == '!' || (a == '<' && has3 && (b == '=' || b == '!'))) {
-        return Err(Fault::LookAround(i + 2, if len - i >= 4 { i + 4 } else { len }));
+        return Err(Fault::LookAround(
+            i + 2,
+            if len - i >= 4 { i + 4 } else { len },
+        ));
     }
     // A named group, `(?P<name>…)` or `(?<name>…)`: an ordinary group here.
     let from = if has2 && a == 'P' && has3 && b == '<' {
@@ -1237,7 +1271,11 @@ fn open(
         r matches Ok(j) ==> i < j <= chars@.len() && done(chars@, j as int, final(out)@)
             && (*final(gone) ==> no_posix_end_from(chars@, j as int + 2)),
 )]
-#[expect(clippy::too_many_lines, reason = "one branch per item of a class, as RE2 reads them")]
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "one branch per item of a class, as RE2 reads them; `i`, `j`, `q`, `c` are offsets and the character"
+)]
 fn class<S: Scripts>(
     chars: &[char],
     i: usize,
@@ -1276,9 +1314,17 @@ fn class<S: Scripts>(
         first = false;
         if c == '[' && at < len && chars[at] == ':' {
             // A POSIX class `[:alpha:]`.
-            let found = if *gone { None } else { find_posix_end(chars, at + 1) };
+            let found = if *gone {
+                None
+            } else {
+                find_posix_end(chars, at + 1)
+            };
             if let Some(end) = found {
-                let from = if end > at + 1 && chars[at + 1] == '^' { at + 2 } else { at + 1 };
+                let from = if end > at + 1 && chars[at + 1] == '^' {
+                    at + 2
+                } else {
+                    at + 1
+                };
                 if !is_posix_class(chars, from, end) {
                     return Err(Fault::BadClassName(at + 1, end));
                 }
@@ -1359,7 +1405,6 @@ fn class<S: Scripts>(
     ensures
         r is Ok ==> rewrites(chars@, final(out)@),
 )]
-#[expect(clippy::too_many_lines, reason = "one branch per character of RE2's syntax")]
 pub fn read<S: Scripts>(chars: &[char], scripts: &mut S, out: &mut String) -> Result<(), Fault> {
     let len = chars.len();
     let mut cur = Frame::new();

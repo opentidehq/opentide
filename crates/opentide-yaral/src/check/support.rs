@@ -857,6 +857,102 @@ mod tests {
         }
     }
 
+    /// Every `char`, quoted by `\Q..\E`, is escaped as `regex-syntax` escapes it: the kernel's
+    /// `meta` is `regex_syntax::is_meta_character` (it replaced an `external_body` that was).
+    #[test]
+    fn a_quoted_character_is_escaped_as_regex_syntax_escapes_it() {
+        for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
+            let pattern = format!(r"\Q{c}\E");
+            assert_eq!(
+                as_rust_pattern(&pattern),
+                regex_syntax::escape(&c.to_string()),
+                "{c:?}"
+            );
+        }
+    }
+
+    /// The old rewrite and the kernel agree on a random corpus rich in syntax, and
+    /// `regex_problem` (the rewrite, then `regex-syntax`) with them.
+    #[test]
+    fn the_kernel_rewrites_a_random_corpus_as_the_byte_rewrite_did() {
+        let alphabet = [
+            "\\",
+            "Q",
+            "E",
+            "C",
+            "/",
+            "0",
+            "1",
+            "3",
+            "7",
+            "8",
+            "9",
+            "{",
+            "}",
+            ",",
+            "[",
+            "]",
+            "(",
+            ")",
+            "?",
+            "*",
+            "+",
+            "|",
+            "^",
+            "$",
+            ".",
+            "-",
+            ":",
+            "a",
+            "b",
+            "p",
+            "x",
+            "P",
+            "L",
+            "_",
+            "<",
+            "=",
+            "!",
+            "é",
+            "😀",
+            "\\Q",
+            "\\E",
+            "\\x{",
+            "\\p{",
+            "[:alpha:]",
+            "{2,3}",
+            "(?i)",
+            "(?P<n>",
+            "\\012",
+            "\\1",
+        ];
+        let mut state: u64 = 4121;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..30_000 {
+            let len = usize::try_from(next() % 14).unwrap_or(0);
+            let pattern: String = (0..len)
+                .map(|_| alphabet[usize::try_from(next() % 50).unwrap_or(0) % alphabet.len()])
+                .collect();
+            let before = as_rust_pattern_as_before(&pattern);
+            assert_eq!(as_rust_pattern(&pattern), before, "{pattern:?}");
+            let problem_before = regex_syntax::ParserBuilder::new()
+                .build()
+                .parse(&before)
+                .err()
+                .is_some();
+            assert_eq!(
+                regex_problem(&pattern).is_some(),
+                problem_before,
+                "{pattern:?}"
+            );
+        }
+    }
+
     #[test]
     fn re2_patterns() {
         assert!(regex_problem(r"\\(winword|excel)\.exe$").is_none());

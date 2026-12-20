@@ -21,9 +21,9 @@ use crate::lexer::{cidr_at, is_number, span, tail};
 use crate::parser::{CLAUSES, parse_memo};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{AnalyzeResult, Context, ast, codes, highlight, is_warning};
-use opentide_core::re2::{self, Dialect};
 #[cfg(test)]
 use opentide_core::re2::POSIX_CLASSES;
+use opentide_core::re2::{self, Dialect};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::ast::AstNode;
@@ -1151,7 +1151,6 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
         Err(err) => Some(re2_message(&err)),
     }
 }
-
 
 /// Why RE2 refuses a pattern, before the `regex` crate's parser reads it
 /// ([`re2_rewrite`]). The text is the reference checker's.

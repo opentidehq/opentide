@@ -24,7 +24,6 @@
 //!
 //! Verus: proved in #4121 (the reader, `opentide_core::re2`)
 
-
 use opentide_core::re2::{self, Fault, Scripts};
 use std::collections::HashMap;
 
@@ -109,15 +108,15 @@ mod tests {
 
         /// RE2's general categories: the one-letter groups and the two-letter categories.
         const CATEGORIES: &[&str] = &[
-            "C", "Cc", "Cf", "Co", "Cs", "L", "Ll", "Lm", "Lo", "Lt", "Lu", "M", "Mc", "Me", "Mn", "N",
-            "Nd", "Nl", "No", "P", "Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps", "S", "Sc", "Sk", "Sm", "So",
-            "Z", "Zl", "Zp", "Zs",
+            "C", "Cc", "Cf", "Co", "Cs", "L", "Ll", "Lm", "Lo", "Lt", "Lu", "M", "Mc", "Me", "Mn",
+            "N", "Nd", "Nl", "No", "P", "Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps", "S", "Sc", "Sk",
+            "Sm", "So", "Z", "Zl", "Zp", "Zs",
         ];
 
         /// RE2's POSIX class names (`[[:alpha:]]`).
         const POSIX: &[&str] = &[
-            "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct",
-            "space", "upper", "word", "xdigit",
+            "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print",
+            "punct", "space", "upper", "word", "xdigit",
         ];
 
         /// The pattern as the `regex` crate reads it with RE2's meaning, or what RE2 says is wrong with
@@ -725,10 +724,9 @@ mod tests {
                             && chars.all(|c| c.is_ascii_lowercase())
                     });
                 shaped
-                    && *self
-                        .scripts
-                        .entry(name.to_owned())
-                        .or_insert_with(|| regex::Regex::new(&format!("\\p{{Script={name}}}")).is_ok())
+                    && *self.scripts.entry(name.to_owned()).or_insert_with(|| {
+                        regex::Regex::new(&format!("\\p{{Script={name}}}")).is_ok()
+                    })
             }
 
             /// After `[`: items are literals, ranges, `\d`-style classes and `[:alpha:]`.
@@ -812,22 +810,123 @@ mod tests {
                 Ok(())
             }
         }
-
     }
 
     /// The pieces the corpus is built from: every construct of RE2's syntax, its edges, and
     /// characters of more than one byte.
     const ALPHABET: &[&str] = &[
-        "a", "b", "Z", "0", "1", "7", "8", "9", "12", "999999999", "1000", "1001", "500", "3", "-",
-        "_", " ", "\\", ".", "^", "$", "|", "(", ")", "[", "]", "{", "}", ",", "*", "+", "?", ":",
-        "<", ">", "=", "!", "&", "~", "#", "é", "\u{1F600}", "\\d", "\\D", "\\w", "\\s", "\\b",
-        "\\B", "\\A", "\\z", "\\C", "\\Q", "\\E", "\\x", "\\x41", "\\x{263A}", "\\x{D800}",
-        "\\x{110000}", "\\x{", "\\p", "\\P", "\\pL", "\\p{L}", "\\p{^Lu}", "\\p{Greek}",
-        "\\p{Latin", "\\p{Bogus}", "\\p{Any}", "\\p{Old_Italic}", "\\p{SignWriting}", "\\1",
-        "\\0", "\\012", "\\12", "\\n", "\\t", "\\.", "\\_", "\\é", "\\q", "(?", "(?i", "(?i)",
-        "(?-s)", "(?i-s:", "(?-)", "(?x)", "(?P<n>", "(?<n>", "(?P<", "(?<", "(?=", "(?!", "(?<=",
-        "(?<!", "(?>", "[:alpha:]", "[:^digit:]", "[:nope:]", "[[:", "{2}", "{2,}", "{2,3}",
-        "{3,2}", "{,3}", "{0}", "{07}", "{1,1}", "*?", "+?", "a-z", "z-a",
+        "a",
+        "b",
+        "Z",
+        "0",
+        "1",
+        "7",
+        "8",
+        "9",
+        "12",
+        "999999999",
+        "1000",
+        "1001",
+        "500",
+        "3",
+        "-",
+        "_",
+        " ",
+        "\\",
+        ".",
+        "^",
+        "$",
+        "|",
+        "(",
+        ")",
+        "[",
+        "]",
+        "{",
+        "}",
+        ",",
+        "*",
+        "+",
+        "?",
+        ":",
+        "<",
+        ">",
+        "=",
+        "!",
+        "&",
+        "~",
+        "#",
+        "é",
+        "\u{1F600}",
+        "\\d",
+        "\\D",
+        "\\w",
+        "\\s",
+        "\\b",
+        "\\B",
+        "\\A",
+        "\\z",
+        "\\C",
+        "\\Q",
+        "\\E",
+        "\\x",
+        "\\x41",
+        "\\x{263A}",
+        "\\x{D800}",
+        "\\x{110000}",
+        "\\x{",
+        "\\p",
+        "\\P",
+        "\\pL",
+        "\\p{L}",
+        "\\p{^Lu}",
+        "\\p{Greek}",
+        "\\p{Latin",
+        "\\p{Bogus}",
+        "\\p{Any}",
+        "\\p{Old_Italic}",
+        "\\p{SignWriting}",
+        "\\1",
+        "\\0",
+        "\\012",
+        "\\12",
+        "\\n",
+        "\\t",
+        "\\.",
+        "\\_",
+        "\\é",
+        "\\q",
+        "(?",
+        "(?i",
+        "(?i)",
+        "(?-s)",
+        "(?i-s:",
+        "(?-)",
+        "(?x)",
+        "(?P<n>",
+        "(?<n>",
+        "(?P<",
+        "(?<",
+        "(?=",
+        "(?!",
+        "(?<=",
+        "(?<!",
+        "(?>",
+        "[:alpha:]",
+        "[:^digit:]",
+        "[:nope:]",
+        "[[:",
+        "{2}",
+        "{2,}",
+        "{2,3}",
+        "{3,2}",
+        "{,3}",
+        "{0}",
+        "{07}",
+        "{1,1}",
+        "*?",
+        "+?",
+        "a-z",
+        "z-a",
     ];
 
     /// A deterministic corpus: short patterns of the pieces, every one of one and two pieces,
