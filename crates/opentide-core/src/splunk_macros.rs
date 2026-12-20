@@ -2013,39 +2013,192 @@ pub fn file_cycle(macros: &[&Macro], tenant: &Tenant) -> Option<Vec<usize>> {
                 .collect()
         })
         .collect();
-    let mut state = vec![0u8; macros.len()];
-    let mut path = Vec::new();
-    for start in 0..macros.len() {
-        if let Some(cycle) = walk(start, &edges, &mut state, &mut path) {
+    find_cycle(&edges)
+}
+
+/// The first cycle of the graph whose nodes are `0..edges.len()` and whose
+/// edges leave each node `i` for the nodes of `edges[i]` (a target past the
+/// last node is no node): the nodes of the cycle, from where it closes.
+///
+/// Proved: a cycle it returns is one, each node linked to the next and the
+/// last to the first; the search ends. (That it finds one whenever there is
+/// one is held by the tests, which compare it with the plain definition on
+/// every graph of up to four nodes.)
+#[verus_spec(r =>
+    ensures
+        r is Some ==> is_cycle(edges@, r.unwrap()@),
+)]
+fn find_cycle(edges: &Vec<Vec<usize>>) -> Option<Vec<usize>> {
+    let n = edges.len();
+    let mut state: Vec<u8> = vec![0u8; n];
+    let mut path: Vec<usize> = Vec::new();
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= n,
+            n == edges@.len(),
+            state@.len() == n,
+            path@.len() == 0,
+            grey_is_path(state@, path@),
+        decreases n - start,
+    ))]
+    while start < n {
+        if let Some(cycle) = walk(start, edges, &mut state, &mut path) {
             return Some(cycle);
         }
+        start += 1;
     }
     None
 }
 
+/// The search from `at`, below the nodes of `path` (each linked to the
+/// next, the last to `at`): the first cycle it meets, or none, the nodes
+/// it reached all done.
+#[verus_spec(r =>
+    requires
+        old(state)@.len() == edges@.len(),
+        grey_is_path(old(state)@, old(path)@),
+        path_linked(edges@, old(path)@),
+        old(path)@.len() > 0 ==> has_edge(edges@, old(path)@.last() as int, at),
+    ensures
+        final(state)@.len() == old(state)@.len(),
+        reached_stays(old(state)@, final(state)@),
+        r is Some ==> is_cycle(edges@, r.unwrap()@),
+        r is None ==> {
+            &&& final(path)@ == old(path)@
+            &&& grey_is_path(final(state)@, final(path)@)
+        },
+    decreases whites(old(state)@),
+)]
 fn walk(
     at: usize,
-    edges: &[Vec<usize>],
-    state: &mut [u8],
+    edges: &Vec<Vec<usize>>,
+    state: &mut Vec<u8>,
     path: &mut Vec<usize>,
 ) -> Option<Vec<usize>> {
-    match state.get(at) {
-        Some(1) => {
-            let from = path.iter().position(|node| *node == at).unwrap_or(0);
-            return Some(path.get(from..).unwrap_or_default().to_vec());
-        }
-        Some(2) | None => return None,
-        _ => {}
+    if at >= state.len() {
+        return None;
     }
-    state[at] = 1;
-    path.push(at);
-    for next in edges.get(at).map(Vec::as_slice).unwrap_or_default() {
-        if let Some(cycle) = walk(*next, edges, state, path) {
-            return Some(cycle);
+    let seen = state[at];
+    if seen == 1 {
+        let mut from = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= path@.len(),
+                forall|j: int| 0 <= j < from ==> path@[j] != at,
+            decreases path@.len() - from,
+        ))]
+        while from < path.len() && path[from] != at {
+            from += 1;
         }
+        proof! {
+            assert(path@.contains(at));
+            assert(from < path@.len());
+        }
+        let mut cycle: Vec<usize> = Vec::new();
+        let mut k = from;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= k <= path@.len(),
+                cycle@ == path@.subrange(from as int, k as int),
+            decreases path@.len() - k,
+        ))]
+        while k < path.len() {
+            cycle.push(path[k]);
+            proof! { assert(cycle@ =~= path@.subrange(from as int, k as int + 1)); }
+            k += 1;
+        }
+        proof! {
+            let c = cycle@;
+            assert(c =~= path@.subrange(from as int, path@.len() as int));
+            assert(c[0] == path@[from as int]);
+            assert(c.last() == path@.last());
+            assert forall|j: int| 0 <= j < c.len() - 1 implies has_edge(edges@, c[j] as int, #[trigger] c[j + 1]) by {
+                assert(c[j] == path@[from + j]);
+                assert(c[j + 1] == path@[from + j + 1]);
+            }
+        }
+        return Some(cycle);
+    }
+    if seen != 0 {
+        return None;
+    }
+    proof_decl! {
+        let ghost state0 = state@;
+        let ghost path0 = path@;
+    }
+    state.set(at, 1);
+    path.push(at);
+    proof! {
+        vstd::seq_lib::lemma_seq_contains_after_push(path0, at, at);
+        assert(!path0.contains(at));
+        assert(path@ =~= path0.push(at));
+        assert forall|k: int| 0 <= k < state@.len() implies (state@[k] == 1) == path@.contains(k as usize) by {
+            if k != at as int {
+                assert(state@[k] == state0[k]);
+                vstd::seq_lib::lemma_seq_contains_after_push(path0, at, k as usize);
+            } else {
+                assert(path@.last() == at);
+            }
+        }
+        assert forall|k: int| 0 <= k < path@.len() - 1 implies has_edge(edges@, path@[k] as int, #[trigger] path@[k + 1]) by {
+            if k < path0.len() - 1 {
+                assert(path@[k] == path0[k] && path@[k + 1] == path0[k + 1]);
+            } else {
+                assert(path@[k] == path0.last() && path@[k + 1] == at);
+            }
+        }
+        assert(reached_stays(state0, state@));
+        assert(state0[at as int] == 0);
+        assert(whites(state@) < whites(state0)) by {
+            lemma_whites(state0, state@);
+        }
+    }
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= edges@[at as int]@.len(),
+            at < edges@.len(),
+            state@.len() == edges@.len(),
+            path@ == path0.push(at),
+            !path0.contains(at),
+            grey_is_path(state@, path@),
+            path_linked(edges@, path@),
+            reached_stays(state0, state@),
+            state@[at as int] == 1,
+            state0[at as int] == 0,
+            state0 == old(state)@,
+            whites(state@) < whites(state0),
+        decreases edges@[at as int]@.len() - j,
+    ))]
+    while j < edges[at].len() {
+        let next = edges[at][j];
+        proof! { assert(edges@[at as int]@[j as int] == next); }
+        proof_decl! { let ghost before = state@; }
+        let found = walk(next, edges, state, path);
+        proof! {
+            lemma_reached_trans(state0, before, state@);
+            lemma_whites(state0, state@);
+            assert(state0[at as int] == 0 && state@[at as int] != 0);
+            assert(whites(state@) < whites(state0));
+        }
+        if found.is_some() {
+            proof! { assert(reached_stays(state0, state@)); assert(state@.len() == state0.len()); }
+            return found;
+        }
+        j += 1;
     }
     path.pop();
-    state[at] = 2;
+    state.set(at, 2);
+    proof! {
+        assert(path@ =~= path0);
+        assert forall|k: int| 0 <= k < state@.len() implies (state@[k] == 1) == path@.contains(k as usize) by {
+            if k != at as int {
+                vstd::seq_lib::lemma_seq_contains_after_push(path0, at, k as usize);
+            }
+        }
+        assert(reached_stays(state0, state@));
+    }
     None
 }
 
@@ -2911,6 +3064,83 @@ proof fn lemma_piece_in_outer(ps: Seq<Piece>, len: int, n: int, i: int, at: int)
         assert(0 <= k < ps.len() && is_outer(ps[k]) && held(ps[k], at) && ps[k].call == ps[i].call);
     }
 }
+
+/// Whether the edges of `at` lead to `to`.
+pub open spec fn has_edge(edges: Seq<Vec<usize>>, at: int, to: usize) -> bool {
+    0 <= at < edges.len() && edges[at]@.contains(to)
+}
+
+/// `c` is a cycle: its nodes are linked, and the last to the first.
+pub open spec fn is_cycle(edges: Seq<Vec<usize>>, c: Seq<usize>) -> bool {
+    &&& c.len() >= 1
+    &&& forall|k: int| 0 <= k < c.len() - 1 ==> has_edge(edges, c[k] as int, #[trigger] c[k + 1])
+    &&& has_edge(edges, c.last() as int, c[0])
+}
+
+/// The nodes `path` visits one after the other, each linked to the next.
+pub open spec fn path_linked(edges: Seq<Vec<usize>>, path: Seq<usize>) -> bool {
+    forall|k: int| 0 <= k < path.len() - 1 ==> has_edge(edges, path[k] as int, #[trigger] path[k + 1])
+}
+
+/// A node is grey (`1`) when the path is on it.
+pub open spec fn grey_is_path(state: Seq<u8>, path: Seq<usize>) -> bool {
+    forall|k: int| 0 <= k < state.len() ==> (state[k] == 1) == path.contains(k as usize)
+}
+
+/// How many nodes the search has not reached.
+pub open spec fn whites(state: Seq<u8>) -> nat
+    decreases state.len(),
+{
+    if state.len() == 0 {
+        0
+    } else {
+        whites(state.drop_last()) + if state.last() == 0 {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// A node that was reached stays reached.
+pub open spec fn reached_stays(before: Seq<u8>, after: Seq<u8>) -> bool {
+    &&& before.len() == after.len()
+    &&& forall|k: int| 0 <= k < before.len() && before[k] != 0 ==> after[k] != 0
+}
+
+proof fn lemma_whites(before: Seq<u8>, after: Seq<u8>)
+    requires
+        reached_stays(before, after),
+    ensures
+        whites(after) <= whites(before),
+        (exists|k: int| 0 <= k < before.len() && before[k] == 0 && after[k] != 0)
+            ==> whites(after) < whites(before),
+    decreases before.len(),
+{
+    if before.len() > 0 {
+        let b = before.drop_last();
+        let a = after.drop_last();
+        assert(reached_stays(b, a));
+        lemma_whites(b, a);
+        let l = before.len() - 1;
+        if exists|k: int| 0 <= k < before.len() && before[k] == 0 && after[k] != 0 {
+            let k = choose|k: int| 0 <= k < before.len() && before[k] == 0 && after[k] != 0;
+            if k < l {
+                assert(b[k] == before[k] && a[k] == after[k]);
+            }
+        }
+    }
+}
+
+proof fn lemma_reached_trans(s1: Seq<u8>, s2: Seq<u8>, s3: Seq<u8>)
+    requires
+        reached_stays(s1, s2),
+        reached_stays(s2, s3),
+    ensures
+        reached_stays(s1, s3),
+{
+}
+
 
 } // verus!
 
