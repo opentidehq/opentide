@@ -1276,11 +1276,9 @@ struct Stop {
 struct Expander<'a> {
     resolver: Resolver<'a>,
     /// The search's own length: the proofs' bound on every position of the
-    /// expanded text (`search + grown`), which no plain code reads.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "read by the proofs alone")
-    )]
+    /// expanded text (`search + grown`). The field exists in a proof run alone
+    /// (`verus_keep_ghost`): no plain code reads it.
+    #[cfg(verus_keep_ghost)]
     search: usize,
     /// The calls expanded so far in the search, those undone by a stop too:
     /// [`CALL_LIMIT`] bounds the work, not only what is kept.
@@ -1386,6 +1384,19 @@ impl<'a> Resolver<'a> {
             message: format!(
                 "the expansion of `{}` on tenant '{}' grows past {CALL_LIMIT} calls or {SIZE_LIMIT} bytes",
                 chain.first().map_or(stanza, String::as_str),
+                self.tenant.name
+            ),
+        }
+    }
+
+    /// Why a search too long for its sums to be counted (past half of what a
+    /// `usize` counts) is returned as written.
+    #[verus_verify(external_body)]
+    fn too_long(&self) -> Stop {
+        Stop {
+            code: crate::codes::SPLUNK_MACRO_DEPTH,
+            message: format!(
+                "the search on tenant '{}' is too long for its macros to be expanded: its calls are left as written",
                 self.tenant.name
             ),
         }
@@ -1907,8 +1918,9 @@ fn copy_into(out: &mut Expanded, search: &str, start: usize, end: usize) {
 /// `CALL_LIMIT` pieces, and each piece is at most `DEPTH_LIMIT` macros deep
 /// (the calls expanded, those a stop undoes too, are counted against
 /// `CALL_LIMIT`, and a call is expanded only below `DEPTH_LIMIT`). A search
-/// of more than half the bytes a `usize` counts is returned as it is: it
-/// cannot be held, and no sum of the expansion could be counted in it.
+/// of more than half the bytes a `usize` counts is returned as it is, with a
+/// finding over the whole search: it cannot be held, and no sum of the
+/// expansion could be counted in it.
 #[must_use]
 #[verus_spec(r =>
     ensures
@@ -1921,15 +1933,28 @@ fn copy_into(out: &mut Expanded, search: &str, start: usize, end: usize) {
 )]
 #[expect(
     clippy::too_many_lines,
-    reason = "the proof steps are most of the lines"
+    clippy::vec_init_then_push,
+    reason = "the proof steps are most of the lines; Verus reads `Vec::push`, not `vec![]`"
 )]
 fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
     let size = byte_len_str(search);
     if size > usize::MAX / 2 {
+        // Returned as written, and said so: the calls in it are not expanded.
+        let stop = resolver.too_long();
+        let mut findings = Vec::new();
+        findings.push(CallFinding {
+            span: Range {
+                start: 0,
+                end: size,
+            },
+            code: stop.code,
+            severity: Severity::Error,
+            message: stop.message,
+        });
         return Expanded {
             text: search.to_owned(),
             pieces: Vec::new(),
-            findings: Vec::new(),
+            findings,
         };
     }
     proof! {
@@ -1942,6 +1967,7 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
     }
     let mut expander = Expander {
         resolver,
+        #[cfg(verus_keep_ghost)]
         search: size,
         spent: 0,
         grown: 0,

@@ -455,6 +455,72 @@ fn a_large_expansion_stops_at_the_size_limit() {
     );
 }
 
+/// `a` calls `b` and `c`; `b` calls `d`. The pieces `Expanded::pieces` lists are in pre-order:
+/// an outer piece before the pieces inside it, and a piece before the ones after it.
+#[test]
+fn pieces_are_listed_in_pre_order() {
+    let prod = tenant("prod", "search");
+    let ws = workspace(vec![
+        mac("a", &[], "[`b`|`c`]"),
+        mac("b", &[], "B`d`"),
+        mac("c", &[], "C"),
+        mac("d", &[], "D"),
+    ]);
+    let out = expand("x `a` y `c` z", &ws, &prod, &none);
+    assert_eq!(out.text, "x [BD|C] y C z");
+    let seen: Vec<(String, std::ops::Range<usize>)> = out
+        .pieces
+        .iter()
+        .map(|p| (p.chain.join(">"), p.range.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("a".to_owned(), 2..8),
+            ("a>b".to_owned(), 3..5),
+            ("a>b>d".to_owned(), 4..5),
+            ("a>c".to_owned(), 6..7),
+            ("c".to_owned(), 11..12),
+        ]
+    );
+    // Pre-order: each piece starts at or after the one before it, and one that starts
+    // inside an earlier piece ends inside it.
+    for (i, later) in out.pieces.iter().enumerate() {
+        for earlier in &out.pieces[..i] {
+            assert!(earlier.range.start <= later.range.start);
+            if later.range.start < earlier.range.end {
+                assert!(later.range.end <= earlier.range.end);
+            }
+        }
+    }
+}
+
+/// The 1 MiB budget counts each macro's text as it is built, the call text an inner expansion
+/// replaces afterwards included: `a` (3 bytes, a call of `b`) and `b` count together.
+#[test]
+fn the_size_budget_counts_a_macros_text_as_built_even_when_a_call_in_it_is_replaced() {
+    let prod = tenant("prod", "search");
+    let run = |b_len: usize| {
+        let ws = workspace(vec![
+            mac("a", &[], "`b`"),
+            mac("b", &[], &"y".repeat(b_len)),
+        ]);
+        expand("`a`", &ws, &prod, &none)
+    };
+    // 3 + (SIZE_LIMIT - 3) bytes counted: exactly the budget, so it fits.
+    let fits = run(SIZE_LIMIT - 3);
+    assert!(fits.findings.is_empty(), "{:?}", fits.findings);
+    assert_eq!(fits.text.len(), SIZE_LIMIT - 3);
+    // One byte more passes it, though the text written (`b`'s alone) is under the limit.
+    let over = run(SIZE_LIMIT - 2);
+    assert_eq!(over.text, "`a`");
+    assert_eq!(
+        over.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["splunk_macro_depth"]
+    );
+    assert!(over.findings[0].message.contains("grows past"));
+}
+
 #[test]
 fn an_argument_doubled_at_each_level_stops_at_the_size_limit() {
     let prod = tenant("prod", "search");
