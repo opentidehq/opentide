@@ -42,6 +42,7 @@ opentide-kuery = 36.4
 opentide-lsp = 9.7
 opentide-lucene = 12.8
 opentide-parse = 32.2
+opentide-s1ql = 4.0
 opentide-schema = 43.2
 opentide-spec = 3.8
 opentide-spl = 48.4

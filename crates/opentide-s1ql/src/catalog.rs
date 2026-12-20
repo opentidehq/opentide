@@ -7,6 +7,8 @@
 //! (`s1ql_hyphen_field`, `s1ql_event_type_case`, `s1ql_unknown_function`, and the hint
 //! `s1ql_field_near_miss`), and none makes an error or a warning for an unknown field: only a
 //! hint, for a near miss of a catalogued one (specs/languages/s1ql-1.0.md, Requirements).
+//!
+//! Verus: out of scope (rule 5): the vendor's catalogues, held by the generator and its tests
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;

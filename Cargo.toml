@@ -179,6 +179,12 @@ rowan = "0.17.0"
 # xtask/verus.toml pins: Verus refuses a vstd of another commit, and
 # `cargo xtask verify` refuses a pin this line does not match.
 vstd = "=0.0.0-2026-11-29-0413"
+# The syntax crate Verus's own macros parse `verus!` with, for `cargo xtask
+# verus-migrate` (xtask/verus/src/migrate, #4116) alone: it moves exec code out of
+# `verus!` into `#[verus_spec]` by the spans this parses. The release `vstd`'s
+# `verus_builtin_macros` locks: pinned exactly, so a Verus upgrade moves it on
+# purpose (Cargo.lock holds one `verus_syn`).
+verus_syn = { version = "=0.0.0-2026-11-01-0251", features = ["full", "visit", "visit-mut", "extra-traits"] }
 # The grammar DSL the typed-AST codegen reads (`cargo xtask codegen`, #1221 item i):
 # rust-analyzer's, zero dependencies, a dependency of xtask only.
 ungrammar = "=1.16.1"

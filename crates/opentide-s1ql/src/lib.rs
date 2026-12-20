@@ -12,6 +12,10 @@
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
+//!
+//! Verus: out of scope (rule 1): the crate's entry points, glue over the proved lexer
+
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod assist;
 pub mod catalog;
