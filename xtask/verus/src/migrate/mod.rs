@@ -256,10 +256,20 @@ pub fn migrate_scoped(
                 for name in gone {
                     ctx.stick(&name);
                 }
+                let outside = *krate != from;
+                let public_fields = &ctx.public_fields;
                 ctx.structs.retain(|name, fields| {
-                    (!refs.literals.contains(name)
-                        && !fields.iter().any(|field| refs.fields.contains(field)))
-                        || own.is_some_and(|o| shadowed(o, name))
+                    // Code of another crate names only a `pub` field, and
+                    // builds a struct by a literal only when all are.
+                    let (public, whole) = match public_fields.get(name) {
+                        Some((public, whole)) if outside => (Some(public), *whole),
+                        _ => (None, true),
+                    };
+                    let built = refs.literals.contains(name) && whole;
+                    let named = fields.iter().any(|field| {
+                        refs.fields.contains(field) && public.is_none_or(|p| p.contains(field))
+                    });
+                    (!built && !named) || own.is_some_and(|o| shadowed(o, name))
                 });
             }
         }

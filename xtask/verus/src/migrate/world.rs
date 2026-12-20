@@ -37,6 +37,10 @@ pub struct Ctx {
     /// ghost field of one struct and an exec field of another cannot be told
     /// apart by name.
     pub exec_fields: BTreeSet<String>,
+    /// For each struct with ghost fields, the names of its `pub` fields and
+    /// whether all of them are: another crate can name no other field of it
+    /// and cannot build it by a literal unless all are.
+    pub public_fields: BTreeMap<String, (BTreeSet<String>, bool)>,
 }
 
 impl Ctx {
@@ -50,7 +54,9 @@ impl Ctx {
         }
         for name in other.structs.keys() {
             self.structs.remove(name);
+            self.public_fields.remove(name);
         }
+        self.public_fields.extend(other.public_fields.clone());
         self.with_fns.extend(other.with_fns.clone());
         self.stuck.extend(other.stuck.clone());
         self.structs.extend(other.structs.clone());
@@ -94,6 +100,18 @@ impl Ctx {
                         }
                     }
                     if let Some(ghosts) = ghosts {
+                        let public: BTreeSet<String> = data
+                            .fields
+                            .iter()
+                            .filter(|field| matches!(field.vis, verus_syn::Visibility::Public(_)))
+                            .filter_map(|field| field.ident.as_ref().map(ToString::to_string))
+                            .collect();
+                        let whole = data
+                            .fields
+                            .iter()
+                            .all(|field| matches!(field.vis, verus_syn::Visibility::Public(_)));
+                        self.public_fields
+                            .insert(data.ident.to_string(), (public, whole));
                         self.structs.insert(data.ident.to_string(), ghosts);
                     }
                 }
