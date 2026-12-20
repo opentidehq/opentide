@@ -192,8 +192,20 @@ impl<'a> Body<'a> {
             self.visit_expr(expr);
             return;
         };
+        if !site.inputs.is_empty() || site.outputs.is_some() {
+            self.block_nested(expr);
+        }
         self.emit(&site, None);
         self.walk_site(expr, &site.keep);
+    }
+
+    /// A call that needs `with`, inside a larger expression: an attribute
+    /// there is `stmt_expr_attributes`, which a normal build does not have.
+    fn block_nested(&mut self, expr: &Expr) {
+        self.block_at(
+            expr,
+            "a call with ghost arguments inside a larger expression (an attribute on an expression needs a nightly feature)",
+        );
     }
 
     /// A result tuple `(a, b, Ghost(g))` at an exit: `proof_with! { |=
@@ -910,6 +922,9 @@ impl Body<'_> {
                 expr,
                 "a call that returns a ghost value, outside a `let` of a tuple",
             );
+        }
+        if !site.inputs.is_empty() || site.outputs.is_some() {
+            self.block_nested(expr);
         }
         self.emit(&site, None);
         self.walk_site(expr, &site.keep);

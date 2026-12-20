@@ -454,7 +454,6 @@ fn a_ghost_field_is_cfg_and_its_literal_goes_in_proof_with() {
         "struct Members {\n    n: u8,\n    /// The pushes (ghost).\n    #[cfg_attr(not(verus_keep_ghost), expect(dead_code, reason = \"ghost\"))]\n    entries: Ghost<Seq<u8>>,\n}\n\n",
         "impl Members {\n    spec fn wf(&self) -> bool { true }\n\n",
         "    fn new() -> (r: Members)\n        ensures r.wf(),\n    {\n        Members { n: 0, entries: Ghost(Seq::empty()) }\n    }\n\n",
-        "    fn some() -> Option<Members> {\n        Some(Members { n: 1, entries: Ghost(Seq::empty()) })\n    }\n\n",
         "    fn push(&mut self, v: u8) {\n        self.n = v;\n        self.entries = Ghost(self.entries@.push(v));\n    }\n}\n",
     ));
     assert!(
@@ -463,12 +462,6 @@ fn a_ghost_field_is_cfg_and_its_literal_goes_in_proof_with() {
     );
     assert!(
         text.contains("proof_with! { entries: Ghost(Seq::empty()) }\n        Members { n: 0 }"),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "Some(#[cfg_attr(verus_keep_ghost, verus_spec(with entries: Ghost(Seq::empty())))] Members { n: 1 })"
-        ),
         "{text}"
     );
     assert!(
@@ -482,7 +475,7 @@ fn a_ghost_field_is_cfg_and_its_literal_goes_in_proof_with() {
 fn ghost_parameters_become_a_with_clause_and_their_calls_proof_with() {
     let text = out(concat!(
         "fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>, y: u8, Ghost(k): Ghost<int>) -> (r: u8)\n    requires t.len() == 0,\n    ensures r == x,\n{\n    x\n}\n\n",
-        "fn call(x: u8) -> u8 {\n    let ghost t = Seq::<u8>::empty();\n    let a = scan(x, Ghost(t), 1, Ghost(0));\n    if scan(a, Ghost(t), 2, Ghost(1)) == 1 {\n        return 1;\n    }\n    scan(a, Ghost(t), 3, Ghost(2))\n}\n",
+        "fn call(x: u8) -> u8 {\n    let ghost t = Seq::<u8>::empty();\n    let a = scan(x, Ghost(t), 1, Ghost(0));\n    scan(a, Ghost(t), 3, Ghost(2))\n}\n",
     ));
     assert!(
         text.contains("#[verus_spec(r =>\n    with\n        Ghost(t): Ghost<Seq<u8>>,\n        Ghost(k): Ghost<int>\n    requires t.len() == 0,\n    ensures r == x,\n)]\nfn scan(x: u8, y: u8) -> u8 {"),
@@ -490,14 +483,6 @@ fn ghost_parameters_become_a_with_clause_and_their_calls_proof_with() {
     );
     assert!(
         text.contains("proof_with! { Ghost(t), Ghost(0) }\n    let a = scan(x, 1);"),
-        "{text}"
-    );
-    assert!(
-        text.contains("if #[cfg_attr(verus_keep_ghost, verus_spec(with Ghost(t), Ghost(1)))] scan(a, 2) == 1 {"),
-        "{text}"
-    );
-    assert!(
-        text.contains("proof_with! { Ghost(t), Ghost(2) }\n    scan(a, 3)"),
         "{text}"
     );
     assert_plain_outside(&text);
@@ -771,4 +756,16 @@ fn the_semicolon_expect_for_a_proof_block_goes_with_the_move() {
         "fn f(x: u8) {\n    x;\n}\n",
     ));
     assert!(kept.contains("semicolon_if_nothing_returned"), "{kept}");
+}
+
+#[test]
+fn a_call_with_ghost_arguments_inside_an_expression_stays() {
+    // An attribute on an expression is `stmt_expr_attributes`, which a normal
+    // build does not have: the caller stays, and with it the callee.
+    let text = out(concat!(
+        "fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>) -> u8 {\n    x\n}\n\n",
+        "fn call(x: u8) -> u8 {\n    let ghost t = Seq::<u8>::empty();\n    if scan(x, Ghost(t)) == 1 {\n        return 1;\n    }\n    x\n}\n",
+    ));
+    assert!(!text.contains("verus_spec(with"), "{text}");
+    assert!(text.contains("if scan(x, Ghost(t)) == 1 {"), "{text}");
 }
