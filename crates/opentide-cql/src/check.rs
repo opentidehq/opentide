@@ -185,7 +185,7 @@ pub(crate) fn diagnostics_with(
     let broken = Broken::new(errors);
     let mut out = Vec::new();
     let mut correlation = Correlation::default();
-    let mut schema = Schema::default();
+    let mut schema = Schema::new(source);
     // Checks that look upward read `ancestors` and `above`: a scan of
     // `ancestors` at every node makes a deeply nested query quadratic.
     let checks = |node: &SyntaxNode, ancestors: &[SyntaxNode], above: Above| {
@@ -204,10 +204,10 @@ pub(crate) fn diagnostics_with(
         // finding, not what the guess looks like. An `ERROR` node's checked
         // descendants are inside a broken node, so `Broken` finds them too
         // (`a_checked_node_under_an_error_node_is_broken`).
-        if (CHECKED.contains(&node.kind()) || Schema::reads(node.kind())) && broken.contains(node) {
+        if (CHECKED.contains(&node.kind()) || schema.reads(node.kind())) && broken.contains(node) {
             return;
         }
-        if Schema::reads(node.kind()) {
+        if schema.reads(node.kind()) {
             schema.see(node, above.negated, source, catalog);
         }
         match node.kind() {

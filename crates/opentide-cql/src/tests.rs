@@ -991,6 +991,21 @@ fn cps_a_near_miss_of_an_ecs_field_is_a_warning_with_the_field() {
 }
 
 #[test]
+fn cps_every_scope_tag_is_read_wherever_it_stands_and_however_quoted() {
+    // The reader skips a text that spells no scope tag; each tag of the scopes must open it.
+    cps_hit("process.nmae=x | #event.module=azure", "process.name");
+    cps_hit("\"#Vendor\"=okta process.nmae=x", "process.name");
+    cps_hit("#repo=\"my-parser\" process.nmae=x", "process.name");
+    assert_eq!(
+        field_findings("#event_simpleName=ProcessRollup2 | CommandLin=x").len(),
+        1
+    );
+    // A tag of another name is no scope, and a text with no tag at all reads nothing.
+    no_field_finding("process.nmae=x | #other=1");
+    no_field_finding("process.nmae=x");
+}
+
+#[test]
 fn cps_the_finding_is_at_the_field() {
     let source = "#Vendor=okta process.nmae=x";
     let d = analyze(source).diagnostics;
