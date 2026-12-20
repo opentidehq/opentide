@@ -456,6 +456,44 @@ fn a_large_expansion_stops_at_the_size_limit() {
 }
 
 #[test]
+fn an_argument_doubled_at_each_level_stops_at_the_size_limit() {
+    let prod = tenant("prod", "search");
+    // Each level calls the next with its argument twice: the text at the
+    // innermost level is 2^15 times the argument, with no call before it
+    // that the budget could stop at.
+    let levels = DEPTH_LIMIT;
+    let macros: Vec<Macro> = (0..levels)
+        .map(|i| {
+            if i + 1 < levels {
+                mac(
+                    &format!("m{i}"),
+                    &["a"],
+                    &format!("`m{}($a$ $a$)`", i + 1),
+                )
+            } else {
+                mac(&format!("m{i}"), &["a"], "$a$")
+            }
+        })
+        .collect();
+    let ws = workspace(macros);
+    let search = format!("`m0({})`", "x".repeat(100));
+    let out = expand(&search, &ws, &prod, &none);
+    assert!(
+        out.text.len() <= search.len() + SIZE_LIMIT,
+        "{} bytes from a search of {}",
+        out.text.len(),
+        search.len()
+    );
+    assert_eq!(out.text, search);
+    assert!(out.pieces.is_empty());
+    assert_eq!(
+        out.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["splunk_macro_depth"]
+    );
+    assert!(out.findings[0].message.contains("grows past"));
+}
+
+#[test]
 fn a_nested_unknown_call_is_reported_at_the_outermost_call_and_stays() {
     let prod = tenant("prod", "search");
     let ws = workspace(vec![mac("a", &[], "x `nope` `bad(`")]);

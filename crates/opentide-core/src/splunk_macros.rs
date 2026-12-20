@@ -26,20 +26,6 @@ use crate::datasets::occurs_at;
 
 use crate::Severity;
 
-/// How deep an expansion may nest: a call nested deeper is
-/// `splunk_macro_depth`.
-pub const DEPTH_LIMIT: usize = 16;
-
-/// How many calls the expansion of one search may expand, counting those a
-/// stop undoes: past it, the outermost call being expanded stops with
-/// `splunk_macro_depth`. Keeps a fan-out (each macro calling the next many
-/// times) from growing exponentially within [`DEPTH_LIMIT`].
-pub const CALL_LIMIT: usize = 10_000;
-
-/// How many bytes the expansion of one search may add to it: past it, the
-/// outermost call being expanded stops with `splunk_macro_depth`.
-pub const SIZE_LIMIT: usize = 1 << 20;
-
 /// The text an `iseval` macro's call stands for in an expansion, before its
 /// name: its result is computed by Splunk and unknown offline.
 pub const ISEVAL_PLACEHOLDER: &str = "opentide_iseval_";
@@ -48,6 +34,7 @@ pub const ISEVAL_PLACEHOLDER: &str = "opentide_iseval_";
 pub const NEUTRAL_ARGUMENT: &str = "opentide_arg";
 
 /// A macro's sharing: who can call it.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Sharing {
     /// Visible in its own app.
@@ -80,6 +67,7 @@ impl Sharing {
 }
 
 /// Where a macro a call resolves to is defined.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     /// An enabled `[[macros]]` entry of `platforms/splunk.toml`, by its
@@ -90,6 +78,7 @@ pub enum Origin {
 }
 
 /// One macro: an entry of the file, or a stanza of a tenant's snapshot.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Macro {
     /// The name, without the argument count.
@@ -163,6 +152,7 @@ pub fn stanza(name: &str, arity: usize) -> String {
 
 /// A Splunk tenant of `platforms/splunk.toml`: its name and the app its
 /// saved searches run in (`setup.app`, as written: a placeholder stays one).
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Tenant {
     /// The tenant's name.
@@ -570,6 +560,7 @@ fn split_arguments(list: &str) -> Result<Vec<String>, &'static str> {
 pub type Catalogue<'a> = &'a dyn Fn(&str) -> Vec<usize>;
 
 /// What a call resolves to on a tenant.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found<'a> {
     /// A macro of the file or of the tenant's snapshot.
@@ -579,6 +570,8 @@ pub enum Found<'a> {
 }
 
 /// Why a call does not resolve on a tenant.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unresolved {
     /// `splunk_macro_not_visible`, `_not_deployed`, `_arity` or `_unknown`.
@@ -885,6 +878,12 @@ fn byte_len(text: &String) -> usize {
     text.as_str().as_bytes().len()
 }
 
+/// The bytes of `text`, as [`byte_len`] counts them.
+#[verus_spec(r => ensures r == text.spec_bytes().len())]
+fn byte_len_str(text: &str) -> usize {
+    text.as_bytes().len()
+}
+
 /// Appends `definition[start..end]` to `out`.
 #[verus_spec(
     requires
@@ -1034,6 +1033,7 @@ fn reference_at(
 }
 
 /// A part of an expanded search that a call wrote.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
     /// Its bytes in [`Expanded::text`].
@@ -1045,6 +1045,8 @@ pub struct Piece {
 }
 
 /// A finding at a call of the search, from its resolution or expansion.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallFinding {
     /// The outermost call it is at, in the search.
@@ -1058,6 +1060,7 @@ pub struct CallFinding {
 }
 
 /// A search with its calls expanded on one tenant ([`expand`]).
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Expanded {
     /// The expanded search.
@@ -1108,221 +1111,553 @@ impl Expanded {
 /// The identity of a macro being expanded: (name, arity, app).
 type Identity = (String, usize, String);
 
-struct Expander<'a> {
-    workspace: &'a MacroWorkspace,
-    tenant: &'a Tenant,
-    catalogue: Catalogue<'a>,
-    /// The search's own length: [`SIZE_LIMIT`] counts what is added to it.
-    search: usize,
-    /// The calls expanded so far in the search, those undone by a stop too:
-    /// [`CALL_LIMIT`] bounds the work, not only what is kept.
-    spent: std::cell::Cell<usize>,
-}
-
 /// Why an outermost call is not expanded at all.
+#[verus_verify]
 struct Stop {
     code: &'static str,
     message: String,
 }
 
-impl Expander<'_> {
+/// What an expansion has spent so far.
+#[verus_verify]
+struct Expander<'a> {
+    resolver: Resolver<'a>,
+    /// The search's own length: the proofs' bound on every position of the
+    /// expanded text (`search + grown`), which no plain code reads.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "read by the proofs alone")
+    )]
+    search: usize,
+    /// The calls expanded so far in the search, those undone by a stop too:
+    /// [`CALL_LIMIT`] bounds the work, not only what is kept.
+    spent: usize,
+    /// The bytes of the macros' texts the expansion holds, each counted in
+    /// full when it is built: [`SIZE_LIMIT`] bounds what is built, and with it
+    /// what is written. A stop gives the outermost call's bytes back.
+    grown: usize,
+}
+
+/// What a search is resolved against: the workspace's macros and snapshots,
+/// the tenant and the bundled catalogue. Trusted (docs/internal/proofs.md):
+/// resolving a call (`resolve`, `pick`, the `BTreeMap` and `Arc` behind
+/// them) and writing a message (`format!`) are functions of their arguments
+/// and nothing else is claimed of them.
+#[verus_verify(external_body)]
+struct Resolver<'a> {
+    workspace: &'a MacroWorkspace,
+    tenant: &'a Tenant,
+    catalogue: Catalogue<'a>,
+}
+
+impl<'a> Resolver<'a> {
+    /// The resolver of `workspace`, `tenant` and `catalogue`: plain code,
+    /// since the catalogue's `dyn Fn` is outside what Verus reads.
+    fn new(
+        workspace: &'a MacroWorkspace,
+        tenant: &'a Tenant,
+        catalogue: Catalogue<'a>,
+    ) -> Resolver<'a> {
+        Resolver {
+            workspace,
+            tenant,
+            catalogue,
+        }
+    }
+}
+
+#[verus_verify]
+impl<'a> Resolver<'a> {
+    /// What the call (`name`, `arity`) resolves to on the tenant.
+    #[verus_verify(external_body)]
+    fn resolve(&self, name: &str, arity: usize) -> Result<Found<'a>, Unresolved> {
+        resolve(self.workspace, self.tenant, name, arity, self.catalogue)
+    }
+
+    /// The identity of `m` on the tenant: (name, arity, app).
+    #[verus_verify(external_body)]
+    fn identity(&self, m: &Macro) -> Identity {
+        (
+            m.name.clone(),
+            m.arity(),
+            m.app_on(&self.tenant.app).to_owned(),
+        )
+    }
+
+    /// Why the call to `stanza` is a cycle, down the `chain` of the macros
+    /// being expanded.
+    #[verus_verify(external_body)]
+    fn cycle(&self, chain: &Vec<String>, stanza: &str) -> Stop {
+        let mut path = chain.clone();
+        path.push(stanza.to_owned());
+        Stop {
+            code: crate::codes::SPLUNK_MACRO_CYCLE,
+            message: format!(
+                "the expansion of `{}` on tenant '{}' calls `{stanza}` again, which is being expanded",
+                path.join("` → `"),
+                self.tenant.name,
+            ),
+        }
+    }
+
+    /// Why the call to `stanza` nests too deep.
+    #[verus_verify(external_body)]
+    fn too_deep(&self, chain: &Vec<String>, stanza: &str) -> Stop {
+        Stop {
+            code: crate::codes::SPLUNK_MACRO_DEPTH,
+            message: format!(
+                "the expansion of `{}` on tenant '{}' nests deeper than {DEPTH_LIMIT} macros",
+                chain.first().map_or(stanza, String::as_str),
+                self.tenant.name
+            ),
+        }
+    }
+
+    /// Why the call to `stanza` is past the search's budget.
+    #[verus_verify(external_body)]
+    fn too_big(&self, chain: &Vec<String>, stanza: &str) -> Stop {
+        Stop {
+            code: crate::codes::SPLUNK_MACRO_DEPTH,
+            message: format!(
+                "the expansion of `{}` on tenant '{}' grows past {CALL_LIMIT} calls or {SIZE_LIMIT} bytes",
+                chain.first().map_or(stanza, String::as_str),
+                self.tenant.name
+            ),
+        }
+    }
+
+    /// `message`, naming the macros expanded down to it (`chain`) when it is
+    /// inside an expansion.
+    #[verus_verify(external_body)]
+    fn in_expansion(&self, chain: &Vec<String>, message: &str) -> String {
+        if chain.is_empty() {
+            message.to_owned()
+        } else {
+            format!("in the expansion of `{}`: {message}", chain.join("` → `"))
+        }
+    }
+}
+
+/// The code of a call that is no call. Trusted: a constant of
+/// `crate::codes`, which Verus does not read.
+#[verus_verify(external_body)]
+fn code_call() -> &'static str {
+    crate::codes::SPLUNK_MACRO_CALL
+}
+
+/// What an `iseval` macro's call stands for in the expansion. Trusted: a
+/// function of the macro's name.
+#[verus_verify(external_body)]
+fn iseval_text(name: &str) -> String {
+    format!("\"{ISEVAL_PLACEHOLDER}{name}\"")
+}
+
+/// Whether `identity` is among `stack`. Trusted: a comparison of tuples of
+/// strings and numbers, a function of its arguments.
+#[verus_verify(external_body)]
+fn on_stack(stack: &Vec<Identity>, identity: &Identity) -> bool {
+    stack.contains(identity)
+}
+
+/// The stanza of `m`. Trusted: a function of its argument.
+#[verus_verify(external_body)]
+fn stanza_of(m: &Macro) -> String {
+    m.stanza()
+}
+
+#[verus_verify]
+impl<'a> Expander<'a> {
     /// A call to a macro already being expanded is a cycle; one nested
-    /// deeper than [`DEPTH_LIMIT`], or one past the search's budget
-    /// ([`CALL_LIMIT`], [`SIZE_LIMIT`]), stops the expansion too.
+    /// deeper than [`DEPTH_LIMIT`], or one past the search's call budget
+    /// ([`CALL_LIMIT`]), stops the expansion too.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            stack@.len() <= DEPTH_LIMIT,
+        ensures
+            final(self).wf(),
+            final(self).grown == old(self).grown,
+            final(self).search == old(self).search,
+            r is Ok ==> stack@.len() < DEPTH_LIMIT && final(self).spent == old(self).spent + 1,
+            r is Err ==> final(self).spent == old(self).spent,
+    )]
     fn guard(
-        &self,
-        out: &Expanded,
-        stack: &[Identity],
-        chain: &[String],
+        &mut self,
+        stack: &Vec<Identity>,
+        chain: &Vec<String>,
         identity: &Identity,
         stanza: &str,
     ) -> Result<(), Stop> {
-        if stack.contains(identity) {
-            let mut path = chain.to_vec();
-            path.push(stanza.to_owned());
-            return Err(Stop {
-                code: crate::codes::SPLUNK_MACRO_CYCLE,
-                message: format!(
-                    "the expansion of `{}` on tenant '{}' calls `{stanza}` again, which is being expanded",
-                    path.join("` → `"),
-                    self.tenant.name,
-                ),
-            });
+        if on_stack(stack, identity) {
+            return Err(self.resolver.cycle(chain, stanza));
         }
         if stack.len() >= DEPTH_LIMIT {
-            return Err(Stop {
-                code: crate::codes::SPLUNK_MACRO_DEPTH,
-                message: format!(
-                    "the expansion of `{}` on tenant '{}' nests deeper than {DEPTH_LIMIT} macros",
-                    chain.first().map_or(stanza, String::as_str),
-                    self.tenant.name
-                ),
-            });
+            return Err(self.resolver.too_deep(chain, stanza));
         }
-        let added = out.text.len().saturating_sub(self.search);
-        if self.spent.get() >= CALL_LIMIT || added >= SIZE_LIMIT {
-            return Err(Stop {
-                code: crate::codes::SPLUNK_MACRO_DEPTH,
-                message: format!(
-                    "the expansion of `{}` on tenant '{}' grows past {CALL_LIMIT} calls or {SIZE_LIMIT} bytes",
-                    chain.first().map_or(stanza, String::as_str),
-                    self.tenant.name
-                ),
-            });
+        if self.spent >= CALL_LIMIT {
+            return Err(self.resolver.too_big(chain, stanza));
         }
-        self.spent.set(self.spent.get() + 1);
+        self.spent += 1;
         Ok(())
-    }
-
-    /// Writes `text` (a search, or a macro's substituted definition at
-    /// `depth`) to `out`, its calls expanded. `stack` holds the macros being
-    /// expanded, `chain` their stanzas; `outer` is the outermost call, for
-    /// pieces and findings.
-    fn write(
-        &self,
-        text: &str,
-        out: &mut Expanded,
-        stack: &mut Vec<Identity>,
-        chain: &mut Vec<String>,
-        outer: Option<&Range<usize>>,
-    ) -> Result<(), Stop> {
-        let mut copied = 0;
-        for scanned in calls(text) {
-            let span = scanned.span();
-            out.text
-                .push_str(text.get(copied..span.start).unwrap_or_default());
-            copied = span.end;
-            let written = text.get(span.clone()).unwrap_or_default();
-            let at = outer.cloned().unwrap_or_else(|| span.clone());
-            let call = match scanned {
-                Scanned::Malformed { message, .. } => {
-                    self.note(
-                        out,
-                        &at,
-                        chain,
-                        crate::codes::SPLUNK_MACRO_CALL,
-                        Severity::Error,
-                        &message,
-                    );
-                    out.text.push_str(written);
-                    continue;
-                }
-                Scanned::Call(call) => call,
-            };
-            let found = resolve(
-                self.workspace,
-                self.tenant,
-                &call.name,
-                call.arity(),
-                self.catalogue,
-            );
-            let m = match found {
-                Ok(Found::Macro(m)) => m,
-                Ok(Found::Catalogue) => {
-                    out.text.push_str(written);
-                    continue;
-                }
-                Err(unresolved) => {
-                    self.note(
-                        out,
-                        &at,
-                        chain,
-                        unresolved.code,
-                        unresolved.severity,
-                        &unresolved.message,
-                    );
-                    out.text.push_str(written);
-                    continue;
-                }
-            };
-            let identity: Identity = (
-                m.name.clone(),
-                m.arity(),
-                m.app_on(&self.tenant.app).to_owned(),
-            );
-            let stanza = m.stanza();
-            let mark = (out.text.len(), out.pieces.len(), out.findings.len());
-            let mut result = self.guard(out, stack, chain, &identity, &stanza);
-            if result.is_ok() {
-                chain.push(stanza);
-                stack.push(identity);
-                result = self.body(m, &call.args, out, stack, chain, &at);
-                stack.pop();
-                if result.is_ok() {
-                    out.pieces.push(Piece {
-                        range: mark.0..out.text.len(),
-                        call: at.clone(),
-                        chain: chain.clone(),
-                    });
-                }
-                chain.pop();
-            }
-            if let Err(stop) = result {
-                if outer.is_some() {
-                    return Err(stop);
-                }
-                // The outermost call stays as written.
-                out.text.truncate(mark.0);
-                out.pieces.truncate(mark.1);
-                out.findings.truncate(mark.2);
-                out.findings.push(CallFinding {
-                    span: at,
-                    code: stop.code,
-                    severity: Severity::Error,
-                    message: stop.message,
-                });
-                out.text.push_str(written);
-            }
-        }
-        out.text.push_str(text.get(copied..).unwrap_or_default());
-        Ok(())
-    }
-
-    /// Writes what a call to `m` with `args` expands to: an `iseval`
-    /// macro's placeholder, or its substituted definition with the calls in
-    /// it expanded (`m` is on top of `stack` and `chain`).
-    fn body(
-        &self,
-        m: &Macro,
-        args: &[String],
-        out: &mut Expanded,
-        stack: &mut Vec<Identity>,
-        chain: &mut Vec<String>,
-        at: &Range<usize>,
-    ) -> Result<(), Stop> {
-        if m.iseval {
-            out.text.push('"');
-            out.text.push_str(ISEVAL_PLACEHOLDER);
-            out.text.push_str(&m.name);
-            out.text.push('"');
-            return Ok(());
-        }
-        let body = substitute(&m.definition, &m.args, args);
-        self.write(&body, out, stack, chain, Some(at))
     }
 
     /// A finding at the outermost call `at`; inside an expansion, the
     /// message names the macros it is in.
+    #[verus_spec(
+        ensures
+            final(out).text == old(out).text,
+            final(out).pieces == old(out).pieces,
+    )]
     fn note(
         &self,
         out: &mut Expanded,
         at: &Range<usize>,
-        chain: &[String],
+        chain: &Vec<String>,
         code: &'static str,
         severity: Severity,
         message: &str,
     ) {
-        let message = if chain.is_empty() {
-            message.to_owned()
-        } else {
-            format!("in the expansion of `{}`: {message}", chain.join("` → `"))
-        };
+        let message = self.resolver.in_expansion(chain, message);
         out.findings.push(CallFinding {
-            span: at.clone(),
+            span: Range {
+                start: at.start,
+                end: at.end,
+            },
             code,
             severity,
             message,
         });
+    }
+
+    /// The macro `call` resolves to, when it is to be expanded: any finding
+    /// the resolution makes is noted, and the call stays as written when it
+    /// does not resolve or only the catalogue knows it.
+    #[verus_spec(
+        ensures
+            final(out).text == old(out).text,
+            final(out).pieces == old(out).pieces,
+    )]
+    fn resolve_call(
+        &self,
+        call: &Call,
+        out: &mut Expanded,
+        at: &Range<usize>,
+        chain: &Vec<String>,
+    ) -> Option<&'a Macro> {
+        match self.resolver.resolve(call.name.as_str(), call.args.len()) {
+            Ok(Found::Macro(m)) => Some(m),
+            Ok(Found::Catalogue) => None,
+            Err(unresolved) => {
+                self.note(
+                    out,
+                    at,
+                    chain,
+                    unresolved.code,
+                    unresolved.severity,
+                    unresolved.message.as_str(),
+                );
+                None
+            }
+        }
+    }
+
+    /// Writes `text` (a macro's substituted definition) to `out`, its calls
+    /// expanded. `stack` holds the macros being expanded, `chain` their
+    /// stanzas; `at` is the outermost call, for pieces and findings. A stop
+    /// is the caller's: `out` is a scratch the caller drops.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(stack)@.len() == old(chain)@.len(),
+            1 <= old(stack)@.len() <= DEPTH_LIMIT,
+            base + tl(*old(out)) + text.spec_bytes().len() <= old(self).search + old(self).grown,
+        ensures
+            final(self).wf(),
+            final(self).search == old(self).search,
+            final(self).spent >= old(self).spent,
+            final(self).grown >= old(self).grown,
+            final(stack)@ == old(stack)@,
+            final(chain)@ == old(chain)@,
+            r is Ok ==> {
+                &&& tl(*old(out)) <= tl(*final(out))
+                &&& tl(*final(out)) <= tl(*old(out)) + text.spec_bytes().len()
+                    + (final(self).grown - old(self).grown)
+                &&& final(out).pieces@.len() >= old(out).pieces@.len()
+                &&& final(out).pieces@.take(old(out).pieces@.len() as int) == old(out).pieces@
+                &&& pieces_in(
+                    final(out).pieces@,
+                    old(out).pieces@.len() as int,
+                    base + tl(*old(out)),
+                    base + tl(*final(out)),
+                    *at,
+                    old(chain)@.len() + 1,
+                )
+                &&& final(out).pieces@.len() - old(out).pieces@.len()
+                    <= final(self).spent - old(self).spent
+            },
+        decreases DEPTH_LIMIT - stack@.len(), 1int,
+    )]
+    fn write(
+        &mut self,
+        text: &str,
+        out: &mut Expanded,
+        base: usize,
+        stack: &mut Vec<Identity>,
+        chain: &mut Vec<String>,
+        at: &Range<usize>,
+    ) -> Result<(), Stop> {
+        proof! { vstd::utf8::encode_utf8_valid_utf8(text@); }
+        let scans = calls(text);
+        let size = byte_len_str(text);
+        proof! { vstd::utf8::is_char_boundary_start_end_of_seq(text.spec_bytes()); }
+        let mut copied = 0;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= scans@.len(),
+                size == text.spec_bytes().len(),
+                valid_utf8(text.spec_bytes()),
+                scans_ok(text.spec_bytes(), scans@),
+                copied == if i == 0 { 0int } else { scan_end(scans@[i - 1]) },
+                copied <= size,
+                is_char_boundary(text.spec_bytes(), copied as int),
+                is_char_boundary(text.spec_bytes(), size as int),
+                self.wf(),
+                self.search == old(self).search,
+                self.spent >= old(self).spent,
+                self.grown >= old(self).grown,
+                stack@ == old(stack)@,
+                chain@ == old(chain)@,
+                stack@.len() == chain@.len(),
+                stack@.len() <= DEPTH_LIMIT,
+                base + tl(*old(out)) + size <= self.search + old(self).grown,
+                tl(*old(out)) <= tl(*out),
+                tl(*out) <= tl(*old(out)) + copied + (self.grown - old(self).grown),
+                out.pieces@.len() >= old(out).pieces@.len(),
+                out.pieces@.take(old(out).pieces@.len() as int) == old(out).pieces@,
+                pieces_in(
+                    out.pieces@,
+                    old(out).pieces@.len() as int,
+                    base + tl(*old(out)),
+                    base + tl(*out),
+                    *at,
+                    old(chain)@.len() + 1,
+                ),
+                out.pieces@.len() - old(out).pieces@.len() <= self.spent - old(self).spent,
+            decreases scans@.len() - i,
+        ))]
+        while i < scans.len() {
+            let scanned = &scans[i];
+            let span = scanned.span();
+            proof! {
+                assert(scan_ok(text.spec_bytes(), scans@[i as int]));
+                assert(*scanned == scans@[i as int]);
+            }
+            proof_decl! {
+                let ghost before = out.pieces@;
+                let ghost hi0 = base + tl(*out);
+            }
+            push_cut(&mut out.text, text, copied, span.start);
+            copied = span.end;
+            match scanned {
+                Scanned::Malformed { message, .. } => {
+                    self.note(
+                        out,
+                        at,
+                        chain,
+                        code_call(),
+                        Severity::Error,
+                        message.as_str(),
+                    );
+                    push_cut(&mut out.text, text, span.start, span.end);
+                    proof! {
+                        assert(out.pieces@ =~= before);
+                        assert(before.take(before.len() as int) =~= before);
+                        lemma_pieces_extend(before, out.pieces@, old(out).pieces@.len() as int, base + tl(*old(out)), hi0, base + tl(*out), *at, old(chain)@.len() + 1, base + tl(*old(out)));
+                    }
+                }
+                Scanned::Call(call) => match self.resolve_call(call, out, at, chain) {
+                    None => {
+                        push_cut(&mut out.text, text, span.start, span.end);
+                        proof! {
+                            assert(out.pieces@ =~= before);
+                            assert(before.take(before.len() as int) =~= before);
+                            lemma_pieces_extend(before, out.pieces@, old(out).pieces@.len() as int, base + tl(*old(out)), hi0, base + tl(*out), *at, old(chain)@.len() + 1, base + tl(*old(out)));
+                        }
+                    }
+                    Some(m) => {
+                        proof_decl! { let ghost lo2 = base + tl(*out); }
+                        self.expand_call(m, &call.args, out, base, stack, chain, at)?;
+                        proof! {
+                            lemma_pieces_extend(before, out.pieces@, old(out).pieces@.len() as int, base + tl(*old(out)), hi0, base + tl(*out), *at, old(chain)@.len() + 1, lo2);
+                        }
+                    }
+                },
+            }
+            i += 1;
+        }
+        push_cut(&mut out.text, text, copied, size);
+        Ok(())
+    }
+
+    /// Expands the call to `m` with `args` into `out`, whose text starts at
+    /// `base` of the expanded search: the macro's text is written to a
+    /// scratch of its own, which `out` takes whole (with its piece and the
+    /// pieces and findings in it) when the macro expands, and drops, `out`
+    /// as it was, when it stops.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(stack)@.len() == old(chain)@.len(),
+            old(stack)@.len() <= DEPTH_LIMIT,
+            base + tl(*old(out)) <= old(self).search + old(self).grown,
+        ensures
+            final(self).wf(),
+            final(self).search == old(self).search,
+            final(self).spent >= old(self).spent,
+            final(stack)@ == old(stack)@,
+            final(chain)@ == old(chain)@,
+            r is Err ==> {
+                &&& *final(out) == *old(out)
+                &&& final(self).grown == old(self).grown
+            },
+            r is Ok ==> {
+                &&& 0 <= tl(*final(out)) - tl(*old(out)) <= final(self).grown - old(self).grown
+                &&& final(out).pieces@.len() > old(out).pieces@.len()
+                &&& final(out).pieces@.take(old(out).pieces@.len() as int) == old(out).pieces@
+                &&& pieces_in(
+                    final(out).pieces@,
+                    old(out).pieces@.len() as int,
+                    base + tl(*old(out)),
+                    base + tl(*final(out)),
+                    *at,
+                    old(chain)@.len() + 1,
+                )
+                &&& final(out).pieces@.len() - old(out).pieces@.len()
+                    <= final(self).spent - old(self).spent
+            },
+        decreases DEPTH_LIMIT - stack@.len(), 0int,
+    )]
+    fn expand_call(
+        &mut self,
+        m: &Macro,
+        args: &Vec<String>,
+        out: &mut Expanded,
+        base: usize,
+        stack: &mut Vec<Identity>,
+        chain: &mut Vec<String>,
+        at: &Range<usize>,
+    ) -> Result<(), Stop> {
+        let identity = self.resolver.identity(m);
+        let stanza = stanza_of(m);
+        self.guard(stack, chain, &identity, stanza.as_str())?;
+        let grown = self.grown;
+        let start = base + byte_len(&out.text);
+        let mut inner = Expanded {
+            text: String::new(),
+            pieces: Vec::new(),
+            findings: Vec::new(),
+        };
+        chain.push(stanza);
+        stack.push(identity);
+        let result = self.fill(m, args, &mut inner, start, stack, chain, at);
+        stack.pop();
+        if let Err(stop) = result {
+            chain.pop();
+            self.grown = grown;
+            return Err(stop);
+        }
+        let end = start + byte_len(&inner.text);
+        proof_decl! {
+            let ghost pieces0 = out.pieces@;
+            let ghost inner_pieces = inner.pieces@;
+            let ghost text0 = out.text@;
+        }
+        proof! { vstd::utf8::encode_utf8_concat(out.text@, inner.text@); }
+        out.text.push_str(inner.text.as_str());
+        out.pieces.push(Piece {
+            range: Range { start, end },
+            call: Range {
+                start: at.start,
+                end: at.end,
+            },
+            chain: chain.clone(),
+        });
+        chain.pop();
+        proof_decl! { let ghost pieces1 = out.pieces@; }
+        out.pieces.append(&mut inner.pieces);
+        out.findings.append(&mut inner.findings);
+        proof! {
+            assert(out.pieces@ =~= pieces1 + inner_pieces);
+            assert(out.pieces@.take(pieces0.len() as int) =~= pieces0);
+            assert(*at == Range { start: at.start, end: at.end });
+        }
+        Ok(())
+    }
+
+    /// Writes what a call to `m` with `args` expands to into `out` (`m` is on
+    /// top of `stack` and `chain`): an `iseval` macro's placeholder, or its
+    /// substituted definition with the calls in it expanded.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(stack)@.len() == old(chain)@.len(),
+            1 <= old(stack)@.len() <= DEPTH_LIMIT,
+            base + tl(*old(out)) <= old(self).search + old(self).grown,
+        ensures
+            final(self).wf(),
+            final(self).search == old(self).search,
+            final(self).spent >= old(self).spent,
+            final(self).grown >= old(self).grown,
+            final(stack)@ == old(stack)@,
+            final(chain)@ == old(chain)@,
+            r is Ok ==> {
+                &&& 0 <= tl(*final(out)) - tl(*old(out)) <= final(self).grown - old(self).grown
+                &&& final(out).pieces@.len() >= old(out).pieces@.len()
+                &&& final(out).pieces@.take(old(out).pieces@.len() as int) == old(out).pieces@
+                &&& pieces_in(
+                    final(out).pieces@,
+                    old(out).pieces@.len() as int,
+                    base + tl(*old(out)),
+                    base + tl(*final(out)),
+                    *at,
+                    old(chain)@.len() + 1,
+                )
+                &&& final(out).pieces@.len() - old(out).pieces@.len()
+                    <= final(self).spent - old(self).spent
+            },
+        decreases DEPTH_LIMIT - stack@.len(), 2int,
+    )]
+    fn fill(
+        &mut self,
+        m: &Macro,
+        args: &Vec<String>,
+        out: &mut Expanded,
+        base: usize,
+        stack: &mut Vec<Identity>,
+        chain: &mut Vec<String>,
+        at: &Range<usize>,
+    ) -> Result<(), Stop> {
+        let room = SIZE_LIMIT - self.grown;
+        let body = if m.iseval {
+            Some(iseval_text(m.name.as_str()))
+        } else {
+            substitute_to(m.definition.as_str(), m.args.as_slice(), args.as_slice(), room)
+        };
+        let Some(body) = body else {
+            return Err(self.resolver.too_big(chain, ""));
+        };
+        let size = byte_len(&body);
+        if size > room {
+            return Err(self.resolver.too_big(chain, ""));
+        }
+        self.grown += size;
+        if m.iseval {
+            proof! { vstd::utf8::encode_utf8_concat(out.text@, body@); }
+            out.text.push_str(body.as_str());
+            return Ok(());
+        }
+        self.write(body.as_str(), out, base, stack, chain, at)
     }
 }
 
@@ -1334,6 +1669,9 @@ impl Expander<'_> {
 /// does not resolve, stays as written. A cycle, an expansion deeper than
 /// [`DEPTH_LIMIT`], or one past the search's budget ([`CALL_LIMIT`] calls,
 /// [`SIZE_LIMIT`] bytes) leaves its outermost call as written.
+///
+/// The proved work is [`expand_with`]'s; this builds the resolver the proofs
+/// treat as opaque and calls it.
 #[must_use]
 pub fn expand(
     search: &str,
@@ -1341,18 +1679,133 @@ pub fn expand(
     tenant: &Tenant,
     catalogue: Catalogue<'_>,
 ) -> Expanded {
-    let expander = Expander {
-        workspace,
-        tenant,
-        catalogue,
-        search: search.len(),
-        spent: std::cell::Cell::new(0),
+    expand_with(search, Resolver::new(workspace, tenant, catalogue))
+}
+
+/// [`expand`] over a `resolver`.
+///
+/// Proved, whatever the macros (cycles included): the expanded text is at
+/// most `SIZE_LIMIT` bytes longer than the search, there are at most
+/// `CALL_LIMIT` pieces, and each piece is at most `DEPTH_LIMIT` macros deep
+/// (the calls expanded, those a stop undoes too, are counted against
+/// `CALL_LIMIT`, and a call is expanded only below `DEPTH_LIMIT`). A search
+/// of more than half the bytes a `usize` counts is returned as it is: it
+/// cannot be held, and no sum of the expansion could be counted in it.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        tl(r) <= search.spec_bytes().len() + SIZE_LIMIT,
+        r.pieces@.len() <= CALL_LIMIT,
+        forall|i: int|
+            0 <= i < r.pieces@.len() ==> 1 <= (#[trigger] r.pieces@[i]).chain@.len()
+                <= DEPTH_LIMIT,
+)]
+fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
+    let size = byte_len_str(search);
+    if size > usize::MAX / 2 {
+        return Expanded {
+            text: search.to_owned(),
+            pieces: Vec::new(),
+            findings: Vec::new(),
+        };
+    }
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(search@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(search.spec_bytes());
+    }
+    proof! {
+        assert(SIZE_LIMIT == 1048576) by (compute);
+        assert(usize::MAX >= 0xFFFF_FFFF);
+    }
+    let mut expander = Expander {
+        resolver,
+        search: size,
+        spent: 0,
+        grown: 0,
     };
-    let mut out = Expanded::default();
-    // The outermost level never stops: a stop is caught at its call.
-    let _ = expander.write(search, &mut out, &mut Vec::new(), &mut Vec::new(), None);
-    out.pieces
-        .sort_by_key(|piece| (piece.range.start, piece.chain.len()));
+    let mut out = Expanded {
+        text: String::new(),
+        pieces: Vec::new(),
+        findings: Vec::new(),
+    };
+    let scans = calls(search);
+    let mut stack: Vec<Identity> = Vec::new();
+    let mut chain: Vec<String> = Vec::new();
+    let mut copied = 0;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= scans@.len(),
+            size == search.spec_bytes().len(),
+            valid_utf8(search.spec_bytes()),
+            scans_ok(search.spec_bytes(), scans@),
+            copied == if i == 0 { 0int } else { scan_end(scans@[i - 1]) },
+            copied <= size,
+            is_char_boundary(search.spec_bytes(), copied as int),
+            is_char_boundary(search.spec_bytes(), size as int),
+            expander.wf(),
+            expander.search == size,
+            stack@.len() == 0,
+            chain@.len() == 0,
+            tl(out) <= copied + expander.grown,
+            out.pieces@.len() <= expander.spent,
+            forall|k: int|
+                0 <= k < out.pieces@.len() ==> 1 <= (#[trigger] out.pieces@[k]).chain@.len()
+                    <= DEPTH_LIMIT,
+        decreases scans@.len() - i,
+    ))]
+    while i < scans.len() {
+        let scanned = &scans[i];
+        let span = scanned.span();
+        proof! {
+            assert(scan_ok(search.spec_bytes(), scans@[i as int]));
+            assert(*scanned == scans@[i as int]);
+        }
+        push_cut(&mut out.text, search, copied, span.start);
+        copied = span.end;
+        match scanned {
+            Scanned::Malformed { message, .. } => {
+                expander.note(
+                    &mut out,
+                    &span,
+                    &chain,
+                    code_call(),
+                    Severity::Error,
+                    message.as_str(),
+                );
+                push_cut(&mut out.text, search, span.start, span.end);
+            }
+            Scanned::Call(call) => match expander.resolve_call(call, &mut out, &span, &chain) {
+                None => push_cut(&mut out.text, search, span.start, span.end),
+                Some(m) => {
+                    let result = expander.expand_call(
+                        m,
+                        &call.args,
+                        &mut out,
+                        0,
+                        &mut stack,
+                        &mut chain,
+                        &span,
+                    );
+                    if let Err(stop) = result {
+                        // The outermost call stays as written.
+                        out.findings.push(CallFinding {
+                            span: Range {
+                                start: span.start,
+                                end: span.end,
+                            },
+                            code: stop.code,
+                            severity: Severity::Error,
+                            message: stop.message,
+                        });
+                        push_cut(&mut out.text, search, span.start, span.end);
+                    }
+                }
+            },
+        }
+        i += 1;
+    }
+    push_cut(&mut out.text, search, copied, size);
     out
 }
 
@@ -1421,6 +1874,20 @@ fn walk(
 mod tests;
 
 verus! {
+
+/// How deep an expansion may nest: a call nested deeper is
+/// `splunk_macro_depth`.
+pub const DEPTH_LIMIT: usize = 16;
+
+/// How many calls the expansion of one search may expand, counting those a
+/// stop undoes: past it, the outermost call being expanded stops with
+/// `splunk_macro_depth`. Keeps a fan-out (each macro calling the next many
+/// times) from growing exponentially within [`DEPTH_LIMIT`].
+pub const CALL_LIMIT: usize = 10_000;
+
+/// How many bytes the expansion of one search may add to it: past it, the
+/// outermost call being expanded stops with `splunk_macro_depth`.
+pub const SIZE_LIMIT: usize = 1 << 20;
 
 /// The first byte a scan covers.
 pub open spec fn scan_start(s: Scanned) -> int {
@@ -1725,6 +2192,72 @@ proof fn lemma_step_keep(bytes: Seq<u8>, open: int, names: Seq<Seq<u8>>, values:
     let t = bytes.skip(open);
     assert(t.skip(1) =~= bytes.skip(open + 1));
     assert(t[0] == 36u8);
+}
+
+/// The bytes of an expanded text.
+pub open spec fn tl(e: Expanded) -> int {
+    encode_utf8(e.text@).len() as int
+}
+
+impl<'a> Expander<'a> {
+    /// The budgets hold, and `search`'s length leaves room for every sum the
+    /// expansion makes: positions in the expanded text are at most
+    /// `search + grown`.
+    spec fn wf(self) -> bool {
+        &&& self.spent <= CALL_LIMIT
+        &&& self.grown <= SIZE_LIMIT
+        &&& self.search + 2 * SIZE_LIMIT <= usize::MAX
+    }
+}
+
+/// A piece a call at `at` wrote into the text from `lo` to `hi`, at least
+/// `depth` macros deep (and at most [`DEPTH_LIMIT`]).
+pub open spec fn piece_in(p: Piece, lo: int, hi: int, at: Range<usize>, depth: nat) -> bool {
+    &&& lo <= p.range.start <= p.range.end <= hi
+    &&& p.call == at
+    &&& depth <= p.chain@.len() <= DEPTH_LIMIT
+}
+
+/// Every piece of `ps` from `from` on is `piece_in`.
+pub open spec fn pieces_in(
+    ps: Seq<Piece>,
+    from: int,
+    lo: int,
+    hi: int,
+    at: Range<usize>,
+    depth: nat,
+) -> bool {
+    forall|i: int| from <= i < ps.len() ==> piece_in(#[trigger] ps[i], lo, hi, at, depth)
+}
+
+/// Pieces already `piece_in` a text stay so when the text grows, and pieces
+/// added in the grown part join them.
+proof fn lemma_pieces_extend(
+    ps1: Seq<Piece>,
+    ps2: Seq<Piece>,
+    from: int,
+    lo: int,
+    hi1: int,
+    hi2: int,
+    at: Range<usize>,
+    depth: nat,
+    lo2: int,
+)
+    requires
+        0 <= from <= ps1.len() <= ps2.len(),
+        ps2.take(ps1.len() as int) == ps1,
+        pieces_in(ps1, from, lo, hi1, at, depth),
+        pieces_in(ps2, ps1.len() as int, lo2, hi2, at, depth),
+        lo <= lo2,
+        hi1 <= hi2,
+    ensures
+        pieces_in(ps2, from, lo, hi2, at, depth),
+{
+    assert forall|i: int| from <= i < ps2.len() implies piece_in(#[trigger] ps2[i], lo, hi2, at, depth) by {
+        if i < ps1.len() {
+            assert(ps2[i] == ps1[i]);
+        }
+    }
 }
 
 } // verus!
