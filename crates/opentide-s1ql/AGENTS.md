@@ -52,6 +52,8 @@ opentide-analysis (`ENGINES`) and the hosts by the language's wiring change, not
   catalogued one, suggested through `opentide_core::suggest::best`. It is reported only for a
   whole path (no accessor, no escape, no hyphen join), and a one-segment name only where a
   comparison's left side or `any()`/`all()` makes it a field: a bare word is a text search.
-  A name under a catalogued object prefix that is not a near miss of a sibling gets nothing.
+  When the name's first segment (before its first `.`) is the first segment of a catalogued
+  field, only the fields under that segment are candidates: `osSrc.process.pid` is the OS-source
+  process's own field, two edits from `src.process.pid` and not a typo of it.
 - The nesting floor is 1,000 levels on a 1 MB stack, held by `tests/parser_depth.rs`; a change to
   the grammar's recursion is measured there first.

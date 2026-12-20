@@ -103,7 +103,9 @@ diagnostics: third-party sources carry fields of their own, and the catalogues m
 for the four the specification names (`s1ql_hyphen_field`, `s1ql_event_type_case`,
 `s1ql_unknown_function` and the hint `s1ql_field_near_miss`). A field that is not catalogued and
 is one edit (two from 16 characters) from a catalogued one gets that hint, with the catalogued
-name as its suggestion; any other unknown field gets no finding.
+name as its suggestion; any other unknown field gets no finding. A name whose first segment
+(`osSrc`, `src`) begins a catalogued field is compared only with the fields under it, so one
+process role is never a near miss of another.
 
 | Group | Codes |
 |-------|-------|

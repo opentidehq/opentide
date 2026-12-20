@@ -895,6 +895,10 @@ const fn near_miss_edits(len: usize) -> usize {
 /// field (the optimal string alignment distance over its characters, a swapped pair one edit,
 /// case significant); among those within the bound, [`opentide_core::suggest::best`] chooses.
 ///
+/// When the name's first segment (the text before its first `.`) is the first segment of a
+/// catalogued field, only the fields under that segment are candidates: `osSrc.process.pid` is a
+/// field of the OS-source process, two edits from `src.process.pid` and not a typo of it.
+///
 /// A one-segment name (no `.`, no `:`) is a field only where a comparison or `any()`/`all()`
 /// makes it one: elsewhere a bare word is a text search (`message` is catalogued, `messages` a
 /// word), so it is not a near miss of anything.
@@ -911,13 +915,24 @@ fn near_miss_field(field: &ast::Field, name: &str) -> Option<&'static str> {
     }
     let len = name.chars().count();
     let limit = near_miss_edits(len);
+    let root = first_segment(name);
+    let rooted = catalog
+        .fields
+        .iter()
+        .any(|f| first_segment(&f.name) == root);
     let near = catalog
         .fields
         .iter()
         .map(|f| f.name.as_str())
+        .filter(|candidate| !rooted || first_segment(candidate) == root)
         .filter(|candidate| candidate.chars().count().abs_diff(len) <= limit)
         .filter(|candidate| strsim::osa_distance(candidate, name) <= limit);
     opentide_core::suggest::best(name, near)
+}
+
+/// The text of a field path before its first `.`: the whole path when it has none.
+fn first_segment(path: &str) -> &str {
+    path.split_once('.').map_or(path, |(first, _)| first)
 }
 
 /// Whether the field is where a name can only be a field: the left side of a comparison, or an

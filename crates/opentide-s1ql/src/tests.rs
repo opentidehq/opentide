@@ -1372,3 +1372,37 @@ fn the_debug_hooks_describe_the_tree() {
     assert!(debug_tree("a = 1").starts_with("QUERY@0..5"));
     assert!(!debug_lex("a = 1").is_empty());
 }
+
+#[test]
+fn sentinelones_real_fields_beyond_the_tables_are_not_near_misses() {
+    // The OS-source process role (`osSrc.process.*`) is two edits from `src.process.*`: a role of
+    // its own, catalogued, and never a typo of the other (#4133 review).
+    for name in [
+        "osSrc.process.name",
+        "osSrc.process.cmdline",
+        "osSrc.process.storyline.id",
+        "osSrc.process.parent.image.sha256",
+        "src.process.netConnCount",
+    ] {
+        assert!(Catalog::cached().field(name).is_some(), "{name}");
+        assert_clean(&format!("{name} = 'x'"));
+    }
+    // A field of one root is compared with the fields of that root only: neither an uncatalogued
+    // `osSrc` field nor an uncatalogued `src` twin of a catalogued `osSrc` field is a near miss.
+    assert_clean("osSrc.process.pid = 1");
+    assert_clean("osSrc.process.integrityLevel = 'x'");
+    assert_clean("src.process.image.md5 = 'x'");
+    assert_clean("src.process.parent.image.sha1 = 'x'");
+    // Within a root, a typo is still a hint; under an unknown root, every field is a candidate.
+    assert_near_miss(
+        "osSrc.process.nmae = 'x'",
+        "osSrc.process.nmae",
+        "osSrc.process.name",
+    );
+    assert_near_miss(
+        "scr.process.name = 'x'",
+        "scr.process.name",
+        "src.process.name",
+    );
+    assert_near_miss("Endpoint.name = 'x'", "Endpoint.name", "endpoint.name");
+}
