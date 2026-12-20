@@ -1194,3 +1194,12 @@ fn a_renamed_pair_makes_its_second_name_and_an_array_element_is_not_a_field() {
     no_field_finding("#Vendor=okta | related.usr[0]=x");
     cps_hit("#Vendor=okta | related.usr=x", "related.user");
 }
+
+#[test]
+fn a_pin_under_a_not_far_above_is_no_pin() {
+    no_field_finding("not (a=1 and (b=2 or (#Vendor=okta))) process.nmae=x");
+    cps_hit(
+        "(a=1 and (b=2 and (#Vendor=okta))) process.nmae=x",
+        "process.name",
+    );
+}

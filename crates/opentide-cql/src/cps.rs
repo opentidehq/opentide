@@ -135,18 +135,19 @@ impl Schema {
         )
     }
 
-    /// Reads one node of the walk; `ancestors` are the nodes above it, root first.
+    /// Reads one node of the walk; `negated` when a `not` filter or a negated
+    /// call stands above it (the walk's summary, so no node scans its ancestors).
     pub(crate) fn see(
         &mut self,
         node: &SyntaxNode,
-        ancestors: &[SyntaxNode],
+        negated: bool,
         source: &str,
         catalog: &Catalog,
     ) {
         match node.kind() {
             K::FIELD_FILTER => {
                 if let Some(filter) = ast::FieldFilter::cast(node.clone()) {
-                    self.filter(&filter, ancestors, source, catalog);
+                    self.filter(&filter, negated, source, catalog);
                 }
             }
             K::FUNCTION_CALL => {
@@ -205,7 +206,7 @@ impl Schema {
     fn filter(
         &mut self,
         filter: &ast::FieldFilter,
-        ancestors: &[SyntaxNode],
+        negated: bool,
         source: &str,
         catalog: &Catalog,
     ) {
@@ -217,7 +218,7 @@ impl Schema {
         let equals = filter.operator().is_some_and(|t| t.kind() == K::EQ);
         match field {
             ast::FilterOperand::Tag(_) | ast::FilterOperand::String(_) if name.starts_with('#') => {
-                if equals && !negated(ancestors) {
+                if equals && !negated {
                     self.pin(name, filter, source, catalog);
                 }
             }
@@ -400,13 +401,6 @@ impl Schema {
 
 fn is_event_name_field(name: &str) -> bool {
     name == "#event_simpleName" || name == "event_simpleName"
-}
-
-/// Whether a `not` or `!` stands above the node.
-fn negated(ancestors: &[SyntaxNode]) -> bool {
-    ancestors
-        .iter()
-        .any(|a| matches!(a.kind(), K::NOT_FILTER | K::NEGATED_FUNCTION_CALL))
 }
 
 /// `cql_unknown_field`: `name` at the root of CPS data is a near miss of an ECS field.
