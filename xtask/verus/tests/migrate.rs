@@ -826,3 +826,58 @@ fn a_ghost_result_that_is_not_a_name_is_bound_before_its_exit() {
         "{text}"
     );
 }
+
+#[test]
+fn another_crates_field_of_the_same_name_does_not_keep_a_private_ghost_field() {
+    let own = format!(
+        "{PRELUDE}verus! {{\n\npub struct Memo {{\n    n: usize,\n    reads: Ghost<int>,\n}}\n\nimpl Memo {{\n    pub fn new() -> (r: Self) {{\n        Memo {{ n: 0, reads: Ghost(0) }}\n    }}\n}}\n\n}}\n"
+    );
+    // Another crate names a `reads` and builds a `Memo`: its own, whose field
+    // is not this one's, since this one's are private.
+    let other = format!(
+        "{PRELUDE}verus! {{\n\nfn f(m: &mut Other) -> usize {{\n    m.reads = Ghost(1);\n    m.n\n}}\n\nfn g() -> Memo {{\n    Memo {{ n: 0, reads: Ghost(0) }}\n}}\n\n}}\n"
+    );
+    let texts = [Unit {
+        krate: "a",
+        text: &own,
+    }];
+    let world = [Unit {
+        krate: "b",
+        text: &other,
+    }];
+    let mut visible = Visible::new();
+    visible.insert("a".into(), BTreeSet::new());
+    visible.insert("b".into(), BTreeSet::from(["a".to_string()]));
+    let moved = migrate_scoped(&texts, &world, &visible).unwrap();
+    assert!(
+        moved[0].text.contains("#[verus_verify]\npub struct Memo"),
+        "{}",
+        moved[0].text
+    );
+    // With the fields public the other crate's literal builds this one.
+    let public = own.replace(
+        "    n: usize,\n    reads:",
+        "    pub n: usize,\n    pub reads:",
+    );
+    let texts = [Unit {
+        krate: "a",
+        text: &public,
+    }];
+    let kept = migrate_scoped(&texts, &world, &visible).unwrap();
+    assert!(kept[0].text.contains("pub struct Memo"), "{}", kept[0].text);
+    assert!(
+        !kept[0].text.contains("#[verus_verify]\npub struct Memo"),
+        "{}",
+        kept[0].text
+    );
+}
+
+#[test]
+fn a_semicolon_expect_among_other_lints_loses_only_that_lint() {
+    let text = out(concat!(
+        "#[expect(\n    clippy::too_many_lines,\n    clippy::semicolon_if_nothing_returned,\n    reason = \"the proof blocks are most of it\"\n)]\n",
+        "fn f(x: u8) -> u8 {\n    proof {\n        assert(x == x);\n    }\n    x\n}\n",
+    ));
+    assert!(text.contains("clippy::too_many_lines"), "{text}");
+    assert!(!text.contains("semicolon_if_nothing_returned"), "{text}");
+}

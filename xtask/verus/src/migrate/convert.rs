@@ -282,6 +282,17 @@ impl<'a> Converter<'a> {
                     {
                         // `proof!` is not the statement `proof { .. }` was.
                         edits.push(self.remove(&range));
+                    } else if is_fn
+                        && text.contains("clippy::semicolon_if_nothing_returned")
+                        && text.contains("proof")
+                        && let Some(part) = lint_part(text, "clippy::semicolon_if_nothing_returned")
+                    {
+                        // The same, one lint among others: the rest stays.
+                        edits.push(Edit::replace(
+                            range.start + part.start..range.start + part.end,
+                            "",
+                        ));
+                        first_other.get_or_insert(range.start);
                     } else {
                         first_other.get_or_insert(range.start);
                     }
@@ -1151,4 +1162,20 @@ fn describe(item: &Item) -> (String, String) {
         _ => ("an item".into(), "an item the tool does not know"),
     };
     (what, why.to_string())
+}
+
+/// Where `lint` stands in an `#[expect(a, b, reason = "..")]`, with its
+/// comma and the whitespace round it: a line of its own, or among others on
+/// one line.
+fn lint_part(attribute: &str, lint: &str) -> Option<std::ops::Range<usize>> {
+    for pattern in [
+        format!("    {lint},\n"),
+        format!("{lint}, "),
+        format!("{lint},\n"),
+    ] {
+        if let Some(at) = attribute.find(&pattern) {
+            return Some(at..at + pattern.len());
+        }
+    }
+    None
 }
