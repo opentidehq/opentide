@@ -1692,6 +1692,34 @@ pub fn expand(
     expand_with(search, Resolver::new(workspace, tenant, catalogue))
 }
 
+/// Appends `search[start..end]` to the text of `out`: the map from the
+/// expanded text to the search holds past it.
+#[verus_spec(
+    requires
+        start <= end <= search.spec_bytes().len(),
+        valid_utf8(search.spec_bytes()),
+        is_char_boundary(search.spec_bytes(), start as int),
+        is_char_boundary(search.spec_bytes(), end as int),
+        map_wf(old(out).pieces@, tl(*old(out)), start as int),
+    ensures
+        final(out).pieces == old(out).pieces,
+        tl(*final(out)) == tl(*old(out)) + (end - start),
+        map_wf(final(out).pieces@, tl(*final(out)), end as int),
+)]
+fn copy_into(out: &mut Expanded, search: &str, start: usize, end: usize) {
+    proof_decl! {
+        let ghost ps0 = out.pieces@;
+        let ghost t0 = tl(*out);
+    }
+    push_cut(&mut out.text, search, start, end);
+    proof! {
+        assert(tl(*out) == t0 + (end - start)) by {
+            assert(encode_utf8(out.text@).len() == encode_utf8(out.text@).len());
+        }
+        lemma_map_copy(ps0, t0, start as int, end - start);
+    }
+}
+
 /// [`expand`] over a `resolver`.
 ///
 /// Proved, whatever the macros (cycles included): the expanded text is at
@@ -1705,6 +1733,7 @@ pub fn expand(
 #[verus_spec(r =>
     ensures
         tl(r) <= search.spec_bytes().len() + SIZE_LIMIT,
+        map_wf(r.pieces@, tl(r), search.spec_bytes().len() as int),
         r.pieces@.len() <= CALL_LIMIT,
         forall|i: int|
             0 <= i < r.pieces@.len() ==> 1 <= (#[trigger] r.pieces@[i]).chain@.len()
@@ -1743,6 +1772,12 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
     let mut chain: Vec<String> = Vec::new();
     let mut copied = 0;
     let mut i = 0;
+    proof! {
+        assert(map_wf(out.pieces@, tl(out), 0int)) by {
+            assert(out.pieces@ =~= Seq::<Piece>::empty());
+            reveal_with_fuel(shift_of, 1);
+        }
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= scans@.len(),
@@ -1758,6 +1793,7 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
             stack@.len() == 0,
             chain@.len() == 0,
             tl(out) <= copied + expander.grown,
+            map_wf(out.pieces@, tl(out), copied as int),
             out.pieces@.len() <= expander.spent,
             forall|k: int|
                 0 <= k < out.pieces@.len() ==> 1 <= (#[trigger] out.pieces@[k]).chain@.len()
@@ -1771,8 +1807,9 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
             assert(scan_ok(search.spec_bytes(), scans@[i as int]));
             assert(*scanned == scans@[i as int]);
         }
-        push_cut(&mut out.text, search, copied, span.start);
+        copy_into(&mut out, search, copied, span.start);
         copied = span.end;
+        proof_decl! { let ghost ps0 = out.pieces@; }
         match scanned {
             Scanned::Malformed { message, .. } => {
                 expander.note(
@@ -1783,11 +1820,14 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
                     Severity::Error,
                     message.as_str(),
                 );
-                push_cut(&mut out.text, search, span.start, span.end);
+                copy_into(&mut out, search, span.start, span.end);
             }
             Scanned::Call(call) => match expander.resolve_call(call, &mut out, &span, &chain) {
-                None => push_cut(&mut out.text, search, span.start, span.end),
+                None => {
+                    copy_into(&mut out, search, span.start, span.end);
+                }
                 Some(m) => {
+                    proof_decl! { let ghost t1 = tl(out); }
                     let result = expander.expand_call(
                         m,
                         &call.args,
@@ -1797,6 +1837,12 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
                         &mut chain,
                         &span,
                     );
+                    if let Ok(()) = result {
+                        proof! {
+                            assert(span == Range { start: span.start, end: span.end });
+                            lemma_map_expand(ps0, out.pieces@, t1, tl(out), span.start, span.end);
+                        }
+                    }
                     if let Err(stop) = result {
                         // The outermost call stays as written.
                         out.findings.push(CallFinding {
@@ -1808,14 +1854,14 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
                             severity: Severity::Error,
                             message: stop.message,
                         });
-                        push_cut(&mut out.text, search, span.start, span.end);
+                        copy_into(&mut out, search, span.start, span.end);
                     }
                 }
             },
         }
         i += 1;
     }
-    push_cut(&mut out.text, search, copied, size);
+    copy_into(&mut out, search, copied, size);
     out
 }
 
