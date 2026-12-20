@@ -81,6 +81,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`cql_correlate_placement`](#cql_correlate_placement) | CQL correlate() stands where its reference forbids: after an aggregate or a source function, inside another function's arguments, or with an aggregate in its queries. |
 | [`cql_deprecated_function`](#cql_deprecated_function) | CrowdStrike's reference marks the CQL function deprecated. |
 | [`cql_duplicate_parameter`](#cql_duplicate_parameter) | A CQL function parameter is given more than once. |
+| [`cql_event_field_near_miss`](#cql_event_field_near_miss) | A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName. |
 | [`cql_event_function_after_aggregate`](#cql_event_function_after_aggregate) | A CQL eventSize(), eventInternals() or eventFieldCount() call comes after the first aggregate function, which LogScale refuses since 1.190. |
 | [`cql_free_text_after_aggregate`](#cql_free_text_after_aggregate) | A CQL free-text filter comes after the first aggregate function, which LogScale refuses since 1.190. |
 | [`cql_link_outside_correlate`](#cql_link_outside_correlate) | The CQL link operator &lt;=> appears outside the queries of correlate(), the only place it links fields. |
@@ -93,6 +94,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`cql_removed_function`](#cql_removed_function) | The CQL function was removed from LogScale and Next-Gen SIEM no longer runs it. |
 | [`cql_string_escape`](#cql_string_escape) | A CQL string has an escape LogScale does not translate; it keeps the backslash and the character. |
 | [`cql_unknown_event`](#cql_unknown_event) | The #event_simpleName value is not a Falcon sensor event the engine knows. |
+| [`cql_unknown_field`](#cql_unknown_field) | A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard. |
 | [`cql_unknown_function`](#cql_unknown_function) | No CQL function has this name; function names are matched without regard to case. |
 | [`cql_unknown_parameter`](#cql_unknown_parameter) | The CQL function has no parameter with this name. |
 | [`cql_unnamed_argument`](#cql_unnamed_argument) | A CQL function gets an argument without a name that it cannot take: a second one, or one when every parameter needs its name. |
@@ -2084,6 +2086,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
 
+## cql_event_field_near_miss
+
+A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName.
+
+Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
+
 ## cql_event_function_after_aggregate
 
 A CQL eventSize(), eventInternals() or eventFieldCount() call comes after the first aggregate function, which LogScale refuses since 1.190.
@@ -2263,6 +2281,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## cql_unknown_event
 
 The #event_simpleName value is not a Falcon sensor event the engine knows.
+
+Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
+
+## cql_unknown_field
+
+A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard.
 
 Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

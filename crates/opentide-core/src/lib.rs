@@ -4406,6 +4406,10 @@ pub mod codes {
             => "The CQL link operator <=> appears outside the queries of correlate(), the only place it links fields.";
         CQL_UNKNOWN_EVENT = "cql_unknown_event" suggests Replacement
             => "The #event_simpleName value is not a Falcon sensor event the engine knows.";
+        CQL_UNKNOWN_FIELD = "cql_unknown_field" suggests Replacement
+            => "A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard.";
+        CQL_EVENT_FIELD_NEAR_MISS = "cql_event_field_near_miss" suggests Replacement
+            => "A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName.";
         CQL_EVENT_FUNCTION_AFTER_AGGREGATE = "cql_event_function_after_aggregate"
             => "A CQL eventSize(), eventInternals() or eventFieldCount() call comes after the first aggregate function, which LogScale refuses since 1.190.";
         CQL_CORRELATE_PLACEMENT = "cql_correlate_placement"

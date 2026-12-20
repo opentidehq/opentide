@@ -50,7 +50,7 @@ One workspace (root `Cargo.toml`, one `Cargo.lock`). A crate depends only on cra
 
 - No `std::fs` in an engine crate's `src/`: `scripts/engine/check-io-free.sh` lists them (`opentide-core`, `-highlight`, `-parse`, `-ecs`, `-tide`, `-analysis`, `-schema` and every language crate), and a new language crate is added there. Tests may read the repo.
 - Do not rename a HighlightSpec capture. Adding one is a minor (`highlights/spec.toml` `[meta].version`).
-- CrowdStrike is CQL, checked against CrowdStrike's published grammar and function reference (`docs/engine/CQL.md`). Never report an unknown field, saved search, lookup file or repository as a finding: they live in the tenant.
+- CrowdStrike is CQL, checked against CrowdStrike's published grammar and function reference (`docs/engine/CQL.md`). Never report an unknown field, saved search, lookup file or repository as a finding: they live in the tenant (a near miss of a known ECS or Falcon event field is the one exception: `cps.rs`).
 - Control commands (`.show`, `.create`) parse so the engine can emit `kql_control_command_unsupported`. They are not valid detections.
 - Highlight tokenizes **authored** SPL. An implicit leading `| search` is not a source rewrite.
 - opentide LSP owns Tide diagnostics. Editor samples keep yamlls off `objects/**`.

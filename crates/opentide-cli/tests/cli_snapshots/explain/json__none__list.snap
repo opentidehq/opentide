@@ -285,6 +285,10 @@ exit: 0
       "meaning": "A CQL function parameter is given more than once."
     },
     {
+      "code": "cql_event_field_near_miss",
+      "meaning": "A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName."
+    },
+    {
       "code": "cql_event_function_after_aggregate",
       "meaning": "A CQL eventSize(), eventInternals() or eventFieldCount() call comes after the first aggregate function, which LogScale refuses since 1.190."
     },
@@ -331,6 +335,10 @@ exit: 0
     {
       "code": "cql_unknown_event",
       "meaning": "The #event_simpleName value is not a Falcon sensor event the engine knows."
+    },
+    {
+      "code": "cql_unknown_field",
+      "meaning": "A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard."
     },
     {
       "code": "cql_unknown_function",
