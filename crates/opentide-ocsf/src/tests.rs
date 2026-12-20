@@ -318,3 +318,66 @@ fn the_sibling_of_an_id_is_its_name() {
     assert_eq!(ok("activity_id").sibling(), Some("activity_name"));
     assert_eq!(ok("time").sibling(), None);
 }
+
+/// The screen of [`near_miss`] never rules out a candidate the alignment measure accepts: over
+/// every name of the root, with each single edit of it (and a pair of them), as the segment.
+#[test]
+fn the_letter_screen_never_rules_out_a_near_miss() {
+    let names: Vec<&str> = catalog()
+        .children("")
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert!(names.len() > 100);
+    let mut checked = 0;
+    for name in &names {
+        let chars: Vec<char> = name.chars().collect();
+        let mut variants: Vec<String> = Vec::new();
+        for i in 0..chars.len() {
+            // A deletion, a substitution, a swap of neighbours.
+            let mut v = chars.clone();
+            v.remove(i);
+            variants.push(v.iter().collect());
+            let mut v = chars.clone();
+            v[i] = 'q';
+            variants.push(v.iter().collect());
+            if i + 1 < chars.len() {
+                let mut v = chars.clone();
+                v.swap(i, i + 1);
+                variants.push(v.iter().collect());
+            }
+            // An insertion, and a second edit on top of the first.
+            let mut v = chars.clone();
+            v.insert(i, 'x');
+            variants.push(v.iter().collect());
+            let mut v = chars.clone();
+            v.remove(i);
+            if let Some(last) = v.last_mut() {
+                *last = 'z';
+            }
+            variants.push(v.iter().collect());
+        }
+        for segment in &variants {
+            let limit = if segment.len() >= 16 { 2 } else { 1 };
+            let letters = Letters::of(&segment.to_lowercase());
+            let distance = strsim::osa_distance(&name.to_lowercase(), &segment.to_lowercase());
+            if distance <= limit {
+                assert!(
+                    letters.within(&name.to_lowercase(), limit),
+                    "{segment:?} vs {name:?}: {distance} edits but screened out"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked}");
+    // A name that shares few letters is screened out; a non-ASCII one never is.
+    let letters = Letters::of("class_uid");
+    assert!(!letters.within("zzzzzzzzz", 1));
+    assert!(Letters::of("clässe").within("zzzzzz", 1));
+    assert!(letters.within("class_uid", 1));
+    // The screen's own bound is one edit per unmatched letter.
+    assert!(letters.within("class_uix", 1));
+    assert!(!letters.within("class_uxx", 1));
+    assert!(letters.within("class_uxx", 2));
+}

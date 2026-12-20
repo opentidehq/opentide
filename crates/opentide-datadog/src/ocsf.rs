@@ -76,7 +76,14 @@ pub(crate) struct Issue {
 /// is one worth checking: no escape, no wildcard, no empty segment (a path being typed).
 fn path_of(text: &str) -> Option<&str> {
     let path = text.strip_prefix(PREFIX)?;
-    let plain = !path.contains(['\\', '*', '?']) && path.split('.').all(|s| !s.is_empty());
+    // No escape, no wildcard; and no empty segment: nothing before the first dot or after the
+    // last, no two dots in a row, and something at all.
+    let bytes = path.as_bytes();
+    let plain = !bytes.is_empty()
+        && !bytes.iter().any(|b| matches!(b, b'\\' | b'*' | b'?'))
+        && bytes.first() != Some(&b'.')
+        && bytes.last() != Some(&b'.')
+        && !bytes.windows(2).any(|pair| pair == b"..");
     plain.then_some(path)
 }
 
@@ -471,6 +478,27 @@ mod tests {
                     .all(|f| !f.code.starts_with("datadog_ocsf")),
             "{source}"
         );
+    }
+
+    #[test]
+    fn path_of_reads_a_plain_path_and_nothing_being_typed() {
+        use super::path_of;
+        assert_eq!(path_of("@ocsf.a"), Some("a"));
+        assert_eq!(path_of("@ocsf.src_endpoint.ip"), Some("src_endpoint.ip"));
+        for text in [
+            "@ocsf.",
+            "@ocsf..a",
+            "@ocsf.a.",
+            "@ocsf.a..b",
+            "@ocsf.a.\\b",
+            "@ocsf.a*",
+            "@ocsf.a?b",
+            "@ocsf.*",
+            "ocsf.a",
+            "@other.a",
+        ] {
+            assert_eq!(path_of(text), None, "{text}");
+        }
     }
 
     #[test]

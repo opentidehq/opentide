@@ -469,6 +469,54 @@ impl Catalog {
     }
 }
 
+/// The letters (bytes) of an ASCII name with their counts, to rule out a candidate that no more
+/// than `limit` edits can reach before the alignment is measured.
+struct Letters {
+    /// Whether the name is ASCII: any other is never ruled out.
+    ascii: bool,
+    counts: [u8; 128],
+}
+
+impl Letters {
+    fn of(name: &str) -> Self {
+        let mut counts = [0u8; 128];
+        // A count past a byte is no name's: such a name is never screened.
+        let ascii = name.is_ascii() && u8::try_from(name.len()).is_ok();
+        if ascii {
+            for &b in name.as_bytes() {
+                if let Some(n) = counts.get_mut(usize::from(b)) {
+                    *n = n.saturating_add(1);
+                }
+            }
+        }
+        Self { ascii, counts }
+    }
+
+    /// Whether `candidate` can be within `limit` optimal-alignment edits of the name: false only
+    /// when more than `limit` of its letters have no counterpart in the name, which no sequence
+    /// of `limit` edits (an insertion, a substitution, a deletion or a swap of neighbours) can
+    /// leave: each edit makes at most one letter of the candidate unmatched.
+    fn within(&self, candidate: &str, limit: usize) -> bool {
+        if !self.ascii || !candidate.is_ascii() {
+            return true;
+        }
+        let mut left = self.counts;
+        let mut unmatched = 0;
+        for &b in candidate.as_bytes() {
+            match left.get_mut(usize::from(b)) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => {
+                    unmatched += 1;
+                    if unmatched > limit {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
 /// The near miss of `segment` among `candidates`: the house threshold of the engines' near-miss
 /// checks (one edit, two from sixteen characters, a transposition one edit, the case ignored),
 /// and the shared ordering of [`opentide_core::suggest::best`] among the candidates within it.
@@ -479,9 +527,21 @@ pub fn near_miss<'a>(
 ) -> Option<&'a str> {
     let limit = if segment.len() >= 16 { 2 } else { 1 };
     let lowered = segment.to_lowercase();
+    // The letters of the segment, counted once for every candidate's screen.
+    let letters = Letters::of(&lowered);
+    // One buffer for every candidate's lower case, instead of a string each.
+    let mut folded = String::new();
     let near = candidates.into_iter().filter(|candidate| {
-        candidate.len().abs_diff(segment.len()) <= limit
-            && strsim::osa_distance(&candidate.to_lowercase(), &lowered) <= limit
+        if candidate.len().abs_diff(segment.len()) > limit {
+            return false;
+        }
+        folded.clear();
+        if candidate.is_ascii() {
+            folded.extend(candidate.chars().map(|c| c.to_ascii_lowercase()));
+        } else {
+            folded.push_str(&candidate.to_lowercase());
+        }
+        letters.within(&folded, limit) && strsim::osa_distance(&folded, &lowered) <= limit
     });
     opentide_core::suggest::best(segment, near)
 }
