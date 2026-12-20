@@ -801,7 +801,7 @@ fn substitute_to(
         assert(bytes@ == encode_utf8(definition@));
         assert(bytes@.skip(0) =~= bytes@);
     }
-    let mut out = crate::std_specs::string_with_capacity(if definition.len() < cap {
+    let mut out = String::with_capacity(if definition.len() < cap {
         definition.len()
     } else {
         cap

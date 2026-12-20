@@ -109,7 +109,6 @@ impl Frame {
 
 /// The character `c` as `scalar` the pattern's code point: a surrogate, which RE2 reads and
 /// `regex` has no character for, is U+FFFD.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         (code < 0xD800 || (0xDFFF < code && code <= 0x10FFFF)) ==> r as u32 == code,
@@ -119,7 +118,7 @@ fn scalar(code: u32) -> char {
 }
 
 /// Whether `c` is a character of a group's name (`char::is_alphanumeric` or `_`).
-#[verus_verify(external_body)]
+#[verus_verify]
 fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }

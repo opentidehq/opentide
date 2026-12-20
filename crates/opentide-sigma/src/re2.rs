@@ -20,9 +20,10 @@
 //! One pass over the pattern's characters, with the groups on a stack of its own (never the
 //! call stack): any nesting depth is the heap's. The reader is `opentide_core::re2::read`, proved
 //! once for Sigma, Exabeam and YARA-L (#4121); this module is Sigma's side of it: what only the
-//! host knows (a script `regex` has), and RE2's own words for what the reader refuses.
+//! host knows (a script `regex` has), and RE2's own words for what the reader refuses. The proof
+//! is the reader's, in `opentide_core::re2`; nothing of this module is verified code.
 //!
-//! Verus: proved in #4121 (the reader, `opentide_core::re2`)
+//! Verus: proved in #4121
 
 use opentide_core::re2::{self, Fault, Scripts};
 use std::collections::HashMap;
