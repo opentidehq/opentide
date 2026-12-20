@@ -1,0 +1,44 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  condition:\n    for any i in (1, \"a\") : (i == 1)\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_type",
+        "severity": "error",
+        "range": "2:21-2:24",
+        "message": "a loop enumerates values of one type: this is a string, the first is an integer"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:11 keyword",
+      "1:11-1:12 punctuation.delimiter",
+      "2:4-2:7 keyword",
+      "2:8-2:11 keyword",
+      "2:12-2:13 variable",
+      "2:14-2:16 keyword",
+      "2:17-2:18 punctuation.bracket",
+      "2:18-2:19 number",
+      "2:19-2:20 punctuation.delimiter",
+      "2:21-2:24 string",
+      "2:24-2:25 punctuation.bracket",
+      "2:26-2:27 punctuation.delimiter",
+      "2:28-2:29 punctuation.bracket",
+      "2:29-2:30 variable",
+      "2:31-2:33 operator",
+      "2:34-2:35 number",
+      "2:35-2:36 punctuation.bracket",
+      "3:0-3:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

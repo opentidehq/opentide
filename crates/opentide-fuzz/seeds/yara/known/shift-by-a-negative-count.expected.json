@@ -1,0 +1,37 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  condition:\n    (1 << -1) > 0\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_number_out_of_range",
+        "severity": "error",
+        "range": "2:5-2:12",
+        "message": "a negative shift in `1 << -1`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:11 keyword",
+      "1:11-1:12 punctuation.delimiter",
+      "2:4-2:5 punctuation.bracket",
+      "2:5-2:6 number",
+      "2:7-2:9 operator",
+      "2:10-2:11 operator",
+      "2:11-2:12 number",
+      "2:12-2:13 punctuation.bracket",
+      "2:14-2:15 operator",
+      "2:16-2:17 number",
+      "3:0-3:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

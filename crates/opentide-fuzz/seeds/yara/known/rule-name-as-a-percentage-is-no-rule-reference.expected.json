@@ -1,0 +1,42 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule a {\n  condition:\n    true\n}\n\nrule b {\n  condition:\n    a% of (a)\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_type",
+        "severity": "error",
+        "range": "7:4-7:5",
+        "message": "a percentage is an integer, not a boolean"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:11 keyword",
+      "1:11-1:12 punctuation.delimiter",
+      "2:4-2:8 boolean",
+      "3:0-3:1 punctuation.bracket",
+      "5:0-5:4 keyword",
+      "5:5-5:6 type",
+      "5:7-5:8 punctuation.bracket",
+      "6:2-6:11 keyword",
+      "6:11-6:12 punctuation.delimiter",
+      "7:4-7:5 variable",
+      "7:5-7:6 operator",
+      "7:7-7:9 keyword",
+      "7:10-7:11 punctuation.bracket",
+      "7:11-7:12 type",
+      "7:12-7:13 punctuation.bracket",
+      "8:0-8:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

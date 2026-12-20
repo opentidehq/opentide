@@ -1,0 +1,28 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "sentinel",
+      "profile": "file"
+    },
+    "text": "cluster('help').database('Samples').StormEvents\n| take 1",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:7 function.builtin",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:14 string",
+      "0:14-0:15 punctuation.bracket",
+      "0:16-0:24 function.builtin",
+      "0:24-0:25 punctuation.bracket",
+      "0:25-0:34 string",
+      "0:34-0:35 punctuation.bracket",
+      "0:36-0:47 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:6 keyword",
+      "1:7-1:8 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
