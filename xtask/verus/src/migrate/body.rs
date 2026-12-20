@@ -221,16 +221,42 @@ impl<'a> Body<'a> {
             self.block("a result tuple with no position");
             return;
         };
-        let ghost = self.src.slice(&last).to_string();
+        let mut ghost = self.src.slice(&last).to_string();
+        // `|=` takes a pattern: a value that is not a name or a literal is
+        // bound first.
+        let mut decl = String::new();
+        if let Expr::Call(call) = elems[n - 1]
+            && let Expr::Path(path) = &*call.func
+            && path.path.is_ident("Ghost")
+            && call.args.len() == 1
+            && !matches!(call.args[0], Expr::Path(_) | Expr::Lit(_))
+            && let Some(inner) = self.src.range(&call.args[0])
+        {
+            decl = format!(
+                "proof_decl! {{ let ghost ghost_out = {}; }}",
+                self.src.slice(&inner)
+            );
+            ghost = "Ghost(ghost_out)".to_string();
+        }
         let (prefix, suffix) = if in_block && self.src.starts_line(whole.start) {
             let indent = self.src.indent_of(whole.start);
+            let decl = if decl.is_empty() {
+                decl
+            } else {
+                format!("{decl}\n{indent}")
+            };
             (
-                format!("proof_with! {{ |= {ghost} }}\n{indent}"),
+                format!("{decl}proof_with! {{ |= {ghost} }}\n{indent}"),
                 String::new(),
             )
         } else {
+            let decl = if decl.is_empty() {
+                decl
+            } else {
+                format!("{decl} ")
+            };
             (
-                format!("{{ proof_with! {{ |= {ghost} }} "),
+                format!("{{ {decl}proof_with! {{ |= {ghost} }} "),
                 " }".to_string(),
             )
         };
