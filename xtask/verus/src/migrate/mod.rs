@@ -13,7 +13,7 @@
 //! the tree back, so comments, doc comments and layout stay as written and
 //! the diff is only what moved. An item the tool cannot write safely stays in
 //! the block and is reported: the contract is never weakened to make an item
-//! move. What moves is read again as plain Rust ([`validate`]); the proof
+//! move. What moves is read again as plain Rust (`validate`); the proof
 //! count of the crate (`cargo xtask verify --compare`) and the build of the
 //! erased crate are the gates that it moved nothing else.
 
@@ -65,7 +65,7 @@ pub struct Migrated {
     /// The items that moved out.
     pub moved: usize,
     /// Whether a loop now carries a `#[cfg_attr(verus_keep_ghost, ..)]`
-    /// contract, which needs [`HYGIENE`] in the crate root.
+    /// contract, which needs `HYGIENE` in the crate root.
     pub loops: bool,
 }
 
@@ -269,7 +269,7 @@ fn plan_block(
     }))
 }
 
-/// `text`, a crate root, with [`HYGIENE`] before its first inner attribute
+/// `text`, a crate root, with `HYGIENE` before its first inner attribute
 /// (or its first item); `None` when it holds the attribute already.
 pub fn with_hygiene(text: &str) -> Option<String> {
     if text.contains("feature(proc_macro_hygiene)") {
