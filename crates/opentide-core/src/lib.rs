@@ -3819,6 +3819,7 @@ pub mod json;
 pub mod markdown;
 pub mod mask;
 pub mod node;
+pub mod re2;
 pub mod splunk_macros;
 pub mod suggest;
 pub mod sysdig;
