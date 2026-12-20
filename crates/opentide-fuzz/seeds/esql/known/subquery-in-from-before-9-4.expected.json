@@ -1,0 +1,41 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.1"
+    },
+    "text": "FROM (FROM logs | LIMIT 1), other",
+    "diagnostics": [
+      {
+        "code": "esql_unavailable",
+        "severity": "warning",
+        "range": "0:5-0:26",
+        "message": "a subquery in `FROM`: Elasticsearch 9.1 rejects it (it works on 9.4 to 9.6)"
+      },
+      {
+        "code": "esql_metadata_id",
+        "severity": "warning",
+        "range": "0:0-0:4",
+        "message": "non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)",
+        "suggestion": "METADATA _id, _version, _index"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 punctuation.bracket",
+      "0:6-0:10 keyword",
+      "0:11-0:15 type",
+      "0:16-0:17 operator.pipe",
+      "0:18-0:23 keyword",
+      "0:24-0:25 number",
+      "0:25-0:26 punctuation.bracket",
+      "0:26-0:27 punctuation.delimiter",
+      "0:28-0:33 type"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

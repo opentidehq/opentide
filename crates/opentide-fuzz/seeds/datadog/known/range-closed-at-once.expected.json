@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@b:[]",
+    "diagnostics": [
+      {
+        "code": "datadog_range",
+        "severity": "error",
+        "range": "0:4-0:5",
+        "message": "Datadog search syntax error near `]`: expected the range's lower bound"
+      }
+    ],
+    "tokens": [
+      "0:0-0:2 property",
+      "0:2-0:3 operator",
+      "0:3-0:4 punctuation.bracket",
+      "0:4-0:5 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
