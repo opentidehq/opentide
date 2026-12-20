@@ -1172,3 +1172,140 @@ def test_exclude_args_are_one_a_line(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert len(lines) == 2 and lines[0] == "--exclude-re"
     assert nm.main(["exclude-args", "--root", str(tmp_path / "nowhere")]) == 0
     assert capsys.readouterr().out == ""
+
+
+# --- The spec-gap night (#4122) ----------------------------------------------------------
+
+
+def spec_workspace(
+    tmp_path: Path, source: str = "#[verus_spec(ensures true)]\nfn proved() {}\n"
+) -> Path:
+    """A workspace whose crate `c` is verified, with a proof budget for it."""
+    workspace = tmp_path / "workspace"
+    (workspace / "xtask").mkdir(parents=True)
+    (workspace / "xtask" / "verus.toml").write_text(
+        '[crates]\nverified = ["c"]\n', encoding="utf-8"
+    )
+    (workspace / "crates" / "c" / "src").mkdir(parents=True)
+    (workspace / "crates" / "c" / "src" / "lib.rs").write_text(source, encoding="utf-8")
+    (workspace / "tests" / "bench").mkdir(parents=True)
+    (workspace / "tests" / "bench" / "verus.toml").write_text("[budget]\nc = 20.5\n", "utf-8")
+    return workspace
+
+
+def test_the_selection_is_the_exclusions_patterns_passed_as_re(tmp_path: Path) -> None:
+    workspace = spec_workspace(tmp_path)
+    patterns = nm.proved_exclusions(workspace)
+    assert len(patterns) == 1
+    assert nm.selection_args(workspace) == ["--re", patterns[0]]
+    assert nm.exclusion_args(workspace) == ["--exclude-re", patterns[0]]
+
+
+def test_exclude_args_select_prints_re_arguments_and_nothing_when_nothing_is_proved(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = spec_workspace(tmp_path)
+    assert nm.main(["exclude-args", "--select", "--root", str(workspace)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "--re" and lines[1].startswith("^crates/c/src/lib\\.rs:")
+    bare = spec_workspace(tmp_path / "bare", "fn plain() {}\n")
+    assert nm.main(["exclude-args", "--select", "--root", str(bare)]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_spec_gap_mutant_costs_its_crates_proof_and_its_tests(tmp_path: Path) -> None:
+    workspace = spec_workspace(tmp_path)
+    assert nm.spec_seeds(workspace) == {"c": round(20.5 + nm.DEFAULT_SECONDS, 1)}
+    # A crate the budgets do not know is planned at the default proof time.
+    (workspace / "tests" / "bench" / "verus.toml").write_text("[budget]\n", encoding="utf-8")
+    assert nm.spec_seeds(workspace) == {
+        "c": round(nm.SPEC_DEFAULT_PROOF_SECONDS + nm.DEFAULT_SECONDS, 1)
+    }
+    # The workspace's own: every verified crate has a seed.
+    assert set(nm.spec_seeds(ROOT)) == set(nm.verified_crates(ROOT))
+
+
+def test_the_spec_plan_lists_only_the_proved_mutants_from_its_own_state(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_100)
+    workspace = spec_workspace(tmp_path)
+    gh = FakeGh(
+        {
+            "repos/o/r/actions/artifacts": artifact_listing(),
+            "state": json.dumps({"schema": 2, "sha": base, "pending": {}, "costs": {}}),
+        }
+    )
+    seen: list[tuple[str, ...]] = []
+
+    def cargo(*argv: str) -> str:
+        seen.append(argv)
+        return json.dumps([entry("crates/c/src/lib.rs", 2, "replace proved with ()", package="c")])
+
+    outputs, summary = plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=False, kind="spec")
+    assert nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo, root=workspace) == 0
+    (listing,) = seen
+    assert "--re" in listing and "--exclude-re" not in listing
+    assert read_outputs(outputs)["count"] == "1" and read_outputs(outputs)["base"] == base
+    # Its own base: the artifact asked for is the spec night's, not the tests' night's.
+    asked = [call for call in gh.calls if call[0] == "api" and "artifacts" in call[1]]
+    assert "name=spec-gaps-state" in asked[0][1]
+    assert any(call[:2] == ("run", "download") and "spec-gaps-state" in call for call in gh.calls)
+    assert "Spec-gap mutants plan" in summary.read_text(encoding="utf-8")
+    # The shards are costed by proof time plus test time, not the tests' seeds alone.
+    shards = json.loads((tmp_path / "plan" / nm.SHARDS_FILE).read_text(encoding="utf-8"))
+    assert shards[0]["seconds"] == round(20.5 + nm.DEFAULT_SECONDS)
+
+
+def test_with_nothing_proved_the_spec_plan_lists_nothing_rather_than_everything(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty `--re` selects every mutant of the diff: the plan must not ask."""
+    commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_000 + DAY + 1)
+    workspace = spec_workspace(tmp_path, "fn plain() {}\n")
+
+    def cargo(*argv: str) -> str:
+        raise AssertionError("a plan with nothing proved lists no mutant")
+
+    outputs, _ = plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=True, kind="spec")
+    assert nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=cargo, root=workspace) == 0
+    assert read_outputs(outputs)["count"] == "0"
+
+
+def test_the_spec_report_files_spec_gap_issues_with_their_own_keys(
+    night: dict[str, Any],
+) -> None:
+    """The survivors of the spec night are mutants that verified and passed the tests: the
+    issues are titled "Spec gap", carry the spec marker, and a tests' issue holding the same
+    mutant under the other marker does not hide them."""
+    args = night["args"]
+    for index in (0, 1):
+        (args.shards / f"mutants-shard-{index}").rename(args.shards / f"spec-shard-{index}")
+    args.kind = "spec"
+    gh = FakeGh(issues=night["known"])  # a tests' issue: `mutants-keys`, not this night's marker
+    report(night, gh)
+    assert gh.issues, "the known tests' survivor does not hide the spec night's"
+    assert all(issue["title"].startswith("Spec gap: ") for issue in gh.issues)
+    assert all(issue["labels"] == ["mutants"] for issue in gh.issues)
+    for issue in gh.issues:
+        assert nm.SPEC.pattern.findall(issue["body"]) and not nm.KEY_MARKER.findall(issue["body"])
+        assert "cargo xtask verify" in issue["body"] and "mutants-spec-cargo.sh" in issue["body"]
+    summary = night["summary"].read_text(encoding="utf-8")
+    assert "## Spec-gap mutants" in summary and "verified and passed the tests" in summary
+
+
+def test_a_spec_gap_already_reported_is_not_filed_again(night: dict[str, Any]) -> None:
+    args = night["args"]
+    for index in (0, 1):
+        (args.shards / f"mutants-shard-{index}").rename(args.shards / f"spec-shard-{index}")
+    args.kind = "spec"
+    first = FakeGh(issues=night["known"])
+    report(night, first)
+    held = [issue["body"] for issue in first.issues]
+    second = FakeGh(issues=[*night["known"], *held])
+    report(night, second)
+    assert second.issues == []

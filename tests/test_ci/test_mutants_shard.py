@@ -194,3 +194,67 @@ def test_the_proved_functions_are_excluded_from_what_cargo_mutants_runs(
 def test_a_workspace_without_proofs_passes_no_exclusion(sandbox: dict[str, Path]) -> None:
     _, files = run_shard(sandbox, 0)
     assert "--exclude-re" not in files["seen"].read_text(encoding="utf-8")
+
+
+FAKE_MUTANTS = """#!/bin/sh
+# Stand-in for the `cargo-mutants` binary the spec-gap night runs directly (so that `$CARGO` is
+# the proof-then-tests wrapper): records what it saw.
+{
+  echo "CARGO=${CARGO-unset}"
+  echo "REAL=${OPENTIDE_REAL_CARGO-unset}"
+  echo "ARGS=$*"
+} > "$FAKE_SEEN"
+mkdir -p mutants-shard/mutants.out/log
+exit "${FAKE_STATUS:-0}"
+"""
+
+
+def prove_one_function(work: Path) -> None:
+    (work / "xtask").mkdir()
+    (work / "xtask" / "verus.toml").write_text(
+        '[crates]\nverified = [\n  "opentide-core",\n]\n', encoding="utf-8"
+    )
+    source = work / "crates" / "opentide-core" / "src"
+    source.mkdir(parents=True)
+    (source / "lib.rs").write_text(
+        "#[verus_spec(r => ensures r == 1)]\npub fn one() -> u8 { 1 }\n\n"
+        "pub fn plain() -> u8 { 2 }\n",
+        encoding="utf-8",
+    )
+
+
+def test_the_spec_gap_night_mutates_only_the_proved_functions_under_the_proof_wrapper(
+    sandbox: dict[str, Path],
+) -> None:
+    """MUTANTS_KIND=spec (#4122): the proved functions are selected (`--re`), not excluded, and
+    cargo-mutants is called as itself with `$CARGO` the wrapper that proves before it tests."""
+    work = sandbox["work"]
+    prove_one_function(work)
+    fake = sandbox["bin"] / "cargo-mutants"
+    fake.write_text(FAKE_MUTANTS, encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    done, files = run_shard(sandbox, 2, MUTANTS_KIND="spec")
+    assert done.returncode == 0, done.stdout + done.stderr
+    seen = files["seen"].read_text(encoding="utf-8")
+    assert f"CARGO={work}/scripts/ci/mutants-spec-cargo.sh" in seen
+    assert f"REAL={sandbox['bin']}/cargo" in seen
+    assert seen.count("ARGS=mutants --in-place") == 1
+    assert "--re " in seen and "--exclude-re" not in seen
+    assert "one" in seen.split("--re ", 1)[1] and "plain" not in seen
+    assert "--package opentide-core" in seen
+    assert files["status"].read_text(encoding="utf-8").strip() == "2"
+
+
+def test_the_spec_gap_night_with_nothing_proved_is_an_error_not_every_mutant(
+    sandbox: dict[str, Path],
+) -> None:
+    """An empty `--re` would select every mutant of the diff."""
+    done, files = run_shard(sandbox, 0, MUTANTS_KIND="spec")
+    assert done.returncode == 1
+    assert "no proved function" in done.stdout
+    assert not files["seen"].exists()
+
+
+def test_an_unknown_kind_is_an_error(sandbox: dict[str, Path]) -> None:
+    done, _ = run_shard(sandbox, 0, MUTANTS_KIND="other")
+    assert done.returncode == 1 and "neither tests nor spec" in done.stdout
