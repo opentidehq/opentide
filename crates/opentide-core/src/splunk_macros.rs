@@ -1860,7 +1860,7 @@ impl<'a> Expander<'a> {
 /// [`DEPTH_LIMIT`], or one past the search's budget ([`CALL_LIMIT`] calls,
 /// [`SIZE_LIMIT`] bytes) leaves its outermost call as written.
 ///
-/// The proved work is [`expand_with`]'s; this builds the resolver the proofs
+/// The proved work is `expand_with`'s; this builds the resolver the proofs
 /// treat as opaque and calls it.
 #[must_use]
 pub fn expand(
