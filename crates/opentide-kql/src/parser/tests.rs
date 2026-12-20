@@ -973,7 +973,7 @@ fn round_two_forms_kusto_rejects_are_errors() {
 }
 
 /// #4108: a `let` whose value is a scalar expression a `|` follows is one
-/// query to Kusto.Language (its binder rejects the scalar, its parser does
+/// query to the vendor parser (its binder rejects the scalar, its parser does
 /// not): `;` is no more needed after it than after `let x = T | take 1`.
 #[test]
 fn a_let_of_a_scalar_expression_piped_into_an_operator_parses() {
