@@ -196,7 +196,10 @@ impl FnShape {
     /// The shape of one signature.
     pub fn of(sig: &verus_syn::Signature) -> Self {
         Self {
-            receiver: sig.inputs.first().is_some_and(|arg| matches!(arg.kind, FnArgKind::Receiver(_))),
+            receiver: sig
+                .inputs
+                .first()
+                .is_some_and(|arg| matches!(arg.kind, FnArgKind::Receiver(_))),
             arity: sig.inputs.len(),
             result: ghost_result_tuple(sig).is_some(),
             refs: sig
@@ -211,7 +214,12 @@ impl FnShape {
 
     /// Whether a call with `args` arguments can be a call to it.
     pub fn takes(&self, args: usize, method: bool) -> bool {
-        self.arity == if method && self.receiver { args + 1 } else { args }
+        self.arity
+            == if method && self.receiver {
+                args + 1
+            } else {
+                args
+            }
     }
 
     /// Whether the argument at `at` of a call is a ghost reference: `method`

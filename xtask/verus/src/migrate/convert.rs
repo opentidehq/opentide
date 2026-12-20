@@ -566,8 +566,7 @@ impl<'a> Converter<'a> {
                 };
                 exec.push(src.slice(&range).to_string());
             }
-            let (Some(whole), Some(ghost)) = (src.range(tuple), src.range(elems[count - 1]))
-            else {
+            let (Some(whole), Some(ghost)) = (src.range(tuple), src.range(elems[count - 1])) else {
                 return unhandled("a result type with no position");
             };
             let name = match &sig.output {

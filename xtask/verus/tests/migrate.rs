@@ -591,15 +591,21 @@ fn a_ghost_result_is_an_output_of_the_with_clause() {
 
 #[test]
 fn a_ghost_result_with_several_values_keeps_the_exec_ones() {
-    let text = out(concat!(
+    let text = out(
         "fn phrase(b: &[u8]) -> (r: (bool, usize, Ghost<int>))\n    ensures\n        r.0 == (r.1 == 0),\n        r.2@ == 1,\n{\n    (true, 0, Ghost(1))\n}\n",
-    ));
-    assert!(text.contains("fn phrase(b: &[u8]) -> (bool, usize) {"), "{text}");
+    );
+    assert!(
+        text.contains("fn phrase(b: &[u8]) -> (bool, usize) {"),
+        "{text}"
+    );
     assert!(
         text.contains("r.0 == (r.1 == 0),\n        r_ghost@ == 1,"),
         "{text}"
     );
-    assert!(text.contains("proof_with! { |= Ghost(1) }\n    (true, 0)\n}"), "{text}");
+    assert!(
+        text.contains("proof_with! { |= Ghost(1) }\n    (true, 0)\n}"),
+        "{text}"
+    );
     assert_plain_outside(&text);
 }
 

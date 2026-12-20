@@ -16,8 +16,8 @@
 use super::attr;
 use super::source::{Edit, Source, remove_list_items};
 use super::world::{Ctx, FnShape};
-use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::Span;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use verus_syn::visit::{self, Visit};
 use verus_syn::{
@@ -182,13 +182,20 @@ impl<'a> Body<'a> {
         let ghost = self.src.slice(&last).to_string();
         let (prefix, suffix) = if in_block && self.src.starts_line(whole.start) {
             let indent = self.src.indent_of(whole.start);
-            (format!("proof_with! {{ |= {ghost} }}\n{indent}"), String::new())
+            (
+                format!("proof_with! {{ |= {ghost} }}\n{indent}"),
+                String::new(),
+            )
         } else {
-            (format!("{{ proof_with! {{ |= {ghost} }} "), " }".to_string())
+            (
+                format!("{{ proof_with! {{ |= {ghost} }} "),
+                " }".to_string(),
+            )
         };
         let cut = if n == 2 {
             // `(a, Ghost(g))` is `a`.
-            self.edits.push(Edit::replace(whole.start..open.start, prefix));
+            self.edits
+                .push(Edit::replace(whole.start..open.start, prefix));
             whole.end
         } else {
             // `(a, b, Ghost(g))` is `(a, b)`.
@@ -730,7 +737,8 @@ impl Body<'_> {
         match last {
             verus_syn::Pat::Wild(_) => {}
             verus_syn::Pat::TupleStruct(inner)
-                if inner.path.is_ident("Ghost") && inner.elems.len() == 1 => {
+                if inner.path.is_ident("Ghost") && inner.elems.len() == 1 =>
+            {
                 site.outputs = Some(self.src.slice(&last_range).to_string());
             }
             _ => {
