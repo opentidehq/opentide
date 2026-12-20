@@ -59,6 +59,8 @@
 //! `prefix` parameter) or joins another source (`join`, `match`, ...), or from
 //! a saved search: no name after the first such step is read, because it may
 //! be one of the fields the step made.
+//!
+//! Verus: out of scope (rule 1): a near-miss heuristic over the vendor's field catalogue: no exact spec ("a good suggestion"), held by unit tests and the public corpus.
 
 use crate::ast;
 use crate::catalog::Catalog;

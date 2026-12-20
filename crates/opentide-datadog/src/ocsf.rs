@@ -10,6 +10,8 @@
 //! `datadog_ocsf_value`. The checks are called from the one walk of `check.rs` and read the nodes
 //! it hands them; they never walk the tree themselves. Wildcards, comparisons and ranges are
 //! never checked as values, nor are the uids of OCSF's extensions ([`is_extension_uid`]).
+//!
+//! Verus: out of scope (rule 1): a near-miss and enum check over OCSF's catalogue: no exact spec ("a good suggestion"), held by unit tests and the pipeline paths.
 
 use crate::ast;
 use crate::catalog::Sources;

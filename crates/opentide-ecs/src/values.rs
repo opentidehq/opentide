@@ -7,6 +7,8 @@
 //! ([`allowed_value_near_miss`]); an `event.type` is hinted only when it is
 //! an allowed type that ECS does not expect with the category the query
 //! selects ([`unexpected_event_type_diagnostic`]).
+//!
+//! Verus: out of scope (rule 1): a near-miss heuristic over ECS's allowed values: no exact spec ("a good suggestion"), held by unit tests and the detection-rules sweep.
 
 use crate::check::declared_type;
 use crate::{field, version};

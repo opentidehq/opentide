@@ -8,6 +8,8 @@
 //! a message may hold any other field, so a name is reported only when it
 //! is a near miss of a schema field (`graylog_schema_field`). The catalogue
 //! holds names, types and analyser markers; the summaries are written here.
+//!
+//! Verus: out of scope (rule 1): a near-miss heuristic over the Graylog Schema: no exact spec ("a good suggestion"), held by unit tests and a list of real field names.
 
 use crate::check::Cx;
 use crate::graylog::MESSAGE_FIELDS;

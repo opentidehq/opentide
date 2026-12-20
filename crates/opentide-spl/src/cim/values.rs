@@ -14,6 +14,8 @@
 //! A value that matches a listed one, case apart, is fine. A wildcard, a
 //! token (`$x$`), a macro and a list (`IN (...)`) are never checked, nor a
 //! field with no values in the catalogue.
+//!
+//! Verus: out of scope (rule 1): a hint over CIM's recommended values: no exact spec ("a good suggestion"), held by unit tests and the ESCU corpus.
 
 use super::{Diagnostic, LineIndex, Model, Prefix, cut, near_miss, range, split_field};
 use crate::scan::skip_ws_and_comments;

@@ -191,6 +191,7 @@ unverified = [
   { crate = "opentide", rule = 1, reason = "the SDK facade: re-exports and thin wrappers over crates that carry the proofs, no logic of its own to specify" },
   { crate = "opentide-fuzz", rule = 2, reason = "the fuzz targets' generators and oracles: a flaw is a missed finding in testing, never a wrong answer for a user" },
   { crate = "opentide-fuzz-engine", rule = 4, reason = "LibAFL's core and SanitizerCoverage hooks: the logic is an outside fuzzing library and process control" },
+  { crate = "opentide-ocsf", rule = 5, reason = "the OCSF catalogue and its path lookups: a mirror of the vendor-neutral schema's releases, held by the generator and its tests" },
   { crate = "opentide-schema-derive", rule = 4, reason = "a proc macro on syn and quote: its logic is token trees of an outside library, run at build time" },
   { crate = "opentide-sigma", pending = 4120, reason = "the Sigma engine and its dialects: scans, spans and the detection walk, proofs planned" },
   { crate = "opentide-wasm", rule = 4, reason = "wasm-bindgen glue over the highlighter and the language server: the logic is the binding" },

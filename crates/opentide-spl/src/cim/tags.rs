@@ -24,6 +24,8 @@
 //!   sourcetype's `User`, `CommandLine` are its own), not a Splunk default
 //!   field, not a column `visibility.toml` declares, and one edit from a field
 //!   of the dataset's tree that it is not another word for (`one_edit_away`).
+//!
+//! Verus: out of scope (rule 1): a near-miss heuristic over CIM's datasets: no exact spec ("a good suggestion"), held by unit tests and the ESCU field-name proxy.
 
 use super::{Cim, Diagnostic, LineIndex, Model, cut, range};
 use crate::scan::{end_of_brackets, skip_ws_and_comments};
