@@ -526,8 +526,7 @@ impl Parser<'_> {
     /// Whether the quantifier at `from..self.pos` has no upper bound.
     fn unbounded_quantifier(&self, from: usize) -> bool {
         let q = &self.src[from..self.pos];
-        matches!(q.first(), Some(b'*' | b'+'))
-            || (q.first() == Some(&b'{') && q.windows(2).any(|w| w == b",}"))
+        q.iter().any(|b| matches!(b, b'*' | b'+')) || q.windows(2).any(|w| w == b",}")
     }
 
     fn atom(&mut self, depth: usize) -> Item {
@@ -796,9 +795,27 @@ impl Parser<'_> {
         Some((lo, hi))
     }
 
-    /// A quantifier after an atom. Returns whether it makes the atom
+    /// The quantifiers after an atom. Returns whether they make the atom
     /// optional (`?`, `*`, `{0,..}`), and whether there is one at all.
+    /// YARA-X repeats a repetition (`a++`, `a*+`, `a{2}*`) where libyara
+    /// has a syntax error.
     fn quantifier(&mut self, atom_start: usize, dot: bool) -> (bool, bool) {
+        let mut found = (false, false);
+        loop {
+            let from = self.pos;
+            let (optional, any) = self.single_quantifier(atom_start, dot);
+            if !any {
+                return found;
+            }
+            if found.1 {
+                self.yara_x_only(from, self.pos, "A repetition of a repetition");
+            }
+            found = (found.0 || optional, true);
+        }
+    }
+
+    /// One quantifier and its lazy `?`.
+    fn single_quantifier(&mut self, atom_start: usize, dot: bool) -> (bool, bool) {
         let start = self.pos;
         let mut unbounded = false;
         let optional = match self.peek() {
@@ -847,9 +864,6 @@ impl Parser<'_> {
             self.check.lazy = true;
         } else {
             self.check.greedy = true;
-        }
-        if matches!(self.peek(), Some(b'*' | b'+')) {
-            self.error(self.pos, self.pos, "nothing to repeat");
         }
         (optional, true)
     }
@@ -1046,10 +1060,23 @@ mod tests {
             "(?P<n>abc)",
             "(?<n>abc)",
             "(?i:)abc",
+            "ab++c",
+            "ab*+c",
+            "ab+*c",
+            "ab?*c",
+            "ab{2}*c",
+            "ab+{2}c",
+            ".doc+++m",
         ] {
             assert!(errors(re).is_empty(), "{re}: {:?}", errors(re));
-            assert_eq!(yara_x_only(re).len(), 1, "{re}");
+            assert!(!yara_x_only(re).is_empty(), "{re}");
         }
+        // One finding per repetition of a repetition: `+++` stacks two.
+        assert_eq!(yara_x_only("a+++b").len(), 2);
+        assert_eq!(yara_x_only("a++b").len(), 1);
+        // A lazy `?` after a stack is not one more (`a++?` mixes instead).
+        let c = check("ab++?c");
+        assert!(c.greedy && c.lazy);
         // YARA-X refuses a word boundary in Unicode mode (E014).
         for re in ["(?u)foo\\b", "(?u)^abc\\Bxyz$", "(?iu)a\\b{start}x"] {
             assert_eq!(yara_x(re).len(), 1, "{re}");

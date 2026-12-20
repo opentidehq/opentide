@@ -9,10 +9,10 @@
     "text": "import \"pe\"\n\nrule r {\n  condition:\n    pe.is_dll().x < 2 == 3\n}\n",
     "diagnostics": [
       {
-        "code": "yara_type",
-        "severity": "error",
-        "range": "4:4-4:21",
-        "message": "YARA compares and computes with integers, floats and strings; this operand is a boolean"
+        "code": "yara_suspicious_expression",
+        "severity": "warning",
+        "range": "4:4-4:26",
+        "message": "an integer compared with a boolean"
       },
       {
         "code": "yara_type",

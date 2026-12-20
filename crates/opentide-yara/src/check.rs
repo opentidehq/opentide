@@ -1033,6 +1033,18 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    /// An operand of `==`: [`Self::primary`], but the unparenthesised result
+    /// of a comparison or a string operator is one YARA-X takes (a profile
+    /// whose engine is libyara refuses it as YARA-X syntax).
+    fn eq_operand(&mut self, e: &Expr) -> Ty {
+        if is_comparison_result(e) {
+            let ty = self.expr(e);
+            self.yara_x_only("A comparison as an operand of `==`", self.written(e));
+            return ty;
+        }
+        self.primary(e)
+    }
+
     fn expr(&mut self, e: &Expr) -> Ty {
         // `key` is the parser's span, which `yara_x_bool` is keyed by; `at`
         // the range as written, which findings use.
@@ -1352,7 +1364,15 @@ impl<'a> Checker<'a> {
 
     /// `==`, `!=`, `<`, `>`, `<=` and `>=`.
     fn comparison(&mut self, e: &Expr, b: &BinaryExpr<'_>, at: (usize, usize)) -> Ty {
-        let (l, r) = (self.primary(&b.lhs), self.primary(&b.rhs));
+        // YARA-X reads `a < b == c` as `(a < b) == c` and takes it: `==`, and
+        // no other comparison, compares the result of a comparison with an
+        // integer or another result (its type check, not its grammar, where
+        // libyara has a syntax error).
+        let (l, r) = if matches!(e, Expr::Eq(_)) {
+            (self.eq_operand(&b.lhs), self.eq_operand(&b.rhs))
+        } else {
+            (self.primary(&b.lhs), self.primary(&b.rhs))
+        };
         let op = match e {
             Expr::Eq(_) => Cmp::Eq,
             Expr::Ne(_) => Cmp::Ne,
@@ -1408,7 +1428,17 @@ impl<'a> Checker<'a> {
         }
         // An ordering on one is refused above, not also suspicious.
         let refused = (lx || rx) && matches!(op, Cmp::Lt | Cmp::Gt | Cmp::Le | Cmp::Ge);
-        if !refused
+        // YARA-X compares a comparison's result with an integer or a result,
+        // never with a float.
+        let result_float = (is_comparison_result(&b.lhs) && r == Ty::Float)
+            || (is_comparison_result(&b.rhs) && l == Ty::Float);
+        if result_float {
+            self.error(
+                codes::YARA_TYPE,
+                format!("type mismatch: {} compared with {}", l.name(), r.name()),
+                at,
+            );
+        } else if !refused
             && ((lb && !rb && r.is_numeric() && r != Ty::Unknown)
                 || (rb && !lb && l.is_numeric() && l != Ty::Unknown))
         {
@@ -2154,6 +2184,27 @@ fn signature(args: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Whether `e` is what a comparison or a string operator computes.
+fn is_comparison_result(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Eq(_)
+            | Expr::Ne(_)
+            | Expr::Lt(_)
+            | Expr::Gt(_)
+            | Expr::Le(_)
+            | Expr::Ge(_)
+            | Expr::Contains(_)
+            | Expr::IContains(_)
+            | Expr::StartsWith(_)
+            | Expr::IStartsWith(_)
+            | Expr::EndsWith(_)
+            | Expr::IEndsWith(_)
+            | Expr::IEquals(_)
+            | Expr::Matches(_)
+    )
 }
 
 /// A boolean libyara's grammar builds, which is never a
@@ -3060,15 +3111,15 @@ mod tests {
     /// place the checker reports an expression: the condition, the text of the
     /// range of the one finding whose message holds the fragment.
     const PARENTHESISED_OPERANDS: [(&str, &str, &str); 25] = [
-        // The issue: a comparison, a boolean operand of `==`, whose left
+        // The issue: a comparison, a boolean operand of `!=` (`==` takes one), whose left
         // operand is parenthesised.
         (
-            "(1) + 1 < 2 == 3",
+            "(1) + 1 < 2 != 3",
             "(1) + 1 < 2",
             "this operand is a boolean",
         ),
         (
-            "not ((1) + 1 < 2 == 3)",
+            "not ((1) + 1 < 2 != 3)",
             "(1) + 1 < 2",
             "this operand is a boolean",
         ),
