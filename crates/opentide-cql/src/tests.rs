@@ -1175,3 +1175,22 @@ fn event_a_regex_group_makes_a_name() {
 fn event_names_after_a_parsing_step_are_not_read() {
     no_field_finding("#event_simpleName=ProcessRollup2 | parseJson(CommandLine) | CommandLin=x");
 }
+
+#[test]
+fn a_renamed_pair_makes_its_second_name_and_an_array_element_is_not_a_field() {
+    // `rename(field=[[old, new]])`: the old name is read, the new one made.
+    no_field_finding("#Vendor=okta | rename(field=[[user.name, user.nmae]]) | user.nmae=x");
+    cps_hit(
+        "#Vendor=okta | rename(field=[[user.nmae, usr]]) | usr=x",
+        "user.name",
+    );
+    cps_hit(
+        "#Vendor=okta | rename(field=[[a, b], [user.nmae, c]])",
+        "user.name",
+    );
+    // An array element is read by an index, not by the field's name.
+    no_field_finding("#event_simpleName=ProcessRollup2 | CommandLine[0]=x");
+    no_field_finding("#event_simpleName=ProcessRollup2 | groupBy([CommandLine[0]])");
+    no_field_finding("#Vendor=okta | related.usr[0]=x");
+    cps_hit("#Vendor=okta | related.usr=x", "related.user");
+}

@@ -262,7 +262,9 @@ impl Schema {
     }
 
     fn refer(&mut self, name: &str, node: &SyntaxNode) {
-        if name.is_empty() || name.starts_with(['#', '@', '$', '?']) {
+        // An array element (`CommandLine[0]`, `related.user[1]`) is read
+        // through a name that is not the field's own.
+        if name.is_empty() || name.starts_with(['#', '@', '$', '?']) || name.contains('[') {
             return;
         }
         self.references.push(Reference {
@@ -319,16 +321,28 @@ impl Schema {
     }
 
     /// The names a `field` parameter's value holds: a bare name, a string, or
-    /// an array of them.
+    /// an array of them. A pair inside the array (`rename(field=[[old, new]])`)
+    /// reads its first name and makes the second.
     fn field_argument(&mut self, value: &SyntaxNode, source: &str) {
+        let is_name =
+            |n: &SyntaxNode| matches!(n.kind(), K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING);
         match value.kind() {
             K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING => {
                 self.refer(unquote(text(value, source)), value);
             }
             K::ARRAY => {
                 for element in value.children() {
-                    if matches!(element.kind(), K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING) {
+                    if is_name(&element) {
                         self.refer(unquote(text(&element, source)), &element);
+                    } else if element.kind() == K::ARRAY {
+                        let mut names = element.children().filter(is_name);
+                        if let Some(read) = names.next() {
+                            self.refer(unquote(text(&read, source)), &read);
+                        }
+                        for made in names {
+                            self.assigned
+                                .insert(unquote(text(&made, source)).to_owned());
+                        }
                     }
                 }
             }
