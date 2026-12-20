@@ -18,11 +18,11 @@ exit: 1
     },
     "queries": {
       "check": "queries",
-      "status": "passed"
+      "status": "failed"
     },
     "schema": {
       "check": "schema",
-      "status": "failed"
+      "status": "passed"
     },
     "uuid-format": {
       "check": "uuid-format",
@@ -43,7 +43,7 @@ exit: 1
   "message": "Validation failed",
   "next_actions": [
     {
-      "command": "opentide --json explain harfanglab_sigma_condition",
+      "command": "opentide --json explain sigma_unknown_modifier",
       "reason": "how to fix it"
     },
     {
@@ -55,12 +55,60 @@ exit: 1
   "report": {
     "issues": [
       {
-        "code": "harfanglab_sigma_condition",
-        "column": 18,
-        "context": {},
+        "code": "sigma_unknown_modifier",
+        "column": 15,
+        "context": {
+          "language": "sigma",
+          "platform": "harfanglab",
+          "position": {
+            "column": 15,
+            "end_column": 23,
+            "end_line": 37,
+            "line": 37
+          },
+          "source": "engine"
+        },
+        "end_column": 23,
+        "end_line": 37,
+        "explain": "opentide explain sigma_unknown_modifier",
+        "field_path": [
+          "configurations",
+          "harfanglab",
+          "sigma",
+          "selections",
+          "0",
+          "modifiers",
+          "0"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+        "fix": null,
+        "help": "did you mean \"contains\"?",
+        "line": 37,
+        "message": "`contians` is not a Sigma modifier",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000007",
+        "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+        "severity": "error",
+        "suggestion": "contains",
+        "yaml_line": 36
+      },
+      {
+        "code": "sigma_unknown_identifier",
+        "column": 36,
+        "context": {
+          "language": "sigma",
+          "platform": "harfanglab",
+          "position": {
+            "column": 36,
+            "end_column": 42,
+            "end_line": 38,
+            "line": 38
+          },
+          "source": "engine"
+        },
         "end_column": 42,
         "end_line": 38,
-        "explain": "opentide explain harfanglab_sigma_condition",
+        "explain": "opentide explain sigma_unknown_identifier",
         "field_path": [
           "configurations",
           "harfanglab",
@@ -69,9 +117,9 @@ exit: 1
         ],
         "file_path": "<WS>/objects/rules/rule-0007-harfanglab-deploy-only.yaml",
         "fix": null,
-        "help": null,
+        "help": "the Sigma specification 2.1.0 reference: https://sigmahq.io/sigma-specification/",
         "line": 38,
-        "message": "the condition names the selection \"filter\", which sigma.selections does not define (defined: \"selection\")",
+        "message": "the condition names `filter`, which `detection` does not define",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000007",
         "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
@@ -86,55 +134,23 @@ exit: 1
       "object_workers": "<CORES>",
       "objects_checked": 12,
       "parallel": "<CORES>",
-      "queries_checked": 9,
+      "queries_checked": 10,
       "wall_ms": 0.0,
       "workers": "<CORES>"
     },
-    "warnings": [
-      {
-        "code": "harfanglab_sigma_modifier",
-        "column": 15,
-        "context": {},
-        "end_column": 23,
-        "end_line": 37,
-        "explain": "opentide explain harfanglab_sigma_modifier",
-        "field_path": [
-          "configurations",
-          "harfanglab",
-          "sigma",
-          "selections",
-          "0",
-          "modifiers",
-          "0"
-        ],
-        "file_path": "<WS>/objects/rules/rule-0007-harfanglab-deploy-only.yaml",
-        "fix": null,
-        "help": null,
-        "line": 37,
-        "message": "the modifier \"contians\" on field \"Image\" is not one the Sigma specification defines; did you mean \"contains\"?; HarfangLab may refuse the rule",
-        "object_type": "rule",
-        "object_uuid": "00000000-0000-4000-8003-000000000007",
-        "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
-        "severity": "warning",
-        "suggestion": null,
-        "yaml_line": 36
-      }
-    ]
+    "warnings": []
   },
   "schema_version": 1,
   "status": "failed",
   "summary": {
-    "errors": 1,
+    "errors": 2,
     "files": 1,
     "fixable": 0,
     "objects": 12,
-    "queries": 9,
-    "warning_files": 1,
-    "warnings": 1
+    "queries": 10,
+    "warning_files": 0,
+    "warnings": 0
   },
-  "warnings": [
-    "Validation reported warnings"
-  ],
   "workspace": "<WS>"
 }
 

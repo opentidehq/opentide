@@ -379,6 +379,13 @@ fn kind_names(language: LanguageId) -> Box<dyn KindNames> {
             S1QL_TAGS,
             S1QL_TOKENS,
         ),
+        LanguageId::Sigma => rust(
+            opentide_sigma::debug_node_kinds,
+            opentide_sigma::debug_kinds,
+            Some(opentide_sigma::debug_error_kinds),
+            SIGMA_TAGS,
+            SIGMA_TOKENS,
+        ),
         LanguageId::Yara => rust(
             opentide_yara::debug_node_kinds,
             opentide_yara::debug_kinds,
@@ -409,6 +416,9 @@ const DATADOG_TOKENS: &[&str] = &[];
 // S1QL names every node kind as the corpus tags it, and no token is a production of its own.
 const S1QL_TAGS: &[(&str, &str)] = &[];
 const S1QL_TOKENS: &[&str] = &[];
+// Sigma names every node kind as the corpus tags it, and no token is a production of its own.
+const SIGMA_TAGS: &[(&str, &str)] = &[];
+const SIGMA_TOKENS: &[&str] = &[];
 
 /// EQL: a pipe stage is tree-sitter's `pipe`; the two comment tokens its `comment`.
 const EQL_TAGS: &[(&str, &str)] = &[
@@ -964,6 +974,42 @@ const S1QL_UNLOCATED: &[(&str, &str)] = &[
     ("regex_shorthand__invalid.s1ql", UNCLOSED),
     ("shortcut_field__invalid.s1ql", UNFORMED),
 ];
+/// Sigma's scalars and keys are whatever their token is, and the block around a line it cannot
+/// place wraps the line in an error of its own: the fault is the enclosing node's.
+const SIGMA_UNLOCATED: &[(&str, &str)] = &[
+    (
+        "document__invalid.sigma",
+        "a line the document's mapping cannot place is the mapping's error",
+    ),
+    (
+        "block_scalar__invalid.sigma",
+        "a body line less indented than its header is the mapping's error",
+    ),
+    (
+        "field_key__invalid.sigma",
+        "an unclosed quote in a key is the scalar's, the key is then no field key",
+    ),
+    (
+        "key__invalid.sigma",
+        "an explicit key (`? `) is the document's error",
+    ),
+    (
+        "source_file__invalid.sigma",
+        "a stray closer after a mapping is the document's mapping's error",
+    ),
+    (
+        "name_ref__invalid.sigma",
+        "two names in a row are the condition's error",
+    ),
+    (
+        "scalar__invalid.sigma",
+        "an unusable character is an error node of its mapping",
+    ),
+    (
+        "sequence_entry__invalid.sigma",
+        "a line the entry cannot hold is the sequence's error",
+    ),
+];
 const YARAL_UNLOCATED: &[(&str, &str)] = &[
     ("comment__invalid.yaral", UNCLOSED),
     ("duration__invalid.yaral", UNFORMED),
@@ -1441,6 +1487,18 @@ fn s1ql_corpus_gate() {
         structural: &["query"],
         unparsed: &[],
         unlocated: S1QL_UNLOCATED,
+    });
+}
+
+#[test]
+fn sigma_corpus_gate() {
+    check_gate(&ElasticGate {
+        language: LanguageId::Sigma,
+        id: "sigma",
+        // The root of every file.
+        structural: &["source_file"],
+        unparsed: &[],
+        unlocated: SIGMA_UNLOCATED,
     });
 }
 

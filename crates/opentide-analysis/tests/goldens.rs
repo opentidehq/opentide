@@ -190,6 +190,16 @@ fn s1ql_golden() {
 }
 
 #[test]
+fn sigma_golden() {
+    exact_golden(
+        "sigma",
+        "rule",
+        LanguageId::Sigma,
+        "title: Encoded PowerShell\nid: 5b0c1f0e-6e0a-4c3c-9d0e-1f2a3b4c5d6e\nstatus: test\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        Image|endswith: '\\powershell.exe'\n        CommandLine|contains|all:\n            - ' -enc'\n            - \"hidden\"\n        ParentImage|re: '(?i)winword|excel'\n    filter_main: &f\n        User: SYSTEM\n    keywords:\n        - 'IEX'\n    condition: selection and not 1 of filter_* or all of keywords # c\nlevel: high\n",
+    );
+}
+
+#[test]
 fn exabeam_golden() {
     exact_golden(
         "exabeam",

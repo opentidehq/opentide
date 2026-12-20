@@ -1,0 +1,227 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: debug_tree(PROCESS_CREATION)
+---
+SOURCE_FILE@0..621
+  DOCUMENT@0..620
+    BLOCK_MAPPING@0..620
+      MAPPING_ENTRY@0..36
+        KEY@0..5
+          PLAIN@0..5 "title"
+        COLON@5..6 ":"
+        WHITESPACE@6..7 " "
+        SCALAR@7..36
+          PLAIN@7..36 "Suspicious Encoded PowerShell"
+      NEWLINE@36..37 "\n"
+      MAPPING_ENTRY@37..77
+        KEY@37..39
+          PLAIN@37..39 "id"
+        COLON@39..40 ":"
+        WHITESPACE@40..41 " "
+        SCALAR@41..77
+          PLAIN@41..77 "0e95725d-7320-415d-80f7-004da920fc11"
+      NEWLINE@77..78 "\n"
+      MAPPING_ENTRY@78..90
+        KEY@78..84
+          PLAIN@78..84 "status"
+        COLON@84..85 ":"
+        WHITESPACE@85..86 " "
+        SCALAR@86..90
+          PLAIN@86..90 "test"
+      NEWLINE@90..91 "\n"
+      MAPPING_ENTRY@91..136
+        KEY@91..102
+          PLAIN@91..102 "description"
+        COLON@102..103 ":"
+        WHITESPACE@103..104 " "
+        SCALAR@104..136
+          PLAIN@104..136 "Detects a base64 encoded command"
+      NEWLINE@136..137 "\n"
+      MAPPING_ENTRY@137..199
+        KEY@137..146
+          PLAIN@137..146 "logsource"
+        COLON@146..147 ":"
+        NEWLINE@147..148 "\n"
+        WHITESPACE@148..152 "    "
+        LOGSOURCE@152..199
+          BLOCK_MAPPING@152..199
+            MAPPING_ENTRY@152..178
+              KEY@152..160
+                PLAIN@152..160 "category"
+              COLON@160..161 ":"
+              WHITESPACE@161..162 " "
+              SCALAR@162..178
+                PLAIN@162..178 "process_creation"
+            NEWLINE@178..179 "\n"
+            WHITESPACE@179..183 "    "
+            MAPPING_ENTRY@183..199
+              KEY@183..190
+                PLAIN@183..190 "product"
+              COLON@190..191 ":"
+              WHITESPACE@191..192 " "
+              SCALAR@192..199
+                PLAIN@192..199 "windows"
+      NEWLINE@199..200 "\n"
+      MAPPING_ENTRY@200..608
+        KEY@200..209
+          PLAIN@200..209 "detection"
+        COLON@209..210 ":"
+        NEWLINE@210..211 "\n"
+        WHITESPACE@211..215 "    "
+        DETECTION@215..608
+          BLOCK_MAPPING@215..608
+            MAPPING_ENTRY@215..318
+              KEY@215..228
+                PLAIN@215..228 "selection_img"
+              COLON@228..229 ":"
+              NEWLINE@229..230 "\n"
+              WHITESPACE@230..238 "        "
+              SEARCH_IDENTIFIER@238..318
+                BLOCK_SEQUENCE@238..318
+                  SEQUENCE_ENTRY@238..273
+                    DASH@238..239 "-"
+                    WHITESPACE@239..240 " "
+                    BLOCK_MAPPING@240..273
+                      MAPPING_ENTRY@240..273
+                        FIELD_KEY@240..254
+                          FIELD_NAME@240..245 "Image"
+                          PIPE@245..246 "|"
+                          MODIFIER@246..254 "endswith"
+                        COLON@254..255 ":"
+                        WHITESPACE@255..256 " "
+                        SCALAR@256..273
+                          SQUOTED@256..273 "'\\powershell.exe'"
+                  NEWLINE@273..274 "\n"
+                  WHITESPACE@274..282 "        "
+                  SEQUENCE_ENTRY@282..318
+                    DASH@282..283 "-"
+                    WHITESPACE@283..284 " "
+                    BLOCK_MAPPING@284..318
+                      MAPPING_ENTRY@284..318
+                        FIELD_KEY@284..300
+                          FIELD_NAME@284..300 "OriginalFileName"
+                        COLON@300..301 ":"
+                        WHITESPACE@301..302 " "
+                        SCALAR@302..318
+                          SQUOTED@302..318 "'PowerShell.EXE'"
+            NEWLINE@318..319 "\n"
+            WHITESPACE@319..323 "    "
+            MAPPING_ENTRY@323..446
+              KEY@323..336
+                PLAIN@323..336 "selection_cli"
+              COLON@336..337 ":"
+              NEWLINE@337..338 "\n"
+              WHITESPACE@338..346 "        "
+              SEARCH_IDENTIFIER@346..446
+                BLOCK_MAPPING@346..446
+                  MAPPING_ENTRY@346..426
+                    FIELD_KEY@346..370
+                      FIELD_NAME@346..357 "CommandLine"
+                      PIPE@357..358 "|"
+                      MODIFIER@358..366 "contains"
+                      PIPE@366..367 "|"
+                      MODIFIER@367..370 "all"
+                    COLON@370..371 ":"
+                    NEWLINE@371..372 "\n"
+                    WHITESPACE@372..384 "            "
+                    BLOCK_SEQUENCE@384..426
+                      SEQUENCE_ENTRY@384..393
+                        DASH@384..385 "-"
+                        WHITESPACE@385..386 " "
+                        SCALAR@386..393
+                          SQUOTED@386..393 "' -enc'"
+                      NEWLINE@393..394 "\n"
+                      WHITESPACE@394..406 "            "
+                      SEQUENCE_ENTRY@406..426
+                        DASH@406..407 "-"
+                        WHITESPACE@407..408 " "
+                        SCALAR@408..426
+                          SQUOTED@408..426 "'FromBase64String'"
+                  NEWLINE@426..427 "\n"
+                  WHITESPACE@427..435 "        "
+                  MAPPING_ENTRY@435..446
+                    FIELD_KEY@435..440
+                      QUOTE@435..436 "'"
+                      PIPE@436..437 "|"
+                      MODIFIER@437..439 "re"
+                      QUOTE@439..440 "'"
+                    COLON@440..441 ":"
+                    WHITESPACE@441..442 " "
+                    SCALAR@442..446
+                      SQUOTED@442..446 "'a+'"
+            NEWLINE@446..447 "\n"
+            WHITESPACE@447..451 "    "
+            MAPPING_ENTRY@451..505
+              KEY@451..462
+                PLAIN@451..462 "filter_main"
+              COLON@462..463 ":"
+              NEWLINE@463..464 "\n"
+              WHITESPACE@464..472 "        "
+              SEARCH_IDENTIFIER@472..505
+                BLOCK_MAPPING@472..505
+                  MAPPING_ENTRY@472..505
+                    FIELD_KEY@472..492
+                      FIELD_NAME@472..483 "ParentImage"
+                      PIPE@483..484 "|"
+                      MODIFIER@484..492 "endswith"
+                    COLON@492..493 ":"
+                    WHITESPACE@493..494 " "
+                    SCALAR@494..505
+                      SQUOTED@494..505 "'\\sccm.exe'"
+            NEWLINE@505..506 "\n"
+            WHITESPACE@506..510 "    "
+            MAPPING_ENTRY@510..540
+              KEY@510..518
+                PLAIN@510..518 "keywords"
+              COLON@518..519 ":"
+              NEWLINE@519..520 "\n"
+              WHITESPACE@520..528 "        "
+              SEARCH_IDENTIFIER@528..540
+                BLOCK_SEQUENCE@528..540
+                  SEQUENCE_ENTRY@528..540
+                    DASH@528..529 "-"
+                    WHITESPACE@529..530 " "
+                    SCALAR@530..540
+                      SQUOTED@530..540 "'mimikatz'"
+            NEWLINE@540..541 "\n"
+            WHITESPACE@541..545 "    "
+            MAPPING_ENTRY@545..608
+              KEY@545..554
+                PLAIN@545..554 "condition"
+              COLON@554..555 ":"
+              WHITESPACE@555..556 " "
+              CONDITION@556..608
+                OR_EXPR@556..608
+                  AND_EXPR@556..596
+                    OF_EXPR@556..574
+                      ALL_KW@556..559 "all"
+                      WHITESPACE@559..560 " "
+                      OF_KW@560..562 "of"
+                      WHITESPACE@562..563 " "
+                      NAME@563..574 "selection_*"
+                    WHITESPACE@574..575 " "
+                    AND_KW@575..578 "and"
+                    WHITESPACE@578..579 " "
+                    NOT_EXPR@579..596
+                      NOT_KW@579..582 "not"
+                      WHITESPACE@582..583 " "
+                      OF_EXPR@583..596
+                        NUMBER@583..584 "1"
+                        WHITESPACE@584..585 " "
+                        OF_KW@585..587 "of"
+                        WHITESPACE@587..588 " "
+                        NAME@588..596 "filter_*"
+                  WHITESPACE@596..597 " "
+                  OR_KW@597..599 "or"
+                  WHITESPACE@599..600 " "
+                  NAME_REF@600..608
+                    NAME@600..608 "keywords"
+      NEWLINE@608..609 "\n"
+      MAPPING_ENTRY@609..620
+        KEY@609..614
+          PLAIN@609..614 "level"
+        COLON@614..615 ":"
+        WHITESPACE@615..616 " "
+        SCALAR@616..620
+          PLAIN@616..620 "high"
+  NEWLINE@620..621 "\n"

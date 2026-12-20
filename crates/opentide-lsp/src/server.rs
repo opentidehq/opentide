@@ -668,6 +668,86 @@ mod tests {
         );
     }
 
+    /// sigma-1.0: `.sigma` and the id `sigma` are Sigma; a YAML document that
+    /// does not read as Tide and reads as Sigma is too; a Tide object never is.
+    #[test]
+    fn a_sigma_document_is_sigma_and_a_tide_object_is_not() {
+        let session = Session::default();
+        let lang = |uri: &str, reported: Option<&str>| session.language_for(uri, reported);
+        assert_eq!(lang("file:///q.sigma", None), Some(LanguageId::Sigma));
+        assert_eq!(
+            lang("file:///q.txt", Some("sigma")),
+            Some(LanguageId::Sigma)
+        );
+        // `.yml` and `.yaml` are Tide's by suffix: the text decides.
+        assert_eq!(lang("file:///q.yml", None), Some(LanguageId::TideYaml));
+        let document = |uri: &str, reported: Option<&str>, text: &str| {
+            session.document_language(uri, reported, text)
+        };
+        let rule = "title: t\nlogsource:\n  product: windows\ndetection:\n  selection:\n    A: 1\n  condition: selection\n";
+        for (uri, reported) in [
+            ("file:///q.yml", Some("yaml")),
+            ("file:///q.yaml", None),
+            ("file:///w/.github/rules/r.yml", Some("yaml")),
+        ] {
+            assert_eq!(
+                document(uri, reported, rule),
+                Some(LanguageId::Sigma),
+                "{uri}"
+            );
+        }
+        assert_eq!(
+            document(
+                "file:///q.yml",
+                Some("yaml"),
+                "correlation:\n  type: temporal\n"
+            ),
+            Some(LanguageId::Sigma)
+        );
+        assert_eq!(
+            document(
+                "file:///q.yml",
+                Some("yaml"),
+                "title: f\nfilter:\n  rules: any\n"
+            ),
+            Some(LanguageId::Sigma)
+        );
+        // Both halves of a rule are needed, in one document.
+        for text in [
+            "title: t\ndetection:\n  condition: a\n",
+            "title: t\nlogsource:\n  product: windows\n",
+            "detection:\n  condition: a\n---\nlogsource:\n  product: windows\n",
+            "name: CI\non: push\njobs:\n  filter:\n    runs-on: x\n",
+            "# correlation:\n  # filter:\nkey: 1\n",
+        ] {
+            assert_eq!(
+                document("file:///q.yml", Some("yaml"), text),
+                None,
+                "{text}"
+            );
+        }
+        // A Tide object is Tide's, by its schema, its `objects/` folder or its
+        // id, whatever keys it carries.
+        let tide = "metadata:\n  schema: rule::1.0\n".to_owned() + rule;
+        assert_eq!(
+            document("file:///w/q.yml", Some("yaml"), &tide),
+            Some(LanguageId::TideYaml)
+        );
+        assert_eq!(
+            document("file:///w/objects/rules/q.yaml", Some("yaml"), rule),
+            Some(LanguageId::TideYaml)
+        );
+        assert_eq!(
+            document("file:///w/q.yml", Some("opentide-yaml"), rule),
+            Some(LanguageId::TideYaml)
+        );
+        // A raw file of another language is never Sigma.
+        assert_eq!(
+            document("file:///w/q.kql", Some("kql"), rule),
+            Some(LanguageId::Kql)
+        );
+    }
+
     #[test]
     fn configuration_toml_is_opentide_config_and_other_toml_is_not_read() {
         let session = Session::default();

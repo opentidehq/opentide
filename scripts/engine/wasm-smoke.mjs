@@ -30,6 +30,7 @@ if (mode === 'imports') {
     yara: 'rule demo { strings: $a = "cmd.exe" condition: $a }',
     datadog: 'source:okta @evt.outcome:FAILURE -@usr.email:*@example.com CIDR(@network.client.ip, 10.0.0.0/8)',
     s1ql: "event.type = 'Process Creation' AND src.process.name contains:anycase 'cmd.exe'",
+    sigma: "title: t\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    Image|endswith: '\\cmd.exe'\n  condition: selection\n",
     yaral: 'rule demo { meta: author = "a" events: $e.metadata.event_type = "PROCESS_LAUNCH" condition: $e }',
   };
   for (const [id, text] of Object.entries(samples)) {

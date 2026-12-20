@@ -31,6 +31,10 @@ pub fn language(target: &str) -> Option<LanguageId> {
 /// Words a language knows that its highlight table does not list: the boolean operators of the
 /// languages whose lexer reads them as words (`tm_extras` colours them from its own pattern),
 /// comparison words and the literals a query is made of.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per language: the table grows with each"
+)]
 fn extra(language: LanguageId) -> &'static [&'static str] {
     match language {
         LanguageId::Spl => &[
@@ -100,6 +104,39 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
             "all of them",
         ],
         LanguageId::Yaral => &["true", "false", "$e", "$e.metadata.event_type"],
+        // The keys a rule, a correlation and a filter are made of, the value modifiers, and
+        // the forms of a condition and of YAML that a byte mutation rarely writes.
+        LanguageId::Sigma => &[
+            "title:",
+            "logsource:",
+            "detection:",
+            "condition:",
+            "product:",
+            "category:",
+            "service:",
+            "correlation:",
+            "filter:",
+            "timeframe:",
+            "rules:",
+            "group-by:",
+            "selection:",
+            "|contains",
+            "|contains|all",
+            "|startswith",
+            "|endswith",
+            "|re",
+            "|cidr",
+            "|exists",
+            "|fieldref",
+            "|windash",
+            "|base64offset",
+            "1 of ",
+            "all of them",
+            "---\n",
+            "&a ",
+            "*a",
+            "<<: *a",
+        ],
         _ => &[],
     }
 }
@@ -244,6 +281,19 @@ mod tests {
                 "and",
                 "or",
                 "not",
+            ],
+        ),
+        (
+            "sigma",
+            &[
+                "and",
+                "not",
+                "of",
+                "them",
+                "|",
+                "condition:",
+                "logsource:",
+                "|contains",
             ],
         ),
     ];

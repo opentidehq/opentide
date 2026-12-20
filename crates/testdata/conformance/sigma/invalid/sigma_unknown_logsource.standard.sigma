@@ -1,0 +1,7 @@
+title: Product outside the taxonomy
+logsource:
+    product: plan9
+detection:
+    selection:
+        Image|endswith: '/rc'
+    condition: selection

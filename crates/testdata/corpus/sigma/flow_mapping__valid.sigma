@@ -1,0 +1,2 @@
+# prod:flow_mapping valid
+detection: {selection: {a: b}, condition: selection}

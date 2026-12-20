@@ -1,0 +1,4 @@
+# prod:correlation invalid
+correlation:
+  type: event_count
+    rules: r1

@@ -1,0 +1,57 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"detection:\\n    s:\\n        a: b\\n    condition: s | count(user) by host > 5\\n\")"
+---
+SOURCE_FILE@0..74
+  DOCUMENT@0..73
+    BLOCK_MAPPING@0..73
+      MAPPING_ENTRY@0..73
+        KEY@0..9
+          PLAIN@0..9 "detection"
+        COLON@9..10 ":"
+        NEWLINE@10..11 "\n"
+        WHITESPACE@11..15 "    "
+        DETECTION@15..73
+          BLOCK_MAPPING@15..73
+            MAPPING_ENTRY@15..30
+              KEY@15..16
+                PLAIN@15..16 "s"
+              COLON@16..17 ":"
+              NEWLINE@17..18 "\n"
+              WHITESPACE@18..26 "        "
+              SEARCH_IDENTIFIER@26..30
+                BLOCK_MAPPING@26..30
+                  MAPPING_ENTRY@26..30
+                    FIELD_KEY@26..27
+                      FIELD_NAME@26..27 "a"
+                    COLON@27..28 ":"
+                    WHITESPACE@28..29 " "
+                    SCALAR@29..30
+                      PLAIN@29..30 "b"
+            NEWLINE@30..31 "\n"
+            WHITESPACE@31..35 "    "
+            MAPPING_ENTRY@35..73
+              KEY@35..44
+                PLAIN@35..44 "condition"
+              COLON@44..45 ":"
+              WHITESPACE@45..46 " "
+              CONDITION@46..73
+                NAME_REF@46..47
+                  NAME@46..47 "s"
+                WHITESPACE@47..48 " "
+                AGGREGATION@48..73
+                  PIPE@48..49 "|"
+                  WHITESPACE@49..50 " "
+                  AGG_FN@50..55 "count"
+                  L_PAREN@55..56 "("
+                  NAME@56..60 "user"
+                  R_PAREN@60..61 ")"
+                  WHITESPACE@61..62 " "
+                  BY_KW@62..64 "by"
+                  WHITESPACE@64..65 " "
+                  NAME@65..69 "host"
+                  WHITESPACE@69..70 " "
+                  GT@70..71 ">"
+                  WHITESPACE@71..72 " "
+                  NUMBER@72..73 "5"
+  NEWLINE@73..74 "\n"

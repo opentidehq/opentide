@@ -67,6 +67,7 @@ const SAMPLES: Record<string, string> = {
   yara: 'import "pe"\nrule r : t {\n  strings:\n    $a = "mutex-7731" wide\n  condition:\n    $a and pe.is_dll() and uint16(0) == 0x5A4D\n}\n',
   datadog: 'source:okta @evt.outcome:FAILURE -@usr.email:*@example.com',
   s1ql: "event.type = 'Process Creation' AND src.process.name contains:anycase 'cmd.exe'",
+  sigma: "title: Run key\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    Image|endswith: '\\cmd.exe'\n  condition: selection and missing\n",
   yaral: 'rule r {\n  meta:\n    author = "a"\n  events:\n    $e.metadata.event_type = "PROCESS_LAUNCH"\n  condition:\n    $e\n}\n',
   "opentide-yaml": TIDE_RULE,
 };
@@ -104,7 +105,7 @@ async function using<T>(client: OpentideClient, body: (c: OpentideClient) => Pro
 
 test("document selector covers every language", () => {
   const ids = LANGUAGES.map((l) => l.id);
-  assert.deepEqual(ids, ["opentide-yaml", "kql", "spl", "esql", "eql", "kuery", "lucene", "falco", "cql", "yara", "exabeam", "yaral", "datadog", "s1ql", "opentide-config"]);
+  assert.deepEqual(ids, ["opentide-yaml", "kql", "spl", "esql", "eql", "kuery", "lucene", "falco", "cql", "yara", "exabeam", "yaral", "datadog", "s1ql", "sigma", "opentide-config"]);
   for (const selector of [DOCUMENT_SELECTOR, WEB_DOCUMENT_SELECTOR]) {
     for (const id of ids) {
       assert.ok(selector.some((s) => "language" in s && s.language === id), id);

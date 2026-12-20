@@ -1,0 +1,8 @@
+title: Invalid regular expression
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        CommandLine|re: '(whoami'
+    condition: selection

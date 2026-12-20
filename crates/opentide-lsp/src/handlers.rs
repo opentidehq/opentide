@@ -827,14 +827,11 @@ fn did_open(session: &mut Session, params: lsp::DidOpenTextDocumentParams) {
     let item = params.text_document;
     let uri = item.uri.as_str();
     let reported = Some(item.language_id.as_str());
-    let Some(language) = session.language_for(uri, reported) else {
-        // Not a document this server reads (`Cargo.toml`).
+    let Some(language) = session.document_language(uri, reported, &item.text) else {
+        // Not a document this server reads: `Cargo.toml`, or some other YAML
+        // (`.github/workflows/ci.yml`).
         return;
     };
-    if language == LanguageId::TideYaml && !session.reads_as_tide(uri, reported, &item.text) {
-        // Some other YAML (`.github/workflows/ci.yml`).
-        return;
-    }
     if let Some(error) = session.refuses_text(item.text.len()) {
         // Never read: its offsets would not fit the `u32`s every position
         // is made of (#2713).

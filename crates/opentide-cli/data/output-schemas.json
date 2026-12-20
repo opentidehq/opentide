@@ -6526,7 +6526,8 @@
             "yaral",
             "cql",
             "datadog",
-            "s1ql"
+            "s1ql",
+            "sigma"
           ],
           "title": "Language",
           "type": "string"

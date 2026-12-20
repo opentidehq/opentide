@@ -41,6 +41,7 @@ only.
 | YARA-L † | 14.4 | 26.4 | 22.3 | 10.3 | 79, 243,055 |
 | Datadog ‡ | 3.9 | 8.7 | 17.3 | 9.1 | 2,895, 148,278 |
 | S1QL § | 2.1 | 6.4 | 39.9 | 15.9 | 12, 1,189 |
+| Sigma § | 5.4 | 13.8 | 28.8 | 9.5 | 46, 75,221 |
 
 How to read the table:
 
@@ -62,6 +63,11 @@ How to read the table:
   measured 4.4, 22.3, 35.8 and 6.3 on the same run, so the row compares with the others to within
   that machine's difference. Its external set is SentinelOne's 12 published rule bodies (the
   `s1ql` and `subQuery` members of its detection-as-code examples, 99 bytes on average).
+- **Sigma (§)** was measured on 2026-12-19, on another machine, with the SigmaHQ subset vendored
+  (`conformance/external/sigma`, the `.broken` twins left out: 46 rules, 75,221 bytes). The same run
+  measured the Datadog row at 1.8, 3.4, 17.5 and 8.8, YARA-L at 6.0, 20.4, 47.7 and 12.3 and KQL at
+  6.3, 31.4, 24.6 and 5.0, so the row compares with the others to within that machine's difference.
+  The row's budgets in `tests/bench/instructions.toml` were recorded on the same set.
 - **Small inputs.** Kibana KQL's and Lucene's external queries are short (12 and 20 bytes on
   average), and Exabeam's set is 794 bytes, so their MB/s is dominated by the per-call floor.
 

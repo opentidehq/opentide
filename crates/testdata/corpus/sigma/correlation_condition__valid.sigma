@@ -1,0 +1,5 @@
+# prod:correlation_condition valid
+correlation:
+  type: event_count
+  condition:
+    gte: 100

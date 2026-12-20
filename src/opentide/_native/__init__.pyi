@@ -26,6 +26,7 @@ Language = Literal[
     "yaral",
     "datadog",
     "s1ql",
+    "sigma",
     "opentide-yaml",
 ]
 

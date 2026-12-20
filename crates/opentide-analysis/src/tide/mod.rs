@@ -15,6 +15,7 @@ mod falco;
 mod field_tokens;
 mod folded;
 mod google_secops;
+mod harfanglab_sigma;
 mod injection;
 mod intel;
 mod microsoft_defender;
@@ -41,6 +42,7 @@ mod vocabs;
 mod yaml;
 mod yaml_path;
 mod yaml_scalar;
+mod yaml_write;
 mod yara;
 
 use opentide_core::tree::{Node, NodeRef, Value};
@@ -109,9 +111,10 @@ pub fn language_for_field_path(path: &[&str]) -> Option<LanguageId> {
 /// Every built-in platform answers, so a new one cannot be left out. The
 /// queries whose language depends on more than the path are not here:
 /// Elastic's (`type` and `language`, [`elastic_query_language`]), Sysdig's
-/// `output` and macro conditions, and HarfangLab's decomposed YARA rule
-/// (the `yara` module); SentinelOne's hunts are PowerQuery, which has no offline engine
-/// (its rule bodies are S1QL, below).
+/// `output` and macro conditions, HarfangLab's decomposed YARA rule
+/// (the `yara` module) and its Sigma block (the `harfanglab_sigma` module, assembled
+/// into the document deploy sends); SentinelOne's hunts are PowerQuery, which has no
+/// offline engine (its rule bodies are S1QL, below).
 pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<LanguageId> {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender => {
@@ -1398,9 +1401,8 @@ fn engine_findings(
         profile: if rule { Profile::Rule } else { Profile::Search },
         stack: stack.as_deref(),
     };
-    // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and
-    // a language this crate does not analyse yet have no engine, and no
-    // findings or tokens.
+    // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and a language
+    // this crate does not analyse yet have no engine, so no findings or tokens.
     let checked = || {
         engines::engine(inj.language)
             .map(|engine| engine.analyze_for(&inj.inner, &setting))
@@ -1470,6 +1472,7 @@ fn engine_findings(
                 .collect();
             (diagnostics, r.tokens)
         }
+        LanguageId::Sigma => harfanglab_sigma::on_assembled(inj, checked()),
         LanguageId::Yaral if is_secops_section(inj) => {
             let key = inj.field_path.last().map_or("", String::as_str);
             let found = secops

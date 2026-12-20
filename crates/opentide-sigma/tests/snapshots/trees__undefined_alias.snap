@@ -1,0 +1,34 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"a: *x\\nb: &y 1\\nc: *y\\n\")"
+---
+SOURCE_FILE@0..20
+  DOCUMENT@0..19
+    BLOCK_MAPPING@0..19
+      MAPPING_ENTRY@0..5
+        KEY@0..1
+          PLAIN@0..1 "a"
+        COLON@1..2 ":"
+        WHITESPACE@2..3 " "
+        ALIAS_REF@3..5
+          ALIAS@3..5 "*x"
+      NEWLINE@5..6 "\n"
+      MAPPING_ENTRY@6..13
+        KEY@6..7
+          PLAIN@6..7 "b"
+        COLON@7..8 ":"
+        WHITESPACE@8..9 " "
+        SCALAR@9..13
+          ANCHOR@9..11 "&y"
+          WHITESPACE@11..12 " "
+          INT@12..13 "1"
+      NEWLINE@13..14 "\n"
+      MAPPING_ENTRY@14..19
+        KEY@14..15
+          PLAIN@14..15 "c"
+        COLON@15..16 ":"
+        WHITESPACE@16..17 " "
+        ALIAS_REF@17..19
+          ALIAS@17..19 "*y"
+  NEWLINE@19..20 "\n"
+2..3: the alias names no anchor defined before it

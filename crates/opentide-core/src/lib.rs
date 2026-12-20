@@ -106,6 +106,12 @@ pub enum LanguageId {
     /// Not S1QL 1.0 (Deep Visibility) and not PowerQuery.
     #[serde(rename = "s1ql", alias = "opentide-s1ql")]
     S1ql,
+    /// Sigma: the generic detection rule format (Sigma specification 2.1.0:
+    /// detection, correlation and filter documents), with a dialect per
+    /// platform (`standard`, `harfanglab`). `.sigma` files; never `.yml` or
+    /// `.yaml`, which are Tide's.
+    #[serde(rename = "sigma", alias = "opentide-sigma")]
+    Sigma,
 }
 
 impl LanguageId {
@@ -126,6 +132,7 @@ impl LanguageId {
             Self::Yaral => "yaral",
             Self::Datadog => "datadog",
             Self::S1ql => "s1ql",
+            Self::Sigma => "sigma",
         }
     }
 
@@ -146,6 +153,7 @@ impl LanguageId {
             "yaral" | "opentide-yaral" | "yara-l" | "YARA-L" => Some(Self::Yaral),
             "datadog" | "opentide-datadog" | "Datadog" => Some(Self::Datadog),
             "s1ql" | "opentide-s1ql" | "S1QL" => Some(Self::S1ql),
+            "sigma" | "opentide-sigma" | "Sigma" => Some(Self::Sigma),
             _ => None,
         }
     }
@@ -167,6 +175,7 @@ impl LanguageId {
             "yaral" | "yl2" => Some(Self::Yaral),
             "datadog" => Some(Self::Datadog),
             "s1ql" => Some(Self::S1ql),
+            "sigma" => Some(Self::Sigma),
             _ => None,
         }
     }
@@ -187,6 +196,7 @@ impl LanguageId {
         Self::Yaral,
         Self::Datadog,
         Self::S1ql,
+        Self::Sigma,
     ];
 }
 
@@ -4472,11 +4482,6 @@ pub mod codes {
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
             => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf and file.macho.";
-        // The Sigma form of harfanglab-1.0 (#1703).
-        HARFANGLAB_SIGMA_CONDITION = "harfanglab_sigma_condition"
-            => "A HarfangLab Sigma condition names a selection the block does not define, or a `1 of`/`all of` pattern that matches none.";
-        HARFANGLAB_SIGMA_MODIFIER = "harfanglab_sigma_modifier"
-            => "A HarfangLab Sigma selection uses a modifier the Sigma specification does not define.";
 
         // --- Exabeam.
 
@@ -4873,6 +4878,46 @@ pub mod codes {
             => "A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses.";
         S1QL_SUBQUERY_LEADING_NOT = "s1ql_subquery_leading_not"
             => "A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term.";
+        // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
+
+        // Severity policy: an error is what pySigma refuses or YAML broken; a warning is
+        // the dialect's closed catalogue saying no, or a form that loads but never does
+        // what it seems; a hint is taxonomy or convention advice. The dialect-dependent
+        // severities (aggregation, unknown log source, unknown field) are the checks'.
+        SIGMA_PARSE_ERROR = "sigma_parse_error"
+            => "The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported.";
+        SIGMA_DUPLICATE_KEY = "sigma_duplicate_key"
+            => "A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test.";
+        SIGMA_MISSING_ATTRIBUTE = "sigma_missing_attribute"
+            => "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.";
+        SIGMA_ATTRIBUTE_TYPE = "sigma_attribute_type"
+            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`.";
+        SIGMA_UNKNOWN_IDENTIFIER = "sigma_unknown_identifier" suggests Replacement
+            => "A Sigma condition names a search identifier the detection does not define.";
+        SIGMA_PATTERN_MATCHES_NONE = "sigma_pattern_matches_none"
+            => "A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection.";
+        SIGMA_UNKNOWN_MODIFIER = "sigma_unknown_modifier" suggests Replacement
+            => "A Sigma field uses a value modifier the specification does not define.";
+        SIGMA_MODIFIER_COMBINATION = "sigma_modifier_combination"
+            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.";
+        SIGMA_INVALID_REGEX = "sigma_invalid_regex"
+            => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
+        SIGMA_INVALID_CIDR = "sigma_invalid_cidr"
+            => "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.";
+        SIGMA_AGGREGATION = "sigma_aggregation"
+            => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.";
+        SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
+            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).";
+        SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
+            => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).";
+        SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement
+            => "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields).";
+        SIGMA_UNUSED_IDENTIFIER = "sigma_unused_identifier"
+            => "A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore.";
+        SIGMA_ALL_OF_THEM = "sigma_all_of_them"
+            => "A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`.";
+        SIGMA_UNKNOWN_ATTRIBUTE = "sigma_unknown_attribute" suggests Replacement
+            => "A Sigma rule has a top-level key the specification does not define (custom attributes are allowed).";
     }
 
     /// Retired in #3500 (Graph accepts any frequency and lookback): no check reports

@@ -1,0 +1,837 @@
+//! Unit tests of the crate's API: the dialect, the parse and the one syntax diagnostic.
+
+use opentide_core::{Severity, codes};
+
+use crate::{Dialect, SyntaxKind as K, parse, parses, syntax_diagnostics};
+
+const RULE: &str = "title: t\nlogsource:\n  category: process_creation\ndetection:\n  selection:\n    Image|endswith: '\\cmd.exe'\n  condition: selection\n";
+
+#[test]
+fn only_harfanglab_is_a_dialect_of_its_own() {
+    assert_eq!(Dialect::for_platform("harfanglab"), Dialect::HarfangLab);
+    for other in ["sentinel", "splunk", "elastic", "", "HarfangLab", "sigma"] {
+        assert_eq!(Dialect::for_platform(other), Dialect::Standard, "{other}");
+    }
+    assert_eq!(Dialect::default(), Dialect::Standard);
+}
+
+#[test]
+fn a_rule_parses_to_a_tree_of_its_text() {
+    let parsed = parse(RULE);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(parsed.root.kind(), K::SOURCE_FILE);
+    assert_eq!(parsed.root.to_string(), RULE);
+    assert!(parses(RULE));
+    assert!(syntax_diagnostics(RULE).is_empty());
+}
+
+#[test]
+fn an_empty_file_parses() {
+    for source in ["", "\n", "# a comment\n", "---\n", "---\n...\n"] {
+        assert!(parses(source), "{source:?}");
+    }
+}
+
+#[test]
+fn the_first_syntax_error_is_the_one_diagnostic() {
+    let source =
+        "title: t\ndetection:\n  selection:\n    a: b\n  condition: selection and\nx: 'open\n";
+    let found = syntax_diagnostics(source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let d = &found[0];
+    assert_eq!(d.code, codes::SIGMA_PARSE_ERROR);
+    assert_eq!(d.severity, Severity::Error);
+    assert!(d.message.starts_with("Sigma syntax error"), "{}", d.message);
+    assert!(d.message.contains("after `and`"), "{}", d.message);
+    // The condition is on line 5 (index 4), and the error is at its end.
+    assert_eq!(d.range.start.line, 4);
+}
+
+#[test]
+fn a_nesting_error_names_no_token() {
+    let source = format!("a: {}", "[".repeat(5_000));
+    let found = syntax_diagnostics(&source);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].message.contains("nesting deeper than"),
+        "{}",
+        found[0].message
+    );
+}
+
+#[test]
+fn every_document_of_a_file_is_a_node() {
+    let source = "title: a\n---\ntitle: b\n---\ntitle: c\n";
+    let parsed = parse(source);
+    assert!(parsed.errors.is_empty());
+    let documents = parsed
+        .root
+        .children()
+        .filter(|n| n.kind() == K::DOCUMENT)
+        .count();
+    assert_eq!(documents, 3);
+}
+
+#[test]
+fn a_key_is_a_field_key_only_in_a_search() {
+    let source = "title: a|b\ndetection:\n  s:\n    a|b: c\n  condition: s\n";
+    let parsed = parse(source);
+    let fields: Vec<String> = parsed
+        .root
+        .descendants()
+        .filter(|n| n.kind() == K::FIELD_KEY)
+        .map(|n| n.text().to_string())
+        .collect();
+    assert_eq!(fields, ["a|b"]);
+    assert!(parsed.errors.is_empty());
+}
+
+// ---- The single walk -----------------------------------------------------------------------
+
+/// The walk visits each element of the tree once (ADR 0014 §5a): the checks and the highlight
+/// share it, and so do `analyze` and `highlight`.
+#[test]
+fn one_walk_visits_each_element_once() {
+    let multi = format!(
+        "{RULE}---\ntitle: b\nlogsource:\n  product: linux\ndetection:\n  s:\n    - a\n  condition: 1 of s*\n"
+    );
+    for source in [RULE, multi.as_str(), "title: [", "a: 'b"] {
+        let (root, _) = crate::parser::parse(source);
+        let elements = root.descendants_with_tokens().count();
+        let before = crate::check::visits();
+        let mut tokens = 0;
+        crate::check::walk(&root, Some((Dialect::Standard, &[false])), |_, _| {
+            tokens += 1;
+        });
+        assert_eq!(crate::check::visits() - before, elements, "{source:?}");
+        assert!(tokens > 0);
+        let before = crate::check::visits();
+        let result = crate::analyze(source, Dialect::HarfangLab);
+        assert_eq!(crate::check::visits() - before, elements, "{source:?}");
+        assert!(!result.tokens.is_empty());
+        let before = crate::check::visits();
+        let _ = crate::highlight_captures(source);
+        assert_eq!(crate::check::visits() - before, elements, "{source:?}");
+    }
+}
+
+/// A syntax error is its document's one diagnostic: the documents after it are checked.
+#[test]
+fn each_broken_document_has_one_syntax_diagnostic() {
+    let source = "title: a\ndetection:\n  s:\n    a: b\n  condition: s and\n---\ntitle: b\ndetection:\n  s:\n    a: b\n  condition: (s\n---\ntitle: c\n";
+    let found = crate::analyze(source, Dialect::Standard).diagnostics;
+    let errors: Vec<_> = found
+        .iter()
+        .filter(|d| d.code == codes::SIGMA_PARSE_ERROR)
+        .map(|d| d.range.start.line)
+        .collect();
+    assert_eq!(errors, [4, 10], "{found:?}");
+}
+
+/// A rule with `count` search identifiers named `s<i>` and `condition`.
+fn many(count: usize, condition: &str) -> String {
+    let mut source = String::from("title: t\nlogsource:\n  product: linux\ndetection:\n");
+    for i in 0..count {
+        source.push_str(&format!("  s{i}:\n    - a{i}\n"));
+    }
+    source.push_str(&format!("  condition: {condition}\n"));
+    source
+}
+
+fn codes_of(source: &str) -> Vec<&'static str> {
+    crate::findings(source, Dialect::Standard)
+        .iter()
+        .map(|f| f.code)
+        .collect()
+}
+
+/// A pattern with its one `*` last is a range of the sorted names: no identifier is scanned
+/// (ADR 0014 §1).
+#[test]
+fn a_prefix_pattern_scans_no_identifier() {
+    let before = crate::condition::scanned();
+    let source = many(3000, "1 of s* and 1 of s1* and all of s2*");
+    let found = codes_of(&source);
+    assert_eq!(crate::condition::scanned() - before, 0);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A pattern with a wildcard inside is scanned once, however often the condition writes it
+/// (§2: a memo).
+#[test]
+fn a_repeated_pattern_is_scanned_once() {
+    let condition = vec!["1 of s*9"; 60].join(" or ");
+    let before = crate::condition::scanned();
+    let found = codes_of(&many(300, &condition));
+    assert_eq!(crate::condition::scanned() - before, 300);
+    assert!(
+        !found.contains(&codes::SIGMA_PATTERN_MATCHES_NONE),
+        "{found:?}"
+    );
+}
+
+/// A hostile condition (thousands of distinct patterns over thousands of identifiers) spends a
+/// bounded budget and then says nothing it cannot know (§4).
+#[test]
+fn the_pattern_budget_bounds_the_work() {
+    let condition = (0..3000)
+        .map(|i| format!("1 of s*a{i}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let before = crate::condition::scanned();
+    let found = codes_of(&many(2000, &condition));
+    let scanned = crate::condition::scanned() - before;
+    assert!(
+        scanned > 0 && scanned <= crate::condition::MATCH_BUDGET / 2,
+        "{scanned}"
+    );
+    // The patterns scanned before the budget ran out match nothing, truly; the rest are not
+    // judged, and neither is any identifier's use.
+    let none = found
+        .iter()
+        .filter(|c| **c == codes::SIGMA_PATTERN_MATCHES_NONE)
+        .count();
+    assert!(none > 0 && none < 1000, "{none}");
+    assert!(
+        !found.contains(&codes::SIGMA_UNUSED_IDENTIFIER),
+        "gave up quietly"
+    );
+}
+
+/// The candidates of a name set are prepared once, not per finding (§3).
+#[test]
+fn suggestions_prepare_their_candidates_once() {
+    let mut source = String::from(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n",
+    );
+    for i in 0..500 {
+        source.push_str(&format!("    Imagee{i}: x\n"));
+    }
+    source.push_str("  condition: selection\n");
+    let first = crate::findings(&source, Dialect::Standard);
+    let warm = crate::catalog::prepared();
+    let second = crate::findings(&source, Dialect::Standard);
+    assert_eq!(
+        crate::catalog::prepared(),
+        warm,
+        "a second run prepares nothing"
+    );
+    let unknown: Vec<_> = second
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_FIELD)
+        .collect();
+    assert_eq!(unknown.len(), 500);
+    assert_eq!(unknown[0].suggestion.as_deref(), Some("Image"));
+    assert_eq!(first.len(), second.len());
+}
+
+fn severity_of(source: &str, dialect: Dialect, code: &str) -> Option<Severity> {
+    crate::findings(source, dialect)
+        .iter()
+        .find(|f| f.code == code)
+        .map(|f| f.severity)
+}
+
+const UNKNOWN_FIELD: &str = "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Imagee: x\n  condition: selection\n";
+
+/// The same rule is a hint under the standard dialect and a warning under HarfangLab's.
+#[test]
+fn a_dialect_sets_the_severity_of_an_unknown_field() {
+    let code = codes::SIGMA_UNKNOWN_FIELD;
+    assert_eq!(
+        severity_of(UNKNOWN_FIELD, Dialect::Standard, code),
+        Some(Severity::Hint)
+    );
+    assert_eq!(
+        severity_of(UNKNOWN_FIELD, Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+}
+
+/// A tag with no namespace is an error pySigma refuses, and a warning under HarfangLab, whose
+/// model takes free-form tags (`ransomware`).
+#[test]
+fn a_tag_without_a_namespace_is_a_warning_under_harfanglab_alone() {
+    let source = "title: t\ntags:\n  - ransomware\n  - attack.t1059\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Image: x\n  condition: selection\n";
+    let code = codes::SIGMA_ATTRIBUTE_TYPE;
+    assert_eq!(
+        severity_of(source, Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        severity_of(source, Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+}
+
+/// A rule of another taxonomy has its own log sources and fields.
+#[test]
+fn another_taxonomy_is_not_judged() {
+    let source = format!("taxonomy: ecs\n{UNKNOWN_FIELD}");
+    for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+        let found: Vec<_> = crate::findings(&source, dialect)
+            .iter()
+            .map(|f| f.code)
+            .collect();
+        assert!(!found.contains(&codes::SIGMA_UNKNOWN_FIELD), "{found:?}");
+        assert!(
+            !found.contains(&codes::SIGMA_UNKNOWN_LOGSOURCE),
+            "{found:?}"
+        );
+    }
+}
+
+/// A regular expression that would compile to a program past the bound is not built, and not an
+/// error either (it is large, not malformed); a value past 64 KiB is not compiled at all.
+#[test]
+fn a_regular_expression_is_bounded() {
+    let code = codes::SIGMA_INVALID_REGEX;
+    let rule = |pattern: &str| {
+        format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    A|re: '{pattern}'\n  condition: s\n"
+        )
+    };
+    // Too big for `regex` to build is not the pattern's fault (RE2 would call it too large).
+    let big = rule(r"\pL{1000}");
+    assert_eq!(severity_of(&big, Dialect::Standard, code), None);
+    let broken = rule("(unclosed");
+    assert_eq!(
+        severity_of(&broken, Dialect::Standard, code),
+        Some(Severity::Error)
+    );
+    let long = rule(&"a".repeat(70_000));
+    assert_eq!(severity_of(&long, Dialect::Standard, code), None);
+}
+
+/// Seen through a document: a repeated key is reported on a long mapping without a quadratic
+/// scan.
+#[test]
+fn a_long_mapping_reports_its_one_duplicate() {
+    let mut source = String::from("title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n");
+    for i in 0..20_000 {
+        source.push_str(&format!("    F{i}: x\n"));
+    }
+    source.push_str("    F7: y\n  condition: s\n");
+    let found = crate::findings(&source, Dialect::Standard);
+    let duplicates = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_DUPLICATE_KEY)
+        .count();
+    assert_eq!(duplicates, 1);
+}
+
+/// An anchor or a tag on a key's line is the properties of the collection on the next lines
+/// (YAML, and PyYAML): the block mapping or sequence is in its place, not on the key's line,
+/// in a search identifier as anywhere. Found by the tree a highlight golden showed (`s: &f`
+/// and a mapping under it was an error); the same collection on the key's line stays one.
+#[test]
+fn properties_on_a_key_line_leave_the_collection_to_the_next_lines() {
+    for source in [
+        "detection:\n  s: &f\n    User: SYSTEM\n  condition: s\n",
+        "detection:\n  s: &f\n    - User: SYSTEM\n  condition: s\n",
+        "detection:\n  s: !!map\n    User: SYSTEM\n  condition: s\n",
+        "detection:\n  s:\n    User: &f\n      - a\n  condition: s\n",
+        "a: &f\n  - c\n",
+        "a: !!seq\n  - c\n",
+        "a: &f # note\n  b: c\n",
+    ] {
+        assert!(
+            parses(source),
+            "{source:?}: {:?}",
+            syntax_diagnostics(source)
+        );
+    }
+    for source in [
+        "a: &f - c\n",
+        "a: !!seq - c\n",
+        "a: &f b: c\n",
+        "detection:\n  s: &f User: SYSTEM\n",
+    ] {
+        assert!(!parses(source), "{source:?}");
+    }
+}
+
+/// The glob the selectors use, against the plain recursive definition of `*`, on every pattern
+/// and name of up to five characters over `a`, `b` and `*` (names have no star).
+#[test]
+fn a_glob_matches_as_the_recursive_definition_does() {
+    fn reference(pattern: &[u8], name: &[u8]) -> bool {
+        match pattern.split_first() {
+            None => name.is_empty(),
+            Some((b'*', rest)) => (0..=name.len()).any(|n| reference(rest, &name[n..])),
+            Some((c, rest)) => name.first() == Some(c) && reference(rest, &name[1..]),
+        }
+    }
+    fn words(alphabet: &[u8], up_to: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..up_to {
+            layer = layer
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |&c| format!("{w}{}", c as char)))
+                .collect();
+            all.extend(layer.iter().cloned());
+        }
+        all
+    }
+    let patterns = words(b"ab*", 5);
+    let names = words(b"ab", 5);
+    for pattern in &patterns {
+        for name in &names {
+            assert_eq!(
+                crate::condition::glob(pattern, name),
+                reference(pattern.as_bytes(), name.as_bytes()),
+                "`{pattern}` against `{name}`"
+            );
+        }
+    }
+}
+
+/// A name the conditions write often is suggested once, and the suggestions of a document are
+/// bounded by a budget of candidate visits (ADR 0014 §3): thousands of unknown names over
+/// thousands of identifiers are not quadratic, and each is still reported.
+#[test]
+fn suggestions_for_unknown_identifiers_are_memoised_and_bounded() {
+    let repeated = vec!["selectionn"; 3000].join(" or ");
+    let before = crate::condition::suggested();
+    let found = crate::findings(&many(50, &format!("s1 or {repeated}")), Dialect::Standard);
+    assert_eq!(crate::condition::suggested() - before, 1);
+    let unknown: Vec<_> = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_IDENTIFIER)
+        .collect();
+    assert_eq!(unknown.len(), 3000);
+
+    let names = (0..4000)
+        .map(|i| format!("u{i}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let before = crate::condition::suggested();
+    let found = crate::findings(&many(4000, &names), Dialect::Standard);
+    let computed = crate::condition::suggested() - before;
+    assert!(
+        computed > 0 && computed <= crate::condition::SUGGEST_BUDGET / 4000,
+        "{computed}"
+    );
+    let unknown = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_IDENTIFIER)
+        .count();
+    assert_eq!(unknown, 4000, "each is reported, with or without advice");
+}
+
+/// The messages of the `sigma_modifier_combination` findings of a rule with this one field key.
+fn combination(key: &str) -> Vec<String> {
+    let source = format!("detection:\n  s:\n    {key}: a\n  condition: s\n");
+    crate::findings(&source, Dialect::Standard)
+        .into_iter()
+        .filter(|f| f.code == codes::SIGMA_MODIFIER_COMBINATION)
+        .map(|f| f.message)
+        .collect()
+}
+
+/// What a modifier needs before it or after it is read from where each modifier first and last
+/// stands, in a chain of any length.
+#[test]
+fn a_modifier_chain_is_read_by_position() {
+    // `utf16le` is followed by a base64 modifier, anywhere after it.
+    assert!(combination("Image|utf16le|base64").is_empty());
+    assert!(combination("Image|wide|base64offset").is_empty());
+    assert!(combination("Image|utf16le|wide|base64").is_empty());
+    assert_eq!(combination("Image|utf16le").len(), 1);
+    assert_eq!(combination("Image|base64|utf16le").len(), 1);
+    // `i`, `m` and `s` are flags of a `re` that comes before them.
+    assert!(combination("Image|re|i|m").is_empty());
+    assert_eq!(
+        combination("Image|i|re").len(),
+        2,
+        "`i` before `re`, and `re` not first"
+    );
+    assert_eq!(combination("Image|i").len(), 1);
+    // A base64 modifier after a modifier that adds wildcards matches nothing.
+    assert!(combination("Image|base64|contains").is_empty());
+    assert_eq!(combination("Image|contains|base64").len(), 1);
+    assert_eq!(combination("Image|startswith|base64offset").len(), 1);
+    assert_eq!(combination("Image|endswith|base64|base64offset").len(), 2);
+}
+
+/// A rule with two search identifiers (`selection`, `filter`) and this condition.
+fn with_condition(condition: &str) -> String {
+    format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    a: b\n  filter:\n    c: d\n  condition: {condition}\n"
+    )
+}
+
+/// The codes of the diagnostics of a rule with this condition, in order.
+fn condition_codes(condition: &str) -> Vec<String> {
+    crate::analyze(&with_condition(condition), Dialect::Standard)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity != Severity::Hint)
+        .map(|d| d.code.clone())
+        .collect()
+}
+
+/// The condition's keywords are lower case and its quantifier is `1`, `any` or `all`, as
+/// pySigma's grammar has them: anything else is one `sigma_parse_error`, and no check runs on a
+/// document that did not parse.
+#[test]
+fn a_condition_keyword_is_lower_case_and_a_quantifier_is_one_any_or_all() {
+    for condition in [
+        "selection AND NOT filter",
+        "selection and NOT filter",
+        "selection OR filter",
+        "Not selection",
+        "ALL OF them",
+        "all OF them",
+        "ANY of them",
+        "1 OF them",
+        "2 of selection*",
+        "0 of selection*",
+        "01 of selection",
+        "10 of selection",
+        "selection and 2 of filter",
+    ] {
+        assert_eq!(
+            condition_codes(condition),
+            [codes::SIGMA_PARSE_ERROR],
+            "{condition}"
+        );
+    }
+    // `THEM` is a pattern (pySigma: a selector that matches nothing), `NOT` and `AND` are names.
+    assert_eq!(
+        condition_codes("1 of THEM"),
+        [
+            codes::SIGMA_UNUSED_IDENTIFIER,
+            codes::SIGMA_UNUSED_IDENTIFIER,
+            codes::SIGMA_PATTERN_MATCHES_NONE
+        ]
+    );
+    // The lower-case forms read.
+    for condition in [
+        "selection and not filter",
+        "1 of them",
+        "any of them",
+        "all of selection*",
+        "1 of selection*",
+        "selection or filter",
+    ] {
+        assert!(
+            !condition_codes(condition).contains(&codes::SIGMA_PARSE_ERROR.to_owned()),
+            "{condition}"
+        );
+    }
+}
+
+/// The number before `of` is flagged at the number, once.
+#[test]
+fn a_quantifier_other_than_one_is_flagged_at_the_number() {
+    let source = with_condition("2 of selection*");
+    let found = syntax_diagnostics(&source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    // The condition's line is the tenth, and the number follows `  condition: `.
+    assert_eq!(
+        (found[0].range.start.line, found[0].range.start.character),
+        (9, 13)
+    );
+}
+
+/// A condition's words are `[A-Za-z0-9_-]` (and `*` in a pattern), as pySigma's `Word`s are: a
+/// dot, an accent, a `!` end the identifier and are one error.
+#[test]
+fn a_condition_word_is_ascii_alphanumerics_underscore_and_dash() {
+    for condition in [
+        "selection.1",
+        "sélection",
+        "selection!",
+        "selection,filter",
+        "selection:",
+    ] {
+        assert_eq!(
+            condition_codes(condition),
+            [codes::SIGMA_PARSE_ERROR],
+            "{condition}"
+        );
+    }
+    assert!(!condition_codes("1 of sel*").contains(&codes::SIGMA_PARSE_ERROR.to_owned()));
+    // After the pipe nothing is read further.
+    let found = condition_codes("selection | count(a.b) by c.d > 3");
+    assert_eq!(
+        found,
+        [codes::SIGMA_UNUSED_IDENTIFIER, codes::SIGMA_AGGREGATION],
+        "{found:?}"
+    );
+}
+
+/// A rule with the search identifiers `selection`, `filter` and `A`, and this condition.
+fn with_escaped(condition: &str) -> String {
+    format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    a: b\n  filter:\n    c: d\n  A:\n    e: f\n  condition: {condition}\n"
+    )
+}
+
+/// The codes of the diagnostics of a rule with this condition, hints apart.
+fn escaped_codes(condition: &str) -> Vec<String> {
+    crate::analyze(&with_escaped(condition), Dialect::Standard)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity != Severity::Hint)
+        .map(|d| d.code.clone())
+        .collect()
+}
+
+/// A quoted condition with an escape is read as the grammar reads its decoded text: YAML decodes
+/// the escapes first, so `\x41` is the identifier `A` and `\x61nd` is `and`. The tree is still the
+/// source, and a reference is checked, not a reason to call every identifier unused.
+#[test]
+fn a_quoted_condition_with_an_escape_is_read() {
+    for condition in [
+        r#""selection and \x41 and filter""#,
+        r#""selection and \u0041 and filter""#,
+        r#""selection \x61nd filter and A""#,
+        r#""selection and\x20filter and A""#,
+        r#""\nselection and not filter and A""#,
+        r#""selection\tand filter\nand A""#,
+        r#""selection and filter and A\n""#,
+        r#"'selection and filter and A'"#,
+    ] {
+        assert_eq!(
+            escaped_codes(condition),
+            Vec::<String>::new(),
+            "{condition}"
+        );
+        let source = with_escaped(condition);
+        assert_eq!(crate::debug_roundtrip(&source), (source, 0), "{condition}");
+    }
+    // The decoded name is the one that is compared, and the one the finding names.
+    let source = with_escaped(r#""selection and \x42""#);
+    let found = crate::findings(&source, Dialect::Standard);
+    let unknown: Vec<_> = found
+        .iter()
+        .filter(|f| f.code == codes::SIGMA_UNKNOWN_IDENTIFIER)
+        .collect();
+    assert_eq!(unknown.len(), 1, "{found:?}");
+    assert!(unknown[0].message.contains("`B`"), "{}", unknown[0].message);
+    assert_eq!(
+        source.get(unknown[0].span.start..unknown[0].span.end),
+        Some(r"\x42")
+    );
+    // And a pattern: `\x2a` is a star.
+    assert!(
+        escaped_codes(r#""1 of sel\x65ction or filter or A""#)
+            .iter()
+            .all(|c| c != codes::SIGMA_UNUSED_IDENTIFIER)
+    );
+    assert!(escaped_codes(r#""1 of selecti\x2a and filter and A""#).is_empty());
+}
+
+/// What YAML or the grammar refuses in a quoted condition is the one `sigma_parse_error`, never
+/// an identifier called unused because the condition could not be read.
+#[test]
+fn a_quoted_condition_that_does_not_read_is_one_parse_error() {
+    for condition in [
+        "'it''s and selection'",
+        r#""selection and \q""#,
+        r#""selection and \x4""#,
+        r#""selection and \x41\x""#,
+        r#""selection and \u00e9""#,
+        r#""selection and \"""#,
+    ] {
+        assert_eq!(
+            escaped_codes(condition),
+            [codes::SIGMA_PARSE_ERROR],
+            "{condition}"
+        );
+        let source = with_escaped(condition);
+        assert_eq!(crate::debug_roundtrip(&source).0, source, "{condition}");
+    }
+}
+
+/// An anchor or a tag on a mapping key belongs to the key: the mapping's column is the first
+/// property's, so a plain value's continuation indented past it (and not past the key) continues
+/// the value (YAML, and PyYAML).
+#[test]
+fn properties_on_a_key_are_the_keys_column() {
+    for source in [
+        "detection:\n  s:\n    &a Image: foo\n      bar\n  condition: s\n",
+        "detection:\n  s:\n    !!str Image: foo\n      bar\n  condition: s\n",
+        "detection:\n  s:\n    &a !!str Image: foo\n      bar\n    &b User: x\n      y\n  condition: s\n",
+        "detection:\n  s:\n    - &a Image: foo\n        bar\n      User: x\n  condition: s\n",
+        "a:\n  &x b: c\n    d\n",
+    ] {
+        assert!(
+            parses(source),
+            "{source:?}: {:?}",
+            syntax_diagnostics(source)
+        );
+    }
+    // A continuation at the key's own column is a key, as before.
+    assert!(!parses("a:\n  &x b: c\n  d\n"));
+    // The key is a field key: its modifiers are read.
+    let source = "detection:\n  s:\n    &a Image|bogus: foo\n      bar\n  condition: s\n";
+    assert!(codes_of(source).contains(&codes::SIGMA_UNKNOWN_MODIFIER));
+}
+
+/// A quoted key's colon needs no blank after it in a flow mapping, as in JSON: `{"User":b}`.
+#[test]
+fn a_quoted_key_in_a_flow_mapping_takes_its_colon_without_a_blank() {
+    for source in [
+        "detection:\n  s: {Image: a, \"User\":b}\n  condition: s\n",
+        "detection:\n  s: {'Image':a, \"User\":b}\n  condition: s\n",
+        "detection:\n  s: {\"User\":\"b\", Image: a}\n  condition: s\n",
+        "a: [{\"b\":c}, {'d':e}]\n",
+    ] {
+        assert!(
+            parses(source),
+            "{source:?}: {:?}",
+            syntax_diagnostics(source)
+        );
+    }
+    // It is a key: its modifiers are read, and the value is the value.
+    let source = "detection:\n  s: {\"Image|bogus\":b}\n  condition: s\n";
+    assert!(codes_of(source).contains(&codes::SIGMA_UNKNOWN_MODIFIER));
+}
+
+/// What the `re` modifier takes is RE2's syntax, not the `regex` crate's: a brace that is no
+/// repetition is a literal, `\Q…\E` quotes, octal and `\C` exist, and a repetition after a
+/// repetition, over 1,000 or nested past it, is refused. Each verdict is google-re2's (the library
+/// pySigma compiles with), checked against it when this table was written.
+#[test]
+fn a_regular_expression_is_read_as_re2_reads_it() {
+    // RE2 takes these and `regex` does not.
+    for pattern in [
+        "a{",
+        "{a}",
+        "a{,3}",
+        "a{1,",
+        "x{1,2,3}",
+        "a{ 1}",
+        "a{01}",
+        "a{2147483648}",
+        r"\101",
+        r"\0",
+        r"\012",
+        r"\Q.*\E",
+        r"\Q(unclosed",
+        r"a\Q\E*",
+        r"\C",
+        r"\C+",
+        r"\x{10FFFF}",
+        r"\x{D800}",
+        r"\_\-\ \<\>\%",
+        "(?P<n>a)(?P<n>b)",
+        "(?<n>a)",
+        "(?P<é>a)",
+        "(?)",
+        "a(?i)+",
+        "a(?i)*",
+        "^*",
+        "[a&&b]",
+        "[a[b]]",
+        "[]a]",
+        "[^]a]",
+        "[a-z-9]",
+        "[[:alpha:][:^digit:]]",
+        r"[\d-z]",
+        "a{1000}",
+        "(a{10}){100}",
+        "(a{500}){2}",
+        "(a{2,}){500}",
+        "x{0}",
+        r"\pL\p{Greek}\p{^Lu}\PN\p{Any}",
+    ] {
+        assert_eq!(crate::search::regex_error(pattern), None, "{pattern}");
+    }
+}
+
+/// The other direction: RE2 refuses these and `regex` does not (or says something else).
+#[test]
+fn a_regular_expression_re2_refuses_is_refused() {
+    for pattern in [
+        "a*+",
+        "a++",
+        "a?+",
+        "a**",
+        "a*??",
+        "a{2}{3}",
+        "a{1,}{2}",
+        "a{2}*",
+        "a{1001}",
+        "a{1,1001}",
+        "a{1001,}",
+        "a{2,1}",
+        "(a{1000}){1000}",
+        "(a{1000}){2}",
+        "(a{500}){3}",
+        "(a{2,}){501}",
+        "*a",
+        "(*)",
+        "a|*",
+        "{2}",
+        "a|{2}",
+        "(?i)+",
+        "(?=a)",
+        "(?!a)",
+        "(?<=a)",
+        "(?<!a)",
+        "(?x)a",
+        "(?u)a",
+        "(?-)a",
+        "(?i-)a",
+        "(?i-s-m)a",
+        "(?#c)",
+        "(?>a)",
+        "(?P=n)",
+        "(?P<>a)",
+        "(?P<a-b>a)",
+        r"\1",
+        r"(a)\1",
+        r"\78",
+        r"\8",
+        r"\E",
+        r"\Z",
+        r"\G",
+        r"\e",
+        r"\u0041",
+        r"\x4",
+        r"\x{}",
+        r"\x{110000}",
+        r"\pX",
+        r"\p{IsLatin}",
+        r"\p{Letter}",
+        r"[\b]",
+        r"[\C]",
+        r"[a-\d]",
+        "[b-a]",
+        "[a--b]",
+        "[[:foo:]]",
+        "[a",
+        "[]",
+        "(a",
+        "a)",
+        "(?i:a",
+        "a\\",
+    ] {
+        assert!(
+            crate::search::regex_error(pattern).is_some(),
+            "{pattern} is refused"
+        );
+    }
+}
+
+/// The groups are on a stack of the heap's: a pattern nested thousands deep is not the call
+/// stack's, and `regex`'s own nesting limit is not a fault of the pattern.
+#[test]
+fn a_deeply_nested_regular_expression_is_neither_an_overflow_nor_an_error() {
+    let deep = format!("{}a{}", "(".repeat(5000), ")".repeat(5000));
+    assert_eq!(crate::search::regex_error(&deep), None);
+    assert!(crate::search::regex_error(&format!("{}a", "(".repeat(5000))).is_some());
+}
+
+/// RE2 quotes the whole pattern in an unclosed-group error: the message shows its start.
+#[test]
+fn a_regular_expression_error_quotes_a_bounded_start_of_the_pattern() {
+    let message = crate::search::regex_error(&format!("({}", "a".repeat(5000))).expect("refused");
+    assert!(message.starts_with("missing ): (aaa"), "{message}");
+    assert!(message.chars().count() < 80, "{message}");
+}

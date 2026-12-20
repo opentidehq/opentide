@@ -18,6 +18,7 @@ CI-only checks that compare the opentide engine with the parser each query langu
 | YARA | YARA-X 1.23.0, the language (#1225) (the `yara-x` wheel: `Compiler.add_source`, `build`) | `yara/oracle.py`, each verdict in a child process with 2 GB and 20 s | `oracle.yml` → YARA-X; see [YARA](#yara) |
 | Datadog search syntax | VRL's Datadog search grammar (vectordotdev/vrl `src/datadog/search/grammar.pest` at `1e3e2e8a`, v0.39.0, MPL-2.0; SHA-256 pinned), compiled with pest 2.8.3. VRL is the library behind Datadog's Observability Pipelines: its grammar is the pipelines' dialect, so the comparison is accept-or-reject only. Datadog publishes no grammar for log search, and Cloud SIEM's `POST /rules/validation` (`validate query --platform datadog --live`) is the tenant reference | `datadog/oracle.py`, which builds `datadog/` (a pest tool outside the workspace) | `oracle.yml` → VRL (Datadog); see [Datadog](#datadog) |
 | S1QL (SentinelOne) | SentinelOne's `pq_lint.py` 1.2.3 (`Sentinel-One/ai-siem` at `f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a`, AGPL-3.0; SHA-256 `562a304836e907d6e64e2272e2765c1a8ce8888cb062c272183f2c5f1d7d3ba4`), stdlib-only Python, fetched at run time and never vendored. SentinelOne publishes no grammar or parser and no tenant exists for opentide, so this offline linter, each rule a behaviour measured on a live tenant, is the specification's reference ([`specs/languages/s1ql-1.0.md`](https://github.com/opentidehq/specifications/blob/development/specs/languages/s1ql-1.0.md), "The oracle"). It is a linter, not a parser: the comparison is error against error, by the specification's pairing | `s1ql/oracle.py`, which runs `pq_lint.py` as a child process | `oracle.yml` → pq_lint (S1QL); see [S1QL](#s1ql) |
+| Sigma | pySigma 2.5.x (LGPL-2.1: a test tool, never shipped; 2.5.0 measured): pySigma loads a file exactly when the engine reports no error, on every rule of `SigmaHQ/sigma`'s `rules*/` at `5ba74f21` (3,807, Detection Rule License 1.1, fetched at CI time and never vendored) and every file of `crates/testdata/conformance/sigma/` | `sigma/oracle.py`, in process (pySigma) and through `opentide-lsp analyze --language sigma` | `oracle.yml` → pySigma; see [Sigma](#sigma) and [SIGMA.md](../../../docs/engine/SIGMA.md) |
 | YARA-L (Google SecOps) | None offline. Google publishes no grammar, compiler or reference parser for YARA-L; the only reference is a tenant's `verifyRuleText` (Chronicle API v1, `POST <endpoint>/v1/projects/<p>/locations/<l>/instances/<i>:verifyRuleText`, permission `chronicle.rules.verifyRuleText`), which compiles a rule without creating it | — | none yet; see [YARA-L](#yara-l). The engine follows yara-l-1.0 and Google's pages, measured on chronicle/detection-rules' 410 community rules ([docs/engine/YARAL.md](../../../docs/engine/YARAL.md)) |
 | Tide YAML | Pydantic models of this repository's `opentide` package (`src/opentide`) | `crates/opentide-schema/tests/oracle/` (`from_node_table.py`, `objects_table.py`) | `cargo test -p opentide-schema` (`from_node_table.rs`), `tests/test_models/test_native_models.py` |
 | EQL, ES\|QL, Lucene | A live Elasticsearch (8.19 and 9.x release images) | `elasticsearch/`, a throwaway container | `oracle.yml` (8.19.23 and 9.5.5), and locally for the other lines; see [Live Elasticsearch](#live-elasticsearch) |
@@ -115,6 +116,7 @@ Nothing from this reference is shipped or vendored; the image is pulled at run t
 ## Not shipped
 
 Kusto.Language, Splunk, Splunk SDKs, the Elastic and Lucene references, the `yara-x` compiler crate, `yara-python` and SentinelOne's `pq_lint.py` never enter a release artifact. `ci-oracle.sh` fails if a shipped manifest depends on one, and the release pipeline (`.github/workflows/release-pipeline.yml`, also run as ci.yml's dry run in its full set and on a pull request that changes the release's inputs) runs `scripts/engine/license-scan.sh` over every artifact (unpacking zips and `.crate` files) before it attaches or publishes them.
+Kusto.Language, Splunk, Splunk SDKs, the Elastic and Lucene references, the `yara-x` compiler crate, `yara-python` and pySigma never enter a release artifact. `ci-oracle.sh` fails if a shipped manifest depends on one, and the release pipeline (`.github/workflows/release-pipeline.yml`, also run as ci.yml's dry run in its full set and on a pull request that changes the release's inputs) runs `scripts/engine/license-scan.sh` over every artifact (unpacking zips and `.crate` files) before it attaches or publishes them.
 
 ## Falco
 
@@ -145,6 +147,25 @@ Neither package ships: `scripts/engine/ci-oracle.sh` refuses the `yara-x` compil
 pip install yara-x==1.23.0
 cargo build -p opentide-lsp
 python3 scripts/engine/oracles/yara/oracle.py --report report.json
+```
+
+## Sigma
+
+`sigma/oracle.py` compares, per file, "pySigma loads it" with "the engine reports no error". It refuses a pySigma that is not 2.5.x, and a SigmaHQ checkout that is not at the pinned commit (`SIGMAHQ_COMMIT`, `5ba74f21`, the one the specification's counts are of).
+
+- **pySigma loads a file** when `SigmaCollection.from_yaml(text, collect_errors=True)` collects no error, on the collection or on a rule, and every condition of every detection parses (`SigmaCondition.parsed`, which a backend runs on conversion: an unknown identifier, a pipe aggregation and a selector that matches nothing are refused there, not at load). Any exception is a refusal.
+- **The engine reports an error** when `opentide-lsp analyze --language sigma` (with `--platform harfanglab` for a fixture named `<name>.harfanglab[.warning].sigma`) prints a diagnostic of severity `error`. Every other file is read under the standard dialect.
+- **Files:** every `*.yml` under SigmaHQ's `rules*/` directories (`--sigma <checkout>`), and `crates/testdata/conformance/sigma/{valid,invalid}/*.sigma`. `--fixtures-only` runs the second set alone.
+
+At the pin, pySigma 2.5.0 and the engine agree on all 3,807 rules and on 30 of the 32 fixtures. The two that differ are `[[sigma]]` entries of `crates/testdata/oracles/exceptions.toml`, each with a `check`: `sigma_duplicate_key` (`engine_stricter`: PyYAML keeps the last of a repeated key, the engine reports it) and `sigma_aggregation.harfanglab` (`pysigma_stricter`: a warning under the dialect, an error in pySigma). A `sigma_parse_error` class the specification also lists (an explicit or non-scalar key, nesting past the ceiling) has no file yet. An `engine_stricter` entry also lists the engine's `error_codes`, so another error on a listed file is not hidden; a listed path that agrees fails, as in the other oracles.
+
+pySigma is installed with `pip` in CI only: `scripts/engine/ci-oracle.sh` fails a shipped manifest that names it, and `scripts/engine/license-scan.sh` a release artifact that holds its wheel or loader.
+
+```bash
+pip install 'pysigma>=2.5,<2.6'
+git clone https://github.com/SigmaHQ/sigma && git -C sigma checkout 5ba74f214919cf937f1f1c37ea0044940913eca0
+cargo build -p opentide-lsp
+python3 scripts/engine/oracles/sigma/oracle.py --sigma sigma --report report.json
 ```
 
 ## YARA-L

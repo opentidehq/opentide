@@ -2696,6 +2696,72 @@ fn s1ql_over_stdio() {
 }
 
 #[test]
+fn sigma_over_stdio() {
+    let mut lsp = Lsp::spawn();
+    lsp.request("initialize", json!({ "capabilities": {} }));
+    lsp.notify("initialized", json!({}));
+    // `.sigma` selects the engine when the client reports no known id; a
+    // condition naming a search the rule lacks is an error.
+    let broken = "title: t\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    Image|endswith: '\\cmd.exe'\n  condition: selection and missing\n";
+    let codes = published_codes(&mut lsp, "file:///tmp/r.sigma", "plaintext", broken);
+    assert!(
+        codes.iter().any(|code| code == "sigma_unknown_identifier"),
+        "raw .sigma file: {codes:?}"
+    );
+    // A YAML document that is no Tide object and reads as Sigma is Sigma
+    // (standard dialect), whatever its suffix and the id the editor sends.
+    for (uri, id) in [
+        ("file:///tmp/rule.yml", "yaml"),
+        ("file:///tmp/rule.yaml", "yaml"),
+        ("file:///tmp/rule.txt", "sigma"),
+    ] {
+        let codes = published_codes(&mut lsp, uri, id, broken);
+        assert!(
+            codes.iter().any(|code| code == "sigma_unknown_identifier"),
+            "{uri} as {id}: {codes:?}"
+        );
+    }
+    let uri = "file:///tmp/clean.sigma";
+    let clean = "title: t\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    Image|endswith: '\\cmd.exe'\n  condition: selection\n";
+    let codes = published_codes(&mut lsp, uri, "sigma", clean);
+    assert!(
+        codes.iter().all(|code| code.starts_with("sigma_")),
+        "{codes:?}"
+    );
+    let tokens = lsp.request(
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let data = tokens["result"]["data"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(data.len() >= 5 * 8, "semantic tokens for .sigma: {tokens}");
+}
+
+/// sigma-1.0: a Tide object is never taken for Sigma, and YAML that is
+/// neither is not read at all.
+#[test]
+fn a_tide_object_is_never_read_as_sigma() {
+    let mut lsp = Lsp::spawn();
+    lsp.request("initialize", json!({ "capabilities": {} }));
+    lsp.notify("initialized", json!({}));
+    // A Tide object that carries Sigma's top-level keys (a platform's
+    // assembled document, say) is still Tide's: its codes are not `sigma_`.
+    let object = "name: R\nmetadata:\n  uuid: 11111111-2222-4333-8444-555555555555\n  schema: rule::1.0\nlogsource:\n  product: windows\ndetection:\n  condition: selection\n";
+    let codes = published_codes(&mut lsp, "file:///w/detections/r.yaml", "yaml", object);
+    assert!(
+        codes.iter().all(|code| !code.starts_with("sigma_")),
+        "{codes:?}"
+    );
+    let codes = published_codes(&mut lsp, "file:///w/objects/rules/r.yaml", "yaml", object);
+    assert!(
+        codes.iter().all(|code| !code.starts_with("sigma_")),
+        "{codes:?}"
+    );
+}
+
+#[test]
 fn yaral_over_stdio() {
     let mut lsp = Lsp::spawn();
     lsp.request("initialize", json!({ "capabilities": {} }));

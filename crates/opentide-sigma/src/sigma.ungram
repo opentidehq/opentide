@@ -1,0 +1,120 @@
+// A Sigma file (specification 2.1.0): the shape of the tree the parser on `opentide-parse`
+// builds, read as the spec of the grammar beside the Sigma specification. `cargo xtask codegen`
+// turns it into the typed AST over rowan.
+//
+// Conventions
+// - A node is a CamelCase name; its `SyntaxKind` is the UPPER_SNAKE of it. `A = B | C` is a
+//   choice of nodes: it is not a node of the tree.
+// - A token is written as its text (`'-'`, `'['`) or, for a class of them, by name. YAML:
+//   `'doc_start'` (`---`), `'doc_end'` (`...`), `'directive'` (`%YAML 1.2`), `'-'` (a block
+//   sequence entry's dash), `':'`, `','`, `'anchor'` (`&a`), `'alias'` (`*a`), `'tag'` (`!!str`),
+//   `'plain'`, `'squoted'`, `'dquoted'`, `'unclosed_quoted'` (a quote with no closing one),
+//   `'block_header'` (`|`, `>-`) and `'block_body'`. A plain scalar in a value is read as
+//   PyYAML resolves it: `'null'`, `'bool'`, `'int'`, `'float'`, `'timestamp'`, or `'plain'`
+//   for a string; `'duration'` is a correlation `timespan` (`15m`).
+// - A search identifier's mapping keys are field keys, cut by a second lexing into
+//   `'field_name'`, `'|'` and `'modifier'` (`Image|endswith|windash`), with `'quote'` for the
+//   quote marks of a quoted key. A condition is cut into `'name'` (a search identifier or a
+//   pattern with `*`), `'number'` and the keywords `'and'`, `'or'`, `'not'`, `'of'`, `'them'`,
+//   `'all'`, `'any'` (words in any case, read as keywords where the grammar takes them), with
+//   Sigma 1's aggregation `'agg_fn'`, `'by'`, `'near'` and the comparison operators.
+// - The Sigma structure is by key path: the value of the top-level `detection` is a
+//   `Detection`, its entries' values (but `condition`) `SearchIdentifier`s, a `condition`
+//   scalar a `Condition`; `logsource`, `correlation` (and its `condition`) and `filter` are
+//   read the same way. A quoted condition with an escape is not cut: one scalar token.
+// - A run of `or`s and a run of `and`s is one flat n-ary node.
+// - Comments, whitespace and line breaks are trivia tokens, in no rule.
+// - Broken input is an `Error` node in place, in no rule.
+
+SourceFile = Document*
+
+Document = 'directive'* 'doc_start'? Value? 'doc_end'?
+
+Value =
+  BlockMapping | BlockSequence | FlowMapping | FlowSequence | Scalar | BlockScalar | AliasRef
+| Logsource | Detection | SearchIdentifier | Correlation | CorrelationCondition | Filter
+| Condition
+
+// Properties come first: `&a !!map` before a collection, a scalar or an alias.
+BlockMapping = ('anchor' | 'tag')* MappingEntry*
+
+BlockSequence = ('anchor' | 'tag')* SequenceEntry*
+
+FlowMapping = ('anchor' | 'tag')* '{' (MappingEntry (',' MappingEntry)* ','?)? '}'
+
+FlowSequence = ('anchor' | 'tag')* '[' (FlowItem (',' FlowItem)* ','?)? ']'
+
+FlowItem = MappingEntry | FlowMapping | FlowSequence | Scalar | AliasRef | Condition
+
+// `key: value`; in a flow collection the colon and the value may be left out.
+MappingEntry = key:EntryKey ':'? value:Value?
+
+EntryKey = Key | FieldKey
+
+SequenceEntry = '-' Value?
+
+Key = ('anchor' | 'tag')* ('plain' | 'squoted' | 'dquoted' | 'unclosed_quoted' | 'alias')?
+
+// The key of a search identifier's mapping: `Image|endswith|windash`, `'|all'`.
+FieldKey =
+  ('anchor' | 'tag')*
+  ('alias' | 'quote'? 'field_name'? ('|' 'modifier'?)* 'quote'?)
+
+Scalar =
+  ('anchor' | 'tag')*
+  ( 'plain' | 'null' | 'bool' | 'int' | 'float' | 'timestamp' | 'duration' | 'squoted'
+  | 'dquoted' | 'unclosed_quoted' )?
+
+BlockScalar = ('anchor' | 'tag')* 'block_header' 'block_body'?
+
+AliasRef = 'alias'
+
+// `logsource:`
+Logsource = Value
+
+// `detection:`: its entries are search identifiers and `condition`.
+Detection = Value
+
+// A search identifier's value: a mapping (an AND of its entries), a list of mappings (an OR),
+// or a list of strings (keywords).
+SearchIdentifier = Value
+
+// `correlation:`, and the mapping of its `condition` (`gte: 100`).
+Correlation = Value
+
+CorrelationCondition = Value
+
+// `filter:`: its `rules`, its search identifiers and its `condition`.
+Filter = Value
+
+// A condition scalar, or, cut into its tokens, its quote marks, expression and Sigma 1
+// aggregation (`selection | count() by user > 5`).
+Condition =
+  ('anchor' | 'tag')*
+  ( 'plain' | 'squoted' | 'dquoted' | 'unclosed_quoted'
+  | 'block_header' 'block_body'
+  | 'block_header'? 'quote'? expr:CondExpr? Aggregation? 'quote'? )
+
+CondExpr = OrExpr | AndExpr | NotExpr | OfExpr | ParenExpr | NameRef
+
+// `a or b or c`: one node.
+OrExpr = CondExpr ('or' CondExpr)*
+
+AndExpr = CondExpr ('and' CondExpr)*
+
+NotExpr = 'not' operand:CondExpr
+
+// `1 of selection*`, `all of them`, `2 of (…)` is not Sigma.
+OfExpr = quantifier:('number' | 'all' | 'any') 'of' target:('them' | 'name')
+
+ParenExpr = '(' CondExpr ')'
+
+NameRef = 'name'
+
+// `| count(field) by group > 5`, `| near a and b`: removed in Sigma 2, parsed so the tree is
+// whole.
+Aggregation =
+  '|'
+  ( 'near' CondExpr
+  | function:'agg_fn' ('(' field:'name'? ')')? ('by' group:'name')?
+    (comparison:('<' | '<=' | '>' | '>=' | '=') limit:'number')? )

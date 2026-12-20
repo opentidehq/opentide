@@ -1289,6 +1289,10 @@ mod tests {
                 "event.type = 'Process Creation' AND src.process.name contains:anycase 'cmd.exe'",
                 "event.type = 'Process Creation' AND (",
             ),
+            LanguageId::Sigma => (
+                "title: Whoami\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        Image|endswith: '\\whoami.exe'\n    condition: selection\n",
+                "title: Whoami\ndetection:\n    selection:\n        a: b\n    condition: selection and\n",
+            ),
             other => panic!("give {other} samples in samples()"),
         }
     }

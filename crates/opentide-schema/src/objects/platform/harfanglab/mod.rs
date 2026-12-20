@@ -8,18 +8,16 @@
 //! | the block's shape (before the fields) | [`yara::block_codes`], the named check `harfanglab_rule_shape` |
 //! | a decomposed YARA rule is complete (after) | `decomposed_form`, the model's `after` |
 //! | the YARA rule name deploy derives from the rule's `name` (after) | [`rule_name`], the rule model's `after` |
-//! | a Sigma `condition` names only selections the block defines (after) | `condition_selections`, [`sigma::condition_problems`], an error typed `harfanglab_sigma_condition` |
-//! | a Sigma selection's modifiers are the specification's | [`sigma::advisories`], a warning (`harfanglab_sigma_modifier`) |
+//!
+//! A `sigma` block's `condition`, modifiers, fields and log source are not checked here: the
+//! language server and `validate`'s `queries` check assemble the block into the Sigma document
+//! deploy sends and run the Sigma engine on it under the `harfanglab` dialect (harfanglab-1.0,
+//! "Sigma language and dialect", #1561).
 
-pub mod sigma;
 pub mod yara;
 
 #[cfg(test)]
 mod tests;
-
-/// Every code the HarfangLab models report as an error typed by its own code
-/// ([`ErrorKind::Constraint`](crate::error::ErrorKind::Constraint)).
-pub const CONSTRAINT_CODES: [&str; 1] = sigma::CONSTRAINT_CODES;
 
 use garde::Validate;
 use schemars::JsonSchema;
@@ -95,9 +93,8 @@ pub struct HarfangLabSigmaSelection {
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
 #[garde(allow_unvalidated)]
-#[garde(custom(garde_condition_selections))]
 #[schemars(rename = "HarfangLabSigma", description = "")]
-#[from_node(model = "HarfangLabSigma", after = "condition_selections")]
+#[from_node(model = "HarfangLabSigma")]
 pub struct HarfangLabSigma {
     /// Sigma logsource: `category` and `product`.
     pub logsource: HarfangLabSigmaLogSource,
@@ -108,47 +105,6 @@ pub struct HarfangLabSigma {
     /// Sigma false-positive notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub false_positives: Option<Vec<String>>,
-}
-
-/// What is wrong with `value`'s `condition` against its selections
-/// ([`sigma::condition_problems`]).
-fn condition_problems(value: &HarfangLabSigma) -> Vec<String> {
-    sigma::condition_problems(
-        value
-            .selections
-            .iter()
-            .map(|selection| selection.name.as_str()),
-        &value.condition,
-    )
-}
-
-/// After the fields: a `condition` names only selections the block defines
-/// (`harfanglab_sigma_condition`), each problem an error typed by its code at
-/// `condition`. It runs only once the fields validated.
-fn condition_selections(value: &HarfangLabSigma, node: Node<'_>, cx: &mut Context) -> bool {
-    let problems = condition_problems(value);
-    let input = node.get("condition").unwrap_or(node);
-    for problem in &problems {
-        cx.at_key("condition", |cx| {
-            cx.error(
-                crate::error::ErrorKind::Constraint(sigma::codes::CONDITION),
-                problem.clone(),
-                input,
-            );
-        });
-    }
-    problems.is_empty()
-}
-
-/// garde: [`condition_selections`] on a value built in memory.
-fn garde_condition_selections(value: &HarfangLabSigma, _pins: &Pins) -> garde::Result {
-    match condition_problems(value).first() {
-        None => Ok(()),
-        Some(first) => Err(garde::Error::new(format!(
-            "{}: {first}",
-            sigma::codes::CONDITION
-        ))),
-    }
 }
 
 /// Scan context, OS, and optional score override (`HarfangLabYaraMeta`).

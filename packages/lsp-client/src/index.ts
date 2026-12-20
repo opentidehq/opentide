@@ -51,6 +51,12 @@ export interface OpentideLanguage {
  * file is checked as a rule body. SentinelOne hunts are PowerQuery, which the
  * server does not check.
  *
+ * `sigma` is Sigma, the detection rule format (specification 2.1.0). A
+ * `.sigma` file is Sigma under the standard dialect. A `.yml` or `.yaml` rule
+ * is YAML to the editor: the server reads it as Sigma when it is no Tide
+ * object and has a top-level `detection` and `logsource`, `correlation`, or
+ * `filter`, so no file pattern claims those suffixes.
+ *
  * `opentide-config` is configuration TOML (`.opentide/configurations/`). The
  * host that runs the server checks it (`opentide lsp start`); `opentide-lsp`
  * on its own reports nothing for it, so `analyze` and `highlight` refuse it.
@@ -71,6 +77,7 @@ export const LANGUAGES: readonly OpentideLanguage[] = [
   { id: "yaral", name: "YARA-L", patterns: ["**/*.yaral", "**/*.yl2"] },
   { id: "datadog", name: "Datadog search syntax", patterns: ["**/*.datadog"] },
   { id: "s1ql", name: "SentinelOne S1QL", patterns: ["**/*.s1ql"] },
+  { id: "sigma", name: "Sigma", patterns: ["**/*.sigma"] },
   { id: "opentide-config", name: "opentide configuration", patterns: ["**/.opentide/configurations/**/*.toml"] },
 ];
 

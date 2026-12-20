@@ -1,0 +1,4 @@
+# prod:logsource valid
+logsource:
+  product: windows
+  category: process_creation

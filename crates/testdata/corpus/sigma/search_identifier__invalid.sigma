@@ -1,0 +1,6 @@
+# prod:search_identifier invalid
+detection:
+  selection:
+    a: b
+      c: d
+  condition: selection

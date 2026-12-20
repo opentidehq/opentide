@@ -315,3 +315,27 @@ id = "s1ql-unknown-function-catalogue"
 reason = "pq_lint.py's E_UNKNOWN_FUNCTION fires only for a fixed list of commonly mistaken names (`round`, `coalesce`, `substring`, ...), and for `count(distinct` and `sum(if(`. The engine reports a call to any name outside the functions catalogue (specification, \"The oracle\")."
 code = "s1ql_unknown_function"
 paths = ["crates/testdata/oracles/s1ql/unknown_function_unlisted.s1ql"]
+
+# Sigma: pySigma 2.5.x, the conformance reference of the language
+# (scripts/engine/oracles/sigma/oracle.py; specifications `specs/languages/sigma-1.0.md`,
+# "The pySigma oracle"). pySigma loads a file exactly when the engine reports no
+# error, on every SigmaHQ rule at the pinned commit and every file of
+# crates/testdata/conformance/sigma/. A [[sigma]] entry also has `check`:
+# `engine_stricter` (the engine reports an error and pySigma loads the file; the entry
+# lists the engine's `error_codes`, and a path is `sigmahq:<path in the checkout>` for a
+# SigmaHQ rule) or `pysigma_stricter` (pySigma refuses the file and the engine reports no
+# error). A listed path that agrees fails the job.
+# ---------------------------------------------------------------------------
+
+[[sigma]]
+id = "sigma-duplicate-key"
+check = "engine_stricter"
+error_codes = ["sigma_duplicate_key"]
+reason = "pySigma reads YAML with PyYAML, which keeps the last of a repeated key. The engine reports it as an error: a detection loses a test silently."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_duplicate_key.standard.sigma"]
+
+[[sigma]]
+id = "sigma-harfanglab-aggregation"
+check = "pysigma_stricter"
+reason = "A Sigma 1 aggregation (`| count() by x > 5`) is a warning under the harfanglab dialect (sigma_aggregation), which accepts the rule and ignores the aggregation; pySigma 2 refuses the pipe syntax in a condition (SigmaConditionError). Under the standard dialect both refuse it."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_aggregation.harfanglab.sigma"]

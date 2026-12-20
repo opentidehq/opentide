@@ -360,8 +360,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
-| [`harfanglab_sigma_condition`](#harfanglab_sigma_condition) | A HarfangLab Sigma `condition` names a selection the block does not define, or a `1 of`/`all of` pattern that matches none. |
-| [`harfanglab_sigma_modifier`](#harfanglab_sigma_modifier) | A HarfangLab Sigma selection uses a modifier the Sigma specification does not define. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
@@ -525,6 +523,23 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
+| [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented. |
+| [`sigma_all_of_them`](#sigma_all_of_them) | A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`. |
+| [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`. |
+| [`sigma_duplicate_key`](#sigma_duplicate_key) | A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test. |
+| [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block. |
+| [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
+| [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
+| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict. |
+| [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers). |
+| [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported. |
+| [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
+| [`sigma_unknown_attribute`](#sigma_unknown_attribute) | A Sigma rule has a top-level key the specification does not define (custom attributes are allowed). |
+| [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields). |
+| [`sigma_unknown_identifier`](#sigma_unknown_identifier) | A Sigma condition names a search identifier the detection does not define. |
+| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy). |
+| [`sigma_unknown_modifier`](#sigma_unknown_modifier) | A Sigma field uses a value modifier the specification does not define. |
+| [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
 | [`signal_tlp`](#signal_tlp) | An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
@@ -6888,79 +6903,6 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
-## harfanglab_sigma_condition
-
-A HarfangLab Sigma `condition` names a selection the block does not define, or a `1 of`/`all of` pattern that matches none.
-
-Severity: error. Reported by `opentide validate` (its `schema` check) and the editor on a HarfangLab rule (`harfanglab`) with a `sigma` block, at its `condition`. Each name in the condition (`selection`, `filter`), and each `1 of`, `all of` or `any of` pattern (`selection_*`), must be the `name` of an entry of `sigma.selections`; `1 of them`, `all of them` and `any of them` need at least one selection. Only the first 20 problems of a condition are reported. `and`, `or`, `not` and parentheses are read in any case, and an aggregation after a `|` is not read. HarfangLab refuses a rule whose condition names a selection it does not define, at deploy. The message names the selection and, when one is close to it, the one it may mean.
-
-### Example
-
-```yaml
-configurations:
-  harfanglab:
-    sigma:
-      logsource:
-        category: process_creation
-        product: windows
-      selections:
-        - name: selection
-          field: Image
-          value: cmd.exe
-          modifiers:
-            - endswith
-      condition: selection and not filter   # no selection named filter
-```
-
-### How to fix
-
-Define the selection under `sigma.selections` with the same `name`, or correct the name in `condition` (names are case-sensitive). A pattern such as `filter_*` needs at least one selection whose name matches. Then run `opentide validate` again.
-
-```yaml
-      selections:
-        - name: selection
-          field: Image
-          value: cmd.exe
-          modifiers:
-            - endswith
-        - name: filter
-          field: ParentImage
-          value: explorer.exe
-          modifiers:
-            - endswith
-      condition: selection and not filter
-```
-
-## harfanglab_sigma_modifier
-
-A HarfangLab Sigma selection uses a modifier the Sigma specification does not define.
-
-Severity: warning. Reported by `opentide lint` (its `queries` check) and `opentide validate` on a HarfangLab rule (`harfanglab`) with a `sigma` block, at the entry of `sigma.selections.<N>.modifiers`. `opentide validate` does not fail on it. The modifiers are checked against the Sigma specification's list: `all`, `base64`, `base64offset`, `cased`, `cidr`, `contains`, `endswith`, `exists`, `expand`, `fieldref`, `gt`, `gte`, `lt`, `lte`, `neq`, `re` with its flags `i`, `m` and `s`, `startswith`, `utf16`, `utf16be`, `utf16le`, `wide`, `windash`, and the time parts `minute`, `hour`, `day`, `week`, `month` and `year`. They are lowercase. An entry written as `contains|all` is read as two modifiers. No HarfangLab document lists the modifiers it takes, so a modifier outside the specification may still be one HarfangLab accepts; a misspelling such as `contians` is not, and it deploys as part of the field name (`CommandLine|contians`).
-
-### Example
-
-```yaml
-configurations:
-  harfanglab:
-    sigma:
-      selections:
-        - name: selection
-          field: CommandLine
-          value: mimikatz
-          modifiers:
-            - contians   # not a modifier
-      condition: selection
-```
-
-### How to fix
-
-Write the modifier as the Sigma specification does, in lowercase. The message names the nearest one when there is one. Then run `opentide lint --check queries` again.
-
-```yaml
-          modifiers:
-            - contains
-```
-
 ## harfanglab_yara_context
 
 A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses.
@@ -9939,6 +9881,278 @@ Severity: error. Reported by `opentide validate --check sharing-config` and `ope
 ### How to fix
 
 Move the blocks into `.opentide/configurations/sharing.toml` and remove the directory.
+
+## sigma_aggregation
+
+A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_all_of_them
+
+A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_attribute_type
+
+A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_duplicate_key
+
+A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_invalid_cidr
+
+A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_invalid_regex
+
+A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_missing_attribute
+
+A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_modifier_combination
+
+A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_modifier_unsupported
+
+A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_parse_error
+
+The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_pattern_matches_none
+
+A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_unknown_attribute
+
+A Sigma rule has a top-level key the specification does not define (custom attributes are allowed).
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_unknown_field
+
+A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields).
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_unknown_identifier
+
+A Sigma condition names a search identifier the detection does not define.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_unknown_logsource
+
+A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_unknown_modifier
+
+A Sigma field uses a value modifier the specification does not define.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
+
+## sigma_unused_identifier
+
+A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore.
+
+Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
 
 ## signal_entry_mixed
 

@@ -66,6 +66,9 @@ const LUCENE_CHAIN_FLOOR: usize = CHAIN_CAP;
 const DATADOG_CHAIN_FLOOR: usize = CHAIN_CAP;
 /// s1ql: a new pure-Rust parser (#1562), whose binary levels are flat loops; held at the cap.
 const S1QL_CHAIN_FLOOR: usize = CHAIN_CAP;
+/// sigma: a new pure-Rust parser (sigma-1.0), held at the cap; a condition's `or`, `and` and
+/// `1 of` runs are flat nodes, and so are the sequence entries of a long list.
+const SIGMA_CHAIN_FLOOR: usize = CHAIN_CAP;
 
 // Nesting floors: the largest depth with no stack overflow and no parse error,
 // capped at NESTING_CEILING.
@@ -109,6 +112,9 @@ const LUCENE_NEST_FLOOR: usize = NESTING_CEILING;
 const DATADOG_NEST_FLOOR: usize = NESTING_CEILING;
 /// s1ql: a new language keeps the ceiling (`opentide-s1ql`'s `MAX_DEPTH`, 1,000).
 const S1QL_NEST_FLOOR: usize = NESTING_CEILING;
+/// sigma: a new language keeps the ceiling (`opentide-sigma` `MAX_DEPTH`, 1,000), for the
+/// parentheses of a condition and the collections of YAML alike.
+const SIGMA_NEST_FLOOR: usize = NESTING_CEILING;
 
 /// The stack the floors are measured against: the browser WASM module's 1 MB.
 #[cfg(not(any(coverage, windows)))]
@@ -487,6 +493,93 @@ fn datadog_nest_past_its_limit_is_one_error() {
     }
 }
 
+/// A Sigma rule around `expr`, which stands for its condition; its one search is `s`.
+fn sigma(expr: &str) -> String {
+    format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  s:\n    a: b\n  condition: {expr}\n"
+    )
+}
+
+fn sigma_diagnostics(q: &str) -> Vec<Diagnostic> {
+    opentide_sigma::analyze(q, opentide_sigma::Dialect::Standard).diagnostics
+}
+
+#[test]
+fn sigma_chain_floor() {
+    // An `or` chain, an `and` chain, a `1 of` chain: each one flat node.
+    for (term, op) in [("s", " or "), ("s", " and "), ("1 of s*", " or ")] {
+        let q = sigma(&chain(term, op, SIGMA_CHAIN_FLOOR));
+        analyzes_cleanly("sigma chain", q, sigma_diagnostics);
+    }
+}
+
+/// A long YAML list is flat too: a keyword search of 20,000 entries, and a flow sequence.
+#[test]
+fn sigma_list_chain_floor() {
+    let block = format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  s:\n{}  condition: s\n",
+        "    - x\n".repeat(SIGMA_CHAIN_FLOOR)
+    );
+    let flow = format!(
+        "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  s:\n    a: [{}]\n  condition: s\n",
+        chain("x", ", ", SIGMA_CHAIN_FLOOR)
+    );
+    for q in [block, flow] {
+        analyzes_cleanly("sigma list chain", q, sigma_diagnostics);
+    }
+}
+
+#[test]
+fn sigma_nest_floor() {
+    analyzes_cleanly(
+        "sigma nest",
+        sigma(&nest("s", SIGMA_NEST_FLOOR)),
+        sigma_diagnostics,
+    );
+}
+
+/// A flow collection nested to the floor, in a value of a search.
+#[test]
+fn sigma_flow_nest_floor() {
+    for value in [
+        format!(
+            "{}x{}",
+            "[".repeat(SIGMA_NEST_FLOOR),
+            "]".repeat(SIGMA_NEST_FLOOR)
+        ),
+        format!(
+            "{}x{}",
+            "{k: ".repeat(SIGMA_NEST_FLOOR),
+            "}".repeat(SIGMA_NEST_FLOOR)
+        ),
+    ] {
+        let q = format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  s:\n    a: {value}\n  condition: s\n"
+        );
+        analyzes_cleanly("sigma flow nest", q, sigma_diagnostics);
+    }
+}
+
+/// Far past the limit: one parse error, no overflow, no quadratic time.
+#[test]
+fn sigma_nest_past_its_limit_is_one_error() {
+    for q in [
+        sigma(&nest("s", 100_000)),
+        sigma(&"(".repeat(200_000)),
+        sigma(&"not (".repeat(50_000)),
+        format!("a: {}", "[".repeat(200_000)),
+        format!("a:\n{}", "- ".repeat(200_000)),
+    ] {
+        let diagnostics =
+            on_small_stack("sigma nest past the limit", move || sigma_diagnostics(&q));
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code.ends_with("_parse_error"))
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+}
+
 #[test]
 fn exabeam_chain_floor() {
     let q = chain("vendor:\"x\"", " OR ", EXABEAM_CHAIN_FLOOR);
@@ -643,7 +736,11 @@ fn stopped(diagnostics: &[Diagnostic]) -> Vec<&str> {
 }
 
 /// The precedence ladder of each pure-Rust parser.
-fn ladders() -> [Ladder; 12] {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table row per language: it grows with each"
+)]
+fn ladders() -> [Ladder; 13] {
     [
         Ladder {
             name: "kql",
@@ -706,6 +803,16 @@ fn ladders() -> [Ladder; 12] {
             atom: "c = 3",
             clean: S1QL_NEST_FLOOR / 2 - 1,
             analyze: |q| opentide_s1ql::analyze(q).diagnostics,
+        },
+        // `not` and the parenthesis are each a level of Sigma's `max_depth` (1,010, of which the
+        // rule's own structure takes a few): two a step.
+        Ladder {
+            name: "sigma",
+            wrap: sigma,
+            prefix: "s or s and not (",
+            atom: "s",
+            clean: 499,
+            analyze: sigma_diagnostics,
         },
         Ladder {
             name: "falco",

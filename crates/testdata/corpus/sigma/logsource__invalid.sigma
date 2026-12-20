@@ -1,0 +1,4 @@
+# prod:logsource invalid
+logsource:
+  product: windows
+    category: x

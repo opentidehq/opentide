@@ -6,7 +6,7 @@ args: opentide validate
 exit: 0
 
 ━━━ stdout
-✓ 12 objects valid · 9 queries · <SECONDS>
+✓ 12 objects valid · 10 queries · <SECONDS>
 
 ━━━ stderr
-00:00:00 debug: Validated the workspace · objects: 12 · errors: 0 · warnings: 0 · queries: 9
+00:00:00 debug: Validated the workspace · objects: 12 · errors: 0 · warnings: 0 · queries: 10

@@ -75,7 +75,7 @@ pub const DECLARED_DATASET_CODES: [&str; 3] = [
 
 /// Code prefix, then the language and the reference a finding without a
 /// suggestion points at.
-pub const ENGINE_REFERENCES: [(&str, &str, &str); 15] = [
+pub const ENGINE_REFERENCES: [(&str, &str, &str); 16] = [
     ("kql_", "KQL", "https://learn.microsoft.com/kusto/query/"),
     (
         "spl_",
@@ -142,6 +142,11 @@ pub const ENGINE_REFERENCES: [(&str, &str, &str); 15] = [
         "s1ql_",
         "S1QL 2.0",
         "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+    ),
+    (
+        "sigma_",
+        "Sigma specification 2.1.0",
+        "https://sigmahq.io/sigma-specification/",
     ),
 ];
 
@@ -702,7 +707,22 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
 /// The language a query file's extension names, in any case (`.KQL` as
 /// `.kql`): one of the platforms' query file suffixes, or none.
 pub fn query_file_language(file: &Path) -> Option<crate::LanguageId> {
+    query_file_language_on(file, None)
+}
+
+/// [`query_file_language`] on platform `platform`: the platform-free suffixes,
+/// and the ones the platform names that are Tide's otherwise (`.yml` and
+/// `.yaml` on `harfanglab`, Sigma by sigma-1.0). A suffix names Sigma only
+/// there: `.yml` is a Tide rule everywhere else.
+pub fn query_file_language_on(file: &Path, platform: Option<&str>) -> Option<crate::LanguageId> {
     let extension = file.extension()?.to_str()?.to_ascii_lowercase();
+    if opentide_schema::platforms::TIDE_SUFFIXES.contains(&extension.as_str()) {
+        // Sigma is the language of a Tide suffix on the platforms that read
+        // them as queries; no other language has one.
+        return opentide_schema::platforms::query_file_suffixes_of(platform)
+            .contains(&extension.as_str())
+            .then_some(crate::LanguageId::Sigma);
+    }
     opentide_schema::platforms::query_file_suffixes()
         .contains(&extension.as_str())
         .then(|| crate::LanguageId::from_extension(&extension))
@@ -1420,8 +1440,31 @@ mod tests {
         assert_eq!(of("hunt.datadog"), Some(crate::LanguageId::Datadog));
         assert_eq!(of("a/b.KQL"), Some(crate::LanguageId::Kql));
         assert_eq!(of("r.yaml"), None);
+        assert_eq!(of("r.yml"), None);
+        assert_eq!(of("rule.sigma"), Some(crate::LanguageId::Sigma));
         assert_eq!(of("datadog"), None);
         assert_eq!(of("notes.txt"), None);
+    }
+
+    /// sigma-1.0: `.yml` and `.yaml` are Tide's, Sigma on HarfangLab alone.
+    #[test]
+    fn a_tide_suffix_is_sigma_only_on_a_platform_that_says_so() {
+        let on =
+            |name: &str, platform: Option<&str>| query_file_language_on(Path::new(name), platform);
+        for name in ["r.yml", "r.yaml", "R.YML"] {
+            assert_eq!(on(name, Some("harfanglab")), Some(crate::LanguageId::Sigma));
+            assert_eq!(on(name, Some("elastic")), None, "{name}");
+            assert_eq!(on(name, Some("a_plugin")), None, "{name}");
+            assert_eq!(on(name, None), None, "{name}");
+        }
+        assert_eq!(
+            on("r.sigma", Some("harfanglab")),
+            Some(crate::LanguageId::Sigma)
+        );
+        assert_eq!(
+            on("r.yar", Some("harfanglab")),
+            Some(crate::LanguageId::Yara)
+        );
     }
 
     /// #3416: lint's check of a query file keeps the search's warnings, as
@@ -1794,7 +1837,6 @@ mod tests {
             ])
             .chain(graylog::ADVISORY_CODES)
             .chain(harfanglab::yara::ADVISORY_CODES)
-            .chain(harfanglab::sigma::ADVISORY_CODES)
             .chain(bitdefender::advisories::ADVISORY_CODES)
             .chain(exabeam::ADVISORY_CODES)
             .chain(google_secops::advisories::ADVISORY_CODES)

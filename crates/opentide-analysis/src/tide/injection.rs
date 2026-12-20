@@ -58,6 +58,9 @@ pub(crate) fn extract_injections(source: &str) -> Vec<InjectedQuery> {
         })
         .collect();
     out.extend(crate::tide::yara::decomposed_injection(source, &keys));
+    out.extend(crate::tide::harfanglab_sigma::assembled_injection(
+        source, &keys,
+    ));
     // A Google SecOps block the engine does not check (no `events` text, or
     // a section text with a label or a header) has no queries: its sections
     // are not one rule.

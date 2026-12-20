@@ -57,6 +57,10 @@
       "language_servers": ["opentide-lsp"],
       "path_suffixes": ["s1ql"]
     },
+    "sigma": {
+      "language_servers": ["opentide-lsp"],
+      "path_suffixes": ["sigma"]
+    },
     "opentide-config": {
       "language_servers": ["opentide"],
       "path_globs": [".opentide/configurations/**/*.toml"],

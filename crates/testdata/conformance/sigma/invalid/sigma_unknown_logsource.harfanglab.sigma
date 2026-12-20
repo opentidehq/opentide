@@ -1,0 +1,8 @@
+title: Category outside the catalogue
+logsource:
+    category: dns
+    product: windows
+detection:
+    selection:
+        QueryName|endswith: '.example'
+    condition: selection

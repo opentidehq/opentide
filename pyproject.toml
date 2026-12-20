@@ -34,6 +34,8 @@ license-files = [
     "data/catalogs/carbon_black/NOTICE",
     "data/catalogs/exabeam/LICENSE-Apache-2.0.txt",
     "data/catalogs/exabeam/NOTICE",
+    "data/catalogs/sigma/LICENSE-DRL-1.1.md",
+    "data/catalogs/sigma/NOTICE",
     "data/catalogs/tz/NOTICE",
     "data/catalogs/yara/LICENSE-BSD-3-Clause-libyara.txt",
     "data/catalogs/yara/LICENSE-BSD-3-Clause-YARA-X.txt",

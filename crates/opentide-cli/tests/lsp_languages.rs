@@ -23,6 +23,7 @@ fn spelling(language: LanguageId) -> &'static str {
         LanguageId::Yaral => "YARA-L",
         LanguageId::Datadog => "Datadog",
         LanguageId::S1ql => "S1QL",
+        LanguageId::Sigma => "Sigma",
         LanguageId::TideYaml => "Tide YAML",
         LanguageId::Config => "configuration",
         other => panic!("give {other:?} its spelling in spelling()"),

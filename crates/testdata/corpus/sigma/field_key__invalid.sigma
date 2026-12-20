@@ -1,0 +1,5 @@
+# prod:field_key invalid
+detection:
+  selection:
+    "a|re: b
+  condition: selection

@@ -1,0 +1,20 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"- a\\nb: 1\\n\")"
+---
+SOURCE_FILE@0..9
+  DOCUMENT@0..8
+    BLOCK_SEQUENCE@0..3
+      SEQUENCE_ENTRY@0..3
+        DASH@0..1 "-"
+        WHITESPACE@1..2 " "
+        SCALAR@2..3
+          PLAIN@2..3 "a"
+    NEWLINE@3..4 "\n"
+    ERROR@4..8
+      PLAIN@4..5 "b"
+      COLON@5..6 ":"
+      WHITESPACE@6..7 " "
+      PLAIN@7..8 "1"
+  NEWLINE@8..9 "\n"
+3..4: unexpected content after the document's value

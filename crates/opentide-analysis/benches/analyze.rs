@@ -83,6 +83,7 @@ fn main() {
         ("yaral", LanguageId::Yaral),
         ("datadog", LanguageId::Datadog),
         ("s1ql", LanguageId::S1ql),
+        ("sigma", LanguageId::Sigma),
     ] {
         let texts = corpus(name);
         if texts.is_empty() {

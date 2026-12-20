@@ -24,6 +24,19 @@ fn default_language(platform: &str) -> &'static str {
     PlatformId::parse(platform).map_or("kql", builtin_default_language)
 }
 
+/// The language of `query` when the call names none: [`default_language`],
+/// except that on a platform whose offline languages include Sigma (HarfangLab,
+/// whose default is YARA) a text that reads as a Sigma document (top-level
+/// `detection` and `logsource`, or `correlation`, or `filter`) is Sigma; no
+/// YARA text has such a line.
+fn language_of(platform: &str, query: &str) -> &'static str {
+    let default = default_language(platform);
+    let reads_sigma = opentide_schema::platforms::get(platform)
+        .is_some_and(|row| row.offline_languages.contains(&"sigma"))
+        && opentide_core::text::names_sigma(query);
+    if reads_sigma { "sigma" } else { default }
+}
+
 /// [`default_language`] for a built-in platform: a platform added to the
 /// registry fails to compile here until it names its language.
 const fn builtin_default_language(platform: PlatformId) -> &'static str {
@@ -391,7 +404,7 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
         ));
     }
     let chosen = match language.trim().to_lowercase() {
-        empty if empty.is_empty() => default_language(platform).to_owned(),
+        empty if empty.is_empty() => language_of(platform, query).to_owned(),
         named => named,
     };
     let Some(language_id) = languages
@@ -764,6 +777,26 @@ mod tests {
         assert_eq!(default_language("a_plugin"), "kql");
     }
 
+    /// sigma-1.0: a call with no language reads a Sigma document as Sigma on
+    /// HarfangLab, the one platform whose default is another language and that
+    /// reads Sigma; every other text keeps the platform's language.
+    #[test]
+    fn a_harfanglab_sigma_document_is_sigma_without_a_language() {
+        let rule = "title: t\nlogsource:\n  product: windows\ndetection:\n  condition: a\n";
+        assert_eq!(language_of("harfanglab", rule), "sigma");
+        assert_eq!(
+            language_of("harfanglab", "correlation:\n  type: x\n"),
+            "sigma"
+        );
+        assert_eq!(
+            language_of("harfanglab", "rule a { condition: true }\n"),
+            "yara"
+        );
+        assert_eq!(language_of("bitdefender", rule), "yara");
+        assert_eq!(language_of("sentinel", rule), "kql");
+        assert_eq!(language_of("a_plugin", rule), "kql");
+    }
+
     #[test]
     fn words_are_quoted_for_a_posix_shell() {
         assert_eq!(quote("logs-*"), "'logs-*'");
@@ -810,6 +843,15 @@ mod tests {
         let yara = check("rule a {\n  condition:\n    $b\n}\n", "harfanglab", "");
         assert_eq!(yara.get("valid"), Some(&Json::Bool(false)));
         assert_eq!(yara.get("language"), Some(&Json::str("yara")));
+        // Its Sigma is the other language: named, or read from the text.
+        let sigma = "title: t\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    Image|endswith: '\\\\cmd.exe'\n  condition: selection and missing\n";
+        for language in ["sigma", ""] {
+            let found = check(sigma, "harfanglab", language);
+            assert_eq!(found.get("language"), Some(&Json::str("sigma")));
+            assert_eq!(found.get("valid"), Some(&Json::Bool(false)));
+        }
+        let other = check(sigma, "sentinel", "sigma");
+        assert_eq!(other.get("status"), Some(&Json::str("failed")));
         let falco = check("evt.type = open", "sysdig", "");
         let Some(Json::Array(actions)) = falco.get("next_actions") else {
             panic!("no next actions");

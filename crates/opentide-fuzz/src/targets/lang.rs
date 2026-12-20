@@ -176,6 +176,7 @@ pub fn platforms(language: LanguageId) -> &'static [&'static str] {
         LanguageId::S1ql => &["", "sentinel_one"],
         LanguageId::Yaral => &["", "google_secops"],
         LanguageId::Falco => &["", "sysdig"],
+        LanguageId::Sigma => &["", "harfanglab"],
         _ => &[""],
     }
 }
@@ -607,6 +608,7 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
         LanguageId::Exabeam => opentide_exabeam::debug_roundtrip(text).0,
         LanguageId::Yara => yara_token_spans_text(text),
         LanguageId::Spl => opentide_spl::syntax::parse(text).0.to_string(),
+        LanguageId::Sigma => opentide_sigma::debug_roundtrip(text).0,
         _ => return None,
     })
 }
@@ -619,6 +621,7 @@ fn tree_text(language: LanguageId, text: &str) -> Option<String> {
 ///
 /// - KQL, YARA-L: the lexemes, `lex_spans`.
 /// - SPL, ES|QL, EQL, CQL: the lexemes of `lex`.
+/// - Sigma: `debug_lex`, the lexemes of the YAML subset.
 /// - Kibana KQL, Lucene (one lexer for every dialect: the dialect is the
 ///   parser's), Falco, Exabeam, Datadog, S1QL: `debug_lex`, the lexemes the parser
 ///   reads.
@@ -677,6 +680,7 @@ fn lexeme_spans(language: LanguageId, text: &str) -> Option<Vec<ByteSpan>> {
         LanguageId::Exabeam => ranges(opentide_exabeam::debug_lex(text)),
         LanguageId::Datadog => ranges(opentide_datadog::debug_lex(text)),
         LanguageId::S1ql => ranges(opentide_s1ql::debug_lex(text)),
+        LanguageId::Sigma => ranges(opentide_sigma::debug_lex(text)),
         LanguageId::Yara => yara_token_spans(text),
         _ => return None,
     })
@@ -901,6 +905,7 @@ macro_rules! language {
 language! {
     raw {
         s1ql: "s1ql" => S1ql,
+        sigma: "sigma" => Sigma,
     }
     generated {
         kql: "kql" => Kql via |u: &mut Unstructured<'_>, _: &Setting| crate::generate::query::kql::query(u),
@@ -946,6 +951,7 @@ mod tests {
         assert_eq!(platforms(LanguageId::Exabeam), ["", "exabeam"]);
         assert_eq!(platforms(LanguageId::Yaral), ["", "google_secops"]);
         assert_eq!(platforms(LanguageId::Falco), ["", "sysdig"]);
+        assert_eq!(platforms(LanguageId::Sigma), ["", "harfanglab"]);
         assert_eq!(platforms(LanguageId::Cql), ["", "crowdstrike"]);
         assert_eq!(platforms(LanguageId::TideYaml), [""]);
         for language in LanguageId::QUERY_LANGUAGES {
@@ -1116,6 +1122,10 @@ mod tests {
             LanguageId::S1ql,
             "event.type = 'Process Creation' // c\nand src.process.name contains:anycase 'a'",
         ),
+        (
+            LanguageId::Sigma,
+            "title: t # c\nlogsource:\n  product: windows\ndetection:\n  s:\n    Image|endswith: a.exe\n  condition: s\n",
+        ),
     ];
 
     /// The text every language is also asked: an error and wide characters.
@@ -1162,7 +1172,7 @@ mod tests {
     }
 
     /// The tree of each language is its text: `Some`, the very bytes, for the
-    /// twelve languages that give one (a deleted arm is a `None`), and none for
+    /// fourteen languages that give one (a deleted arm is a `None`), and none for
     /// Tide YAML.
     #[test]
     fn every_query_language_gives_a_tree_that_is_its_text() {

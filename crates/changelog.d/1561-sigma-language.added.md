@@ -1,0 +1,8 @@
+#### `opentide-core`
+- **API: `LanguageId::Sigma`**, the Sigma detection rule format ([#1561](https://github.com/opentidehq/opentide/issues/1561)). `LanguageId::QUERY_LANGUAGES` holds it; `LanguageId::parse` reads `sigma` and `opentide-sigma`, and `LanguageId::from_extension` reads `sigma` and no other suffix: `.yml` and `.yaml` stay Tide's. `opentide_core::text::names_sigma` says whether YAML text reads as a Sigma document (a top-level `detection` and `logsource`, or `correlation`, or `filter`).
+#### `opentide-sigma`
+- **Sigma** (`sigma`, `.sigma` files): rules, correlation rules and filters, checked, highlighted, hovered and completed as you type ([`docs/engine/SIGMA.md`](../docs/engine/SIGMA.md)). The new crate `opentide-sigma` reads the YAML subset Sigma uses and the condition grammar in pure Rust into one lossless tree, and consults a dialect: `standard` (the SigmaHQ taxonomy, hints only) and `harfanglab` (HarfangLab's closed catalogue of products, categories, fields and 21 modifiers, warnings). It reports the `sigma_*` codes, with pySigma as the conformance reference.
+#### `opentide-lsp`
+- **The editor reads Sigma.** A `.sigma` file, the language id `sigma`, and a YAML document that reads as Sigma and is no Tide object (no `metadata.schema` naming a Tide object, not under `objects/`, not sent as `opentide-yaml`) are analysed as Sigma under the standard dialect; a Tide object is never taken for one.
+#### `opentide-analysis`
+- **API: `opentide_analysis::queries::query_file_language_on`** names a query file's language under a platform. `.yml` and `.yaml` are Sigma on `harfanglab` alone.

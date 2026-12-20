@@ -147,6 +147,7 @@ fn display_names(language: &str) -> &'static [&'static str] {
         "yaral" => &["YARA-L"],
         "datadog" => &["Datadog search syntax"],
         "s1ql" => &["S1QL"],
+        "sigma" => &["Sigma"],
         "powerquery" => &["PowerQuery"],
         "telemetry" => &["telemetry"],
         other => panic!("no display name for the registry language {other:?}: add one here"),

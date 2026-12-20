@@ -1,0 +1,4 @@
+# prod:sequence_entry valid
+tags:
+  - a
+  - b: 1

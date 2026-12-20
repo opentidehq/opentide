@@ -37,7 +37,7 @@ Options:
           [possible values: search, rule]
 
       --file <FILE>
-          Check only this rule file, or this query file (.kql, .spl, .esql, .eql, .kuery, .lucene, .falco, .yar, .yara, .yaral, .yl2, .cql, .s1ql, .exabeam, .datadog) offline (repeatable)
+          Check only this rule file, or this query file (.kql, .spl, .esql, .eql, .kuery, .lucene, .falco, .yar, .yara, .yaral, .yl2, .cql, .s1ql, .exabeam, .datadog, .sigma) offline (repeatable)
 
       --uuid <UUID>
           Check only the rule with this UUID (repeatable)

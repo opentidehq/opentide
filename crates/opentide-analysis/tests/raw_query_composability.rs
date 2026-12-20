@@ -381,3 +381,43 @@ fn a_sub_query_has_its_two_checks_and_a_hunt_is_not_s1ql() {
     let alone = analyze_raw("queries/not.s1ql", LanguageId::S1ql, leading_not);
     assert!(alone.diagnostics.is_empty(), "{:?}", alone.diagnostics);
 }
+
+/// The same finding on a raw `.sigma` file (the standard dialect) and in the Tide HarfangLab
+/// block, which is assembled into one document and checked under the HarfangLab dialect: a
+/// condition names a search identifier the detection does not define.
+#[test]
+fn standalone_sigma_matches_tide_harfanglab_unknown_identifier() {
+    let rule = "title: Whoami\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        Image|endswith: '\\whoami.exe'\n    condition: selection and not filtr\n";
+    let raw = analyze_raw("rules/broken.sigma", LanguageId::Sigma, rule);
+    let raw_d = operator(&raw.diagnostics, codes::SIGMA_UNKNOWN_IDENTIFIER);
+    assert!(raw_d.message.contains("filtr"), "{}", raw_d.message);
+    assert!(raw.diagnostics.iter().all(|d| d.code.starts_with("sigma_")));
+
+    let yaml = "name: Whoami\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000099\n  schema: rule::1.0\n  author: Me\ndescription: Runs whoami.\nresponse:\n  alert_severity: High\nconfigurations:\n  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: selection\n          field: Image\n          modifiers: [endswith]\n          value: '\\whoami.exe'\n      condition: selection and not filtr\n";
+    let host = MemoryWorkspace {
+        files: vec![(
+            "objects/rules/composability-sigma.yaml".into(),
+            yaml.to_string(),
+        )],
+    };
+    let embedded = analyze_doc(
+        "objects/rules/composability-sigma.yaml",
+        LanguageId::TideYaml,
+        yaml,
+        &host,
+    );
+    let embedded_d = operator(&embedded.diagnostics, codes::SIGMA_UNKNOWN_IDENTIFIER);
+    assert_same_operator(raw_d, embedded_d);
+    assert_eq!(
+        embedded_d.field_path.as_deref(),
+        Some(
+            [
+                "configurations".to_string(),
+                "harfanglab".to_string(),
+                "sigma".to_string(),
+                "condition".to_string(),
+            ]
+            .as_slice()
+        )
+    );
+}

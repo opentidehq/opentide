@@ -440,7 +440,7 @@ trigger stays harmless.
   Its issue job is the only job in any workflow with `issues: write`, and it never runs on a pull
   request (`tests/test_ci/test_workflows.py`).
 - [`oracle.yml`](workflows/oracle.yml) checks the query parsers against Kusto.Language, Splunk,
-  Elasticsearch, Lucene, Kibana, Falco, YARA-X, VRL's Datadog search grammar and SentinelOne's
+  Elasticsearch, Lucene, Kibana, Falco, YARA-X, pySigma (every SigmaHQ rule at a pinned commit), VRL's Datadog search grammar and SentinelOne's
   `pq_lint.py` for S1QL (fetched at a pinned commit, its SHA-256 checked, run as a child process)
   (`OPENTIDE_ORACLE_REQUIRED`), the vendors' own parsers
   (not the Python oracle), in the nightly (nightly.yml calls it, with the Carbon Black Cloud tenant)

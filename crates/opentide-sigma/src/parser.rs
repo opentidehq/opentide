@@ -1,0 +1,1009 @@
+//! The grammar of `sigma.ungram` as functions over [`opentide_parse::Parser`]: a YAML subset
+//! read by indentation, with the Sigma structure layered on by key path.
+//!
+//! Block structure comes from columns, not from tokens: a block mapping's entries are the keys
+//! at the column of its first key, a block sequence's the dashes at its column, and what is
+//! indented less ends them (`Layout` holds each token's column and line, computed once).
+//! Every recursive rule calls [`Parser::enter`]; runs of entries are loops, so a long file is
+//! no deeper than a short one.
+//!
+//! The Sigma structure is a [`Ctx`] passed down: the value of the top-level `detection` is a
+//! `DETECTION` whose entries' values are `SEARCH_IDENTIFIER`s (their mappings' keys
+//! `FIELD_KEY`s) except `condition`, whose scalar is a `CONDITION`; `filter`, `correlation` and
+//! `logsource` are read the same way. The pieces of a field key and of a condition are
+//! tokens of a second lexing: the first parse records which scalars are in those positions
+//! ([`Split`]), `lexer::splice` cuts them, and the grammar runs again over the result; a scalar
+//! that stays whole (a quoted condition with an escape) is one token of its node.
+
+use crate::lexer::{self, Split, SplitKind};
+use crate::model;
+use crate::resolve;
+use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use opentide_parse::{
+    CompletedMarker, Event, Grammar, Input, Marker, Parse, Parser, TokenSet, build,
+};
+use std::collections::HashSet;
+
+/// Nesting deeper than this is one error, for YAML collections and condition parentheses alike:
+/// the floor every new language keeps (`deep_queries`' `NESTING_CEILING`, 1,000 levels) *in a
+/// rule's value*, which sits a few levels down (the mapping of the document, `detection`, the
+/// search or the condition), plus ten for them. A level opens at most four nodes (a parenthesis
+/// under `or`, `and`, `not`), so these levels stay under the toolkit's `TREE_BUDGET`.
+pub(crate) const MAX_DEPTH: u32 = 1_010;
+
+/// The toolkit's kinds for Sigma.
+pub(crate) const GRAMMAR: Grammar = Grammar {
+    eof: K::EOF.raw(),
+    error: K::ERROR.raw(),
+    trivia: K::set(&[K::WHITESPACE, K::NEWLINE, K::COMMENT]),
+    max_depth: MAX_DEPTH,
+};
+
+const UNEXPECTED: &str = "unexpected";
+const EXPECTED_KEY: &str = "expected a mapping key";
+const EXPECTED_COLON: &str = "expected `:` after a key";
+const UNEXPECTED_INDENT: &str = "unexpected indentation";
+const AFTER_VALUE: &str = "unexpected content after a value on the same line";
+const EXPLICIT_KEY: &str = "explicit keys (`? `) are not supported";
+const INLINE_BLOCK: &str = "a block mapping cannot start on its parent key's line";
+const INLINE_SEQUENCE: &str = "a block sequence cannot start on its parent key's line";
+const AFTER_DOCUMENT: &str = "unexpected content after the document's value";
+const UNCLOSED_SEQUENCE: &str = "the flow sequence is never closed: missing `]`";
+const UNCLOSED_MAPPING: &str = "the flow mapping is never closed: missing `}`";
+const EXPECTED_SEPARATOR_SEQUENCE: &str = "expected `,` or `]`";
+const EXPECTED_SEPARATOR_MAPPING: &str = "expected `,` or `}`";
+const EXPECTED_CONDITION: &str = "expected a condition";
+const MISSING_PAREN: &str = "missing `)`";
+
+/// Where the grammar is in the Sigma structure.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ctx {
+    /// Anything else.
+    Generic,
+    /// The top-level mapping of a document.
+    Top,
+    Logsource,
+    Detection,
+    Filter,
+    Correlation,
+    /// A search identifier's value: its mappings' keys are field keys.
+    Search,
+    /// A condition's value: a scalar is a condition, and so are a sequence's items.
+    Condition,
+    /// A correlation `timespan`'s value.
+    Timespan,
+}
+
+/// The node kind that wraps the value of `key` in `ctx`, and the context of that value.
+fn child_ctx(ctx: Ctx, key: &str) -> (Option<K>, Ctx) {
+    match (ctx, key) {
+        (Ctx::Top, "logsource") => (Some(K::LOGSOURCE), Ctx::Logsource),
+        (Ctx::Top, "detection") => (Some(K::DETECTION), Ctx::Detection),
+        (Ctx::Top, "correlation") => (Some(K::CORRELATION), Ctx::Correlation),
+        (Ctx::Top, "filter") => (Some(K::FILTER), Ctx::Filter),
+        (Ctx::Detection | Ctx::Filter, "condition") => (None, Ctx::Condition),
+        (Ctx::Filter, "rules") | (Ctx::Detection, "timeframe") => (None, Ctx::Generic),
+        (Ctx::Detection | Ctx::Filter, _) => (Some(K::SEARCH_IDENTIFIER), Ctx::Search),
+        (Ctx::Correlation, "condition") => (Some(K::CORRELATION_CONDITION), Ctx::Generic),
+        (Ctx::Correlation, "timespan") => (None, Ctx::Timespan),
+        _ => (None, Ctx::Generic),
+    }
+}
+
+/// The context of a sequence's items.
+fn item_ctx(ctx: Ctx) -> Ctx {
+    match ctx {
+        Ctx::Search | Ctx::Condition => ctx,
+        _ => Ctx::Generic,
+    }
+}
+
+/// How a node comes to start where it does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// On a line of its own, or the document's first.
+    Own,
+    /// On the same line as the colon of its parent key.
+    AfterKey,
+    /// On the same line as the dash of its parent entry.
+    AfterDash,
+    /// Inside a flow collection.
+    Flow,
+}
+
+/// Each significant token's column (in characters) and first and last line.
+struct Layout {
+    col: Vec<u32>,
+    line: Vec<u32>,
+    end_line: Vec<u32>,
+}
+
+fn layout(input: &Input<'_>) -> Layout {
+    let source = input.source();
+    let mut lay = Layout {
+        col: Vec::new(),
+        line: Vec::new(),
+        end_line: Vec::new(),
+    };
+    let (mut line, mut col) = (0u32, 0u32);
+    let mut after_cr = false;
+    for (index, lexeme) in input.lexemes().iter().enumerate() {
+        let significant = !GRAMMAR.trivia.contains(lexeme.kind);
+        if significant {
+            lay.col.push(col);
+            lay.line.push(line);
+        }
+        let text = source
+            .get(usize::from(lexeme.range.start())..usize::from(lexeme.range.end()))
+            .unwrap_or("");
+        if index == 0 && text == "\u{feff}" {
+            continue;
+        }
+        for ch in text.chars() {
+            match ch {
+                '\n' => {
+                    if !after_cr {
+                        line += 1;
+                    }
+                    col = 0;
+                    after_cr = false;
+                }
+                '\r' => {
+                    line += 1;
+                    col = 0;
+                    after_cr = true;
+                }
+                _ => {
+                    col = col.saturating_add(1);
+                    after_cr = false;
+                }
+            }
+        }
+        if significant {
+            lay.end_line.push(line);
+        }
+    }
+    lay
+}
+
+#[expect(
+    clippy::struct_field_names,
+    reason = "`p` is the toolkit's parser the grammar reads through"
+)]
+struct P<'a> {
+    p: Parser<'a>,
+    lay: &'a Layout,
+    /// Index of the current significant token.
+    pos: usize,
+    /// The scalars to cut for the second parse.
+    splits: Vec<Split>,
+    /// The anchors the document has defined so far.
+    anchors: HashSet<&'a str>,
+}
+
+impl<'a> P<'a> {
+    fn k(&self, n: usize) -> K {
+        K::from_raw(self.p.nth(n))
+    }
+
+    fn at(&self, kind: K) -> bool {
+        self.k(0) == kind
+    }
+
+    fn eof(&self) -> bool {
+        self.p.at_eof()
+    }
+
+    fn text(&self, n: usize) -> &'a str {
+        self.p.nth_text(n)
+    }
+
+    fn col(&self, n: usize) -> i64 {
+        self.lay.col.get(self.pos + n).map_or(0, |&c| i64::from(c))
+    }
+
+    fn line(&self, n: usize) -> u32 {
+        self.lay.line.get(self.pos + n).copied().unwrap_or(u32::MAX)
+    }
+
+    fn end_line(&self, n: usize) -> u32 {
+        self.lay
+            .end_line
+            .get(self.pos + n)
+            .copied()
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Whether the current token is the first of its line.
+    fn first_on_line(&self) -> bool {
+        self.pos == 0
+            || self
+                .lay
+                .end_line
+                .get(self.pos - 1)
+                .is_none_or(|&end| end != self.line(0))
+    }
+
+    /// Whether token `a` ends on the line token `b` starts on.
+    fn same_line(&self, a: usize, b: usize) -> bool {
+        self.end_line(a) == self.line(b)
+    }
+
+    fn boundary(&self) -> bool {
+        self.eof() || matches!(self.k(0), K::DOC_START | K::DOC_END)
+    }
+
+    fn bump(&mut self) {
+        if !self.p.at_eof() {
+            self.pos += 1;
+        }
+        self.p.bump();
+    }
+
+    fn bump_as(&mut self, kind: K) {
+        if !self.p.at_eof() {
+            self.pos += 1;
+        }
+        self.p.bump_as(kind.raw());
+    }
+
+    fn start(&mut self) -> Marker {
+        self.p.start()
+    }
+
+    fn complete(&mut self, m: Marker, kind: K) -> CompletedMarker {
+        m.complete(&mut self.p, kind.raw())
+    }
+
+    fn error(&mut self, message: &str) {
+        self.p.error(message);
+    }
+
+    /// An error, and the current token in an error node.
+    fn err_and_bump(&mut self, message: &str) {
+        if self.eof() {
+            self.p.error(message);
+        } else {
+            self.pos += 1;
+            self.p.err_and_bump(message);
+        }
+    }
+
+    /// An error, and the rest of the current line in an error node.
+    fn error_line(&mut self, message: &str) {
+        let m = self.p.start();
+        self.p.error(message);
+        let line = self.line(0);
+        while !self.boundary() && self.line(0) == line {
+            let header = self.at(K::BLOCK_HEADER);
+            self.bump();
+            if header && self.at(K::BLOCK_BODY) {
+                self.bump();
+            }
+        }
+        m.complete(&mut self.p, K::ERROR.raw());
+    }
+
+    fn record(&mut self, kind: SplitKind) {
+        if let Some(range) = self.p.current_range() {
+            self.splits.push(Split { range, kind });
+        }
+    }
+
+    /// Consumes the anchors and tags before a value; defines the anchors.
+    fn properties(&mut self) {
+        while matches!(self.k(0), K::ANCHOR | K::TAG) {
+            if self.at(K::ANCHOR) {
+                let name = self.text(0).get(1..).unwrap_or("");
+                self.anchors.insert(name);
+            }
+            self.bump();
+        }
+    }
+
+    /// Consumes an alias, an error when no anchor of the document has its name.
+    fn alias(&mut self) {
+        let name = self.text(0).get(1..).unwrap_or("");
+        if !self.anchors.contains(name) {
+            self.error("the alias names no anchor defined before it");
+        }
+        self.bump();
+    }
+}
+
+/// Parses `source`: the tree and its errors.
+pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
+    let first = Input::new(source, lexer::lex(source), GRAMMAR);
+    let lay = layout(&first);
+    let (events, splits) = run(&first, &lay);
+    if splits.is_empty() {
+        let parse = build(&first, events);
+        return (SyntaxNode::new_root(parse.green.clone()), parse);
+    }
+    let second = Input::new(
+        source,
+        lexer::splice(source, first.lexemes(), &splits),
+        GRAMMAR,
+    );
+    let lay = layout(&second);
+    let (events, _) = run(&second, &lay);
+    let parse = build(&second, events);
+    (SyntaxNode::new_root(parse.green.clone()), parse)
+}
+
+fn run<'a>(input: &'a Input<'a>, lay: &'a Layout) -> (Vec<Event>, Vec<Split>) {
+    let mut p = P {
+        p: Parser::new(input),
+        lay,
+        pos: 0,
+        splits: Vec::new(),
+        anchors: HashSet::new(),
+    };
+    let root = p.start();
+    while !p.eof() {
+        document(&mut p);
+    }
+    p.complete(root, K::SOURCE_FILE);
+    (p.p.finish(), p.splits)
+}
+
+// ---- Documents ------------------------------------------------------------------------------
+
+fn document(p: &mut P<'_>) {
+    p.anchors.clear();
+    let m = p.start();
+    while p.at(K::DIRECTIVE) {
+        p.bump();
+    }
+    if p.at(K::DOC_START) {
+        p.bump();
+    }
+    while !p.boundary() {
+        node(p, Ctx::Top, -1, How::Own);
+        if !p.boundary() {
+            // One error for the rest of the document, not one for each piece of it.
+            let rest = p.p.start();
+            p.p.error(AFTER_DOCUMENT);
+            while !p.boundary() {
+                p.bump();
+            }
+            rest.complete(&mut p.p, K::ERROR.raw());
+        }
+    }
+    if p.at(K::DOC_END) {
+        p.bump();
+    }
+    p.complete(m, K::DOCUMENT);
+}
+
+// ---- Block structure ------------------------------------------------------------------------
+
+/// Whether a mapping key starts at the current token: properties, a scalar or an alias and then
+/// a colon (on the same line in a block), or the pieces of a field key, or a colon alone.
+fn key_ahead(p: &P<'_>, fields: bool, block: bool) -> bool {
+    let mut j = 0;
+    while j < 2 && matches!(p.k(j), K::ANCHOR | K::TAG) {
+        j += 1;
+    }
+    match p.k(j) {
+        K::PLAIN | K::SQUOTED | K::DQUOTED | K::ALIAS => {
+            p.k(j + 1) == K::COLON && (!block || (p.same_line(j, j + 1) && p.same_line(0, j)))
+        }
+        // Properties on the line above are the mapping's, not this key's.
+        K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE => fields && (j == 0 || p.same_line(0, j)),
+        K::COLON => true,
+        _ => false,
+    }
+}
+
+/// One node of a value, starting at the current token.
+fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
+    let m = p.start();
+    if how != How::Flow && key_ahead(p, ctx == Ctx::Search, true) {
+        if how == How::AfterKey {
+            // Not a nested mapping: the rest of the line is the error (a `a: b: c: …` line
+            // would otherwise nest a mapping per colon).
+            m.abandon(&mut p.p);
+            p.error_line(INLINE_BLOCK);
+            return;
+        }
+        block_mapping(p, m, ctx);
+        return;
+    }
+    let props = matches!(p.k(0), K::ANCHOR | K::TAG);
+    let props_line = p.line(0);
+    p.properties();
+    if props && properties_only(p, parent, how, props_line) {
+        p.complete(m, K::SCALAR);
+        return;
+    }
+    if how != How::Flow && key_ahead(p, ctx == Ctx::Search, true) {
+        block_mapping(p, m, ctx);
+        return;
+    }
+    if ctx == Ctx::Condition && is_condition_start(p) {
+        condition(p, m);
+        return;
+    }
+    match p.k(0) {
+        K::DASH => {
+            // On the key's line: `a: - b`. Properties on that line and the dash on the next
+            // (`a: &x` and then `- b`) are a sequence in its own place.
+            if how == How::AfterKey && p.line(0) == props_line {
+                m.abandon(&mut p.p);
+                p.error_line(INLINE_SEQUENCE);
+                return;
+            }
+            block_sequence(p, m, ctx);
+        }
+        K::L_BRACK => flow_sequence(p, m, ctx),
+        K::L_BRACE => flow_mapping(p, m, ctx),
+        K::BLOCK_HEADER => block_scalar(p, m),
+        K::ALIAS => {
+            p.alias();
+            p.complete(m, K::ALIAS_REF);
+        }
+        K::PLAIN | K::SQUOTED | K::DQUOTED | K::UNCLOSED_QUOTED => scalar(p, m, ctx),
+        K::QUESTION => {
+            m.abandon(&mut p.p);
+            p.error_line(EXPLICIT_KEY);
+        }
+        _ => {
+            m.abandon(&mut p.p);
+            p.err_and_bump(UNEXPECTED);
+        }
+    }
+}
+
+/// Whether the properties just consumed stand alone: nothing follows that they could be on.
+fn properties_only(p: &P<'_>, parent: i64, how: How, props_line: u32) -> bool {
+    if p.boundary() {
+        return true;
+    }
+    if how == How::Flow {
+        return matches!(p.k(0), K::COMMA | K::R_BRACK | K::R_BRACE | K::COLON);
+    }
+    if p.line(0) == props_line {
+        return false;
+    }
+    let col = p.col(0);
+    !(col > parent || (p.at(K::DASH) && col == parent))
+}
+
+fn scalar(p: &mut P<'_>, m: Marker, ctx: Ctx) {
+    match p.k(0) {
+        K::UNCLOSED_QUOTED => {
+            p.error("the quoted string is never closed");
+            p.bump();
+        }
+        K::PLAIN => {
+            let text = p.text(0);
+            let kind = if ctx == Ctx::Timespan && resolve::is_duration(text) {
+                K::DURATION
+            } else {
+                resolve::resolve(text)
+            };
+            p.bump_as(kind);
+        }
+        _ => p.bump(),
+    }
+    p.complete(m, K::SCALAR);
+}
+
+fn block_scalar(p: &mut P<'_>, m: Marker) {
+    p.bump();
+    if p.at(K::BLOCK_BODY) {
+        p.bump();
+    }
+    p.complete(m, K::BLOCK_SCALAR);
+}
+
+/// The text of a key scalar without its quotes.
+fn unquoted(text: &str) -> &str {
+    match text.as_bytes().first() {
+        Some(b'\'' | b'"') if text.len() >= 2 => text.get(1..text.len() - 1).unwrap_or(text),
+        _ => text,
+    }
+}
+
+/// A mapping key: a `KEY`, or a `FIELD_KEY` in a search identifier. Returns the key's text, for
+/// the context of its value.
+fn key<'a>(p: &mut P<'a>, ctx: Ctx) -> &'a str {
+    let m = p.start();
+    p.properties();
+    let fields = ctx == Ctx::Search;
+    let mut text = "";
+    match p.k(0) {
+        K::PLAIN | K::SQUOTED | K::DQUOTED if fields => {
+            p.record(SplitKind::Key);
+            p.bump();
+        }
+        K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE if fields => {
+            while matches!(p.k(0), K::FIELD_NAME | K::PIPE | K::MODIFIER | K::QUOTE) {
+                p.bump();
+            }
+        }
+        K::PLAIN | K::SQUOTED | K::DQUOTED => {
+            text = unquoted(p.text(0));
+            p.bump();
+        }
+        K::ALIAS => p.alias(),
+        K::UNCLOSED_QUOTED => {
+            p.error("the quoted string is never closed");
+            p.bump();
+        }
+        K::COLON | K::COMMA | K::R_BRACK | K::R_BRACE | K::EOF => {}
+        _ => {
+            p.err_and_bump(EXPECTED_KEY);
+        }
+    }
+    p.complete(m, if fields { K::FIELD_KEY } else { K::KEY });
+    text
+}
+
+/// A block mapping whose first key is at the current token; `m` is open before any
+/// properties.
+fn block_mapping(p: &mut P<'_>, m: Marker, ctx: Ctx) {
+    if !p.p.enter() {
+        m.abandon(&mut p.p);
+        return;
+    }
+    let column = p.col(0);
+    loop {
+        entry(p, ctx, column);
+        if !more_entries(p, ctx, column) {
+            break;
+        }
+    }
+    p.p.exit();
+    p.complete(m, K::BLOCK_MAPPING);
+}
+
+/// Whether another key of the mapping at `column` comes next; errors on stray lines are
+/// recorded and skipped.
+fn more_entries(p: &mut P<'_>, ctx: Ctx, column: i64) -> bool {
+    loop {
+        if p.boundary() {
+            return false;
+        }
+        if !p.first_on_line() {
+            p.error_line(AFTER_VALUE);
+            continue;
+        }
+        let col = p.col(0);
+        if col < column {
+            return false;
+        }
+        if col == column {
+            if key_ahead(p, ctx == Ctx::Search, true) {
+                return true;
+            }
+            p.error_line(if p.at(K::DASH) {
+                UNEXPECTED
+            } else {
+                EXPECTED_KEY
+            });
+        } else {
+            p.error_line(UNEXPECTED_INDENT);
+        }
+    }
+}
+
+/// `key: value`, in a block mapping at `column`.
+fn entry(p: &mut P<'_>, ctx: Ctx, column: i64) {
+    let m = p.start();
+    let name = key(p, ctx);
+    let (wrap, vctx) = child_ctx(ctx, name);
+    if p.at(K::COLON) {
+        let colon_line = p.line(0);
+        p.bump();
+        entry_value(p, wrap, vctx, column, colon_line);
+    } else {
+        p.error(EXPECTED_COLON);
+    }
+    p.complete(m, K::MAPPING_ENTRY);
+}
+
+fn entry_value(p: &mut P<'_>, wrap: Option<K>, vctx: Ctx, column: i64, colon_line: u32) {
+    if p.boundary() {
+        return;
+    }
+    let (inline, own) = (
+        p.line(0) == colon_line,
+        p.col(0) > column || (p.col(0) == column && p.at(K::DASH)),
+    );
+    if !inline && !own {
+        return;
+    }
+    let w = wrap.map(|_| p.start());
+    node(
+        p,
+        vctx,
+        column,
+        if inline { How::AfterKey } else { How::Own },
+    );
+    if let (Some(w), Some(kind)) = (w, wrap) {
+        p.complete(w, kind);
+    }
+}
+
+/// A block sequence whose first dash is at the current token.
+fn block_sequence(p: &mut P<'_>, m: Marker, ctx: Ctx) {
+    if !p.p.enter() {
+        m.abandon(&mut p.p);
+        return;
+    }
+    let column = p.col(0);
+    loop {
+        sequence_entry(p, ctx, column);
+        if !more_dashes(p, column) {
+            break;
+        }
+    }
+    p.p.exit();
+    p.complete(m, K::BLOCK_SEQUENCE);
+}
+
+fn more_dashes(p: &mut P<'_>, column: i64) -> bool {
+    loop {
+        if p.boundary() {
+            return false;
+        }
+        if !p.first_on_line() {
+            p.error_line(AFTER_VALUE);
+            continue;
+        }
+        let col = p.col(0);
+        if col < column || (col == column && !p.at(K::DASH)) {
+            return false;
+        }
+        if col == column {
+            return true;
+        }
+        p.error_line(UNEXPECTED_INDENT);
+    }
+}
+
+fn sequence_entry(p: &mut P<'_>, ctx: Ctx, column: i64) {
+    let m = p.start();
+    let dash_line = p.line(0);
+    p.bump();
+    if !p.boundary() {
+        let item = item_ctx(ctx);
+        if p.line(0) == dash_line {
+            node(p, item, column, How::AfterDash);
+        } else if p.col(0) > column {
+            node(p, item, column, How::Own);
+        }
+    }
+    p.complete(m, K::SEQUENCE_ENTRY);
+}
+
+// ---- Flow collections -----------------------------------------------------------------------
+
+fn flow_sequence(p: &mut P<'_>, m: Marker, ctx: Ctx) {
+    flow_collection(p, m, ctx, true);
+}
+
+fn flow_mapping(p: &mut P<'_>, m: Marker, ctx: Ctx) {
+    flow_collection(p, m, ctx, false);
+}
+
+/// `[ … ]` or `{ … }`: items separated by commas.
+fn flow_collection(p: &mut P<'_>, m: Marker, ctx: Ctx, sequence: bool) {
+    if !p.p.enter() {
+        m.abandon(&mut p.p);
+        return;
+    }
+    let (close, unclosed, separator) = if sequence {
+        (K::R_BRACK, UNCLOSED_SEQUENCE, EXPECTED_SEPARATOR_SEQUENCE)
+    } else {
+        (K::R_BRACE, UNCLOSED_MAPPING, EXPECTED_SEPARATOR_MAPPING)
+    };
+    p.bump();
+    loop {
+        if p.at(close) {
+            p.bump();
+            break;
+        }
+        if p.boundary() {
+            p.error(unclosed);
+            break;
+        }
+        if p.at(K::COMMA) {
+            p.err_and_bump(UNEXPECTED);
+            continue;
+        }
+        // A flow collection as an item, and as a mapping's key: it nests, and is read as an item
+        // (what follows it, a colon, is the separator's error).
+        let nested = matches!(p.k(0), K::L_BRACE | K::L_BRACK);
+        if nested || (sequence && !key_ahead(p, ctx == Ctx::Search, false)) {
+            node(p, item_ctx(ctx), -1, How::Flow);
+        } else {
+            flow_entry(p, ctx);
+        }
+        if p.at(K::COMMA) {
+            p.bump();
+        } else if !p.at(close) && !p.boundary() {
+            p.err_and_bump(separator);
+        }
+    }
+    p.p.exit();
+    p.complete(
+        m,
+        if sequence {
+            K::FLOW_SEQUENCE
+        } else {
+            K::FLOW_MAPPING
+        },
+    );
+}
+
+/// `key: value` in a flow collection; the colon and the value may be missing.
+fn flow_entry(p: &mut P<'_>, ctx: Ctx) {
+    let m = p.start();
+    let name = key(p, ctx);
+    let (wrap, vctx) = child_ctx(ctx, name);
+    if p.at(K::COLON) {
+        p.bump();
+        if !p.boundary() && !matches!(p.k(0), K::COMMA | K::R_BRACK | K::R_BRACE) {
+            let w = wrap.map(|_| p.start());
+            node(p, vctx, -1, How::Flow);
+            if let (Some(w), Some(kind)) = (w, wrap) {
+                p.complete(w, kind);
+            }
+        }
+    }
+    p.complete(m, K::MAPPING_ENTRY);
+}
+
+// ---- Conditions -----------------------------------------------------------------------------
+
+/// The tokens of a condition other than the quote marks around it.
+const CONDITION_TOKENS: TokenSet = K::set(&[
+    K::NAME,
+    K::L_PAREN,
+    K::R_PAREN,
+    K::PIPE,
+    K::LT,
+    K::LT_EQ,
+    K::GT,
+    K::GT_EQ,
+    K::EQ,
+    K::COND_JUNK,
+]);
+
+/// Whether the current token begins a condition: a whole scalar (before the second lexing), a
+/// block scalar's header, a quote mark or one of its pieces.
+fn is_condition_start(p: &P<'_>) -> bool {
+    matches!(
+        p.k(0),
+        K::PLAIN | K::SQUOTED | K::DQUOTED | K::UNCLOSED_QUOTED | K::BLOCK_HEADER | K::QUOTE
+    ) || CONDITION_TOKENS.contains(p.k(0).raw())
+}
+
+/// A condition: the properties already consumed, then a whole scalar, or (after the second
+/// lexing) an optional quote, the expression, an optional Sigma 1 aggregation, the quote.
+fn condition(p: &mut P<'_>, m: Marker) {
+    match p.k(0) {
+        K::PLAIN | K::SQUOTED | K::DQUOTED => {
+            p.record(SplitKind::Condition);
+            p.bump();
+            p.complete(m, K::CONDITION);
+            return;
+        }
+        K::UNCLOSED_QUOTED => {
+            p.error("the quoted string is never closed");
+            p.bump();
+            p.complete(m, K::CONDITION);
+            return;
+        }
+        K::BLOCK_HEADER => {
+            p.bump();
+            if p.at(K::BLOCK_BODY) {
+                p.record(SplitKind::Condition);
+                p.bump();
+                p.complete(m, K::CONDITION);
+                return;
+            }
+        }
+        _ => {}
+    }
+    let quoted = p.at(K::QUOTE);
+    if quoted {
+        p.bump();
+    }
+    if or_expr(p).is_none() {
+        p.error(EXPECTED_CONDITION);
+    }
+    if p.at(K::PIPE) {
+        aggregation(p);
+    }
+    if CONDITION_TOKENS.contains(p.k(0).raw()) {
+        let junk = p.start();
+        p.error("unexpected in a condition");
+        while CONDITION_TOKENS.contains(p.k(0).raw()) {
+            p.bump();
+        }
+        p.complete(junk, K::ERROR);
+    }
+    if quoted && p.at(K::QUOTE) {
+        p.bump();
+    }
+    p.complete(m, K::CONDITION);
+}
+
+/// Whether the token `n` ahead is the NAME `word`, exactly: the condition's keywords are lower
+/// case and `AND` is an identifier, as pySigma's `Keyword`s are.
+fn is_word(p: &P<'_>, n: usize, word: &str) -> bool {
+    p.k(n) == K::NAME
+        && {
+            let text = p.text(n);
+            // Only a word cut out of a double-quoted condition holds a backslash (an escape), and it
+            // starts with one or with the word's own first byte.
+            text == word
+                || (matches!(text.as_bytes().first(), Some(&first) if first == b'\\' || Some(&first) == word.as_bytes().first())
+                    && text.contains('\\')
+                    && model::word(text) == word)
+        }
+}
+
+fn or_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
+    chain(p, "or", K::OR_KW, K::OR_EXPR, and_expr)
+}
+
+fn and_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
+    chain(p, "and", K::AND_KW, K::AND_EXPR, not_expr)
+}
+
+/// `operand (word operand)*` as one flat node.
+fn chain(
+    p: &mut P<'_>,
+    word: &str,
+    keyword: K,
+    node_kind: K,
+    operand: fn(&mut P<'_>) -> Option<CompletedMarker>,
+) -> Option<CompletedMarker> {
+    let first = operand(p)?;
+    if !is_word(p, 0, word) {
+        return Some(first);
+    }
+    let m = first.precede(&mut p.p);
+    while is_word(p, 0, word) {
+        p.bump_as(keyword);
+        if operand(p).is_none() {
+            p.error(&format!("expected a condition after `{word}`"));
+            break;
+        }
+    }
+    Some(p.complete(m, node_kind))
+}
+
+fn not_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
+    if !is_word(p, 0, "not") {
+        return atom(p);
+    }
+    if !p.p.enter() {
+        return None;
+    }
+    let m = p.start();
+    p.bump_as(K::NOT_KW);
+    if not_expr(p).is_none() {
+        p.error("expected a condition after `not`");
+    }
+    p.p.exit();
+    Some(p.complete(m, K::NOT_EXPR))
+}
+
+fn atom(p: &mut P<'_>) -> Option<CompletedMarker> {
+    match p.k(0) {
+        K::L_PAREN => paren(p),
+        K::NAME if is_word(p, 0, "and") || is_word(p, 0, "or") => None,
+        K::NAME => {
+            // A run of digits reads as a quantifier so that `2 of x` is one error, at the number,
+            // and not two operands in a row.
+            let quantifier = is_word(p, 0, "all")
+                || is_word(p, 0, "any")
+                || model::word(p.text(0)).bytes().all(|c| c.is_ascii_digit());
+            if quantifier && is_word(p, 1, "of") {
+                return Some(of_expr(p));
+            }
+            let m = p.start();
+            p.bump();
+            Some(p.complete(m, K::NAME_REF))
+        }
+        _ => None,
+    }
+}
+
+fn paren(p: &mut P<'_>) -> Option<CompletedMarker> {
+    if !p.p.enter() {
+        return None;
+    }
+    let m = p.start();
+    p.bump();
+    if or_expr(p).is_none() {
+        p.error("expected a condition after `(`");
+    }
+    if p.at(K::R_PAREN) {
+        p.bump();
+    } else {
+        p.error(MISSING_PAREN);
+    }
+    p.p.exit();
+    Some(p.complete(m, K::PAREN_EXPR))
+}
+
+/// `1 of selection*`, `all of them`.
+fn of_expr(p: &mut P<'_>) -> CompletedMarker {
+    let m = p.start();
+    let quantifier = if is_word(p, 0, "all") {
+        K::ALL_KW
+    } else if is_word(p, 0, "any") {
+        K::ANY_KW
+    } else {
+        // pySigma's quantifiers are `1`, `any` and `all`: neither Sigma 2.1.0 nor pySigma has
+        // `2 of`, and `01` is not `1`.
+        if model::word(p.text(0)) != "1" {
+            p.error("a quantifier is `1`, `any` or `all`: Sigma has no other number before `of`");
+        }
+        K::NUMBER
+    };
+    p.bump_as(quantifier);
+    p.bump_as(K::OF_KW);
+    if is_word(p, 0, "them") {
+        p.bump_as(K::THEM_KW);
+    } else if p.at(K::NAME) {
+        p.bump();
+    } else {
+        p.error("expected `them` or a search identifier pattern after `of`");
+    }
+    p.complete(m, K::OF_EXPR)
+}
+
+/// Sigma 1's `| count(field) by group > 5` and `| near a and b`, kept so the tree is whole.
+fn aggregation(p: &mut P<'_>) {
+    let m = p.start();
+    p.bump();
+    if is_word(p, 0, "near") {
+        p.bump_as(K::NEAR_KW);
+        if or_expr(p).is_none() {
+            p.error(EXPECTED_CONDITION);
+        }
+    } else if ["count", "min", "max", "avg", "sum"]
+        .iter()
+        .any(|f| is_word(p, 0, f))
+    {
+        p.bump_as(K::AGG_FN);
+        if p.at(K::L_PAREN) {
+            p.bump();
+            if p.at(K::NAME) {
+                p.bump();
+            }
+            if p.at(K::R_PAREN) {
+                p.bump();
+            } else {
+                p.error(MISSING_PAREN);
+            }
+        }
+        if is_word(p, 0, "by") {
+            p.bump_as(K::BY_KW);
+            if p.at(K::NAME) {
+                p.bump();
+            } else {
+                p.error("expected a field after `by`");
+            }
+        }
+        if matches!(p.k(0), K::LT | K::LT_EQ | K::GT | K::GT_EQ | K::EQ) {
+            p.bump();
+            if p.at(K::NAME) {
+                p.bump_as(K::NUMBER);
+            } else {
+                p.error("expected a number");
+            }
+        }
+    } else {
+        p.error("expected an aggregation function (`count`, `min`, `max`, `avg`, `sum`) or `near`");
+    }
+    p.complete(m, K::AGGREGATION);
+}

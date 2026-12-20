@@ -1,0 +1,8 @@
+title: Flag without re
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        CommandLine|i: 'whoami'
+    condition: selection

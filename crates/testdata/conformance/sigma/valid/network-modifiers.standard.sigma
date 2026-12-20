@@ -1,0 +1,22 @@
+title: Outbound Connection To An Internal Range
+status: test
+date: 2026-12-19
+logsource:
+    category: network_connection
+    product: windows
+detection:
+    selection_net:
+        DestinationIp|cidr:
+            - '10.0.0.0/8'
+            - 'fc00::/7'
+        DestinationPort|gte: 1024
+        Initiated: 'true'
+    selection_proc:
+        Image|endswith: '\powershell.exe'
+        Image|fieldref: ParentImage
+    selection_cli:
+        CommandLine|windash|contains: ' -enc '
+        CommandLine|base64offset|contains: 'IEX'
+        User|exists: true
+    condition: selection_net and (selection_proc or selection_cli)
+level: medium

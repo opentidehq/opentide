@@ -1,0 +1,6 @@
+# prod:correlation_condition invalid
+correlation:
+  type: event_count
+  condition:
+    gte: 100
+      lte: 5

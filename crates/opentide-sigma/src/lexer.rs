@@ -1,0 +1,908 @@
+//! The lexer: YAML's tokens, cut by hand because YAML lexes by context.
+//!
+//! What a character means depends on where it stands, so the lexer keeps three small pieces of
+//! state, and only those:
+//!
+//! - `flow`, the depth of `[ ]` and `{ }`: inside them a plain scalar ends at `,[]{}`;
+//! - `ind`, the column of the last block indicator (a `-`, or a key's first character): the
+//!   indentation its value must be deeper than, which is what ends a multi-line plain scalar
+//!   and a block scalar's body;
+//! - the line's start, for the columns.
+//!
+//! Whitespace, line breaks and comments are trivia tokens, never skipped: the lexemes tile the
+//! source. A multi-line plain scalar, a quoted scalar and a block scalar's body are one token
+//! each. An unclosed quote is one `UNCLOSED_QUOTED` token to the end of the text, so it is
+//! scanned once whatever follows. Double-quoted strings are scanned by the toolkit's kernel
+//! (`opentide_parse::quote_end`); a single-quoted one has no escape but `''`, which the kernel's
+//! two rules (`\` takes a byte, `\` blocks the next quote) cannot say (`'C:\'` is a whole
+//! string), so its scan is the plain loop below, linear for the same reason: it never rescans.
+//!
+//! The pieces of a field key (`Image|endswith`) and of a condition are cut later, by
+//! [`splice`], from the scalars the first parse found in those positions: only the parser knows
+//! the key path.
+
+use crate::syntax::SyntaxKind as K;
+use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip, quote_end};
+use rowan::{TextRange, TextSize};
+
+/// `"…"`: a backslash takes the byte after it, a line break does not end the string.
+const DQ: QuoteRule = QuoteRule {
+    delim: b'"',
+    escape: Escape::Backslash,
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
+};
+
+/// A byte offset as rowan's size (clamped past 4 GiB, as the toolkit does).
+fn size(n: usize) -> TextSize {
+    TextSize::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// `start..end` as a range, never inverted.
+pub(crate) fn range(start: usize, end: usize) -> TextRange {
+    TextRange::new(size(start), size(end.max(start)))
+}
+
+fn lexeme(kind: K, start: usize, end: usize) -> Lexeme {
+    Lexeme {
+        kind: kind.raw(),
+        range: range(start, end),
+    }
+}
+
+/// Why a plain scalar's line ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// A line break or the end of the text.
+    Eol,
+    /// ` #`: a comment follows.
+    Comment,
+    /// `:` followed by a blank (a key's colon).
+    Colon,
+    /// `,[]{}` inside a flow collection.
+    Indicator,
+}
+
+struct Lexer<'s> {
+    text: &'s str,
+    b: &'s [u8],
+    out: Vec<Lexeme>,
+    i: usize,
+    /// Where the current line starts (after a byte-order mark, for the first).
+    line_start: usize,
+    /// The columns' cache: `col_val` characters lie between `line_start` and `col_pos`.
+    col_pos: usize,
+    col_val: usize,
+    flow: u32,
+    /// The column of the last block indicator, -1 before any (and after a document marker).
+    ind: i64,
+    /// A block scalar's body (`start..end`) the main loop emits when it gets there.
+    body: Option<(usize, usize)>,
+    dq: Skip,
+}
+
+fn is_blank(c: u8) -> bool {
+    matches!(c, b' ' | b'\t')
+}
+
+fn is_eol(c: u8) -> bool {
+    matches!(c, b'\r' | b'\n')
+}
+
+fn is_flow_indicator(c: u8) -> bool {
+    matches!(c, b',' | b'[' | b']' | b'{' | b'}')
+}
+
+impl<'s> Lexer<'s> {
+    fn new(text: &'s str) -> Self {
+        Self {
+            text,
+            b: text.as_bytes(),
+            out: Vec::new(),
+            i: 0,
+            line_start: 0,
+            col_pos: 0,
+            col_val: 0,
+            flow: 0,
+            ind: -1,
+            body: None,
+            dq: Skip::new(),
+        }
+    }
+
+    fn n(&self) -> usize {
+        self.b.len()
+    }
+
+    fn at(&self, j: usize) -> Option<u8> {
+        self.b.get(j).copied()
+    }
+
+    /// Whether `j` is a blank, a line break or the end.
+    fn blank_or_end(&self, j: usize) -> bool {
+        self.at(j).is_none_or(|c| is_blank(c) || is_eol(c))
+    }
+
+    fn push(&mut self, kind: K, start: usize, end: usize) {
+        self.out.push(lexeme(kind, start, end));
+    }
+
+    /// Moves to `end` (a token's end), keeping the line's start when the token held breaks.
+    fn advance(&mut self, end: usize) {
+        let end = end.min(self.n());
+        if let Some(rest) = self.b.get(self.i..end)
+            && let Some(last) = rest.iter().rposition(|&c| is_eol(c))
+        {
+            self.line_start = self.i + last + 1;
+            self.col_pos = self.line_start;
+            self.col_val = 0;
+        }
+        self.i = end;
+    }
+
+    /// The column of `at`, in characters, on the current line.
+    fn col(&mut self, at: usize) -> i64 {
+        if at < self.col_pos {
+            self.col_pos = self.line_start;
+            self.col_val = 0;
+        }
+        let between = self
+            .text
+            .get(self.col_pos..at)
+            .map_or(0, |s| s.chars().count());
+        self.col_val += between;
+        self.col_pos = at;
+        i64::try_from(self.col_val).unwrap_or(i64::MAX)
+    }
+
+    fn run(&mut self) {
+        if self.text.starts_with('\u{feff}') {
+            self.push(K::WHITESPACE, 0, 3);
+            self.i = 3;
+            self.line_start = 3;
+            self.col_pos = 3;
+        }
+        while self.i < self.n() {
+            if let Some((start, end)) = self.body
+                && self.i == start
+            {
+                self.body = None;
+                self.push(K::BLOCK_BODY, start, end);
+                self.advance(end);
+                continue;
+            }
+            self.token();
+        }
+    }
+
+    fn token(&mut self) {
+        let i = self.i;
+        let Some(c) = self.at(i) else { return };
+        match c {
+            b'\r' | b'\n' => self.newline(),
+            b' ' | b'\t' => self.blanks(),
+            b'#' => {
+                let end = self.line_end(i);
+                self.push(K::COMMENT, i, end);
+                self.i = end;
+            }
+            b'-' => self.dash(),
+            b'.' if self.marker(b"...") => self.document_marker(K::DOC_END),
+            b'?' if self.flow == 0 && self.blank_or_end(i + 1) => {
+                self.ind = self.col(i);
+                self.single(K::QUESTION);
+            }
+            b':' if self.blank_or_end(i + 1)
+                || (self.flow > 0 && (self.flow_indicator_at(i + 1) || self.after_quoted(i))) =>
+            {
+                self.single(K::COLON);
+            }
+            b',' => self.single(K::COMMA),
+            b'[' | b'{' => {
+                self.flow = self.flow.saturating_add(1);
+                self.single(if c == b'[' { K::L_BRACK } else { K::L_BRACE });
+            }
+            b']' | b'}' => {
+                self.flow = self.flow.saturating_sub(1);
+                self.single(if c == b']' { K::R_BRACK } else { K::R_BRACE });
+            }
+            b'&' => self.property(K::ANCHOR),
+            b'*' => self.property(K::ALIAS),
+            b'!' => self.tag(),
+            b'\'' | b'"' => self.quoted(c),
+            b'|' | b'>' if self.flow == 0 => self.block_header(),
+            b'%' if i == self.line_start && self.flow == 0 => {
+                let end = self.line_end(i);
+                self.push(K::DIRECTIVE, i, end);
+                self.i = end;
+            }
+            b'|' | b'>' | b'%' | b'@' | b'`' => self.error_char(),
+            _ => self.plain(),
+        }
+    }
+
+    /// Whether a quoted scalar ends at `i`: in a flow collection its colon needs no blank after
+    /// it (`{"User":b}`, as in JSON), where a plain key's does.
+    fn after_quoted(&self, i: usize) -> bool {
+        self.out.last().is_some_and(|l| {
+            (l.kind == K::SQUOTED.raw() || l.kind == K::DQUOTED.raw())
+                && usize::from(l.range.end()) == i
+        })
+    }
+
+    fn flow_indicator_at(&self, j: usize) -> bool {
+        self.at(j).is_some_and(is_flow_indicator)
+    }
+
+    /// Whether the text at the current offset is the three-character `marker`, at the start of
+    /// a line and followed by a blank or the end.
+    fn marker(&self, marker: &[u8]) -> bool {
+        self.i == self.line_start
+            && self.b.get(self.i..self.i + 3) == Some(marker)
+            && self.blank_or_end(self.i + 3)
+    }
+
+    fn line_end(&self, from: usize) -> usize {
+        self.b
+            .get(from..)
+            .and_then(|rest| rest.iter().position(|&c| is_eol(c)))
+            .map_or(self.n(), |p| from + p)
+    }
+
+    fn single(&mut self, kind: K) {
+        self.push(kind, self.i, self.i + 1);
+        self.i += 1;
+    }
+
+    fn error_char(&mut self) {
+        let len = self
+            .text
+            .get(self.i..)
+            .and_then(|s| s.chars().next())
+            .map_or(1, char::len_utf8);
+        self.push(K::ERROR_TOKEN, self.i, self.i + len);
+        self.i += len;
+    }
+
+    fn newline(&mut self) {
+        let i = self.i;
+        let len = if self.at(i) == Some(b'\r') && self.at(i + 1) == Some(b'\n') {
+            2
+        } else {
+            1
+        };
+        self.push(K::NEWLINE, i, i + len);
+        self.i += len;
+        self.line_start = self.i;
+        self.col_pos = self.i;
+        self.col_val = 0;
+    }
+
+    /// A run of blanks. A tab among the blanks that indent a line is an error (YAML forbids it)
+    /// unless the line is blank or only a comment, or inside a flow collection.
+    fn blanks(&mut self) {
+        let i = self.i;
+        let mut j = i;
+        while self.at(j).is_some_and(is_blank) {
+            j += 1;
+        }
+        let indent = i == self.line_start;
+        let tab = self.b.get(i..j).is_some_and(|run| run.contains(&b'\t'));
+        let content = self.at(j).is_some_and(|c| !is_eol(c) && c != b'#');
+        let kind = if indent && tab && content && self.flow == 0 {
+            K::ERROR_TOKEN
+        } else {
+            K::WHITESPACE
+        };
+        self.push(kind, i, j);
+        self.i = j;
+    }
+
+    fn document_marker(&mut self, kind: K) {
+        self.push(kind, self.i, self.i + 3);
+        self.i += 3;
+        self.flow = 0;
+        self.ind = -1;
+    }
+
+    fn dash(&mut self) {
+        let i = self.i;
+        if self.marker(b"---") {
+            self.document_marker(K::DOC_START);
+        } else if self.flow == 0 && self.blank_or_end(i + 1) {
+            self.ind = self.col(i);
+            self.single(K::DASH);
+        } else {
+            self.plain();
+        }
+    }
+
+    /// `&anchor` and `*alias`: the name runs to a blank or a flow indicator.
+    fn property(&mut self, kind: K) {
+        let i = self.i;
+        let mut j = i + 1;
+        while self
+            .at(j)
+            .is_some_and(|c| !is_blank(c) && !is_eol(c) && !is_flow_indicator(c))
+        {
+            j += 1;
+        }
+        if j == i + 1 {
+            self.error_char();
+            return;
+        }
+        self.push(kind, i, j);
+        self.i = j;
+        if kind == K::ALIAS {
+            self.mark_key(i, j);
+        }
+    }
+
+    /// `!tag`, `!!str`, `!<verbatim>`.
+    fn tag(&mut self) {
+        let i = self.i;
+        let mut j = i + 1;
+        if self.at(j) == Some(b'<') {
+            while self.at(j).is_some_and(|c| c != b'>' && !is_eol(c)) {
+                j += 1;
+            }
+            j = (j + 1).min(self.n());
+        } else {
+            while self.at(j).is_some_and(|c| {
+                !(is_blank(c) || is_eol(c) || (self.flow > 0 && is_flow_indicator(c)))
+            }) {
+                j += 1;
+            }
+        }
+        self.push(K::TAG, i, j);
+        self.i = j;
+    }
+
+    /// After a scalar-like token `start..end`: if a colon follows on the line, it was a key,
+    /// and its column is the indentation of its value.
+    fn mark_key(&mut self, start: usize, end: usize) {
+        if self.flow > 0 {
+            return;
+        }
+        let mut j = end;
+        while self.at(j).is_some_and(is_blank) {
+            j += 1;
+        }
+        if self.at(j) == Some(b':') && self.blank_or_end(j + 1) {
+            // The key's anchors and tags, on its line, belong to it: the mapping's column is the
+            // first of them (`&a Image: x` and a continuation indented past the `&`).
+            let mut from = start;
+            for lexeme in self.out.iter().rev().skip(1) {
+                if lexeme.kind == K::WHITESPACE.raw() {
+                    continue;
+                }
+                if lexeme.kind != K::ANCHOR.raw() && lexeme.kind != K::TAG.raw() {
+                    break;
+                }
+                from = usize::from(lexeme.range.start());
+            }
+            self.ind = self.col(from);
+        }
+    }
+
+    fn quoted(&mut self, quote: u8) {
+        let start = self.i;
+        let end = if quote == b'"' {
+            quote_end(self.text, start, DQ, &mut self.dq)
+        } else {
+            self.single_quote_end(start)
+        };
+        match end {
+            Some(end) => {
+                let kind = if quote == b'"' {
+                    K::DQUOTED
+                } else {
+                    K::SQUOTED
+                };
+                self.push(kind, start, end);
+                self.advance(end);
+                self.mark_key(start, end);
+            }
+            None => {
+                let end = self.n();
+                self.push(K::UNCLOSED_QUOTED, start, end);
+                self.advance(end);
+            }
+        }
+    }
+
+    /// The end of the single-quoted string opening at `start`: its first `'` that is not the
+    /// first of a `''` pair.
+    fn single_quote_end(&self, start: usize) -> Option<usize> {
+        let mut j = start + 1;
+        while let Some(c) = self.at(j) {
+            if c == b'\'' {
+                if self.at(j + 1) == Some(b'\'') {
+                    j += 2;
+                    continue;
+                }
+                return Some(j + 1);
+            }
+            j += 1;
+        }
+        None
+    }
+
+    /// One line of a plain scalar from `from`: where its text ends (before trailing blanks)
+    /// and why the line ended.
+    fn segment(&self, from: usize, flow: bool) -> (usize, Stop) {
+        let (mut j, mut end) = (from, from);
+        loop {
+            let Some(c) = self.at(j) else {
+                return (end, Stop::Eol);
+            };
+            match c {
+                b'\r' | b'\n' => return (end, Stop::Eol),
+                b' ' | b'\t' => {
+                    let mut k = j;
+                    while self.at(k).is_some_and(is_blank) {
+                        k += 1;
+                    }
+                    match self.at(k) {
+                        None => return (end, Stop::Eol),
+                        Some(d) if is_eol(d) => return (end, Stop::Eol),
+                        Some(b'#') => return (end, Stop::Comment),
+                        Some(_) => j = k,
+                    }
+                }
+                b':' if self.blank_or_end(j + 1) || (flow && self.flow_indicator_at(j + 1)) => {
+                    return (end, Stop::Colon);
+                }
+                c if flow && is_flow_indicator(c) => return (end, Stop::Indicator),
+                _ => {
+                    j += 1;
+                    end = j;
+                }
+            }
+        }
+    }
+
+    /// The first line after `from` (the end of a line's text) that is not blank: where its
+    /// content starts and how many spaces indent it. `None` at the end of the text.
+    fn next_content(&self, from: usize) -> Option<(usize, usize)> {
+        let mut j = from;
+        while self.at(j).is_some_and(is_blank) {
+            j += 1;
+        }
+        loop {
+            // `j` is at a line break (or the end): move to the next line.
+            match self.at(j)? {
+                b'\r' if self.at(j + 1) == Some(b'\n') => j += 2,
+                _ => j += 1,
+            }
+            let line = j;
+            while self.at(j) == Some(b' ') {
+                j += 1;
+            }
+            let indent = j - line;
+            while self.at(j) == Some(b'\t') {
+                j += 1;
+            }
+            match self.at(j) {
+                None => return None,
+                Some(c) if is_eol(c) => {}
+                Some(_) => return Some((j, indent)),
+            }
+        }
+    }
+
+    /// Whether the line whose content starts at `cs` (indented `indent`) goes on the plain
+    /// scalar the lexer is in, whose parent block is indented `parent`.
+    fn continues(&self, cs: usize, indent: usize, flow: bool, parent: i64) -> bool {
+        let Some(c) = self.at(cs) else { return false };
+        if c == b'#' {
+            return false;
+        }
+        let line_start = cs - indent;
+        let at_margin = indent == 0 && line_start == cs;
+        if at_margin
+            && (self.b.get(cs..cs + 3) == Some(b"---") || self.b.get(cs..cs + 3) == Some(b"..."))
+            && self.blank_or_end(cs + 3)
+        {
+            return false;
+        }
+        if flow {
+            return !is_flow_indicator(c);
+        }
+        i64::try_from(indent).unwrap_or(i64::MAX) > parent
+    }
+
+    /// A plain scalar, which may go on over the following lines.
+    fn plain(&mut self) {
+        let start = self.i;
+        let flow = self.flow > 0;
+        let parent = self.ind;
+        let (mut end, mut stop) = self.segment(start, flow);
+        if end == start {
+            // A character the segment refuses at once: take it as an error, never loop.
+            self.error_char();
+            return;
+        }
+        while stop == Stop::Eol {
+            let Some((cs, indent)) = self.next_content(end) else {
+                break;
+            };
+            if !self.continues(cs, indent, flow, parent) {
+                break;
+            }
+            let (e2, s2) = self.segment(cs, flow);
+            if s2 == Stop::Colon || e2 == cs {
+                break;
+            }
+            end = e2;
+            stop = s2;
+        }
+        self.push(K::PLAIN, start, end);
+        self.advance(end);
+        self.mark_key(start, end);
+    }
+
+    /// `|` or `>`, its indicators, and, when only blanks or a comment follow on the line, the
+    /// body's extent.
+    fn block_header(&mut self) {
+        let start = self.i;
+        let mut j = start + 1;
+        let mut explicit = None;
+        let mut seen = 0;
+        while seen < 2 {
+            match self.at(j) {
+                Some(b'+' | b'-') => {}
+                Some(d @ b'1'..=b'9') => explicit = Some(usize::from(d - b'0')),
+                _ => break,
+            }
+            j += 1;
+            seen += 1;
+        }
+        self.push(K::BLOCK_HEADER, start, j);
+        self.i = j;
+        let mut k = j;
+        while self.at(k).is_some_and(is_blank) {
+            k += 1;
+        }
+        if self.at(k) == Some(b'#') && k > j {
+            k = self.line_end(k);
+        }
+        let Some(c) = self.at(k) else { return };
+        if !is_eol(c) {
+            return;
+        }
+        let body_start = if c == b'\r' && self.at(k + 1) == Some(b'\n') {
+            k + 2
+        } else {
+            k + 1
+        };
+        if let Some(end) = self.body_end(body_start, explicit) {
+            self.body = Some((body_start, end));
+        }
+    }
+
+    /// Where a block scalar's body, starting at `start`, ends: after its last non-blank line.
+    /// `None` when it has no content line.
+    fn body_end(&self, start: usize, explicit: Option<usize>) -> Option<usize> {
+        let parent = self.ind;
+        let mut content: Option<i64> = explicit
+            .and_then(|d| i64::try_from(d).ok())
+            .map(|d| parent.max(0) + d);
+        let mut pos = start;
+        let mut last = None;
+        while pos < self.n() {
+            let mut k = pos;
+            while self.at(k) == Some(b' ') {
+                k += 1;
+            }
+            let indent = i64::try_from(k - pos).unwrap_or(i64::MAX);
+            let eol = self.line_end(k);
+            let blank = k >= eol;
+            if !blank {
+                let need = match content {
+                    Some(c) => c,
+                    None if indent > parent => {
+                        content = Some(indent);
+                        indent
+                    }
+                    None => break,
+                };
+                let marker = k == pos
+                    && (self.b.get(k..k + 3) == Some(b"---")
+                        || self.b.get(k..k + 3) == Some(b"..."))
+                    && self.blank_or_end(k + 3);
+                if indent < need || marker {
+                    break;
+                }
+                last = Some(eol);
+            }
+            pos = match self.at(eol) {
+                Some(b'\r') if self.at(eol + 1) == Some(b'\n') => eol + 2,
+                Some(_) => eol + 1,
+                None => self.n(),
+            };
+        }
+        last
+    }
+}
+
+/// Lexes `source` into lexemes that tile it.
+pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
+    let mut lexer = Lexer::new(source);
+    lexer.run();
+    lexer.out
+}
+
+/// What a scalar token the first parse found is cut into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SplitKind {
+    /// A mapping key of a search identifier: `Image|endswith`.
+    Key,
+    /// A condition: a plain scalar, a quoted one without escapes, or a block scalar's body.
+    Condition,
+}
+
+/// A scalar lexeme to cut into pieces.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Split {
+    pub range: TextRange,
+    pub kind: SplitKind,
+}
+
+/// `lexemes` with each of `splits` (in source order, each the range of one lexeme) replaced by
+/// its pieces. The result tiles the source as `lexemes` do.
+pub(crate) fn splice(source: &str, lexemes: &[Lexeme], splits: &[Split]) -> Vec<Lexeme> {
+    let b = source.as_bytes();
+    let mut out = Vec::with_capacity(lexemes.len() + splits.len() * 4);
+    let mut next = splits.iter().peekable();
+    for l in lexemes {
+        match next.peek() {
+            Some(split) if split.range == l.range => {
+                let (s, e) = (usize::from(l.range.start()), usize::from(l.range.end()));
+                let quoted = l.kind == K::SQUOTED.raw() || l.kind == K::DQUOTED.raw();
+                let (s_in, e_in) = if quoted { (s + 1, e - 1) } else { (s, e) };
+                if quoted {
+                    out.push(lexeme(K::QUOTE, s, s_in));
+                }
+                match split.kind {
+                    SplitKind::Key => split_key(&mut out, b, s_in, e_in),
+                    SplitKind::Condition if quoted => {
+                        let double = l.kind == K::DQUOTED.raw();
+                        split_quoted_condition(&mut out, source, s_in, e_in, double);
+                    }
+                    SplitKind::Condition => split_condition(&mut out, b, s_in, e_in),
+                }
+                if quoted {
+                    out.push(lexeme(K::QUOTE, e_in, e));
+                }
+                next.next();
+            }
+            _ => out.push(*l),
+        }
+    }
+    out
+}
+
+/// `Image|endswith|windash` as `FIELD_NAME PIPE MODIFIER PIPE MODIFIER`; an empty piece has no
+/// token.
+fn split_key(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
+    let mut pos = start;
+    let mut first = true;
+    let text = b.get(start..end).unwrap_or_default();
+    for (offset, _) in text.iter().enumerate().filter(|&(_, &c)| c == b'|') {
+        let pipe = start + offset;
+        if pipe > pos {
+            out.push(lexeme(
+                if first { K::FIELD_NAME } else { K::MODIFIER },
+                pos,
+                pipe,
+            ));
+        }
+        out.push(lexeme(K::PIPE, pipe, pipe + 1));
+        first = false;
+        pos = pipe + 1;
+    }
+    if end > pos {
+        out.push(lexeme(
+            if first { K::FIELD_NAME } else { K::MODIFIER },
+            pos,
+            end,
+        ));
+    }
+}
+
+/// Whether `c` separates the pieces of a condition: a blank, a parenthesis, a pipe, a comparison.
+fn is_structural(c: u8) -> bool {
+    matches!(
+        c,
+        b' ' | b'\t' | b'\r' | b'\n' | b'(' | b')' | b'|' | b'<' | b'>' | b'='
+    )
+}
+
+/// Whether `c` is a character of a condition word (a search identifier, a pattern, a keyword).
+///
+/// A condition's words are pySigma's `Word(alphanums + "_-")`, and a pattern's the same plus `*`
+/// (sigma-1.0, "Condition grammar": the letters and digits are ASCII), so `a.b`, `é` and `a!` are
+/// not one word. After the pipe of a Sigma 1 aggregation nothing is read further (`count(a.b)`),
+/// and a word is every character no other token takes (`piped`).
+fn is_word(c: u8, piped: bool) -> bool {
+    if piped {
+        !is_structural(c) && !matches!(c, b',' | b'\'' | b'"' | b'\\' | b'!')
+    } else {
+        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'*')
+    }
+}
+
+/// Where the run of bytes `pred` takes, from `from`, ends (at most `end`).
+fn run_of(b: &[u8], from: usize, end: usize, pred: impl Fn(u8) -> bool) -> usize {
+    let mut j = from;
+    while j < end && b.get(j).copied().is_some_and(&pred) {
+        j += 1;
+    }
+    j
+}
+
+/// A condition's text as tokens: words, `( ) | < <= > >= =`, trivia, and runs of what no
+/// token takes.
+fn split_condition(out: &mut Vec<Lexeme>, b: &[u8], start: usize, end: usize) {
+    let mut i = start;
+    let mut piped = false;
+    while i < end {
+        let c = b.get(i).copied().unwrap_or(b' ');
+        let (kind, j) = match c {
+            b' ' | b'\t' => (K::WHITESPACE, run_of(b, i, end, is_blank)),
+            b'\r' if b.get(i + 1) == Some(&b'\n') && i + 1 < end => (K::NEWLINE, i + 2),
+            b'\r' | b'\n' => (K::NEWLINE, i + 1),
+            b'(' => (K::L_PAREN, i + 1),
+            b')' => (K::R_PAREN, i + 1),
+            b'|' => {
+                piped = true;
+                (K::PIPE, i + 1)
+            }
+            b'<' | b'>' => {
+                let eq = b.get(i + 1) == Some(&b'=') && i + 1 < end;
+                let kind = match (c, eq) {
+                    (b'<', false) => K::LT,
+                    (b'<', true) => K::LT_EQ,
+                    (_, false) => K::GT,
+                    (_, true) => K::GT_EQ,
+                };
+                (kind, i + 1 + usize::from(eq))
+            }
+            b'=' => (K::EQ, run_of(b, i, end, |c| c == b'=')),
+            c if is_word(c, piped) => (K::NAME, run_of(b, i, end, |c| is_word(c, piped))),
+            // Whatever no token takes. Bytes of a multi-byte character are all at or past 0x80
+            // and none is a word or structural byte, so a run never stops inside one.
+            _ => (
+                K::COND_JUNK,
+                run_of(b, i, end, |c| !is_word(c, piped) && !is_structural(c)),
+            ),
+        };
+        out.push(lexeme(kind, i, j));
+        i = j;
+    }
+}
+
+/// A quoted condition's inside as tokens, its escapes read first: `"sel and \x41"` is the words
+/// `sel`, `and` and `A`, the last written with four characters. YAML reads the escapes before
+/// the condition grammar reads the words, so the tokens are cut from the text as the grammar
+/// sees it and each covers the source characters it came from; the tree stays the source.
+fn split_quoted_condition(
+    out: &mut Vec<Lexeme>,
+    source: &str,
+    start: usize,
+    end: usize,
+    double: bool,
+) {
+    let body = source.get(start..end).unwrap_or_default();
+    // Without an escape the body is its own text.
+    if !(if double {
+        body.contains('\\')
+    } else {
+        body.contains("''")
+    }) {
+        split_condition(out, source.as_bytes(), start, end);
+        return;
+    }
+    let mut at = Vec::with_capacity(body.len() + 1);
+    let text = if double {
+        read_escapes(body, Some(&mut at))
+    } else {
+        read_quotes(body, Some(&mut at))
+    };
+    let mut pieces = Vec::new();
+    split_condition(&mut pieces, text.as_bytes(), 0, text.len());
+    for piece in pieces {
+        let (s, e) = (
+            usize::from(piece.range.start()),
+            usize::from(piece.range.end()),
+        );
+        let (Some(&from), Some(&to)) = (at.get(s), at.get(e)) else {
+            continue;
+        };
+        out.push(Lexeme {
+            kind: piece.kind,
+            range: range(start + from, start + to),
+        });
+    }
+}
+
+/// A double-quoted scalar's body with its escapes read: `\\`, `\"`, `\n`, `\t`, `\xNN` and
+/// `\uNNNN`; any other escape is kept as written. With `at`, where each byte of the result
+/// stands in `body`, and one more entry, `body`'s length.
+pub(crate) fn read_escapes(body: &str, mut at: Option<&mut Vec<usize>>) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut put = |out: &mut String, c: char, from: usize| {
+        if let Some(at) = at.as_deref_mut() {
+            at.extend(std::iter::repeat_n(from, c.len_utf8()));
+        }
+        out.push(c);
+    };
+    let mut i = 0;
+    while let Some(rest) = body.get(i..).filter(|r| !r.is_empty()) {
+        let mut chars = rest.chars();
+        let c = chars.next().unwrap_or('\\');
+        if c != '\\' {
+            put(&mut out, c, i);
+            i += c.len_utf8();
+            continue;
+        }
+        let mut read = |decoded: char, width: usize| {
+            put(&mut out, decoded, i);
+            i += width;
+        };
+        match chars.next() {
+            Some('n') => read('\n', 2),
+            Some('t') => read('\t', 2),
+            Some('\\') => read('\\', 2),
+            Some('"') => read('"', 2),
+            Some(marker @ ('x' | 'u')) => {
+                let width = if marker == 'x' { 2 } else { 4 };
+                let hex = chars.as_str().get(..width).unwrap_or("");
+                let decoded = (hex.len() == width && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .then(|| u32::from_str_radix(hex, 16).ok().and_then(char::from_u32))
+                    .flatten();
+                match decoded {
+                    Some(decoded) => read(decoded, 2 + width),
+                    None => {
+                        read('\\', 1);
+                        read(marker, 1);
+                    }
+                }
+            }
+            Some(other) => {
+                read('\\', 1);
+                read(other, other.len_utf8());
+            }
+            None => read('\\', 1),
+        }
+    }
+    if let Some(at) = at {
+        at.push(body.len());
+    }
+    out
+}
+
+/// A single-quoted scalar's body with its `''` read as one quote; with `at` as in
+/// [`read_escapes`].
+pub(crate) fn read_quotes(body: &str, mut at: Option<&mut Vec<usize>>) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut i = 0;
+    while let Some(rest) = body.get(i..).filter(|r| !r.is_empty()) {
+        let c = rest.chars().next().unwrap_or('\'');
+        let width = if rest.starts_with("''") {
+            2
+        } else {
+            c.len_utf8()
+        };
+        if let Some(at) = at.as_deref_mut() {
+            at.extend(std::iter::repeat_n(i, c.len_utf8()));
+        }
+        out.push(c);
+        i += width;
+    }
+    if let Some(at) = at {
+        at.push(body.len());
+    }
+    out
+}

@@ -15,7 +15,7 @@ exit: 0
   },
   "exit_code": 0,
   "failure": null,
-  "message": "9 queries valid",
+  "message": "10 queries valid",
   "mode": "offline",
   "next_actions": [],
   "ok": true,
@@ -24,6 +24,7 @@ exit: 0
     "carbon_black_cloud",
     "crowdstrike",
     "elastic",
+    "harfanglab",
     "microsoft_defender",
     "sentinel",
     "sentinel_one",
@@ -114,6 +115,19 @@ exit: 0
       "platform": "crowdstrike"
     },
     {
+      "column": 19,
+      "errors": 0,
+      "field_path": [
+        "configurations",
+        "harfanglab",
+        "sigma"
+      ],
+      "language": "sigma",
+      "line": 30,
+      "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+      "platform": "harfanglab"
+    },
+    {
       "column": 7,
       "errors": 0,
       "field_path": [
@@ -153,15 +167,15 @@ exit: 0
       "platform": "sysdig"
     }
   ],
-  "queries_validated": 9,
+  "queries_validated": 10,
   "schema_version": 1,
   "status": "passed",
   "summary": {
     "error_files": 0,
     "errors": 0,
-    "files": 9,
+    "files": 10,
     "notes": 0,
-    "queries": 9,
+    "queries": 10,
     "warning_files": 0,
     "warnings": 0
   },

@@ -668,7 +668,7 @@ fn a_uri_removed_and_added_in_one_change_is_there_with_its_new_text() {
 }
 
 /// A HarfangLab Sigma condition that names a selection the block does not
-/// define (#1703): the editor shows `validate`'s error on `condition`, and
+/// define (#1561): the editor shows the Sigma engine's error on `condition`, and
 /// shows nothing for a condition whose selections are all defined.
 #[test]
 fn a_harfanglab_sigma_condition_that_names_no_selection_is_shown() {
@@ -716,7 +716,7 @@ configurations:
     .unwrap();
     let at: Vec<(u64, &Value)> = found
         .iter()
-        .filter(|d| d["code"] == "harfanglab_sigma_condition")
+        .filter(|d| d["code"] == "sigma_unknown_identifier")
         .map(|d| {
             (
                 d["range"]["start"]["line"].as_u64().unwrap(),
@@ -736,7 +736,7 @@ configurations:
     assert!(
         valid
             .iter()
-            .all(|d| d["code"] != "harfanglab_sigma_condition"),
+            .all(|d| d["code"] != "sigma_unknown_identifier"),
         "{valid:#?}"
     );
 }

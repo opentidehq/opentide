@@ -1,8 +1,11 @@
-//! HarfangLab Sigma through the console script (harfanglab-1.0, #1703):
-//! `validate` fails a `condition` that names a selection the block does not
-//! define (`harfanglab_sigma_condition`), `validate` and `lint` warn of a
-//! modifier outside the Sigma specification (`harfanglab_sigma_modifier`),
-//! and a set of valid rules is flagged by neither.
+//! HarfangLab Sigma through the console script (harfanglab-1.0, #1561):
+//! the Sigma engine checks the block in the `queries` check. `validate` fails
+//! a `condition` that names a selection the block does not define
+//! (`sigma_unknown_identifier`, `sigma_pattern_matches_none`) and a modifier
+//! outside the Sigma specification (`sigma_unknown_modifier`); `lint` adds the
+//! advisories (`sigma_modifier_unsupported`, `sigma_aggregation`, ...); a set
+//! of valid rules is failed by neither. The #1703 schema codes
+//! (`harfanglab_sigma_*`) are retired.
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
@@ -131,7 +134,7 @@ fn found(findings: &Value) -> BTreeSet<(String, String, String)> {
         .filter(|finding| {
             finding["code"]
                 .as_str()
-                .is_some_and(|code| code.starts_with("harfanglab_sigma_"))
+                .is_some_and(|code| code.starts_with("sigma_"))
         })
         .map(|finding| {
             let path: Vec<&str> = finding["field_path"]
@@ -154,34 +157,43 @@ fn row(code: &str, file: &str, path: &str) -> (String, String, String) {
 }
 
 #[test]
-fn validate_fails_an_undefined_selection_and_warns_of_a_modifier() {
+fn validate_fails_an_undefined_selection_and_a_misspelt_modifier() {
     let dir = workspace();
     let validate = run(dir.path(), "validate");
     let report = &validate["report"];
-    let errors = found(&report["issues"]);
     assert_eq!(
-        errors,
+        found(&report["issues"]),
         BTreeSet::from([
             row(
-                "harfanglab_sigma_condition",
+                "sigma_unknown_identifier",
                 "x-undefined.yaml",
                 "configurations.harfanglab.sigma.condition"
             ),
             row(
-                "harfanglab_sigma_condition",
+                "sigma_pattern_matches_none",
                 "x-pattern.yaml",
                 "configurations.harfanglab.sigma.condition"
+            ),
+            row(
+                "sigma_unknown_modifier",
+                "w-modifier.yaml",
+                "configurations.harfanglab.sigma.selections.0.modifiers.0"
             ),
         ]),
         "{report:#}"
     );
-    // The `schema` check fails on them, and no other check does.
-    assert_eq!(validate["checks"]["schema"]["status"], "failed");
+    // The `queries` check fails on them (the Sigma engine's), `schema` passes:
+    // the model no longer reads the condition (#1561).
+    assert_eq!(validate["checks"]["queries"]["status"], "failed");
+    assert_eq!(validate["checks"]["schema"]["status"], "passed");
     assert_eq!(validate["ok"], false);
     for issue in report["issues"].as_array().unwrap() {
         assert_eq!(issue["severity"], "error");
+        assert_eq!(issue["context"]["language"], "sigma");
+        assert_eq!(issue["context"]["platform"], "harfanglab");
         assert!(
-            ["x-undefined.yaml", "x-pattern.yaml"].contains(&file(&issue["file_path"]).as_str()),
+            ["x-undefined.yaml", "x-pattern.yaml", "w-modifier.yaml"]
+                .contains(&file(&issue["file_path"]).as_str()),
             "{issue:#}"
         );
     }
@@ -192,82 +204,102 @@ fn validate_fails_an_undefined_selection_and_warns_of_a_modifier() {
         .filter_map(|issue| issue["message"].as_str())
         .collect();
     assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("the selection \"filter\"")),
+        messages.iter().any(|m| m.contains("`filter`")),
         "{messages:?}"
     );
     assert!(
-        messages.iter().any(|m| m.contains("pattern \"filter_*\"")),
+        messages.iter().any(|m| m.contains("`filter_*`")),
         "{messages:?}"
     );
-    // The modifier is a warning: `validate` reports it and does not fail on it.
-    assert_eq!(
-        found(&report["warnings"]),
-        BTreeSet::from([row(
-            "harfanglab_sigma_modifier",
-            "w-modifier.yaml",
-            "configurations.harfanglab.sigma.selections.0.modifiers.0"
-        )]),
-        "{report:#}"
+    // An advisory is not a failure: `validate` leaves it to `lint`.
+    assert!(
+        found(&report["warnings"]).is_empty(),
+        "{:#}",
+        report["warnings"]
     );
-    assert_eq!(report["warnings"][0]["severity"], "warning");
 }
 
+/// What the engine says of the rules that are valid for HarfangLab, apart from
+/// advisories: nothing that fails `validate`.
 #[test]
-fn valid_rules_are_not_flagged_by_validate_or_lint() {
+fn valid_rules_are_not_failed_by_validate() {
     let dir = workspace();
     let validate = run(dir.path(), "validate");
-    let lint = run(dir.path(), "lint");
     let valid: Vec<String> = rules()
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .filter(|name| name.starts_with("v-"))
         .collect();
     assert_eq!(valid.len(), 5);
-    let mut flagged = found(&validate["report"]["issues"]);
-    flagged.extend(found(&validate["report"]["warnings"]));
-    flagged.extend(found(&lint["findings"]));
-    for (code, name, path) in &flagged {
-        assert!(!valid.contains(name), "{code} {name} {path}");
-    }
-    // Every valid rule was read: they all passed the schema check.
-    let all: Vec<&Value> = validate["report"]["issues"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .collect();
-    for issue in all {
+    for issue in validate["report"]["issues"].as_array().unwrap() {
         assert!(!valid.contains(&file(&issue["file_path"])), "{issue:#}");
+    }
+    // They are read: the lint's advisories name them.
+    let lint = run(dir.path(), "lint");
+    let advisories = found(&lint["findings"]);
+    let codes: BTreeSet<&str> = advisories
+        .iter()
+        .filter(|(_, name, _)| valid.contains(name))
+        .map(|(code, _, _)| code.as_str())
+        .collect();
+    assert_eq!(
+        codes,
+        BTreeSet::from([
+            "sigma_aggregation",
+            "sigma_all_of_them",
+            "sigma_modifier_unsupported",
+            "sigma_unused_identifier",
+        ])
+    );
+    for finding in lint["findings"].as_array().unwrap() {
+        let sigma = finding["code"].as_str().unwrap().starts_with("sigma_");
+        if sigma && valid.contains(&file(&finding["path"])) {
+            assert_ne!(finding["severity"], "error", "{finding:#}");
+        }
     }
 }
 
 #[test]
-fn lint_warns_of_the_modifier_alone() {
+fn lint_reports_the_engines_advisories_on_the_rules_own_text() {
     let dir = workspace();
     let lint = run(dir.path(), "lint");
-    assert_eq!(
-        found(&lint["findings"]),
-        BTreeSet::from([row(
-            "harfanglab_sigma_modifier",
-            "w-modifier.yaml",
-            "configurations.harfanglab.sigma.selections.0.modifiers.0"
-        )]),
-        "{lint:#}"
+    let advisories = found(&lint["findings"]);
+    // `i` after `re`: HarfangLab's modifier list lacks the flag.
+    assert!(
+        advisories.contains(&row(
+            "sigma_modifier_unsupported",
+            "v-filter.yaml",
+            "configurations.harfanglab.sigma.selections.3.modifiers.1"
+        )),
+        "{advisories:?}"
     );
+    // The aggregation is the condition's, the unused `filter` the entry's name.
+    assert!(advisories.contains(&row(
+        "sigma_aggregation",
+        "v-aggregation.yaml",
+        "configurations.harfanglab.sigma.condition"
+    )));
+    assert!(advisories.contains(&row(
+        "sigma_unused_identifier",
+        "v-filter.yaml",
+        "configurations.harfanglab.sigma.selections.2.name"
+    )));
     let finding = lint["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|finding| finding["code"] == "harfanglab_sigma_modifier")
+        .find(|finding| finding["code"] == "sigma_modifier_unsupported")
         .unwrap();
     assert_eq!(finding["severity"], "warning");
     assert_eq!(finding["check"], "queries");
-    assert!(
-        finding["message"]
-            .as_str()
-            .unwrap()
-            .contains("did you mean \"endswith\""),
-        "{finding:#}"
-    );
+    // The retired schema-level codes are gone.
+    for finding in lint["findings"].as_array().unwrap() {
+        assert!(
+            !finding["code"]
+                .as_str()
+                .unwrap()
+                .starts_with("harfanglab_sigma_"),
+            "{finding:#}"
+        );
+    }
 }

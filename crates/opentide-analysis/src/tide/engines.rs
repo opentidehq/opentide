@@ -26,6 +26,7 @@ pub static ENGINES: &[&dyn QueryEngine] = &[
     &opentide_yaral::Engine,
     &opentide_datadog::Engine,
     &opentide_s1ql::Engine,
+    &opentide_sigma::Engine,
 ];
 
 /// The engine of `language`, or `None` for a language that is not a query
@@ -148,6 +149,7 @@ mod tests {
         cql_exabeam_and_datadog_setting_is_mapped();
         yaral_setting_is_mapped();
         s1ql_setting_is_mapped();
+        sigma_setting_is_mapped();
     }
 
     /// S1QL has one profile, `rule`: every setting is a rule body.
@@ -417,6 +419,36 @@ mod tests {
             seen.push((class, direct));
         }
         assert_classes("yaral", &seen);
+    }
+
+    /// Sigma's dialect: the platform `harfanglab` reads the HarfangLab catalogue, any other the
+    /// standard taxonomy; a profile changes nothing.
+    fn sigma_setting_is_mapped() {
+        use opentide_sigma::Dialect;
+        // An unknown field is a hint in the standard dialect and a warning in HarfangLab's.
+        let sigma = [
+            "title: é😀\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  selection:\n    Imagee: 'é😀'\n  condition: selection\n",
+        ];
+        let mut seen = Vec::new();
+        for (platform, dialect, class) in [
+            ("", Dialect::Standard, "standard"),
+            ("sentinel", Dialect::Standard, "standard"),
+            ("harfanglab", Dialect::HarfangLab, "harfanglab"),
+        ] {
+            for profile in [Profile::File, Profile::Search, Profile::Rule] {
+                let direct: Vec<_> = sigma
+                    .iter()
+                    .map(|source| {
+                        let r = opentide_sigma::analyze(source, dialect);
+                        (r.diagnostics, r.tokens)
+                    })
+                    .collect();
+                let found = through(LanguageId::Sigma, &sigma, setting(platform, profile));
+                assert_eq!(found, direct, "{platform} {profile:?}");
+                seen.push((class, direct));
+            }
+        }
+        assert_classes("sigma", &seen);
     }
 
     /// Two settings of `language` in the same class give the same findings,

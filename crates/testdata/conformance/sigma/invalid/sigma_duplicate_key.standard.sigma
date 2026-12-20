@@ -1,0 +1,9 @@
+title: Duplicate key
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+        Image|endswith: '\powershell.exe'
+    condition: selection

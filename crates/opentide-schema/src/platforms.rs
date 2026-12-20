@@ -388,9 +388,11 @@ pub exec const PLATFORMS: &[Platform]
         runner_languages: &["telemetry"],
         // harfanglab-1.0 1.2: its YARA (the HarfangLab profile), and `.yar`
         // and `.yara` files, checked offline as YARA-X 1.x compiles them
-        // (#1225), YARA-X-only syntax refused under the profile.
-        offline_languages: &["yara"],
-        query_file_suffixes: &["yar", "yara"],
+        // (#1225), YARA-X-only syntax refused under the profile. Its Sigma
+        // (the `harfanglab` dialect of sigma-1.0, #1561): `.sigma` files, and,
+        // on this platform alone, `.yml` and `.yaml` files (`TIDE_SUFFIXES`).
+        offline_languages: &["yara", "sigma"],
+        query_file_suffixes: &["yar", "yara", "sigma", "yml", "yaml"],
         backtest: BacktestSupport::Unsupported,
     },
     Platform {
@@ -1083,16 +1085,38 @@ pub fn external_id_problem(id: &str, text: &str) -> Option<IdShape> {
     external_id_kind(id).shape_problem(text)
 }
 
+/// The extensions that are Tide's: a rule file, never a query file by its
+/// suffix. A platform may still list one in its `query_file_suffixes` (`validate
+/// query --platform harfanglab` reads `.yml` and `.yaml` as Sigma), and then
+/// only on that platform ([`query_file_suffixes_of`]).
+pub const TIDE_SUFFIXES: [&str; 2] = ["yml", "yaml"];
+
 /// The extensions of a query file, each one query in the language it names:
-/// every row's suffixes, the first time each appears.
+/// every row's suffixes, the first time each appears, but Tide's own
+/// (`TIDE_SUFFIXES`), which only a platform that names them reads as queries.
 pub fn query_file_suffixes() -> Vec<&'static str> {
     let mut suffixes: Vec<&'static str> = Vec::new();
     for suffix in PLATFORMS
         .iter()
         .flat_map(|platform| platform.query_file_suffixes)
     {
-        if !suffixes.contains(suffix) {
+        if !suffixes.contains(suffix) && !TIDE_SUFFIXES.contains(suffix) {
             suffixes.push(suffix);
+        }
+    }
+    suffixes
+}
+
+/// The extensions of a query file on platform `id`: its own suffixes, with
+/// Tide's among them where the platform names them, and the platform-free ones
+/// ([`query_file_suffixes`]) when `id` is `None` or not a built-in platform.
+pub fn query_file_suffixes_of(id: Option<&str>) -> Vec<&'static str> {
+    let mut suffixes = query_file_suffixes();
+    if let Some(platform) = id.and_then(get) {
+        for suffix in platform.query_file_suffixes {
+            if !suffixes.contains(suffix) {
+                suffixes.push(suffix);
+            }
         }
     }
     suffixes
@@ -1195,7 +1219,8 @@ mod tests {
     }
 
     use super::{
-        COUNT, ExternalId, IDS, PLATFORMS, ids, ids_where, query_file_suffixes, state_platforms,
+        COUNT, ExternalId, IDS, PLATFORMS, ids, ids_where, query_file_suffixes,
+        query_file_suffixes_of, state_platforms,
     };
 
     #[test]
@@ -1282,10 +1307,23 @@ mod tests {
         assert_eq!(
             query_file_suffixes(),
             [
-                "kql", "spl", "s1ql", "cql", "yar", "yara", "lucene", "esql", "eql", "kuery",
-                "falco", "exabeam", "yaral", "yl2", "datadog"
+                "kql", "spl", "s1ql", "cql", "yar", "yara", "sigma", "lucene", "esql", "eql",
+                "kuery", "falco", "exabeam", "yaral", "yl2", "datadog"
             ]
         );
+        // `.yml` and `.yaml` are Tide's: a query file on HarfangLab alone.
+        assert_eq!(
+            query_file_suffixes_of(Some("harfanglab")),
+            [
+                "kql", "spl", "s1ql", "cql", "yar", "yara", "sigma", "lucene", "esql", "eql",
+                "kuery", "falco", "exabeam", "yaral", "yl2", "datadog", "yml", "yaml"
+            ]
+        );
+        assert_eq!(
+            query_file_suffixes_of(Some("elastic")),
+            query_file_suffixes()
+        );
+        assert_eq!(query_file_suffixes_of(None), query_file_suffixes());
     }
 
     #[test]
@@ -1401,6 +1439,9 @@ mod tests {
         let offline = |id: &str| super::get(id).unwrap().offline();
         assert_eq!(offline("sentinel_one"), Some(&["s1ql"][..]));
         assert_eq!(offline("sentinel"), Some(&["kql"][..]));
+        // harfanglab-1.0: YARA first (the default), then its Sigma dialect.
+        assert_eq!(offline("harfanglab"), Some(&["yara", "sigma"][..]));
+        assert_eq!(offline("bitdefender"), Some(&["yara"][..]));
         assert_eq!(
             offline("elastic"),
             Some(&["esql", "eql", "kuery", "lucene"][..])

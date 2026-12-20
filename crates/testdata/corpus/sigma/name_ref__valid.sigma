@@ -1,0 +1,5 @@
+# prod:name_ref valid
+detection:
+  s1:
+    a: b
+  condition: s1

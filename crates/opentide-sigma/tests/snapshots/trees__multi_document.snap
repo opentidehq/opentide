@@ -1,0 +1,41 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"title: a\\n---\\ntitle: b\\n...\\n---\\ntitle: c\\n\")"
+---
+SOURCE_FILE@0..39
+  DOCUMENT@0..8
+    BLOCK_MAPPING@0..8
+      MAPPING_ENTRY@0..8
+        KEY@0..5
+          PLAIN@0..5 "title"
+        COLON@5..6 ":"
+        WHITESPACE@6..7 " "
+        SCALAR@7..8
+          PLAIN@7..8 "a"
+  NEWLINE@8..9 "\n"
+  DOCUMENT@9..25
+    DOC_START@9..12 "---"
+    NEWLINE@12..13 "\n"
+    BLOCK_MAPPING@13..21
+      MAPPING_ENTRY@13..21
+        KEY@13..18
+          PLAIN@13..18 "title"
+        COLON@18..19 ":"
+        WHITESPACE@19..20 " "
+        SCALAR@20..21
+          PLAIN@20..21 "b"
+    NEWLINE@21..22 "\n"
+    DOC_END@22..25 "..."
+  NEWLINE@25..26 "\n"
+  DOCUMENT@26..38
+    DOC_START@26..29 "---"
+    NEWLINE@29..30 "\n"
+    BLOCK_MAPPING@30..38
+      MAPPING_ENTRY@30..38
+        KEY@30..35
+          PLAIN@30..35 "title"
+        COLON@35..36 ":"
+        WHITESPACE@36..37 " "
+        SCALAR@37..38
+          PLAIN@37..38 "c"
+  NEWLINE@38..39 "\n"

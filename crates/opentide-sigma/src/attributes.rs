@@ -1,0 +1,847 @@
+//! The checks of a document's own keys (sigma-1.0, "Detection rules", "Correlation rules",
+//! "Filters"): the required keys, the type of each attribute, the unknown ones, the log source,
+//! and the search identifiers' shape.
+//!
+//! Each reads the document's top-level entries through the typed AST and the shape of their
+//! values: the attributes are small and flat, so this is a read of a few direct children, never
+//! a second walk.
+
+use crate::Dialect;
+use crate::ast;
+use crate::catalog::{Catalog, CatalogKind, Document, Spec};
+use crate::check::Sink;
+use crate::model::{self, Scalar, Shape, Type, key_of};
+use opentide_core::{ByteSpan, Severity, codes};
+
+/// What a document's checks share.
+pub(crate) struct Ctx {
+    pub(crate) dialect: Dialect,
+    pub(crate) catalog: &'static Catalog,
+    pub(crate) spec: &'static Spec,
+}
+
+impl Ctx {
+    /// The checks of `dialect`.
+    pub(crate) fn new(dialect: Dialect) -> Ctx {
+        let kind = match dialect {
+            Dialect::Standard => CatalogKind::Taxonomy,
+            Dialect::HarfangLab => CatalogKind::HarfangLab,
+        };
+        let catalog = Catalog::cached(kind);
+        Ctx {
+            dialect,
+            catalog,
+            spec: catalog.spec(),
+        }
+    }
+}
+
+/// A top-level key of a document.
+pub(crate) struct Top {
+    pub(crate) name: String,
+    pub(crate) span: ByteSpan,
+    pub(crate) entry: ast::MappingEntry,
+}
+
+impl Top {
+    pub(crate) fn shape(&self) -> Shape {
+        Shape::of(self.entry.value())
+    }
+}
+
+/// The kind of a document: a correlation rule when its top level has a `correlation` key, else
+/// a filter when it has a `filter` key, else a detection rule.
+pub(crate) fn classify(top: &[Top]) -> Document {
+    if top.iter().any(|t| t.name == "correlation") {
+        Document::Correlation
+    } else if top.iter().any(|t| t.name == "filter") {
+        Document::Filter
+    } else {
+        Document::Detection
+    }
+}
+
+/// The last entry named `name`, as PyYAML keeps a repeated key.
+pub(crate) fn find<'a>(top: &'a [Top], name: &str) -> Option<&'a Top> {
+    top.iter().rev().find(|t| t.name == name)
+}
+
+/// The attributes of one document: the checks of every key but the search identifiers'.
+pub(crate) fn document(ctx: &Ctx, kind: Document, top: &[Top], anchor: ByteSpan, sink: &mut Sink) {
+    // The required keys.
+    let required: &[&str] = match kind {
+        Document::Detection => &["title", "logsource", "detection"],
+        Document::Correlation => &["title", "correlation"],
+        Document::Filter => &["title", "logsource", "filter"],
+    };
+    for key in required {
+        if find(top, key).is_none() {
+            sink.error(
+                codes::SIGMA_MISSING_ATTRIBUTE,
+                anchor,
+                format!(
+                    "the {} has no `{key}`, which the specification requires",
+                    noun(kind)
+                ),
+            );
+        }
+    }
+    for t in top {
+        if !ctx.spec.top_level(kind).any(|a| a.path == t.name) {
+            let finding = sink.hint(
+                codes::SIGMA_UNKNOWN_ATTRIBUTE,
+                t.span,
+                format!(
+                    "`{}` is not an attribute of the Sigma specification; custom attributes are allowed",
+                    t.name
+                ),
+            );
+            if let Some(near) = ctx.spec.suggest_top_level(kind, &t.name) {
+                finding.suggestion = Some(near.path.clone());
+            }
+            continue;
+        }
+        attribute(ctx, kind, t, sink);
+    }
+    match kind {
+        Document::Correlation => {
+            if let Some(c) = find(top, "correlation") {
+                correlation(ctx, c, sink);
+            }
+        }
+        Document::Detection | Document::Filter => {}
+    }
+}
+
+fn noun(kind: Document) -> &'static str {
+    match kind {
+        Document::Detection => "rule",
+        Document::Correlation => "correlation rule",
+        Document::Filter => "filter",
+    }
+}
+
+/// What a value is, for a message.
+pub(crate) fn what(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Missing => "empty",
+        Shape::Scalar(s) => s.ty.name(),
+        Shape::Alias(_) => "an alias",
+        Shape::Map(_) => "a mapping",
+        Shape::Seq(_) => "a list",
+        Shape::Condition(_) => "a condition",
+    }
+}
+
+/// The span to report a value at: the value's own, else the key's.
+fn at(shape: &Shape, key: &Top) -> ByteSpan {
+    shape.span().unwrap_or(key.span)
+}
+
+/// A scalar string, or `None` after reporting what the value is instead. An alias has no known
+/// type and a null is an unset optional attribute: neither is reported.
+fn string<'a>(top: &Top, shape: &'a Shape, sink: &mut Sink) -> Option<&'a Scalar> {
+    match shape {
+        Shape::Scalar(s) if s.ty == Type::Str => Some(s),
+        Shape::Alias(_) | Shape::Missing => None,
+        Shape::Scalar(s) if s.ty == Type::Null => None,
+        other => {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(other, top),
+                format!("`{}` must be a string, not {}", top.name, what(other)),
+            );
+            None
+        }
+    }
+}
+
+/// A list of strings (the elements of a mapping's list attribute): reports each element that is
+/// not one. `one` accepts a single string as a list of one.
+fn strings(top: &Top, shape: &Shape, one: bool, sink: &mut Sink) -> Vec<Scalar> {
+    match shape {
+        Shape::Seq(node) => {
+            let mut out = Vec::new();
+            for item in model::items(node) {
+                match item {
+                    Shape::Scalar(s) if s.ty == Type::Str => out.push(s),
+                    Shape::Alias(_) => {}
+                    other => sink.error(
+                        codes::SIGMA_ATTRIBUTE_TYPE,
+                        at(&other, top),
+                        format!(
+                            "`{}` is a list of strings, not of {}",
+                            top.name,
+                            what(&other)
+                        ),
+                    ),
+                }
+            }
+            out
+        }
+        Shape::Scalar(s) if one && s.ty == Type::Str => vec![s.clone()],
+        Shape::Alias(_) | Shape::Missing => Vec::new(),
+        Shape::Scalar(s) if s.ty == Type::Null => Vec::new(),
+        other => {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(other, top),
+                format!(
+                    "`{}` must be a list of strings, not {}",
+                    top.name,
+                    what(other)
+                ),
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// One attribute of the specification, by the key and the value it has.
+fn attribute(ctx: &Ctx, kind: Document, top: &Top, sink: &mut Sink) {
+    let shape = top.shape();
+    match top.name.as_str() {
+        "title" => {
+            if matches!(&shape, Shape::Scalar(s) if s.ty == Type::Null)
+                || matches!(shape, Shape::Missing)
+            {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    top.span,
+                    "`title` must be a string, not empty".to_owned(),
+                );
+            } else if let Some(s) = string(top, &shape, sink)
+                && s.text.chars().count() > 256
+            {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    "`title` is longer than 256 characters".to_owned(),
+                );
+            }
+        }
+        "id" => {
+            if let Some(s) = string(top, &shape, sink)
+                && !is_uuid(&s.text)
+            {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    format!("`id` must be a UUID, not `{}`", s.text),
+                );
+            }
+        }
+        "name" | "taxonomy" => {
+            if let Some(s) = string(top, &shape, sink)
+                && s.text.trim().is_empty()
+            {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    format!("`{}` must not be empty", top.name),
+                );
+            }
+        }
+        "status" | "level" => enumerated(ctx, kind, top, &shape, sink),
+        "description" => {
+            if let Some(s) = string(top, &shape, sink)
+                && s.text.chars().count() > 65_535
+            {
+                sink.warning(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    "`description` is longer than 65535 characters".to_owned(),
+                );
+            }
+        }
+        "license" | "author" => {
+            let _ = string(top, &shape, sink);
+        }
+        "references" | "fields" | "falsepositives" | "scope" => {
+            let _ = strings(top, &shape, false, sink);
+        }
+        "tags" => {
+            for tag in strings(top, &shape, false, sink) {
+                if !has_namespace(&tag.text) {
+                    let message =
+                        format!("the tag `{}` has no namespace (`namespace.name`)", tag.text);
+                    // pySigma refuses such a tag; HarfangLab's model takes free-form
+                    // tags (`ransomware`) and its own loader is not public, so under
+                    // its dialect the departure is a warning (sigma-1.0, diagnostics).
+                    if ctx.dialect == Dialect::HarfangLab {
+                        sink.warning(codes::SIGMA_ATTRIBUTE_TYPE, tag.span, message);
+                    } else {
+                        sink.error(codes::SIGMA_ATTRIBUTE_TYPE, tag.span, message);
+                    }
+                }
+            }
+        }
+        "date" | "modified" => date(top, &shape, sink),
+        "related" => related(ctx, kind, top, &shape, sink),
+        "logsource" => logsource_type(top, &shape, sink),
+        "generate" => boolean(top, &shape, sink),
+        _ => {}
+    }
+}
+
+/// An attribute whose value is one of the specification's enumerated ones.
+fn enumerated(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink) {
+    let Some(s) = string(top, shape, sink) else {
+        return;
+    };
+    if ctx.spec.allowed_value(kind, &top.name, &s.text).is_none() {
+        let allowed: Vec<&str> = ctx
+            .spec
+            .allowed_values(kind, &top.name)
+            .map(|v| v.value.as_str())
+            .collect();
+        sink.error(
+            codes::SIGMA_ATTRIBUTE_TYPE,
+            s.span,
+            format!(
+                "`{}` is `{}`, which is not one of {}",
+                top.name,
+                s.text,
+                allowed.join(", ")
+            ),
+        );
+    }
+}
+
+fn boolean(top: &Top, shape: &Shape, sink: &mut Sink) {
+    match shape {
+        Shape::Scalar(s) if s.ty == Type::Bool => {}
+        Shape::Alias(_) | Shape::Missing => {}
+        Shape::Scalar(s) if s.ty == Type::Null => {}
+        other => sink.error(
+            codes::SIGMA_ATTRIBUTE_TYPE,
+            at(other, top),
+            format!("`{}` must be true or false, not {}", top.name, what(other)),
+        ),
+    }
+}
+
+/// A `date` or `modified`: `YYYY-MM-DD`. YAML's own date is read as it is (pySigma loads any); the
+/// text `YYYY/M/D`, which pySigma also accepts, is a warning.
+fn date(top: &Top, shape: &Shape, sink: &mut Sink) {
+    match shape {
+        Shape::Scalar(s) if s.ty == Type::Timestamp => {
+            if !valid_calendar_date(&s.text) {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    format!("`{}` is not a calendar date: `{}`", top.name, s.text),
+                );
+            }
+        }
+        Shape::Scalar(s) if s.ty == Type::Str => {
+            if iso_date(&s.text) {
+                return;
+            }
+            if slash_date(&s.text) {
+                sink.warning(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    format!(
+                        "`{}` is `{}`: the specification's form is YYYY-MM-DD",
+                        top.name, s.text
+                    ),
+                );
+            } else {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    format!(
+                        "`{}` must be a date, YYYY-MM-DD, not `{}`",
+                        top.name, s.text
+                    ),
+                );
+            }
+        }
+        Shape::Alias(_) | Shape::Missing => {}
+        Shape::Scalar(s) if s.ty == Type::Null => {}
+        other => sink.error(
+            codes::SIGMA_ATTRIBUTE_TYPE,
+            at(other, top),
+            format!(
+                "`{}` must be a date, YYYY-MM-DD, not {}",
+                top.name,
+                what(other)
+            ),
+        ),
+    }
+}
+
+/// `YYYY-MM-DD` with a month and a day that exist.
+fn iso_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 10 && valid_calendar_date(text) && b.get(4) == Some(&b'-') && b.get(7) == Some(&b'-')
+}
+
+/// The year, month and day of `YYYY-M-D` (YAML's timestamp, a time after it ignored) exist.
+fn valid_calendar_date(text: &str) -> bool {
+    let date = text.split([' ', 'T']).next().unwrap_or("");
+    let mut parts = date.split('-');
+    let (Some(y), Some(m), Some(d), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else {
+        return false;
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&d)
+}
+
+/// `YYYY/M/D`.
+fn slash_date(text: &str) -> bool {
+    let mut parts = text.split('/');
+    let (Some(y), Some(m), Some(d), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    y.len() == 4
+        && (1..=2).contains(&m.len())
+        && (1..=2).contains(&d.len())
+        && [y, m, d]
+            .iter()
+            .all(|p| p.bytes().all(|c| c.is_ascii_digit()))
+        && valid_calendar_date(&format!("{y}-{m}-{d}"))
+}
+
+/// `8-4-4-4-12` hexadecimal digits.
+fn is_uuid(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(g, n)| g.len() == n && g.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// `namespace.name`: a dot with text on both sides.
+fn has_namespace(tag: &str) -> bool {
+    tag.split_once('.')
+        .is_some_and(|(ns, name)| !ns.is_empty() && !name.is_empty())
+}
+
+/// `related`: a list of mappings with an `id` (a UUID) and a `type` of the enumeration.
+fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink) {
+    let Shape::Seq(node) = shape else {
+        if !matches!(shape, Shape::Missing | Shape::Alias(_))
+            && !matches!(shape, Shape::Scalar(s) if s.ty == Type::Null)
+        {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(shape, top),
+                format!("`related` must be a list, not {}", what(shape)),
+            );
+        }
+        return;
+    };
+    for item in model::items(node) {
+        let Shape::Map(map) = item else {
+            if !matches!(item, Shape::Alias(_)) {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    at(&item, top),
+                    "`related` is a list of mappings with an `id` and a `type`".to_owned(),
+                );
+            }
+            continue;
+        };
+        for entry in model::entries(&map) {
+            let Some((name, key_span)) = key_of(&entry) else {
+                continue;
+            };
+            let value = Shape::of(entry.value());
+            let inner = Top {
+                name: format!("related[].{name}"),
+                span: key_span,
+                entry,
+            };
+            match name.as_str() {
+                "id" => {
+                    if let Some(s) = string(&inner, &value, sink)
+                        && !is_uuid(&s.text)
+                    {
+                        sink.error(
+                            codes::SIGMA_ATTRIBUTE_TYPE,
+                            s.span,
+                            format!("a related `id` must be a UUID, not `{}`", s.text),
+                        );
+                    }
+                }
+                "type" => {
+                    if let Some(s) = string(&inner, &value, sink)
+                        && ctx
+                            .spec
+                            .allowed_value(kind, "related[].type", &s.text)
+                            .is_none()
+                    {
+                        sink.error(
+                            codes::SIGMA_ATTRIBUTE_TYPE,
+                            s.span,
+                            format!(
+                                "a related `type` is derived, obsolete, merged, renamed or similar, not `{}`",
+                                s.text
+                            ),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `logsource` is a mapping of strings.
+fn logsource_type(top: &Top, shape: &Shape, sink: &mut Sink) {
+    match shape {
+        Shape::Map(map) => {
+            for entry in model::entries(map) {
+                let Some((name, key_span)) = key_of(&entry) else {
+                    continue;
+                };
+                if matches!(
+                    name.as_str(),
+                    "category" | "product" | "service" | "definition"
+                ) {
+                    let value = Shape::of(entry.value());
+                    let inner = Top {
+                        name: format!("logsource.{name}"),
+                        span: key_span,
+                        entry,
+                    };
+                    let _ = string(&inner, &value, sink);
+                }
+            }
+        }
+        Shape::Alias(_) => {}
+        other => sink.error(
+            codes::SIGMA_ATTRIBUTE_TYPE,
+            at(other, top),
+            format!("`logsource` must be a mapping, not {}", what(other)),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Correlation rules
+// ---------------------------------------------------------------------------------------------
+
+/// The comparison keys of a correlation condition.
+const COMPARISONS: [&str; 6] = ["gt", "gte", "lt", "lte", "eq", "neq"];
+
+/// The correlation types pySigma reads beyond the specification's.
+const EXTRA_TYPES: [&str; 1] = ["value_median"];
+
+/// The `correlation` map.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one attribute per block, in the spec's order"
+)]
+fn correlation(ctx: &Ctx, top: &Top, sink: &mut Sink) {
+    let shape = top.shape();
+    let map = match &shape {
+        Shape::Map(map) => map,
+        Shape::Alias(_) => return,
+        other => {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(other, top),
+                format!("`correlation` must be a mapping, not {}", what(other)),
+            );
+            return;
+        }
+    };
+    let entries: Vec<Top> = model::entries(map)
+        .into_iter()
+        .filter_map(|entry| {
+            let (name, span) = key_of(&entry)?;
+            Some(Top { name, span, entry })
+        })
+        .collect();
+    let missing = |sink: &mut Sink, severity: Severity, what: &str| {
+        let message = format!("the correlation rule has no `correlation.{what}`");
+        let finding = sink.add(codes::SIGMA_MISSING_ATTRIBUTE, severity, top.span, message);
+        let _ = finding;
+    };
+    // The type, and what it needs.
+    let kind_name = find(&entries, "type").and_then(|t| match t.shape() {
+        Shape::Scalar(s) if s.ty == Type::Str => {
+            let known = ctx.spec.correlation_type(&s.text).is_some()
+                || EXTRA_TYPES.contains(&s.text.as_str());
+            if !known {
+                let allowed: Vec<&str> = ctx
+                    .spec
+                    .correlation_types()
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .collect();
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    s.span,
+                    format!(
+                        "the correlation `type` `{}` is not one of {}",
+                        s.text,
+                        allowed.join(", ")
+                    ),
+                );
+            }
+            Some(s.text)
+        }
+        Shape::Alias(_) => None,
+        other => {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(&other, t),
+                format!(
+                    "the correlation `type` must be a string, not {}",
+                    what(&other)
+                ),
+            );
+            None
+        }
+    });
+    if find(&entries, "type").is_none() {
+        missing(sink, Severity::Error, "type");
+    }
+    let needs = kind_name.as_deref().map(|name| {
+        ctx.spec.correlation_type(name).map_or_else(
+            // `value_median` reads as the other `value_*` types do.
+            || (true, name.starts_with("value_")),
+            |c| {
+                (
+                    c.requires.iter().any(|r| r == "condition"),
+                    c.condition_field,
+                )
+            },
+        )
+    });
+    // `rules`.
+    match find(&entries, "rules") {
+        Some(rules) => {
+            let _ = strings(rules, &rules.shape(), true, sink);
+        }
+        None => missing(sink, Severity::Error, "rules"),
+    }
+    // `timespan`.
+    match find(&entries, "timespan") {
+        Some(t) => timespan(t, sink),
+        None => missing(sink, Severity::Error, "timespan"),
+    }
+    // `group-by`: the specification requires it, pySigma loads without.
+    match find(&entries, "group-by") {
+        Some(g) => {
+            let _ = strings(g, &g.shape(), true, sink);
+        }
+        None => missing(sink, Severity::Warning, "group-by"),
+    }
+    if let Some(a) = find(&entries, "aliases") {
+        aliases(a, sink);
+    }
+    if let Some(g) = find(&entries, "generate") {
+        boolean(g, &g.shape(), sink);
+    }
+    // `condition`.
+    match find(&entries, "condition") {
+        Some(c) => condition(c, needs.is_some_and(|(_, field)| field), sink),
+        None => {
+            if needs.is_some_and(|(condition, _)| condition) {
+                missing(sink, Severity::Error, "condition");
+            }
+        }
+    }
+}
+
+/// `timespan`: a number above zero and a unit (`s`, `m`, `h`, `d`, `w`, `M`, `y`).
+fn timespan(top: &Top, sink: &mut Sink) {
+    let shape = top.shape();
+    match &shape {
+        Shape::Scalar(s) if s.ty == Type::Duration => {
+            let digits = s.text.trim_end_matches(|c: char| !c.is_ascii_digit());
+            if digits.parse::<u64>().is_ok_and(|n| n > 0) {
+                return;
+            }
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                s.span,
+                format!("the correlation `timespan` is above zero: `{}`", s.text),
+            );
+        }
+        Shape::Alias(_) => {}
+        other => sink.error(
+            codes::SIGMA_ATTRIBUTE_TYPE,
+            at(other, top),
+            "the correlation `timespan` is a number and a unit, such as `15m` (s, m, h, d, w, M or y)"
+                .to_owned(),
+        ),
+    }
+}
+
+/// `aliases`: a mapping of alias names to mappings of rule names to field names.
+fn aliases(top: &Top, sink: &mut Sink) {
+    let shape = top.shape();
+    let Shape::Map(map) = &shape else {
+        if !matches!(shape, Shape::Alias(_)) {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(&shape, top),
+                format!("`aliases` must be a mapping, not {}", what(&shape)),
+            );
+        }
+        return;
+    };
+    for entry in model::entries(map) {
+        let value = Shape::of(entry.value());
+        if !matches!(value, Shape::Map(_) | Shape::Alias(_)) {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                value
+                    .span()
+                    .or_else(|| key_of(&entry).map(|(_, s)| s))
+                    .unwrap_or(top.span),
+                "an alias maps rule names to field names".to_owned(),
+            );
+        }
+    }
+}
+
+/// The condition of a correlation: one comparison with a number, the `field` its type counts
+/// and a `percentile`.
+fn condition(top: &Top, needs_field: bool, sink: &mut Sink) {
+    let shape = top.shape();
+    let Shape::Map(map) = &shape else {
+        if !matches!(shape, Shape::Alias(_)) {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(&shape, top),
+                format!(
+                    "the correlation `condition` is a mapping of one comparison, such as `gte: 10`, not {}",
+                    what(&shape)
+                ),
+            );
+        }
+        return;
+    };
+    let mut comparisons = 0;
+    let mut has_field = false;
+    for entry in model::entries(map) {
+        let Some((name, key_span)) = key_of(&entry) else {
+            continue;
+        };
+        let value = Shape::of(entry.value());
+        let inner = Top {
+            name: name.clone(),
+            span: key_span,
+            entry,
+        };
+        match name.as_str() {
+            n if COMPARISONS.contains(&n) => {
+                comparisons += 1;
+                match &value {
+                    Shape::Scalar(s) if s.ty.is_number() => {}
+                    Shape::Alias(_) => {}
+                    other => sink.error(
+                        codes::SIGMA_ATTRIBUTE_TYPE,
+                        at(other, &inner),
+                        format!("`{n}` compares with a number, not {}", what(other)),
+                    ),
+                }
+            }
+            "field" => {
+                has_field = true;
+                let _ = strings(&inner, &value, true, sink);
+            }
+            "percentile" => match &value {
+                Shape::Scalar(s) if s.ty == Type::Int => {}
+                Shape::Alias(_) => {}
+                other => sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    at(other, &inner),
+                    format!("`percentile` is an integer, not {}", what(other)),
+                ),
+            },
+            other => sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                key_span,
+                format!(
+                    "`{other}` is not a key of a correlation condition (gt, gte, lt, lte, eq, neq, field, percentile)"
+                ),
+            ),
+        }
+    }
+    if comparisons != 1 {
+        sink.error(
+            codes::SIGMA_ATTRIBUTE_TYPE,
+            top.span,
+            format!(
+                "the correlation `condition` has exactly one comparison (gt, gte, lt, lte, eq or neq), not {comparisons}"
+            ),
+        );
+    }
+    if needs_field && !has_field {
+        sink.error(
+            codes::SIGMA_MISSING_ATTRIBUTE,
+            top.span,
+            "the correlation `condition` has no `field`, which its type counts".to_owned(),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Filters
+// ---------------------------------------------------------------------------------------------
+
+/// The `filter` map's own keys: `rules` and `condition` (the rest are search identifiers).
+pub(crate) fn filter(top: &Top, sink: &mut Sink) {
+    let shape = top.shape();
+    let Shape::Map(map) = &shape else {
+        if !matches!(shape, Shape::Alias(_)) {
+            sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                at(&shape, top),
+                format!("`filter` must be a mapping, not {}", what(&shape)),
+            );
+        }
+        return;
+    };
+    match model::get(map, "rules") {
+        None => sink.error(
+            codes::SIGMA_MISSING_ATTRIBUTE,
+            top.span,
+            "the filter has no `filter.rules`".to_owned(),
+        ),
+        Some(entry) => {
+            let (name, span) = key_of(&entry).unwrap_or_else(|| (String::new(), top.span));
+            let rules = Top { name, span, entry };
+            let _ = strings(&rules, &rules.shape(), true, sink);
+        }
+    }
+    if model::get(map, "condition").is_none() {
+        sink.error(
+            codes::SIGMA_MISSING_ATTRIBUTE,
+            top.span,
+            "the filter has no `filter.condition`".to_owned(),
+        );
+    }
+}
+
+/// Whether a key of a `detection` or `filter` mapping is not a search identifier.
+pub(crate) fn is_reserved(kind: Document, name: &str) -> bool {
+    match kind {
+        Document::Detection => matches!(name, "condition" | "timeframe"),
+        Document::Filter => matches!(name, "condition" | "rules"),
+        Document::Correlation => false,
+    }
+}

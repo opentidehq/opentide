@@ -3549,6 +3549,7 @@ dependencies = [
  "opentide-parse",
  "opentide-s1ql",
  "opentide-schema",
+ "opentide-sigma",
  "opentide-spl",
  "opentide-workspace",
  "opentide-yara",
@@ -3953,6 +3954,7 @@ dependencies = [
  "opentide-parse",
  "opentide-s1ql",
  "opentide-schema",
+ "opentide-sigma",
  "opentide-spl",
  "opentide-workspace",
  "opentide-yara",
@@ -4187,6 +4189,22 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "opentide-sigma"
+version = "1.4.1"
+dependencies = [
+ "foldhash",
+ "insta",
+ "opentide-core",
+ "opentide-dataset",
+ "opentide-highlight",
+ "opentide-parse",
+ "regex",
+ "rowan",
+ "serde",
+ "toml",
 ]
 
 [[package]]

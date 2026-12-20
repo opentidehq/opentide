@@ -1,0 +1,30 @@
+---
+source: crates/opentide-sigma/tests/trees.rs
+expression: "debug_tree(\"a: b: c: d\\ne: 1\\n\")"
+---
+SOURCE_FILE@0..16
+  DOCUMENT@0..15
+    BLOCK_MAPPING@0..15
+      MAPPING_ENTRY@0..10
+        KEY@0..1
+          PLAIN@0..1 "a"
+        COLON@1..2 ":"
+        WHITESPACE@2..3 " "
+        ERROR@3..10
+          PLAIN@3..4 "b"
+          COLON@4..5 ":"
+          WHITESPACE@5..6 " "
+          PLAIN@6..7 "c"
+          COLON@7..8 ":"
+          WHITESPACE@8..9 " "
+          PLAIN@9..10 "d"
+      NEWLINE@10..11 "\n"
+      MAPPING_ENTRY@11..15
+        KEY@11..12
+          PLAIN@11..12 "e"
+        COLON@12..13 ":"
+        WHITESPACE@13..14 " "
+        SCALAR@14..15
+          INT@14..15 "1"
+  NEWLINE@15..16 "\n"
+2..3: a block mapping cannot start on its parent key's line

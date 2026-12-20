@@ -58,6 +58,7 @@ opentide-lucene.workspace = true
 opentide-lsp.workspace = true
 opentide-parse.workspace = true
 opentide-schema.workspace = true
+opentide-sigma.workspace = true
 opentide-spl.workspace = true
 opentide-workspace.workspace = true
 opentide-yara.workspace = true

@@ -1,0 +1,5 @@
+# prod:of_expr invalid
+detection:
+  selection_a:
+    a: b
+  condition: 1 of
