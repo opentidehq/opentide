@@ -8,6 +8,6 @@
 # release's `SHA256SUMS` here (`gh release view <tag> --json assets`); the summary
 # says when the latest release is newer than this pin. `tests/test_ci/test_weekly_fuzz.py`
 # holds the file's shape.
-tag = "v1.3.1"
-asset = "opentide-v1.3.1-x86_64-unknown-linux-gnu"
-sha256 = "ee7309783ee0f9ba5b5ce85d775d2cac0c8c966a7837169a5965e3180099e896"
+tag = "v1.4.1"
+asset = "opentide-v1.4.1-x86_64-unknown-linux-gnu"
+sha256 = "e63fc48ad79645a3d88508c808aea7f608b69a44b59aec9be8fd00388edd1c10"
