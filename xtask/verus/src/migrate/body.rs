@@ -681,6 +681,13 @@ impl<'a> Body<'a> {
                         self.block("a ghost statement with no position");
                         return;
                     };
+                    // `verus_syn` prints `hide(f)` without its `hide`.
+                    if let Expr::RevealHide(hidden) = expr
+                        && let Some(token) = &hidden.hide_token
+                        && let Some(hide) = self.src.span(token.span)
+                    {
+                        range.start = range.start.min(hide.start);
+                    }
                     if let Some(semi) = semi
                         && let Some(end) = self.src.span(semi.span).map(|r| r.end)
                     {
