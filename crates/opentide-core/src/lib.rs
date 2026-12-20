@@ -4191,6 +4191,8 @@ pub mod codes {
             => "A Graylog query holds four backslashes in a row: `\\\\` is already one literal backslash, so `\\\\\\\\` matches two.";
         GRAYLOG_ANALYZED_FIELD = "graylog_analyzed_field"
             => "A regex, wildcard, or range applies to Graylog's analysed `message` or `full_message` field, so it matches single lower-cased tokens, never the whole value.";
+        GRAYLOG_SCHEMA_FIELD = "graylog_schema_field" suggests Replacement
+            => "A field in a Graylog query is a near miss of a Graylog Schema field (the model Graylog Illuminate normalises to), so it likely misspells it and matches nothing; a field the schema lacks is custom and passes.";
         // Graylog block codes (graylog-1.0, Constraints and Advisories), as
         // opentide names them.
         GRAYLOG_QUERY_BLANK = "graylog_query_blank"

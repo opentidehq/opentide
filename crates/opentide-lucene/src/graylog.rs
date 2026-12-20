@@ -18,7 +18,10 @@
 //!   (`"`), which Graylog's validator still calls OK.
 //! - `graylog_double_backslash`: `\\` is one literal backslash in a Graylog
 //!   query, so `\\\\` matches two.
-//! - `graylog_analyzed_field`: `message` and `full_message` are tokenised.
+//! - `graylog_analyzed_field`: `message`, `full_message` and the schema's
+//!   `text/standard` fields are tokenised.
+//! - `graylog_schema_field`: a near miss of a Graylog Schema field
+//!   ([`crate::graylog_schema`]).
 //!
 //! Verified on Graylog 7.2.2 and 6.3.5 (`crates/testdata/oracles/graylog/`).
 
@@ -226,7 +229,10 @@ pub(crate) fn analyzed_field(
     else {
         return;
     };
-    if !ANALYZED.contains(&field) {
+    // `message` and `full_message`, and the schema fields the standard analyser tokenises.
+    if !ANALYZED.contains(&field)
+        && !crate::graylog_schema::field(field).is_some_and(|f| f.analyzed)
+    {
         return;
     }
     out.push(Diagnostic::warning(
@@ -1000,7 +1006,7 @@ fn operator(c: char, at: usize, len: usize) -> BodyFinding {
     }
 }
 
-/// Documentation of a built-in message field, or of `_exists_`.
+/// Documentation of a built-in message field, a Graylog Schema field, or of `_exists_`.
 pub fn field_docs(name: &str) -> Option<String> {
     if name == "_exists_" {
         return Some(format!(
@@ -1011,9 +1017,10 @@ pub fn field_docs(name: &str) -> Option<String> {
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(n, d)| format!("**`{n}`** (Graylog message field)\n\n{d}\n\n[Graylog docs]({DOCS})"))
+        .or_else(|| crate::graylog_schema::field(name).map(crate::graylog_schema::markdown))
 }
 
-/// The built-in message fields and `_exists_`, for completion.
+/// The built-in message fields, the Graylog Schema's fields and `_exists_`, for completion.
 pub fn completions() -> Vec<CompletionItem> {
     MESSAGE_FIELDS
         .iter()
@@ -1022,6 +1029,7 @@ pub fn completions() -> Vec<CompletionItem> {
                 .with_detail("Graylog message field")
                 .with_docs(*d)
         })
+        .chain(crate::graylog_schema::completions())
         .chain(std::iter::once(
             CompletionItem::new("_exists_", "keyword")
                 .with_detail("Graylog")
@@ -1406,6 +1414,10 @@ mod tests {
         assert!(field_docs("message").unwrap().contains("Analysed"));
         assert!(field_docs("_exists_").is_some());
         assert!(field_docs("EventID").is_none());
-        assert_eq!(completions().len(), MESSAGE_FIELDS.len() + 1);
+        assert!(field_docs("source_ip").is_some());
+        assert_eq!(
+            completions().len(),
+            MESSAGE_FIELDS.len() + crate::graylog_schema::fields().len() + 1
+        );
     }
 }

@@ -567,6 +567,104 @@ fn graylog_analyzed_field() {
 }
 
 #[test]
+fn graylog_analyzed_field_covers_the_schemas_tokenised_fields() {
+    for src in [
+        "http_url_analyzed:/foo.*/",
+        "http_user_agent_analyzed:mozi*",
+    ] {
+        assert_eq!(only(src, codes::GRAYLOG_ANALYZED_FIELD).len(), 1, "{src}");
+    }
+    // A keyword field, even a `loweronly` one, is matched whole.
+    for src in [
+        "http_url:/foo.*/",
+        "user_name:adm*",
+        "http_url_analyzed:foo",
+    ] {
+        assert!(only(src, codes::GRAYLOG_ANALYZED_FIELD).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn graylog_schema_field_suggests_the_schema_field() {
+    let d = only("soruce_ip:10.0.0.1", codes::GRAYLOG_SCHEMA_FIELD);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].severity, Severity::Warning);
+    assert_eq!(d[0].suggestion.as_deref(), Some("source_ip"));
+    assert_eq!(
+        (d[0].range.start.character, d[0].range.end.character),
+        (0, 9)
+    );
+    assert!(d[0].message.contains("`soruce_ip`") && d[0].message.contains("`source_ip`"));
+    // Each misspelt name is reported where it stands.
+    let d = only(
+        "user_nmae:a AND (destination_ipp:1.1.1.1 OR NOT user_name:b)",
+        codes::GRAYLOG_SCHEMA_FIELD,
+    );
+    assert_eq!(
+        d.iter()
+            .map(|d| d.suggestion.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("user_name"), Some("destination_ip")]
+    );
+}
+
+#[test]
+fn graylog_schema_field_leaves_valid_and_custom_fields_alone() {
+    for src in [
+        // Schema fields, derived and vendor ones, and expanded sub-fields.
+        "source_ip:1.1.1.1 AND user_name:a AND host_as_number:1 AND pan_dev_group_level_2:x",
+        // The built-in message fields and `_exists_`.
+        "message:a AND full_message:b AND source:c AND gl2_message_id:d AND streams:e",
+        "_exists_:soruce_ip AND timestamp:[2024-01-01 TO 2024-02-01]",
+        // Custom fields, far from every schema field.
+        "my_custom_field:a AND EventID:4624 AND winlogbeat_winlog_event_id:1",
+        // A wildcard in the name is a pattern, not a misspelling.
+        "source_i*:1 AND soruce_?p:1",
+        // Bare terms and phrases have no field.
+        "soruce_ip \"soruce_ip\"",
+    ] {
+        assert!(only(src, codes::GRAYLOG_SCHEMA_FIELD).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn graylog_schema_field_is_graylogs_alone() {
+    for dialect in [Dialect::Elastic, Dialect::CarbonBlack] {
+        let found = analyze_with("soruce_ip:1.1.1.1 AND user_nmae:a", dialect).diagnostics;
+        assert!(
+            found.iter().all(|d| d.code != codes::GRAYLOG_SCHEMA_FIELD),
+            "{dialect:?}"
+        );
+    }
+}
+
+#[test]
+fn graylog_hover_and_completion_know_the_schema() {
+    let h = hover_dialect("user_name:a", 3, Dialect::Graylog).expect("hover");
+    assert!(h.contains("`keyword`") && h.contains("`user` entity") && h.contains("loweronly"));
+    let h = hover_dialect("source_ip:a", 3, Dialect::Graylog).expect("hover");
+    assert!(h.contains("`ip`") && !h.contains("loweronly"), "{h}");
+    // Elastic and Carbon Black do not document a schema field.
+    for dialect in [Dialect::Elastic, Dialect::CarbonBlack] {
+        assert_eq!(
+            hover_dialect("user_name:a", 3, dialect),
+            None,
+            "{dialect:?}"
+        );
+    }
+    let items = completions_dialect("", 0, Dialect::Graylog);
+    for want in ["source_ip", "user_name", "pan_dev_group_level_1", "message"] {
+        assert!(items.iter().any(|i| i.label == want), "{want}");
+    }
+    let item = items.iter().find(|i| i.label == "source_ip").unwrap();
+    assert!(item.detail.as_deref().is_some_and(|d| d.contains("ip")));
+    for dialect in [Dialect::Elastic, Dialect::CarbonBlack] {
+        let items = completions_dialect("", 0, dialect);
+        assert!(items.iter().all(|i| i.label != "source_ip"), "{dialect:?}");
+    }
+}
+
+#[test]
 fn graylog_follows_elastic_elsewhere() {
     let found = gl_codes("x:a and y:b");
     assert!(

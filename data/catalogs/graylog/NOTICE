@@ -1,0 +1,16 @@
+data/catalogs/graylog/fields.toml lists the field names, field types and
+analyser markers (`loweronly`, `text/standard`) of the Graylog Schema. They are
+facts, read from:
+
+- Graylog Schema, Graylog, Inc., CC BY-SA 4.0,
+  https://github.com/Graylog2/graylog-schema @d28ad24ff4aeeec351a8f7c17e27ebe066bc60c5
+  (source/schema/entities/*.csv, the "Field Name" and "Field Type" columns).
+
+No example value, note or description of the schema is copied: the "Example
+Values" and "Notes" columns are never read, and the summaries opentide shows are
+written in this repository. Only facts are used, so the catalogue is not an
+adaptation of the schema's text. The three Graylog Illuminate information model
+names (gim_event_category, gim_event_type, gim_event_type_code) are listed by
+name only.
+
+Regenerate with scripts/engine/sync_graylog_schema.py.

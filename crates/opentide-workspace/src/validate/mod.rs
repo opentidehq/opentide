@@ -3890,6 +3890,7 @@ mod tests {
         ("graylog_open_range", "engine"),
         ("graylog_double_backslash", "engine"),
         ("graylog_analyzed_field", "engine"),
+        ("graylog_schema_field", "engine"),
         ("bitdefender_yara_ascii", "engine"),
         ("bitdefender_yara_size", "engine"),
         ("exabeam_parse_error", "engine"),

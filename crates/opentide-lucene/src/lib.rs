@@ -22,6 +22,7 @@ pub mod carbon_black;
 mod check;
 mod ecs;
 pub mod graylog;
+pub mod graylog_schema;
 mod highlight;
 mod lexer;
 mod parser;
