@@ -30,7 +30,11 @@ name: Engine fuzz weekly
 # engine-fuzz.yml; this file is apart from it, and reads its `fuzz-corpus` artifact.
 on:
   schedule:
+    # Sunday: the whole workflow. Monday to Saturday: the replay's mutation score only,
+    # a fresh sample each day (the date seeds it), so the replay is mutated every night
+    # (#4127); the differentials stay weekly (they compare against last week's corpus).
     - cron: "23 4 * * 0"
+    - cron: "23 4 * * 1-6"
   workflow_dispatch:
     inputs:
       per-crate:
@@ -93,7 +97,12 @@ jobs:
         run: python3 scripts/ci/weekly_fuzz.py corpus-runs
       - name: The sample and its shards
         id: plan
-        run: python3 scripts/ci/weekly_fuzz.py mutants-plan --out replay-plan --per-crate "${PER_CRATE}" --crates "${CRATES}"
+        run: |
+          seed=()
+          if [[ "${{ github.event.schedule }}" == "23 4 * * 1-6" ]]; then
+            seed=(--seed "$(date -u +%F)")
+          fi
+          python3 scripts/ci/weekly_fuzz.py mutants-plan --out replay-plan --per-crate "${PER_CRATE}" --crates "${CRATES}" "${seed[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: replay-plan
@@ -273,6 +282,8 @@ jobs:
   differential:
     name: Differential against the last release
     needs: plan
+    # Not on the daily schedule (Monday to Saturday): only the mutation score runs then.
+    if: github.event.schedule != '23 4 * * 1-6'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:

@@ -440,7 +440,9 @@ An issue's mutant is closed by a test that fails on it, or as equivalent with th
 here, as the workspace has no `mutants` dependency). The working loop is the
 [`mutants`](../../.agents/skills/mutants/SKILL.md) skill.
 
-### Every week: the replay's own score
+### Every night: the replay's own score
+
+The replay is mutated every night (Sunday with the week's differentials, Monday to Saturday alone; the date seeds the sample, #4127). The sections below say "week" for the Sunday run's sample.
 
 The nightly asks whether a package's unit tests notice a change. `engine-fuzz-weekly.yml` (#2783)
 asks the same of the fuzz replay alone: cargo-mutants mutates a sample of each parser crate (at most

@@ -362,7 +362,7 @@ trigger stays harmless.
   takes `mode: weekly` too) plans the deep run of #2782 and times the bug history. `scripts/ci/nightly_fuzz.py` (tests: `tests/test_ci/test_nightly_fuzz.py`) holds the
   logic; `xtask/fuzz.toml` gives each target its class.
 - [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) is what the week adds to the nightly's
-  fuzzing (#2783), on a schedule (Sunday) and on demand (`per-crate`, `crates`, `per-target`,
+  fuzzing (#2783), on a schedule (Sunday: everything; Monday to Saturday: the replay's mutation score only, sampled by the date, #4127) and on demand (`per-crate`, `crates`, `per-target`,
   `replay-filter`), never on a pull request, and reads the nightly's `fuzz-corpus` artifact without
   committing anything. **The replay's mutation score**: `plan` samples each parser crate's mutants (30
   a crate, by the ISO week: 30 at about 180 s fill a shard's 100-minute box) and packs them into shards
