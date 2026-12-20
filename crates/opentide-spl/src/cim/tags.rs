@@ -90,6 +90,16 @@ const EXPRESSION_WORDS: &[&str] = &[
     "and", "or", "not", "xor", "like", "in", "true", "false", "null",
 ];
 
+/// Whether `source` can name a tag at all: [`named_tags`] reads only the words
+/// that start with `tag=` or `TAG=`, so a search with neither text has no tag
+/// scope, and its base search need not be found or scanned. Every pipeline of
+/// every search asks, so it is two searches for a short text, which measured
+/// cheaper on a rule's short queries than reading each `=` for the three
+/// bytes before it (ADR 0014).
+pub(super) fn mentions_tags(source: &str) -> bool {
+    source.contains("tag=") || source.contains("TAG=")
+}
+
 /// The dataset a pipeline's base search reads, and whether it is still known.
 pub(super) enum TagScope<'c> {
     /// The base search has not been reached.
@@ -119,7 +129,8 @@ impl Cim {
         let mut found = None;
         for model in self.models.iter().filter(|m| m.complete) {
             for root in model.roots() {
-                if !root.tags.is_empty() && root.tags.iter().all(|t| named.contains(t)) {
+                let tags = root.tags();
+                if !tags.is_empty() && tags.iter().all(|t| named.contains(t)) {
                     if found.is_some() {
                         return None;
                     }
@@ -152,7 +163,7 @@ pub(super) fn stage<'c>(
             Some((model, root)) => TagScope::Open(Scoped {
                 dataset: root.name.as_str(),
                 tags: root
-                    .tags
+                    .tags()
                     .iter()
                     .map(|t| format!("tag={t}"))
                     .collect::<Vec<_>>()

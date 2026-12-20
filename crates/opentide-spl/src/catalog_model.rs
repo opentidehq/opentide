@@ -53,11 +53,6 @@ pub struct DatamodelRow {
     #[serde(default)]
     pub lineage: Option<String>,
     pub docs: Option<String>,
-    /// A root dataset's tags: a raw search that names them (`tag=process
-    /// tag=report`) reads this dataset, CIM's own search constraint. Empty
-    /// for a child dataset and for a model with no field list.
-    #[serde(default)]
-    pub tags: Vec<String>,
     /// The fields this dataset defines; children inherit their parents'.
     #[serde(default)]
     pub fields: Vec<String>,
@@ -69,6 +64,19 @@ pub struct DatamodelRow {
     #[serde(default)]
     pub complete: bool,
     pub citation: Option<String>,
+}
+
+/// The tags of a root dataset (`datamodels.toml`'s `tags`): a raw search that names them
+/// (`tag=process tag=report`) reads that dataset, CIM's own search constraint. Child datasets
+/// and models with no field list have none, and no row here. Stored apart from the datasets
+/// (`spl-datamodel-tags`): only a search that writes `tag=` reads them, so no other search pays to
+/// decode them (ADR 0014, rule 2).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatamodelTags {
+    /// The dataset's `name`.
+    pub name: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

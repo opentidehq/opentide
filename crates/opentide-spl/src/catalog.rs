@@ -18,6 +18,21 @@ impl DatamodelRow {
         self.lineage.as_deref().unwrap_or(&self.prefix)
     }
 
+    /// The tags that select this root dataset (`process`, `report`), none for
+    /// a child dataset. Decoded on the first search that names a tag.
+    pub fn tags(&self) -> &'static [String] {
+        static TAGS: OnceLock<Vec<crate::catalog_model::DatamodelTags>> = OnceLock::new();
+        let rows = TAGS.get_or_init(|| {
+            opentide_dataset::compiled_value(
+                "spl-datamodel-tags",
+                opentide_dataset::blob!("spl-datamodel-tags"),
+            )
+        });
+        rows.iter()
+            .find(|row| row.name == self.name)
+            .map_or(&[], |row| row.tags.as_slice())
+    }
+
     /// The dataset's object name (the last lineage segment).
     pub fn object(&self) -> &str {
         self.lineage().rsplit('.').next().unwrap_or(&self.prefix)

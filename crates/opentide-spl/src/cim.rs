@@ -63,6 +63,10 @@ pub(crate) struct Model {
     /// checks each prefixed field against it, and it depends on the catalog
     /// alone (ADR 0014, rule 2).
     trees: OnceLock<Trees>,
+    /// The datasets' object names, sorted, built on first use: each prefixed
+    /// field of a stage asks [`Model::has_object`], whose scan of the rows
+    /// (each cut from its lineage) cost more than the check it served.
+    objects: OnceLock<Vec<&'static str>>,
 }
 
 /// The field sets of a model's dataset trees.
@@ -87,8 +91,23 @@ impl Model {
             .find(|d| d.object().eq_ignore_ascii_case(object))
     }
 
+    /// Whether any dataset of the model lists values for a field.
+    fn lists_values(&self) -> bool {
+        self.datasets.iter().any(|d| !d.values.is_empty())
+    }
+
     fn has_object(&self, object: &str) -> bool {
-        self.datasets.iter().any(|d| d.object() == object)
+        let objects = self.objects.get_or_init(|| {
+            let mut names: Vec<&'static str> = self
+                .datasets
+                .iter()
+                .copied()
+                .map(DatamodelRow::object)
+                .collect();
+            names.sort_unstable();
+            names
+        });
+        objects.binary_search(&object).is_ok()
     }
 
     fn roots(&self) -> impl Iterator<Item = &'static DatamodelRow> + '_ {
@@ -149,6 +168,7 @@ impl Cim {
                     complete: row.complete,
                     datasets: vec![row],
                     trees: OnceLock::new(),
+                    objects: OnceLock::new(),
                 }),
             }
         }
@@ -159,6 +179,7 @@ impl Cim {
                     complete: false,
                     datasets: Vec::new(),
                     trees: OnceLock::new(),
+                    objects: OnceLock::new(),
                 });
             }
         }
@@ -223,6 +244,9 @@ pub(crate) fn collect(
         return;
     }
     let cim = Cim::cached();
+    // A search that never writes `tag=` has no tag scope: skip the base
+    // search's lookup and scan, which every pipeline would pay for nothing.
+    let tagged = tags::mentions_tags(source);
     walk_pipelines(
         source,
         (0, source.len()),
@@ -230,8 +254,16 @@ pub(crate) fn collect(
         Order::SubsearchesFirst,
         |segments| Scope {
             prefixes: Vec::new(),
-            base: base_search(source, segments, catalog),
-            tagged: tags::TagScope::Unset,
+            base: if tagged {
+                base_search(source, segments, catalog)
+            } else {
+                None
+            },
+            tagged: if tagged {
+                tags::TagScope::Unset
+            } else {
+                tags::TagScope::Closed
+            },
         },
         |scope, _, (seg_start, seg_end)| {
             stage(source, (seg_start, seg_end), cim, lines, scope, out);
@@ -278,10 +310,8 @@ fn stage<'c>(
         return;
     }
     // The tokens that are not a data model reference, read by both checks.
-    let tokens: Vec<(usize, usize)> = field_tokens(source, seg_start, seg_end, &word)
-        .into_iter()
-        .filter(|&(s, e)| !refs.iter().any(|r| s < r.end && r.start < e))
-        .collect();
+    let mut tokens = field_tokens(source, seg_start, seg_end, &word);
+    tokens.retain(|&(s, e)| !refs.iter().any(|r| s < r.end && r.start < e));
     for &token in &tokens {
         if let Some(diag) = check_field(source, token, prefixes, lines) {
             out.push(diag);
@@ -707,43 +737,50 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
     out
 }
 
-/// A dotted name read against the prefixes in scope.
+/// A dotted name read against the prefixes in scope. The segments between the
+/// prefix and the field are child dataset names
+/// (`All_Changes.Account_Management.src_user`).
 struct Split<'t, 'p, 'c> {
     prefix: &'p Prefix<'c>,
-    /// The name's dot-separated segments.
-    segments: Vec<&'t str>,
-    /// The index of the field: the segments before it, after the prefix, are
-    /// child dataset names (`All_Changes.Account_Management.src_user`).
-    field_at: usize,
-}
-
-impl<'t> Split<'t, '_, '_> {
-    fn field(&self) -> &'t str {
-        self.segments[self.field_at]
-    }
+    /// The name's text before the field, with the dot (`All_Changes.`).
+    before_field: &'t str,
+    field: &'t str,
+    /// The segment before the field: the last child dataset it names, or the
+    /// prefix.
+    parent: &'t str,
 }
 
 /// `Prefix.[Dataset.]*field`: the prefix, the child datasets and the field,
 /// or `None` for a name that is not that (a dataset path such as
 /// `nodename=All_Traffic.Traffic_By_Action`, a dotted name the model does not
-/// define, a prefix not in scope).
+/// define, a prefix not in scope). Allocates nothing, and reads the prefix
+/// first: most field tokens of a stage are not under one.
 fn split_field<'t, 'p, 'c>(
     token: &'t str,
     prefixes: &'p [Prefix<'c>],
 ) -> Option<Split<'t, 'p, 'c>> {
-    let segments: Vec<&str> = token.split('.').collect();
-    let prefix = prefixes.iter().find(|p| p.alias == segments[0])?;
-    let mut i = 1;
-    while i < segments.len() && prefix.model.has_object(segments[i]) {
-        i += 1;
+    let (alias, rest) = token.split_once('.')?;
+    let prefix = prefixes.iter().find(|p| p.alias == alias)?;
+    // Every segment but the last is a child dataset; the last is the field,
+    // which is not empty and not a dataset.
+    let mut parent = alias;
+    let mut segments = rest.split('.');
+    let mut field = segments.next()?;
+    for next in segments {
+        if !prefix.model.has_object(field) {
+            return None;
+        }
+        parent = field;
+        field = next;
     }
-    if i != segments.len() - 1 || segments[i].is_empty() {
+    if field.is_empty() || prefix.model.has_object(field) {
         return None;
     }
     Some(Split {
         prefix,
-        segments,
-        field_at: i,
+        before_field: token.get(..token.len() - field.len()).unwrap_or_default(),
+        field,
+        parent,
     })
 }
 
@@ -756,15 +793,14 @@ fn check_field(
 ) -> Option<Diagnostic> {
     let token = cut(source, start, end);
     let split = split_field(token, prefixes)?;
-    let (prefix, i, field) = (split.prefix, split.field_at, split.field());
+    let (prefix, field) = (split.prefix, split.field);
     let model = prefix.model;
     let known = model.tree_fields(&prefix.root);
     if known.contains(field) {
         return None;
     }
     let best = near_miss(field, known.iter().copied(), false)?;
-    let mut fixed = split.segments[..i].join(".");
-    fixed.push('.');
+    let mut fixed = split.before_field.to_owned();
     fixed.push_str(best);
     let dataset = model
         .datasets
@@ -1297,6 +1333,12 @@ mod tests {
         assert_eq!(hints(src), some("sucess", "success"));
         let src = "| tstats count from datamodel=Authentication by Authentication.action | search Authentication.action=sucess";
         assert_eq!(hints(src), some("sucess", "success"));
+        // A comment, a line break or no space between the field and `=`.
+        let src = "| tstats count from datamodel=Authentication where Authentication.action ```c``` = sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
+        let src =
+            "| tstats count from datamodel=Authentication where Authentication.action\n=sucess";
+        assert_eq!(hints(src), some("sucess", "success"));
         // The message names the field, the dataset and the values.
         let d = &diags(
             "| tstats count from datamodel=Authentication where Authentication.action=sucess",
@@ -1647,17 +1689,17 @@ mod tests {
                 // Every root of a model with a field list has tags, but the
                 // CIM 4.x `Signatures` root the catalogue keeps for old searches.
                 assert!(
-                    !root.tags.is_empty()
+                    !root.tags().is_empty()
                         || !root.complete
                         || root.name == "Event_Signatures.Signatures",
                     "{}",
                     root.name
                 );
-                if root.tags.is_empty() {
+                if root.tags().is_empty() {
                     continue;
                 }
                 seen += 1;
-                let named: BTreeSet<String> = root.tags.iter().cloned().collect();
+                let named: BTreeSet<String> = root.tags().iter().cloned().collect();
                 let (m, r) = cim
                     .dataset_of_tags(&named)
                     .unwrap_or_else(|| panic!("{}", root.name));
@@ -1669,12 +1711,87 @@ mod tests {
             }
             for d in &model.datasets {
                 if d.lineage().contains('.') {
-                    assert!(d.tags.is_empty(), "{}", d.name);
+                    assert!(d.tags().is_empty(), "{}", d.name);
                 }
             }
         }
         assert!(seen >= 25, "{seen}");
         assert!(cim.dataset_of_tags(&BTreeSet::new()).is_none());
+    }
+
+    #[test]
+    fn a_root_dataset_reads_its_tags_from_the_catalog() {
+        let cim = Cim::cached();
+        let tags = |name: &str| {
+            cim.dataset(name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .tags()
+                .to_vec()
+        };
+        assert_eq!(tags("Endpoint.Processes"), ["process", "report"]);
+        assert_eq!(tags("Authentication"), ["authentication"]);
+        // A child dataset has none of its own, nor a model by name only.
+        assert!(tags("Authentication.Failed_Authentication").is_empty());
+    }
+
+    #[test]
+    fn a_dotted_name_splits_into_prefix_datasets_and_field() {
+        let cim = Cim::cached();
+        let model = cim.model("Change").unwrap();
+        let prefixes = [Prefix {
+            alias: "All_Changes".to_owned(),
+            root: "All_Changes".to_owned(),
+            model,
+        }];
+        let split = |t| split_field(t, &prefixes);
+        let s = split("All_Changes.user").unwrap();
+        assert_eq!(
+            (s.field, s.before_field, s.parent),
+            ("user", "All_Changes.", "All_Changes")
+        );
+        let s = split("All_Changes.Account_Management.src_user").unwrap();
+        assert_eq!(s.field, "src_user");
+        assert_eq!(s.before_field, "All_Changes.Account_Management.");
+        assert_eq!(s.parent, "Account_Management");
+        for none in [
+            "All_Changes",
+            "All_Changes.",
+            "All_Changes.Account_Management",
+            "All_Changes.nothing.user",
+            "Other.user",
+            "All_Changes.Account_Management.",
+        ] {
+            assert!(split(none).is_none(), "{none}");
+        }
+    }
+
+    #[test]
+    fn a_search_without_the_text_tag_equals_has_no_tag_scope() {
+        assert!(tags::mentions_tags("tag=a"));
+        assert!(tags::mentions_tags("index=x TAG=a"));
+        assert!(tags::mentions_tags("index=x | search tag=a"));
+        for src in [
+            "", "index=x", "tag a", "tag =a", "tag", "ta=g", "tg=a", "=", "ag=",
+        ] {
+            assert!(!tags::mentions_tags(src), "{src}");
+        }
+        // The `=` is the first byte after a short text, and the last of the source.
+        assert!(tags::mentions_tags("tag="));
+        assert!(tags::mentions_tags("a=b tag=c"));
+        // After any length of text, and not in other cases of the three letters.
+        for pad in 0..20 {
+            let spaces = " ".repeat(pad);
+            assert!(tags::mentions_tags(&format!("{spaces}tag=x")), "{pad}");
+            assert!(tags::mentions_tags(&format!("{spaces}TAG=")), "{pad}");
+            assert!(!tags::mentions_tags(&format!("{spaces}tab=x")), "{pad}");
+            assert!(!tags::mentions_tags(&format!("{spaces}TaG=")), "{pad}");
+            assert!(!tags::mentions_tags(&format!("{spaces}=")), "{pad}");
+        }
+        // Every search `named_tags` reads a tag from mentions one.
+        for src in ["tag=a x=y", "TAG=a", "[search tag=a] tag=b"] {
+            assert!(tags::mentions_tags(src), "{src}");
+            assert!(!tags::named_tags(src, 0, src.len()).is_empty(), "{src}");
+        }
     }
 
     #[test]

@@ -43,7 +43,20 @@ pub(super) fn collect(
     lines: &LineIndex<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
+    // Most models list no values: nothing to read in their stages.
+    if !prefixes.iter().any(|p| p.model.lists_values()) {
+        return;
+    }
+    let bytes = source.as_bytes();
     for &(tok_start, tok_end) in tokens {
+        // Most tokens are not compared with a literal: read the next byte first
+        // (a comment, which `literal_after` skips, starts with a backtick).
+        let next = bytes
+            .get(tok_end..end)
+            .and_then(|rest| rest.iter().find(|b| !b.is_ascii_whitespace()));
+        if !matches!(next, Some(b'=' | b'!' | b'`')) {
+            continue;
+        }
         let Some(value) = literal_after(source, tok_end, end) else {
             continue;
         };
@@ -114,14 +127,10 @@ fn check(
 ) -> Option<Diagnostic> {
     let token = cut(source, start, end);
     let split = split_field(token, prefixes)?;
-    let field = split.field();
+    let field = split.field;
     // The dataset the name reads: the last child dataset it names, else the
     // alias when that is a dataset (`Filtering.filter_action`), else the root.
-    let target = if split.field_at > 1 {
-        split.segments[split.field_at - 1]
-    } else {
-        split.segments[0]
-    };
+    let target = split.parent;
     let (row, listed) = listed_values(split.prefix.model, target, &split.prefix.root, field)?;
     let literal = cut(source, value_start, value_end);
     if listed.iter().any(|v| v.eq_ignore_ascii_case(literal)) {
