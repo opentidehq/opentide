@@ -465,11 +465,7 @@ fn an_argument_doubled_at_each_level_stops_at_the_size_limit() {
     let macros: Vec<Macro> = (0..levels)
         .map(|i| {
             if i + 1 < levels {
-                mac(
-                    &format!("m{i}"),
-                    &["a"],
-                    &format!("`m{}($a$ $a$)`", i + 1),
-                )
+                mac(&format!("m{i}"), &["a"], &format!("`m{}($a$ $a$)`", i + 1))
             } else {
                 mac(&format!("m{i}"), &["a"], "$a$")
             }
@@ -641,7 +637,10 @@ fn the_source_map_is_bounded_monotone_and_agrees_with_the_pieces() {
             );
             shift += piece.range.len().cast_signed() - piece.call.len().cast_signed();
         }
-        assert_eq!(out.text.len().cast_signed() - shift, search.len().cast_signed());
+        assert_eq!(
+            out.text.len().cast_signed() - shift,
+            search.len().cast_signed()
+        );
     }
 }
 

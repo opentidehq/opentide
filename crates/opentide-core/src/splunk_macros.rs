@@ -286,6 +286,10 @@ pub fn calls(text: &str) -> Vec<Scanned> {
     let mut out: Vec<Scanned> = Vec::new();
     let mut quoted = false;
     let mut at = 0;
+    #[expect(
+        clippy::byte_char_slices,
+        reason = "Verus does not read byte-string literals"
+    )]
     let tick = [b'`'];
     proof! { assert(tick@ =~= seq![96u8]); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -313,6 +317,10 @@ pub fn calls(text: &str) -> Vec<Scanned> {
         } else if byte == b'`' && !quoted {
             if bytes.len() - at > 2 && bytes[at + 1] == b'`' && bytes[at + 2] == b'`' {
                 // A comment, to the next three backticks (or the end).
+                #[expect(
+                    clippy::byte_char_slices,
+                    reason = "Verus does not read byte-string literals"
+                )]
                 let ticks = [b'`', b'`', b'`'];
                 at = match find_from(bytes, at + 3, ticks.as_slice()) {
                     Some(end) => end + 3,
@@ -366,6 +374,7 @@ pub fn calls(text: &str) -> Vec<Scanned> {
     ensures
         r is Some ==> from <= r->Some_0 && occurs_at(bytes@, needle@, r->Some_0 as int),
 )]
+#[expect(clippy::manual_map, reason = "the proof steps sit in the arm")]
 fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     let rest = vstd::slice::slice_subrange(bytes, from, bytes.len());
     match crate::datasets::find(rest, needle) {
@@ -734,6 +743,10 @@ pub fn resolve<'a>(
             strings_bytes(values@),
         ),
 )]
+#[expect(
+    clippy::manual_unwrap_or_default,
+    reason = "the proof step sits in the arm"
+)]
 pub fn substitute(definition: &str, names: &[String], values: &[String]) -> String {
     match substitute_to(definition, names, values, usize::MAX) {
         Some(text) => text,
@@ -874,12 +887,21 @@ fn substitute_to(
 /// The bytes of `text`, counted from its slice: `str::len` of a text is a
 /// cast Verus cannot bound, the slice's length is exact.
 #[verus_spec(r => ensures r == encode_utf8(text@).len())]
+#[expect(clippy::ptr_arg, reason = "a `String` is what Verus gives a length to")]
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "the slice's length is the exact one"
+)]
 fn byte_len(text: &String) -> usize {
     text.as_str().as_bytes().len()
 }
 
 /// The bytes of `text`, as [`byte_len`] counts them.
 #[verus_spec(r => ensures r == text.spec_bytes().len())]
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "the slice's length is the exact one"
+)]
 fn byte_len_str(text: &str) -> usize {
     text.as_bytes().len()
 }
@@ -958,6 +980,10 @@ fn word_index(names: &[String], bytes: &[u8], a: usize, b: usize) -> Option<usiz
         decreases names@.len() - k,
     ))]
     while k < names.len() {
+        #[expect(
+            clippy::redundant_as_str,
+            reason = "Verus reads `as_str`, not `as_bytes` on a `String`"
+        )]
         let name = names[k].as_str().as_bytes();
         proof! {
             assert(name@ == nb[k as int]);
@@ -1005,6 +1031,7 @@ fn reference_at(
     names: &[String],
     values_len: usize,
 ) -> Option<(usize, usize)> {
+    #[expect(clippy::question_mark, reason = "the proof steps sit in the else")]
     let Some(close) = find_dollar(bytes, open + 1) else {
         proof! {
             let after = bytes@.skip(open as int).skip(1);
@@ -1194,6 +1221,7 @@ impl Expanded {
                     lemma_map_n(self.pieces@, tl(*self), n2);
                 }
             }
+            proof! { if !is_outer(self.pieces@[i as int]) { lemma_walk_inner(self.pieces@, i as int); } }
             if piece.chain.len() == 1 {
                 if at < piece.range.start {
                     proof! { if wf { lemma_walk_before(self.pieces@, tl(*self), n, i as int, at as int, ain, aout); } }
@@ -1206,8 +1234,6 @@ impl Expanded {
                 proof! { if wf { lemma_walk_past(self.pieces@, tl(*self), n, i as int, ain, aout); } }
                 ain = piece.range.end;
                 aout = piece.call.end;
-            } else {
-                proof! { lemma_walk_inner(self.pieces@, i as int); }
             }
             i += 1;
         }
@@ -1228,7 +1254,11 @@ impl Expanded {
         from as int + by as int <= usize::MAX ==> r == from + by,
 )]
 fn step_from(from: usize, by: usize) -> usize {
-    if by > usize::MAX - from { usize::MAX } else { from + by }
+    if by > usize::MAX - from {
+        usize::MAX
+    } else {
+        from + by
+    }
 }
 
 /// The identity of a macro being expanded: (name, arity, app).
@@ -1310,6 +1340,10 @@ impl<'a> Resolver<'a> {
     /// Why the call to `stanza` is a cycle, down the `chain` of the macros
     /// being expanded.
     #[verus_verify(external_body)]
+    #[expect(
+        clippy::ptr_arg,
+        reason = "Verus reads a `&Vec` in a contract, not a slice"
+    )]
     fn cycle(&self, chain: &Vec<String>, stanza: &str) -> Stop {
         let mut path = chain.clone();
         path.push(stanza.to_owned());
@@ -1325,6 +1359,10 @@ impl<'a> Resolver<'a> {
 
     /// Why the call to `stanza` nests too deep.
     #[verus_verify(external_body)]
+    #[expect(
+        clippy::ptr_arg,
+        reason = "Verus reads a `&Vec` in a contract, not a slice"
+    )]
     fn too_deep(&self, chain: &Vec<String>, stanza: &str) -> Stop {
         Stop {
             code: crate::codes::SPLUNK_MACRO_DEPTH,
@@ -1338,6 +1376,10 @@ impl<'a> Resolver<'a> {
 
     /// Why the call to `stanza` is past the search's budget.
     #[verus_verify(external_body)]
+    #[expect(
+        clippy::ptr_arg,
+        reason = "Verus reads a `&Vec` in a contract, not a slice"
+    )]
     fn too_big(&self, chain: &Vec<String>, stanza: &str) -> Stop {
         Stop {
             code: crate::codes::SPLUNK_MACRO_DEPTH,
@@ -1352,6 +1394,10 @@ impl<'a> Resolver<'a> {
     /// `message`, naming the macros expanded down to it (`chain`) when it is
     /// inside an expansion.
     #[verus_verify(external_body)]
+    #[expect(
+        clippy::ptr_arg,
+        reason = "Verus reads a `&Vec` in a contract, not a slice"
+    )]
     fn in_expansion(&self, chain: &Vec<String>, message: &str) -> String {
         if chain.is_empty() {
             message.to_owned()
@@ -1378,6 +1424,10 @@ fn iseval_text(name: &str) -> String {
 /// Whether `identity` is among `stack`. Trusted: a comparison of tuples of
 /// strings and numbers, a function of its arguments.
 #[verus_verify(external_body)]
+#[expect(
+    clippy::ptr_arg,
+    reason = "Verus reads a `&Vec` in a contract, not a slice"
+)]
 fn on_stack(stack: &Vec<Identity>, identity: &Identity) -> bool {
     stack.contains(identity)
 }
@@ -1671,6 +1721,7 @@ impl<'a> Expander<'a> {
             },
         decreases DEPTH_LIMIT - stack@.len(), 0int,
     )]
+    #[expect(clippy::too_many_arguments, reason = "the contract names each of them")]
     fn expand_call(
         &mut self,
         m: &Macro,
@@ -1761,6 +1812,7 @@ impl<'a> Expander<'a> {
             },
         decreases DEPTH_LIMIT - stack@.len(), 2int,
     )]
+    #[expect(clippy::too_many_arguments, reason = "the contract names each of them")]
     fn fill(
         &mut self,
         m: &Macro,
@@ -1775,7 +1827,12 @@ impl<'a> Expander<'a> {
         let body = if m.iseval {
             Some(iseval_text(m.name.as_str()))
         } else {
-            substitute_to(m.definition.as_str(), m.args.as_slice(), args.as_slice(), room)
+            substitute_to(
+                m.definition.as_str(),
+                m.args.as_slice(),
+                args.as_slice(),
+                room,
+            )
         };
         let Some(body) = body else {
             return Err(self.resolver.too_big(chain, ""));
@@ -1861,6 +1918,10 @@ fn copy_into(out: &mut Expanded, search: &str, start: usize, end: usize) {
         forall|i: int|
             0 <= i < r.pieces@.len() ==> 1 <= (#[trigger] r.pieces@[i]).chain@.len()
                 <= DEPTH_LIMIT,
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof steps are most of the lines"
 )]
 fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
     let size = byte_len_str(search);
@@ -1951,15 +2012,8 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
                 }
                 Some(m) => {
                     proof_decl! { let ghost t1 = tl(out); }
-                    let result = expander.expand_call(
-                        m,
-                        &call.args,
-                        &mut out,
-                        0,
-                        &mut stack,
-                        &mut chain,
-                        &span,
-                    );
+                    let result = expander
+                        .expand_call(m, &call.args, &mut out, 0, &mut stack, &mut chain, &span);
                     if let Ok(()) = result {
                         proof! {
                             assert(span == Range { start: span.start, end: span.end });
@@ -2069,6 +2123,10 @@ fn find_cycle(edges: &Vec<Vec<usize>>) -> Option<Vec<usize>> {
             &&& grey_is_path(final(state)@, final(path)@)
         },
     decreases whites(old(state)@),
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof steps are most of the lines"
 )]
 fn walk(
     at: usize,
@@ -2531,7 +2589,7 @@ pub open spec fn tl(e: Expanded) -> int {
     encode_utf8(e.text@).len() as int
 }
 
-impl<'a> Expander<'a> {
+impl Expander<'_> {
     /// The budgets hold, and `search`'s length leaves room for every sum the
     /// expansion makes: positions in the expanded text are at most
     /// `search + grown`.
@@ -3143,4 +3201,3 @@ proof fn lemma_reached_trans(s1: Seq<u8>, s2: Seq<u8>, s3: Seq<u8>)
 
 
 } // verus!
-
