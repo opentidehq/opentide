@@ -17,6 +17,13 @@ Reads the Open Cybersecurity Schema Framework's source files (Apache-2.0):
   resolved, and the enums the class (or an ancestor) defines or extends;
 - the objects (the abstract ones that start with `_` aside): the same.
 
+One release, not a union of releases: OCSF 1.x only adds. Every attribute of
+every class and object, and every enum value, of each release from v1.0.0 to
+1.9.0 is in 1.10 (an attribute whose object type was renamed, `kill_chain` to
+`kill_chain_phase`, keeps its child names), so a path or value valid on a
+pipeline that writes an earlier 1.x (Datadog's documentation links 1.4.0) is
+valid here. Check it again before moving the pin across a major release.
+
 Facts only: names, types, uids, enum values and captions. No description is
 copied. Extensions (`extensions/`) are not read: they are vendor additions with
 uids of their own.

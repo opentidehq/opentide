@@ -55,6 +55,7 @@ fn path_of(text: &str) -> Option<&str> {
 /// (`data/catalogs/datadog/sources.toml`), without `ocsf.`, and every ancestor of each: Datadog
 /// writes them into the `ocsf` attribute, so a query on one matches events even where the schema
 /// lacks the name (`tmp_*` scratch attributes, `nat_ip`, `hash_md5_ev`): precision over recall.
+/// What lies beneath such a path is spared too ([`attribute_issue`]): OCSF does not govern it.
 fn pipeline_paths() -> &'static HashSet<String> {
     static PATHS: OnceLock<HashSet<String>> = OnceLock::new();
     PATHS.get_or_init(|| {
@@ -86,7 +87,15 @@ pub(crate) fn attribute_issue(text: &str, range: TextRange) -> Option<Issue> {
                 .strip_prefix(*root)
                 .is_some_and(|rest| rest.starts_with('.'))
     };
-    if pipeline_paths().contains(path) || DATADOG_EXTENSIONS.iter().any(extension) {
+    // A pipeline path outside the schema is a name Datadog writes, and OCSF does not govern what
+    // lies beneath it: the path up to the segment that failed decides, so `tmp_org` and
+    // `tmp_org.anything` are spared, and `src_endpoint.ipp` (under a schema object) is not.
+    let failed = path
+        .split('.')
+        .take(error.segment_index + 1)
+        .collect::<Vec<_>>()
+        .join(".");
+    if pipeline_paths().contains(failed.as_str()) || DATADOG_EXTENSIONS.iter().any(extension) {
         return None;
     }
     let version = opentide_ocsf::catalog().version();
@@ -732,15 +741,22 @@ mod tests {
     }
 
     #[test]
-    fn a_pipelines_path_is_spared_with_its_ancestors_only() {
-        // `tmp_org` and the ancestors of a pipeline path are spared; a sibling is not.
+    fn a_pipelines_path_is_spared_with_its_ancestors_and_what_lies_beneath_it() {
+        // `tmp_org`, the ancestors of a pipeline path and what lies beneath one OCSF lacks are
+        // spared; a sibling is not.
         assert!(ocsf("@ocsf.tmp_org:x").is_empty());
         assert!(ocsf("@ocsf.tmp_evidence_actor:x").is_empty());
         assert!(ocsf("@ocsf.tmp_evidence_actor.actor:x").is_empty());
         assert!(ocsf("@ocsf.src_endpoint.nat_ip:x").is_empty());
         assert_eq!(ocsf("@ocsf.tmp_org2:x").len(), 1);
         assert_eq!(ocsf("@ocsf.src_endpoint.nat_ipp:x").len(), 1);
-        assert_eq!(ocsf("@ocsf.tmp_org.child:x").len(), 1);
+        // Beneath a pipeline path that OCSF lacks, the schema has nothing to say (#4132 review).
+        assert!(ocsf("@ocsf.tmp_org.child:x").is_empty());
+        assert!(ocsf("@ocsf.tmp_hashes.value:x").is_empty());
+        assert!(ocsf("@ocsf.dst_endpoint.nat_ip.x:x").is_empty());
+        // Beneath a pipeline path that is a schema object, the schema still decides.
+        assert_eq!(ocsf("@ocsf.src_endpoint.ipp:x").len(), 1);
+        assert!(ocsf("@ocsf.tmp_evidence_actor.actor.usr:x").is_empty());
         // Datadog's own dashboards query `metadata.environment.*`, which OCSF 1.10 lacks.
         assert!(ocsf("@ocsf.metadata.environment.ide_flavor:cursor").is_empty());
         assert!(ocsf("@ocsf.metadata.environment:*").is_empty());
