@@ -197,6 +197,24 @@ summary sets each shard's estimate against the time it took, and folds the night
 mutant into the next plan's costs, so a package that got slower is planned for within a few nights.
 If one keeps overrunning, check its seed or measured cost, not the box.
 
+### Spec gaps: the proved functions' night
+
+The nightly's `mutants` jobs leave out the functions Verus proves (`exclude-args`). A second set
+of jobs, `spec-gaps-plan`, `spec-gaps` and `spec-gaps-report`, mutates exactly those (`plan --kind
+spec`, `exclude-args --select`, `report --kind spec`) on its own base (`spec-gaps-state`), shards
+and time box (#4122). Its oracle is not the tests alone: cargo-mutants runs as `cargo-mutants
+mutants` with `$CARGO` set to `scripts/ci/mutants-spec-cargo.sh`, which runs the proof of the
+mutated crate (`cargo run -p xtask-verus -- -p <crate>`) before the tests. A mutant that no
+longer verifies is caught, **one that verifies and passes the tests is missed: a spec gap**, in an
+issue titled "Spec gap: ..." labelled `mutants`, with its own key marker (`spec-gap-keys`). A
+mutant costs its crate's proving time (`tests/bench/verus.toml`) plus its tests, so the plan seeds
+each crate's cost from both. By hand: set `OPENTIDE_REAL_CARGO="$(command -v cargo)"` and
+`CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"`, with Verus on `PATH`
+(`scripts/verus-install.sh`), and run `cargo-mutants mutants --in-place -p <crate> -f <file>` (the
+issue's own command). Answer one as in section 5, except that the kill is usually in the
+**contract** (see the [`verus`](../verus/SKILL.md) skill, "Spec gaps"): the verdicts below read the
+same, with "a test fails on it" meaning "it no longer verifies, or a test fails on it".
+
 ### The weekly replay
 
 `engine-fuzz-weekly.yml` (`scripts/ci/weekly_fuzz.py`) runs a sample of each parser crate's mutants
