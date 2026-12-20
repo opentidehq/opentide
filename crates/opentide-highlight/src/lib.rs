@@ -791,11 +791,7 @@ impl Encoder {
             character
         };
         let span = end_character.saturating_sub(character);
-        let length = if span == 0 {
-            1
-        } else {
-            span
-        };
+        let length = if span == 0 { 1 } else { span };
         self.data.push(delta_line);
         self.data.push(delta_char);
         self.data.push(length);
@@ -863,14 +859,11 @@ impl Encoder {
             #[trigger] increasing_below(kept, tokens@.len() as int) && decode_starts(r@)
                 == kept.map_values(|j: int| tok_start(tokens@[j])),
 )]
-fn encode_semantic_tokens_with<K, T>(
-    tokens: &[HighlightToken],
-    keep: K,
-    token_type: T,
-) -> Vec<u32>
+fn encode_semantic_tokens_with<K, T>(tokens: &[HighlightToken], keep: K, token_type: T) -> Vec<u32>
 where
     K: Fn(&HighlightToken) -> bool,
-    T: Fn(&HighlightToken) -> u32, {
+    T: Fn(&HighlightToken) -> u32,
+{
     let capacity = if tokens.len() <= usize::MAX / 5 {
         tokens.len() * 5
     } else {
