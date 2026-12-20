@@ -116,3 +116,81 @@ pub fn is_external(arg: &str) -> bool {
 pub fn is_modifier(arg: &str) -> bool {
     arg.starts_with("reject_recursive_types") || arg.starts_with("accept_recursive_types")
 }
+
+/// The clauses of a loop contract in the order `#[verus_spec(..)]` reads
+/// them: `invariant` (once), `invariant_except_break`, `ensures`,
+/// `decreases`. `verus!` also takes `invariant_except_break` first and
+/// `invariant` twice, so those are merged and moved; a contract already in
+/// order is returned as it is.
+pub fn loop_clauses_in_order(region: &str) -> String {
+    const WORDS: [&str; 4] = [
+        "invariant",
+        "invariant_except_break",
+        "ensures",
+        "decreases",
+    ];
+    let lines: Vec<&str> = region.lines().collect();
+    let Some(first) = lines.iter().find(|l| !l.trim().is_empty()) else {
+        return region.to_string();
+    };
+    let indent = first.len() - first.trim_start().len();
+    let keyword = |line: &str| -> Option<usize> {
+        if line.len() - line.trim_start().len() != indent {
+            return None;
+        }
+        let word = line
+            .trim_start()
+            .split(|c: char| c.is_whitespace())
+            .next()?;
+        WORDS.iter().position(|w| *w == word)
+    };
+    let mut clauses: Vec<(usize, Vec<&str>)> = Vec::new();
+    for line in &lines {
+        match keyword(line) {
+            Some(word) => clauses.push((word, vec![line])),
+            None => match clauses.last_mut() {
+                Some((_, body)) => body.push(line),
+                None => return region.to_string(),
+            },
+        }
+    }
+    let ordered = clauses.windows(2).all(|pair| pair[0].0 < pair[1].0);
+    if ordered {
+        return region.to_string();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for word in 0..WORDS.len() {
+        let mut first_of_kind = true;
+        for (_, body) in clauses.iter().filter(|(w, _)| *w == word) {
+            let mut body: Vec<String> = body.iter().map(|l| (*l).to_string()).collect();
+            if first_of_kind {
+                first_of_kind = false;
+            } else if let Some(head) = body.first_mut() {
+                // The keyword is already written: this clause continues it.
+                let rest = head.trim_start()[WORDS[word].len()..]
+                    .trim_start()
+                    .to_string();
+                if rest.is_empty() {
+                    body.remove(0);
+                } else {
+                    *head = format!("{}{rest}", " ".repeat(indent + 4));
+                }
+            }
+            // The previous clause's last line ends in a comma before this one.
+            if let Some(last) = out.last_mut()
+                && !last.trim_end().ends_with(',')
+                && !last.trim_start().starts_with("//")
+                && !last.trim().is_empty()
+                && !WORDS.iter().any(|w| last.trim() == *w)
+            {
+                last.push(',');
+            }
+            out.extend(body);
+        }
+    }
+    let mut text = out.join("\n");
+    if region.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}

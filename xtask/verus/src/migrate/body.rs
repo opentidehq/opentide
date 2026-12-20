@@ -135,6 +135,7 @@ impl<'a> Body<'a> {
         } else {
             text[region_start..end].to_string()
         };
+        let region = attr::loop_clauses_in_order(&region);
         let pattern = iter_name.as_ref().map(|(_, _, name)| name.as_str());
         let attribute = attr::contract_attr(
             "#[cfg_attr(verus_keep_ghost, verus_spec(",
