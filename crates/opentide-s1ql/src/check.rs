@@ -38,6 +38,9 @@ pub struct Finding {
     pub message: String,
     /// Where it is, in bytes.
     pub span: ByteSpan,
+    /// The text to write in place of the span, for a finding that names one
+    /// (`s1ql_field_near_miss`).
+    pub suggestion: Option<String>,
 }
 
 /// What the walk keeps of a node above the element it is at.
@@ -153,6 +156,7 @@ impl Walker<'_> {
             severity,
             message,
             span,
+            suggestion: None,
         });
     }
 
@@ -581,6 +585,19 @@ impl Walker<'_> {
                 span(name.text_range()),
             );
         }
+        if let Some(near) = near_miss_field(n, name.text()) {
+            self.findings.push(Finding {
+                code: codes::S1QL_FIELD_NEAR_MISS,
+                severity: Severity::Hint,
+                message: format!(
+                    "`{}` is not a field of SentinelOne's documented schema; did you mean `{near}`? \
+                     (third-party sources carry fields of their own, so this is a hint)",
+                    name.text()
+                ),
+                span: span(name.text_range()),
+                suggestion: Some(near.to_owned()),
+            });
+        }
     }
 
     /// `s1ql_unknown_function`: a call the functions catalogue does not list.
@@ -865,6 +882,57 @@ fn has_regex_dot(pattern: &str) -> bool {
         i += 1;
     }
     false
+}
+
+/// The most edits a field path of `len` characters may be from a catalogued field and still be a
+/// near miss: one, two from 16 characters (the bound `opentide-ecs` uses for ECS fields).
+const fn near_miss_edits(len: usize) -> usize {
+    if len >= 16 { 2 } else { 1 }
+}
+
+/// The catalogued field `name` is a near miss of: `name` is a whole path (no accessor, no escape,
+/// no hyphen join), not itself catalogued, and within [`near_miss_edits`] edits of a catalogued
+/// field (the optimal string alignment distance over its characters, a swapped pair one edit,
+/// case significant); among those within the bound, [`opentide_core::suggest::best`] chooses.
+///
+/// A one-segment name (no `.`, no `:`) is a field only where a comparison or `any()`/`all()`
+/// makes it one: elsewhere a bare word is a text search (`message` is catalogued, `messages` a
+/// word), so it is not a near miss of anything.
+fn near_miss_field(field: &ast::Field, name: &str) -> Option<&'static str> {
+    if name.contains('\\') || field.accessors().next().is_some() || hyphenated(name) {
+        return None;
+    }
+    let catalog = Catalog::cached();
+    if catalog.field(name).is_some() {
+        return None;
+    }
+    if !name.contains(['.', ':']) && !is_field_position(field) {
+        return None;
+    }
+    let len = name.chars().count();
+    let limit = near_miss_edits(len);
+    let near = catalog
+        .fields
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|candidate| candidate.chars().count().abs_diff(len) <= limit)
+        .filter(|candidate| strsim::osa_distance(candidate, name) <= limit);
+    opentide_core::suggest::best(name, near)
+}
+
+/// Whether the field is where a name can only be a field: the left side of a comparison, or an
+/// argument of `any()` or `all()`.
+fn is_field_position(field: &ast::Field) -> bool {
+    let Some(parent) = field.syntax().parent() else {
+        return false;
+    };
+    match parent.kind() {
+        K::FIELD_SET => true,
+        K::COMPARISON => ast::Comparison::cast(parent).is_some_and(
+            |c| matches!(c.lhs(), Some(ast::Expr::Field(f)) if f.syntax() == field.syntax()),
+        ),
+        _ => false,
+    }
 }
 
 /// Whether a path is a hyphen that joins two parts that each hold a dot (`a.b-c.d`).

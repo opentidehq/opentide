@@ -46,6 +46,12 @@ opentide-analysis (`ENGINES`) and the hosts by the language's wiring change, not
   as written. After an operand a `*` is a multiplication unless `contains` or `matches` follows.
 - An unknown field, an unknown `event.type` value, a bare field, a quoted number against a numeric
   field, the arity of a call and `field."key"` are not diagnostics: the catalogues make a finding
-  only for the three the spec names (hyphen field, `event.type` case, unknown function).
+  only for the three the spec names (hyphen field, `event.type` case, unknown function) and one
+  hint, `s1ql_field_near_miss`: a field that is not catalogued and is one edit (two from 16
+  characters, `strsim::osa_distance` over the characters as written, case significant) from a
+  catalogued one, suggested through `opentide_core::suggest::best`. It is reported only for a
+  whole path (no accessor, no escape, no hyphen join), and a one-segment name only where a
+  comparison's left side or `any()`/`all()` makes it a field: a bare word is a text search.
+  A name under a catalogued object prefix that is not a near miss of a sibling gets nothing.
 - The nesting floor is 1,000 levels on a 1 MB stack, held by `tests/parser_depth.rs`; a change to
   the grammar's recursion is measured there first.

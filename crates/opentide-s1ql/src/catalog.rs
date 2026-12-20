@@ -3,9 +3,10 @@
 //! `data/catalogs/s1ql/` is generated from SentinelOne's pinned references (facts only, with a
 //! summary written for opentide): the fields, the documented
 //! `event.type` and `event.category` values, the functions, the text operators and the shortcut
-//! fields. They serve hover, completion and signature help; three of them make a finding
-//! (`s1ql_hyphen_field`, `s1ql_event_type_case`, `s1ql_unknown_function`), and none makes one
-//! for an unknown field (specs/languages/s1ql-1.0.md, Requirements).
+//! fields. They serve hover, completion and signature help; four of them make a finding
+//! (`s1ql_hyphen_field`, `s1ql_event_type_case`, `s1ql_unknown_function`, and the hint
+//! `s1ql_field_near_miss`), and none makes an error or a warning for an unknown field: only a
+//! hint, for a near miss of a catalogued one (specs/languages/s1ql-1.0.md, Requirements).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;

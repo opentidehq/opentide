@@ -4162,6 +4162,7 @@ dependencies = [
  "rowan",
  "serde",
  "serde_json",
+ "strsim",
  "toml",
 ]
 

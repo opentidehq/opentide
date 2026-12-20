@@ -4894,6 +4894,8 @@ pub mod codes {
             => "A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses.";
         S1QL_SUBQUERY_LEADING_NOT = "s1ql_subquery_leading_not"
             => "A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term.";
+        S1QL_FIELD_NEAR_MISS = "s1ql_field_near_miss" suggests Replacement
+            => "A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
         // Severity policy: an error is what pySigma refuses or YAML broken; a warning is
