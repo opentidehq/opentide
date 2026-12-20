@@ -14,6 +14,10 @@ pub enum Kind {
     Keep,
     /// `#[verifier::name(args)]`, which `#[verus_verify(name(args))]` says.
     Verify(String),
+    /// `#[verifier::name(args)]` that `#[verus_verify(..)]` has no argument
+    /// for: `#[cfg_attr(verus_keep_ghost, verifier::name(args))]` says it, and
+    /// a normal build never sees it.
+    Cfg(String),
     /// A `#[verifier::..]` or `#[verus::..]` attribute the tool cannot write
     /// outside `verus!`.
     Blocked(String),
@@ -45,7 +49,21 @@ pub fn classify(source: &Source<'_>, attr: &Attribute) -> Kind {
                 }
                 _ => Kind::Blocked("#[verifier::rlimit] without an argument".into()),
             },
-            other => Kind::Blocked(format!("#[verifier::{other}]")),
+            other => match &attr.meta {
+                Meta::Path(_) | Meta::List(_) => {
+                    let text = source.slice(&source.range(attr).unwrap_or(0..0));
+                    match text
+                        .strip_prefix("#[")
+                        .and_then(|rest| rest.strip_suffix(']'))
+                    {
+                        Some(inner) if !text.contains("//") => {
+                            Kind::Cfg(format!("#[cfg_attr(verus_keep_ghost, {})]", inner.trim()))
+                        }
+                        _ => Kind::Blocked(format!("#[verifier::{other}]")),
+                    }
+                }
+                Meta::NameValue(_) => Kind::Blocked(format!("#[verifier::{other}]")),
+            },
         },
         Some("verifier" | "verus") => {
             Kind::Blocked(source.slice(&source.range(attr).unwrap_or(0..0)).into())

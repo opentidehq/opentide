@@ -272,6 +272,9 @@ impl<'a> Converter<'a> {
                         first_other.get_or_insert(range.start);
                     }
                 }
+                Kind::Cfg(text) => {
+                    edits.push(Edit::replace(range, text));
+                }
                 Kind::Verify(arg) => verify.push((arg, range)),
                 Kind::Blocked(what) => {
                     return unhandled(format!("`{what}`: not written outside verus! yet"));
@@ -474,7 +477,12 @@ impl<'a> Converter<'a> {
         };
         match plain_rust(&text, shape) {
             None => Ok(text),
-            Some(why) => unhandled(why),
+            Some(why) => {
+                if std::env::var_os("VERUS_MIGRATE_DUMP").is_some() {
+                    eprintln!("dump: {why}\n{text}\n----");
+                }
+                unhandled(why)
+            }
         }
     }
 
@@ -706,7 +714,10 @@ impl<'a> Converter<'a> {
         let mut body = Body::new(src, self.ctx, parts.self_name.clone());
         body.ghost_names.extend(ghost_names);
         body.ghost_result = result_tuple.map(|tuple| tuple.elems.len());
-        body.rewrite(parts.block);
+        // The body of a trusted function is plain Rust, whatever it holds.
+        if !read.verify.iter().any(|arg| attr::is_external(arg)) {
+            body.rewrite(parts.block);
+        }
         if let Some(why) = body.blockers.first() {
             return unhandled(why.clone());
         }

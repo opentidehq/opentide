@@ -33,7 +33,7 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use convert::{Converter, Dest, Finding, first_trivia};
 use source::Source;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use verus_syn::{Item, ItemMacro, MacroDelimiter};
 use world::{Ctx, Refs};
@@ -55,6 +55,11 @@ pub struct MigrateArgs {
     /// it where it is
     #[arg(long, value_name = "FILE")]
     pub world: Vec<PathBuf>,
+    /// What a crate sees, `CRATE=DEP,DEP`: a name is read in the crate that
+    /// defines it and the crates that depend on it, never in a sibling.
+    /// With no `--dep` every crate sees every crate
+    #[arg(long, value_name = "CRATE=DEP,..")]
+    pub dep: Vec<String>,
     /// Print what would change and why items stay; write nothing
     #[arg(long)]
     pub dry_run: bool,
@@ -97,27 +102,85 @@ struct Outcome {
     refs: Refs,
 }
 
+/// A file's text and the crate it belongs to.
+#[derive(Debug, Clone, Copy)]
+pub struct Unit<'a> {
+    /// The crate: names are looked up in it and in the crates it sees.
+    pub krate: &'a str,
+    /// The text.
+    pub text: &'a str,
+}
+
+/// Which crates each crate sees (the crates it depends on); a crate sees
+/// itself, and one with no entry sees every crate.
+pub type Visible = BTreeMap<String, BTreeSet<String>>;
+
+fn sees(visible: &Visible, from: &str, to: &str) -> bool {
+    from == to || visible.get(from).is_none_or(|crates| crates.contains(to))
+}
+
+/// Migrates several files of one crate together: see [`migrate_scoped`].
+pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
+    let texts: Vec<Unit<'_>> = texts.iter().map(|text| Unit { krate: "", text }).collect();
+    let world: Vec<Unit<'_>> = world.iter().map(|text| Unit { krate: "", text }).collect();
+    migrate_scoped(&texts, &world, &Visible::new())
+}
+
+/// The definitions of the crates in view of `krate`: its own, which win,
+/// over those of the crates it sees.
+fn view(ctxs: &BTreeMap<String, Ctx>, visible: &Visible, krate: &str) -> Ctx {
+    let mut view = Ctx::default();
+    for (other, ctx) in ctxs {
+        if other != krate && sees(visible, krate, other) {
+            view.overlay(ctx);
+        }
+    }
+    if let Some(own) = ctxs.get(krate) {
+        view.overlay(own);
+    }
+    view
+}
+
 /// Migrates several files together: what a function or struct needs of its
 /// callers is read from all of them, and from `world`, which is never
 /// changed. A name that cannot move (its function or struct stays, or code
 /// that stays uses it) is taken out of the set and every file is converted
-/// again, until the set holds still.
-pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
-    let mut ctx = Ctx::default();
-    for text in texts {
-        for items in block_items(text)? {
-            ctx.index(&items);
+/// again, until the set holds still. A name is read in the crate that
+/// defines it and the crates that see it, and nowhere else.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixpoint: index, convert every file, take out what cannot move, again"
+)]
+pub fn migrate_scoped(
+    texts: &[Unit<'_>],
+    world: &[Unit<'_>],
+    visible: &Visible,
+) -> Result<Vec<Migrated>> {
+    let mut ctxs: BTreeMap<String, Ctx> = BTreeMap::new();
+    for unit in texts.iter().chain(world) {
+        let file = verus_syn::parse_file(unit.text).context("parse the file")?;
+        ctxs.entry(unit.krate.to_string())
+            .or_default()
+            .index_plain(&file.items);
+    }
+    for unit in texts {
+        for items in block_items(unit.text)? {
+            ctxs.entry(unit.krate.to_string())
+                .or_default()
+                .index(&items);
         }
     }
-    let mut world_refs = Refs::default();
-    for text in world {
-        let blocks = block_items(text)?;
+    let mut world_refs: Vec<(String, Refs)> = Vec::new();
+    for unit in world {
+        let blocks = block_items(unit.text)?;
         // What the file defines itself is its own: a `Memo { .. }` there is
         // not ours, and nor is a call of its own `word_end`.
         let mut own = Refs::default();
         let mut file_refs = Refs::default();
         for items in &blocks {
-            ctx.index_world(items);
+            ctxs.entry(unit.krate.to_string())
+                .or_default()
+                .index_world(items);
             for item in items {
                 own.merge(Refs::defined_by(item));
                 file_refs.merge(Refs::of_item(item));
@@ -127,12 +190,16 @@ pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
         file_refs
             .literals
             .retain(|name| !own.literals.contains(name));
-        world_refs.merge(file_refs);
+        world_refs.push((unit.krate.to_string(), file_refs));
     }
     loop {
+        let views: BTreeMap<&str, Ctx> = texts
+            .iter()
+            .map(|unit| (unit.krate, view(&ctxs, visible, unit.krate)))
+            .collect();
         let mut outcomes = Vec::new();
-        for text in texts {
-            outcomes.push(migrate_one(text, &ctx)?);
+        for unit in texts {
+            outcomes.push(migrate_one(unit.text, &views[unit.krate])?);
         }
         if std::env::var_os("VERUS_MIGRATE_TRACE").is_some() {
             for outcome in &outcomes {
@@ -149,32 +216,55 @@ pub fn migrate_files(texts: &[&str], world: &[&str]) -> Result<Vec<Migrated>> {
             }
             eprintln!("trace: ---");
         }
-        let mut failed = BTreeSet::new();
-        let mut refs = Refs::default();
-        refs.merge(Refs {
-            calls: world_refs.calls.clone(),
-            literals: world_refs.literals.clone(),
-        });
-        for outcome in &mut outcomes {
-            failed.extend(std::mem::take(&mut outcome.failed));
-            refs.merge(std::mem::take(&mut outcome.refs));
+        let mut next = ctxs.clone();
+        // What stays in its own crate takes its name out of the set.
+        for (unit, outcome) in texts.iter().zip(&outcomes) {
+            if let Some(ctx) = next.get_mut(unit.krate) {
+                for name in &outcome.failed {
+                    ctx.stick(name);
+                    ctx.structs.remove(name);
+                }
+            }
         }
-        let mut next = ctx.clone();
-        let gone: Vec<String> = next
-            .with_fns
-            .keys()
-            .filter(|name| failed.contains(*name) || refs.calls.contains(*name))
-            .cloned()
-            .collect();
-        for name in gone {
-            next.stick(&name);
+        // What code that stays calls or builds takes its name out of the
+        // set of every crate that code sees.
+        let sources = texts
+            .iter()
+            .zip(&outcomes)
+            .map(|(unit, outcome)| (unit.krate.to_string(), &outcome.refs))
+            .chain(world_refs.iter().map(|(krate, refs)| (krate.clone(), refs)));
+        for (from, refs) in sources {
+            for (krate, ctx) in &mut next {
+                if !sees(visible, &from, krate) {
+                    continue;
+                }
+                let shadowed = |own: &Ctx, name: &str| {
+                    *krate != from
+                        && (own.with_fns.contains_key(name)
+                            || own.stuck.contains_key(name)
+                            || own.structs.contains_key(name))
+                };
+                let own = ctxs.get(&from);
+                let gone: Vec<String> = ctx
+                    .with_fns
+                    .keys()
+                    .filter(|name| {
+                        refs.calls.contains(*name) && !own.is_some_and(|o| shadowed(o, name))
+                    })
+                    .cloned()
+                    .collect();
+                for name in gone {
+                    ctx.stick(&name);
+                }
+                ctx.structs.retain(|name, _| {
+                    !refs.literals.contains(name) || own.is_some_and(|o| shadowed(o, name))
+                });
+            }
         }
-        next.structs
-            .retain(|name, _| !failed.contains(name) && !refs.literals.contains(name));
-        if next == ctx {
+        if next == ctxs {
             return Ok(outcomes.into_iter().map(|o| o.migrated).collect());
         }
-        ctx = next;
+        ctxs = next;
     }
 }
 
@@ -502,7 +592,38 @@ fn crate_root(file: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The name of the crate holding `file`, from the nearest `Cargo.toml`.
+fn crate_name(file: &Path) -> String {
+    let Ok(mut dir) = file.canonicalize() else {
+        return String::new();
+    };
+    dir.pop();
+    loop {
+        if let Ok(manifest) = std::fs::read_to_string(dir.join("Cargo.toml")) {
+            let mut in_package = false;
+            for line in manifest.lines() {
+                let line = line.trim();
+                if line.starts_with('[') {
+                    in_package = line == "[package]";
+                } else if in_package
+                    && let Some(rest) = line.strip_prefix("name")
+                    && let Some(value) = rest.trim_start().strip_prefix('=')
+                {
+                    return value.trim().trim_matches('"').to_string();
+                }
+            }
+        }
+        if !dir.pop() {
+            return String::new();
+        }
+    }
+}
+
 /// Runs `cargo xtask verus-migrate`: whether every item moved.
+#[expect(
+    clippy::too_many_lines,
+    reason = "read the files, migrate them, write the crate roots, print what stayed"
+)]
 pub fn run(args: &MigrateArgs) -> Result<bool> {
     let mut all_moved = true;
     let mut texts = Vec::new();
@@ -511,7 +632,7 @@ pub fn run(args: &MigrateArgs) -> Result<bool> {
             std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?,
         );
     }
-    let mut world = Vec::new();
+    let mut world: Vec<(PathBuf, String)> = Vec::new();
     for file in &args.world {
         let canonical = file.canonicalize().ok();
         // A file of the run is not also its own world.
@@ -522,13 +643,37 @@ pub fn run(args: &MigrateArgs) -> Result<bool> {
         {
             continue;
         }
-        world.push(
+        world.push((
+            file.clone(),
             std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?,
+        ));
+    }
+    let mut visible = Visible::new();
+    for dep in &args.dep {
+        let (krate, list) = dep
+            .split_once('=')
+            .with_context(|| format!("--dep {dep}: expected CRATE=DEP,DEP"))?;
+        visible.insert(
+            krate.to_string(),
+            list.split(',')
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect(),
         );
     }
-    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let world_refs: Vec<&str> = world.iter().map(String::as_str).collect();
-    let migrated = migrate_files(&text_refs, &world_refs)?;
+    let crates: Vec<String> = args.files.iter().map(|f| crate_name(f)).collect();
+    let world_crates: Vec<String> = world.iter().map(|(f, _)| crate_name(f)).collect();
+    let text_units: Vec<Unit<'_>> = texts
+        .iter()
+        .zip(&crates)
+        .map(|(text, krate)| Unit { krate, text })
+        .collect();
+    let world_units: Vec<Unit<'_>> = world
+        .iter()
+        .zip(&world_crates)
+        .map(|((_, text), krate)| Unit { krate, text })
+        .collect();
+    let migrated = migrate_scoped(&text_units, &world_units, &visible)?;
     let mut results: Vec<(PathBuf, String, Migrated)> = args
         .files
         .iter()

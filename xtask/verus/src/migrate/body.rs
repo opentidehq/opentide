@@ -125,6 +125,7 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// The exits of `expr`, which is returned.
     fn result_tail(&mut self, expr: &Expr, in_block: bool) {
         match expr {
             Expr::If(node) => {
@@ -518,15 +519,15 @@ impl Body<'_> {
         };
         let inputs = ranges
             .iter()
-            .zip(args)
             .zip(&flags)
-            .filter(|(_, ghost)| **ghost)
-            .map(|((range, arg), _)| {
+            .enumerate()
+            .filter(|(_, (_, ghost))| **ghost)
+            .map(|(at, (range, _))| {
                 let text = self.src.slice(range).to_string();
-                if Self::is_wrapper_call(arg) {
-                    text
-                } else {
+                if shape.is_ref_arg(at, method) {
                     format!("Tracked({text})")
+                } else {
+                    text
                 }
             })
             .collect();
@@ -770,10 +771,14 @@ impl Body<'_> {
             {
                 site.outputs = Some(self.src.slice(&last_range).to_string());
             }
+            // The ghost value bound by name: it stays a `Ghost<T>`.
+            verus_syn::Pat::Ident(_) => {
+                site.outputs = Some(self.src.slice(&last_range).to_string());
+            }
             _ => {
                 self.block_at(
                     pat,
-                    "a call that returns a ghost value, bound by a pattern whose last part is neither `Ghost(..)` nor `_`",
+                    "a call that returns a ghost value, bound by a pattern whose last part is neither `Ghost(..)`, a name nor `_`",
                 );
                 return;
             }
@@ -883,7 +888,9 @@ impl Body<'_> {
         if !self.ctx.is_ghost_field(&name) {
             return false;
         }
-        if self.ctx.is_only_ghost_field(&name) {
+        if self.ctx.is_only_ghost_field(&name) || Self::is_wrapper_call(&assign.right) {
+            // A ghost field of one struct is an exec field of another, but
+            // only the ghost one is assigned a `Ghost(..)`.
             return true;
         }
         self.block_at(
@@ -1106,7 +1113,9 @@ impl<'ast> Visit<'ast> for Body<'_> {
             attr::Kind::Verify(name) => {
                 self.block(format!("`#[verifier::{name}]` inside the body"));
             }
-            attr::Kind::Blocked(what) => self.block(format!("`{what}` inside the body")),
+            attr::Kind::Blocked(what) | attr::Kind::Cfg(what) => {
+                self.block(format!("`{what}` inside the body"));
+            }
             attr::Kind::Doc | attr::Kind::Keep => {}
         }
     }
@@ -1158,7 +1167,9 @@ impl<'ast> Visit<'ast> for Body<'_> {
 impl Body<'_> {
     fn check_loop_attrs(&mut self, attrs: &[verus_syn::Attribute]) {
         for attr in attrs {
-            if let attr::Kind::Verify(_) | attr::Kind::Blocked(_) = attr::classify(self.src, attr) {
+            if let attr::Kind::Verify(_) | attr::Kind::Blocked(_) | attr::Kind::Cfg(_) =
+                attr::classify(self.src, attr)
+            {
                 self.block("a `#[verifier::..]` attribute on a loop");
             }
         }
@@ -1180,7 +1191,7 @@ impl<'b, 'a> ResultExits<'b, 'a> {
 impl<'ast> Visit<'ast> for ResultExits<'_, '_> {
     fn visit_expr_return(&mut self, node: &'ast verus_syn::ExprReturn) {
         match &node.expr {
-            Some(expr) => self.body.result_exit(expr, false),
+            Some(expr) => self.body.result_tail(expr, false),
             None => self
                 .body
                 .block("a `return` with no value in a function with a ghost result"),

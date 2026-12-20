@@ -40,6 +40,46 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// Puts `other`'s definitions over this one's: a name `other` defines, as
+    /// a function that may move, one that stays or a struct, replaces what this
+    /// holds under the name.
+    pub fn overlay(&mut self, other: &Self) {
+        for name in other.with_fns.keys().chain(other.stuck.keys()) {
+            self.with_fns.remove(name);
+            self.stuck.remove(name);
+        }
+        for name in other.structs.keys() {
+            self.structs.remove(name);
+        }
+        self.with_fns.extend(other.with_fns.clone());
+        self.stuck.extend(other.stuck.clone());
+        self.structs.extend(other.structs.clone());
+        self.conflicts.extend(other.conflicts.iter().cloned());
+        self.exec_fields.extend(other.exec_fields.iter().cloned());
+    }
+
+    /// Notes the exec fields of the structs outside `verus!`: a field of
+    /// one is never ghost.
+    pub fn index_plain(&mut self, items: &[Item]) {
+        for item in items {
+            match item {
+                Item::Struct(data) => {
+                    for field in &data.fields {
+                        if let Some(name) = &field.ident {
+                            self.exec_fields.insert(name.to_string());
+                        }
+                    }
+                }
+                Item::Mod(module) => {
+                    if let Some((_, inner)) = &module.content {
+                        self.index_plain(inner);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Adds what the items of one `verus!` block hold.
     pub fn index(&mut self, items: &[Item]) {
         for item in items {
@@ -234,9 +274,10 @@ impl FnShape {
     }
 }
 
-/// A parameter written `name: &mut Ghost<T>`: a ghost counter, passed on and
-/// assigned through, which a `with` clause takes as `Tracked(name):
-/// Tracked<&mut Ghost<T>>`. The name.
+/// A parameter written `name: &mut Ghost<T>` (a ghost counter, passed on and
+/// assigned through) or `name: Ghost<T>`, bound by name, which a `with`
+/// clause takes as `Tracked(name): Tracked<&mut Ghost<T>>` (`Tracked<Ghost<T>>`):
+/// the value is passed as it is, and the body reads it as it did. The name.
 pub fn ghost_ref_param(arg: &verus_syn::FnArg) -> Option<String> {
     if arg.tracked.is_some() {
         return None;
@@ -247,11 +288,14 @@ pub fn ghost_ref_param(arg: &verus_syn::FnArg) -> Option<String> {
     let Pat::Ident(name) = &*typed.pat else {
         return None;
     };
-    let Type::Reference(reference) = &*typed.ty else {
-        return None;
+    let ghost = match &*typed.ty {
+        Type::Reference(reference) => {
+            reference.mutability.is_some() && wrapper_of(&reference.elem) == Some("Ghost")
+        }
+        // `g: Ghost<T>`, bound by name: the whole `Ghost<T>` is passed.
+        other => wrapper_of(other) == Some("Ghost"),
     };
-    (reference.mutability.is_some() && wrapper_of(&reference.elem) == Some("Ghost"))
-        .then(|| name.ident.to_string())
+    ghost.then(|| name.ident.to_string())
 }
 
 /// The names of a struct's ghost fields, when it has some and all of them

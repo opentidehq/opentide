@@ -7,7 +7,10 @@
     reason = "a test: a panic is a failed test"
 )]
 
-use xtask_verus::migrate::{Migrated, migrate_files, migrate_source, with_hygiene};
+use std::collections::BTreeSet;
+use xtask_verus::migrate::{
+    Migrated, Unit, Visible, migrate_files, migrate_scoped, migrate_source, with_hygiene,
+};
 
 const PRELUDE: &str = "use vstd::prelude::*;\n\n";
 
@@ -236,10 +239,10 @@ fn ghost_items_stay_in_one_contract_block_in_order() {
 #[test]
 fn what_the_tool_cannot_write_stays_and_is_reported() {
     let migrated = run(concat!(
-        "fn ghost_arg(x: u8, g: Ghost<int>) -> u8 {\n    x\n}\n\n",
+        "fn ghost_arg(x: u8, g: Tracked<int>) -> u8 {\n    x\n}\n\n",
         "fn view(v: &Vec<u8>) -> usize {\n    let n = v@.len();\n    v.len()\n}\n\n",
         "fn quantified(v: &Vec<u8>) {\n    let k = forall|i: int| i == i;\n}\n\n",
-        "#[verifier::nonlinear]\nfn odd(x: u8) -> u8 {\n    x\n}\n\n",
+        "#[verus::internal(spec)]\nfn odd(x: u8) -> u8 {\n    x\n}\n\n",
         "struct WithGhost(u8, Ghost<int>);\n\n",
         "impl core::fmt::Display for WithGhost {\n    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {\n        Ok(())\n    }\n}\n\n",
         "fn fine() -> u8 {\n    1\n}\n",
@@ -266,7 +269,7 @@ fn what_the_tool_cannot_write_stays_and_is_reported() {
     );
     assert!(
         why.iter()
-            .any(|(w, y)| *w == "fn odd" && y.contains("nonlinear")),
+            .any(|(w, y)| *w == "fn odd" && y.contains("internal")),
         "{why:?}"
     );
     assert!(why.iter().any(|(w, _)| *w == "struct WithGhost"), "{why:?}");
@@ -274,12 +277,21 @@ fn what_the_tool_cannot_write_stays_and_is_reported() {
     let text = &migrated.text;
     // What stays is untouched, in the contract block; what moved is outside it.
     let block = text.find("verus! {").unwrap();
-    assert!(text[block..].contains("fn ghost_arg(x: u8, g: Ghost<int>) -> u8 {"));
+    assert!(text[block..].contains("fn ghost_arg(x: u8, g: Tracked<int>) -> u8 {"));
     assert!(text[block..].contains("let n = v@.len();"));
     assert!(text[..block].contains("#[verus_verify]\nfn fine() -> u8 {"));
     // `fine`, and the `Display` impl: a trait impl moves like any other.
     assert_eq!(migrated.moved, 2);
     assert_plain_outside(text);
+}
+
+#[test]
+fn a_verifier_attribute_without_a_verify_argument_is_a_cfg_attr() {
+    let text = out("#[verifier::loop_isolation(false)]\nfn f(x: u8) -> u8 {\n    x\n}\n");
+    assert_eq!(
+        text,
+        "#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]\n#[verus_verify]\nfn f(x: u8) -> u8 {\n    x\n}\n"
+    );
 }
 
 #[test]
@@ -495,7 +507,7 @@ fn ghost_parameters_become_a_with_clause_and_their_calls_proof_with() {
 fn a_caller_that_stays_keeps_the_function_it_passes_ghosts_to() {
     let migrated = run(concat!(
         "fn scan(x: u8, Ghost(t): Ghost<Seq<u8>>) -> u8 {\n    x\n}\n\n",
-        "#[verifier::nonlinear]\nfn caller(x: u8) -> u8 {\n    scan(x, Ghost(Seq::empty()))\n}\n",
+        "#[verus::internal(spec)]\nfn caller(x: u8) -> u8 {\n    scan(x, Ghost(Seq::empty()))\n}\n",
     ));
     let text = &migrated.text;
     let block = text.find("verus! {").unwrap();
@@ -641,6 +653,55 @@ fn the_exec_part_of_a_ghost_result_is_its_field_zero() {
         "{text}"
     );
     assert_plain_outside(&text);
+}
+
+#[test]
+fn a_ghost_parameter_bound_by_name_keeps_its_name_and_type() {
+    let text = out(concat!(
+        "fn seek(x: u8, g: Ghost<int>) -> (r: u8)\n    requires\n        g@ > 0,\n{\n    x\n}\n\n",
+        "fn call(x: u8) -> u8 {\n    seek(x, Ghost(3))\n}\n",
+    ));
+    assert!(
+        text.contains("#[verus_spec(r => with Tracked(g): Tracked<Ghost<int>> requires g@ > 0)]\nfn seek(x: u8) -> u8 {"),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof_with! { Tracked(Ghost(3)) }\n    seek(x)"),
+        "{text}"
+    );
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn a_name_is_read_in_the_crates_that_see_it_only() {
+    let callee = format!(
+        "{PRELUDE}verus! {{\n\nfn scan(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    x\n}}\n\n}}\n"
+    );
+    // A sibling crate has a `scan` of its own, called with a ghost argument
+    // from code that stays: it is not this crate's.
+    let sibling = format!(
+        "{PRELUDE}verus! {{\n\nfn other(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    scan(x, reads)\n}}\n\n}}\n"
+    );
+    let texts = [Unit {
+        krate: "a",
+        text: &callee,
+    }];
+    let world = [Unit {
+        krate: "b",
+        text: &sibling,
+    }];
+    let mut visible = Visible::new();
+    visible.insert("a".into(), BTreeSet::new());
+    visible.insert("b".into(), BTreeSet::new());
+    assert_eq!(
+        migrate_scoped(&texts, &world, &visible).unwrap()[0].moved,
+        1
+    );
+    visible.insert("b".into(), BTreeSet::from(["a".to_string()]));
+    assert_eq!(
+        migrate_scoped(&texts, &world, &visible).unwrap()[0].moved,
+        0
+    );
 }
 
 #[test]
