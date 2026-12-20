@@ -201,11 +201,18 @@ impl<'a> Converter<'a> {
             Item::Enum(data) => {
                 let what = format!("enum {}", data.ident);
                 let head = self.head(&data.vis, &data.enum_token);
+                // `#[verus_verify]` gives an enum `is`, not the `->` accessors
+                // of `verus!`: a file that reads a variant's field with `->`
+                // keeps the enum.
+                let arrows = data.variants.iter().any(|v| {
+                    !v.fields.is_empty()
+                        && self.src.text.contains(&format!("->{}_", v.ident))
+                });
                 match self.data(
                     &data.attrs,
                     range,
                     head,
-                    matches!(data.mode, verus_syn::DataMode::Default),
+                    matches!(data.mode, verus_syn::DataMode::Default) && !arrows,
                     || data.variants.iter().any(|v| fields_have_ghost(&v.fields)),
                     Vec::new(),
                     Shape::Item,

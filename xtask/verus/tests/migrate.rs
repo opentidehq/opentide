@@ -745,3 +745,14 @@ fn invariant_except_break_follows_invariant_in_a_loop_attribute() {
     );
     assert_plain_outside(&text);
 }
+
+#[test]
+fn an_enum_read_with_arrow_accessors_stays() {
+    let text = out("pub enum Plan {\n    Whole,\n    Cut { kept: usize },\n}\n\n\
+        pub fn f(p: Plan) -> (r: usize)\n    ensures p is Cut ==> r == p->Cut_kept,\n{\n    0\n}\n");
+    assert!(text.contains("pub enum Plan"), "{text}");
+    assert!(
+        !text.contains("#[verus_verify]\npub enum Plan"),
+        "an enum read with `->` stays in verus!: {text}"
+    );
+}
