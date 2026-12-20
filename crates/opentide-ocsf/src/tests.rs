@@ -168,6 +168,35 @@ fn a_scalar_has_no_children() {
 }
 
 #[test]
+fn first_miss_is_the_segment_resolve_fails_at() {
+    // Every path: the verdict and the index are `resolve`'s, with no error built.
+    for path in [
+        "class_uid",
+        "src_endpoint.ip",
+        "actor.user.name",
+        "unmapped.a.b",
+        "class_uidd",
+        "src_endpoint.ipp",
+        "actor.usr.name",
+        "src_endpont.ip",
+        "frobnicate",
+        "class_uid.x",
+        "src_endpoint.ip.x",
+        "",
+        "src_endpoint.",
+        ".ip",
+    ] {
+        assert_eq!(
+            first_miss(path),
+            resolve(path).err().map(|e| e.segment_index),
+            "{path:?}"
+        );
+    }
+    assert_eq!(first_miss("src_endpoint.ipp"), Some(1));
+    assert_eq!(first_miss("src_endpoint.ip"), None);
+}
+
+#[test]
 fn an_empty_segment_is_not_an_attribute() {
     assert!(resolve("").is_err());
     assert!(resolve("src_endpoint.").is_err());

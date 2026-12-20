@@ -224,6 +224,21 @@ pub struct PathError {
     pub suggestion: Option<String>,
 }
 
+/// Where a path's descent through the schema stopped.
+struct Miss {
+    index: usize,
+    container: Container,
+    parent_is_scalar: bool,
+}
+
+/// What a path that resolves reached.
+struct Descent {
+    attribute: &'static Attribute,
+    kind: ValueKind,
+    container: Container,
+    free_form: bool,
+}
+
 fn catalog_data() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -463,9 +478,10 @@ pub fn near_miss<'a>(
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
     let limit = if segment.len() >= 16 { 2 } else { 1 };
+    let lowered = segment.to_lowercase();
     let near = candidates.into_iter().filter(|candidate| {
         candidate.len().abs_diff(segment.len()) <= limit
-            && strsim::osa_distance(&candidate.to_lowercase(), &segment.to_lowercase()) <= limit
+            && strsim::osa_distance(&candidate.to_lowercase(), &lowered) <= limit
     });
     opentide_core::suggest::best(segment, near)
 }
@@ -477,6 +493,13 @@ pub fn near_miss<'a>(
 /// [`PathError`] names the first segment that is not in the schema, with the near miss of it.
 pub fn resolve(path: &str) -> Result<Resolved, PathError> {
     catalog().resolve(path)
+}
+
+/// The index of the first segment of `path` that is not in the schema, `None` when it resolves:
+/// [`resolve`]'s verdict without the [`PathError`] (see [`Catalog::first_miss`]).
+#[must_use]
+pub fn first_miss(path: &str) -> Option<usize> {
+    catalog().first_miss(path)
 }
 
 /// The attributes directly under `path`, for completion: `""` is the event root, otherwise the
@@ -519,40 +542,78 @@ impl Catalog {
     /// [`PathError`] names the first segment that is not in the schema.
     pub fn resolve(&'static self, path: &str) -> Result<Resolved, PathError> {
         let segments: Vec<&str> = path.split('.').collect();
+        match self.descend(segments.iter().copied()) {
+            Ok(found) => Ok(Resolved {
+                path: path.to_owned(),
+                attribute: found.attribute,
+                kind: found.kind,
+                container: found.container,
+                free_form: found.free_form,
+            }),
+            Err(miss) => {
+                Err(self.error(&segments, miss.index, miss.container, miss.parent_is_scalar))
+            }
+        }
+    }
+
+    /// The index of the first segment of `path` the schema lacks, or `None` when the path
+    /// resolves. [`Catalog::resolve`] without its [`PathError`]: no near-miss search, no
+    /// allocation, for a caller that decides from the segment alone whether the miss matters.
+    #[must_use]
+    pub fn first_miss(&'static self, path: &str) -> Option<usize> {
+        self.descend(path.split('.')).err().map(|miss| miss.index)
+    }
+
+    /// Walks `segments` from the event root, through the type of each attribute reached.
+    fn descend<'a>(
+        &'static self,
+        segments: impl Iterator<Item = &'a str>,
+    ) -> Result<Descent, Miss> {
         let mut container = Container::Root;
         let mut attribute: Option<&'static Attribute> = None;
         let mut kind = ValueKind::Json;
-        for (i, segment) in segments.iter().enumerate() {
+        for (i, segment) in segments.enumerate() {
             if let Some(parent) = attribute {
                 // Descend through the type of the attribute reached so far.
                 match kind {
                     ValueKind::Object(name) => container = Container::Object(name),
                     ValueKind::Json => {
-                        return Ok(Resolved {
-                            path: path.to_owned(),
+                        return Ok(Descent {
                             attribute: parent,
                             kind: ValueKind::Json,
                             container,
                             free_form: true,
                         });
                     }
-                    _ => return Err(self.error(&segments, i, container, true)),
+                    _ => {
+                        return Err(Miss {
+                            index: i,
+                            container,
+                            parent_is_scalar: true,
+                        });
+                    }
                 }
             }
+            let miss = Miss {
+                index: i,
+                container,
+                parent_is_scalar: false,
+            };
             if !self.has(container, segment) {
-                return Err(self.error(&segments, i, container, false));
+                return Err(miss);
             }
-            let found = self.attribute(segment);
-            let Some(found) = found else {
-                return Err(self.error(&segments, i, container, false));
+            let Some(found) = self.attribute(segment) else {
+                return Err(miss);
             };
             kind = self.kind_of(found);
             attribute = Some(found);
         }
-        let attribute =
-            attribute.ok_or_else(|| self.error(&segments, 0, Container::Root, false))?;
-        Ok(Resolved {
-            path: path.to_owned(),
+        let attribute = attribute.ok_or(Miss {
+            index: 0,
+            container: Container::Root,
+            parent_is_scalar: false,
+        })?;
+        Ok(Descent {
             attribute,
             kind,
             container,

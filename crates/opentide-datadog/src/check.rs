@@ -193,7 +193,10 @@ impl Walker<'_> {
                     child.as_node().and_then(|_| source.get(start..start + len))
                 });
                 self.tags_field = field == Some("tags");
-                with_ast(node, |n: ast::FieldClause| self.ocsf_clause(&n, field));
+                // Only an `@ocsf.*` field is checked: the prefix first, before any typed node.
+                if field.is_some_and(|f| f.starts_with(ocsf::PREFIX)) {
+                    with_ast(node, |n: ast::FieldClause| self.ocsf_clause(&n, field));
+                }
             }
             K::TAG_KEY => with_ast(node, |n: ast::TagKey| self.tag_key(&n, parent)),
             K::ATTRIBUTE => self.ocsf_attribute(node),
@@ -251,7 +254,7 @@ impl Walker<'_> {
         let (Some(field), Some(value)) = (field, clause.value()) else {
             return;
         };
-        if !field.starts_with("@ocsf.") {
+        if !field.starts_with(ocsf::PREFIX) {
             return;
         }
         for issue in ocsf::value_issues(field, &value, self.source) {

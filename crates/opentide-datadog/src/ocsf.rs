@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 /// The prefix of an OCSF attribute.
-const PREFIX: &str = "@ocsf.";
+pub(crate) const PREFIX: &str = "@ocsf.";
 
 /// Paths Datadog's own content uses under `ocsf` that neither OCSF nor a pipeline's targets name
 /// (`@ocsf.metadata.environment.ide_flavor` in the `ide_shepherd` integration's dashboards, which
@@ -105,11 +105,22 @@ fn pipeline_paths() -> &'static HashSet<String> {
     })
 }
 
+/// `path` up to and including its `index`th dot-separated segment (the whole path when it has no
+/// more): the slice a pipeline path is looked up by, with no joined copy.
+fn through_segment(path: &str, index: usize) -> &str {
+    path.match_indices('.')
+        .nth(index)
+        .and_then(|(end, _)| path.get(..end))
+        .unwrap_or(path)
+}
+
 /// `datadog_ocsf_attribute` for the attribute `text` at `range`, when it is neither in the
 /// schema nor set by one of Datadog's own pipelines.
 pub(crate) fn attribute_issue(text: &str, range: TextRange) -> Option<Issue> {
     let path = path_of(text)?;
-    let error = opentide_ocsf::resolve(path).err()?;
+    // The segment that failed decides whether the path is spared, so the verdict is read first,
+    // with no near-miss search: most findings are spared, and none of them needs a suggestion.
+    let missed = opentide_ocsf::first_miss(path)?;
     let extension = |root: &&str| {
         path == *root
             || path
@@ -119,14 +130,12 @@ pub(crate) fn attribute_issue(text: &str, range: TextRange) -> Option<Issue> {
     // A pipeline path outside the schema is a name Datadog writes, and OCSF does not govern what
     // lies beneath it: the path up to the segment that failed decides, so `tmp_org` and
     // `tmp_org.anything` are spared, and `src_endpoint.ipp` (under a schema object) is not.
-    let failed = path
-        .split('.')
-        .take(error.segment_index + 1)
-        .collect::<Vec<_>>()
-        .join(".");
-    if pipeline_paths().contains(failed.as_str()) || DATADOG_EXTENSIONS.iter().any(extension) {
+    if pipeline_paths().contains(through_segment(path, missed))
+        || DATADOG_EXTENSIONS.iter().any(extension)
+    {
         return None;
     }
+    let error = opentide_ocsf::resolve(path).err()?;
     let version = opentide_ocsf::catalog().version();
     let segment = &error.segment;
     let place = match (error.parent, error.parent_is_scalar) {
@@ -462,6 +471,23 @@ mod tests {
                     .all(|f| !f.code.starts_with("datadog_ocsf")),
             "{source}"
         );
+    }
+
+    #[test]
+    fn through_segment_cuts_at_the_dot_after_the_segment() {
+        use super::through_segment;
+        assert_eq!(through_segment("a.b.c", 0), "a");
+        assert_eq!(through_segment("a.b.c", 1), "a.b");
+        assert_eq!(through_segment("a.b.c", 2), "a.b.c");
+        assert_eq!(through_segment("a", 0), "a");
+        assert_eq!(through_segment("a.b", 5), "a.b");
+    }
+
+    #[test]
+    fn a_spared_path_is_still_spared_and_a_miss_under_an_object_still_reported() {
+        // An extension path is spared whatever lies beneath it; a miss under a schema object is not.
+        clean("@ocsf.metadata.environment.ide_flavor:x");
+        assert_eq!(ocsf("@ocsf.src_endpoint.ipp:1").len(), 1);
     }
 
     // ---- datadog_ocsf_attribute ------------------------------------------------------------
