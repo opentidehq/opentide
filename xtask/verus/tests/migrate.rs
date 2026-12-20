@@ -548,9 +548,9 @@ fn a_ghost_counter_parameter_stays_and_says_why() {
 
 #[test]
 fn invariant_except_break_follows_invariant_in_a_loop_attribute() {
-    let text = out(concat!(
+    let text = out(
         "fn f(n: usize) -> usize {\n    let mut i = 0;\n    while i < n\n        invariant_except_break\n            i <= n,\n        invariant\n            i < 100,\n            n < 200,\n        decreases n - i,\n    {\n        i += 1;\n    }\n    i\n}\n",
-    ));
+    );
     assert!(
         text.contains("invariant\n            i < 100,\n            n < 200,\n        invariant_except_break\n            i <= n,\n        decreases n - i,"),
         "{text}"
