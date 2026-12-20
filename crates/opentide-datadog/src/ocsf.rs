@@ -9,7 +9,7 @@
 //! literal that an enum attribute (`class_uid`, `severity_id`, any `*_id`) cannot take is
 //! `datadog_ocsf_value`. The checks are called from the one walk of `check.rs` and read the nodes
 //! it hands them; they never walk the tree themselves. Wildcards, comparisons and ranges are
-//! never checked as values.
+//! never checked as values, nor are the uids of OCSF's extensions ([`is_extension_uid`]).
 
 use crate::ast;
 use crate::catalog::Sources;
@@ -30,6 +30,35 @@ const PREFIX: &str = "@ocsf.";
 /// OCSF 1.10 lacks), each spared with everything under it. A published query is the evidence for
 /// an entry: add one only for a path Datadog's published queries use.
 const DATADOG_EXTENSIONS: [&str; 1] = ["metadata.environment"];
+
+/// Whether `number` of the event's uid attribute `name` is one OCSF's extensions define, which the
+/// catalogue lacks ([`opentide_ocsf`] reads the core schema only; the Windows, Linux and macOS
+/// extensions and every vendor's are not in it, #4132).
+///
+/// An extension's class is numbered `extension_uid * 100000 + category_uid * 1000 + uid` (the
+/// Windows extension, uid 2, has `registry_key_activity` as class 201001) and its type
+/// `class_uid * 100 + activity_id`; the platform extensions are uids 1 to 3 and a vendor's are
+/// registered from 4 to 999 (`extensions.md` of ocsf-schema). The core schema's classes are four
+/// digits and its types six or seven, so a class from 100000 and a type from 10000000 are an
+/// extension's. An extension's category is defined with an id of 30 or more (the README of
+/// ocsf-schema's `extensions/`: "Category IDs must be >= 30 to avoid collisions with core"; the
+/// core ones are 1 to 8), so a category from 30 is too. Such a value is never reported: whether it
+/// exists is the extension's to say.
+fn is_extension_uid(name: &str, number: i64) -> bool {
+    match name {
+        "class_uid" => number >= EXTENSION_CLASS_UID,
+        "type_uid" => number >= EXTENSION_TYPE_UID,
+        "category_uid" => number >= EXTENSION_CATEGORY_UID,
+        _ => false,
+    }
+}
+
+/// The first `class_uid` of an OCSF extension (extension uid 1, category 0, class 0).
+const EXTENSION_CLASS_UID: i64 = 100_000;
+/// The first `type_uid` of an OCSF extension: [`EXTENSION_CLASS_UID`] times 100.
+const EXTENSION_TYPE_UID: i64 = 10_000_000;
+/// The first `category_uid` an extension defines.
+const EXTENSION_CATEGORY_UID: i64 = 30;
 
 /// The longest enum a message lists whole.
 const LIST_LIMIT: usize = 12;
@@ -238,7 +267,7 @@ fn id_issue(
 ) -> Option<Issue> {
     let name = resolved.name();
     if let Ok(number) = text.parse::<i64>() {
-        if values.iter().any(|v| v.number() == Some(number)) {
+        if values.iter().any(|v| v.number() == Some(number)) || is_extension_uid(name, number) {
             return None;
         }
         return Some(Issue {
@@ -565,6 +594,38 @@ mod tests {
         assert_eq!(ocsf("@ocsf.actor.user.type_id:5").len(), 1);
         assert_eq!(ocsf("@ocsf.type_uid:300201").len(), 0);
         assert_eq!(ocsf("@ocsf.type_uid:300250").len(), 1);
+    }
+
+    #[test]
+    fn an_extension_uid_is_never_reported() {
+        // `win/registry_key_activity` (extension 2, category 1, class 1) and its Create type.
+        for source in [
+            "@ocsf.class_uid:201001",
+            "@ocsf.type_uid:20100101",
+            "@ocsf.class_uid:(201001 OR 100000)",
+            "@ocsf.category_uid:30",
+            "@ocsf.category_uid:200",
+            "@ocsf.type_uid:10000000",
+            "-@ocsf.class_uid:100000",
+        ] {
+            clean(source);
+        }
+    }
+
+    #[test]
+    fn an_extension_uid_is_told_from_a_core_one_at_its_boundary() {
+        // Core classes are four digits, core types six or seven, core categories 1 to 8.
+        assert_eq!(ocsf("@ocsf.class_uid:99999").len(), 1);
+        assert_eq!(ocsf("@ocsf.class_uid:100000").len(), 0);
+        assert_eq!(ocsf("@ocsf.type_uid:9999999").len(), 1);
+        assert_eq!(ocsf("@ocsf.type_uid:10000000").len(), 0);
+        assert_eq!(ocsf("@ocsf.category_uid:29").len(), 1);
+        assert_eq!(ocsf("@ocsf.category_uid:30").len(), 0);
+        // A core value that does not exist is still reported, beside an extension's.
+        assert_eq!(ocsf("@ocsf.class_uid:(201001 OR 9999)").len(), 1);
+        // Another enum of the event is not an extension's by its size.
+        assert_eq!(ocsf("@ocsf.severity_id:100000").len(), 1);
+        assert_eq!(ocsf("@ocsf.activity_id:100000").len(), 1);
     }
 
     #[test]
