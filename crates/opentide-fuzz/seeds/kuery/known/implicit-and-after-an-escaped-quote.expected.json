@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a:b\\\"c d:1",
+    "diagnostics": [
+      {
+        "code": "kuery_parse_error",
+        "severity": "error",
+        "range": "0:8-0:9",
+        "message": "KQL syntax error: KQL has no implicit `and`; `c d` is read as one value, so the `:` after it is unexpected. Join the clauses with `and`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:6 string",
+      "0:7-0:8 string",
+      "0:8-0:9 operator",
+      "0:9-0:10 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

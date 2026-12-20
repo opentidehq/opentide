@@ -1,0 +1,27 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a | | b",
+    "diagnostics": [
+      {
+        "code": "cql_parse_error",
+        "severity": "error",
+        "range": "0:4-0:5",
+        "message": "CQL syntax error near `|`: expected a step"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 string",
+      "0:2-0:3 operator.pipe",
+      "0:4-0:5 operator.pipe",
+      "0:6-0:7 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

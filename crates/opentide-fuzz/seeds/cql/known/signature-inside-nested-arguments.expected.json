@@ -1,0 +1,42 @@
+{
+  "at": [
+    31
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "groupBy(field=[a, b], function=",
+    "diagnostics": [
+      {
+        "code": "cql_parse_error",
+        "severity": "error",
+        "range": "0:31-0:31",
+        "message": "CQL syntax error at the end of the query: expected an expression"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 function.builtin",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:13 variable",
+      "0:13-0:14 operator",
+      "0:14-0:15 punctuation.bracket",
+      "0:15-0:16 property",
+      "0:16-0:17 punctuation.delimiter",
+      "0:18-0:19 property",
+      "0:19-0:20 punctuation.bracket",
+      "0:20-0:21 punctuation.delimiter",
+      "0:22-0:30 variable",
+      "0:30-0:31 operator"
+    ],
+    "at": [
+      {
+        "offset": 31,
+        "signature": "groupBy(field, [function], [limit]) [1]"
+      }
+    ],
+    "complete": []
+  }
+}

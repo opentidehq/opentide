@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "serverless"
+    },
+    "text": "a:1 and not ",
+    "diagnostics": [
+      {
+        "code": "kuery_free_text",
+        "severity": "hint",
+        "range": "0:8-0:11",
+        "message": "`not` has no field, so Kibana searches it in every field, not in `a`; to search `a` write `a:(1 and not)`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:3 number",
+      "0:4-0:7 keyword",
+      "0:8-0:11 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

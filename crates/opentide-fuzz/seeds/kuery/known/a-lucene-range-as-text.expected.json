@@ -1,0 +1,28 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a:[1 TO 5]",
+    "diagnostics": [
+      {
+        "code": "kuery_lucene_syntax",
+        "severity": "warning",
+        "range": "0:2-0:10",
+        "message": "`[a TO b]` is a Lucene range; KQL searches it as text. Use `field >= a and field <= b`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 property",
+      "0:1-0:2 operator",
+      "0:2-0:4 string",
+      "0:5-0:7 string",
+      "0:8-0:10 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
