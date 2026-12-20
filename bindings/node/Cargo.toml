@@ -11,12 +11,12 @@ description = "The opentide SDK and command line for Node.js: the napi-rs bindin
 repository.workspace = true
 
 # The workspace's lints (root Cargo.toml, [workspace.lints], which gives each
-# allowed lint its reason), copied because napi-derive's registration is
-# `unsafe` code of a dependency's making: each `#[napi]` item expands to a
-# static constructor (the `ctor` crate) that carries `#[allow(unsafe_code)]`.
-# `unsafe_code` is `deny` here; this crate writes no `unsafe` of its own
-# (docs/internal/unsafe.md). xtask/tests/lint_policy.rs fails when this copy
-# differs from the workspace's table in anything else.
+# allowed lint its reason), copied because napi-derive's registration cannot
+# compile under `forbid`: each `#[napi]` item expands to a static constructor
+# (the `ctor` crate) that carries `#[allow(unsafe_code)]`, and `forbid` refuses
+# any `allow`. `unsafe_code` is `deny` here; this crate writes no `unsafe` of
+# its own (docs/internal/unsafe.md). xtask/tests/lint_policy.rs fails when this
+# copy differs from the workspace's table in anything else.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"

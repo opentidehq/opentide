@@ -27,7 +27,7 @@ the facade's `Workspace` and tenant operations (`sdk`, UC-5.2)
 and `opentide::plugins` (the plugin host, UC-4.5). Outside it: pyo3, pyo3-async-runtimes and
 tokio (the tenant operations as awaitables) and serde. Nothing depends on it. What the binding
 needs goes into the facade's API first. It inherits the workspace lints, `unsafe_code =
-"deny"` included: PyO3's macros need no `unsafe` of its own.
+"forbid"` included: PyO3's macros need no `unsafe` of its own.
 
 ## Invariants
 

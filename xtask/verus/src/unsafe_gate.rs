@@ -1,19 +1,21 @@
 //! The `unsafe_code` half of `cargo xtask verify-scope` (ADR 0021).
 //!
-//! The workspace's `unsafe_code` is `deny`, not `forbid`, for one reason: Verus's
-//! `assume_specification` is an `unsafe fn` in a proof run (a normal build erases it), and
-//! `forbid` cannot be allowed even there. That relaxes a lint for the whole workspace to make room
-//! for one module, so this gate holds the room to that module:
+//! `unsafe_code` is `forbid` in the workspace, and `crates/opentide-spec` alone copies the lint
+//! table with `deny`, for one reason: Verus's `assume_specification` is an `unsafe fn` in a proof
+//! run (a normal build erases it), and `forbid` cannot be allowed even there. That relaxes the
+//! lint for one crate to make room for one module, so this gate holds the room to that module:
 //!
 //! - **One module may allow it.** `crates/opentide-spec/src/std_specs.rs` carries
 //!   `#![cfg_attr(verus_keep_ghost, allow(unsafe_code))]`. An `allow`, `expect` or `warn` of
-//!   `unsafe_code` anywhere else in a workspace crate's `src/` fails, and so does the module
-//!   itself when it lacks the attribute, or allows the lint in a normal build (`allow` outside
-//!   `cfg_attr(verus_keep_ghost, ..)`).
+//!   `unsafe_code` anywhere else (outside the two crates that write `unsafe`) fails, whatever
+//!   it sits in: `src/`, `tests/`, `benches/`, `examples/` or `build.rs`. The module itself
+//!   fails when it lacks the attribute, or when the lint is allowed in any other form: an
+//!   `allow` outside `cfg_attr(verus_keep_ghost, ..)`, under another condition, or beside
+//!   another attribute (the whole attribute that holds the lint must be the one above).
 //! - **No `unsafe` in a normal build.** The `unsafe` keyword in code (comments and strings left
-//!   out) fails in every crate but the two that copy the lint table for it
-//!   (`xtask/tests/lint_policy.rs`'s `UNSAFE_CRATES`, whose sites `docs/internal/unsafe.md`
-//!   lists).
+//!   out) fails in every crate but the two that copy the lint table to write it
+//!   ([`UNSAFE_PACKAGES`]; `opentide-spec` copies it too, but writes none), whose sites
+//!   `docs/internal/unsafe.md` lists.
 //!
 //! A grep-level reading, not a parse: the sources of a crate are scanned as text with the
 //! contents of comments, strings and character literals blanked, so what is left is code.
@@ -28,8 +30,13 @@ pub const SPECS_MODULE: &str = "crates/opentide-spec/src/std_specs.rs";
 /// The attribute that module must carry, as it is written (whitespace aside).
 pub const SPECS_ALLOW: &str = "#![cfg_attr(verus_keep_ghost, allow(unsafe_code))]";
 
+/// The package that holds [`SPECS_MODULE`]: it copies the workspace's lint table with
+/// `unsafe_code = "deny"`, and writes no `unsafe`.
+pub const SPECS_PACKAGE: &str = "opentide-spec";
+
 /// The packages that copy the workspace's lint table to write `unsafe` (or have it written by
-/// their macros): the same two as `xtask/tests/lint_policy.rs`'s `UNSAFE_CRATES`.
+/// their macros). With [`SPECS_PACKAGE`] they are `xtask/tests/lint_policy.rs`'s `UNSAFE_CRATES`,
+/// and a test there holds the two lists equal.
 pub const UNSAFE_PACKAGES: &[&str] = &["opentide-node", "opentide-fuzz-engine"];
 
 /// A source file: its path from the root and its text.
@@ -194,14 +201,52 @@ fn level_at(code: &str, at: usize) -> &'static str {
         .map_or("", |(_, level)| level)
 }
 
-/// Whether the lint named at `at` sits inside `cfg_attr(verus_keep_ghost, ..)`.
-fn under_verus_keep_ghost(code: &str, at: usize) -> bool {
-    let before = head(code, at);
-    before.rfind("cfg_attr").is_some_and(|c| {
-        tail(before, c)
-            .replace(char::is_whitespace, "")
-            .starts_with("cfg_attr(verus_keep_ghost,")
-    })
+/// The attribute (`#[..]` or `#![..]`) that holds byte `at`, with its whitespace removed.
+fn attribute_at(code: &str, at: usize) -> Option<String> {
+    let bytes = code.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let mut j = i + 1;
+            if bytes.get(j) == Some(&b'!') {
+                j += 1;
+            }
+            while bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'[') {
+                let mut depth = 0usize;
+                let mut end = j;
+                while end < bytes.len() {
+                    match bytes[end] {
+                        b'[' => depth += 1,
+                        b']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if (i..=end).contains(&at) {
+                    return code
+                        .get(i..=end)
+                        .map(|text| text.replace(char::is_whitespace, ""));
+                }
+                i = end;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether the lint named at `at` sits in exactly [`SPECS_ALLOW`]: the attribute that holds it
+/// is that attribute, so the `allow` is inside the one `cfg_attr(verus_keep_ghost, ..)`.
+fn is_specs_allow(code: &str, at: usize) -> bool {
+    attribute_at(code, at).is_some_and(|attribute| attribute == SPECS_ALLOW.replace(' ', ""))
 }
 
 /// What is wrong with one file's use of `unsafe_code` and `unsafe`.
@@ -226,7 +271,7 @@ pub fn check_file(path: &str, text: &str, specs: bool, unsafe_ok: bool) -> Vec<S
                  only {SPECS_MODULE} allows it (for a proof run: ADR 0021); write the Verus \
                  specification there, or fix the code"
             ));
-        } else if level != "allow" || !under_verus_keep_ghost(&code, at) {
+        } else if level != "allow" || !is_specs_allow(&code, at) {
             problems.push(format!(
                 "{path}:{line}: {SPECS_MODULE} may allow `unsafe_code` only as `{SPECS_ALLOW}`, \
                  so a normal build keeps the lint"
@@ -254,13 +299,20 @@ pub fn check_file(path: &str, text: &str, specs: bool, unsafe_ok: bool) -> Vec<S
     problems
 }
 
-/// Reads every `.rs` file under the `src/` of each workspace package, with whether the package
-/// may write `unsafe`.
+/// Reads every `.rs` file of each workspace package (`src/`, `tests/`, `benches/`, `examples/`
+/// and `build.rs`), with whether the package may write `unsafe`.
 pub fn read_all(root: &Path, packages: &[Package]) -> Result<Vec<(File, bool)>> {
     let mut files = Vec::new();
     for package in packages {
         let mut paths = Vec::new();
-        collect(root, &package.src, &mut paths)?;
+        let dir = package.src.strip_suffix("/src").unwrap_or(&package.src);
+        for part in ["src", "tests", "benches", "examples"] {
+            collect(root, &format!("{dir}/{part}"), &mut paths)?;
+        }
+        let build = format!("{dir}/build.rs");
+        if root.join(&build).is_file() {
+            paths.push(build);
+        }
         paths.sort();
         let unsafe_ok = UNSAFE_PACKAGES.contains(&package.name.as_str());
         for path in paths {
@@ -380,6 +432,73 @@ mod tests {
         let plain = "#![allow(unsafe_code)]\n#![cfg_attr(verus_keep_ghost, allow(unsafe_code))]\n";
         assert_eq!(check_file(SPECS_MODULE, plain, true, false).len(), 1);
         assert_eq!(check_file(SPECS_MODULE, "//! none\n", true, false).len(), 1);
+    }
+
+    /// The `allow` must sit in the same parentheses as `verus_keep_ghost`: a `cfg_attr` that
+    /// closed before it, or another condition, or another item in the attribute, does not count.
+    #[test]
+    fn the_allow_must_be_inside_the_one_cfg_attr() {
+        let lead = format!("{SPECS_ALLOW}\n");
+        for text in [
+            "#![cfg_attr(feature = \"x\", derive(Debug))]\n#![allow(unsafe_code)]\n",
+            "#![cfg_attr(verus_keep_ghost, feature(x))]\n#![allow(unsafe_code)]\n",
+            "#![cfg_attr(not(verus_keep_ghost), allow(unsafe_code))]\n",
+            "#![cfg_attr(any(verus_keep_ghost, unix), allow(unsafe_code))]\n",
+            "#![cfg_attr(verus_keep_ghost, allow(unsafe_code), allow(dead_code))]\n",
+            "#![cfg_attr(verus_keep_ghost, expect(unsafe_code))]\n",
+            "#[cfg_attr(verus_keep_ghost, allow(unsafe_code))]\nfn f() {}\n",
+        ] {
+            let found = check_file(SPECS_MODULE, &format!("{lead}{text}"), true, false);
+            assert_eq!(found.len(), 1, "{text}: {found:?}");
+        }
+        let spaced = "#![cfg_attr(\n    verus_keep_ghost,\n    allow(unsafe_code)\n)]\n";
+        assert_eq!(
+            check_file(SPECS_MODULE, spaced, true, false),
+            Vec::<String>::new()
+        );
+    }
+
+    /// A file of `tests/`, `benches/`, `examples/` or a `build.rs` is read like one of `src/`.
+    #[test]
+    fn every_target_of_a_package_is_read() {
+        let root = std::env::temp_dir().join(format!("unsafe-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (file, text) in [
+            ("p/src/lib.rs", "pub fn f() {}\n"),
+            ("p/tests/t.rs", "#![allow(unsafe_code)]\n"),
+            ("p/benches/b.rs", "fn b() { unsafe { g() } }\n"),
+            (
+                "p/examples/e.rs",
+                "#[expect(unsafe_code, reason = \"x\")]\nfn e() {}\n",
+            ),
+            ("p/build.rs", "fn main() { unsafe { g() } }\n"),
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let package = Package {
+            name: "p".to_owned(),
+            src: "p/src".to_owned(),
+        };
+        let files = read_all(&root, &[package]).unwrap();
+        let paths: Vec<&str> = files.iter().map(|((path, _), _)| path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "p/benches/b.rs",
+                "p/build.rs",
+                "p/examples/e.rs",
+                "p/src/lib.rs",
+                "p/tests/t.rs"
+            ]
+        );
+        let problems: usize = files
+            .iter()
+            .map(|((path, text), ok)| check_file(path, text, false, *ok).len())
+            .sum();
+        assert_eq!(problems, 4);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

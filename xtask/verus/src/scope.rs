@@ -16,9 +16,10 @@
 //!   Generated files (`generated/`) and tests (`tests/`, `tests.rs`,
 //!   `*_tests.rs`) are exempt.
 //!
-//! - **`unsafe_code`.** The workspace denies it (ADR 0021) and one module of Verus
-//!   specifications allows it for a proof run; [`crate::unsafe_gate`] fails on any other
-//!   `allow` of the lint and on any `unsafe` in a normal build.
+//! - **`unsafe_code`.** The workspace forbids it; `opentide-spec` copies the table with `deny`
+//!   and one module of Verus specifications allows it for a proof run (ADR 0021);
+//!   [`crate::unsafe_gate`] fails on any other `allow` of the lint and on any `unsafe` in a
+//!   normal build.
 //!
 //! The files that predate the gate are `[modules] baseline`, a sorted list
 //! written once from the tree of the day. It **only shrinks**: an entry whose

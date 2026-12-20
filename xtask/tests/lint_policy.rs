@@ -1,30 +1,40 @@
 //! The workspace's lint policy (root `Cargo.toml`, `[workspace.lints]`) holds
 //! for every member.
 //!
-//! `unsafe_code = "deny"` is the workspace's level (ADR 0021): Verus's
-//! `assume_specification` is `unsafe` in a proof run, which `forbid` could not
-//! allow even there, and `cargo xtask verify-scope` keeps every `allow` of the
-//! lint out of the sources but the one module of specifications. A crate that
-//! writes `unsafe` of its own (or whose macros do) copies the table instead of
-//! inheriting it, and allows `unsafe` at each site with a reason. These tests
-//! keep that list of crates explicit, and each copy equal to the table.
+//! `unsafe_code = "forbid"` cannot be relaxed inside a crate, so a crate that
+//! needs `unsafe` cannot inherit the table: it copies it with
+//! `unsafe_code = "deny"` and allows `unsafe` at each site with a reason.
+//! These tests keep that list of crates explicit, and each copy equal to the
+//! table in everything else, so that leaving `forbid` never also drops a lint.
+//!
+//! `opentide-spec` is on the list without writing `unsafe`: Verus's
+//! `assume_specification` is an `unsafe fn` in a proof run, and its one module
+//! allows the lint for that run alone (ADR 0021; `cargo xtask verify-scope`
+//! holds every `allow` to it).
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::PathBuf;
 use toml::{Table, Value};
+use xtask_verus::unsafe_gate;
 
-/// The members that may contain `unsafe`, and why. Keep it minimal: FFI and
-/// the symbols a binding must export, nothing else.
+/// The members that copy the lint table with `unsafe_code = "deny"`, and why. Keep it minimal:
+/// FFI, the symbols a binding must export, and the one module of Verus specifications.
 const UNSAFE_CRATES: &[(&str, &str)] = &[
     (
         "bindings/node",
         "napi-derive's registration: each #[napi] item expands to a `ctor` static \
-         constructor carrying #[allow(unsafe_code)]; no unsafe of its own",
+         constructor carrying #[allow(unsafe_code)], which forbid refuses; no unsafe of its own",
     ),
     (
         "crates/opentide-fuzz-engine",
         "the SanitizerCoverage hooks (ADR 0020): `#[unsafe(no_mangle)]` symbols that LLVM's \
          instrumentation calls, and the raw counter and comparison tables they are handed",
+    ),
+    (
+        "crates/opentide-spec",
+        "Verus's `assume_specification` (ADR 0021): a proof run expands each to an `unsafe fn`, \
+         which only `std_specs.rs` allows, under `cfg(verus_keep_ghost)`; no unsafe of its own",
     ),
 ];
 
@@ -71,13 +81,16 @@ fn workspace_lints_with_unsafe(workspace: &Table, level: &str) -> Result<Table, 
 }
 
 #[test]
-fn the_workspace_denies_unsafe_code() -> TestResult {
+fn the_workspace_forbids_unsafe_code() -> TestResult {
     let workspace = workspace()?;
     let rust = workspace
         .get("lints")
         .and_then(|lints| lints.get("rust"))
         .ok_or("no [workspace.lints.rust]")?;
-    assert_eq!(rust.get("unsafe_code"), Some(&Value::String("deny".into())));
+    assert_eq!(
+        rust.get("unsafe_code"),
+        Some(&Value::String("forbid".into()))
+    );
     Ok(())
 }
 
@@ -114,7 +127,7 @@ fn every_member_inherits_the_workspace_lints_unless_it_needs_unsafe() -> TestRes
         if UNSAFE_CRATES.iter().any(|(name, _)| name == member) {
             assert!(
                 lints.and_then(|lints| lints.get("workspace")).is_none(),
-                "{member} needs unsafe: it copies the lints instead of inheriting them"
+                "{member} needs unsafe: it copies the lints instead of inheriting forbid"
             );
         } else {
             let mut inherit = Table::new();
@@ -147,6 +160,37 @@ fn each_unsafe_crate_copies_the_workspace_lints_with_unsafe_denied() -> TestResu
             "{member} ({why}): its [lints] must be the workspace's with unsafe_code = \"deny\""
         );
     }
+    Ok(())
+}
+
+/// `verify-scope`'s gate lets the packages it names write `unsafe`; these are the crates here
+/// that copy the table for it, but the specifications' own (which writes none).
+#[test]
+fn the_unsafe_gate_names_the_crates_that_write_unsafe() -> TestResult {
+    let mut copies = BTreeSet::new();
+    for (member, _) in UNSAFE_CRATES {
+        let manifest = read_manifest(&format!("{member}/Cargo.toml"))?;
+        let name = manifest
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{member} has no package name"))?
+            .to_owned();
+        copies.insert(name);
+    }
+    assert!(
+        copies.remove(unsafe_gate::SPECS_PACKAGE),
+        "{} copies the table (ADR 0021) and is in UNSAFE_CRATES",
+        unsafe_gate::SPECS_PACKAGE
+    );
+    let writers: BTreeSet<String> = unsafe_gate::UNSAFE_PACKAGES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert_eq!(
+        copies, writers,
+        "UNSAFE_CRATES (here) and UNSAFE_PACKAGES (xtask/verus/src/unsafe_gate.rs) disagree"
+    );
     Ok(())
 }
 

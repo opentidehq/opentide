@@ -8,7 +8,7 @@ package's `opentide` bin calls its `main(argv)` in Node's process.
 ## Place
 
 bindings (`xtask/layers.toml`): depends on the facade alone (ADR 0005); nothing depends on it.
-It copies the workspace's lint table (`unsafe_code = "deny"`) instead of inheriting it,
+It copies the workspace's lint table with `unsafe_code = "deny"` instead of inheriting `forbid`,
 because napi-derive's registration (a `ctor` static constructor per `#[napi]` item) carries
 `#[allow(unsafe_code)]`; it writes no `unsafe` of its own (`docs/internal/unsafe.md`,
 `xtask/tests/lint_policy.rs`).
