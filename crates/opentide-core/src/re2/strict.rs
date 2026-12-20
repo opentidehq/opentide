@@ -22,8 +22,8 @@ use super::{
 };
 #[cfg(verus_keep_ghost)]
 use super::{
-    concat, done, lemma_piece, lemma_rewrites_empty, no_posix_end_from, renders, rewrites,
-    rewritten_by,
+    concat, done, find_from, lemma_piece, lemma_rewrites_empty, no_posix_end_from, posix_from,
+    renders, rewrites, rewritten_by,
 };
 use vstd::prelude::*;
 
@@ -95,6 +95,7 @@ impl Frame {
     #[verus_spec(r =>
         ensures
             frame_ok(r),
+            r == frame0(),
     )]
     fn new() -> Frame {
         Frame {
@@ -232,6 +233,7 @@ fn flush(chars: &[char], i: usize, pending: &mut Vec<char>, out: &mut String) {
     ensures
         frame_ok(*final(cur)),
         old(cur).widest == final(cur).widest,
+        *final(cur) == atomed(*old(cur)),
 )]
 fn atom(cur: &mut Frame) {
     cur.operand = true;
@@ -318,7 +320,9 @@ fn push_lit_at(chars: &[char], i: usize, c: char, out: &mut String) {
         from <= chars@.len(),
     ensures
         r matches Some(found) ==> from < found.1 <= chars@.len() && found.0 < 1_000_000_000
-            && all_digits(chars@.subrange(from as int, found.1 as int)),
+            && all_digits(chars@.subrange(from as int, found.1 as int))
+            && integer_at(chars@, from as int) == Some((found.0 as nat, found.1 as int)),
+        r is None ==> integer_at(chars@, from as int) is None,
 )]
 fn integer(chars: &[char], from: usize) -> Option<(u32, usize)> {
     let len = chars.len();
@@ -329,6 +333,8 @@ fn integer(chars: &[char], from: usize) -> Option<(u32, usize)> {
             from <= at <= len == chars@.len(),
             v < 1_000_000_000,
             all_digits(chars@.subrange(from as int, at as int)),
+            v as nat == num(chars@, from as int, at as int),
+            digits_end(chars@, from as int) == digits_end(chars@, at as int),
         decreases len - at,
     ))]
     while at < len && chars[at].is_ascii_digit() {
@@ -336,6 +342,14 @@ fn integer(chars: &[char], from: usize) -> Option<(u32, usize)> {
             v = v * 10 + (chars[at] as u32 - '0' as u32);
         }
         proof! {
+            assert(is_digit(chars@[at as int]));
+            assert(num(chars@, from as int, at as int + 1) == (if num(chars@, from as int, at as int)
+                < 100_000_000 {
+                num(chars@, from as int, at as int) * 10 + ((chars@[at as int] as int - 48) as nat)
+            } else {
+                num(chars@, from as int, at as int)
+            }));
+            assert(digits_end(chars@, at as int) == digits_end(chars@, at as int + 1));
             let was = chars@.subrange(from as int, at as int);
             let now = chars@.subrange(from as int, at as int + 1);
             assert forall|k: int| 0 <= k < now.len() implies is_digit(#[trigger] now[k]) by {
@@ -364,7 +378,13 @@ fn integer(chars: &[char], from: usize) -> Option<(u32, usize)> {
     ensures
         r matches Some(found) ==> from + 2 <= found.2 <= chars@.len() && found.0 < 1_000_000_000
             && (found.1 matches Some(h) ==> h < 1_000_000_000) && chars@[found.2 - 1] == '}'
-            && count_core(chars@.subrange(from as int - 1, found.2 as int)),
+            && count_core(chars@.subrange(from as int - 1, found.2 as int))
+            && bounds_at(chars@, from as int) == Some((
+                found.0 as nat,
+                opt_nat(found.1),
+                found.2 as int,
+            )),
+        r is None ==> bounds_at(chars@, from as int) is None,
 )]
 fn bounds(chars: &[char], from: usize) -> Option<(u32, Option<u32>, usize)> {
     let len = chars.len();
@@ -448,7 +468,7 @@ fn control(c: char) -> (bool, char) {
 /// The value of a hexadecimal digit.
 #[verus_spec(r =>
     ensures
-        r matches Some(d) ==> d < 16,
+        r matches Some(d) ==> d < 16 && c != '}',
 )]
 #[expect(
     clippy::manual_range_contains,
@@ -483,7 +503,12 @@ fn next_or_end(at: usize, len: usize) -> usize {
         chars@[i as int] == '\\',
         chars@[i + 1] == 'x',
     ensures
-        r matches Ok(found) ==> i + 4 <= found.0 <= chars@.len(),
+        r matches Ok(found) ==> i + 4 <= found.0 <= chars@.len() && found.0 as int == (
+            if i + 2 < chars@.len() && chars@[i + 2] == '{' {
+                find_from(chars@, i as int + 3, '}') + 1
+            } else {
+                i as int + 4
+            }),
 )]
 fn hex_escape(chars: &[char], i: usize) -> Result<(usize, char), Fault> {
     let len = chars.len();
@@ -497,6 +522,7 @@ fn hex_escape(chars: &[char], i: usize) -> Result<(usize, char), Fault> {
                 i + 3 <= at <= len == chars@.len(),
                 code <= 0x10_FFFF,
                 digits + i + 3 == at,
+                find_from(chars@, i as int + 3, '}') == find_from(chars@, at as int, '}'),
             decreases len - at,
         ))]
         while at < len {
@@ -508,6 +534,9 @@ fn hex_escape(chars: &[char], i: usize) -> Result<(usize, char), Fault> {
                 return Err(Fault::BadEscapeSpan(i, next_or_end(at, len)));
             }
             digits += 1;
+            proof! {
+                assert(find_from(chars@, at as int, '}') == find_from(chars@, at as int + 1, '}'));
+            }
             at += 1;
         }
         if digits == 0 || at >= len || chars[at] != '}' {
@@ -644,7 +673,12 @@ fn known_property<S: Scripts>(chars: &[char], from: usize, to: usize, scripts: &
         chars@[i + 1] == 'p' || chars@[i + 1] == 'P',
         done(None, chars@, i as int, old(out)@),
     ensures
-        r matches Ok(j) ==> i + 2 < j <= chars@.len() && done(None, chars@, j as int, final(out)@),
+        r matches Ok(j) ==> i + 2 < j <= chars@.len() && done(None, chars@, j as int, final(out)@)
+            && j as int == (if i + 2 < chars@.len() && chars@[i + 2] == '{' {
+                find_from(chars@, i as int + 3, '}') + 1
+            } else {
+                i as int + 3
+            }),
 )]
 fn property<S: Scripts>(
     chars: &[char],
@@ -733,7 +767,8 @@ fn property<S: Scripts>(
                 c as u32 as nat,
             ),
             Esc::Written => done(None, chars@, found.0 as int, final(out)@),
-        }),
+        }) && found.0 as int == esc_end(chars@, i as int)
+            && (in_class ==> ((found.1 is Written) == esc_written(chars@, i as int))),
 )]
 #[expect(
     clippy::manual_range_contains,
@@ -756,6 +791,7 @@ fn escape<S: Scripts>(
         // `\1` to `\7` alone is a back-reference; with an octal digit after it an octal
         // escape, and `\0` always one: up to three digits.
         let count = octal_digits(chars, i);
+        proof! { assert(count as int == oct_n(chars@, i as int)); }
         if c != '0' && count < 2 {
             return Err(Fault::BadEscape(c));
         }
@@ -931,6 +967,8 @@ fn set_aside(pending: &mut Vec<char>, from: &[char]) {
     ensures
         frame_ok(*final(cur)),
         stack_ok(final(stack)@),
+        *final(cur) == frame0(),
+        final(stack)@ == old(stack)@.push(opened(*old(cur))),
 )]
 fn push_frame(cur: &mut Frame, stack: &mut Vec<Frame>) {
     cur.repeated = false;
@@ -954,7 +992,8 @@ fn push_frame(cur: &mut Frame, stack: &mut Vec<Frame>) {
         done(None, chars@, i as int, old(out)@),
         frame_ok(*old(cur)),
     ensures
-        r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@),
+        r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@)
+            && rep_step(chars@, i as int, *old(cur)) == (j as int, *final(cur)),
         frame_ok(*final(cur)),
 )]
 fn repeat(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> Result<usize, Fault> {
@@ -1033,7 +1072,8 @@ fn put_count(out: &mut String, low: u32, high: Option<u32>, lazy: bool) {
         flag_text(old(pending)@),
         old(pending)@.len() == 0 || i > 0,
     ensures
-        r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@),
+        r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@)
+            && counted_step(chars@, i as int, *old(cur)) == (j as int, *final(cur), false),
         frame_ok(*final(cur)),
         flag_text(final(pending)@),
 )]
@@ -1119,7 +1159,12 @@ fn counted(
         flag_text(old(pending)@),
         old(pending)@.len() == 0 || i > 0,
     ensures
-        r matches Ok(j) ==> i + 2 < j <= chars@.len() && done(None, chars@, j as int, final(out)@),
+        r matches Ok(j) ==> i + 2 < j <= chars@.len() && done(None, chars@, j as int, final(out)@)
+            && flag_end(chars@, i as int + 2) + 1 == j && (chars@[j - 1] == ':' || chars@[j - 1]
+            == ')') && (chars@[j - 1] == ':' ==> (*final(cur) == frame0() && final(stack)@
+            == old(stack)@.push(opened(*old(cur)))))
+            && (chars@[j - 1] == ')' ==> (*final(cur) == Frame { repeated: false, ..*old(cur) }
+            && final(stack)@ == old(stack)@)),
         frame_ok(*final(cur)),
         stack_ok(final(stack)@),
         flag_text(final(pending)@),
@@ -1151,6 +1196,8 @@ fn flag_group(
             flag_text(off@),
             frame_ok(*cur),
             stack_ok(stack@),
+            *cur == *old(cur),
+            stack@ == old(stack)@,
             flag_text(pending@),
             pending@.len() == 0 || i > 0,
             done(None, chars@, i as int, out@),
@@ -1198,6 +1245,13 @@ fn flag_group(
                 assert(on@ + (seq!['-'] + off@) =~= on@.push('-'));
             }
         } else if c == ':' || c == ')' {
+            proof! {
+                assert forall|k: int| i + 2 <= k < at - 1 implies chars@[k] != ':' && chars@[k]
+                    != ')' by {
+                    assert(flag_letter(chars@[k]) || chars@[k] == '-');
+                }
+                lemma_flag_end(chars@, i as int + 2, at as int - 1);
+            }
             if negated && !saw {
                 return Err(Fault::PerlOperator(i, at));
             }
@@ -1292,7 +1346,14 @@ fn flag_group(
         flag_text(old(pending)@),
         old(pending)@.len() == 0 || i > 0,
     ensures
-        r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@),
+        r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@)
+            && open_step(chars@, i as int, *old(cur), old(stack)@) == (Step {
+                j: j as int,
+                cur: *final(cur),
+                stack: final(stack)@,
+                big: false,
+                stray: false,
+            }),
         frame_ok(*final(cur)),
         stack_ok(final(stack)@),
         flag_text(final(pending)@),
@@ -1393,7 +1454,8 @@ fn open(
         *old(gone) ==> no_posix_end_from(chars@, i as int + 2),
     ensures
         r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@)
-            && (*final(gone) ==> no_posix_end_from(chars@, j as int + 2)),
+            && (*final(gone) ==> no_posix_end_from(chars@, j as int + 2))
+            && j as int == class_end(chars@, i as int),
 )]
 #[expect(
     clippy::too_many_lines,
@@ -1425,24 +1487,35 @@ fn class<S: Scripts>(
             i < at <= len == chars@.len(),
             done(None, chars@, at as int, out@),
             *gone ==> no_posix_end_from(chars@, at as int + 2),
+            class_scan(chars@, at as int, first) == class_end(chars@, i as int),
         decreases len - at,
     ))]
     while at < len {
         let q = at;
         let c = chars[q];
         at += 1;
+        proof_decl! { let ghost first0 = first; }
         if c == ']' && !first {
             push_raw(chars, q, out);
+            proof! {
+                assert(class_scan(chars@, q as int, first0) == q as int + 1);
+                assert(at as int == class_end(chars@, i as int));
+            }
             return Ok(at);
         }
         first = false;
         if c == '[' && at < len && chars[at] == ':' {
             // A POSIX class `[:alpha:]`.
             let found = if *gone {
+                proof! { lemma_no_posix(chars@, at as int + 1); }
                 None
             } else {
                 find_posix_end(chars, at + 1)
             };
+            proof! {
+                assert(found is Some ==> posix_from(chars@, at as int + 1) == found->Some_0 as int);
+                assert(found is None ==> posix_from(chars@, at as int + 1) == len as int);
+            }
             if let Some(end) = found {
                 let from = if end > at + 1 && chars[at + 1] == '^' {
                     at + 2
@@ -1469,6 +1542,9 @@ fn class<S: Scripts>(
                     lemma_piece(None, chars@, q as int, end as int + 2, before, piece);
                 }
                 at = end + 2;
+                proof! {
+                    assert(class_scan(chars@, q as int, first0) == class_scan(chars@, at as int, false));
+                }
                 continue;
             }
             *gone = true;
@@ -1483,6 +1559,9 @@ fn class<S: Scripts>(
                 }
                 (j, Esc::Written) => {
                     at = j;
+                    proof! {
+                        assert(class_scan(chars@, q as int, first0) == class_scan(chars@, at as int, false));
+                    }
                     continue;
                 }
             }
@@ -1516,6 +1595,9 @@ fn class<S: Scripts>(
         } else {
             push_lit_piece(chars, q, at, low, out);
         }
+        proof! {
+            assert(class_scan(chars@, q as int, first0) == class_scan(chars@, at as int, false));
+        }
     }
     Err(Fault::MissingBracket(i))
 }
@@ -1528,13 +1610,23 @@ fn class<S: Scripts>(
 /// repetition nests in is held to RE2's 1,000 (`product`: it is `None` exactly when the product
 /// is over it, so a group of groups cannot overflow it). When it takes the pattern, `out` is the
 /// pattern rewritten piece by piece (`rewrites`): every literal character is kept, written as
-/// `lit_code` of it, and what is syntax is written as `regex` reads it. Every group it opens it
-/// closes: an unclosed group is `Fault::MissingClose`, an unclosed class `Fault::MissingBracket`.
+/// `lit_code` of it, and what is syntax is written as `regex` reads it. And the pattern is
+/// `products_ok` (every counted repetition, its count multiplied into those of the repetitions
+/// it nests in, is at most `MAX_REPEAT`) and `balanced` (every group and class closed, no stray
+/// `)`): an unclosed group is `Fault::MissingClose`, an unclosed class `Fault::MissingBracket`,
+/// a product over the bound `Fault::RepetitionSize`. Both specs are what `scan` finds, a second
+/// reader of the pattern which this one is tied to step by step; the theorem is that `Ok`
+/// implies them, so a pattern that is not is refused, and not the converse (a pattern refused
+/// for another reason, a bad escape say, is not covered).
 #[verus_spec(r =>
     requires
         old(out)@.len() == 0,
     ensures
-        r is Ok ==> rewrites(None, chars@, final(out)@),
+        r is Ok ==> rewrites(None, chars@, final(out)@) && products_ok(chars@) && balanced(chars@),
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per kind of token, each with the step that ties it to the twin"
 )]
 pub fn read<S: Scripts>(chars: &[char], scripts: &mut S, out: &mut String) -> Result<(), Fault> {
     let len = chars.len();
@@ -1548,6 +1640,9 @@ pub fn read<S: Scripts>(chars: &[char], scripts: &mut S, out: &mut String) -> Re
         assert(chars@.take(0) =~= Seq::<char>::empty());
         assert(out@ =~= Seq::<char>::empty());
     }
+    proof_decl! {
+        let ghost target = scan(chars@, 0, frame0(), Seq::empty(), false, false);
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             len == chars@.len(),
@@ -1558,15 +1653,22 @@ pub fn read<S: Scripts>(chars: &[char], scripts: &mut S, out: &mut String) -> Re
             flag_text(pending@),
             pending@.len() == 0 || i > 0,
             gone ==> no_posix_end_from(chars@, i as int + 2),
+            scan(chars@, i as int, cur, stack@, false, false) == target,
         decreases len - i,
     ))]
     while i < len {
+        proof_decl! {
+            let ghost cur0 = cur;
+            let ghost stack0 = stack@;
+            let ghost i0 = i;
+        }
         let c = chars[i];
         if !(c == '*' || c == '+' || c == '?' || c == '{' || c == '(') {
             flush(chars, i, &mut pending, out);
         }
         if c == '(' {
             i = open(chars, i, &mut cur, &mut stack, &mut pending, out)?;
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         } else if c == ')' {
             // The group is what the enclosing group may repeat.
             let Some(mut parent) = stack.pop() else {
@@ -1581,26 +1683,33 @@ pub fn read<S: Scripts>(chars: &[char], scripts: &mut S, out: &mut String) -> Re
             }
             cur = parent;
             i += 1;
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         } else if c == '|' {
             push_raw(chars, i, out);
             cur.operand = false;
             cur.repeated = false;
             cur.last = 1;
             i += 1;
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         } else if c == '*' || c == '+' || c == '?' {
             i = repeat(chars, i, &mut cur, out)?;
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         } else if c == '{' {
             i = counted(chars, i, &mut cur, &mut pending, out)?;
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         } else if c == '.' || c == '^' || c == '$' {
             push_raw(chars, i, out);
             atom(&mut cur);
             i += 1;
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         } else if c == '[' {
             i = class(chars, i, scripts, &mut gone, out)?;
             atom(&mut cur);
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         } else if c == '\\' {
             if i + 1 < len && chars[i + 1] == 'Q' {
                 i = quoted(chars, i, &mut cur, out);
+                proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
             } else {
                 match escape(chars, i, false, scripts, out)? {
                     (j, Esc::Char(ch)) => {
@@ -1612,18 +1721,23 @@ pub fn read<S: Scripts>(chars: &[char], scripts: &mut S, out: &mut String) -> Re
                     }
                 }
                 atom(&mut cur);
+                proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
             }
         } else {
             push_lit_at(chars, i, c, out);
             atom(&mut cur);
             i += 1;
+            proof! { lemma_scan_step(chars@, i0 as int, cur0, stack0, i as int, cur, stack@); }
         }
     }
     if !stack.is_empty() {
         return Err(Fault::MissingClose(0));
     }
     flush(chars, len, &mut pending, out);
-    proof! { assert(chars@.take(len as int) =~= chars@); }
+    proof! {
+        assert(chars@.take(len as int) =~= chars@);
+        assert(scan(chars@, len as int, cur, stack@, false, false) == (false, false, false));
+    }
     Ok(())
 }
 
@@ -1639,6 +1753,7 @@ pub fn read<S: Scripts>(chars: &[char], scripts: &mut S, out: &mut String) -> Re
         i + 2 <= r <= chars@.len(),
         done(None, chars@, r as int, final(out)@),
         frame_ok(*final(cur)),
+        quote_step(chars@, i as int, *old(cur)) == (r as int, *final(cur)),
 )]
 fn quoted(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> usize {
     let len = chars.len();
@@ -1646,30 +1761,43 @@ fn quoted(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> usize 
         assert(chars@.subrange(i as int, i + 2) =~= seq!['\\', 'Q']);
         lemma_piece(None, chars@, i as int, i + 2, out@, Seq::empty());
         assert(out@ + Seq::<char>::empty() =~= out@);
+        lemma_find_qe_bounds(chars@, i as int + 2);
     }
     let mut at = i + 2;
     let mut any = false;
+    let mut closed = false;
+    proof_decl! { let ghost end = find_qe(chars@, i as int + 2); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i + 2 <= at <= len == chars@.len(),
             done(None, chars@, at as int, out@),
             frame_ok(*cur),
-        decreases len - at,
+            closed ==> (at == end + 2 && end + 2 <= len),
+            !closed ==> (at <= end && find_qe(chars@, at as int) == end),
+            any == ((if closed { end } else { at as int }) > i + 2),
+            *cur == (if any { atomed(*old(cur)) } else { *old(cur) }),
+        decreases len - at + (if closed { 0int } else { 1int }),
     ))]
-    while at < len {
+    while at < len && !closed {
         if chars[at] == '\\' && at + 1 < len && chars[at + 1] == 'E' {
             proof! {
+                assert(find_qe(chars@, at as int) == at as int);
                 assert(chars@.subrange(at as int, at + 2) =~= seq!['\\', 'E']);
                 lemma_piece(None, chars@, at as int, at + 2, out@, Seq::empty());
                 assert(out@ + Seq::<char>::empty() =~= out@);
             }
             at += 2;
-            break;
+            closed = true;
+        } else {
+            push_lit_at(chars, at, chars[at], out);
+            atom(cur);
+            any = true;
+            proof! {
+                assert(find_qe(chars@, at as int) == find_qe(chars@, at as int + 1));
+                lemma_find_qe_bounds(chars@, at as int + 1);
+            }
+            at += 1;
         }
-        push_lit_at(chars, at, chars[at], out);
-        atom(cur);
-        any = true;
-        at += 1;
     }
     if !any {
         cur.repeated = false;
@@ -2110,6 +2238,637 @@ proof fn lemma_flush(chars: Seq<char>, i: int, out: Seq<char>, post: Seq<char>)
         }
         assert(rewritten_by(None, ps, os2, chars.take(i), out + post));
     }
+}
+
+// ---- What `read` accepts, read off the pattern alone ----
+//
+// `scan` reads the pattern a second time, as a spec: the same cursor, the same frames, but no
+// output and no errors. Where `read` refuses a pattern for a reason this twin has no use for (a
+// bad escape, a look-around) the twin guesses and goes on: `read`'s proof only ever ties the two
+// where `read` accepts, one step at a time (`step`), so the twin's answer for a pattern `read`
+// refuses is never used. `products_ok` and `balanced` are what the twin finds; the theorem is
+// that `read` accepting a pattern implies both.
+
+/// The frame the pattern, and every group, starts in.
+closed spec fn frame0() -> Frame {
+    Frame { operand: false, repeated: false, from: 0, last: 1, widest: 1 }
+}
+
+/// The frame after something that can be repeated is read (`atom`).
+closed spec fn atomed(f: Frame) -> Frame {
+    Frame { operand: true, repeated: false, last: 1, ..f }
+}
+
+/// The frame a group is pushed with when it opens (`push_frame`).
+closed spec fn opened(f: Frame) -> Frame {
+    Frame { repeated: false, ..f }
+}
+
+/// The value of the digits `chars[from..to]`, as `integer` computes it: a digit is added only
+/// while the value is under 10^8, which only matters past nine digits, where `integer_at` is
+/// `None`.
+closed spec fn num(chars: Seq<char>, from: int, to: int) -> nat
+    decreases to - from,
+{
+    if to <= from {
+        0
+    } else {
+        let p = num(chars, from, to - 1);
+        if p < 100_000_000 {
+            p * 10 + ((chars[to - 1] as int - 48) as nat)
+        } else {
+            p
+        }
+    }
+}
+
+/// The index after the digits that start at `from`.
+closed spec fn digits_end(chars: Seq<char>, from: int) -> int
+    decreases chars.len() - from,
+{
+    if from >= chars.len() {
+        chars.len() as int
+    } else if is_digit(chars[from]) {
+        digits_end(chars, from + 1)
+    } else {
+        from
+    }
+}
+
+/// `integer`'s answer: the value of the one to nine digits that start at `from` (no leading
+/// zero but `0` itself) and the index after them.
+closed spec fn integer_at(chars: Seq<char>, from: int) -> Option<(nat, int)> {
+    let end = digits_end(chars, from);
+    if end - from == 0 || end - from > 9 || (end - from > 1 && chars[from] == '0') {
+        None
+    } else {
+        Some((num(chars, from, end), end))
+    }
+}
+
+/// `bounds`' answer: the counts of the `{n}`, `{n,}` or `{n,m}` whose digits start at `from`,
+/// and the index after its `}`.
+closed spec fn bounds_at(chars: Seq<char>, from: int) -> Option<(nat, Option<nat>, int)> {
+    match integer_at(chars, from) {
+        None => None,
+        Some((low, at)) => {
+            if at < chars.len() && chars[at] == '}' {
+                Some((low, Some(low), at + 1))
+            } else if at < chars.len() && chars[at] == ',' {
+                if at + 1 < chars.len() && chars[at + 1] == '}' {
+                    Some((low, None, at + 2))
+                } else {
+                    match integer_at(chars, at + 1) {
+                        None => None,
+                        Some((high, next)) => {
+                            if next < chars.len() && chars[next] == '}' {
+                                Some((low, Some(high), next + 1))
+                            } else {
+                                None
+                            }
+                        },
+                    }
+                }
+            } else {
+                None
+            }
+        },
+    }
+}
+
+/// The index after the octal digits (at most three) that follow the backslash at `i`.
+closed spec fn oct_n(chars: Seq<char>, i: int) -> int {
+    if i + 1 < chars.len() && is_octal(chars[i + 1]) {
+        if i + 2 < chars.len() && is_octal(chars[i + 2]) {
+            if i + 3 < chars.len() && is_octal(chars[i + 3]) {
+                3
+            } else {
+                2
+            }
+        } else {
+            1
+        }
+    } else {
+        0
+    }
+}
+
+/// The index after the escape that starts with the backslash at `i`. Where `escape` refuses it,
+/// any index will do.
+closed spec fn esc_end(chars: Seq<char>, i: int) -> int {
+    if i + 1 >= chars.len() {
+        chars.len() as int
+    } else {
+        let c = chars[i + 1];
+        if is_octal(c) {
+            i + 1 + oct_n(chars, i)
+        } else if c == 'x' {
+            if i + 2 < chars.len() && chars[i + 2] == '{' {
+                find_from(chars, i + 3, '}') + 1
+            } else {
+                i + 4
+            }
+        } else if c == 'p' || c == 'P' {
+            if i + 2 < chars.len() && chars[i + 2] == '{' {
+                find_from(chars, i + 3, '}') + 1
+            } else {
+                i + 3
+            }
+        } else {
+            i + 2
+        }
+    }
+}
+
+/// Whether the escape at `i` is a class or a property, which a range cannot start from.
+closed spec fn esc_written(chars: Seq<char>, i: int) -> bool {
+    i + 1 < chars.len() && (chars[i + 1] == 'd' || chars[i + 1] == 'D' || chars[i + 1] == 's'
+        || chars[i + 1] == 'S' || chars[i + 1] == 'w' || chars[i + 1] == 'W' || chars[i + 1]
+        == 'p' || chars[i + 1] == 'P')
+}
+
+/// The index after the class whose items start at `at` (`first`: no item read yet, so a `]` is
+/// an item): the index after its closing `]`, or one past the length when it has none.
+closed spec fn class_scan(chars: Seq<char>, at: int, first: bool) -> int
+    decreases chars.len() - at,
+{
+    let len = chars.len();
+    if at >= len {
+        (len + 1) as int
+    } else {
+        let c = chars[at];
+        if c == ']' && !first {
+            at + 1
+        } else if c == '[' && at + 1 < len && chars[at + 1] == ':' && posix_from(chars, at + 2)
+            < len {
+            let next = posix_from(chars, at + 2) + 2;
+            if at < next && next <= len {
+                class_scan(chars, next, false)
+            } else {
+                (len + 1) as int
+            }
+        } else {
+            let low_end = if c == '\\' {
+                esc_end(chars, at)
+            } else {
+                at + 1
+            };
+            let ranged = !(c == '\\' && esc_written(chars, at)) && len - low_end > 1
+                && chars[low_end] == '-' && chars[low_end + 1] != ']';
+            let next = if ranged {
+                if chars[low_end + 1] == '\\' {
+                    esc_end(chars, low_end + 1)
+                } else {
+                    low_end + 2
+                }
+            } else {
+                low_end
+            };
+            if at < next && next <= len {
+                class_scan(chars, next, false)
+            } else {
+                (len + 1) as int
+            }
+        }
+    }
+}
+
+/// Where the items of the class that the `[` at `i` opens start: after its `^`, if it has one.
+closed spec fn class_start(chars: Seq<char>, i: int) -> int {
+    if i + 1 < chars.len() && chars[i + 1] == '^' {
+        i + 2
+    } else {
+        i + 1
+    }
+}
+
+/// The index after the class that the `[` at `i` opens.
+closed spec fn class_end(chars: Seq<char>, i: int) -> int {
+    class_scan(chars, class_start(chars, i), true)
+}
+
+/// The index of the `\E` at or after `from` that ends a `\Q`, or the length.
+closed spec fn find_qe(chars: Seq<char>, from: int) -> int
+    decreases chars.len() - from,
+{
+    if from >= chars.len() {
+        chars.len() as int
+    } else if chars[from] == '\\' && from + 1 < chars.len() && chars[from + 1] == 'E' {
+        from
+    } else {
+        find_qe(chars, from + 1)
+    }
+}
+
+/// The index after the `\Q..\E` at `i`, and the frame after it: each character between them is
+/// something that can be repeated; with none, only the repetition that came last is over.
+closed spec fn quote_step(chars: Seq<char>, i: int, cur: Frame) -> (int, Frame) {
+    let end = find_qe(chars, i + 2);
+    let j = if end < chars.len() {
+        end + 2
+    } else {
+        chars.len() as int
+    };
+    (j, if end > i + 2 {
+        atomed(cur)
+    } else {
+        Frame { repeated: false, ..cur }
+    })
+}
+
+/// The index after the repetition operator at `i` (`*`, `+`, `?` and a lazy `?`), and the frame
+/// after it.
+closed spec fn rep_step(chars: Seq<char>, i: int, cur: Frame) -> (int, Frame) {
+    (
+        if i + 1 < chars.len() && chars[i + 1] == '?' {
+            i + 2
+        } else {
+            i + 1
+        },
+        Frame { repeated: true, from: i as usize, ..cur },
+    )
+}
+
+/// The index after the `{` at `i`, the frame after it, and whether its count, alone or
+/// multiplied into the counts it nests in, is over RE2's bound: a repetition (`{n}`, `{n,}`,
+/// `{n,m}` and a lazy `?`) or a literal `{`. A count of 0 repeats nothing and keeps the
+/// product, as RE2's walker skips it.
+closed spec fn counted_step(chars: Seq<char>, i: int, cur: Frame) -> (int, Frame, bool) {
+    match bounds_at(chars, i + 1) {
+        None => (i + 1, atomed(cur), false),
+        Some((low, high, end)) => {
+            let j = if end < chars.len() && chars[end] == '?' {
+                end + 1
+            } else {
+                end
+            };
+            let times = match high {
+                Some(h) => h,
+                None => low,
+            };
+            let big = low > MAX_REPEAT || (high matches Some(h) && h > MAX_REPEAT) || (times > 0
+                && cur.last * times > MAX_REPEAT);
+            if big {
+                (j, cur, true)
+            } else {
+                let p = if times > 0 {
+                    (cur.last * times) as nat
+                } else {
+                    cur.last as nat
+                };
+                (
+                    j,
+                    Frame {
+                        last: p as u32,
+                        widest: if p > cur.widest {
+                            p as u32
+                        } else {
+                            cur.widest
+                        },
+                        repeated: true,
+                        from: i as usize,
+                        ..cur
+                    },
+                    false,
+                )
+            }
+        },
+    }
+}
+
+/// The index of the first `:` or `)` at or after `from` (what ends a flag group), or the length.
+closed spec fn flag_end(chars: Seq<char>, from: int) -> int
+    decreases chars.len() - from,
+{
+    if from >= chars.len() {
+        chars.len() as int
+    } else if chars[from] == ':' || chars[from] == ')' {
+        from
+    } else {
+        flag_end(chars, from + 1)
+    }
+}
+
+/// One step of the twin: the cursor after it, the frame and stack, whether a count went over
+/// the bound, and whether a `)` had no group to close.
+#[expect(dead_code, reason = "a ghost type of the twin: a normal build erases its uses")]
+struct Step {
+    j: int,
+    cur: Frame,
+    stack: Seq<Frame>,
+    big: bool,
+    stray: bool,
+}
+
+/// The `(` at `i`: a group (pushed) or flags (`(?i)`, not).
+closed spec fn open_step(chars: Seq<char>, i: int, cur: Frame, stack: Seq<Frame>) -> Step {
+    let len = chars.len();
+    let pushed = Step {
+        j: i + 1,
+        cur: frame0(),
+        stack: stack.push(opened(cur)),
+        big: false,
+        stray: false,
+    };
+    if i + 1 >= len || chars[i + 1] != '?' {
+        pushed
+    } else if i + 3 < len && chars[i + 2] == 'P' && chars[i + 3] == '<' {
+        Step { j: find_from(chars, i + 4, '>') + 1, ..pushed }
+    } else if i + 2 < len && chars[i + 2] == '<' {
+        Step { j: find_from(chars, i + 3, '>') + 1, ..pushed }
+    } else {
+        let end = flag_end(chars, i + 2);
+        if end < len && chars[end] == ':' {
+            Step { j: end + 1, ..pushed }
+        } else {
+            Step {
+                j: end + 1,
+                cur: Frame { repeated: false, ..cur },
+                stack,
+                big: false,
+                stray: false,
+            }
+        }
+    }
+}
+
+/// A step that only moves the cursor and the frame.
+closed spec fn plain_step(stack: Seq<Frame>, j: int, cur: Frame) -> Step {
+    Step { j, cur, stack, big: false, stray: false }
+}
+
+/// One step of the twin from the cursor `i` (below the length).
+closed spec fn step(chars: Seq<char>, i: int, cur: Frame, stack: Seq<Frame>) -> Step {
+    let c = chars[i];
+    if c == '(' {
+        open_step(chars, i, cur, stack)
+    } else if c == ')' {
+        if stack.len() == 0 {
+            Step { j: i + 1, cur, stack, big: false, stray: true }
+        } else {
+            let parent = stack.last();
+            Step {
+                j: i + 1,
+                cur: Frame {
+                    operand: true,
+                    repeated: false,
+                    last: cur.widest,
+                    widest: if cur.widest > parent.widest {
+                        cur.widest
+                    } else {
+                        parent.widest
+                    },
+                    ..parent
+                },
+                stack: stack.drop_last(),
+                big: false,
+                stray: false,
+            }
+        }
+    } else if c == '|' {
+        plain_step(stack, i + 1, Frame { operand: false, repeated: false, last: 1, ..cur })
+    } else if c == '*' || c == '+' || c == '?' {
+        let (j, f) = rep_step(chars, i, cur);
+        plain_step(stack, j, f)
+    } else if c == '{' {
+        let (j, f, big) = counted_step(chars, i, cur);
+        Step { j, cur: f, stack, big, stray: false }
+    } else if c == '[' {
+        plain_step(stack, class_end(chars, i), atomed(cur))
+    } else if c == '\\' {
+        if i + 1 < chars.len() && chars[i + 1] == 'Q' {
+            let (j, f) = quote_step(chars, i, cur);
+            plain_step(stack, j, f)
+        } else {
+            plain_step(stack, esc_end(chars, i), atomed(cur))
+        }
+    } else {
+        plain_step(stack, i + 1, atomed(cur))
+    }
+}
+
+/// The twin's answer for the pattern from `i`: whether some count went over the bound, whether
+/// some `)` had no group, and whether a group is left open (or the twin lost its place).
+closed spec fn scan(
+    chars: Seq<char>,
+    i: int,
+    cur: Frame,
+    stack: Seq<Frame>,
+    big: bool,
+    stray: bool,
+) -> (bool, bool, bool)
+    decreases chars.len() - i,
+{
+    if i >= chars.len() {
+        (big, stray, stack.len() > 0)
+    } else {
+        let s = step(chars, i, cur, stack);
+        if i < s.j && s.j <= chars.len() {
+            scan(chars, s.j, s.cur, s.stack, big || s.big, stray || s.stray)
+        } else {
+            (big, stray, true)
+        }
+    }
+}
+
+/// Every counted repetition of the pattern, with its count multiplied into the counts of the
+/// repetitions it nests in, is at most `MAX_REPEAT` (RE2's `RepetitionWalker`: the count is
+/// the upper bound, or the lower when there is none, and a 0 is skipped).
+pub closed spec fn products_ok(chars: Seq<char>) -> bool {
+    !scan(chars, 0, frame0(), Seq::empty(), false, false).0
+}
+
+/// Every group and class of the pattern is closed, and no `)` is without a group.
+pub closed spec fn balanced(chars: Seq<char>) -> bool {
+    let r = scan(chars, 0, frame0(), Seq::empty(), false, false);
+    !r.1 && !r.2
+}
+
+/// A pattern with no `:]` from `from` has none for `posix_from` to find.
+proof fn lemma_no_posix(chars: Seq<char>, from: int)
+    requires
+        0 <= from,
+        no_posix_end_from(chars, from),
+    ensures
+        posix_from(chars, from) == chars.len(),
+    decreases chars.len() - from,
+{
+    if from + 1 < chars.len() {
+        lemma_no_posix(chars, from + 1);
+    }
+}
+
+/// `find_qe` stays inside the pattern, and never before where it starts.
+proof fn lemma_find_qe_bounds(chars: Seq<char>, from: int)
+    requires
+        0 <= from <= chars.len(),
+    ensures
+        from <= find_qe(chars, from) <= chars.len(),
+    decreases chars.len() - from,
+{
+    if from < chars.len() {
+        lemma_find_qe_bounds(chars, from + 1);
+    }
+}
+
+/// `flag_end` finds the first `:` or `)`.
+proof fn lemma_flag_end(chars: Seq<char>, from: int, at: int)
+    requires
+        0 <= from <= at < chars.len(),
+        chars[at] == ':' || chars[at] == ')',
+        forall|k: int| from <= k < at ==> chars[k] != ':' && chars[k] != ')',
+    ensures
+        flag_end(chars, from) == at,
+    decreases at - from,
+{
+    if from < at {
+        lemma_flag_end(chars, from + 1, at);
+    }
+}
+
+/// The twin on patterns whose answer is known: `(a{500}){3}` and `(a{2}){501}` are over RE2's
+/// bound (its walker divides 1000 by 3, then by 500), `(a{2}){5}` is not; a `)` alone, an
+/// unclosed group and an unclosed class are not balanced, and `(a|[]])\)` is.
+proof fn lemma_scan_example_nested_over()
+    ensures
+        !products_ok(seq!['(', 'a', '{', '5', '0', '0', '}', ')', '{', '3', '}']),
+{
+    assert(MAX_REPEAT == 1000);
+    reveal_with_fuel(digits_end, 5);
+    reveal_with_fuel(num, 5);
+    let s = seq!['(', 'a', '{', '5', '0', '0', '}', ')', '{', '3', '}'];
+    let f0 = frame0();
+    let e = Seq::<Frame>::empty();
+    let pushed = e.push(opened(f0));
+    lemma_scan_step(s, 0, f0, e, 1, f0, pushed);
+    lemma_scan_step(s, 1, f0, pushed, 2, atomed(f0), pushed);
+    let f2 = Frame { last: 500, widest: 500, repeated: true, from: 2, ..atomed(f0) };
+    assert(bounds_at(s, 3) == Some((500nat, Some(500nat), 7int)));
+    lemma_scan_step(s, 2, atomed(f0), pushed, 7, f2, pushed);
+    let f7 = Frame { operand: true, repeated: false, last: 500, widest: 500, ..opened(f0) };
+    assert(pushed.last() == opened(f0));
+    assert(pushed.drop_last() =~= e);
+    lemma_scan_step(s, 7, f2, pushed, 8, f7, e);
+    assert(bounds_at(s, 9) == Some((3nat, Some(3nat), 11int)));
+    reveal_with_fuel(scan, 3);
+    assert(scan(s, 8, f7, e, false, false) == (true, false, false));
+}
+
+proof fn lemma_scan_example_nested_over_by_one()
+    ensures
+        !products_ok(seq!['(', 'a', '{', '2', '}', ')', '{', '5', '0', '1', '}']),
+{
+    assert(MAX_REPEAT == 1000);
+    reveal_with_fuel(digits_end, 5);
+    reveal_with_fuel(num, 5);
+    let s = seq!['(', 'a', '{', '2', '}', ')', '{', '5', '0', '1', '}'];
+    let f0 = frame0();
+    let e = Seq::<Frame>::empty();
+    let pushed = e.push(opened(f0));
+    lemma_scan_step(s, 0, f0, e, 1, f0, pushed);
+    lemma_scan_step(s, 1, f0, pushed, 2, atomed(f0), pushed);
+    let f2 = Frame { last: 2, widest: 2, repeated: true, from: 2, ..atomed(f0) };
+    assert(bounds_at(s, 3) == Some((2nat, Some(2nat), 5int)));
+    lemma_scan_step(s, 2, atomed(f0), pushed, 5, f2, pushed);
+    let f5 = Frame { operand: true, repeated: false, last: 2, widest: 2, ..opened(f0) };
+    assert(pushed.last() == opened(f0));
+    assert(pushed.drop_last() =~= e);
+    lemma_scan_step(s, 5, f2, pushed, 6, f5, e);
+    assert(bounds_at(s, 7) == Some((501nat, Some(501nat), 11int)));
+    reveal_with_fuel(scan, 3);
+    assert(scan(s, 6, f5, e, false, false) == (true, false, false));
+}
+
+proof fn lemma_scan_example_nested_within()
+    ensures
+        products_ok(seq!['(', 'a', '{', '2', '}', ')', '{', '5', '}']),
+{
+    assert(MAX_REPEAT == 1000);
+    reveal_with_fuel(digits_end, 5);
+    reveal_with_fuel(num, 5);
+    let s = seq!['(', 'a', '{', '2', '}', ')', '{', '5', '}'];
+    let f0 = frame0();
+    let e = Seq::<Frame>::empty();
+    let pushed = e.push(opened(f0));
+    lemma_scan_step(s, 0, f0, e, 1, f0, pushed);
+    lemma_scan_step(s, 1, f0, pushed, 2, atomed(f0), pushed);
+    let f2 = Frame { last: 2, widest: 2, repeated: true, from: 2, ..atomed(f0) };
+    assert(bounds_at(s, 3) == Some((2nat, Some(2nat), 5int)));
+    lemma_scan_step(s, 2, atomed(f0), pushed, 5, f2, pushed);
+    let f5 = Frame { operand: true, repeated: false, last: 2, widest: 2, ..opened(f0) };
+    assert(pushed.last() == opened(f0));
+    assert(pushed.drop_last() =~= e);
+    lemma_scan_step(s, 5, f2, pushed, 6, f5, e);
+    assert(bounds_at(s, 7) == Some((5nat, Some(5nat), 9int)));
+    let f6 = Frame { last: 10, widest: 10, repeated: true, from: 6, ..f5 };
+    lemma_scan_step(s, 6, f5, e, 9, f6, e);
+}
+
+proof fn lemma_scan_example_stray_close()
+    ensures
+        !balanced(seq!['a', ')']),
+{
+    assert(MAX_REPEAT == 1000);
+    reveal_with_fuel(scan, 14);
+    reveal_with_fuel(digits_end, 5);
+    reveal_with_fuel(num, 5);
+    reveal_with_fuel(class_scan, 5);
+    reveal_with_fuel(find_from, 5);
+}
+
+proof fn lemma_scan_example_open_group()
+    ensures
+        !balanced(seq!['(', 'a']),
+{
+    assert(MAX_REPEAT == 1000);
+    reveal_with_fuel(scan, 14);
+    reveal_with_fuel(digits_end, 5);
+    reveal_with_fuel(num, 5);
+    reveal_with_fuel(class_scan, 5);
+    reveal_with_fuel(find_from, 5);
+}
+
+proof fn lemma_scan_example_open_class()
+    ensures
+        !balanced(seq!['[', 'a']),
+{
+    assert(MAX_REPEAT == 1000);
+    reveal_with_fuel(scan, 14);
+    reveal_with_fuel(digits_end, 5);
+    reveal_with_fuel(num, 5);
+    reveal_with_fuel(class_scan, 5);
+    reveal_with_fuel(find_from, 5);
+}
+
+proof fn lemma_scan_example_balanced_mixed()
+    ensures
+        balanced(seq!['(', 'a', '|', '[', ']', ']', ')', '\\', ')']),
+{
+    assert(MAX_REPEAT == 1000);
+    reveal_with_fuel(scan, 14);
+    reveal_with_fuel(digits_end, 5);
+    reveal_with_fuel(num, 5);
+    reveal_with_fuel(class_scan, 5);
+    reveal_with_fuel(find_from, 5);
+}
+
+/// The twin steps where the reader did: `scan` from `i` is `scan` from `j`.
+proof fn lemma_scan_step(
+    chars: Seq<char>,
+    i: int,
+    cur: Frame,
+    stack: Seq<Frame>,
+    j: int,
+    cur2: Frame,
+    stack2: Seq<Frame>,
+)
+    requires
+        0 <= i < chars.len(),
+        i < j <= chars.len(),
+        step(chars, i, cur, stack) == (Step { j, cur: cur2, stack: stack2, big: false, stray: false }),
+    ensures
+        scan(chars, i, cur, stack, false, false) == scan(chars, j, cur2, stack2, false, false),
+{
 }
 
 } // verus!

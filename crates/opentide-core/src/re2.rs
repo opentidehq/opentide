@@ -287,8 +287,10 @@ fn push_chars(out: &mut String, chars: &[char], from: usize, to: usize) {
 #[verus_spec(r =>
     ensures
         r matches Some(at) ==> from <= at < chars@.len() && chars@[at as int] == c
-            && (forall|k: int| from <= k < at ==> chars@[k] != c),
-        r is None ==> forall|k: int| from <= k < chars@.len() ==> chars@[k] != c,
+            && (forall|k: int| from <= k < at ==> chars@[k] != c)
+            && find_from(chars@, from as int, c) == at,
+        r is None ==> (forall|k: int| from <= k < chars@.len() ==> chars@[k] != c)
+            && find_from(chars@, from as int, c) == chars@.len(),
 )]
 fn find_char(chars: &[char], from: usize, c: char) -> Option<usize> {
     let mut at = from;
@@ -296,6 +298,7 @@ fn find_char(chars: &[char], from: usize, c: char) -> Option<usize> {
         invariant
             from <= at,
             forall|k: int| from <= k < at ==> chars@[k] != c,
+            find_from(chars@, from as int, c) == find_from(chars@, at as int, c),
         decreases chars@.len() - at,
     ))]
     while at < chars.len() {
@@ -313,6 +316,8 @@ fn find_char(chars: &[char], from: usize, c: char) -> Option<usize> {
         r matches Some(at) ==> from <= at && at + 2 <= chars@.len() && chars@[at as int] == ':'
             && chars@[at as int + 1] == ']',
         r is None ==> no_posix_end_from(chars@, from as int),
+        r matches Some(at) ==> posix_from(chars@, from as int) == at,
+        r is None ==> posix_from(chars@, from as int) == chars@.len(),
 )]
 fn find_posix_end(chars: &[char], from: usize) -> Option<usize> {
     let mut at = from;
@@ -322,6 +327,7 @@ fn find_posix_end(chars: &[char], from: usize) -> Option<usize> {
             forall|k: int|
                 from <= k < at && k + 1 < chars@.len() ==> !(#[trigger] chars@[k] == ':'
                     && chars@[k + 1] == ']'),
+            posix_from(chars@, from as int) == posix_from(chars@, at as int),
         decreases chars@.len() - at,
     ))]
     while at < chars.len() && chars.len() - at >= 2 {
@@ -1428,6 +1434,34 @@ pub open spec fn done(m: Option<Dialect>, chars: Seq<char>, i: int, out: Seq<cha
 /// Every name span in `names` lies inside a pattern of `len` characters.
 pub open spec fn names_within(names: Seq<(usize, usize)>, len: int) -> bool {
     forall|n: int| 0 <= n < names.len() ==> #[trigger] names[n].0 <= names[n].1 <= len
+}
+
+/// The first index at or after `from` that holds `c`, or the length when there is none: what
+/// `find_char` finds.
+pub open spec fn find_from(chars: Seq<char>, from: int, c: char) -> int
+    decreases chars.len() - from,
+{
+    if from >= chars.len() {
+        chars.len() as int
+    } else if chars[from] == c {
+        from
+    } else {
+        find_from(chars, from + 1, c)
+    }
+}
+
+/// The first `:]` at or after `from`, or the length when there is none: what `find_posix_end`
+/// finds.
+pub open spec fn posix_from(chars: Seq<char>, from: int) -> int
+    decreases chars.len() - from,
+{
+    if from + 1 >= chars.len() {
+        chars.len() as int
+    } else if chars[from] == ':' && chars[from + 1] == ']' {
+        from
+    } else {
+        posix_from(chars, from + 1)
+    }
 }
 
 /// No `:]` at or after `from`: a search for the end of a POSIX class name finds none.

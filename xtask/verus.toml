@@ -124,8 +124,10 @@ verified = [
   # cycles and ends (#4119).
   # `re2`: the one reader of RE2 syntax (Exabeam, YARA-L, Sigma): a rewrite
   # that panics on none and keeps every literal character, and a strict
-  # reader that refuses a counted repetition over 1000, alone or nested
-  # (#4121).
+  # reader whose `Ok` implies `products_ok` (every counted repetition,
+  # multiplied into those it nests in, at most 1000) and `balanced` (every
+  # group and class closed, no stray `)`), by a spec twin of the reader
+  # that `read` is tied to step by step (#4121).
   "opentide-core",
   # The dataset container: the header `header` reads is the one the build
   # writes, from any input, and a decode is the header's length (#2610).
