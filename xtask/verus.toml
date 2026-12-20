@@ -54,6 +54,13 @@ verified = [
   # `lexer`: `lex` ensures `tiled`, so `lexer::input` builds the parser's
   # `Input` at a verified `Input::new`, as the other lexers' do (#4118).
   "opentide-s1ql",
+  # `lexer`: `input` passes the hand-written lexer's lexemes through the
+  # kernel's `tile`, so the parser's `Input` is built at a verified
+  # `Input::new` both times, whatever the scans return (#4120); the single
+  # quote's scan is the kernel's `Escape::Doubled`; `wildcard`: `\*` and `\?`
+  # are no wildcard, a `*` or `?` after an even run of backslashes is one, and
+  # the highlight's pieces and the check read the same positions (#4120).
+  "opentide-sigma",
   # `check`: the RE2 rewrite of a pattern panics on none, and keeps every
   # character it takes (#2647); datetimes and epochs: Hinnant's day count
   # is the plain one, the instant is increasing, the zone taken off once,
@@ -197,7 +204,6 @@ unverified = [
   { crate = "opentide-fuzz", rule = 2, reason = "the fuzz targets' generators and oracles: a flaw is a missed finding in testing, never a wrong answer for a user" },
   { crate = "opentide-fuzz-engine", rule = 4, reason = "LibAFL's core and SanitizerCoverage hooks: the logic is an outside fuzzing library and process control" },
   { crate = "opentide-schema-derive", rule = 4, reason = "a proc macro on syn and quote: its logic is token trees of an outside library, run at build time" },
-  { crate = "opentide-sigma", pending = 4120, reason = "the Sigma engine and its dialects: scans, spans and the detection walk, proofs planned" },
   { crate = "opentide-wasm", rule = 4, reason = "wasm-bindgen glue over the highlighter and the language server: the logic is the binding" },
   { crate = "opentide-native", rule = 4, reason = "the PyO3 binding (bindings/python): conversions at the Python boundary through an outside library" },
   { crate = "opentide-node", rule = 4, reason = "the napi-rs binding (bindings/node): conversions at the Node boundary through an outside library" },

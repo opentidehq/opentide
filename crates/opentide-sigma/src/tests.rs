@@ -835,3 +835,199 @@ fn a_regular_expression_error_quotes_a_bounded_start_of_the_pattern() {
     assert!(message.starts_with("missing ): (aaa"), "{message}");
     assert!(message.chars().count() < 80, "{message}");
 }
+
+/// The corpus fixtures, and `source`'s own prefixes at every char boundary (an unclosed quote, a
+/// block scalar cut short, a key without its value).
+fn lexer_texts() -> Vec<String> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../testdata/corpus/sigma");
+    let mut out = vec![RULE.to_owned()];
+    let mut paths: Vec<_> = std::fs::read_dir(root)
+        .expect("the corpus")
+        .map(|e| e.expect("an entry").path())
+        .collect();
+    paths.sort();
+    for path in paths {
+        out.push(std::fs::read_to_string(path).expect("a fixture"));
+    }
+    let whole = out.clone();
+    for text in &whole {
+        let ends = text.char_indices().map(|(i, _)| i).chain([text.len()]);
+        out.extend(ends.filter_map(|end| text.get(..end).map(str::to_owned)));
+    }
+    // Documents of pieces that stress the scans: quotes, escapes, flow collections, block
+    // scalars, comments, tabs, multi-byte characters, document markers.
+    let pieces = [
+        "a",
+        ": ",
+        "\n",
+        "  ",
+        "\t",
+        "'",
+        "''",
+        "\"",
+        "\\",
+        "- ",
+        "[",
+        "]",
+        "{",
+        "}",
+        ",",
+        "|",
+        ">",
+        "#",
+        "&x ",
+        "*x",
+        "!!str ",
+        "---\n",
+        "...\n",
+        "é",
+        "\u{feff}",
+        "\r\n",
+        "|contains",
+        "'C:\\'",
+        "\"\\x41\"",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(state >> 33).expect("a usize")
+    };
+    for _ in 0..4000 {
+        let len = 1 + next() % 24;
+        out.push((0..len).map(|_| pieces[next() % pieces.len()]).collect());
+    }
+    out
+}
+
+/// `input` is a gate: the lexemes `tile` returns are the scans' own, for the first lexing and
+/// for `splice`'s, so a flaw in a scan is this test failing and not a tree that misses bytes.
+#[test]
+fn the_scans_tile_without_the_gate() {
+    for text in lexer_texts() {
+        crate::lexer::reset_repairs();
+        let parsed = parse(&text);
+        assert_eq!(parsed.root.to_string(), text, "{text:?}");
+        assert_eq!(
+            crate::lexer::repairs(),
+            0,
+            "the gate changed the lexemes of {text:?}"
+        );
+    }
+}
+
+/// `'…'` is the kernel's `Escape::Doubled` scan: a `''` pair is a quote, a backslash is a byte,
+/// and a quote that closes nowhere takes the rest of the text, once.
+#[test]
+fn single_quoted_scalars_are_the_kernels_doubled_scan() {
+    let kinds = |text: &str| {
+        crate::debug_lex(text)
+            .into_iter()
+            .map(|(kind, range)| (kind, text.get(range).unwrap_or_default().to_owned()))
+            .filter(|(kind, _)| matches!(kind, K::SQUOTED | K::UNCLOSED_QUOTED))
+            .collect::<Vec<_>>()
+    };
+    let squoted = |s: &str| (K::SQUOTED, s.to_owned());
+    assert_eq!(kinds("a: 'it''s'\n"), [squoted("'it''s'")]);
+    assert_eq!(kinds("a: 'C:\\'\n"), [squoted("'C:\\'")]);
+    assert_eq!(kinds("a: ''\n"), [squoted("''")]);
+    assert_eq!(kinds("a: ''''\n"), [squoted("''''")]);
+    assert_eq!(kinds("a: 'x'''\n"), [squoted("'x'''")]);
+    assert_eq!(kinds("a: 'x' 'y'\n"), [squoted("'x'"), squoted("'y'")]);
+    // A pair that never closes: one token to the end, whatever follows.
+    let text = format!("a: 'x{}", "''".repeat(1000));
+    assert_eq!(
+        kinds(&text),
+        [(
+            K::UNCLOSED_QUOTED,
+            text.get(3..).unwrap_or_default().to_owned()
+        )]
+    );
+    let rest = "a: 'x ''y\nb: z\n";
+    assert_eq!(
+        kinds(rest),
+        [(
+            K::UNCLOSED_QUOTED,
+            rest.get(3..).unwrap_or_default().to_owned()
+        )]
+    );
+    // A string runs over line breaks, as YAML's does: the next line's quote closes it.
+    let two = "a: 'x ''y\nb: 'z'\n";
+    assert_eq!(kinds(two), [squoted("'x ''y\nb: '")]);
+}
+
+/// The character loop `has_wildcard` and `split_wildcards` were before the byte loops: a backslash
+/// takes the character after it.
+fn bare_wildcards_by_characters(text: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '*' || c == '?' {
+            found.push(i);
+        }
+    }
+    found
+}
+
+#[test]
+fn a_wildcard_is_a_star_or_a_question_mark_after_an_even_run_of_backslashes() {
+    use crate::wildcard::{has_wildcard, wildcards};
+    for (text, at) in [
+        ("*", vec![0]),
+        ("a?b", vec![1]),
+        ("\\*", vec![]),
+        ("\\?", vec![]),
+        ("\\\\*", vec![2]),
+        ("\\\\\\*", vec![]),
+        ("\\\\\\\\?", vec![4]),
+        ("\\a*", vec![2]),
+        ("a\\", vec![]),
+        ("é*é?", vec![2, 5]),
+        ("\\é*", vec![3]),
+        ("**", vec![0, 1]),
+        ("", vec![]),
+    ] {
+        assert_eq!(wildcards(text), at, "{text:?}");
+        assert_eq!(has_wildcard(text), !at.is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn the_byte_loops_read_what_the_character_loop_did() {
+    use crate::wildcard::{has_wildcard, wildcards};
+    let pieces = ["*", "?", "\\", "a", "é", "日", "\u{1F600}", "\\\\", " "];
+    let mut texts = vec![String::new()];
+    let mut layer = vec![String::new()];
+    for _ in 0..6 {
+        layer = layer
+            .iter()
+            .flat_map(|s| pieces.iter().map(move |p| format!("{s}{p}")))
+            .collect();
+        texts.extend(layer.iter().cloned());
+    }
+    for text in texts {
+        let want = bare_wildcards_by_characters(&text);
+        assert_eq!(has_wildcard(&text), !want.is_empty(), "{text:?}");
+        assert_eq!(wildcards(&text), want, "{text:?}");
+    }
+}
+
+/// A lexer that does not tile gets the source as one error token, and the count says so: the
+/// test above would fail.
+#[test]
+fn the_gate_replaces_lexemes_that_do_not_tile_and_counts_it() {
+    crate::lexer::reset_repairs();
+    let source = "a: b\n";
+    let input = crate::lexer::gated(source, Vec::new(), crate::parser::GRAMMAR);
+    assert_eq!(crate::lexer::repairs(), 1);
+    let [only] = input.lexemes() else {
+        panic!("one lexeme: {:?}", input.lexemes());
+    };
+    assert_eq!(only.kind, K::ERROR_TOKEN.raw());
+    assert_eq!(usize::from(only.range.end()), source.len());
+}

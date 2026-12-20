@@ -16,6 +16,11 @@
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
+//!
+//! Verus: out of scope (rule 1): the crate's entry points, glue over the lexer's tiling gate and
+//! the wildcard reading, which are proved
+
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod assist;
 mod attributes;
@@ -32,6 +37,7 @@ mod re2;
 mod resolve;
 mod search;
 mod syntax;
+mod wildcard;
 
 /// The typed AST of `sigma.ungram`, written by `cargo xtask codegen`.
 #[path = "generated/ast.rs"]

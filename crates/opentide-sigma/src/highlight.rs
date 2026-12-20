@@ -3,6 +3,8 @@
 //! stay one walk (ADR 0014 §5a, ADR 0017 §3.3).
 //!
 //! The language adds no capture to the HighlightSpec. A capture is the same under both dialects.
+//!
+//! Verus: out of scope (rule 2): a token's colour
 
 use crate::syntax::{SyntaxKind as K, SyntaxToken};
 use opentide_highlight::Capture;

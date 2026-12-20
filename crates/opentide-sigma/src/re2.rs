@@ -19,6 +19,8 @@
 //!
 //! One pass over the pattern's characters, with the groups on a stack of its own (never the
 //! call stack): linear in the pattern, and any nesting depth is the heap's.
+//!
+//! Verus: pending #4121
 
 use std::collections::HashMap;
 

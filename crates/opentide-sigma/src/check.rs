@@ -8,6 +8,8 @@
 //! check walks the tree again. The checks themselves are in `attributes.rs` (a document's keys),
 //! `logsource.rs`, `search.rs` (search identifiers, field keys, modifiers and their values) and
 //! `condition.rs` (what a condition refers to).
+//!
+//! Verus: out of scope (rule 5): the checks of sigma-1.0's rule profile mirror the specification; the wildcard pieces of the highlight are `wildcard`'s, proved
 
 use crate::ast;
 use crate::attributes::{self, Ctx, Top};
@@ -15,6 +17,7 @@ use crate::catalog::Document;
 use crate::highlight::capture;
 use crate::model::{self, Doc, Shape, key_of};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::wildcard::wildcards;
 use crate::{Dialect, condition, logsource, search};
 use foldhash::HashSet;
 use opentide_core::{ByteSpan, Severity, codes};
@@ -327,23 +330,12 @@ fn split_wildcards(
     let start = usize::from(token.text_range().start());
     let text = token.text();
     let mut piece = 0;
-    let mut escaped = false;
-    for (i, c) in text.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
+    for i in wildcards(text) {
+        if piece < i {
+            highlight(ByteSpan::new(start + piece, start + i), capture);
         }
-        match c {
-            '\\' => escaped = true,
-            '*' | '?' => {
-                if piece < i {
-                    highlight(ByteSpan::new(start + piece, start + i), capture);
-                }
-                highlight(ByteSpan::new(start + i, start + i + 1), Capture::OPERATOR);
-                piece = i + 1;
-            }
-            _ => {}
-        }
+        highlight(ByteSpan::new(start + i, start + i + 1), Capture::OPERATOR);
+        piece = i + 1;
     }
     if piece < text.len() {
         highlight(ByteSpan::new(start + piece, start + text.len()), capture);

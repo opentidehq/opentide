@@ -9,7 +9,8 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 
 | File | What |
 |------|------|
-| `src/lexer.rs` | The hand-written, context-aware YAML lexer (no logos: indentation and flow depth are state) and the second lexing (`splice`) that cuts a field key and a condition into pieces |
+| `src/lexer.rs` | The hand-written, context-aware YAML lexer (no logos: indentation and flow depth are state), the second lexing (`splice`) that cuts a field key and a condition into pieces, and `input`, the verified gate that builds the parser's `Input` from their lexemes |
+| `src/wildcard.rs` | A value's wildcards (`has_wildcard`, `wildcards`): proved |
 | `src/resolve.rs` | What a plain scalar is in a value position: `NULL`, `BOOL`, `INT`, `FLOAT`, `TIMESTAMP`, `DURATION` (PyYAML's YAML 1.1 resolvers, the loader pySigma uses) |
 | `src/parser.rs` | The grammar on `opentide-parse`: YAML's block and flow collections by column, Sigma's structure by key path (`Ctx`), the condition grammar |
 | `src/sigma.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
@@ -57,10 +58,22 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
   the scalars to cut (`Split`), `lexer::splice` replaces those lexemes by their pieces, pass 2 is
   the tree. A file with neither (a filter without conditions, a plain YAML file) is one pass.
   `debug_lex` is the first lexing.
-- A single-quoted string is scanned by a loop of its own, not by `opentide_parse::quote_end`: the
-  kernel's rules escape with a backslash or with the previous character, and YAML's single quote
-  has no escape but `''` (`'C:\'` is a whole string). The loop is linear: an unclosed quote
-  swallows the rest of the text. Double-quoted strings use `quote_end` with the `DQ` rule.
+- Both kinds of quoted scalar are scanned by the toolkit's kernel, `opentide_parse::quote_end`:
+  `DQ` (a backslash takes the byte after it) and `SQ`, `Escape::Doubled`, YAML's single quote,
+  whose only escape is `''` (`'C:\'` is a whole string), each through a memo of its own. An
+  unclosed quote swallows the rest of the text, so no scan starts inside it: that is where the
+  kernel's `Doubled` scan stopped (`resume_at`), and the work is linear. There is no scan of the
+  lexer's own to keep.
+- **The lexer is gated, not proved.** Its scans (`lex`, `splice`) are plain Rust, held by the
+  corpus and `tests::the_scans_tile_without_the_gate`; `lexer::input` passes their lexemes through
+  `opentide_parse::tile` and builds the parser's `Input` at a verified `Input::new` (#4120).
+  The lexemes that tile come back as they are; a lexer that does not tile gets the source as one
+  error token, never a tree that misses bytes. A new scan keeps the lexemes tiling (each from where
+  the last ended, on a char boundary), and the gate's test says so if it does not.
+- `wildcard.rs` is the one reading of a value's wildcards (`*` and `?` after an even run of
+  backslashes), proved: `search` asks `has_wildcard`, the highlight's pieces use `wildcards`. The
+  crate computes no `base64offset` encoding and no `cidr` expansion: both modifiers are only
+  validated (`search::combinations`, `is_network`).
 - Typing follows PyYAML (YAML 1.1: `yes`, `on`, `0o17` is a string, `1e5` is a string, `1_000` is
   an int), not YAML 1.2: rules are loaded by pySigma with PyYAML.
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the

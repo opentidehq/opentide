@@ -53,6 +53,7 @@ user gains it; never write a copy beside it.
 | Kernel | Where | What it gives a caller |
 |--------|-------|------------------------|
 | Quoted-string scan | `opentide_parse::{quote_end, quoted_body, QuoteRule, Skip}` (re-exported; the `quote` module itself is private) | the scan equals the plain reference scan whatever the memo holds, the end is after the closing delimiter, and the reads are paid (two per token byte) |
+| Lexeme tiling gate | `opentide_parse::tile` | the lexemes of a lexer cut by hand (no logos, so no `lex_tokens`) come back as they are when they tile their source (`tiled`) and as the source in one error lexeme when they do not, so `Input::new`'s precondition is proved at the verified `input` that calls it (`opentide-sigma`'s `lexer::input`); a flaw in the scans is then a failing test, never a tree that misses bytes |
 | Escape table | `opentide_core::escape` (`Escapes`, `write`, `read`) | `read(write(s)) == s` and no escaped character left bare, for a writer that puts user text inside quotes; and its converse, `lemma_written_read` (`write(read(r)) == r`: a reader that accepts a text accepts only the writer's output, so the writer is injective); a language proves its table well formed and its reader equal to `read` on text with nothing bare (drift's `drift::path` also gives its table to the kernel from a ghost `Escapes` over the same const, `key_table`) |
 | Secret masker | `opentide_core::mask` (`mask_secrets`, `mask_identifiers`, `scrub`) | every byte of every occurrence of a secret is masked, in one pass; a caller never writes its own redaction |
 | Char-boundary cut | `opentide_core::text::cut` | exactly `text[start..end]` when both ends are boundaries; a caller states the precondition and a verified caller discharges it |
@@ -165,11 +166,14 @@ impl TokenSet {
   with `encode_utf8_valid_utf8` and `is_char_boundary_iff_not_is_continuation_byte`. `reveal_strlit`
   comes from the prelude, not `vstd::string`, and use `StringExecFns::append` for `push_str`.
 - **Quoted strings:** a lexer's string scan is `opentide_parse::quote_end` under a `QuoteRule`
-  (delimiter, backslash or libsinsp escape, stop bytes, bytes a backslash cannot take) through a
+  (delimiter, backslash, libsinsp or YAML-doubled (`Escape::Doubled`, `''`) escape, stop bytes,
+  bytes a backslash cannot take) through a
   `Skip` memo (#2910): equal to `quoted_ref`, the memo sound whatever it holds, its reads
   counted in the loop and `paid` with two per token byte (`Skip::decline`, `Skip::pass`,
   `quoted_body` over a slice for a bounded scan). Prove the language's own shape around it (triple quotes, a continuation);
-  never write another copy of the scan or its memo lemma.
+  never write another copy of the scan or its memo lemma. A lexer under `Escape::Doubled` goes on
+  where an unclosed scan stopped (`resume_at`), not after the delimiter: the failure of a
+  pair-escaped scan says nothing of the delimiters inside it, so the memo records none.
 - **Outside crates at the edge:** a proof that calls a standard-library function (`str::trim`,
   `char::from_u32`, `String::with_capacity`, `mem::replace`) calls **that function** and relies on
   one `assume_specification` for it, in `crates/opentide-spec/src/std_specs.rs`: the one module of

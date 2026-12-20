@@ -4,6 +4,12 @@
 //!
 //! The walk kept the references of the conditions (a name or a selector each), outside any
 //! aggregation: this reads those and the identifiers of the section, never the conditions' trees.
+//!
+//! `glob`, the pattern match, is the module's candidate for a proof: the leftmost-segment match
+//! equals the reference glob, in work linear in the two lengths. The rest of the walk mirrors the
+//! condition grammar of sigma-1.0.
+//!
+//! Verus: pending #4120
 
 use crate::Dialect;
 use crate::ast;

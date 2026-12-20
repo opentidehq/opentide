@@ -1,6 +1,8 @@
 //! What a plain scalar is, as PyYAML's implicit resolvers read it (pySigma loads rules with
 //! PyYAML's `safe_load`, so its types are the ones that matter, YAML 1.1's: `yes` and `off`
 //! are booleans, `0o` octals are not, `1e5` is a string, `1:30` is a number).
+//!
+//! Verus: out of scope (rule 5): PyYAML's implicit resolvers, which the loader pySigma uses defines
 
 use crate::syntax::SyntaxKind as K;
 
