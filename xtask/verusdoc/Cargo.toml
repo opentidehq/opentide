@@ -1,0 +1,18 @@
+[package]
+name = "verusdoc"
+version = "0.1.0"
+edition = "2018"
+publish = false
+description = "Verus's rustdoc post-processor (source/verusdoc of the pinned release), built by scripts/verusdoc-install.sh"
+
+# Not a member of the opentide workspace: its own lock file, its own target.
+[workspace]
+
+# The versions are those of the Verus workspace's own Cargo.toml at the pinned
+# commit (`[workspace.dependencies]`), which its Cargo.lock then fixes.
+[dependencies]
+walkdir = "2.5"
+kuchikiki = "0.8.2"
+serde_json = { version = "1.0.150", features = ["preserve_order"] }
+serde = { version = "1", features = ["std", "derive", "rc"] }
+html5ever = "0.26"

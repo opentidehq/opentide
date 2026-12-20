@@ -27,6 +27,37 @@ z3 = "4.16.0"
 vstd = "0.0.0-2026-11-29-0413"
 verus_builtin = "0.0.0-2026-11-22-0344"
 
+# The formatter of what stays in `verus!` (#4122): verusfmt, installed by
+# scripts/verusfmt-install.sh (the release's tarball, checked against the
+# SHA-256 below) and run by `cargo xtask verusfmt`, which CI's lint job runs
+# with `--check` on `files`. `files` is an allow list, sorted: a migrated file
+# joins it (the file's `verus!` block then holds only ghost items), so that a
+# crate's migration is never also a reformat of what it did not move.
+[verusfmt]
+repository = "https://github.com/verus-lang/verusfmt"
+version = "0.7.5"
+# SHA-256 of verusfmt-x86_64-unknown-linux-gnu.tar.xz.
+sha256 = "41f093904f0ec04ae47adc2b7ae8c399526942d77441aaf5399f7ac77de08fc1"
+files = [
+  "crates/opentide-cassette/src/replay.rs",
+  "crates/opentide-core/src/re2/strict.rs",
+  "crates/opentide-dataset/src/lib.rs",
+  "crates/opentide-highlight/src/lib.rs",
+  "crates/opentide-parse/src/tile.rs",
+  "crates/opentide-s1ql/src/lexer.rs",
+  "crates/opentide-sigma/src/wildcard.rs",
+]
+
+# `cargo xtask verusdoc` (#4122): the rustdoc of the verified crates with each
+# contract (`requires`, `ensures`) shown. Verus's macros write the contract into
+# the docs when VERUSDOC=1, and its `verusdoc` post-processor (not in the
+# release's zip) rewrites the HTML: scripts/verusdoc-install.sh builds it from
+# source/verusdoc/src/main.rs at the `[verus] commit`, with xtask/verusdoc's
+# manifest and lock file.
+[verusdoc]
+# SHA-256 of source/verusdoc/src/main.rs at that commit.
+sha256 = "1b82e6479b0517da34a9293eaefeaf4f0e9aae57443c09b30b2ce6884879b833"
+
 # The crates with verified modules, one line each: `cargo xtask verify` runs
 # `cargo verus verify` on them, and each has `[package.metadata.verus]
 # verify = true` (`cargo xtask verify` and xtask's tests hold the two equal).
