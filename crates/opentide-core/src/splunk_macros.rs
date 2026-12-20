@@ -1535,6 +1535,16 @@ impl<'a> Expander<'a> {
                 )
                 &&& final(out).pieces@.len() - old(out).pieces@.len()
                     <= final(self).spent - old(self).spent
+                &&& final(out).pieces@[old(out).pieces@.len() as int].range.start
+                    == base + tl(*old(out))
+                &&& final(out).pieces@[old(out).pieces@.len() as int].range.end
+                    == base + tl(*final(out))
+                &&& final(out).pieces@[old(out).pieces@.len() as int].call == *at
+                &&& final(out).pieces@[old(out).pieces@.len() as int].chain@.len()
+                    == old(chain)@.len() + 1
+                &&& forall|i: int|
+                    old(out).pieces@.len() < i < final(out).pieces@.len() ==> (
+                    #[trigger] final(out).pieces@[i]).chain@.len() >= old(chain)@.len() + 2
             },
         decreases DEPTH_LIMIT - stack@.len(), 0int,
     )]
@@ -2258,6 +2268,294 @@ proof fn lemma_pieces_extend(
             assert(ps2[i] == ps1[i]);
         }
     }
+}
+
+/// A piece of the outermost call: one macro deep.
+pub open spec fn is_outer(p: Piece) -> bool {
+    p.chain@.len() == 1
+}
+
+/// How much longer an outermost piece's text is than the call it replaces.
+pub open spec fn growth(p: Piece) -> int {
+    (p.range.end - p.range.start) - (p.call.end - p.call.start)
+}
+
+/// The growth of the outermost pieces of `ps`, one by one: how far the text
+/// after them is from the same bytes of the search.
+pub open spec fn shift_of(ps: Seq<Piece>) -> int
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        0
+    } else {
+        shift_of(ps.drop_last()) + if is_outer(ps.last()) {
+            growth(ps.last())
+        } else {
+            0
+        }
+    }
+}
+
+/// Each piece lies in the text (`len` bytes) and its call in the search (`n`
+/// bytes), and is at most `DEPTH_LIMIT` macros deep.
+pub open spec fn pieces_bounded(ps: Seq<Piece>, len: int, n: int) -> bool {
+    forall|i: int|
+        0 <= i < ps.len() ==> {
+            let p = #[trigger] ps[i];
+            &&& 0 <= p.range.start <= p.range.end <= len
+            &&& 0 <= p.call.start <= p.call.end <= n
+            &&& 1 <= p.chain@.len() <= DEPTH_LIMIT
+        }
+}
+
+/// An outermost piece starts where its call starts, moved by the growth of
+/// the outermost pieces before it.
+pub open spec fn pieces_aligned(ps: Seq<Piece>) -> bool {
+    forall|i: int|
+        0 <= i < ps.len() && is_outer(#[trigger] ps[i]) ==> ps[i].range.start == ps[i].call.start
+            + shift_of(ps.take(i))
+}
+
+/// The outermost pieces and their calls are in order and do not overlap.
+pub open spec fn pieces_ordered(ps: Seq<Piece>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < ps.len() && is_outer(#[trigger] ps[i]) && is_outer(#[trigger] ps[j])
+            ==> ps[i].range.end <= ps[j].range.start && ps[i].call.end <= ps[j].call.start
+}
+
+/// A piece inside an expansion lies in an outermost piece before it, which
+/// is of the same call.
+pub open spec fn pieces_nested(ps: Seq<Piece>) -> bool {
+    forall|j: int|
+        0 <= j < ps.len() && !is_outer(#[trigger] ps[j]) ==> exists|i: int|
+            0 <= i < j && is_outer(#[trigger] ps[i]) && ps[i].range.start <= ps[j].range.start
+                && ps[j].range.end <= ps[i].range.end && ps[i].call == ps[j].call
+}
+
+/// The pieces of an expansion of a search of `n` bytes into a text of `len`:
+/// what `source_offset` reads.
+pub open spec fn map_wf(ps: Seq<Piece>, len: int, n: int) -> bool {
+    &&& pieces_bounded(ps, len, n)
+    &&& pieces_aligned(ps)
+    &&& pieces_ordered(ps)
+    &&& pieces_nested(ps)
+    &&& len == n + shift_of(ps)
+}
+
+/// The growth of `ps` and then one more piece.
+proof fn lemma_shift_push(ps: Seq<Piece>, p: Piece)
+    ensures
+        shift_of(ps.push(p)) == shift_of(ps) + if is_outer(p) {
+            growth(p)
+        } else {
+            0
+        },
+{
+    assert(ps.push(p).drop_last() =~= ps);
+}
+
+/// Pieces that are not outermost add no growth.
+proof fn lemma_shift_inner(ps: Seq<Piece>, ns: Seq<Piece>)
+    requires
+        forall|i: int| 0 <= i < ns.len() ==> !is_outer(#[trigger] ns[i]),
+    ensures
+        shift_of(ps + ns) == shift_of(ps),
+    decreases ns.len(),
+{
+    if ns.len() > 0 {
+        let rest = ns.drop_last();
+        assert((ps + ns).drop_last() =~= ps + rest);
+        assert forall|i: int| 0 <= i < rest.len() implies !is_outer(#[trigger] rest[i]) by {
+            assert(rest[i] == ns[i]);
+        }
+        lemma_shift_inner(ps, rest);
+        assert((ps + ns).last() == ns.last());
+    }
+}
+
+/// Bytes copied from the search to the text, as they are, keep the map.
+proof fn lemma_map_copy(ps: Seq<Piece>, len: int, n: int, d: int)
+    requires
+        map_wf(ps, len, n),
+        d >= 0,
+    ensures
+        map_wf(ps, len + d, n + d),
+{
+}
+
+/// `ps2` is `ps` and then a macro's outermost piece, from `len` to `len2`,
+/// taking the place of the call `start..end`, and the pieces in it.
+pub open spec fn expansion_step(
+    ps: Seq<Piece>,
+    ps2: Seq<Piece>,
+    len: int,
+    len2: int,
+    start: usize,
+    end: usize,
+) -> bool {
+    &&& 0 <= start <= end
+    &&& len <= len2
+    &&& ps2.len() > ps.len()
+    &&& ps2.take(ps.len() as int) == ps
+    &&& ps2[ps.len() as int].range.start == len
+    &&& ps2[ps.len() as int].range.end == len2
+    &&& ps2[ps.len() as int].call == (Range { start, end })
+    &&& ps2[ps.len() as int].chain@.len() == 1
+    &&& forall|i: int|
+        ps.len() < i < ps2.len() ==> {
+            &&& (#[trigger] ps2[i]).chain@.len() >= 2
+            &&& ps2[i].chain@.len() <= DEPTH_LIMIT
+            &&& len <= ps2[i].range.start <= ps2[i].range.end <= len2
+            &&& ps2[i].call == ps2[ps.len() as int].call
+        }
+}
+
+proof fn lemma_step_prefix(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+    requires
+        expansion_step(ps, ps2, len, len2, s, e),
+    ensures
+        forall|i: int| 0 <= i < ps.len() ==> ps2[i] == ps[i],
+        forall|i: int| 0 <= i <= ps.len() ==> ps2.take(i) =~= ps.take(i),
+        ps2.take(ps.len() as int) =~= ps,
+{
+    assert forall|i: int| 0 <= i < ps.len() implies ps2[i] == ps[i] by {
+        assert(ps2.take(ps.len() as int)[i] == ps[i]);
+    }
+    assert forall|i: int| 0 <= i <= ps.len() implies ps2.take(i) =~= ps.take(i) by {
+        assert(ps2.take(i) =~= ps2.take(ps.len() as int).take(i));
+    }
+}
+
+proof fn lemma_step_shift(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+    requires
+        expansion_step(ps, ps2, len, len2, s, e),
+    ensures
+        shift_of(ps2) == shift_of(ps) + (len2 - len) - (e - s),
+{
+    lemma_step_prefix(ps, ps2, len, len2, s, e);
+    let l = ps.len() as int;
+    let p = ps2[l];
+    assert(ps2.take(l + 1) =~= ps.push(p));
+    lemma_shift_push(ps, p);
+    assert(ps2 =~= ps.push(p) + ps2.skip(l + 1));
+    assert forall|i: int| 0 <= i < ps2.skip(l + 1).len() implies !is_outer(
+        #[trigger] ps2.skip(l + 1)[i],
+    ) by {
+        assert(ps2.skip(l + 1)[i] == ps2[l + 1 + i]);
+    }
+    lemma_shift_inner(ps.push(p), ps2.skip(l + 1));
+}
+
+proof fn lemma_step_bounded(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+    requires
+        expansion_step(ps, ps2, len, len2, s, e),
+        pieces_bounded(ps, len, s as int),
+    ensures
+        pieces_bounded(ps2, len2, e as int),
+{
+    lemma_step_prefix(ps, ps2, len, len2, s, e);
+    assert forall|i: int| 0 <= i < ps2.len() implies {
+        let q = #[trigger] ps2[i];
+        &&& 0 <= q.range.start <= q.range.end <= len2
+        &&& 0 <= q.call.start <= q.call.end <= e
+        &&& 1 <= q.chain@.len() <= DEPTH_LIMIT
+    } by {
+        if i < ps.len() {
+            assert(ps2[i] == ps[i]);
+        }
+    }
+}
+
+proof fn lemma_step_aligned(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+    requires
+        expansion_step(ps, ps2, len, len2, s, e),
+        pieces_aligned(ps),
+        len == s as int + shift_of(ps),
+    ensures
+        pieces_aligned(ps2),
+{
+    lemma_step_prefix(ps, ps2, len, len2, s, e);
+    assert forall|i: int|
+        0 <= i < ps2.len() && is_outer(#[trigger] ps2[i]) implies ps2[i].range.start == ps2[i].call.start
+        + shift_of(ps2.take(i)) by {
+        if i < ps.len() {
+            assert(ps2[i] == ps[i]);
+        } else if i > ps.len() {
+            assert(false);
+        }
+    }
+}
+
+proof fn lemma_step_ordered(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+    requires
+        expansion_step(ps, ps2, len, len2, s, e),
+        pieces_ordered(ps),
+        pieces_bounded(ps, len, s as int),
+    ensures
+        pieces_ordered(ps2),
+{
+    lemma_step_prefix(ps, ps2, len, len2, s, e);
+    assert forall|i: int, j: int|
+        0 <= i < j < ps2.len() && is_outer(#[trigger] ps2[i]) && is_outer(
+            #[trigger] ps2[j],
+        ) implies ps2[i].range.end <= ps2[j].range.start && ps2[i].call.end <= ps2[j].call.start by {
+        if j > ps.len() {
+            assert(false);
+        } else {
+            assert(ps2[i] == ps[i]);
+            if j < ps.len() {
+                assert(ps2[j] == ps[j]);
+            }
+        }
+    }
+}
+
+proof fn lemma_step_nested(ps: Seq<Piece>, ps2: Seq<Piece>, len: int, len2: int, s: usize, e: usize)
+    requires
+        expansion_step(ps, ps2, len, len2, s, e),
+        pieces_nested(ps),
+    ensures
+        pieces_nested(ps2),
+{
+    lemma_step_prefix(ps, ps2, len, len2, s, e);
+    let l = ps.len() as int;
+    assert forall|j: int| 0 <= j < ps2.len() && !is_outer(#[trigger] ps2[j]) implies exists|i: int|
+        0 <= i < j && is_outer(#[trigger] ps2[i]) && ps2[i].range.start <= ps2[j].range.start
+            && ps2[j].range.end <= ps2[i].range.end && ps2[i].call == ps2[j].call by {
+        if j < l {
+            assert(ps2[j] == ps[j]);
+            let i = choose|i: int|
+                0 <= i < j && is_outer(#[trigger] ps[i]) && ps[i].range.start <= ps[j].range.start
+                    && ps[j].range.end <= ps[i].range.end && ps[i].call == ps[j].call;
+            assert(ps2[i] == ps[i]);
+        } else if j > l {
+            assert(0 <= l < j && is_outer(ps2[l]));
+        } else {
+            assert(false);
+        }
+    }
+}
+
+/// A macro's piece and the pieces in it, taking the place of a call.
+proof fn lemma_map_expand(
+    ps: Seq<Piece>,
+    ps2: Seq<Piece>,
+    len: int,
+    len2: int,
+    start: usize,
+    end: usize,
+)
+    requires
+        map_wf(ps, len, start as int),
+        expansion_step(ps, ps2, len, len2, start, end),
+    ensures
+        map_wf(ps2, len2, end as int),
+{
+    lemma_step_shift(ps, ps2, len, len2, start, end);
+    lemma_step_bounded(ps, ps2, len, len2, start, end);
+    lemma_step_aligned(ps, ps2, len, len2, start, end);
+    lemma_step_ordered(ps, ps2, len, len2, start, end);
+    lemma_step_nested(ps, ps2, len, len2, start, end);
 }
 
 } // verus!
