@@ -810,9 +810,9 @@ fn a_ghost_field_named_only_in_a_proof_or_a_contract_does_not_keep_its_struct() 
 
 #[test]
 fn a_ghost_result_that_is_not_a_name_is_bound_before_its_exit() {
-    let text = out(concat!(
+    let text = out(
         "fn cut(i: usize, p: usize) -> (r: (usize, Ghost<int>))\n    ensures r.1@ == (i - p) as int,\n{\n    if i == 0 {\n        return (0, Ghost((i - p) as int));\n    }\n    (i, Ghost((i - p) as int))\n}\n",
-    ));
+    );
     assert!(
         text.contains(
             "return { proof_decl! { let ghost ghost_out = (i - p) as int; } proof_with! { |= Ghost(ghost_out) } 0 };"
