@@ -205,6 +205,20 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
 
     fn visit_block_mut(&mut self, block: &mut verus_syn::Block) {
         verus_syn::visit_mut::visit_block_mut(self, block);
+        block.stmts.retain(|stmt| {
+            !matches!(
+                stmt,
+                verus_syn::Stmt::Expr(verus_syn::Expr::Block(inner), _)
+                    if inner.label.is_none()
+                        && inner.attrs.is_empty()
+                        && inner.block.stmts.is_empty()
+            ) && !matches!(
+                // A `;` alone: where a `proof! { .. }` statement stood.
+                stmt,
+                verus_syn::Stmt::Expr(verus_syn::Expr::Verbatim(tokens), Some(_))
+                    if tokens.is_empty()
+            )
+        });
         // A `while` or `for` is `()` with its `;` or without it, and so is an
         // `if` without an `else`; a block-like statement that something
         // follows has its `;` for nothing.
@@ -230,20 +244,6 @@ impl verus_syn::visit_mut::VisitMut for DropEmptyBlocks {
                 *semi = None;
             }
         }
-        block.stmts.retain(|stmt| {
-            !matches!(
-                stmt,
-                verus_syn::Stmt::Expr(verus_syn::Expr::Block(inner), _)
-                    if inner.label.is_none()
-                        && inner.attrs.is_empty()
-                        && inner.block.stmts.is_empty()
-            ) && !matches!(
-                // A `;` alone: where a `proof! { .. }` statement stood.
-                stmt,
-                verus_syn::Stmt::Expr(verus_syn::Expr::Verbatim(tokens), Some(_))
-                    if tokens.is_empty()
-            )
-        });
     }
 }
 

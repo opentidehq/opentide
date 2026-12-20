@@ -210,3 +210,12 @@ fn a_semicolon_after_a_block_like_statement_is_not_a_difference() {
     let dropped = items_of("fn f(a: u8) -> u8 { if a > 1 { 1 } else { 2 }; }\n").unwrap();
     assert!(!item_differences(&tail, &dropped).is_empty());
 }
+
+#[test]
+fn a_lone_semicolon_after_a_block_like_statement_is_dropped_before_the_statement_is_judged_last() {
+    // `h();` stood where a proof block did, after the `match`: the `match` is
+    // then last in the block, as it is in the other expansion.
+    let before = items_of("fn f(a: u8) { match a { 1 => { g(); } _ => {} } ; }\n").unwrap();
+    let after = items_of("fn f(a: u8) { match a { 1 => { g(); } _ => {} } ; ; }\n").unwrap();
+    assert!(item_differences(&before, &after).is_empty());
+}
