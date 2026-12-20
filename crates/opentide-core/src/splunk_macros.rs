@@ -19,7 +19,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
-use vstd::utf8::{is_char_boundary, valid_utf8};
+use vstd::utf8::{encode_utf8, is_char_boundary, valid_utf8};
 
 #[cfg(verus_keep_ghost)]
 use crate::datasets::occurs_at;
@@ -725,28 +725,248 @@ pub fn resolve<'a>(
 /// `definition` with each `$arg$` that names one of `names` replaced by the
 /// value in that position of `values`, as text; a `$word$` that names no
 /// argument stays as written.
+///
+/// Proved: the bytes are `sub`, the plain reference. Left to right, a `$`
+/// opens a word that ends at the next `$`; a word that is the first of
+/// `names` to read so, with a value in that position, is replaced by the
+/// value and reading goes on after the closing `$`; any other `$` is kept and
+/// reading goes on right after it, so `$x$y$` reads `$y$` when `x` names no
+/// argument. Every other byte is copied. No panic, no overflow.
 #[must_use]
+#[verus_spec(out =>
+    ensures
+        encode_utf8(out@) == sub(
+            encode_utf8(definition@),
+            strings_bytes(names@),
+            strings_bytes(values@),
+        ),
+)]
 pub fn substitute(definition: &str, names: &[String], values: &[String]) -> String {
-    let mut out = String::with_capacity(definition.len());
-    let mut rest = definition;
-    while let Some(open) = rest.find('$') {
-        out.push_str(rest.get(..open).unwrap_or_default());
-        let after = rest.get(open + 1..).unwrap_or_default();
-        let replaced = after.find('$').and_then(|close| {
-            let word = after.get(..close)?;
-            let at = names.iter().position(|name| name == word)?;
-            Some((values.get(at)?, close))
-        });
-        if let Some((value, close)) = replaced {
-            out.push_str(value);
-            rest = after.get(close + 1..).unwrap_or_default();
-        } else {
-            out.push('$');
-            rest = after;
+    let bytes = definition.as_bytes();
+    proof_decl! {
+        let ghost nb = strings_bytes(names@);
+        let ghost vb = strings_bytes(values@);
+    }
+    proof! {
+        vstd::utf8::encode_utf8_valid_utf8(definition@);
+        vstd::utf8::is_char_boundary_start_end_of_seq(bytes@);
+        assert(bytes@ == encode_utf8(definition@));
+        assert(bytes@.skip(0) =~= bytes@);
+    }
+    let mut out = crate::std_specs::string_with_capacity(definition.len());
+    let mut pos = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            pos <= bytes@.len(),
+            valid_utf8(bytes@),
+            bytes@ == definition.spec_bytes(),
+            is_char_boundary(bytes@, pos as int),
+            is_char_boundary(bytes@, bytes@.len() as int),
+            nb == strings_bytes(names@),
+            vb == strings_bytes(values@),
+            encode_utf8(out@) + sub(bytes@.skip(pos as int), nb, vb) == sub(bytes@, nb, vb),
+        decreases bytes@.len() - pos,
+    ))]
+    while pos < bytes.len() {
+        proof_decl! { let ghost out0 = out@; }
+        match find_dollar(bytes, pos) {
+            None => {
+                // No `$` is left: the rest is copied.
+                proof! { lemma_step_tail(bytes@, pos as int, nb, vb); }
+                push_cut(&mut out, definition, pos, bytes.len());
+                proof! {
+                    assert(bytes@.skip(bytes@.len() as int) =~= Seq::<u8>::empty());
+                    assert(bytes@.subrange(pos as int, bytes@.len() as int) =~= bytes@.skip(pos as int));
+                    assert(encode_utf8(out@) + sub(bytes@.skip(bytes@.len() as int), nb, vb) =~= encode_utf8(out0) + sub(bytes@.skip(pos as int), nb, vb));
+                }
+                pos = bytes.len();
+            }
+            Some(open) => {
+                proof! {
+                    lemma_ascii_char(bytes@, open as int);
+                    lemma_step_plain(bytes@, pos as int, open as int, nb, vb);
+                }
+                push_cut(&mut out, definition, pos, open);
+                proof_decl! { let ghost out1 = out@; }
+                match reference_at(bytes, open, names, values.len()) {
+                    Some((k, next)) => {
+                        proof! {
+                            lemma_ascii_char(bytes@, next as int - 1);
+                            lemma_step_ref(bytes@, open as int, next as int, k as int, nb, vb);
+                            vstd::utf8::encode_utf8_concat(out@, values@[k as int]@);
+                            assert(vb[k as int] == encode_utf8(values@[k as int]@));
+                        }
+                        out.push_str(values[k].as_str());
+                        proof! {
+                            assert(encode_utf8(out1) == encode_utf8(out0) + bytes@.subrange(pos as int, open as int));
+                            assert(encode_utf8(out@) + sub(bytes@.skip(next as int), nb, vb) =~= encode_utf8(out0) + sub(bytes@.skip(pos as int), nb, vb));
+                        }
+                        pos = next;
+                    }
+                    None => {
+                        proof! { lemma_step_keep(bytes@, open as int, nb, vb); }
+                        push_cut(&mut out, definition, open, open + 1);
+                        proof! {
+                            assert(bytes@.subrange(open as int, open as int + 1) =~= seq![36u8]);
+                            assert(encode_utf8(out1) == encode_utf8(out0) + bytes@.subrange(pos as int, open as int));
+                            assert(encode_utf8(out@) + sub(bytes@.skip(open as int + 1), nb, vb) =~= encode_utf8(out0) + sub(bytes@.skip(pos as int), nb, vb));
+                        }
+                        pos = open + 1;
+                    }
+                }
+            }
         }
     }
-    out.push_str(rest);
+    proof! { assert(bytes@.skip(pos as int) =~= Seq::<u8>::empty()); }
     out
+}
+
+/// Appends `definition[start..end]` to `out`.
+#[verus_spec(
+    requires
+        start <= end,
+        is_char_boundary(definition.spec_bytes(), start as int),
+        is_char_boundary(definition.spec_bytes(), end as int),
+    ensures
+        encode_utf8(final(out)@) == encode_utf8(old(out)@)
+            + definition.spec_bytes().subrange(start as int, end as int),
+)]
+fn push_cut(out: &mut String, definition: &str, start: usize, end: usize) {
+    let piece = crate::text::cut(definition, start, end);
+    proof! { vstd::utf8::encode_utf8_concat(out@, piece@); }
+    out.push_str(piece);
+}
+
+/// The first `$` of `bytes` at or after `from`.
+#[verus_spec(r =>
+    requires
+        from <= bytes@.len(),
+    ensures
+        match r {
+            Some(p) => {
+                &&& from <= p < bytes@.len()
+                &&& bytes@[p as int] == 36u8
+                &&& forall|j: int| from <= j < p ==> bytes@[j] != 36u8
+            },
+            None => forall|j: int| from <= j < bytes@.len() ==> bytes@[j] != 36u8,
+        },
+)]
+fn find_dollar(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= at <= bytes@.len(),
+            forall|j: int| from <= j < at ==> bytes@[j] != 36u8,
+        decreases bytes@.len() - at,
+    ))]
+    while at < bytes.len() {
+        if bytes[at] == b'$' {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The first of `names` that reads as `bytes[a..b]`.
+#[verus_spec(r =>
+    requires
+        a <= b <= bytes@.len(),
+    ensures
+        match r {
+            Some(k) => {
+                &&& k < names@.len()
+                &&& index_of(strings_bytes(names@), bytes@.subrange(a as int, b as int))
+                    == Some(k as int)
+            },
+            None => index_of(strings_bytes(names@), bytes@.subrange(a as int, b as int)) is None,
+        },
+)]
+fn word_index(names: &[String], bytes: &[u8], a: usize, b: usize) -> Option<usize> {
+    let word = vstd::slice::slice_subrange(bytes, a, b);
+    proof_decl! { let ghost nb = strings_bytes(names@); }
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= names@.len(),
+            nb == strings_bytes(names@),
+            word@ == bytes@.subrange(a as int, b as int),
+            forall|i: int| 0 <= i < k ==> nb[i] != word@,
+        decreases names@.len() - k,
+    ))]
+    while k < names.len() {
+        let name = names[k].as_str().as_bytes();
+        proof! {
+            assert(name@ == nb[k as int]);
+        }
+        if name.len() == word.len() && crate::mask::matches_here(word, name, 0) {
+            proof! {
+                assert(word@.subrange(0, name@.len() as int) =~= word@);
+                lemma_index_of(nb, word@, k as int);
+            }
+            return Some(k);
+        }
+        proof! {
+            if name@.len() == word@.len() {
+                assert(word@.subrange(0, name@.len() as int) =~= word@);
+            }
+        }
+        k += 1;
+    }
+    proof! { lemma_no_index(nb, word@); }
+    None
+}
+
+/// What a `$` at `open` reads as: the index of the argument it names and the
+/// end of the reference, when it is one (`replaced`).
+#[verus_spec(r =>
+    requires
+        open < bytes.len(),
+        bytes@[open as int] == 36u8,
+    ensures
+        match r {
+            Some((k, next)) => {
+                &&& k < values_len
+                &&& open < next <= bytes@.len()
+                &&& bytes@[next - 1] == 36u8
+                &&& replaced(bytes@.skip(open as int), strings_bytes(names@), values_len as int)
+                    == Some((k as int, (next - open) as int))
+            },
+            None => replaced(bytes@.skip(open as int), strings_bytes(names@), values_len as int)
+                is None,
+        },
+)]
+fn reference_at(
+    bytes: &[u8],
+    open: usize,
+    names: &[String],
+    values_len: usize,
+) -> Option<(usize, usize)> {
+    let Some(close) = find_dollar(bytes, open + 1) else {
+        proof! {
+            let after = bytes@.skip(open as int).skip(1);
+            assert forall|i: int| 0 <= i < after.len() implies after[i] != 36u8 by {
+                assert(after[i] == bytes@[open as int + 1 + i]);
+            }
+            lemma_no_dollar(after);
+        }
+        return None;
+    };
+    let word = word_index(names, bytes, open + 1, close);
+    proof! {
+        let after = bytes@.skip(open as int).skip(1);
+        let j = close as int - open as int - 1;
+        assert forall|i: int| 0 <= i < j implies after[i] != 36u8 by {
+            assert(after[i] == bytes@[open as int + 1 + i]);
+        }
+        assert(after[j] == bytes@[close as int]);
+        lemma_dollar_at(after, j);
+        assert(after.take(j) =~= bytes@.subrange(open as int + 1, close as int));
+    }
+    match word {
+        Some(k) if k < values_len => Some((k, close + 1)),
+        _ => None,
+    }
 }
 
 /// A part of an expanded search that a call wrote.
@@ -1201,6 +1421,246 @@ proof fn lemma_backticks(bytes: Seq<u8>, open: int, close: int)
 {
     lemma_ascii_char(bytes, open);
     lemma_ascii_char(bytes, close);
+}
+
+/// The strings as byte sequences.
+pub open spec fn strings_bytes(v: Seq<String>) -> Seq<Seq<u8>> {
+    Seq::new(v.len(), |i: int| encode_utf8(v[i]@))
+}
+
+/// The first `$` of `s`.
+pub open spec fn dollar_at(s: Seq<u8>) -> Option<int>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        None
+    } else if s[0] == 36u8 {
+        Some(0int)
+    } else {
+        match dollar_at(s.skip(1)) {
+            Some(j) => Some(j + 1),
+            None => None,
+        }
+    }
+}
+
+/// The first of `names` that is `word`.
+pub open spec fn index_of(names: Seq<Seq<u8>>, word: Seq<u8>) -> Option<int>
+    decreases names.len(),
+{
+    if names.len() == 0 {
+        None
+    } else if names[0] == word {
+        Some(0int)
+    } else {
+        match index_of(names.skip(1), word) {
+            Some(k) => Some(k + 1),
+            None => None,
+        }
+    }
+}
+
+/// What a `$` at the front of `def` reads as: the index of the argument it
+/// names and the bytes the reference spans (both `$` included), when the next
+/// `$` closes a word that the first of the `names` is, which has a value (of
+/// `nvals`).
+pub open spec fn replaced(def: Seq<u8>, names: Seq<Seq<u8>>, nvals: int) -> Option<(int, int)> {
+    if def.len() == 0 || def[0] != 36u8 {
+        None
+    } else {
+        let after = def.skip(1);
+        match dollar_at(after) {
+            None => None,
+            Some(j) => match index_of(names, after.take(j)) {
+                Some(k) => if k < nvals {
+                    Some((k, j + 2))
+                } else {
+                    None
+                },
+                None => None,
+            },
+        }
+    }
+}
+
+/// `substitute`'s reference: read left to right, a reference is replaced by
+/// its value and reading goes on after it; any other byte is copied and
+/// reading goes on right after it.
+pub open spec fn sub(def: Seq<u8>, names: Seq<Seq<u8>>, values: Seq<Seq<u8>>) -> Seq<u8>
+    decreases def.len(),
+{
+    if def.len() == 0 {
+        def
+    } else {
+        match replaced(def, names, values.len() as int) {
+            Some((k, n)) if 0 <= k < values.len() && 1 <= n <= def.len() => {
+                values[k] + sub(def.skip(n), names, values)
+            },
+            _ => seq![def[0]] + sub(def.skip(1), names, values),
+        }
+    }
+}
+
+/// Text with no `$` is read as it is, and reads on into what follows.
+proof fn lemma_sub_plain(plain: Seq<u8>, rest: Seq<u8>, names: Seq<Seq<u8>>, values: Seq<Seq<u8>>)
+    requires
+        forall|i: int| 0 <= i < plain.len() ==> plain[i] != 36u8,
+    ensures
+        sub(plain + rest, names, values) == plain + sub(rest, names, values),
+    decreases plain.len(),
+{
+    if plain.len() > 0 {
+        let whole = plain + rest;
+        assert(whole[0] == plain[0]);
+        assert(replaced(whole, names, values.len() as int) is None);
+        assert(whole.skip(1) =~= plain.skip(1) + rest);
+        lemma_sub_plain(plain.skip(1), rest, names, values);
+        assert(plain =~= seq![plain[0]] + plain.skip(1));
+        assert(sub(whole, names, values) =~= plain + sub(rest, names, values));
+    }
+}
+
+/// `dollar_at` finds the `$` at `j` when none is before it.
+proof fn lemma_dollar_at(s: Seq<u8>, j: int)
+    requires
+        0 <= j < s.len(),
+        s[j] == 36u8,
+        forall|i: int| 0 <= i < j ==> s[i] != 36u8,
+    ensures
+        dollar_at(s) == Some(j),
+    decreases j,
+{
+    if j > 0 {
+        assert(s.skip(1)[j - 1] == s[j]);
+        assert forall|i: int| 0 <= i < j - 1 implies s.skip(1)[i] != 36u8 by {
+            assert(s.skip(1)[i] == s[i + 1]);
+        }
+        lemma_dollar_at(s.skip(1), j - 1);
+    }
+}
+
+/// `dollar_at` finds none in text without one.
+proof fn lemma_no_dollar(s: Seq<u8>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> s[i] != 36u8,
+    ensures
+        dollar_at(s) is None,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert forall|i: int| 0 <= i < s.skip(1).len() implies s.skip(1)[i] != 36u8 by {
+            assert(s.skip(1)[i] == s[i + 1]);
+        }
+        lemma_no_dollar(s.skip(1));
+    }
+}
+
+/// `index_of` finds the name at `k` when none is before it.
+proof fn lemma_index_of(names: Seq<Seq<u8>>, word: Seq<u8>, k: int)
+    requires
+        0 <= k < names.len(),
+        names[k] == word,
+        forall|i: int| 0 <= i < k ==> names[i] != word,
+    ensures
+        index_of(names, word) == Some(k),
+    decreases k,
+{
+    if k > 0 {
+        assert(names.skip(1)[k - 1] == names[k]);
+        assert forall|i: int| 0 <= i < k - 1 implies names.skip(1)[i] != word by {
+            assert(names.skip(1)[i] == names[i + 1]);
+        }
+        lemma_index_of(names.skip(1), word, k - 1);
+    }
+}
+
+/// `index_of` finds none among names that are none of `word`.
+proof fn lemma_no_index(names: Seq<Seq<u8>>, word: Seq<u8>)
+    requires
+        forall|i: int| 0 <= i < names.len() ==> names[i] != word,
+    ensures
+        index_of(names, word) is None,
+    decreases names.len(),
+{
+    if names.len() > 0 {
+        assert forall|i: int| 0 <= i < names.skip(1).len() implies names.skip(1)[i] != word by {
+            assert(names.skip(1)[i] == names[i + 1]);
+        }
+        lemma_no_index(names.skip(1), word);
+    }
+}
+
+/// Reading `bytes` from `pos`, the text up to the `$` at `open` is copied.
+proof fn lemma_step_plain(
+    bytes: Seq<u8>,
+    pos: int,
+    open: int,
+    names: Seq<Seq<u8>>,
+    values: Seq<Seq<u8>>,
+)
+    requires
+        0 <= pos <= open < bytes.len(),
+        forall|j: int| pos <= j < open ==> bytes[j] != 36u8,
+    ensures
+        sub(bytes.skip(pos), names, values) == bytes.subrange(pos, open) + sub(
+            bytes.skip(open),
+            names,
+            values,
+        ),
+{
+    assert(bytes.skip(pos) =~= bytes.subrange(pos, open) + bytes.skip(open));
+    lemma_sub_plain(bytes.subrange(pos, open), bytes.skip(open), names, values);
+}
+
+/// Reading `bytes` from `pos`, a text with no `$` is copied to the end.
+proof fn lemma_step_tail(bytes: Seq<u8>, pos: int, names: Seq<Seq<u8>>, values: Seq<Seq<u8>>)
+    requires
+        0 <= pos <= bytes.len(),
+        forall|j: int| pos <= j < bytes.len() ==> bytes[j] != 36u8,
+    ensures
+        sub(bytes.skip(pos), names, values) == bytes.skip(pos),
+{
+    lemma_sub_plain(bytes.skip(pos), Seq::empty(), names, values);
+    assert(bytes.skip(pos) + Seq::<u8>::empty() =~= bytes.skip(pos));
+    assert(sub(Seq::<u8>::empty(), names, values) =~= Seq::<u8>::empty());
+}
+
+/// A reference at `open` that ends at `next` is replaced by its value.
+proof fn lemma_step_ref(
+    bytes: Seq<u8>,
+    open: int,
+    next: int,
+    k: int,
+    names: Seq<Seq<u8>>,
+    values: Seq<Seq<u8>>,
+)
+    requires
+        0 <= open < next <= bytes.len(),
+        0 <= k < values.len(),
+        replaced(bytes.skip(open), names, values.len() as int) == Some((k, next - open)),
+    ensures
+        sub(bytes.skip(open), names, values) == values[k] + sub(bytes.skip(next), names, values),
+{
+    let t = bytes.skip(open);
+    assert(t.skip(next - open) =~= bytes.skip(next));
+}
+
+/// A `$` at `open` that is no reference is kept, and reading goes on after it.
+proof fn lemma_step_keep(bytes: Seq<u8>, open: int, names: Seq<Seq<u8>>, values: Seq<Seq<u8>>)
+    requires
+        0 <= open < bytes.len(),
+        bytes[open] == 36u8,
+        replaced(bytes.skip(open), names, values.len() as int) is None,
+    ensures
+        sub(bytes.skip(open), names, values) == seq![36u8] + sub(
+            bytes.skip(open + 1),
+            names,
+            values,
+        ),
+{
+    let t = bytes.skip(open);
+    assert(t.skip(1) =~= bytes.skip(open + 1));
+    assert(t[0] == 36u8);
 }
 
 } // verus!

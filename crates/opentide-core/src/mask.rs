@@ -78,7 +78,7 @@ pub open spec fn has_occurrence(text: Seq<u8>, secrets: Seq<Seq<u8>>) -> bool {
 }
 
 /// Whether `pat` occurs in `s` at `i`.
-fn matches_here(s: &[u8], pat: &[u8], i: usize) -> (r: bool)
+pub(crate) fn matches_here(s: &[u8], pat: &[u8], i: usize) -> (r: bool)
     requires
         i <= s.len(),
     ensures

@@ -108,6 +108,67 @@ fn malformed_calls_say_why() {
     );
 }
 
+/// `substitute` as it was written before it was proved, on `str::find`.
+fn substitute_reference(definition: &str, names: &[String], values: &[String]) -> String {
+    let mut out = String::with_capacity(definition.len());
+    let mut rest = definition;
+    while let Some(open) = rest.find('$') {
+        out.push_str(rest.get(..open).unwrap_or_default());
+        let after = rest.get(open + 1..).unwrap_or_default();
+        let replaced = after.find('$').and_then(|close| {
+            let word = after.get(..close)?;
+            let at = names.iter().position(|name| name == word)?;
+            Some((values.get(at)?, close))
+        });
+        if let Some((value, close)) = replaced {
+            out.push_str(value);
+            rest = after.get(close + 1..).unwrap_or_default();
+        } else {
+            out.push('$');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn substitution_is_the_plain_reference_on_every_small_text() {
+    let pieces = ["$", "a", "b", "é"];
+    let configs: [(&[&str], &[&str]); 7] = [
+        (&[], &[]),
+        (&["a"], &["1"]),
+        (&["a", "b"], &["$b$", "é"]),
+        (&["ab", "a"], &["x", "$"]),
+        (&["", "a"], &["", "y"]),
+        (&["a", "a"], &["1", "2"]),
+        (&["a", "b"], &["1"]),
+    ];
+    let mut texts = vec![String::new()];
+    let mut frontier = vec![String::new()];
+    for _ in 0..7 {
+        let mut next = Vec::new();
+        for text in &frontier {
+            for piece in pieces {
+                next.push(format!("{text}{piece}"));
+            }
+        }
+        texts.extend(next.iter().cloned());
+        frontier = next;
+    }
+    for text in &texts {
+        for (names, values) in configs {
+            let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+            let values: Vec<String> = values.iter().map(|v| (*v).to_owned()).collect();
+            assert_eq!(
+                substitute(text, &names, &values),
+                substitute_reference(text, &names, &values),
+                "{text:?} with {names:?} and {values:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn substitution_replaces_named_arguments_only() {
     let names = vec!["a".to_owned(), "bb".to_owned()];
