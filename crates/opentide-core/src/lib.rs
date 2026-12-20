@@ -4044,6 +4044,10 @@ pub mod codes {
             => "The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table.";
         KQL_TYPE_MISMATCH = "kql_type_mismatch"
             => "The operator cannot apply to the column's documented or declared type.";
+        KQL_UNKNOWN_VALUE = "kql_unknown_value" suggests Replacement
+            => "A string compared with an ASIM column that has enumerated values is not one of them.";
+        KQL_ASIM_PARAMETER = "kql_asim_parameter" suggests Replacement
+            => "An ASIM parser is called with a parameter it does not have, or with a value of the wrong type.";
 
         // --- SPL (Splunk).
         SPL_UNKNOWN_COMMAND = "spl_unknown_command" suggests Replacement

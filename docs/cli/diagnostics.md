@@ -376,6 +376,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`invalid_uuid`](#invalid_uuid) | An object's `metadata.uuid` is not a UUID v4. |
 | [`invalid_value`](#invalid_value) | A `sharing.toml` value has the wrong type. |
 | [`issues_found`](#issues_found) | The command ran and failed on what it found. |
+| [`kql_asim_parameter`](#kql_asim_parameter) | An ASIM parser is called with a parameter it does not have, or with a value of the wrong type. |
 | [`kql_control_command_unsupported`](#kql_control_command_unsupported) | A KQL control command (.show, .create, ...) is not a detection query; rules cannot run it. |
 | [`kql_deprecated_function`](#kql_deprecated_function) | The KQL function is a deprecated alias; Microsoft Learn names its replacement. |
 | [`kql_deprecated_operator`](#kql_deprecated_operator) | The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs). |
@@ -393,6 +394,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kql_unknown_function`](#kql_unknown_function) | The KQL function is not in the Kusto function catalog. |
 | [`kql_unknown_operator`](#kql_unknown_operator) | The KQL tabular operator is not one Kusto knows. |
 | [`kql_unknown_table`](#kql_unknown_table) | The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known. |
+| [`kql_unknown_value`](#kql_unknown_value) | A string compared with an ASIM column that has enumerated values is not one of them. |
 | [`kql_unscoped_search`](#kql_unscoped_search) | search without a table scans every table in the workspace. |
 | [`kql_unscoped_union`](#kql_unscoped_union) | union * or an unscoped union reads every table. |
 | [`kql_where_not_first`](#kql_where_not_first) | A filter comes after a more expensive operator; filtering first scans fewer rows. |
@@ -7190,6 +7192,22 @@ opentide validate
 
 Fix the findings the command printed. Each one names its code: `opentide explain <code>` says how to fix it. When `validate --strict` failed because it found no detection objects, it printed no finding: check the folder it names (run it inside the workspace or pass `--repo`), or add a first object with `opentide new rule`. A commit hook written by an earlier release fails a new workspace this way: re-run `opentide setup hooks`, whose hook passes `--allow-empty`. After a failed `deploy`, fix the rule on the `✗ failed` line, or the tenant it names, then run the command again: the rules before it were deployed, and the ones marked `not attempted` were not sent.
 
+## kql_asim_parameter
+
+An ASIM parser is called with a parameter it does not have, or with a value of the wrong type.
+
+Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
+
 ## kql_control_command_unsupported
 
 A KQL control command (.show, .create, ...) is not a detection query; rules cannot run it.
@@ -7506,6 +7524,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## kql_unknown_table
 
 The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.
+
+Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```text
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
+
+## kql_unknown_value
+
+A string compared with an ASIM column that has enumerated values is not one of them.
 
 Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

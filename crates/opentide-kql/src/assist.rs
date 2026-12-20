@@ -532,6 +532,11 @@ fn column_hover(source: &str, offset: usize, catalog: &CatalogRef) -> Option<Str
         (_, None) => match &column.origin {
             Some(schema::Origin::Asim { schema, class }) => {
                 md.push_str(&format!("\n\n{class} field of the ASIM `{schema}` schema."));
+                let values = catalog::asim().values(schema, &column.name);
+                if !values.is_empty() {
+                    let list: Vec<String> = values.iter().map(|v| format!("`{v}`")).collect();
+                    md.push_str(&format!("\n\nValues: {}.", list.join(", ")));
+                }
                 if let Some(c) = catalog::asim().citation(schema) {
                     md.push_str(&format!("\n\n[ASIM {schema} schema]({c})"));
                 }
