@@ -472,7 +472,15 @@ fn expand(tree: &Path, target: &Path, krate: &str) -> Result<String> {
                 .join("\n")
         );
     }
-    String::from_utf8(output.stdout).context("the expansion is not UTF-8")
+    // What `verus_syn` cannot read in rustc's expansion of std and clap
+    // macros, the same text in both trees, is rewritten to what it can:
+    // `pin!`'s `super let`, clap's `(&&&&&&auto)`.
+    Ok(String::from_utf8(output.stdout)
+        .context("the expansion is not UTF-8")?
+        .replace("super let ", "let ")
+        // clap's autoref specialisation, `(&&&&&&auto)`: `verus_syn` reads
+        // `&&&` as Verus's leading conjunction.
+        .replace("(&&&&&&auto)", "(&auto)"))
 }
 
 /// Extracts `rev` of the repository at `root` into a new directory under
